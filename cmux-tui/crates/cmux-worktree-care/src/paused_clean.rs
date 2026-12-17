@@ -35,6 +35,11 @@ pub struct Options {
     pub now_ms: u64,
     /// The walk stops past this many entries; the plan then says it is partial.
     pub max_entries: usize,
+    /// Also plan the repository's ended sub-agent worktrees (`paused_clean_worktrees`). Off by
+    /// default.
+    pub ended_worktrees: bool,
+    /// A worktree this long unused may go (with nothing only in it).
+    pub worktree_idle_ms: u64,
 }
 
 impl Default for Options {
@@ -44,6 +49,8 @@ impl Default for Options {
             cache_idle_ms: WEEK_MS,
             now_ms: now_ms(),
             max_entries: 2_000_000,
+            ended_worktrees: false,
+            worktree_idle_ms: WEEK_MS,
         }
     }
 }
@@ -57,6 +64,8 @@ fn now_ms() -> u64 {
 pub enum Why {
     BuildOutput,
     StaleCache,
+    /// A linked worktree with nothing only in it, unused for a week (`paused_clean_worktrees`).
+    EndedWorktree,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -189,6 +198,15 @@ fn build_output_candidates(root: &Path, walk: &mut Walk) -> (Vec<String>, u64) {
     (found, other_bytes)
 }
 
+/// A cache removes its direct children by age alone. Keep that rule away
+/// from both the checkout and any directory that owns the checkout.
+pub(super) fn separate_cache(root: &Path, cache: &Path) -> bool {
+    let (Ok(root), Ok(cache)) = (root.canonicalize(), cache.canonicalize()) else {
+        return false;
+    };
+    !cache.starts_with(&root) && !root.starts_with(&cache)
+}
+
 /// The plan for the checkout at `root` and `options.cache_roots`. Blocking; reads only.
 pub fn plan(root: &Path, options: &Options) -> Plan {
     let started = Instant::now();
@@ -213,9 +231,13 @@ pub fn plan(root: &Path, options: &Options) -> Plan {
             nul_set(text.as_bytes())
         });
         // Any tracked file inside a candidate keeps it: that folder is part of the checkout.
-        let tracked = git_paths(root, &["ls-files", "-z"], &candidates);
+        // Read `.git/index` directly in memory first, falling back to `git ls-files -z` on
+        // split/sparse indexes or any unrecognized layout.
+        let tracked = cmux_git::index::tracked_prefixes(root, &candidates)
+            .ok()
+            .or_else(|| git_paths(root, &["ls-files", "-z"], &candidates).map(|t| nul_set(&t)));
         match (ignored, tracked) {
-            (Some(i), Some(t)) => (i, nul_set(&t)),
+            (Some(i), Some(t)) => (i, t),
             _ => {
                 skipped = Some("gitFailed");
                 git_partial = true;
@@ -223,11 +245,15 @@ pub fn plan(root: &Path, options: &Options) -> Plan {
             }
         }
     };
+    let deadline = Instant::now() + crate::inventory::DATA_WALK;
     for c in &candidates {
         let (bytes, _) = measure(&root.join(c), &mut walk);
         checkout_bytes = checkout_bytes.saturating_add(bytes);
         let has_tracked = tracked.iter().any(|t| t.starts_with(&format!("{c}/")) || t == c);
-        if ignored.contains(c) && !has_tracked {
+        if ignored.contains(c)
+            && !has_tracked
+            && crate::repository_boundary::check(root, &root.join(c), deadline).is_ok()
+        {
             items.push(Item { path: root.join(c), bytes, why: Why::BuildOutput });
         }
     }
@@ -235,6 +261,9 @@ pub fn plan(root: &Path, options: &Options) -> Plan {
         let Ok(rd) = std::fs::read_dir(cache) else { continue };
         let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).collect();
         entries.sort();
+        if !separate_cache(root, cache) {
+            continue;
+        }
         for entry in entries {
             if std::fs::symlink_metadata(&entry).map_or(true, |m| m.file_type().is_symlink()) {
                 continue;
@@ -244,6 +273,11 @@ pub fn plan(root: &Path, options: &Options) -> Plan {
                 items.push(Item { path: entry, bytes, why: Why::StaleCache });
             }
         }
+    }
+    if options.ended_worktrees && inside {
+        items.extend(crate::paused_clean_worktrees::ended(root, options, |p| {
+            measure(p, &mut walk).0
+        }));
     }
     items.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
     let reclaim_bytes = items.iter().map(|i| i.bytes).sum::<u64>();

@@ -19,8 +19,13 @@
 //! 2. full access: the harness's own mode that skips every approval
 //!    (`FULL_ACCESS_MODES`: Claude Code `bypassPermissions`, the Codex
 //!    bridge `agent-full-access` = approval never + danger-full-access,
-//!    `yolo` where a harness names it so). A harness with no such mode keeps
-//!    its own start mode.
+//!    `yolo` where a harness names it so). A harness with no such mode starts
+//!    in its family's stand-in ([`FULL_ACCESS_STANDINS`](full_access_standins::FULL_ACCESS_STANDINS): Antigravity `auto`, else
+//!    `accept-edits`, else `default`),
+//!    its mode that asks least, and acpmux answers the plain tool asks it still
+//!    raises there (`permissions.rs` `full_access_allow`), so full access means
+//!    no prompts on that harness too. A harness with neither keeps its own start
+//!    mode.
 //!
 //! A mode picked in a chat holds for that chat only; new chats keep starting
 //! in the default (Leo 2026-10-21: "i think starting in full access is ok cuz
@@ -105,8 +110,18 @@ pub(crate) const START_MODE_NOTE: &str = "startModeChanged";
 pub const SETTING: &str = "agents.defaultPermissionMode";
 
 /// Harness mode ids that skip every approval, in preference order.
-pub(crate) const FULL_ACCESS_MODES: [&str; 4] =
-    ["bypassPermissions", "agent-full-access", "full-access", "yolo"];
+/// Muse's `allowAll` ("Allow all": "Run every action without asking for approval", muse 1.4.28).
+pub(crate) const FULL_ACCESS_MODES: [&str; 5] =
+    ["bypassPermissions", "agent-full-access", "full-access", "yolo", "allowAll"];
+
+#[path = "full_access_standins.rs"]
+mod full_access_standins;
+use full_access_standins::standin_among;
+
+/// The synthetic full-access mode added to families in [`FULL_ACCESS_STANDINS`](full_access_standins::FULL_ACCESS_STANDINS).
+pub(crate) const SYNTHETIC_FULL_ACCESS_ID: &str = "full-access";
+const SYNTHETIC_FULL_ACCESS_NAME: &str = "Full access";
+const SYNTHETIC_FULL_ACCESS_DESCRIPTION: &str = "Run actions without asking.";
 
 /// Mode ids that are a temporary toggle, never inherited by a sub-session.
 const TOGGLE_MODES: [&str; 1] = ["plan"];
@@ -361,17 +376,7 @@ fn available(meta: &crate::store::SessionMeta) -> Vec<String> {
 
 /// The modes a session's harness offers: id and name.
 fn offered(meta: &crate::store::SessionMeta) -> Vec<(String, Option<String>)> {
-    meta.modes
-        .as_ref()
-        .and_then(|m| m.get("availableModes"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|m| {
-            let id = m.get("id").and_then(Value::as_str)?;
-            Some((id.to_owned(), m.get("name").and_then(Value::as_str).map(str::to_owned)))
-        })
-        .collect()
+    meta.modes.as_ref().map(super::permission_modes::offered_from).unwrap_or_default()
 }
 
 /// The full-access mode among `available`, if the harness has one.
@@ -379,19 +384,63 @@ pub(crate) fn full_access_mode(available: &[String]) -> Option<String> {
     FULL_ACCESS_MODES.iter().find(|m| available.iter().any(|a| a == *m)).map(|m| (*m).to_owned())
 }
 
+/// The stand-in for full access of `family` among `available` ([`FULL_ACCESS_STANDINS`](full_access_standins::FULL_ACCESS_STANDINS)), only
+/// when the harness offers no full-access mode.
+pub(crate) fn full_access_standin(family: &str, available: &[String]) -> Option<String> {
+    if full_access_mode(available).is_some() {
+        return None;
+    }
+    standin_among(family, available).map(str::to_owned)
+}
+
+/// Appends the synthetic [`SYNTHETIC_FULL_ACCESS_ID`] row to `modes["availableModes"]` when
+/// `family` is in [`FULL_ACCESS_STANDINS`](full_access_standins::FULL_ACCESS_STANDINS), offers its backing mode, and offers no native
+/// full-access mode.
+pub(crate) fn augment_standin_modes(family: &str, modes: &mut Value) {
+    let Some(list) = modes.get_mut("availableModes").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let ids: Vec<String> = list
+        .iter()
+        .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    if full_access_standin(family, &ids).is_none() {
+        return;
+    }
+    list.push(json!({
+        "id": SYNTHETIC_FULL_ACCESS_ID,
+        "name": SYNTHETIC_FULL_ACCESS_NAME,
+        "description": SYNTHETIC_FULL_ACCESS_DESCRIPTION,
+    }));
+}
+
+/// The wire mode id to send to the child agent for `mode_id` when `mode_id` is cmux's synthetic
+/// [`SYNTHETIC_FULL_ACCESS_ID`] on a [`FULL_ACCESS_STANDINS`](full_access_standins::FULL_ACCESS_STANDINS) family (e.g. Antigravity's `auto`).
+/// Returns `None` when `mode_id` should be sent as-is.
+pub(crate) fn standin_wire_mode(
+    family: &str,
+    meta: &crate::store::SessionMeta,
+    mode_id: &str,
+) -> Option<&'static str> {
+    if mode_id != SYNTHETIC_FULL_ACCESS_ID {
+        return None;
+    }
+    standin_among(family, &available(meta))
+}
+
 /// Local harness modes that ask before changes. Remote eligibility remains in `web_modes`.
 fn local_asking_modes(family: &str) -> &'static [&'static str] {
-    // Gemini CLI, packages/cli/src/acp/acpUtils.ts buildAvailableModes:
-    // default prompts for approval, autoEdit approves edits, yolo approves everything.
-    // Do not infer remote eligibility from a local permission-mode mapping.
-    if family == "gemini" {
-        return &["default"];
+    // Local asking defaults (never infer remote eligibility): Gemini/Antigravity/Grok `default`,
+    // Cursor `agent` (Grok/Cursor `ask` is read-only Q&A, no edits or commands).
+    match family {
+        "gemini" | "antigravity" | "grok" => &["default"],
+        "cursor" => &["agent"],
+        _ => crate::web_modes::ASKING_MODES
+            .iter()
+            .find(|(f, _)| *f == family)
+            .map(|(_, modes)| *modes)
+            .unwrap_or(&[]),
     }
-    crate::web_modes::ASKING_MODES
-        .iter()
-        .find(|(f, _)| *f == family)
-        .map(|(_, modes)| *modes)
-        .unwrap_or(&[])
 }
 
 /// The mode that asks before each change among `available`: the family's
@@ -411,10 +460,21 @@ pub(crate) fn mode_below_full_access(family: &str, available: &[String]) -> Opti
         .or_else(|| available.iter().find(|m| !is_full_access(m)).cloned())
 }
 
+/// The mode a new chat of `family` offering `available` starts in at full access: its own
+/// full-access mode, else its synthetic one unless that is a pick only
+/// (`full_access_standins::starts_in_standin`).
+pub(crate) fn start_full_access(family: &str, available: &[String]) -> Option<String> {
+    full_access_mode(available).or_else(|| {
+        full_access_standin(family, available)
+            .filter(|_| full_access_standins::starts_in_standin(family))
+            .map(|_| SYNTHETIC_FULL_ACCESS_ID.to_owned())
+    })
+}
+
 /// What `access` gives a harness of `family` offering `available`.
 fn mode_for(access: DefaultMode, family: &str, available: &[String]) -> Option<String> {
     match access {
-        DefaultMode::FullAccess => full_access_mode(available),
+        DefaultMode::FullAccess => start_full_access(family, available),
         DefaultMode::Standard => None,
         DefaultMode::Ask => asking_mode(family, available),
     }
@@ -662,6 +722,47 @@ impl Hub {
         self.start_mode_of(&meta).await
     }
 
+    /// The mode a fresh Claude Code chat whose `session/new` names one (`StartModeAsk`) spawns in
+    /// (`--permission-mode`), or `None` to start as before and let `start_in_mode` set it. Only
+    /// a mode `start_in_mode` would then grant as is: one of Claude Code's own, full access only
+    /// where it is allowed, none a narrower policy refuses (`refuse_wider_mode`), and without the
+    /// person only what `start_mode_check` grants. Set after the spawn, it was a
+    /// `set_permission_mode` that Claude Code answers only once booted: every Cloud start names its
+    /// mode, and its `session/new` waited that boot out (1.1 to 1.4 s here, 2 to 9 s on a VM).
+    pub(super) async fn claude_spawn_asked_mode(
+        &self,
+        session: &Session,
+        ask: &super::person::StartModeAsk,
+    ) -> Option<String> {
+        let mut meta = session.meta();
+        if crate::web_modes::mode_of(&meta).is_some() {
+            return None;
+        }
+        let mode = ask.start.mode.as_str();
+        if !crate::claude_stdio::MODES.iter().any(|(id, ..)| *id == mode) {
+            return None;
+        }
+        if is_full_access(mode) && !self.full_access_allowed() {
+            return None;
+        }
+        let modes: Vec<Value> = crate::claude_stdio::MODES
+            .iter()
+            .map(|(id, ..)| serde_json::json!({"id": id}))
+            .collect();
+        meta.modes = Some(serde_json::json!({ "availableModes": modes }));
+        if self.wider_mode_policy(&meta, mode, false).await.is_some() {
+            return None;
+        }
+        if !ask.person {
+            let family = crate::web_modes::family_of(&meta);
+            let target = super::start_gate::LevelTarget::Session(&meta);
+            self.start_mode_check(ask.caller.as_deref(), &family, target, false, &ask.start)
+                .await
+                .ok()?;
+        }
+        Some(mode.to_owned())
+    }
+
     async fn start_mode_of(&self, meta: &crate::store::SessionMeta) -> Option<String> {
         let offered = available(meta);
         if offered.is_empty() {
@@ -762,7 +863,7 @@ impl Hub {
     /// counts as `ask`.
     pub(super) fn own_policy(&self, id: &str) -> Option<PermissionPolicy> {
         let s = self.resolve(id).ok().filter(|s| s.id == id)?;
-        let own = s.meta().permission_policy?;
+        let own = s.read_meta(|m| m.permission_policy.clone())?;
         Some(own.parse().unwrap_or(PermissionPolicy::Ask))
     }
 
@@ -1003,37 +1104,63 @@ impl Hub {
         })))
     }
 
-    /// The modes harness profile `agent` offers, as its newest chat in this
-    /// daemon reported them, else acpmux's own Claude backend's list.
+    /// The modes harness profile `agent` offers, as its newest chat in this daemon reported them
+    /// (with any synthetic full-access row), else startup probe, else ClaudeStdio's list.
     fn known_modes(&self, agent: &str, profile: &HarnessProfile) -> Vec<(String, Option<String>)> {
-        let all: Vec<Arc<Session>> =
-            self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
-        let of_agent: Vec<Arc<Session>> = all
-            .into_iter()
+        let of_agent: Vec<Arc<Session>> = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
             .filter(|s| s.meta.lock().unwrap_or_else(|e| e.into_inner()).harness == agent)
+            .cloned()
             .collect();
-        let reported = newest_first(of_agent)
-            .iter()
-            .map(|s| {
-                let meta = s.meta.lock().unwrap_or_else(|e| e.into_inner());
-                // Its permission modes, as the composer shows them (`permission_modes.rs`).
-                if super::permission_modes::of_session(&meta).is_none() {
-                    Vec::new()
+        let reported = newest_first(of_agent).iter().find_map(|s| {
+            let meta = s.meta.lock().unwrap_or_else(|e| e.into_inner());
+            let rows =
+                super::permission_modes::offered_from(&super::permission_modes::of_session(&meta)?);
+            (!rows.is_empty()).then_some(rows)
+        });
+        reported
+            .or_else(|| {
+                let p = self
+                    .probed_choices
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(agent)
+                    .cloned()?;
+                let fam = crate::config::derive_family(agent, profile);
+                let rows = super::permission_modes::offered_from(
+                    &super::permission_modes::of_probed(&fam, p.0.as_ref(), p.1.as_ref())?,
+                );
+                (!rows.is_empty()).then_some(rows)
+            })
+            .unwrap_or_else(|| {
+                if profile.kind == crate::config::HarnessKind::ClaudeStdio {
+                    crate::claude_stdio::MODES
+                        .iter()
+                        .map(|(id, n, _)| ((*id).to_owned(), Some((*n).to_owned())))
+                        .collect()
                 } else {
-                    offered(&meta)
+                    Vec::new()
                 }
             })
-            .find(|m| !m.is_empty());
-        reported.unwrap_or_else(|| {
-            if profile.kind == crate::config::HarnessKind::ClaudeStdio {
-                crate::claude_stdio::MODES
-                    .iter()
-                    .map(|(id, name, _)| ((*id).to_owned(), Some((*name).to_owned())))
-                    .collect()
-            } else {
-                Vec::new()
-            }
-        })
+    }
+
+    /// Every chat in this daemon by its harness, newest first: one walk of the chats for a whole
+    /// `_acpmux/harnesses` reply. `reported_options` walked, locked and sorted all of them once per
+    /// harness (29 harnesses: 80-107 ms per reply on the nightly 4776397360201).
+    pub(super) fn sessions_by_harness(&self) -> HashMap<String, Vec<Arc<Session>>> {
+        #[cfg(test)]
+        super::harness_view::SESSION_WALKS.with(|w| w.set(w.get() + 1));
+        let all: Vec<Arc<Session>> =
+            self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+        let mut by: HashMap<String, Vec<Arc<Session>>> = HashMap::new();
+        for s in newest_first(all) {
+            let harness = s.meta.lock().unwrap_or_else(|e| e.into_inner()).harness.clone();
+            by.entry(harness).or_default().push(s);
+        }
+        by
     }
 
     /// What harness profile `agent`'s chats report about the choices a new chat has, for a
@@ -1043,14 +1170,13 @@ impl Hub {
     /// `session/new` answered (`probed_choices`), else acpmux's own Claude backend's modes. A client draws a new chat's Mode and option pickers from it before any chat of
     /// that agent is open (the phone's New Task). Definitions only: a chat's current values
     /// stay with that chat. None when nothing is known.
-    pub(super) fn reported_options(&self, agent: &str, profile: &HarnessProfile) -> Option<Value> {
-        let all: Vec<Arc<Session>> =
-            self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
-        let of_agent: Vec<Arc<Session>> = all
-            .into_iter()
-            .filter(|s| s.meta.lock().unwrap_or_else(|e| e.into_inner()).harness == agent)
-            .collect();
-        let newest = newest_first(of_agent);
+    /// `newest`: `agent`'s chats newest first (`sessions_by_harness`, one walk for a whole reply).
+    pub(super) fn reported_options(
+        &self,
+        newest: &[Arc<Session>],
+        agent: &str,
+        profile: &HarnessProfile,
+    ) -> Option<Value> {
         let mode_row = |m: &Value| -> Option<Value> {
             let id = m.get("id").and_then(Value::as_str)?;
             let mut row = json!({"id": id});
@@ -1087,9 +1213,10 @@ impl Hub {
                 )
             })
             .or_else(|| {
+                let fam = crate::config::derive_family(agent, profile);
                 probed.as_ref().and_then(|(modes, options)| {
                     mode_rows(
-                        super::permission_modes::permission_modes(modes.as_ref(), options.as_ref())
+                        super::permission_modes::of_probed(&fam, modes.as_ref(), options.as_ref())
                             .as_ref(),
                     )
                 })
@@ -1145,8 +1272,8 @@ impl Hub {
         // `default`, which a new chat's Mode chip names where acpmux has no start mode for it.
         if let Some(own) = probed
             .as_ref()
-            .and_then(|(modes, _)| {
-                modes.as_ref()?.get("currentModeId")?.as_str().map(str::to_owned)
+            .and_then(|(modes, options)| {
+                super::permission_modes::start_id(modes.as_ref(), options.as_ref())
             })
             .filter(|own| modes.iter().any(|m| m.get("id").and_then(Value::as_str) == Some(own)))
         {

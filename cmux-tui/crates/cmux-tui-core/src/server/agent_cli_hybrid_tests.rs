@@ -48,7 +48,7 @@ fn viewer(mux: &Arc<Mux>, capability: bool) -> Viewer {
 
 fn declaring(mux: &Arc<Mux>, capabilities: &[&str]) -> Viewer {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     if !capabilities.is_empty() {
         handle_command(
             mux,
@@ -548,7 +548,7 @@ fn a_full_screen_shell_attaches_with_its_bytes() {
 }
 
 /// Every terminal is calculated, not only a shell's (Leo, 2026-11-17: "Surely we can just
-/// calculate a f***ing terminal and resize whatever needs exceptions when it comes Fall back if
+/// calculate a terminal and resize whatever needs exceptions when it comes Fall back if
 /// need be"): a program that is neither a shell nor an agent CLI reaches a lines viewer as lean
 /// frames, and only its full-screen part falls back to PTY bytes.
 #[test]

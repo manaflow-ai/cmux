@@ -8,13 +8,19 @@
 //!   while the disk is under its free-space floor: start with a warning;
 //! - `lanes.max_lanes` of this machine in the fleet registry: a create while
 //!   this host's live sessions (running, ready, waiting; a peer's are not
-//!   counted) are at the cap starts all the same, with a warning that names
+//!   counted, nor is an idle one whose lane failed: `idle_dead_lane`) are at the
+//!   cap starts all the same, with a warning that names
 //!   the cap and the host the placement engine would pick instead
 //!   (`placement.rs`, as `new --host auto` and lane-place weigh hosts). A cap
 //!   only warns: no launch is refused for load or a cap (Leo's rulebook; at
 //!   huge-blue's 12 the stall reconciler's PONG to claude-sr2 was refused,
 //!   2026-10-26). A create whose client asks (`_meta.acpmux.placeRedirect`) starts on
 //!   that peer instead (`admission_redirect.rs`), and here, warned, when it cannot.
+//!   Opt-in ([`saturated_hold_on`], off by default): with the host saturated, a create
+//!   that is no person's, not forced, that no peer took, and whose measured cost does not
+//!   fit the host's measured room (`admission_cost.rs`: a Codex harness costs what Codex
+//!   sessions here use, about nothing) is refused, naming where to start it
+//!   ([`holds_saturated`]). The live count is no part of it; the cap holds: `admission_cap.rs`.
 //!   The registry is `FLEET_REGISTRY` when set,
 //!   else the first that exists of `~/.ssh/config.d/fleet-registry.json` (the
 //!   copy `reach --install` renders) and leo-workspace's own
@@ -29,7 +35,7 @@
 //! for a moment, keeps its last good copy; with none the cap is unknown, which
 //! is logged and admitted, and a `FLEET_REGISTRY` that is missing counts as one
 //! that cannot be read. `_meta.acpmux.forceAdmit` (`acpmux new --force-admit`)
-//! remains accepted for compatibility; floors and host caps never refuse a session. The one cap that refuses is an agent lane's fan-out cap (`lane_fanout.rs`), which `--force-admit` passes with a warning. `session/new` (with no adopt, or an adopt that may fork), `session/fork`,
+//! remains accepted for compatibility; floors never refuse a session, and a host cap holds only as `admission_cap.rs` says. The other cap that refuses is an agent lane's fan-out cap (`lane_fanout.rs`), which `--force-admit` passes with a warning. `session/new` (with no adopt, or an adopt that may fork), `session/fork`,
 //! the composer's aside (`_acpmux/ask`) and sub-session starts are checked; a
 //! send, a resume, a restart, an adopt that never forks, a side chat (`btw.rs`)
 //! and a handoff target never are. A Claude create while the sr2 model pool is short starts with a
@@ -44,6 +50,12 @@ use std::sync::OnceLock;
 pub const REASON: &str = "admission_refused";
 /// `_meta.acpmux` field that admits past the checks.
 pub const FORCE_FIELD: &str = "forceAdmit";
+/// The `_meta.acpmux.tags` key a Chief's own session declares at create (optchat-chief
+/// `acpmux.rs` `CHIEF_TAG`, valued with its home id): its turns and its compactor nodes, never
+/// its children. Such a create is never held by the saturated hold ([`holds_saturated`]): the
+/// Chief is the person's own chat and its reply must not wait for room (Leo, 2026-12-09: "i dont
+/// think the chief should be limited like this. it should be granted an exception").
+pub const CHIEF_TAG: &str = "cmux.chief";
 /// `_meta.acpmux.autoPlace` marks a start whose place choice was Auto.
 pub const AUTO_PLACE_FIELD: &str = "autoPlace";
 
@@ -70,7 +82,7 @@ impl UnderFloor {
 }
 
 /// A create at or past this host's `lanes.max_lanes`: started, with a warning.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct OverCap {
     pub live: usize,
     pub max: u64,
@@ -103,6 +115,108 @@ impl OverCap {
             self.live, self.max
         )
     }
+}
+
+/// `1` turns the saturated hold on for this host, `0` off, over the registry's setting.
+pub const SATURATED_HOLD_ENV: &str = "ACPMUX_SATURATED_HOLD";
+
+/// Whether this host refuses a saturated over-cap create ([`holds_saturated`]): off unless
+/// `SATURATED_HOLD_ENV` is `1`, this machine's own record sets `lanes.hold_saturated` to
+/// `true`, or (with no per-host setting) the registry sets `lane_place.hold_saturated` to
+/// `true`. The per-host setting is read from the same fleet registry the router places by
+/// (RFD 0220), so a person's own Mac can hold daemon-side creates (fork, offer_session,
+/// sessions_new) past its cap while the rest of the fleet stays warn-only
+/// (2026-12-09). `SATURATED_HOLD_ENV` `0` turns it off whatever the registry says.
+pub(crate) fn saturated_hold_on(
+    registry: Option<&Value>,
+    machine: Option<&str>,
+    env: impl Fn(&str) -> Option<String>,
+) -> bool {
+    match env(SATURATED_HOLD_ENV).as_deref().map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        _ => {
+            let host = machine.and_then(|m| {
+                registry?.get("machines")?.get(m)?.pointer("/lanes/hold_saturated")?.as_bool()
+            });
+            host.or_else(|| {
+                registry?.pointer("/lane_place/hold_saturated").and_then(Value::as_bool)
+            }) == Some(true)
+        }
+    }
+}
+
+/// Whether a create past this host's cap is refused because the host is saturated too:
+/// starting another session on a host already too loaded to answer slows every session it has.
+/// `on`: [`saturated_hold_on`]. `busy`: the host-budget verdict reads the host saturated, so a
+/// count alone on a calm host still only warns. Never held: a person's own start, a forced one
+/// (`--force-admit`), the Chief's own session ([`Ask::chief`]), or one that went to a peer or
+/// took a filler's room (`moved`).
+pub(crate) fn holds_saturated(on: bool, busy: bool, ask: &Ask<'_>, moved: bool) -> bool {
+    would_hold(on, busy, ask, moved) && !ask.chief
+}
+
+/// Whether [`holds_saturated`] let `ask` through only because it is the Chief's own session:
+/// the admission the daemon logs as exempt.
+pub(crate) fn chief_exempt(on: bool, busy: bool, ask: &Ask<'_>, moved: bool) -> bool {
+    would_hold(on, busy, ask, moved) && ask.chief
+}
+
+/// Whether a create declares itself the Chief's own session: `_meta.acpmux.tags` carries
+/// [`CHIEF_TAG`] with a non-empty value, as optchat-chief's `session_meta` sends for its turns
+/// and compactor nodes. [`Ask::chief`] also needs a connection from this machine.
+pub(crate) fn chief_asked(params: &Value) -> bool {
+    params
+        .pointer("/_meta/acpmux/tags")
+        .and_then(|t| t.get(CHIEF_TAG))
+        .and_then(Value::as_str)
+        .is_some_and(|home| !home.trim().is_empty())
+}
+
+/// [`holds_saturated`] before the Chief's exemption.
+pub(crate) fn would_hold(on: bool, busy: bool, ask: &Ask<'_>, moved: bool) -> bool {
+    on && busy && !moved && !ask.person && !(ask.force && ask.can_force)
+}
+
+use cap::saturated_refusal;
+
+#[path = "admission_cap.rs"]
+pub(crate) mod cap;
+
+/// How long a create the saturated hold refuses waits for a slot before it is refused.
+pub(crate) const SLOT_QUEUE_BOUND: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// How often the create at the head of the slot queue looks for room.
+const SLOT_POLL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The slot queue: whoever holds it is first in line, the rest wait for it in the order they came.
+fn slot_queue() -> &'static tokio::sync::Mutex<()> {
+    static QUEUE: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    QUEUE.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+/// Whether `e` is [`saturated_refusal`] or `admission_cap::refusal`: refusals waiting can lift.
+pub(crate) fn is_slot_refusal(e: &RpcError) -> bool {
+    e.data.as_ref().is_some_and(|d| {
+        d.get("reason").and_then(Value::as_str) == Some(REASON)
+            && (d.get("saturated").is_some() || d.get(cap::FIELD).is_some())
+    })
+}
+
+/// `_acpmux/admission_waiting`'s params for a create waiting for a slot.
+fn slot_note(refusal: &RpcError) -> Value {
+    let field =
+        |k: &str| refusal.data.as_ref().and_then(|d| d.get(k)).cloned().unwrap_or(Value::Null);
+    let secs = SLOT_QUEUE_BOUND.as_secs();
+    json!({
+        "warning": format!("This host {}: this start is waiting for a slot (up to {secs} s).", cap::waits_on(&field(cap::FIELD))),
+        "live": field("live"),
+        "cost": field("cost"),
+        "maxLanes": field("max"),
+        "scalingUp": false,
+        "queued": true,
+        "waitSecs": secs,
+    })
 }
 
 /// What the checks read, so a test can give its own.
@@ -227,7 +341,30 @@ fn registry_path() -> Option<(PathBuf, bool)> {
 
 /// The last registry read well, and where: it keeps the cap's warning while the registry
 /// cannot be read, or while no copy is there at all (`read_registry`).
-static LAST: StdMutex<Option<(PathBuf, Value)>> = StdMutex::new(None);
+static LAST: StdMutex<Option<Kept>> = StdMutex::new(None);
+
+/// A registry read well: where from, the file's (mtime, length) when read, and the parse.
+/// A registry can run to megabytes, and `_acpmux/peers` (`acpmux machine ls`), each wake's
+/// placement and each create read it, so an unchanged file answers this copy after one stat
+/// instead of a read, a parse and a deep clone.
+#[derive(Debug)]
+pub(super) struct Kept {
+    path: PathBuf,
+    stamp: Option<(std::time::SystemTime, u64)>,
+    value: std::sync::Arc<Value>,
+}
+
+/// The file's (mtime, length), what says it changed since [`Kept::stamp`].
+fn stamp_of(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread parsed a registry file (tests count it).
+    static PARSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 
 /// Where the registry is read from: `registry_path`, else, with no copy there
 /// (a refresh that renames or rewrites it), where the last good copy came from,
@@ -235,7 +372,7 @@ static LAST: StdMutex<Option<(PathBuf, Value)>> = StdMutex::new(None);
 pub(super) fn registry_source() -> (PathBuf, bool) {
     registry_path().unwrap_or_else(|| {
         let last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-        (last.as_ref().map(|(p, _)| p.clone()).unwrap_or_default(), false)
+        (last.as_ref().map(|k| k.path.clone()).unwrap_or_default(), false)
     })
 }
 
@@ -244,26 +381,37 @@ pub(super) fn registry_source() -> (PathBuf, bool) {
 /// the last copy read from the same path, so a bad read never drops the cap's
 /// warning; with none it is unreadable, which is logged. A `set` path
 /// (`FLEET_REGISTRY`) that is missing is unreadable too.
-pub(super) fn read_registry(source: &Path, set: bool) -> (Option<Value>, bool) {
+pub(super) fn read_registry(source: &Path, set: bool) -> (Option<std::sync::Arc<Value>>, bool) {
     read_registry_in(&mut LAST.lock().unwrap_or_else(|e| e.into_inner()), source, set)
 }
 
 /// [`read_registry`] with its last good copy kept in `last`.
 fn read_registry_in(
-    last: &mut Option<(PathBuf, Value)>,
+    last: &mut Option<Kept>,
     source: &Path,
     set: bool,
-) -> (Option<Value>, bool) {
+) -> (Option<std::sync::Arc<Value>>, bool) {
+    let stamp = stamp_of(source);
+    if let Some(k) = last.as_ref()
+        && stamp.is_some()
+        && k.stamp == stamp
+        && k.path == source
+    {
+        return (Some(k.value.clone()), false);
+    }
+    #[cfg(test)]
+    PARSES.with(|n| n.set(n.get() + 1));
     let read = std::fs::read(source)
         .map_err(|e| e.to_string())
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).map_err(|e| e.to_string()));
     match read {
         Ok(registry) => {
-            *last = Some((source.to_owned(), registry.clone()));
-            (Some(registry), false)
+            let value = std::sync::Arc::new(registry);
+            *last = Some(Kept { path: source.to_owned(), stamp, value: value.clone() });
+            (Some(value), false)
         }
         Err(e) => {
-            let kept = last.as_ref().filter(|(p, _)| p == source).map(|(_, r)| r.clone());
+            let kept = last.as_ref().filter(|k| k.path == source).map(|k| k.value.clone());
             let there =
                 set || (!source.as_os_str().is_empty() && source.try_exists().unwrap_or(true));
             if there {
@@ -346,6 +494,21 @@ pub(super) fn claim(id: &str) {
     let _ = MAKING.try_with(|making| making.made.set(id.to_owned()));
 }
 
+/// Whether a session is an idle dead lane, which holds no lane toward the cap: out of a turn
+/// (not running, not waiting) and its lane failed (`lane_failed`: a usage limit, a dead login,
+/// exhausted accounts, a refused chain). Leo 2026-11-21: "lanes dont count if they are idle and
+/// out of usage". The same rule as lane-place's `holds_lane`. `lane_failed` is asked only of a
+/// session out of a turn.
+fn idle_dead_lane(status: SessionStatus, lane_failed: impl FnOnce() -> bool) -> bool {
+    !matches!(status, SessionStatus::Running | SessionStatus::Waiting) && lane_failed()
+}
+
+/// Whether a session's lane failed: its summary's `lane.state` is `failed` (`views::lane`), as
+/// every session list shows it.
+fn lane_failed(summary: &Value) -> bool {
+    super::views::lane(summary).get("state").and_then(Value::as_str) == Some("failed")
+}
+
 /// The live sessions `live` plus the admitted creates whose session is not one of
 /// them: a create is counted once, as its session once that runs.
 fn counted(live: &std::collections::HashSet<&str>, open: &[Arc<Making>]) -> usize {
@@ -377,9 +540,23 @@ impl Hub {
             self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
         // What a cap counts (`residency::costs_for_cap`): a chat whose harness is resident,
         // not records, so a hibernated chat (its record kept, its harness gone) takes no lane.
+        // Nor does an idle dead lane (`idle_dead_lane`): only a session whose last turn failed
+        // can have a failed lane, so only those build their summary.
+        // Nor a parked one (`residency::parked`): resident, but no work has run in it for a while.
+        let now_ms = crate::store::now_ms();
         let live: Vec<&Arc<Session>> = sessions
             .iter()
             .filter(|s| super::residency::costs_for_cap(s, s.status(), hosted.contains(&s.id)))
+            .filter(|s| !self.parked(s, s.status(), now_ms))
+            .filter(|s| {
+                !idle_dead_lane(s.status(), || {
+                    s.read_meta(|m| {
+                        m.last_turn.as_ref().is_some_and(|t| {
+                            t.get("status").and_then(Value::as_str) == Some("failed")
+                        })
+                    }) && lane_failed(&self.session_summary(s))
+                })
+            })
             .collect();
         // Filler work a real start may take the room of (`admission_redirect::is_filler`).
         let fillers = live
@@ -393,7 +570,39 @@ impl Hub {
 
     /// Whether a new session may start here (module docs). Hold the returned
     /// guard until the create ends: until then it counts as a live session.
+    /// [`Hub::admit_new_once`], with a queue for a slot: a create the saturated hold would refuse
+    /// ([`is_slot_refusal`]) waits, in the order it came, up to [`SLOT_QUEUE_BOUND`] for the
+    /// host to have room (a session closed, the load fell), and starts then; only a create still
+    /// held at the bound is refused. A person's own start, a forced one and the Chief's are never
+    /// held, so never queued. The caller is told once that it waits for a slot
+    /// (`_acpmux/admission_waiting`, `queued: true`). The queue holds nothing while it waits: each
+    /// pass counts and reserves afresh.
     pub(crate) async fn admit_new(&self, ask: Ask<'_>) -> Result<Admitted<'_>, RpcError> {
+        let mut last = match self.admit_new_once(&ask).await {
+            Err(e) if is_slot_refusal(&e) => e,
+            done => return done,
+        };
+        if let Some(waiting) = &ask.waiting {
+            waiting(slot_note(&last));
+        }
+        let queued = tokio::time::timeout(SLOT_QUEUE_BOUND, async {
+            let _turn = slot_queue().lock().await;
+            loop {
+                tokio::time::sleep(SLOT_POLL).await;
+                match self.admit_new_once(&ask).await {
+                    Err(e) if is_slot_refusal(&e) => last = e,
+                    done => return done,
+                }
+            }
+        })
+        .await;
+        match queued {
+            Ok(done) => done,
+            Err(_) => Err(last),
+        }
+    }
+
+    async fn admit_new_once(&self, ask: &Ask<'_>) -> Result<Admitted<'_>, RpcError> {
         let flag = user_home().map(|h| h.join(".cache/worktree-reclaim/under-floor"));
         let read = tokio::task::spawn_blocking(move || {
             let (source, set) = registry_source();
@@ -414,7 +623,7 @@ impl Hub {
         let (flag, registry, unreadable, source, machine, hosted, here, pool) =
             read.await.map_err(|e| RpcError::internal(e.to_string()))?;
         // Count and reserve under one lock, then render warnings after releasing it.
-        let (verdict, fillers, mut admitted, lane) = {
+        let (verdict, fillers, mut admitted, lane, counted_live) = {
             let mut admitting = self.admitting.0.lock().unwrap_or_else(|e| e.into_inner());
             let (live, fillers) = self.live_sessions(&admitting, &hosted);
             // An agent's create counts against its lane's fan-out cap (`lane_fanout.rs`): the one
@@ -437,7 +646,7 @@ impl Hub {
             };
             let verdict = check(&Inputs {
                 flag: flag.as_deref(),
-                registry: registry.as_ref(),
+                registry: registry.as_deref(),
                 unreadable,
                 source: &source,
                 machine: machine.as_deref(),
@@ -456,6 +665,7 @@ impl Hub {
                     freed: None,
                 },
                 lane,
+                live,
             )
         };
         // Logged beside the admission; a create that asks moves on its verdict
@@ -476,23 +686,43 @@ impl Hub {
             Some(why) => tracing::info!("session admitted with no lane cap: {why}"),
             None => {}
         }
+        // Low disk: this host's own reading under the registry floor the peer pick weighs.
+        let low_disk = super::admission_redirect::under_disk_floor(
+            &here.health,
+            crate::placement::disk_floor(registry.as_deref(), &here.name),
+        );
         let reason = super::admission_redirect::considered(
-            &ask,
+            ask,
             verdict.uncapped.is_none(),
             verdict.over.is_some(),
             busy,
+            low_disk,
         );
         // The connected peers as the placement engine weighs them, once for the move
         // and the warning.
-        let warm_spare =
-            super::admission_scale_up::warm_spare_on(registry.as_ref(), |k| std::env::var(k).ok());
+        let warm_spare = super::admission_scale_up::warm_spare_on(registry.as_deref(), |k| {
+            std::env::var(k).ok()
+        });
         let mut peers = (reason.is_some()
             || verdict.over.is_some()
             || (warm_spare && verdict.last_slot.is_some()))
-        .then(|| self.peer_verdict(registry.as_ref()));
+        .then(|| self.peer_verdict(registry.as_deref()));
         let peer_room = peers
             .as_ref()
             .is_some_and(|verdict| super::admission_scale_up::room_elsewhere(verdict).is_some());
+        // The model pool sheds and Codex has no room: a Claude create asks for no machine
+        // (`pool_pressure.rs`, default off). The family is read only when it would matter.
+        let held = match super::pool_pressure::holds_scale_up(pool.as_ref()) {
+            Some(why)
+                if super::pool_pressure::hold_on(|k| std::env::var(k).ok())
+                    && super::pool_pressure::is_claude(
+                        &self.admission_family(ask.harness.as_deref()).await,
+                    ) =>
+            {
+                Some(why)
+            }
+            _ => None,
+        };
         let mut scaling_up = false;
         let mut auto_joined = false;
         let no_peer_room = verdict.over.is_some()
@@ -507,12 +737,12 @@ impl Hub {
             // Subscribe before triggering the provider so a fast join cannot be missed.
             let peer_states = self.peer_states();
             let states = peer_states.subscribe();
-            let (trigger, result) = self.scale_up_wait(over, registry.as_ref());
+            let (trigger, result) = self.scale_up_wait(over, registry.as_deref(), held.as_deref());
             scaling_up = trigger.scaling();
             if scaling_up && let Some(result) = result {
                 // Tell the caller now that a machine is being added and its start waits for it.
                 if let Some(waiting) = &ask.waiting {
-                    waiting(waiting_note(over, &ask));
+                    waiting(waiting_note(over, ask));
                 }
                 let joined = wait_for_scale_up(
                     result,
@@ -522,7 +752,7 @@ impl Hub {
                 )
                 .await;
                 if joined {
-                    let refreshed = self.peer_verdict(registry.as_ref());
+                    let refreshed = self.peer_verdict(registry.as_deref());
                     if super::admission_scale_up::room_elsewhere(&refreshed).is_some() {
                         peers = Some(refreshed);
                         auto_joined = true;
@@ -534,7 +764,7 @@ impl Hub {
                 .as_ref()
                 .is_some_and(|verdict| super::admission_scale_up::room_elsewhere(verdict).is_none())
         {
-            let (trigger, _) = self.scale_up_wait(over, registry.as_ref());
+            let (trigger, _) = self.scale_up_wait(over, registry.as_deref(), held.as_deref());
             scaling_up = trigger.scaling();
         } else if let Some(last) = verdict.last_slot.as_ref()
             && super::admission_scale_up::wants_warm_spare(warm_spare, true, peer_room)
@@ -543,7 +773,7 @@ impl Hub {
             // connected host has room, so one machine is asked for now, ahead of the next
             // start. The run's single flight and cooldown keep it to one; once it joins, a
             // peer has room and nothing more is asked.
-            let (trigger, _) = self.scale_up_wait(last, registry.as_ref());
+            let (trigger, _) = self.scale_up_wait(last, registry.as_deref(), held.as_deref());
             tracing::info!(
                 live = last.live,
                 max = last.max,
@@ -600,8 +830,89 @@ impl Hub {
             let reason = super::admission_redirect::Reason::OverCap;
             super::admission_redirect::log("local_not_asked", reason, None, Some(ask.who));
         }
+        // Opted in and saturated (the host-budget verdict), a create nobody here asked for in
+        // person whose measured cost does not fit the host's measured room starts nowhere here:
+        // it went to a peer above, or it is refused with where to start it (`holds_saturated`).
+        // The live count against `lanes.max_lanes` only warns (`admission_cost.rs`; Leo,
+        // 2026-12-10: "it's fine to put codex in the cloud on my mac. always.").
+        let hold_on =
+            saturated_hold_on(registry.as_deref(), machine.as_deref(), |k| std::env::var(k).ok());
+        let moved = admitted.placed.is_some() || admitted.freed.is_some();
+        let live = counted_live;
+        let max = verdict.over.as_ref().map(|o| o.max);
+        let holdable = verdict.over.is_some() && would_hold(true, true, ask, moved) && !ask.chief;
+        let cap_hold = cap::on_here(registry.as_deref(), machine.as_deref(), holdable);
+        let room = if would_hold(hold_on, busy, ask, moved) || cap_hold {
+            let family = self.admission_family(ask.harness.as_deref()).await;
+            let (roots, families) = self.usage_roots();
+            let usage = tokio::task::spawn_blocking(move || super::session_usage::sample(roots))
+                .await
+                .unwrap_or_default();
+            let measured = super::admission_cost::measured(&usage, &families);
+            let cost = super::admission_cost::cost(&family, &measured);
+            let room = super::admission_cost::Room::of(&here.health);
+            let fits = super::admission_cost::fits(&cost, &room);
+            Some((fits, super::admission_cost::describe(&family, &cost, &room)))
+        } else {
+            None
+        };
+        let fits = room.as_ref().is_none_or(|(fits, _)| *fits);
+        if chief_exempt(hold_on, busy, ask, moved) && !fits {
+            let why = shadow.get("reason").and_then(Value::as_str).unwrap_or("saturated");
+            tracing::info!(
+                caller = ask.who,
+                name = ask.name.as_deref(),
+                live,
+                max,
+                why,
+                "session/new admitted on a saturated host past its measured room: the Chief's own session is exempt from the saturated hold"
+            );
+        }
+        if let Some((fits, cost)) = room.as_ref() {
+            tracing::info!(
+                caller = ask.who,
+                live,
+                max,
+                fits,
+                "session/new measured admission: {cost}"
+            );
+        }
+        let lanes = cap::lanes(registry.as_deref(), machine.as_deref());
+        let over = cap_hold.then(|| cap::held_why(lanes, &here.health, busy, fits)).flatten();
+        if over.is_some() || (!fits && holds_saturated(hold_on, busy, ask, moved)) {
+            let suggested = peers
+                .as_ref()
+                .filter(|p| super::admission_scale_up::room_elsewhere(p).is_some())
+                .and_then(|p| p.get("pick").and_then(Value::as_str).map(str::to_owned));
+            if let Some(over) = &over {
+                tracing::warn!(
+                    caller = ask.who,
+                    live,
+                    max,
+                    over,
+                    "session/new held: at its lane cap"
+                );
+                return Err(cap::refusal(
+                    live,
+                    max.unwrap_or_default(),
+                    over,
+                    suggested.as_deref(),
+                    scaling_up,
+                ));
+            }
+            let why = shadow.get("reason").and_then(Value::as_str).unwrap_or("saturated");
+            let cost = room.as_ref().map_or("", |(_, c)| c.as_str());
+            tracing::warn!(
+                caller = ask.who,
+                live,
+                max,
+                why,
+                "session/new refused: saturated and past its measured room: {cost}"
+            );
+            return Err(saturated_refusal(live, cost, why, suggested.as_deref(), scaling_up));
+        }
         admitted.warning = match (&verdict.over, &peers) {
-            (Some(over), Some(peers)) => Some(self.over_cap_warning(over, peers, &ask, scaling_up)),
+            (Some(over), Some(peers)) => Some(self.over_cap_warning(over, peers, ask, scaling_up)),
             _ => None,
         };
         if let Some(lane) = lane.as_ref().filter(|l| l.over()) {
@@ -641,6 +952,9 @@ impl Hub {
                 };
                 warning.set("warning", json!(combined));
                 warning.set("poolPressure", super::pool_pressure::field(&pressure));
+                if held.is_some() && verdict.over.is_some() {
+                    warning.set("scaleUpHeld", json!(true));
+                }
                 admitted.warning = Some(warning);
             }
         }
@@ -657,7 +971,7 @@ impl Hub {
 
 impl Hub {
     /// The family of harness `name` (a family or profile name), or of the default harness.
-    async fn admission_family(&self, name: Option<&str>) -> String {
+    pub(crate) async fn admission_family(&self, name: Option<&str>) -> String {
         let cfg = self.config.read().await;
         let Some(name) = name.map(str::to_owned).or_else(|| cfg.default_harness.clone()) else {
             // acpmux's own default is Claude Code.
@@ -678,6 +992,9 @@ impl Hub {
             // only the hub reaches, where the suggested start would fail with `no peer`.
             .filter(|p| crate::placement::peer_down(p).is_none())
             .filter_map(|p| Candidate::peer(&p))
+            // Nor one whose registry entry gives a lane no gh or wt: a lane there strands, and
+            // a redirected start there fails for lack of gh and wt.
+            .filter(|c| crate::placement::lane_tools_missing(registry, &c.name).is_empty())
             .collect();
         let mut verdict = crate::placement::place(&peers, registry, Work::Agent);
         super::admission_scale_up::solo_pick(&mut verdict, registry);
@@ -729,9 +1046,14 @@ impl Hub {
         &self,
         over: &OverCap,
         registry: Option<&Value>,
+        held: Option<&str>,
     ) -> (super::admission_scale_up::Trigger, Option<super::admission_scale_up::ResultReceiver>)
     {
         use super::admission_scale_up::{ScaleUp, plan, workspace_of};
+        if let Some(why) = held {
+            tracing::info!(machine = over.machine, "scale-up held: {why}");
+            return (super::admission_scale_up::Trigger::Cooling, None);
+        }
         let workspace = workspace_of(&over.source);
         let Some(plan) = registry
             .and_then(|registry| plan(registry, &over.source, &over.machine, workspace.as_deref()))
@@ -827,6 +1149,10 @@ pub(crate) struct Ask<'a> {
     pub force: bool,
     pub can_force: bool,
     pub person: bool,
+    /// The create is the Chief's own session: its `_meta.acpmux.tags` declares [`CHIEF_TAG`],
+    /// from a connection on this machine (one whose `forceAdmit` would be honoured too). Never
+    /// held by the saturated hold ([`holds_saturated`]); every other cap and warning applies.
+    pub chief: bool,
     pub name: Option<String>,
     /// The caller session or the connection, for the log.
     pub who: &'a str,
@@ -856,384 +1182,6 @@ pub(crate) struct Ask<'a> {
 /// [`Ask::waiting`]: sends `_acpmux/admission_waiting`'s params to the creating connection.
 pub(crate) type Waiting<'a> = Box<dyn Fn(Value) + Send + Sync + 'a>;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The note an Auto start's caller hears when its wait begins says a machine is being added
-    /// and how long the start waits; a Web caller's names no host.
-    #[test]
-    fn the_waiting_note_says_a_machine_is_being_added() {
-        let over = OverCap { live: 9, max: 8, machine: "m".into(), source: "/r.json".into() };
-        let ask = Ask {
-            force: false,
-            can_force: false,
-            person: true,
-            name: None,
-            who: "test",
-            local: false,
-            peers: true,
-            redirect: true,
-            auto: true,
-            waiting: None,
-            harness: None,
-            caller: None,
-        };
-        let note = waiting_note(&over, &ask);
-        assert_eq!(note["scalingUp"], json!(true));
-        assert_eq!(note["live"], json!(9));
-        assert_eq!(note["maxLanes"], json!(8));
-        assert_eq!(
-            note["waitSecs"],
-            json!(super::super::admission_scale_up::AUTO_WAIT_BOUND.as_secs())
-        );
-        let text = note["warning"].as_str().unwrap();
-        assert!(text.starts_with("this machine has 9 live sessions"), "{text}");
-        assert!(text.contains("a machine is being added"), "{text}");
-    }
-
-    /// The cap counts what is resident (`residency::costs_for_cap`), not records: a
-    /// hibernated chat takes no lane, one whose agent host runs does whatever its status
-    /// (after a daemon restart every kept chat reads Idle until it is reattached), and a
-    /// resident filler is room a real start takes.
-    #[tokio::test]
-    async fn a_hibernated_session_does_not_count_toward_the_cap() {
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
-        let mut cfg: crate::config::Config = serde_json::from_value(json!({
-            "harnesses": {"fake": {"argv": ["python3", fake]}},
-            "defaultHarness": "fake",
-        }))
-        .unwrap();
-        cfg.store.mode = crate::config::StoreMode::Memory;
-        let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
-        let hub = Hub::new(cfg, store);
-        let chat = || async {
-            let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
-            hub.new_session(req).await.unwrap()
-        };
-        let (busy, asleep, restarted, filler) =
-            (chat().await, chat().await, chat().await, chat().await);
-        hub.set_status(&busy, NotWaiting::Ready);
-        hub.set_status(&filler, NotWaiting::Ready);
-        let tags = json!({"filler": "true"});
-        hub.set_tags(&filler, tags.as_object(), &[], None);
-        // Hibernated: its record stays, its harness exited (`idle.rs`, `pause.rs`). Without
-        // a harness yet the pause says `stopped`: no harness either way.
-        for idle in [&asleep, &restarted] {
-            let paused = hub.pause(idle).await;
-            assert!(paused.is_ok(), "{paused:?}");
-        }
-        hub.set_status(&asleep, NotWaiting::Idle);
-        asleep.hibernated_at.store(1, Ordering::SeqCst);
-        hub.set_status(&restarted, NotWaiting::Idle);
-        let none = std::collections::HashSet::new();
-        let (live, fillers) = hub.live_sessions(&[], &none);
-        assert_eq!(fillers, vec![filler.id.clone()]);
-        assert_eq!(live, 2, "the busy chat and the filler's room; never the hibernated one");
-        let hosted: std::collections::HashSet<String> = [restarted.id.clone()].into();
-        assert_eq!(hub.live_sessions(&[], &hosted).0, 3, "its agent host runs: it counts");
-        hub.set_status(&busy, NotWaiting::Closed);
-        assert_eq!(hub.live_sessions(&[], &hosted).0, 2, "a closed chat never counts");
-        hub.shutdown_all().await;
-    }
-
-    /// A registry that turns unreadable keeps its last good copy: a partial write
-    /// never drops the cap's warning.
-    #[test]
-    fn an_unreadable_registry_keeps_the_last_good_copy() {
-        let dir = std::env::temp_dir().join(format!("acpmux-reg-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        // Its own last good copy: the process-wide one is shared with every test that admits.
-        let mut last = None;
-        let mut read_registry = |source: &Path, set: bool| read_registry_in(&mut last, source, set);
-        let path = dir.join("fleet-registry.json");
-        std::fs::write(&path, br#"{"machines":{"m":{"max_lanes":1}}}"#).unwrap();
-        let fresh = dir.join("first-read-truncated.json");
-        std::fs::write(&fresh, br#"{"machines":"#).unwrap();
-        assert_eq!(read_registry(&fresh, false), (None, true), "no good copy yet: unreadable");
-        let good = read_registry(&path, false).0.unwrap();
-        std::fs::write(&path, br#"{"machines":{"m":"#).unwrap();
-        assert_eq!(read_registry(&path, false), (Some(good.clone()), false));
-        assert_eq!(read_registry(&dir.join("never-there.json"), false), (None, false));
-        // FLEET_REGISTRY names a file that is missing: unreadable, or its last good copy.
-        assert_eq!(read_registry(&dir.join("never-there.json"), true), (None, true));
-        std::fs::remove_file(&path).unwrap();
-        assert_eq!(read_registry(&path, true), (Some(good), false));
-        let _ = std::fs::remove_dir_all(&dir);
-        let unreadable = check(&Inputs {
-            flag: None,
-            registry: None,
-            unreadable: true,
-            source: &fresh,
-            machine: None,
-            live: 99,
-        });
-        assert_eq!(
-            (&unreadable.under_floor, &unreadable.over),
-            (&None, &None),
-            "admitted: {unreadable:?}"
-        );
-        let why = unreadable.uncapped.unwrap_or_default();
-        assert!(
-            why.contains("cannot be read") && why.contains("first-read-truncated.json"),
-            "{why}"
-        );
-    }
-
-    #[test]
-    fn a_create_whose_session_runs_counts_once() {
-        let (starting, made, gone) =
-            (Arc::new(Making::default()), Arc::new(Making::default()), Arc::new(Making::default()));
-        made.made.set("child".to_owned()).unwrap();
-        gone.made.set("ended".to_owned()).unwrap();
-        let live: std::collections::HashSet<&str> = ["parent", "child"].into();
-        // parent, child (once, not again for its create), the create still starting,
-        // and the create whose session is not live (yet, or any more).
-        assert_eq!(counted(&live, &[starting, made, gone]), 4);
-        assert_eq!(counted(&live, &[]), 2);
-    }
-
-    #[tokio::test]
-    async fn the_session_a_create_inserts_is_claimed_by_its_own_admission() {
-        let admitting = Admitting::default();
-        let made = Arc::new(Making::default());
-        admitting.0.lock().unwrap().push(made.clone());
-        let admitted = Admitted {
-            admitting: &admitting,
-            made: made.clone(),
-            warning: None,
-            placed: None,
-            freed: None,
-        };
-        claim("outside");
-        assert_eq!(made.made.get(), None, "a session inserted outside the create is not its");
-        admitted.run(async { claim("mine") }).await;
-        assert_eq!(made.made.get().map(String::as_str), Some("mine"));
-        drop(admitted);
-        assert!(admitting.0.lock().unwrap().is_empty(), "a dropped admission is no longer counted");
-    }
-
-    /// The four lane hosts as leo-workspace's registry has them.
-    fn registry() -> Value {
-        json!({
-            "origins": {
-                "huge-blue": {"hostnames": ["huge-blue"]},
-                "air-blue": {"hostnames": ["air-blue", "air-blue.local", "macbook-air"]},
-            },
-            "machines": {
-                "huge-blue": {"lanes": {"max_lanes": 12}},
-                "cmux16": {"lanes": {"max_lanes": 3}},
-                "big-red": {"lanes": {"max_lanes": 6}},
-                "air-blue": {"aliases": ["macbook-air"], "lanes": {"max_lanes": 3}},
-                "cmux-lawrence": {},
-            },
-        })
-    }
-
-    #[test]
-    fn this_machine_is_found_by_name_alias_or_origin_hostname() {
-        let r = registry();
-        assert_eq!(machine_of(&r, None, "huge-blue").as_deref(), Some("huge-blue"));
-        assert_eq!(machine_of(&r, None, "cmux16").as_deref(), Some("cmux16"));
-        assert_eq!(machine_of(&r, None, "cmux16.local").as_deref(), Some("cmux16"));
-        assert_eq!(machine_of(&r, None, "Air-Blue.local").as_deref(), Some("air-blue"));
-        assert_eq!(machine_of(&r, None, "MacBook-Air").as_deref(), Some("air-blue"));
-        assert_eq!(machine_of(&r, None, "somewhere-else"), None);
-        assert_eq!(machine_of(&r, Some("huge-blue"), "air-blue").as_deref(), Some("huge-blue"));
-        assert_eq!(machine_of(&r, Some("nowhere"), "huge-blue"), None);
-    }
-
-    #[test]
-    fn each_host_warns_at_its_own_max_lanes_and_never_refuses() {
-        // huge-blue at its 12 refused the stall reconciler's PONG (2026-10-26):
-        // a cap only warns.
-        let r = registry();
-        let source = Path::new("/r/fleet-registry.json");
-        let at = |machine: &str, live| {
-            check(&Inputs {
-                flag: None,
-                registry: Some(&r),
-                unreadable: false,
-                source,
-                machine: Some(machine),
-                live,
-            })
-        };
-        let over = |machine: &str, live, max| {
-            Some(OverCap { live, max, machine: machine.into(), source: source.into() })
-        };
-        for (machine, max) in [("huge-blue", 12), ("cmux16", 3), ("big-red", 6), ("air-blue", 3)] {
-            let last = at(machine, max as usize - 1);
-            assert_eq!((&last.under_floor, &last.over), (&None, &None), "{machine} under its cap");
-            // Taking the last free slot is marked for the warm spare, and warns nothing.
-            assert_eq!(last.last_slot, over(machine, max as usize - 1, max), "{machine} last slot");
-            assert_eq!(at(machine, max as usize - 2), Verdict::default(), "{machine} has room");
-            for live in [max as usize, 16] {
-                let v = at(machine, live);
-                assert_eq!(v.under_floor, None, "{machine} at {live}: a cap never refuses");
-                assert_eq!(v.over, over(machine, live, max), "{machine} at {live}: warned");
-            }
-        }
-        assert_eq!(at("cmux-lawrence", 50).over, None, "no lanes entry: no warning");
-        let cap = over("cmux16", 16, 3).unwrap();
-        let message = cap.warning(true, true, Some("placed on big-red: 31 GB RAM free"), false);
-        assert!(
-            message.contains("16 live sessions")
-                && message.contains("cap of 3")
-                && message.contains("lanes.max_lanes of cmux16 in /r/fleet-registry.json")
-                && message.contains("started anyway")
-                && message
-                    .contains("`acpmux new --machine auto` (placed on big-red: 31 GB RAM free)"),
-            "the warning names the count, the cap, where it comes from and a host with room: {message}"
-        );
-        assert!(cap.warning(true, true, None, false).contains("No connected host has room"));
-        let adding = cap.warning(true, true, None, true);
-        assert!(
-            adding.contains("No connected host has room")
-                && adding.contains("machine is being added"),
-            "with nowhere to go the fleet adds a machine: {adding}"
-        );
-        let web_adding = cap.warning(false, false, None, true);
-        assert!(web_adding.contains("machine is being added") && !web_adding.contains("cmux16"));
-        assert!(
-            !cap.warning(true, true, Some("placed on big-red"), true).contains("being added"),
-            "a host with room is suggested instead"
-        );
-        let peer = cap.warning(true, false, None, false);
-        assert!(!peer.contains("connected host"), "a peer hears of no peer: {peer}");
-        let web = cap.warning(false, false, None, false);
-        assert!(!web.contains("/r/"), "a Web client learns no path: {web}");
-        assert!(!web.contains("cmux16"), "nor the machine: {web}");
-    }
-
-    #[test]
-    fn one_lane_per_host_caps_at_one() {
-        let mut r = registry();
-        r["lane_place"] = json!({"one_lane_per_host": true});
-        let source = Path::new("/r/fleet-registry.json");
-        let at = |live| {
-            check(&Inputs {
-                flag: None,
-                registry: Some(&r),
-                unreadable: false,
-                source,
-                machine: Some("huge-blue"),
-                live,
-            })
-        };
-        assert_eq!(at(0).over, None, "the first lane fits");
-        assert_eq!(at(1).over.map(|o| o.max), Some(1), "a second lane is over");
-    }
-
-    #[test]
-    fn the_flag_warns_alongside_the_cap_and_without_a_registry() {
-        let r = registry();
-        let source = Path::new("");
-        let none = check(&Inputs {
-            flag: None,
-            registry: None,
-            unreadable: false,
-            source,
-            machine: None,
-            live: 99,
-        });
-        assert_eq!((none.under_floor, none.over), (None, None), "no registry: admitted");
-        let stray = check(&Inputs {
-            flag: None,
-            registry: Some(&r),
-            unreadable: false,
-            source,
-            machine: None,
-            live: 99,
-        });
-        assert_eq!(
-            (stray.under_floor, stray.over),
-            (None, None),
-            "not a registry machine: admitted"
-        );
-        let dir = std::env::temp_dir().join(format!("acpmux-admission-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let flag = dir.join("under-floor");
-        std::fs::write(&flag, "").unwrap();
-        let refusal = check(&Inputs {
-            flag: Some(&flag),
-            registry: None,
-            unreadable: false,
-            source,
-            machine: None,
-            live: 0,
-        })
-        .under_floor;
-        assert_eq!(refusal, Some(UnderFloor { flag: flag.clone() }));
-        let both = check(&Inputs {
-            flag: Some(&flag),
-            registry: Some(&r),
-            unreadable: false,
-            source,
-            machine: Some("cmux16"),
-            live: 6,
-        });
-        assert!(both.under_floor.is_some());
-        assert_eq!(both.over.unwrap().max, 3);
-        let floor = UnderFloor { flag: flag.clone() };
-        assert!(floor.warning(true).contains(&flag.display().to_string()));
-        assert!(!floor.warning(false).contains(&flag.display().to_string()));
-        let missing = dir.join("absent");
-        let verdict = check(&Inputs {
-            flag: Some(&missing),
-            registry: Some(&r),
-            unreadable: false,
-            source,
-            machine: Some("huge-blue"),
-            live: 0,
-        });
-        assert_eq!(verdict, Verdict::default());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn auto_waits_for_the_provider_machine_join_but_falls_back_safely() {
-        use crate::peer_states::{Observed, PeerStates};
-        use crate::protocol::peer_state::MachineLink;
-        use std::time::Duration;
-
-        // A spawned wait needs a 'static borrow; the test leaks its two small tables.
-        let states: &'static PeerStates = Box::leak(Box::default());
-        let (sender, receiver) = tokio::sync::watch::channel(None);
-        let task = tokio::spawn(wait_for_scale_up(
-            receiver,
-            states,
-            states.subscribe(),
-            Duration::from_secs(10),
-        ));
-        sender.send(Some(Some("new-machine".into()))).unwrap();
-        states.register("other-machine", 1, Observed::new(MachineLink::Connected, None, None));
-        tokio::task::yield_now().await;
-        assert!(!task.is_finished(), "an unrelated peer does not satisfy the wait");
-        states.register("new-machine", 1, Observed::new(MachineLink::Connected, None, None));
-        assert!(task.await.unwrap(), "a connected machine is used for placement");
-
-        let states: &'static PeerStates = Box::leak(Box::default());
-        let (_sender, receiver) = tokio::sync::watch::channel(None);
-        let joined = tokio::spawn(wait_for_scale_up(
-            receiver,
-            states,
-            states.subscribe(),
-            Duration::from_secs(10),
-        ));
-        tokio::task::yield_now().await;
-        tokio::time::advance(Duration::from_secs(10)).await;
-        assert!(!joined.await.unwrap(), "the bound falls back to the existing over-cap start");
-
-        let states = PeerStates::default();
-        let (sender, receiver) = tokio::sync::watch::channel(None);
-        let _ = sender.send(Some(None));
-        let failed =
-            wait_for_scale_up(receiver, &states, states.subscribe(), Duration::from_secs(1)).await;
-        assert!(!failed, "a provider failure falls back immediately");
-
-        assert!(!should_wait_for_scale_up(false, true), "an explicit machine never waits");
-        assert!(should_wait_for_scale_up(true, true), "a movable create waits with no room");
-        assert!(!should_wait_for_scale_up(true, false), "a peer with room takes it at once");
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "admission_tests.rs"]
+mod tests;

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 pub const PALETTE_INDICES: [i64; 6] = [1, 2, 3, 4, 5, 6];
 
 /// Swift's `.whitespaces` set: tab and Unicode general category Zs.
-fn is_swift_whitespace(c: char) -> bool {
+pub(crate) fn is_swift_whitespace(c: char) -> bool {
     matches!(
         c,
         '\t' | ' ' | '\u{00A0}' | '\u{1680}' | '\u{2000}'
@@ -17,7 +17,7 @@ fn is_swift_whitespace(c: char) -> bool {
 }
 
 /// Swift's `Character.isNewline`.
-fn is_swift_newline(c: char) -> bool {
+pub(crate) fn is_swift_newline(c: char) -> bool {
     matches!(c, '\n' | '\u{0B}' | '\u{0C}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 

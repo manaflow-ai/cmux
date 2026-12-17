@@ -13,7 +13,7 @@
 //! `structuredContent.status` `running`, `ok` or `failed`. `bg_start` asks the daemon to tell
 //! the chat when the task ends (`notify`, on unless false; `hub/bg_notify.rs`).
 //!
-//! `run_wait` is a `bg_start` the server writes: one blocking `glaeda-gh wait` (the machine's one
+//! `run_wait` is a `bg_start` the server writes: one blocking `cmux-gh wait` (the machine's one
 //! GitHub poller, which waits on PR events where GitHub grants them), else `gh run watch` or `gh pr checks
 //! --watch` (one per target for every chat on the machine, `SHARED_WATCH`), under the daemon, then the failed jobs read once, and the outcome printed last, which
 //! the task's summary is (`resultLine`), so the chat wakes once with "... passed" or "... failed:
@@ -38,39 +38,39 @@ use std::sync::Arc;
 pub(super) const TOOLS: [&str; 5] = ["bg_start", "bg_list", "bg_output", "bg_stop", "run_wait"];
 
 pub(super) fn tools() -> Vec<Value> {
-    let id =
-        json!({"type": "string", "description": "The task's id, as bg_start or bg_list gave it."});
-    let description = json!({"type": "string", "description": "A few words on what this call is for; titles the call."});
+    let id = json!({"type": "string", "description": "A task id (bg-...) from bg_start."});
+    let description =
+        json!({"type": "string", "description": "A few words on this call; titles it."});
     vec![
-        json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id immediately, and not the command or description you just sent (bg_list and bg_output read a stored command back). Use bg_output to read it.",
+        json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id at once, not your command (bg_list reads it back). Read it with bg_output.",
             "inputSchema": {"type": "object", "properties": {
-                "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh)."},
+                "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh). To wait on a file, PID or time, use wait_for (else cmux-gh wait); on a task or checks, run_wait."},
                 "cwd": {"type": "string", "description": "Working directory (default: chat folder)."},
-                "description": {"type": "string", "description": "Short task title for listings, output and completion."},
+                "description": {"type": "string", "description": "Short task title for listings and its end."},
                 "notify": {"type": "boolean", "description": "Send exit status and last lines when it ends (default true); a running turn reads it at its next tool step."},
-                "class": {"type": "string", "enum": ["task", "filler"], "description": "filler: work nobody waits on (a cache warm, an index, a soak) runs only on CPU nothing else wants, where the host turns CPU classes on. Default task."}},
+                "class": {"type": "string", "enum": ["task", "filler"], "description": "filler: work nobody waits on (a cache warm, an index) runs only on idle CPU, where the host has CPU classes. Default task."}},
                 "required": ["command"]}}),
-        json!({"name": "bg_list", "description": "Your background tasks (a subagent sees its own), newest 30 first, one line each: id, state, exit code, age, command (cut). The last line says how many more and how to page. Other callers' tasks are counted, not listed, unless all; they are not yours to stop.",
+        json!({"name": "bg_list", "description": "Your background tasks (a subagent sees its own), newest 30 first, one line each: id, state, exit code, age, command (cut); the last line says how to page. Others' tasks are counted, not listed, unless all.",
             "inputSchema": {"type": "object", "properties": {"description": description,
                 "all": {"type": "boolean", "description": "Every task of this chat, with who started it."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Default 30."},
                 "offset": {"type": "integer", "minimum": 0, "description": "Newest to skip (paging)."},
                 "state": {"type": "string", "enum": ["running", "exited", "stopped", "killed", "lost", "ok", "failed"], "description": "Only this state or outcome."},
                 "full": {"type": "boolean", "description": "Whole commands and output tails."}}}}),
-        json!({"name": "bg_output", "description": "Read the last 64 KiB by default. Pass nextByte as fromByte to continue. skippedBytes counts output lost beyond the newest 8 MiB. Text, no base64 copy.",
+        json!({"name": "bg_output", "description": "The last 64 KiB by default; pass nextByte as fromByte to continue. skippedBytes counts output lost beyond the newest 8 MiB. Text, no base64.",
             "inputSchema": {"type": "object", "properties": {"id": id, "description": description,
                 "fromByte": {"type": "integer", "minimum": 0},
                 "maxBytes": {"type": "integer", "minimum": 1, "maximum": 1048576}},
                 "required": ["id"]}}),
-        json!({"name": "bg_stop", "description": "Stop a background task you started: SIGTERM to all its processes, SIGKILL to any left after 5 s; returns once it ended (at once for a task that ends on SIGTERM). Another caller's task is refused, naming who started it.",
+        json!({"name": "bg_stop", "description": "Stop a background task you started: SIGTERM to all its processes, SIGKILL to any left after 5 s; returns once it ended. Another caller's task is refused, naming who started it.",
             "inputSchema": {"type": "object", "properties": {"id": id, "description": description,
-                "force_other_owner": {"type": "boolean", "description": "Stop another caller's task: only when its owner asked or is gone, never as cleanup."}},
+                "force_other_owner": {"type": "boolean", "description": "Another caller's task: only if its owner asked or is gone, never as cleanup."}},
                 "required": ["id"]}}),
-        json!({"name": "run_wait", "description": "Wait in the background for a GitHub Actions run or a PR's checks (one shared poller; needs gh) and get one message when done: passed, or failed naming the jobs. Returns a task id at once. With id (bg-...) and timeoutSeconds instead, blocks until that task ends (max 1800 s) and answers as bg_output.",
+        json!({"name": "run_wait", "description": "Wait in the background for a GitHub Actions run or a PR's checks (needs gh); one message when done: passed, failed naming the jobs, or timed out (1800 s). Returns a task id at once. With id (bg-...), waits for that task, answering as bg_output.",
             "inputSchema": {"type": "object", "properties": {
                 "repo": {"type": "string", "description": "OWNER/REPO."},
                 "id": {"type": "string", "description": "Instead of repo: a task id (bg-...)."},
-                "timeoutSeconds": {"type": "number", "minimum": 0, "description": "With id: how long to block (max 1800)."},
+                "timeoutSeconds": {"type": "number", "minimum": 0, "description": "With id: seconds to wait (default 600, max 1800, 0 reads at once)."},
                 "run": {"type": "integer", "minimum": 1, "description": "The Actions run id to wait for."},
                 "pr": {"type": "integer", "minimum": 1, "description": "Instead of run: the PR whose checks to wait for."},
                 "sha": {"type": "string", "description": "With pr: the head the checks must be for; another head fails."},
@@ -90,12 +90,7 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
         _ => return error_result("arguments must be an object".to_owned()),
     };
     params.set("sessionId", json!(session));
-    // A background task's id given to run_wait (`{"id": "bg-..."}`): run_wait waits for GitHub,
-    // and a bg task's end already comes as a message, so read it as bg_output does and say so.
-    // With a timeout (`{"id": "bg-...", "timeoutSeconds": 900}`), it first blocks until the task
-    // ends or the bound passes (`TaskWait`), and says which.
-    let mut note = None;
-    let mut waited = None;
+    let mut task_wait = None;
     let name = match bg_task_given_to_run_wait(name, &params) {
         Some(task) => {
             let bound = match TaskWait::of(&params) {
@@ -107,17 +102,11 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
             if let Some(sub) = sub {
                 params.set("callerSubagent", sub);
             }
-            note = Some(match bound {
-                None => format!(
-                    "run_wait waits for a GitHub run or pull request (repo with run or pr); {task} is a background task, whose end comes to this chat as one message, so there is nothing to wait on. Its output so far, as bg_output {{\"id\": \"{task}\"}} reads it:"
-                ),
-                Some(bound) => {
-                    let waited_for = bound.wait(daemon, &params).await;
-                    let line = bound.line(&task, waited_for);
-                    waited = Some((bound, waited_for));
-                    line
-                }
-            });
+            if let Some(bound) = bound {
+                let millis = u64::try_from(bound.bound.as_millis()).unwrap_or(u64::MAX).max(1);
+                params.set("waitMs", json!(millis));
+            }
+            task_wait = Some((task, bound));
             "bg_output"
         }
         None => name,
@@ -135,6 +124,7 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
         let sub = params.get("callerSubagent").cloned().unwrap_or(Value::Null);
         params = json!({"sessionId": session, "command": wait.script(),
             "description": wait.description, "notify": true, "resultLine": true,
+            "timeoutSeconds": crate::bg_run::MAX_TIMEOUT_SECONDS,
             "callerSubagent": sub});
         return match daemon.request(method::MUX_BG_START, params).await {
             Ok(r) => {
@@ -192,7 +182,26 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
         },
         _ => None,
     };
-    match daemon.request(m, params).await {
+    // timeout: every bg tool answers from the daemon's own state at once; one that does not in
+    // BG_CALL_BOUND is stuck (2026-11-25: a bg_output held a lane's turn for 4 h), so it fails and
+    // the turn goes on.
+    let started = tokio::time::Instant::now();
+    let call_bound = task_wait
+        .as_ref()
+        .and_then(|(_, wait)| *wait)
+        .map_or(BG_CALL_BOUND, |wait| wait.bound + BG_CALL_BOUND);
+    let reply = match tokio::time::timeout(call_bound, daemon.request(m, params)).await {
+        Ok(reply) => reply,
+        Err(_) => {
+            // retry-prompt-ok: an MCP tool result the agent reads; a bg_start or bg_stop that did
+            // not answer may have applied, so calling it again is the agent's choice.
+            return error_result(format!(
+                "{name} did not answer within {} s; try again, or read the task with bg_list",
+                call_bound.as_secs()
+            ));
+        }
+    };
+    match reply {
         Ok(r) => {
             let (line, status) = outcome(name, &r);
             if let Some(page) = page {
@@ -201,17 +210,25 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
                 structured.set("status", json!(status));
                 return ok(format!("{line}\n{text}").trim_end().to_owned(), structured);
             }
+            // Read before `trim_echo`, which drops `notify: true` as a default field: the check
+            // below read it after, so a subagent's start never said where its end goes (#55308).
+            let notifies = r.get("notify") == Some(&json!(true));
             let mut structured = r;
             trim_echo(name, &mut structured);
             structured.set("summary", json!(line));
             structured.set("status", json!(status));
             let mut text = format!("{line}\n{}", summary(name, &structured)).trim_end().to_owned();
-            if let Some(note) = &note {
-                text = format!("{note}\n{text}");
+            if let Some((task, bound)) = task_wait {
                 structured.set("redirectedFrom", json!("run_wait"));
-            }
-            if let Some((bound, waited)) = &waited {
-                structured.set("wait", bound.view(*waited));
+                if let Some(bound) = bound {
+                    let running =
+                        structured.get("state").and_then(Value::as_str) == Some("running");
+                    let elapsed = (started.elapsed(), running);
+                    text = format!("{}\n{text}", bound.line(&task, elapsed));
+                    structured.set("wait", bound.view(elapsed));
+                } else {
+                    text = format!("{}\n{text}", task_read_note(&task));
+                }
             }
             if let Some((given, stage)) = &dropped {
                 let notice = dropped_stage_notice(stage);
@@ -221,18 +238,41 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
                 structured.set("droppedStage", json!(stage));
                 structured.set("commandAsGiven", json!(given));
             }
-            if by_subagent && name == "bg_start" && structured.get("notify") == Some(&json!(true)) {
+            if name == "bg_start"
+                && let Some(why) = structured.get("exitWarning").and_then(Value::as_str)
+            {
+                text.push_str(&format!("\n{}", exit_warning_text(why)));
+            }
+            if by_subagent && name == "bg_start" && notifies {
                 text.push_str(&format!("\n{SUBAGENT_END}"));
                 // Claude Code shows the structured result, not the text, when there is one.
                 structured.set("endMessage", json!(SUBAGENT_END));
             }
             ok(text, structured)
         }
-        Err(e) => match &note {
-            Some(note) => error_result(format!("{note}\n{e:#}")),
+        // A task run_wait could not read still names what it is and the tool that reads it, so
+        // the agent's next call is bg_output, not run_wait again with a repo.
+        Err(e) => match task_wait {
+            Some((task, _)) => error_result(format!("{}\n{e:#}", task_read_note(&task))),
             None => refusal(e),
         },
     }
+}
+
+/// What a `run_wait` given a background task says when it does not wait (no bound, or the read
+/// failed): run_wait waits for GitHub, and that task's end already comes as a message.
+fn task_read_note(task: &str) -> String {
+    format!(
+        "run_wait waits for a GitHub run or pull request (repo with run or pr); {task} is a background task, whose end comes to this chat as one message. As bg_output {{\"id\": \"{task}\"}} reads it:"
+    )
+}
+
+/// What a `bg_start` result says when its command may hide a failure (`bg_exit_masking`): it
+/// still runs, and its end message will carry the same reason.
+fn exit_warning_text(why: &str) -> String {
+    format!(
+        "Warning: this command's exit may not be its own ({why}). It runs as given, and its end message says so. To keep its exit, end on the command itself (or `exit` with its status), drop `|| true`, and put `set -o pipefail;` before a pipe."
+    )
 }
 
 /// The background task id a `run_wait` call gives: a `bg-` value under `id`, `task`, `taskId`,
@@ -245,17 +285,18 @@ fn bg_task_given_to_run_wait(name: &str, params: &Value) -> Option<String> {
         return None;
     }
     ["id", "task", "taskId", "task_id", "run"].iter().find_map(|k| {
-        let v = params.get(*k)?.as_str()?.trim();
-        v.starts_with("bg-").then(|| v.to_owned())
+        let v = crate::bg_hook::task_id_from_ref(params.get(*k)?.as_str()?);
+        v.starts_with("bg-").then_some(v)
     })
 }
 
+/// The most one bg tool call (`bg_start`, `bg_list`, `bg_output`, `bg_stop`) waits for the daemon.
+const BG_CALL_BOUND: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The most a `run_wait` on a background task blocks (`timeoutSeconds`); a longer bound is
 /// clamped to it, and the result says so.
-const TASK_WAIT_MAX: std::time::Duration = std::time::Duration::from_secs(1800);
-/// The first and the longest pause between two reads of the task's state while it runs.
-const TASK_LOOK_FIRST: std::time::Duration = std::time::Duration::from_millis(100);
-const TASK_LOOK_MAX: std::time::Duration = std::time::Duration::from_secs(2);
+pub(crate) const TASK_WAIT_MAX: std::time::Duration = std::time::Duration::from_secs(1800);
+const TASK_WAIT_DEFAULT_S: u64 = 600;
 
 /// How long a `run_wait` given a background task blocks for it to end: the bound the call gave
 /// under `timeoutSeconds`, `timeout` or `timeout_seconds` (seconds, a number or a numeric
@@ -269,53 +310,31 @@ struct TaskWait {
 }
 
 impl TaskWait {
-    /// The call's bound; `None` when it gives none (or 0), so the task is read at once.
+    /// The call's bound; zero reads at once, and an omitted bound waits ten minutes.
     fn of(params: &Value) -> Result<Option<Self>, String> {
-        let Some((key, v)) = ["timeoutSeconds", "timeout", "timeout_seconds"]
+        let asked = if let Some((key, v)) = ["timeoutSeconds", "timeout", "timeout_seconds"]
             .iter()
             .find_map(|k| params.get(*k).filter(|v| !v.is_null()).map(|v| (*k, v)))
-        else {
-            return Ok(None);
+        {
+            let asked = match v {
+                Value::String(s) => s.trim().trim_end_matches('s').parse::<f64>().ok(),
+                v => v.as_f64(),
+            };
+            asked.filter(|a| a.is_finite() && *a >= 0.0).ok_or_else(|| {
+                format!("{key} must be a number of seconds, 0 or more (it was {v})")
+            })?
+        } else {
+            TASK_WAIT_DEFAULT_S as f64
         };
-        let asked = match v {
-            Value::String(s) => s.trim().trim_end_matches('s').parse::<f64>().ok(),
-            v => v.as_f64(),
-        };
-        let asked = asked
-            .filter(|a| a.is_finite() && *a >= 0.0)
-            .ok_or_else(|| format!("{key} must be a number of seconds, 0 or more (it was {v})"))?;
         if asked == 0.0 {
             return Ok(None);
         }
-        let bound = std::time::Duration::from_secs_f64(asked).min(TASK_WAIT_MAX);
+        let bound = std::time::Duration::from_secs_f64(asked.min(TASK_WAIT_MAX.as_secs_f64()));
         Ok(Some(Self { asked, bound }))
     }
 
     fn clamped(&self) -> bool {
-        std::time::Duration::from_secs_f64(self.asked) > self.bound
-    }
-
-    /// Blocks until the task `params` names is no longer running or the bound passes: how long
-    /// it waited, and whether it timed out with the task still running. A read the daemon
-    /// refuses (no such task) ends the wait at once: the read after it says why.
-    async fn wait(&self, daemon: &Arc<Client>, params: &Value) -> (std::time::Duration, bool) {
-        let start = tokio::time::Instant::now();
-        let deadline = start + self.bound;
-        let mut look = params.clone();
-        look.set("maxBytes", json!(1));
-        let mut pause = TASK_LOOK_FIRST;
-        loop {
-            let running = match daemon.request(method::MUX_BG_OUTPUT, look.clone()).await {
-                Ok(r) => r.get("state").and_then(Value::as_str) == Some("running"),
-                Err(_) => return (start.elapsed(), false),
-            };
-            let now = tokio::time::Instant::now();
-            if !running || now >= deadline {
-                return (now - start, running);
-            }
-            tokio::time::sleep(pause.min(deadline - now)).await;
-            pause = (pause * 2).min(TASK_LOOK_MAX);
-        }
+        self.asked > TASK_WAIT_MAX.as_secs_f64()
     }
 
     /// The line the result starts with: how the wait ended, and a clamp when there was one.
@@ -499,7 +518,7 @@ fn dropped_stage_notice(stage: &str) -> String {
 /// and never with a heredoc or a backtick anywhere in the command. A `tail -f` (following IS
 /// progress) and a `tail` or `head` that is not the final stage (the caller's own filter) are left
 /// alone.
-fn without_trailing_truncation(command: &str) -> Option<(String, String)> {
+pub(crate) fn without_trailing_truncation(command: &str) -> Option<(String, String)> {
     // A heredoc's body is data, not pipeline: its text may hold anything.
     if command.contains("<<") {
         return None;
@@ -589,7 +608,7 @@ fn truncating_stage(stage: &str) -> Option<String> {
     Some(stage.to_owned())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
 
@@ -776,7 +795,10 @@ mod tests {
         assert_eq!((b.bound.as_secs(), b.clamped()), (900, false));
         assert_eq!(of(json!({"timeout": "60"})).unwrap().unwrap().bound.as_secs(), 60);
         assert_eq!(of(json!({"timeout_seconds": 1.5})).unwrap().unwrap().bound.as_millis(), 1500);
-        assert_eq!(of(json!({"id": "bg-1"})).unwrap(), None);
+        assert_eq!(
+            of(json!({"id": "bg-1"})).unwrap().unwrap().bound.as_secs(),
+            TASK_WAIT_DEFAULT_S
+        );
         assert_eq!(of(json!({"timeoutSeconds": 0})).unwrap(), None);
         let long = of(json!({"timeoutSeconds": 7200})).unwrap().unwrap();
         assert_eq!((long.bound, long.clamped()), (TASK_WAIT_MAX, true));
@@ -853,7 +875,7 @@ esac
         std::fs::write(&gh, fake).unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        // Only the fakes and the base tools: a host's own glaeda-gh must not answer for the fake gh.
+        // Only the fakes and the base tools: a host's own cmux-gh must not answer for the fake gh.
         let path = format!("{}:/usr/bin:/bin", dir.path().display());
         let run = |args: Value| {
             let script = RunWait::of(&args).unwrap().script();
@@ -888,16 +910,29 @@ esac
         assert!(calls.contains("run watch 7 --repo o/r --exit-status"), "{calls}");
     }
 
-    /// With glaeda-gh on PATH the wait is its daemon's (one poller for every session, PR events where GitHub
-    /// grants them), pinned to the head it read; a daemon that is down (exit 3) or a glaeda-gh too old for the
+    /// A start whose command may hide its exit says why and how to keep it.
+    #[test]
+    fn a_masked_start_says_why_and_how_to_keep_its_exit() {
+        let text = exit_warning_text("|| true hides a failure");
+        assert!(
+            text.starts_with(
+                "Warning: this command's exit may not be its own (|| true hides a failure)."
+            ),
+            "{text}"
+        );
+        assert!(text.contains("set -o pipefail"), "{text}");
+    }
+
+    /// With cmux-gh on PATH the wait is its daemon's (one poller for every session, PR events where GitHub
+    /// grants them), pinned to the head it read; a daemon that is down (exit 3) or a cmux-gh too old for the
     /// arguments (64) falls back to the gh watch, so the wait never gets less reliable.
-    // Shell-script stand-ins for gh and glaeda-gh run through `sh`: unix only.
+    // Shell-script stand-ins for gh and cmux-gh run through `sh`: unix only.
     #[cfg(unix)]
     #[test]
-    fn run_wait_waits_through_glaeda_gh_and_falls_back_to_gh() {
-        let dir = cmux_unix_socket::short_test_dir("run-wait-glaeda");
+    fn run_wait_waits_through_cmux_gh_and_falls_back_to_gh() {
+        let dir = cmux_unix_socket::short_test_dir("run-wait-cmux");
         let calls = dir.path().join("calls");
-        let rc = dir.path().join("glaeda-rc");
+        let rc = dir.path().join("cmux-rc");
         let gh = format!(
             r#"#!/bin/sh
 echo "gh $*" >> '{calls}'
@@ -911,13 +946,13 @@ esac
 "#,
             calls = calls.display()
         );
-        let glaeda = format!(
-            "#!/bin/sh\necho \"glaeda-gh $*\" >> '{}'\nexit $(cat '{}')\n",
+        let cmux = format!(
+            "#!/bin/sh\necho \"cmux-gh $*\" >> '{}'\nexit $(cat '{}')\n",
             calls.display(),
             rc.display()
         );
         use std::os::unix::fs::PermissionsExt;
-        for (name, body) in [("gh", gh), ("glaeda-gh", glaeda)] {
+        for (name, body) in [("gh", gh), ("cmux-gh", cmux)] {
             let file = dir.path().join(name);
             std::fs::write(&file, body).unwrap();
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -941,11 +976,10 @@ esac
         let (code, last, calls) = run(pr.clone(), "0");
         assert_eq!((code, last.as_str()), (Some(0), "Checks of o/r#3 passed"), "{calls}");
         assert!(
-            calls
-                .contains("glaeda-gh wait pr o/r#3 --sha 0123456789abcdef0123456789abcdef01234567"),
+            calls.contains("cmux-gh wait pr o/r#3 --sha 0123456789abcdef0123456789abcdef01234567"),
             "{calls}"
         );
-        assert!(!calls.contains("--watch"), "glaeda-gh waited: no gh poll: {calls}");
+        assert!(!calls.contains("--watch"), "cmux-gh waited: no gh poll: {calls}");
         let (code, last, calls) = run(pr.clone(), "4");
         assert_eq!(code, Some(4), "{calls}");
         assert!(last.contains("failed") && last.contains("conflicts with its base"), "{last}");
@@ -957,7 +991,7 @@ esac
         }
         let (code, last, calls) = run(json!({"repo": "o/r", "run": 7}), "0");
         assert_eq!((code, last.as_str()), (Some(0), "Actions run 7 in o/r passed"), "{calls}");
-        assert!(calls.contains("glaeda-gh wait run o/r/7"), "{calls}");
+        assert!(calls.contains("cmux-gh wait run o/r/7"), "{calls}");
         assert!(!calls.contains("run watch"), "{calls}");
         let (code, _, calls) = run(json!({"repo": "o/r", "run": 7}), "3");
         assert_eq!(code, Some(0), "{calls}");
@@ -990,10 +1024,10 @@ esac
             refusal = refusal.display(),
             refused = refused.display()
         );
-        let glaeda = format!("#!/bin/sh\necho \"glaeda-gh $*\" >> '{}'\nexit 0\n", calls.display());
+        let cmux = format!("#!/bin/sh\necho \"cmux-gh $*\" >> '{}'\nexit 0\n", calls.display());
         let sleep = format!("#!/bin/sh\necho \"sleep $*\" >> '{}'\n", calls.display());
         use std::os::unix::fs::PermissionsExt;
-        for (name, body) in [("gh", gh), ("glaeda-gh", glaeda), ("sleep", sleep)] {
+        for (name, body) in [("gh", gh), ("cmux-gh", cmux), ("sleep", sleep)] {
             let file = dir.path().join(name);
             std::fs::write(&file, body).unwrap();
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1038,7 +1072,7 @@ esac
         assert_eq!((code, last.as_str()), (Some(0), "Checks of o/r#3 passed"), "{calls}");
         let slept = sleeps(&calls);
         assert!(slept.len() == 1 && (60..=140).contains(&slept[0]), "{calls}");
-        assert!(calls.contains("glaeda-gh wait pr o/r#3 --sha 0123456789abcdef"), "{calls}");
+        assert!(calls.contains("cmux-gh wait pr o/r#3 --sha 0123456789abcdef"), "{calls}");
 
         let passed = format!(
             "gh-quota: refused: GitHub's REST rate limit is spent for read-pool until {} (reset)",
@@ -1058,15 +1092,15 @@ esac
             last,
             "Checks of o/r#3 failed: its head could not be read (gh-quota: refused: a jobs sweep is forbidden)"
         );
-        assert!(sleeps(&calls).is_empty() && !calls.contains("glaeda-gh"), "{calls}");
+        assert!(sleeps(&calls).is_empty() && !calls.contains("cmux-gh"), "{calls}");
     }
 
-    /// With no glaeda-gh, chats waiting for the same pull request share one `gh` watch: the second
+    /// With no cmux-gh, chats waiting for the same pull request share one `gh` watch: the second
     /// waiter makes no GitHub call and takes the first's outcome; a lock left by a waiter that died is
     /// taken over, so that wait still polls once and ends on its outcome.
     #[cfg(unix)]
     #[test]
-    fn run_wait_without_glaeda_gh_shares_one_gh_watch_per_target() {
+    fn run_wait_without_cmux_gh_shares_one_gh_watch_per_target() {
         let dir = cmux_unix_socket::short_test_dir("run-wait-share");
         let calls = dir.path().join("calls");
         let gh = format!(
@@ -1243,7 +1277,7 @@ impl RunWait {
         match &self.target {
             Target::Run(run) => {
                 let name = format!("Actions run {run} in {repo}");
-                lines.push(glaeda_wait(&format!("run {repo}/{run}")));
+                lines.push(cmux_wait(&format!("run {repo}/{run}")));
                 lines.push(SHARED_WATCH.to_owned());
                 lines.push(format!("case $rc in 3|64) shared_watch \"run {repo}/{run}\" gh run watch {run} --repo {repo} --exit-status --interval {GH_INTERVAL_S} ;; esac"));
                 lines.push(format!("gh run view {run} --repo {repo} --json conclusion,url --jq '\"conclusion: \" + (.conclusion // \"none\") + \"  \" + .url'"));
@@ -1261,7 +1295,7 @@ impl RunWait {
                     lines.push(format!("case \"$head\" in {sha}*) ;; *) echo \"{name} failed: its head is $head, not {sha}\"; exit 2;; esac"));
                 }
                 let pin = if sha.is_some() { " --sha \"$head\"" } else { "" };
-                lines.push(glaeda_wait(&format!("pr {repo}#{number}{pin}")));
+                lines.push(cmux_wait(&format!("pr {repo}#{number}{pin}")));
                 lines.push(SHARED_WATCH.to_owned());
                 let key = if sha.is_some() {
                     format!("pr {repo}#{number} $head")
@@ -1283,34 +1317,37 @@ impl RunWait {
     }
 }
 
-/// How often the gh fallback (no glaeda-gh, or one that refused) reads the run or the checks: each
+/// How often the gh fallback (no cmux-gh, or one that refused) reads the run or the checks: each
 /// read spends the login's own REST quota (about 2 to 3 calls), so 120 s keeps one watcher near 60
 /// to 90 calls an hour, where 30 s spent about 240 to 360 (Leo, 2026-11-17, on the Claude desktop app
 /// showing a GitHub rate limit: "this is... interesting. so claude desktop shows rate limit on hover
 /// of the github links sometimes...").
 const GH_INTERVAL_S: u64 = 120;
 
-/// The wait itself, through glaeda-gh when it is installed: its daemon is the one poller for every session
+/// The wait itself, through cmux-gh when it is installed: its daemon is the one poller for every session
 /// on the machine and waits on GitHub's pull request events (`gh event listen`) where the account has
 /// access, so this task makes no GitHub calls while it waits. `rc` 3 (its daemon is down) or 64 (a
-/// glaeda-gh too old for these arguments), or no glaeda-gh, leaves the caller's `gh` watch to run instead;
+/// cmux-gh too old for these arguments), or no cmux-gh, leaves the caller's `gh` watch to run instead;
 /// `why` names an outcome other than pass or fail. TARGET is `run OWNER/REPO/ID` or `pr OWNER/REPO#N`
 /// (with `--sha "$head"`), every value checked by `RunWait::of`.
-fn glaeda_wait(target: &str) -> String {
+fn cmux_wait(target: &str) -> String {
+    let timeout = crate::bg_run::MAX_TIMEOUT_SECONDS;
     format!(
-        "if command -v glaeda-gh >/dev/null 2>&1; then glaeda-gh wait {target} --timeout 21600 >/dev/null 2>&1; rc=$?; else rc=3; fi\n\
-         case $rc in 2) why='timed out after 6 h' ;; 4) why='conflicts with its base' ;; 6) why='no check ever reported' ;; 7) why='inconclusive' ;; esac"
+        "if command -v cmux-gh >/dev/null 2>&1; then cmux-gh wait {target} --timeout {timeout} >/dev/null 2>&1; rc=$?; \
+         elif command -v glaeda-gh >/dev/null 2>&1; then glaeda-gh wait {target} --timeout {timeout} >/dev/null 2>&1; rc=$?; \
+         else rc=3; fi\n\
+         case $rc in 2) why='timed out after {timeout} s' ;; 4) why='conflicts with its base' ;; 6) why='no check ever reported' ;; 7) why='inconclusive' ;; esac"
     )
 }
 
-/// `shared_watch KEY CMD...`: the `gh` watch of a machine with no glaeda-gh (or one whose daemon is
+/// `shared_watch KEY CMD...`: the `gh` watch of a machine with no cmux-gh (or one whose daemon is
 /// down), shared by every chat on the machine that waits for the same KEY (`run OWNER/REPO/ID`, or
 /// `pr OWNER/REPO#N [HEAD]`). The first waiter takes the lock, a symlink whose target is its pid
 /// (`ln -s` makes it atomically or fails), runs CMD, and writes its exit code with the time it
 /// ended; every other waiter reads GitHub not at all, checks every 5 s that the lock's pid lives,
 /// and takes the outcome once it is newer than its own start. A waiter whose leader died (stopped,
 /// killed, the machine slept) removes the stale lock and becomes the leader, so a wait is never
-/// less reliable than its own poll. This is glaeda-gh's one-poller-per-machine for a paying user or
+/// less reliable than its own poll. This is cmux-gh's one-poller-per-machine for a paying user or
 /// a teammate who never installed it (Leo, ask-922dfe5e36: "we need to be able to make sure
 /// arbitrary paying users/teammates can properly use it with the way that we properly use it"):
 /// ten sessions waiting on one pull request spent ten logins' worth of polls on one login before.
@@ -1335,12 +1372,12 @@ const SHARED_WATCH: &str = r#"shared_watch() {
 }"#;
 
 /// How long a refused head read waits at most for the quota to come back: the wait's own bound.
-const HEAD_READ_DEADLINE_S: u64 = 21600;
+const HEAD_READ_DEADLINE_S: u64 = crate::bg_run::MAX_TIMEOUT_SECONDS;
 
 /// `read_head`: sets `head` from READ (the `gh pr view` of the pinned pull request). A read the
 /// shared quota refused with its reset time (gh-quota exit 3, "... spent for read-pool until
 /// 06:26Z (reset)", or the broker's "retry after N s") sleeps until that reset and reads again,
-/// within the wait's own 6 h bound, instead of ending the wait on a false failure (cmuxterm-hq#16309
+/// within the wait's own bound, instead of ending the wait on a false failure (cmuxterm-hq#16309
 /// and #16265 twice in 10 minutes, 2026-11-21). Any other refusal, or a reset past the bound, returns
 /// false with `refusal` set to the read's last stderr line. A reset time already passed (the quota's
 /// reset slips) reads again after 60 s.

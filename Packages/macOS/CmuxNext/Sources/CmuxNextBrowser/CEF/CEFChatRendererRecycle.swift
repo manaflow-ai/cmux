@@ -77,17 +77,27 @@ public struct CEFChatRendererRecycle {
         !appActive || secondsSinceInput >= idleInput
     }
 
+    /// Why a chat the person can see keeps the renderer (``tabPage(key:newTab:reservedUntouched:exemption:shown:inSight:)``).
+    public static let inSightReason = "a chat in sight"
+
     /// One agent tab's page (the App reads the rest): a New Tab page goes only as the untouched reserved one (the
     /// next Cmd-N's, which comes back in the fresh renderer); a chat goes unless the hidden-page policy keeps it
-    /// (`exemption`).
-    public static func tabPage(key: String, newTab: Bool, reservedUntouched: Bool, exemption: String?, shown: Bool) -> Page {
+    /// (`exemption`) or the person can see it (`inSight`: its window is on screen, not miniaturized and not
+    /// occluded). Leo, 2026-11-29: "every now and then the entire chat re-renders": a recycle rebuilt the chat he
+    /// was reading because 30 s without input read as away. A chat in sight defers the recycle until it is out of
+    /// sight; `shown` chats out of sight (an occluded or miniaturized window) are still built again after it.
+    public static func tabPage(key: String, newTab: Bool, reservedUntouched: Bool, exemption: String?, shown: Bool, inSight: Bool = false) -> Page {
         if newTab { return reservedUntouched ? .spare : .keeps("a New Tab page") }
         if let exemption { return .keeps(exemption) }
+        if inSight { return .keeps(inSightReason) }
         return .idleChat(key: key, shown: shown)
     }
 
     /// Whether the renderer's pages let it be recycled now: every page is a spare or an idle chat, the person
-    /// is away and the app is not quitting. A renderer with no chat is left alone (nothing to win).
+    /// is away and the app is not quitting. A renderer left holding only spares is recycled too: its released
+    /// chats' memory stays with it whether or not one is still there (bench f9aa8a05 at 36e7c5ea: 676 MB resident,
+    /// 212 MB footprint, holding only the New Tab spare and the reserved Cmd-N page, about 230 MB over a fresh one).
+    /// A renderer with no page at all is left alone (it exits by itself).
     public static func decide(_ pages: [Page], personIdle: Bool, shuttingDown: Bool) -> Decision {
         if shuttingDown { return .skip("shutting down") }
         if !personIdle { return .skip("the person is using the app") }
@@ -102,7 +112,7 @@ public struct CEFChatRendererRecycle {
                 if shown { show.append(key) }
             }
         }
-        return release.isEmpty ? .skip("no chat page") : .recycle(release: release, show: show)
+        return pages.isEmpty ? .skip("no page") : .recycle(release: release, show: show)
     }
 
     /// Renderer `renderer` holds `resident` bytes: whether it is due (past its bound, out of the cooldown). The
@@ -121,6 +131,20 @@ public struct CEFChatRendererRecycle {
 
     /// A recycle ran at `now`.
     public mutating func recycled(at now: ContinuousClock.Instant) { lastRecycle = now }
+
+    /// Whether a `.skip(reason)` applies only to that renderer so other chat renderers can still be checked.
+    public static func isPerRendererSkip(_ reason: String) -> Bool {
+        reason != "shutting down" && reason != "the person is using the app"
+    }
+
+    /// Picks the newly spawned chat renderer to record as the fresh baseline after a recycle, without
+    /// overwriting the baseline of another chat renderer that stayed alive.
+    public static func settledRenderer(live: [Int32], before: Set<Int32>) -> Int32? {
+        if let fresh = live.first(where: { !before.contains($0) }) { return fresh }
+        // One renderer left and it was the only one before: it is the one that recycled. With other
+        // renderers before, the one left is an old one still holding its own baseline, so none settles.
+        return live.count == 1 && before.count <= 1 ? live.first : nil
+    }
 
     /// The fresh renderer's resident size once its pages were built again: its baseline.
     public mutating func settled(renderer: Int32, resident: Int) { baselines[renderer] = resident }

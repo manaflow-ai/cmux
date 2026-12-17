@@ -6,7 +6,9 @@ import { afterAll, expect, spyOn, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { settleReact } from "./support/domTeardown";
-import { installTranscriptScrollHeight } from "./support/transcriptScrollHeight";
+import { importWithDom } from "./support/importWithDom";
+
+const { installTranscriptScrollHeight } = await importWithDom(() => import("./support/transcriptScrollHeight"));
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",

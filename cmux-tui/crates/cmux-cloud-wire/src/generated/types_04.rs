@@ -4,6 +4,16 @@
 #[allow(unused_imports)]
 use super::*;
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SsoConnectionOidc {
+    pub issuer: String,
+    pub client_id: String,
+    pub scopes: Vec<String>,
+    pub authorization_endpoint: Option<String>,
+    pub token_endpoint: Option<String>,
+    pub jwks_uri: Option<String>,
+}
+
 wire_enum! {
     SsoConnectionJitDefaultRole {
         Member = "member",
@@ -274,6 +284,8 @@ pub struct TeamIntegrationPolicyGithub {
     pub repo_allowlist: Option<Vec<RepoPattern>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_workflows: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_personal_login_proxy: Option<bool>,
 }
 
 wire_enum! {
@@ -332,6 +344,8 @@ pub struct TeamPolicyValues {
     pub github_repo_allow_list: Option<TeamPolicyValuesGithubRepoAllowList>,
     #[serde(rename = "github.allowWorkflows", default, skip_serializing_if = "Option::is_none")]
     pub github_allow_workflows: Option<TeamPolicyValuesGithubAllowWorkflows>,
+    #[serde(rename = "github.allowPersonalLoginProxy", default, skip_serializing_if = "Option::is_none")]
+    pub github_allow_personal_login_proxy: Option<TeamPolicyValuesGithubAllowPersonalLoginProxy>,
     #[serde(rename = "integrations.allowedProviders", default, skip_serializing_if = "Option::is_none")]
     pub integrations_allowed_providers: Option<TeamPolicyValuesIntegrationsAllowedProviders>,
     #[serde(rename = "mcp.server", default, skip_serializing_if = "Option::is_none")]
@@ -440,6 +454,12 @@ pub struct TeamPolicyValuesGithubRepoAllowList {
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TeamPolicyValuesGithubAllowWorkflows {
+    pub value: bool,
+    pub mode: PolicyMode,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamPolicyValuesGithubAllowPersonalLoginProxy {
     pub value: bool,
     pub mode: PolicyMode,
 }
@@ -732,6 +752,24 @@ pub struct TeamPolicyVersion {
 }
 
 wire_enum! {
+    TeamProviderKeyProvider {
+        E2b = "e2b",
+        Daytona = "daytona",
+        Freestyle = "freestyle",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamProviderKeyState {
+    pub provider: TeamProviderKeyProvider,
+    pub set: bool,
+    pub generation: i64,
+    pub updated_at: Option<i64>,
+    pub updated_by: Option<UserId>,
+    pub hint: Option<String>,
+}
+
+wire_enum! {
     TeamRole {
         Owner = "owner",
         Admin = "admin",
@@ -864,36 +902,4 @@ pub struct TriggerInputCron {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TriggerInputManual {
     pub r#type: LitManual,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputWebhook {
-    pub r#type: LitWebhook,
-}
-
-wire_enum! {
-    TriggerInputEventSource {
-        Integration = "integration",
-        Machine = "machine",
-        Store = "store",
-        Task = "task",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputEvent {
-    pub r#type: LitEvent,
-    pub source: TriggerInputEventSource,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub connection: Option<String>,
-    pub event: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub filter: Option<BTreeMap<String, String>>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputMessage {
-    pub r#type: LitMessage,
-    pub conversation: String,
-    pub rule: String,
 }

@@ -23,6 +23,8 @@ fn fake() -> Result<Platform, String> {
 struct InProcess {
     launches: AtomicUsize,
     refuse: Option<String>,
+    /// Pause a launch until the test has changed policy.
+    launch_gate: Option<(mpsc::SyncSender<()>, Mutex<mpsc::Receiver<()>>)>,
     /// The executable its workers watch (None: the test binary, never replaced).
     executable: Option<PathBuf>,
     /// Where its workers draw the agent cursor (None: no cursor).
@@ -31,6 +33,10 @@ struct InProcess {
 
 impl Launcher for InProcess {
     fn launch(&self, _log: &Path) -> Result<WorkerProcess, String> {
+        if let Some((entered, release)) = &self.launch_gate {
+            entered.send(()).map_err(|e| e.to_string())?;
+            lock(release).recv_timeout(Duration::from_secs(10)).map_err(|e| e.to_string())?;
+        }
         if let Some(reason) = &self.refuse {
             return Err(reason.clone());
         }
@@ -173,15 +179,26 @@ fn a_turn_end_hides_the_cursor_of_the_running_worker_and_never_starts_one() {
 
     let endpoint = f.host.endpoint(ENDPOINT_WAIT);
     let (mut w, mut r) = agent(&endpoint);
-    writeln!(
-        w,
-        "{}",
-        json!({"id": 1, "method": "tools/call", "name": "click", "session": "terminal:T1:42",
-        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c"})
-    )
-    .unwrap();
-    assert_eq!(recv(&mut r)["result"]["is_error"], false);
-    assert!(!lock(&drawn.0).is_empty(), "the click drew the cursor");
+    // A click at a point glides the cursor there (a click by element is a background
+    // accessibility action that draws none); the screenshot gives the point its geometry.
+    let calls = [
+        ("screenshot", json!({"window_id": "1"})),
+        ("click", json!({"window_id": "1", "x": 10, "y": 100})),
+    ];
+    for (id, (name, arguments)) in calls.into_iter().enumerate() {
+        writeln!(
+            w,
+            "{}",
+            json!({"id": id, "method": "tools/call", "name": name, "session": "terminal:T1:42",
+            "arguments": arguments, "call_id": format!("c{id}")})
+        )
+        .unwrap();
+        assert_eq!(recv(&mut r)["result"]["is_error"], false, "{name}");
+    }
+    let moved = lock(&drawn.0)
+        .iter()
+        .any(|e| matches!(e, cmux_computer_use::cursor::CursorEvent::Move { .. }));
+    assert!(moved, "the click drew the cursor: {:?}", lock(&drawn.0));
     assert!(drawn.hides().is_empty());
 
     // The terminal's agent turn ended (the daemon's prefix form): its cursor hides.
@@ -222,6 +239,109 @@ fn off_stops_the_worker_and_answers_off() {
     f.host.set_config(PolicyConfig::default(), config::Source::Settings);
     assert_eq!(f.host.endpoint(ENDPOINT_WAIT)["state"], "ready");
     assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 2);
+}
+
+/// Pause the actual launch before its worker receives any configuration.
+struct PausedLaunch {
+    inner: Arc<InProcess>,
+    entered: mpsc::SyncSender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl Launcher for PausedLaunch {
+    fn launch(&self, log: &Path) -> Result<WorkerProcess, String> {
+        self.entered.send(()).map_err(|error| error.to_string())?;
+        lock(&self.release)
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|error| error.to_string())?;
+        self.inner.launch(log)
+    }
+}
+
+fn pause_launch(f: &Fixture) -> (mpsc::SyncSender<()>, std::thread::JoinHandle<()>) {
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::sync_channel(1);
+    lock(&f.host.inner.setup).as_mut().unwrap().launcher = Arc::new(PausedLaunch {
+        inner: f.launcher.clone(),
+        entered: entered_tx,
+        release: Mutex::new(release_rx),
+    });
+    let inner = Arc::clone(&f.host.inner);
+    let starting = std::thread::spawn(move || Inner::ensure(&inner));
+    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    (release_tx, starting)
+}
+
+#[test]
+fn a_worker_finishing_launch_after_off_is_never_configured() {
+    let f = fixture("offlaunch", Mode::FullAccess, InProcess::default());
+    let (release, starting) = pause_launch(&f);
+    f.host.set_config(
+        PolicyConfig { mode: Mode::Off, ..PolicyConfig::default() },
+        config::Source::Settings,
+    );
+    release.send(()).unwrap();
+    starting.join().unwrap();
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 1);
+    assert!(lock(&f.host.inner.link).is_none());
+    assert!(!f.dir.join("state").exists(), "the worker opened its state");
+    assert_eq!(f.host.endpoint(Duration::ZERO)["state"], "off");
+    assert_eq!(f.host.status()["state"], "idle");
+}
+
+#[test]
+fn a_worker_finishing_launch_uses_the_current_restricted_policy() {
+    let f = fixture("policylaunch", Mode::FullAccess, InProcess::default());
+    let (release, starting) = pause_launch(&f);
+    f.host.set_config(
+        PolicyConfig { mode: Mode::LookOnly, ..PolicyConfig::default() },
+        config::Source::Settings,
+    );
+    release.send(()).unwrap();
+    starting.join().unwrap();
+
+    let endpoint = f.host.endpoint(ENDPOINT_WAIT);
+    assert_eq!(endpoint["state"], "ready", "{endpoint}");
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 1);
+    let (mut w, mut r) = agent(&endpoint);
+    writeln!(w, "{}", json!({"id": 1, "method": "status"})).unwrap();
+    assert_eq!(recv(&mut r)["result"]["body"]["mode"], "lookOnly");
+}
+
+#[test]
+fn turning_off_during_startup_wakes_endpoint_waiters_with_off() {
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::sync_channel(1);
+    // The fixture never opens a desktop or starts a worker: the launch
+    // returns an error after the test releases it.
+    let launcher = InProcess {
+        refuse: Some("fixture launch interrupted".into()),
+        launch_gate: Some((entered_tx, Mutex::new(release_rx))),
+        ..InProcess::default()
+    };
+    let f = fixture("offstart", Mode::FullAccess, launcher);
+    let (answer_tx, answer_rx) = mpsc::sync_channel(1);
+    let host = f.host.clone();
+    let waiter = std::thread::spawn(move || {
+        let _ = answer_tx.send(host.endpoint(Duration::from_secs(10)));
+    });
+    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // The initial endpoint policy check has completed. Keep the launch
+    // paused until the endpoint caller answers or the watchdog fires.
+    f.host.set_config(
+        PolicyConfig { mode: Mode::Off, ..PolicyConfig::default() },
+        config::Source::Settings,
+    );
+    let answer = answer_rx.recv_timeout(Duration::from_secs(2));
+    release_tx.send(()).unwrap();
+    waiter.join().unwrap();
+    let answer = answer.expect("endpoint did not wake when Computer Use was turned off");
+    assert_eq!(answer["state"], "off", "{answer}");
+    // Let the deliberately interrupted launch finish before fixture cleanup.
+    // Its final phase is independent of the endpoint's off response.
+    drop(lock(&f.host.inner.starting));
+    assert!(lock(&f.host.inner.link).is_none());
 }
 
 #[test]
@@ -270,6 +390,39 @@ fn questions_go_to_the_app_and_its_answer_back_to_the_worker() {
     let refused = recv(&mut r);
     assert_eq!(refused["result"]["is_error"], true, "{refused}");
     assert!(f.host.pending().is_empty());
+}
+
+#[test]
+fn approval_answer_reports_a_disconnected_control_link() {
+    let host = ComputerUseHost::default();
+    // The generation is still current, but its control input has closed.
+    // Keep the link published to exercise the send failure deterministically.
+    let link = Arc::new(Link {
+        generation: 1,
+        input: Mutex::new(None),
+        started: Instant::now(),
+        secret: String::new(),
+        pid: Mutex::new(None),
+        exited: Mutex::new(false),
+        exit: Condvar::new(),
+        replaced: AtomicBool::new(false),
+    });
+    *lock(&host.inner.link) = Some(link);
+    lock(&host.inner.asks).insert(
+        1,
+        PendingAsk {
+            id: 1,
+            question: json!({}),
+            generation: 1,
+            worker_id: 1,
+            asked: Instant::now(),
+        },
+    );
+
+    let error = host.answer(1, "deny").unwrap_err();
+    assert!(error.contains("disconnected"), "{error}");
+    assert!(host.pending().is_empty());
+    assert!(host.answer(1, "deny").is_err());
 }
 
 #[test]
@@ -360,4 +513,135 @@ fn an_updated_helper_takes_the_next_call_with_no_relaunch() {
     .unwrap();
     assert_eq!(recv(&mut r)["result"]["is_error"], false);
     let _ = std::fs::remove_file(&exe);
+}
+
+// #66870: in a build with no cmux Remote (Release, NIGHTLY) the menu bar's Computer Use row
+// listed no agent, and its Stop and Show Window failed: the daemon's own worker sent no
+// activity, and `computer_use.session` never reached it.
+#[test]
+fn the_workers_activity_reaches_the_app_and_the_persons_stop_and_show_window_reach_the_worker() {
+    let f = fixture("activity", Mode::FullAccess, InProcess::default());
+    let (tx, rx) = mpsc::channel::<Value>();
+    let tx = Mutex::new(tx);
+    f.host.on_activity(Arc::new(move |payload| {
+        let _ = lock(&tx).send(payload);
+    }));
+    // No worker runs: nothing to control, and it starts none.
+    let refused = f.host.session_control("stop", "s", "Claude Code").unwrap_err();
+    assert_eq!(refused.0, "unavailable");
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 0);
+
+    let endpoint = f.host.endpoint(ENDPOINT_WAIT);
+    let (mut w, mut r) = agent(&endpoint);
+    writeln!(
+        w,
+        "{}",
+        json!({"id": 1, "method": "tools/call", "name": "click", "session": "s", "label": "Claude Code",
+        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c"})
+    )
+    .unwrap();
+    assert_eq!(recv(&mut r)["result"]["is_error"], false);
+    // The first event may come before the call named its app (a look first): the one that names it.
+    let until = |what: &str, done: &dyn Fn(&Value) -> bool| loop {
+        let event = rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{what}"));
+        assert_eq!(event["event"], "computer-use-activity");
+        if done(&event) {
+            break event;
+        }
+    };
+    let event = until("an activity event with the app", &|e| e["sessions"][0]["app"].is_object());
+    let row = &event["sessions"][0];
+    assert_eq!(row["session"], "s", "{event}");
+    assert_eq!(row["label"], "Claude Code");
+    assert_eq!(row["app"]["id"], "com.apple.Safari");
+    assert!(row["last_action_ms"].as_i64().is_some());
+    assert_eq!(f.host.activity(), event["sessions"]);
+    assert_eq!(f.host.status()["activity"], event["sessions"]);
+
+    // Show Window: the agent's last window, raised.
+    let raised = f.host.session_control("raise_window", "s", "").unwrap();
+    assert_eq!(raised["raised"], true, "{raised}");
+    assert_eq!(raised["window"], "1");
+    // Stop: answered, the row says stopped, and the agent's next call is refused.
+    let stopped = f.host.session_control("stop", "s", "Claude Code").unwrap();
+    assert_eq!(stopped["stopped"], true);
+    until("the stopped row", &|e| e["sessions"][0]["stopped"] == true);
+    writeln!(
+        w,
+        "{}",
+        json!({"id": 2, "method": "tools/call", "name": "click", "session": "s",
+        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c2"})
+    )
+    .unwrap();
+    assert_eq!(recv(&mut r)["result"]["code"], cmux_computer_use::stop::STOPPED_CODE);
+    assert_eq!(f.host.session_control("pause", "s", "").unwrap_err().0, "bad_request");
+
+    // The worker goes away: its rows go with it.
+    lock(&f.host.inner.link).clone().unwrap().close();
+    until("the rows to clear", &|e| e["sessions"] == json!([]));
+}
+
+#[test]
+fn revoke_sessions_and_restart_clear_stopped_activity_and_idle_sessions_auto_expire() {
+    let f = fixture("activity_clear", Mode::FullAccess, InProcess::default());
+    let (tx, rx) = mpsc::channel::<Value>();
+    let tx = Mutex::new(tx);
+    f.host.on_activity(Arc::new(move |payload| {
+        let _ = lock(&tx).send(payload);
+    }));
+    let until = |what: &str, done: &dyn Fn(&Value) -> bool| loop {
+        let event = rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{what}"));
+        assert_eq!(event["event"], "computer-use-activity");
+        if done(&event) {
+            break event;
+        }
+    };
+
+    // 1. Stop followed by revoke_sessions (Stop Computer Use) clears the stopped session.
+    let endpoint = f.host.endpoint(ENDPOINT_WAIT);
+    let (mut w, mut r) = agent(&endpoint);
+    writeln!(
+        w,
+        "{}",
+        json!({"id": 1, "method": "tools/call", "name": "click", "session": "s1", "label": "Claude Code",
+        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c1"})
+    )
+    .unwrap();
+    assert_eq!(recv(&mut r)["result"]["is_error"], false);
+    until("s1 active", &|e| e["sessions"].as_array().is_some_and(|rows| !rows.is_empty()));
+    f.host.session_control("stop", "s1", "Claude Code").unwrap();
+    until("s1 stopped", &|e| e["sessions"][0]["stopped"] == true);
+    f.host.edit_approvals("revoke_sessions", "").unwrap();
+    until("revoke_sessions clears s1", &|e| e["sessions"] == json!([]));
+    assert_eq!(f.host.activity(), json!([]));
+
+    // 2. Restart clears any listed session even though `restart` takes `link` before closing it.
+    writeln!(
+        w,
+        "{}",
+        json!({"id": 2, "method": "tools/call", "name": "click", "session": "s2", "label": "Claude Code",
+        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c2"})
+    )
+    .unwrap();
+    assert_eq!(recv(&mut r)["result"]["is_error"], false);
+    until("s2 active", &|e| e["sessions"][0]["session"] == "s2");
+    let restarted = f.host.restart(ENDPOINT_WAIT);
+    assert_eq!(restarted["restarted"], true);
+    until("restart clears s2", &|e| e["sessions"] == json!([]));
+
+    // 3. An un-ended session auto-expires on its timer without any further activity line.
+    f.host.inner.activity_forget_after_ms.store(80, Ordering::Relaxed);
+    let endpoint = f.host.endpoint(ENDPOINT_WAIT);
+    let (mut w, mut r) = agent(&endpoint);
+    writeln!(
+        w,
+        "{}",
+        json!({"id": 3, "method": "tools/call", "name": "click", "session": "s3", "label": "Claude Code",
+        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c3"})
+    )
+    .unwrap();
+    assert_eq!(recv(&mut r)["result"]["is_error"], false);
+    until("s3 active", &|e| e["sessions"][0]["session"] == "s3");
+    until("s3 auto-expires", &|e| e["sessions"] == json!([]));
+    assert_eq!(f.host.activity(), json!([]));
 }

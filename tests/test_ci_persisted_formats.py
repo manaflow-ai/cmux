@@ -22,6 +22,8 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 REGISTRY = """
+unreviewed_max = 1
+
 [[format]]
 file = "crates/host/src/lib.rs"
 const = "RECORD_VERSION"
@@ -30,6 +32,8 @@ policy = "migrate"
 floor = 1
 fixtures = "host-record"
 test = "cmux_next_persisted_host_record"
+downgrade = "reads"
+downgrade_note = "a v1 build reads by key"
 
 [[format]]
 file = "crates/host/src/cache.rs"
@@ -48,6 +52,8 @@ policy = "unreviewed"
 SWIFT = "Packages/Shared/Kit/Sources/Kit/Store.swift"
 WEB = "webviews/src/pane/width.ts"
 APP_REGISTRY = """
+unreviewed_max = 1
+
 [[format]]
 file = "Packages/Shared/Kit/Sources/Kit/Store.swift"
 const = "recordVersion"
@@ -58,6 +64,7 @@ policy = "unreviewed"
 key = "cmux.pane.width.v1"
 """
 
+DOWNGRADE = 'downgrade = "reads"\ndowngrade_note = "a v1 build reads by key"\n'
 TEST_SOURCE = "#[test]\nfn cmux_next_persisted_host_record_loads() {}\n"
 
 
@@ -107,6 +114,8 @@ class PersistedFormatsTest(unittest.TestCase):
         self.write("cmux-tui/crates/host/src/lib.rs", "pub const RECORD_VERSION: u32 = 2;\n" + TEST_SOURCE)
         self.assert_error("no fixture of version 2")
         self.write("cmux-tui/persisted-formats/host-record/v2.json", '{"record_version": 2}\n')
+        self.assertEqual(self.errors(), [])
+        self.set_downgrade("")
         self.assertEqual(self.errors(), [f"{persisted_formats.REGISTRY}: host-record: RECORD_VERSION changed from 1 to 2; "
                                           "say what an older build does with the newer data after a rollback: "
                                           "`downgrade` = reads, refuses, one-way with a `downgrade_note` "
@@ -116,12 +125,13 @@ class PersistedFormatsTest(unittest.TestCase):
 
     def set_downgrade(self, lines: str) -> None:
         self.write("cmux-tui/persisted-formats/formats.toml",
-                   REGISTRY.replace('test = "cmux_next_persisted_host_record"\n',
-                                    'test = "cmux_next_persisted_host_record"\n' + lines, 1))
+                   REGISTRY.replace(DOWNGRADE, lines, 1))
 
-    def test_downgrade_is_required_on_a_bump_and_checked_when_given(self) -> None:
+    def test_downgrade_is_checked_on_a_bump(self) -> None:
         self.write("cmux-tui/crates/host/src/lib.rs", "pub const RECORD_VERSION: u32 = 2;\n" + TEST_SOURCE)
         self.write("cmux-tui/persisted-formats/host-record/v2.json", '{"record_version": 2}\n')
+        self.assertEqual(self.errors(), [])
+        self.set_downgrade("")
         self.assert_error("RECORD_VERSION changed from 1 to 2; say what an older build does")
         self.set_downgrade('downgrade = "sideways"\ndowngrade_note = "x"\n')
         self.assert_error("downgrade must be one of reads, refuses, one-way")
@@ -132,10 +142,14 @@ class PersistedFormatsTest(unittest.TestCase):
         self.set_downgrade('downgrade = "one-way"\ndowngrade_note = "v2 rewrites the file"\nbackup = "<id>.json.v1"\n')
         self.assertEqual(self.errors(), [])
 
-    def test_unchanged_migrate_entry_needs_no_downgrade(self) -> None:
+    def test_every_migrate_entry_needs_a_downgrade(self) -> None:
+        # An entry listed before downgrade was required still needs one: a rollback reads its data too.
         self.write("cmux-tui/persisted-formats/host-record/v1-2.json", '{"record_version": 1, "new": true}\n')
         self.assertEqual(self.errors(), [])
-        self.assertEqual(persisted_formats.check(self.root, None), [])
+        self.set_downgrade("")
+        self.base = self.commit()
+        self.assert_error("host-record: a migrate format says what an older build does with the newer data")
+        self.assertTrue(any("host-record: a migrate format says" in e for e in persisted_formats.check(self.root, None)))
 
     def test_editing_a_fixture_fails(self) -> None:
         self.write("cmux-tui/persisted-formats/host-record/v1.json", '{"record_version": 1, "new": true}\n')
@@ -151,8 +165,7 @@ class PersistedFormatsTest(unittest.TestCase):
         (self.root / "cmux-tui/persisted-formats/host-record/v1.json").unlink()
         self.assert_error("v1.json: deleted")
         registry = self.root / "cmux-tui/persisted-formats/formats.toml"
-        registry.write_text(REGISTRY.replace("floor = 1", "floor = 2\ndowngrade = \"refuses\"\n"
-                                             "downgrade_note = \"a v1 build leaves a v2 record alone\""), encoding="utf-8")
+        registry.write_text(REGISTRY.replace("floor = 1", "floor = 2"), encoding="utf-8")
         self.assertEqual(self.errors(), [])
 
     def test_version_going_down_fails(self) -> None:
@@ -205,7 +218,7 @@ class PersistedFormatsTest(unittest.TestCase):
         self.assertEqual(self.errors(), [])
         self.write(SWIFT, "struct Store {\n    private static let recordVersion = 3\n}\n")
         self.assert_error("recordVersion changed from 2 to 3 while the format is unreviewed")
-        self.write("persisted-formats/formats.toml", APP_REGISTRY.replace(
+        self.write("persisted-formats/formats.toml", APP_REGISTRY.replace("unreviewed_max = 1", "unreviewed_max = 0").replace(
             'policy = "unreviewed"\n', 'policy = "migrate"\nfloor = 2\nfixtures = "store"\ntest = "testLoadsEveryStore"\n'
             'downgrade = "refuses"\ndowngrade_note = "a v2 build sees version 3 and leaves the file alone"\n', 1))
         self.assert_error("no fixture of version 3 in persisted-formats/store")

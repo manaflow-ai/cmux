@@ -1,4 +1,4 @@
-// Files another app sent to this chat (Leo, 2026-11-08: "holy f***. those NEED to be written down
+// Files another app sent to this chat (Leo, 2026-11-08: "wow. those NEED to be written down
 // and FIXED and IMPROVED", on a screenshot that could not reach a chat from another app): the Send to
 // cmux Chat service, an image opened with cmux or dropped on its Dock icon. The host holds them and
 // sends the page `attachExternal`; the page takes them (`chat.attach.external`) and adds them to the
@@ -68,14 +68,19 @@ export type ComposerReadback = {
 
 let lastStartRefusal: { error: string; at: number } | null = null;
 
-/// The words of a refused start: the error's message, with its code when it has one.
+/// The words of a refused start: the error's message, with its code, reason and detail when it has
+/// them (a host refusal's reason names which start folder failed, `path.no_start_folder`).
 export function startRefusalText(error: unknown): string {
-  const code = (error as { code?: unknown } | null)?.code;
+  const fields = error as { code?: unknown; reason?: unknown; detail?: unknown } | null;
+  const code = fields?.code;
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : JSON.stringify(error);
-  const text =
+  let text =
     (typeof code === "string" || typeof code === "number") && !String(message).includes(String(code))
       ? `${code}: ${message}`
       : String(message);
+  for (const extra of [fields?.reason, fields?.detail]) {
+    if (typeof extra === "string" && extra !== "" && !text.includes(extra)) text += ` (${extra})`;
+  }
   return text.slice(0, 300);
 }
 

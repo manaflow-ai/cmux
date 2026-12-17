@@ -1,0 +1,12 @@
+# cargo-hakari: one feature set for every `-p` subset (see crates/cmux-workspace-hack).
+hakari-package = "cmux-workspace-hack"
+dep-format-version = "4"
+resolver = "2"
+platforms = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
+
+# acpmux-hot is the dev-only wasm prototype (crates/acpmux-hot/Cargo.toml): only acpmux's off-by-default
+# hot-modules feature reaches it, so its wasmtime 48 graph (rustc 1.95) is in no default build. Traversed, it put
+# wasmtime-internal-core, cranelift-bitset and pulley into the workspace-hack, so every workspace build compiled them
+# and the MSRV check (cargo +1.91.0 check --workspace) failed: "rustc 1.91.0 is not supported by the following packages".
+[traversal-excludes]
+workspace-members = ["acpmux-hot"]

@@ -11,12 +11,14 @@ fn request(steps: Vec<Value>) -> Request {
         params: json!({"name": "box", "size": {"cpu": 2}}),
         team: "team_a".into(),
         steps,
+        elapsed_ms: 0,
+        deadline_ms: None,
     }
 }
 
 fn call(next: Next) -> (String, Value) {
     match next {
-        Next::Call { path, body } => (path, body),
+        Next::Call { path, body, .. } => (path, body),
         Next::Done { outcome } => panic!("expected a call, got {outcome:?}"),
     }
 }
@@ -24,7 +26,7 @@ fn call(next: Next) -> (String, Value) {
 fn done(next: Next) -> Outcome {
     match next {
         Next::Done { outcome } => outcome,
-        Next::Call { path, body } => panic!("expected done, got {path} {body}"),
+        Next::Call { path, body, .. } => panic!("expected done, got {path} {body}"),
     }
 }
 
@@ -252,4 +254,132 @@ fn a_backend_with_the_one_call_keeps_it_and_another_team_is_not_skipped() {
     b.team = "team_b".into();
     assert_eq!(call(memo.next(&b, 6)).1["op"], ONE_CALL_OP);
     assert_eq!(call(memo.next(&request(vec![]), 6)).1["op"], "integration.approval.get");
+}
+
+fn unreachable() -> Value {
+    json!({"ok": false, "error": {"code": "owner.unreachable", "message": "Error: Network connection lost.", "retryable": true}})
+}
+
+#[test]
+fn a_retryable_refusal_sends_the_same_step_again() {
+    let off = json!({"ok": false, "error": {"code": "approval.one_call_off"}});
+    let open = json!({"value": {"items": [item("team_a", "dg_1")]}});
+    // The one call, approval.get, feed.list and feed.answer each get their own call again, as an HTTP body or a reply.
+    let first = call(next(&request(vec![])));
+    assert_eq!(call(next(&request(vec![unreachable()]))), first);
+    let get = call(next(&request(vec![off.clone()])));
+    assert_eq!(
+        call(next(&request(vec![
+            off.clone(),
+            json!({"code": "owner.unreachable", "message": "x"})
+        ]))),
+        get
+    );
+    let list = call(next(&request(vec![off.clone(), held("pending")])));
+    assert_eq!(call(next(&request(vec![off.clone(), held("pending"), unreachable()]))), list);
+    let answer = call(next(&request(vec![off.clone(), held("pending"), open.clone()])));
+    let indeterminate = json!({"ok": false, "error": {"code": "mutation.indeterminate"}});
+    assert_eq!(
+        call(next(&request(vec![
+            off.clone(),
+            held("pending"),
+            open.clone(),
+            indeterminate.clone()
+        ]))),
+        answer
+    );
+    // The resent step's reply reads at its place: the resent answer replays and the approval is answered.
+    assert_eq!(
+        done(next(&request(vec![
+            off,
+            unreachable(),
+            held("pending"),
+            open,
+            indeterminate,
+            json!({"ok": true})
+        ]))),
+        Outcome::Approved { reply: None }
+    );
+}
+
+#[test]
+fn a_retryable_refusal_is_resent_with_backoff_until_the_deadline() {
+    let first = call(next(&request(vec![])));
+    let refused = Outcome::Refused { code: "owner.unreachable".into() };
+    // An app that sends its deadline (ms from its first ask) and the time spent waits each resend's afterMs.
+    let timed = |refusals: usize, elapsed_ms: u64, deadline_ms: u64| {
+        let mut r = request(vec![unreachable(); refusals]);
+        (r.elapsed_ms, r.deadline_ms) = (elapsed_ms, Some(deadline_ms));
+        next(&r)
+    };
+    let after = |next: Next| match next {
+        Next::Call { after_ms, .. } => after_ms,
+        Next::Done { outcome } => panic!("expected a resend, got {outcome:?}"),
+    };
+    // 250 ms, doubled each time, at most 4 s, the same step every time, while the wait ends inside the deadline.
+    let waits: Vec<_> = (1..=7).map(|n| after(timed(n, 0, 120_000))).collect();
+    let expected: [u64; 7] = [250, 500, 1_000, 2_000, 4_000, 4_000, 4_000];
+    assert_eq!(waits, expected.map(Some));
+    assert_eq!(call(timed(12, 60_000, 120_000)), first);
+    assert_eq!(after(timed(3, 118_000, 120_000)), Some(1_000));
+    // A wait that would end past the deadline is not asked: the outcome is the refusal's own code.
+    assert_eq!(done(timed(3, 119_000, 120_000)), refused);
+    // A clock that stands still still ends: the waits already asked count as time spent (250+500+1000+2000+4000).
+    assert_eq!(after(timed(5, 0, 10_000)), Some(4_000));
+    assert_eq!(done(timed(6, 0, 10_000)), refused);
+    // The app reads the wait as `afterMs`, and sends its clock as `elapsedMs` and `deadlineMs`; a first call has no wait.
+    assert_eq!(serde_json::to_value(timed(1, 0, 120_000)).unwrap()["afterMs"], 250);
+    assert!(serde_json::to_value(next(&request(vec![]))).unwrap().get("afterMs").is_none());
+    let asked = json!({"request": REQ, "op": OP, "params": {}, "team": "t", "steps": [],
+        "elapsedMs": 9, "deadlineMs": 120_000});
+    let sent: Request = serde_json::from_value(asked).unwrap();
+    assert_eq!((sent.elapsed_ms, sent.deadline_ms), (9, Some(120_000)));
+    // An app built before the deadline (none sent) cannot wait and asks at most eight times: it gets the resends that
+    // fit those asks on the longest path, and ends on the refusal's own code, never `too_many_steps`.
+    assert_eq!(call(next(&request(vec![unreachable(); 3]))), first);
+    assert_eq!(done(next(&request(vec![unreachable(); 4]))), refused);
+    let off = json!({"ok": false, "error": {"code": "approval.one_call_off"}});
+    let open = json!({"value": {"items": [item("team_a", "dg_1")]}});
+    let last_step_refused = [vec![off, held("pending"), open], vec![unreachable(); 4]].concat();
+    let (ops, outcome) = answer_with(&mut Memo::default(), 0, &last_step_refused);
+    assert_eq!(outcome, refused);
+    assert!(ops.len() < 8, "{ops:?} and the ask that reads the outcome pass eight asks");
+}
+
+#[test]
+fn a_refusal_that_is_not_retryable_ends_it_at_once() {
+    let off = json!({"ok": false, "error": {"code": "approval.one_call_off"}});
+    let forbidden = json!({"code": "auth.forbidden", "message": "no"});
+    assert_eq!(
+        done(next(&request(vec![off, forbidden]))),
+        Outcome::Refused { code: "auth.forbidden".into() }
+    );
+}
+
+#[test]
+fn the_memo_reads_a_resent_one_call_refusal_at_its_place() {
+    let mut memo = Memo::default();
+    let off = json!({"ok": false, "error": {"code": "approval.one_call_off"}});
+    let open = json!({"value": {"items": [item("team_a", "dg_1")]}});
+    let (ops, outcome) = answer_with(
+        &mut memo,
+        0,
+        &[unreachable(), off, held("pending"), unreachable(), open.clone(), json!({"ok": true})],
+    );
+    assert_eq!(
+        ops,
+        [
+            ONE_CALL_OP,
+            ONE_CALL_OP,
+            "integration.approval.get",
+            "feed.list",
+            "feed.list",
+            "feed.answer"
+        ]
+    );
+    assert_eq!(outcome, Outcome::Approved { reply: None });
+    // The one_call_off behind the resend is still remembered: the next approval goes straight to the three calls.
+    let (ops, outcome) = answer_with(&mut memo, 1, &[held("pending"), open, json!({"ok": true})]);
+    assert_eq!(ops, ["integration.approval.get", "feed.list", "feed.answer"]);
+    assert_eq!(outcome, Outcome::Approved { reply: None });
 }

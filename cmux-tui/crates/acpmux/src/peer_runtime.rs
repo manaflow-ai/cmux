@@ -68,6 +68,7 @@ impl Peer {
             replaying: StdMutex::new(HashMap::new()),
             carried: Default::default(),
             switched: AtomicBool::new(false),
+            restarted: AtomicBool::new(false),
             dual_nonce: uuid::Uuid::now_v7().simple().to_string(),
             dual_frames: AtomicU64::new(0),
             dual_stats: dual::DualStats::default(),
@@ -123,7 +124,9 @@ impl Peer {
             login_refused: AtomicBool::new(false),
             host_key_refused: AtomicBool::new(false),
             remote_listen: StdMutex::new(None),
+            url_port_refused: AtomicBool::new(false),
             link_timed_out: AtomicBool::new(false),
+            silence_ended: AtomicBool::new(false),
             admitting: AtomicBool::new(false),
             attached: StdMutex::new(HashMap::new()),
             marks: AtomicU64::new(0),
@@ -370,6 +373,7 @@ impl Peer {
             return Err(self.unreachable_error());
         }
         let peer: &Self = self;
+        // retry-prompt-ok: the label of this automatic retry (Patience), not a prompt
         // retry-prompt-ok: the label of this automatic wait (it reconnects by itself); it asks the person for nothing.
         Patience::new(format!("{} to reconnect", self.name), wait)
             .quiet()
@@ -414,8 +418,8 @@ impl Peer {
         // Stores a permit when `serve` is not waiting yet.
         self.stop_signal.notify_one();
         if let Ok(mut t) = self.tunnel.try_lock() {
-            if let Some(child) = t.as_mut() {
-                let _ = child.start_kill();
+            if let Some(tunnel) = t.as_mut() {
+                tunnel.end();
             }
             *t = None;
         }
@@ -433,19 +437,11 @@ impl Peer {
         Some((t.destination, t.port))
     }
 
-    /// Open an `ssh -W` stdio channel to the peer's WebSocket port. The
-    /// connection runs over ssh's stdin and stdout, so there is no local port
-    /// to wait for: the WebSocket handshake itself says whether it works.
+    /// Open a stream to the peer's WebSocket port (`spawn_tunnel`). The WebSocket handshake
+    /// itself says whether it works.
     pub(super) async fn open_tunnel(
         &self,
-    ) -> Result<
-        (
-            tokio::io::Join<tokio::process::ChildStdout, tokio::process::ChildStdin>,
-            u16,
-            ssh_errors::Capture,
-        ),
-        String,
-    > {
+    ) -> Result<(crate::peer::carriers::BoxDuplex, u16, ssh_errors::Capture), String> {
         let (_, remote_port) = self.ssh_parts().ok_or_else(|| "not an ssh peer".to_owned())?;
         // Under the tunnel lock, which `stop` takes to end the tunnel: a stop before this point
         // spawns nothing, and one while this holds the lock is seen below once the child is in.
@@ -453,35 +449,37 @@ impl Peer {
         if self.stop.load(Ordering::SeqCst) {
             return Err("peer stopped".to_owned());
         }
-        let (child, stream, _, errors) = self.spawn_tunnel().await?;
-        // Replacing the previous channel ends its ssh process.
-        *tunnel = Some(child);
+        let (carrier, stream, _, errors) = self.spawn_tunnel().await?;
+        // Replacing the previous channel ends it (and its ssh process, for `-W`).
+        *tunnel = carrier;
         if self.stop.load(Ordering::SeqCst) {
-            if let Some(mut child) = tunnel.take() {
-                let _ = child.start_kill();
+            if let Some(mut carrier) = tunnel.take() {
+                carrier.end();
             }
             return Err("peer stopped".to_owned());
         }
         Ok((stream, remote_port, errors))
     }
 
-    /// Spawn an `ssh -W` stdio channel to the peer's WebSocket port, owned by the caller (it
-    /// ends when dropped). `open_tunnel` keeps the link's in `tunnel`; a path probe keeps its own.
+    /// A stream to the peer's WebSocket port and its carrier (a master channel, else `ssh -W`),
+    /// owned by the caller (it ends when dropped). `open_tunnel` keeps the link's in `tunnel`.
     #[allow(clippy::type_complexity)]
     pub(super) async fn spawn_tunnel(
         &self,
     ) -> Result<
-        (
-            tokio::process::Child,
-            tokio::io::Join<tokio::process::ChildStdout, tokio::process::ChildStdin>,
-            u16,
-            ssh_errors::Capture,
-        ),
+        (Option<wanted::Tunnel>, crate::peer::carriers::BoxDuplex, u16, ssh_errors::Capture),
         String,
     > {
         let (host, url_port) = self.ssh_parts().ok_or_else(|| "not an ssh peer".to_owned())?;
-        let to = tunnel_target(url_port, *self.remote_listen.lock_or_recover());
+        let to = tunnel_target(
+            url_port,
+            *self.remote_listen.lock_or_recover(),
+            self.url_port_refused.load(Ordering::SeqCst),
+        );
         let remote_port = to.port();
+        if let Some((carrier, stream, errors)) = self.channel_tunnel(to).await {
+            return Ok((carrier, stream, remote_port, errors));
+        }
         let mut command = self.ssh_command();
         command
             .args(tunnel_argv_to(&host, to, self.ssh_connect_secs()))
@@ -497,13 +495,18 @@ impl Peer {
         if let Some(login) = login {
             login.wait(self, &mut child).await.map_err(|e| format!("spawn ssh: {e}"))?;
         }
-        Ok((child, tokio::io::join(stdout, stdin), remote_port, errors))
+        Ok((
+            Some(wanted::Tunnel::Process(child)),
+            Box::new(tokio::io::join(stdout, stdin)),
+            remote_port,
+            errors,
+        ))
     }
 
-    /// End the owned ssh tunnel process, if any.
+    /// End the owned tunnel (its ssh process, for `-W`), if any.
     pub(super) async fn end_tunnel(&self) {
-        if let Some(mut child) = self.tunnel.lock().await.take() {
-            let _ = child.start_kill();
+        if let Some(mut carrier) = self.tunnel.lock().await.take() {
+            carrier.end();
         }
     }
 
@@ -542,11 +545,13 @@ impl Peer {
     /// The forward to `tried` (a port on the machine) was refused: read the machine's
     /// `listener.json` again, keep it, and return it when it names another port. A daemon that
     /// found its port taken as it started serves on a free one, and only its record says which
-    /// (`listener_record.rs`). None when the URL names its own port, when the read fails, or when
-    /// the record is gone or names `tried` (the daemon is down).
+    /// (`listener_record.rs`). A URL that names its own port follows the record too once that
+    /// port is refused (peers pinned to a daemon's old port stayed down
+    /// until re-added by hand). None when the read fails, or when the record is gone or names
+    /// `tried` (the daemon is down).
     pub(super) async fn reread_listener(&self, tried: u16) -> Option<std::net::SocketAddr> {
         let (host, url_port) = self.ssh_parts()?;
-        if url_port != SSH_PEER_PORT || self.stop.load(Ordering::SeqCst) {
+        if self.stop.load(Ordering::SeqCst) {
             return None;
         }
         let mut command = self.ssh_command();
@@ -571,7 +576,11 @@ impl Peer {
         }
         let recorded = remote_listener_text(&out.stdout);
         self.note_remote_listener(recorded);
-        recorded.filter(|addr| addr.port() != tried)
+        let moved = recorded.filter(|addr| addr.port() != tried);
+        if moved.is_some() && url_port != SSH_PEER_PORT {
+            self.url_port_refused.store(true, Ordering::SeqCst);
+        }
+        moved
     }
 
     /// The dashboard token (configured, else the remote daemon's own) and
@@ -1208,7 +1217,9 @@ impl Peer {
         // waits, so a request that is registered after that sees the change.
         // One of any link that is bound to its connection goes again on the next link when
         // this one switches paths under it (`resend_switched`).
-        let retry = epoch.is_none() && dual::bound(m);
+        // So does a read that may run again when the peer's daemon restarts under it
+        // (`dual::rerun_on_restart`).
+        let retry = epoch.is_none() && (dual::bound(m) || dual::rerun_on_restart(m));
         if epoch.is_none() && !self.takes_requests() {
             self.await_reconnect().await?;
         }

@@ -89,6 +89,8 @@ struct CloudMachineIOTests {
         #expect(args["op"] as? String == "exec")
         #expect(args["command"] as? String == "echo hi")
         #expect(args["timeout_ms"] as? Int == 40_000)
+        // How long the app waits (the exec's 40 s and 5 s of HTTP): Rust's resume of a paused machine ends inside it.
+        #expect(args["answer_within_ms"] as? Int == 45_000)
         #expect(args["timeoutMs"] == nil)
         #expect(timeout == .seconds(75), "the route's 40 s and 5 s, then 30 s for a child that hangs")
     }
@@ -123,8 +125,10 @@ struct CloudMachineIOTests {
     @Test func aChangeThatMayHaveRunIsReportedSo() async throws {
         var api = CloudDaemon.workerMachines(baseURL: URL(string: "https://machines.standin.invalid") ?? URL(fileURLWithPath: "/"),
                                                 accessToken: { "session-access" }, teamID: { "team_cmux" })
+        // A started child that gave no answer is a `timedOut` (the op may have run, so it is never sent again), named
+        // as the machine not answering (cmux#71830: "It may still be starting", never "Check your network").
         api.daemonCall = { _, _ in throw CloudMachineIO.NoAnswer(dispatched: true) }
-        await #expect(throws: CloudAPIError.transport("cmux did not answer; the mkdir may have run")) {
+        await #expect(throws: CloudAPIError.timedOut(CloudDaemon.machineNotAnswering)) {
             try await api.makeDirectory("vm_abcdefghij0123456789", path: "/a")
         }
         api.daemonCall = { _, _ in throw CloudMachineIO.NoAnswer(dispatched: false) }
@@ -134,7 +138,7 @@ struct CloudMachineIOTests {
     }
 
     #if DEBUG
-    /// The app calls the machine routes from main-actor handlers: the temp file and the
+    /// The app calls the machine routes from main-actor handlers: the output pipe and the
     /// answer's read and parse run off the main thread, so the blocking detector records nothing there.
     @MainActor @Test func aMainActorCallerNeverBlocksTheMainThread() async throws {
         let (binary, folder) = try fakeCLI(printing: Self.file)
@@ -189,14 +193,14 @@ struct CloudMachineIOTests {
     }
 
     /// Every file call of a machine IO call runs on the app's blocking-work lanes (`BackgroundWork` `.files`),
-    /// never on the cooperative pool. With the lanes shut down (quit refuses new items), a run's temp file is
+    /// never on the cooperative pool. With the lanes shut down (quit refuses new items), a run's output pipe is
     /// refused, so no file is touched and the child never starts.
     @Test func theFileCallsRunOnTheAppsFileLane() async throws {
         let (binary, folder) = try fakeCLI(printing: #"{"ok":true,"body":{}}"#)
         defer { try? FileManager.default.removeItem(at: folder) }
         let closed = BackgroundWork()
         await closed.shutdown()
-        await #expect(throws: CancellationError.self, "the answer's temp file") {
+        await #expect(throws: CancellationError.self, "the answer's pipe") {
             try await CloudMachineIO.run(binary, arguments: ["cloud", "api"], stdin: Data(#"{"call":"machine.io"}"#.utf8),
                                          timeout: .seconds(10), work: closed)
         }

@@ -220,20 +220,29 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     f.write_all(bytes)
 }
 
-/// The compact line `acpmux ls` shows for `stats` (a `status` answer): None before any send.
+/// The compact line `acpmux ls` shows for `stats` (a `status` answer): None without activity.
 pub fn ls_line(stats: &Value) -> Option<String> {
     let n = |k: &str| stats.get(k).and_then(Value::as_u64).unwrap_or(0);
     let queued = n("queued");
-    if queued == 0 && n("relayLeases") == 0 {
+    let depth = n("depth");
+    // The best-effort counters can restart independently of the durable outbox.
+    let counted = ["queued", "delivered", "failedTotal", "held", "retries", "relayLeases"]
+        .iter()
+        .any(|key| n(key) > 0);
+    if !counted && depth == 0 {
         return None;
     }
-    let mut line = format!(
-        "sends: {queued} queued, {} delivered, {} failed, {} held, {} retries",
-        n("delivered"),
-        n("failedTotal"),
-        n("held"),
-        n("retries"),
-    );
+    let mut line = if counted {
+        format!(
+            "sends: {queued} queued, {} delivered, {} failed, {} held, {} retries",
+            n("delivered"),
+            n("failedTotal"),
+            n("held"),
+            n("retries"),
+        )
+    } else {
+        format!("sends: {depth} waiting now")
+    };
     if let (Some(p50), Some(p95)) = (
         stats.get("latencyP50Ms").and_then(Value::as_u64),
         stats.get("latencyP95Ms").and_then(Value::as_u64),
@@ -242,8 +251,8 @@ pub fn ls_line(stats: &Value) -> Option<String> {
     }
     // The counts above are of every send since `sinceMs`; this is how many wait now. Without
     // it, "1857 queued" read as 1,857 sends stuck when 5 were (huge-blue, 2026-11-27).
-    if n("depth") > 0 {
-        line.push_str(&format!(", {} waiting now", n("depth")));
+    if counted && depth > 0 {
+        line.push_str(&format!(", {depth} waiting now"));
     }
     if let Some(oldest) = stats.get("oldestUndeliveredMs").and_then(Value::as_u64) {
         line.push_str(&format!(", oldest waiting {} s", oldest / 1000));
@@ -258,6 +267,6 @@ pub fn ls_line(stats: &Value) -> Option<String> {
     Some(line)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "outbox_stats_tests.rs"]
 mod tests;

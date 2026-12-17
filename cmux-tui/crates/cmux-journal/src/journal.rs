@@ -1,7 +1,7 @@
 //! The public handle ([`Journal`]): append, durable LSNs, waits, listeners, seal.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -50,10 +50,11 @@ pub struct JournalStats {
 pub(crate) type SpaceListener = Arc<dyn Fn() + Send + Sync>;
 
 pub(crate) struct State {
-    pub(crate) pending: Vec<u8>,
-    /// Bytes (headers included) of the records [`Journal::reserve`] admitted and not appended
-    /// yet: they count toward [`Config::max_pending_bytes`] as if they were in `pending`.
-    pub(crate) reserved: usize,
+    /// The records appended since the writer last took them, each encoded by its appender
+    /// before the lock: the lock covers a record's LSN and checksum, never its payload's copy.
+    pub(crate) pending: Vec<Vec<u8>>,
+    /// The encoded bytes of `pending`.
+    pub(crate) pending_bytes: usize,
     pub(crate) pending_last: Lsn,
     pub(crate) pending_records: u64,
     pub(crate) pending_ack: bool,
@@ -91,27 +92,65 @@ pub(crate) struct Shared {
     /// that lock ([`Journal::durable_lsn`]), so an append's caller that asks for it after each
     /// record does not queue behind every other appender (acpmux's store, #47421's stress test).
     pub(crate) durable_lsn: AtomicU64,
+    /// The queue's bytes (headers included): `pending`'s, and the room of every reservation
+    /// ([`Journal::reserve`]) not appended yet, which counts toward
+    /// [`Config::max_pending_bytes`] as if it were in `pending`. Admitted by one compare and swap
+    /// ([`Shared::take_room`]), off `state`'s lock: a reservation took that lock too, so every
+    /// append of acpmux's store (reserve, write the line, append) queued on it twice, and 20
+    /// chats streaming into one store waited 18 to 27 us at the reservation alone against 0.2 us
+    /// in stores of their own (`acpmux` `stress::ingest`).
+    pub(crate) queued: AtomicUsize,
+    /// `state.closed`, stored beside it under the lock: read by [`Journal::reserve`] without it.
+    pub(crate) closed: AtomicBool,
 }
 
 impl Shared {
     pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
-}
 
-impl State {
-    /// Whether a record of `size` bytes (header included) may join the queue now: refused when
-    /// the journal is closed, or, for a `limited` record, when the queue holds records and would
-    /// grow past [`Config::max_pending_bytes`] (one record is always taken, however large).
-    fn admits(&self, config: &Config, size: usize, limited: bool) -> Result<(), AppendError> {
-        if self.closed {
-            return Err(AppendError::Closed);
+    /// Closes the queue to appends; the caller holds `state`'s lock.
+    pub(crate) fn close(&self, state: &mut State) {
+        state.closed = true;
+        self.closed.store(true, Ordering::Release);
+    }
+
+    /// Takes `size` bytes of the queue's room: refused ([`AppendError::Backlog`]) when `limited`
+    /// and they would take it past [`Config::max_pending_bytes`]. An empty queue (nothing
+    /// pending, nothing reserved) admits a record of any size, so one larger than the bound is
+    /// still taken.
+    pub(crate) fn take_room(&self, size: usize, limited: bool) -> Result<(), AppendError> {
+        let max = self.config.max_pending_bytes;
+        let mut queued = self.queued.load(Ordering::Acquire);
+        loop {
+            let after = queued.saturating_add(size);
+            if limited && queued != 0 && after > max {
+                return Err(AppendError::Backlog);
+            }
+            match self.queued.compare_exchange_weak(
+                queued,
+                after,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Ok(()),
+                Err(now) => queued = now,
+            }
         }
-        if limited
-            && !(self.pending.is_empty() && self.reserved == 0)
-            && self.pending.len().saturating_add(self.reserved).saturating_add(size)
-                > config.max_pending_bytes
-        {
+    }
+
+    /// Gives `size` bytes of the queue's room back: a reservation that dropped, or bytes the
+    /// writer took out of `pending`.
+    pub(crate) fn give_room(&self, size: usize) {
+        let _ = self.queued.fetch_update(Ordering::AcqRel, Ordering::Acquire, |queued| {
+            Some(queued.saturating_sub(size))
+        });
+    }
+
+    /// [`Shared::take_room`]'s refusal, without taking the room.
+    fn would_take(&self, size: usize, limited: bool) -> Result<(), AppendError> {
+        let queued = self.queued.load(Ordering::Acquire);
+        if limited && queued != 0 && queued.saturating_add(size) > self.config.max_pending_bytes {
             return Err(AppendError::Backlog);
         }
         Ok(())
@@ -263,7 +302,7 @@ impl Journal {
             config,
             state: Mutex::new(State {
                 pending: Vec::new(),
-                reserved: 0,
+                pending_bytes: 0,
                 pending_last: 0,
                 pending_records: 0,
                 pending_ack: false,
@@ -287,6 +326,8 @@ impl Journal {
             space_listeners: Mutex::new(Vec::new()),
             segments: Mutex::new(recovered.live),
             durable_lsn: AtomicU64::new(start),
+            queued: AtomicUsize::new(0),
+            closed: AtomicBool::new(false),
         });
         let report = recovered.report;
         let lock = recovered.lock;
@@ -347,19 +388,36 @@ impl Journal {
         if payload.len() > MAX_PAYLOAD_LEN {
             return Err(AppendError::TooLarge);
         }
-        // The payload's checksum is computed before the lock; the lock covers the LSN and copy.
+        // The payload's checksum and copy are made before the lock; the lock covers the LSN and
+        // the header's checksum. Copied under it, the shared lock of 15 chats streaming into one
+        // store held each append 4.4 us against 1.3 us in stores of their own, and capped the
+        // store at about 0.54 of their rate (`acpmux` `stress::ingest`).
         let crc = format::payload_crc(payload);
+        let mut record = format::unsealed_record(kind, class, payload);
         let mut state = self.shared.lock();
         let size = format::record_len(payload.len());
-        if let Admit::Reserved { size: room, .. } = admit {
-            // The room goes back whether the append is taken or refused (closed).
-            state.reserved = state.reserved.saturating_sub(room);
+        if state.closed {
+            if let Admit::Reserved { size: room, .. } = admit {
+                // The room goes back whether the append is taken or refused.
+                self.shared.give_room(room);
+            }
+            return Err(AppendError::Closed);
         }
-        state.admits(&self.shared.config, size, limited)?;
+        match admit {
+            // The reserved room holds the record (never larger: `Reserved::take`).
+            Admit::Reserved { size: room, .. } => {
+                if room > size {
+                    self.shared.give_room(room - size);
+                }
+            }
+            _ => self.shared.take_room(size, limited)?,
+        }
         let lsn = state.stats.next_lsn;
         state.stats.next_lsn = lsn.saturating_add(1);
         let was_empty = state.pending.is_empty();
-        format::encode_record(&mut state.pending, lsn, kind, class, payload, &crc);
+        format::seal_record(&mut record, lsn, &crc);
+        state.pending_bytes = state.pending_bytes.saturating_add(record.len());
+        state.pending.push(record);
         state.pending_last = lsn;
         state.pending_records = state.pending_records.saturating_add(1);
         state.pending_ack |= class == Class::Ack;
@@ -383,9 +441,12 @@ impl Journal {
             return Err(AppendError::TooLarge);
         }
         let size = format::record_len(payload_len);
-        let mut state = self.shared.lock();
-        state.admits(&self.shared.config, size, true)?;
-        state.reserved = state.reserved.saturating_add(size);
+        // No lock: an append under way, or the writer taking a batch, never holds it up. A
+        // close that lands after this check refuses the append instead (`AppendError::Closed`).
+        if self.shared.closed.load(Ordering::Acquire) {
+            return Err(AppendError::Closed);
+        }
+        self.shared.take_room(size, true)?;
         Ok(Reserved { journal: self, size, payload_len })
     }
 
@@ -397,7 +458,10 @@ impl Journal {
         if payload_len > MAX_PAYLOAD_LEN {
             return Err(AppendError::TooLarge);
         }
-        self.shared.lock().admits(&self.shared.config, format::record_len(payload_len), true)
+        if self.shared.lock().closed {
+            return Err(AppendError::Closed);
+        }
+        self.shared.would_take(format::record_len(payload_len), true)
     }
 
     /// This journal's id (never 0). LSNs are unique only within one id: a journal made again from
@@ -502,6 +566,11 @@ impl Journal {
     /// whose delete fails stays live, and a later call deletes it.
     pub fn retire_through(&self, compacted: Lsn) -> std::io::Result<usize> {
         let _held = self.held()?;
+        self.retire_held(compacted)
+    }
+
+    /// [`Journal::retire_through`], with the lock's guard held by the caller.
+    fn retire_held(&self, compacted: Lsn) -> std::io::Result<usize> {
         let compacted = compacted.min(self.durable_lsn());
         let retiring: Vec<LiveSegment> = {
             let mut live = self.shared.segments.lock().unwrap_or_else(PoisonError::into_inner);
@@ -600,15 +669,32 @@ impl Journal {
     /// appends are refused, and retirements and damage clears fail. A seal that fails keeps the
     /// lock: the drop's last attempt may still write what is pending.
     pub fn seal(&self, timeout: Duration) -> Result<Lsn, SealError> {
+        self.seal_compacted(timeout, 0)
+    }
+
+    /// [`Journal::seal`] for a caller whose compaction point is `compacted` at the seal (its last
+    /// checkpoint). When that covers every record, the folder is handed over holding no record:
+    /// an empty segment after the last LSN, made fully synced once the writer ended, and every
+    /// segment before it retired ([`Journal::retire_through`]). So the next open reads one header,
+    /// not the newest segment's records (up to `segment_bytes`, 64 MiB, read at every start: a
+    /// clean restart's read grew with the history written since the last rotation). A failure
+    /// in this step keeps the segments as they are (the next open reads them, as without it).
+    pub fn seal_compacted(&self, timeout: Duration, compacted: Lsn) -> Result<Lsn, SealError> {
         let deadline = Instant::now().checked_add(timeout);
         let mut state = self.shared.lock();
-        state.closed = true;
+        self.shared.close(&mut state);
         self.shared.wake.notify_one();
         loop {
             let last = state.stats.next_lsn.saturating_sub(1);
             if state.stats.full_durable_lsn >= last {
                 drop(state);
-                self.hand_over();
+                self.end_writer();
+                if compacted >= last {
+                    // Its failure is not the seal's: every record is fully synced in the
+                    // segments it kept, which the next open reads.
+                    let _ = self.hand_over_empty(last);
+                }
+                self.release_lock();
                 return Ok(last);
             }
             let now = Instant::now();
@@ -636,9 +722,47 @@ impl Journal {
     /// leaves empty), then lets go of the lock: the order the lock's docs give. A retirement or a
     /// damage clear under way on another thread ends first: it holds the lock's guard.
     fn hand_over(&self) {
+        self.end_writer();
+        self.release_lock();
+    }
+
+    /// The seal's empty hand-over ([`Journal::seal_compacted`]): the writer ended, every record
+    /// through `last` fully synced and in the caller's compaction point. A crash between the new
+    /// segment and the deletes leaves segments that recovery skips (the compaction point covers
+    /// them) or reads as before.
+    fn hand_over_empty(&self, last: Lsn) -> std::io::Result<()> {
+        let held = self.held()?;
+        let newest =
+            self.shared.segments.lock().unwrap_or_else(PoisonError::into_inner).last().copied();
+        let Some(newest) = newest else { return Ok(()) };
+        // The newest segment holds a record when the last LSN is past the one before it.
+        if last > newest.prev_last {
+            let header = format::SegmentHeader {
+                journal_id: self.journal_id,
+                seq: newest.seq.saturating_add(1),
+                first_lsn: last.saturating_add(1),
+                prev_last: last,
+            };
+            drop(recovery::make_segment(self.storage.as_ref(), &self.dir, &header)?);
+            self.shared
+                .segments
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(LiveSegment { seq: header.seq, prev_last: header.prev_last });
+            let mut state = self.shared.lock();
+            state.stats.segments_created = state.stats.segments_created.saturating_add(1);
+        }
+        self.retire_held(last)?;
+        drop(held);
+        Ok(())
+    }
+
+    /// Ends the writer (one last attempt at what is pending, which a seal that kept everything
+    /// leaves empty). The lock stays.
+    fn end_writer(&self) {
         {
             let mut state = self.shared.lock();
-            state.closed = true;
+            self.shared.close(&mut state);
             state.stop = true;
         }
         self.shared.wake.notify_one();
@@ -646,6 +770,10 @@ impl Journal {
         if let Some(handle) = writer {
             let _ = handle.join();
         }
+    }
+
+    /// Lets go of the lock, after the writer ended: the next open takes the folder.
+    fn release_lock(&self) {
         drop(self.lock.lock().unwrap_or_else(PoisonError::into_inner).take());
     }
 }
@@ -687,9 +815,7 @@ impl Reserved<'_> {
             Admit::Reserved { size: this.size, kept }
         } else {
             // Not what was reserved: the room goes back and the append is checked as usual.
-            let mut state = this.journal.shared.lock();
-            state.reserved = state.reserved.saturating_sub(this.size);
-            drop(state);
+            this.journal.shared.give_room(this.size);
             if kept { Admit::Kept } else { Admit::Limited }
         };
         this.journal.append_admitted(kind, class, payload, admit)
@@ -698,7 +824,6 @@ impl Reserved<'_> {
 
 impl Drop for Reserved<'_> {
     fn drop(&mut self) {
-        let mut state = self.journal.shared.lock();
-        state.reserved = state.reserved.saturating_sub(self.size);
+        self.journal.shared.give_room(self.size);
     }
 }

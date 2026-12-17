@@ -15,7 +15,9 @@ origin/feat-cmux-next. A marker whose total is above its baseline fails and name
 below asks for `--update-baseline` (a note, never a failure, so a fix never waits on this file). A marker moved
 between files is net zero and passes. `--update-baseline` only lowers totals; it never raises one.
 
-The count is a `git grep` over tracked source (MARKERS' paths), so it has no noise: it blocks.
+The count is a `git grep` over tracked source (MARKERS' paths), so it has no noise: it blocks. main-actor-ok has no
+comment any more (RFD 0226 piece 3): its count is the rows of scripts/cmux-next/main-actor-exemptions.toml per file,
+a row without a ui_type counting the code lines it covers (`lines`, 1 unless it says more).
 Override (a reviewed new exemption that cannot move off the hot path): a PR body line
 `exemption-raise: <marker> <reason>` (read from --pr-body-file or $PR_BODY) lets that marker grow in this PR;
 the run prints the reason so the reviewer sees it.
@@ -32,11 +34,19 @@ import re
 import subprocess
 import sys
 
+try:
+    from toml_compat import load as load_toml
+except ModuleNotFoundError:
+    # `python -I script.py` omits the script directory from sys.path.
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    from toml_compat import load as load_toml
+
 BASELINE = "scripts/cmux-next/exemption-ratchet-baseline.json"
 SOURCE = ["Packages", "webviews/src", "cmux-tui/crates", "cmux-next-ios"]
 # Checker fixtures and tests quote markers on purpose.
 EXCLUDE = [":(exclude,glob)**/Tests/**", ":(exclude,glob)**/tests/**", ":(exclude,glob)**/test/**",
-           ":(exclude,glob)**/__fixtures__/**"]
+           ":(exclude,glob)**/__fixtures__/**", ":(exclude,glob)**/*.test.ts", ":(exclude,glob)**/*.test.tsx",
+           ":(exclude,glob)**/*.test.mjs", ":(exclude,glob)**/*.spec.ts", ":(exclude,glob)**/*.spec.tsx"]
 # marker -> the check whose exemption it is. retry-prompt-ok is not here: its rule keeps real prompts (a paid
 # re-send, a sign-in code) by design, so new reviewed sites are expected (check-retry-prompts.py).
 MARKERS = {
@@ -46,12 +56,31 @@ MARKERS = {
     "scroll-writer-ok": "webviews scroll-writer check",
     "whole-list-ok": "webviews/scripts whole-list-rows check",
 }
+# RFD 0226 piece 3: main-actor-ok exemptions are rows of one owned file, not comments.
+ROW_FILES = {"main-actor-ok": "scripts/cmux-next/main-actor-exemptions.toml"}
 RAISE = re.compile(r"^\s*exemption-raise:\s*(?P<marker>[a-z-]+)\s+(?P<reason>\S.*)$", re.M)
 
 
+def rows(root: str, marker: str) -> list[dict]:
+    """MARKER's rows in its ROW_FILES file ([] when it has none)."""
+    path = os.path.join(root, ROW_FILES[marker])
+    if not os.path.exists(path):
+        return []
+    with open(path, "rb") as handle:
+        return load_toml(handle).get("exemption", [])
+
+
 def counts(root: str, marker: str) -> dict[str, int]:
-    """{file: number of `// MARKER: <reason>` comments} over tracked source."""
-    pattern = rf"(//|#|/\*|\*)\s*{re.escape(marker)}:\s*\S"
+    """{file: number of `// MARKER: <reason>` comments} over tracked source, or of MARKER's rows."""
+    if marker in ROW_FILES:
+        result: dict[str, int] = {}
+        # A typed row (ui_type, Lawrence's rule) was never counted here: `main-actor-ok(NSView):` did not match.
+        for row in rows(root, marker):
+            if row.get("ui_type"):
+                continue
+            result[row["file"]] = result.get(row["file"], 0) + int(row.get("lines", 1))
+        return dict(sorted(result.items()))
+    pattern = rf"(//|#|/\*|\*)[[:space:]]*{re.escape(marker)}:[[:space:]]*[^[:space:]]"
     out = subprocess.run(["git", "-C", root, "grep", "-cE", pattern, "--", *SOURCE, *EXCLUDE],
                          capture_output=True, text=True)
     if out.returncode not in (0, 1):
@@ -64,7 +93,9 @@ def counts(root: str, marker: str) -> dict[str, int]:
 
 
 def listing(root: str, marker: str) -> list[str]:
-    pattern = rf"(//|#|/\*|\*)\s*{re.escape(marker)}:\s*\S"
+    if marker in ROW_FILES:
+        return [f"{row['file']}: {row['site']}" for row in rows(root, marker)]
+    pattern = rf"(//|#|/\*|\*)[[:space:]]*{re.escape(marker)}:[[:space:]]*[^[:space:]]"
     out = subprocess.run(["git", "-C", root, "grep", "-nE", pattern, "--", *SOURCE, *EXCLUDE],
                          capture_output=True, text=True)
     return out.stdout.splitlines()

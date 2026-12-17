@@ -150,7 +150,7 @@ impl Hub {
 
     fn fs_machine(&self, session: &Session) -> Option<(Arc<PausedFs>, String)> {
         let fs = self.paused_fs.as_ref()?;
-        let cwd = session.meta().cwd;
+        let cwd = session.read_meta(|m| m.cwd.clone());
         let machine = fs.machine_of(&cwd).or_else(|| fs.machine_of(&cwd.canonicalize().ok()?))?;
         Some((fs.clone(), machine))
     }

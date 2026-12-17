@@ -70,7 +70,7 @@ fn after_apply_follows_the_three_branches() {
         ShowSelection::ShowNow
     );
     assert_eq!(
-        after_apply(&AfterApplyFacts { selected: None, ..new_page.clone() }),
+        after_apply(&AfterApplyFacts { selected: None, ..new_page }),
         ShowSelection::ShowNow
     );
     let moved = AfterApplyFacts { selected: id("b"), current: id("a"), ..Default::default() };
@@ -290,7 +290,7 @@ fn membership_writes_only_a_change_on_a_tab_groups_daemon() {
 
 #[test]
 fn respond_answers_every_op_it_handles_and_refuses_the_rest() {
-    let cases: [(&str, &str, serde_json::Value); 9] = [
+    let cases: [(&str, &str, Value); 9] = [
         (
             "pane_intents_strip_chrome",
             r#"{"pinnedDock":true,"firstShownTab":"a","firstRecordTab":"a"}"#,

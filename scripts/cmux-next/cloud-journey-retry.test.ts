@@ -16,9 +16,18 @@ const wrapper = (runs: number[], phase: string, compare = 0, pair: Record<string
   Bun.spawnSync(["mkdir", "-p", bin])
   writeFileSync(join(dir, "runs"), runs.join("\n") + "\n")
   if (extra.JOURNEY_FAKE_JSON) writeFileSync(join(dir, "journey"), extra.JOURNEY_FAKE_JSON)
-  // A journey run writes its summary to --out and takes the next exit code; --compare exits COMPARE.
+  // The baseline job's journey.json, which an `after` compare reads (none: a red is red, never regressed).
+  if (extra.JOURNEY_FAKE_BASELINE) {
+    Bun.spawnSync(["mkdir", "-p", join(dir, "cloud-journey", "baseline-test-team")])
+    writeFileSync(join(dir, "cloud-journey", "baseline-test-team", "journey.json"), extra.JOURNEY_FAKE_BASELINE)
+  }
+  // A journey run writes its summary to --out and takes the next exit code; --compare exits COMPARE. --capacity-only
+  // (a red's capacity read, #61877) is no journey run: exit 1, a red of the run's own, never counted as a call.
+  // cloud-test-sweep.ts (the probe account's sweep before a prod journey) logs its arguments and exits JOURNEY_FAKE_SWEEP.
   writeFileSync(join(bin, "bun"), `#!/usr/bin/env bash
+case "$1" in *cloud-test-sweep.ts) shift; echo "$*" >> "${dir}/sweeps"; echo "sweep order $(wc -l < "${dir}/calls" 2>/dev/null || echo 0)" >> "${dir}/sweeps"; exit ${extra.JOURNEY_FAKE_SWEEP ?? 0};; esac
 if [ "$2" = --compare ]; then echo compared; exit ${compare}; fi
+if [ "$2" = --capacity-only ]; then exit 1; fi
 out=""; while [ $# -gt 0 ]; do [ "$1" = --out ] && out="$2"; shift; done
 mkdir -p "$out"; code="$(head -n1 "${dir}/runs")"; sed -i.bak 1d "${dir}/runs"
 echo "| step | exit $code |" > "$out/summary.md"; cat "${dir}/journey" 2>/dev/null > "$out/journey.json" || echo "{}" > "$out/journey.json"
@@ -37,9 +46,12 @@ echo run >> "${dir}/calls"; exit "$code"
     try { return readFileSync(join(dir, "cloud-journey", `${phase ? `${phase}-` : ""}test-team${suffix}`, "guest-updater.json"), "utf8") }
     catch { return null }
   }
-  return { code: r.exitCode, out: r.stdout.toString(), summary: readFileSync(summary, "utf8"), calls, firstReceipt: receipt(".first"), lastReceipt: receipt("") }
+  let sweeps = ""
+  try { sweeps = readFileSync(join(dir, "sweeps"), "utf8") } catch {}
+  return { code: r.exitCode, out: r.stdout.toString(), summary: readFileSync(summary, "utf8"), calls, sweeps, firstReceipt: receipt(".first"), lastReceipt: receipt("") }
 }
 
+// Each shell invocation gets its own test deadline. A busy runner can spend most of it on one journey.
 describe("cloud-journey-ci.sh retry", () => {
   it("a run that fails once and passes again is a pass, with a warning and both summaries", () => {
     const r = wrapper([1, 0], "after")
@@ -57,12 +69,21 @@ describe("cloud-journey-ci.sh retry", () => {
     expect(r.out).not.toContain("retried")
     expect(r.out).toContain("result=pass")
   })
-  it("a run that fails twice is red; a compare that finds a new red still says regressed (exit 3, rollback)", () => {
+  it("a run that fails twice is red", () => {
     expect(wrapper([1, 1], "").out).toContain("result=red")
-    const r = wrapper([1, 1], "after", 3)
+  })
+  it("a new failure against a passing baseline requests rollback", () => {
+    const baseline = { JOURNEY_FAKE_BASELINE: JSON.stringify({ steps: [{ step: "reply", status: "pass", ms: 1 }] }) }
+    const r = wrapper([1, 1], "after", 3, undefined, baseline)
     expect(r.calls).toBe(2)
     expect(r.code).toBe(3)
     expect(r.out).toContain("result=regressed")
+  })
+  it("a failure without a baseline stays red without requesting rollback", () => {
+    const lone = wrapper([1, 1], "after", 3)
+    expect(lone.code).toBe(1)
+    expect(lone.out).toContain("result=red")
+    expect(lone.out).toContain("has no baseline journey")
   })
 })
 
@@ -81,10 +102,20 @@ describe("cloud-journey-ci.sh failed-step annotations", () => {
     expect(r.out).not.toContain("create machine ::")
     expect(r.out).toContain("result=red")
   })
-  it("a red with no readable journey.json still says so; a pass or a passing retry annotates nothing", () => {
+  it("a red with no readable journey.json still says so", () => {
     expect(wrapper([1, 1], "", 0, undefined, { JOURNEY_FAKE_JSON: "not json" }).out).toContain("no failed step recorded")
-    expect(wrapper([0], "", 0, undefined, { JOURNEY_FAKE_JSON: steps }).out).not.toContain("Cloud journey failed")
-    expect(wrapper([1, 0], "", 0, undefined, { JOURNEY_FAKE_JSON: steps }).out).not.toContain("Cloud journey failed")
+  })
+  it("a first pass annotates nothing", () => {
+    const r = wrapper([0], "", 0, undefined, { JOURNEY_FAKE_JSON: steps })
+    expect(r.code).toBe(0)
+    expect(r.calls).toBe(1)
+    expect(r.out).not.toContain("Cloud journey failed")
+  })
+  it("a passing retry annotates nothing", () => {
+    const r = wrapper([1, 0], "", 0, undefined, { JOURNEY_FAKE_JSON: steps })
+    expect(r.code).toBe(0)
+    expect(r.calls).toBe(2)
+    expect(r.out).not.toContain("Cloud journey failed")
   })
 })
 
@@ -92,12 +123,14 @@ describe("cloud-journey-ci.sh failed-step annotations", () => {
 // verdict. Under JOURNEY_DEADLINE_EPOCH a retry runs only when another run as long fits, and a run is stopped first.
 describe("cloud-journey-ci.sh under a deadline", () => {
   const now = () => Math.floor(Date.now() / 1000)
-  it("judges the first run, with a red verdict, when no second run fits before the deadline", () => {
+  it("reports red without starting when even the first run cannot fit", () => {
     // 60 s left less the 120 s tail: nothing fits, so not even the first run starts.
     const r = wrapper([1, 0], "", 0, undefined, { JOURNEY_DEADLINE_EPOCH: String(now() + 60) })
     expect(r.calls).toBe(0)
     expect(r.code).toBe(1)
     expect(r.out).toContain("result=red")
+  })
+  it("keeps the first failure when the retry cannot fit before the deadline", () => {
     const tight = wrapper([1, 0], "", 0, undefined, { JOURNEY_DEADLINE_EPOCH: String(now() + 140), JOURNEY_RETRY_DELAY_S: "30" })
     expect(tight.calls).toBe(1)
     expect(tight.code).toBe(1)
@@ -153,11 +186,13 @@ echo "| rust exit $code |" > "$out/summary.md"; echo '${steps(700)}' > "$out/jou
     expect(r.summary).toContain("| create machine | 900 | 700 |")
     expect(r.summary).toContain("| **total** | **905** | **705** |")
   })
-  it("a Rust run that fails twice is the job's red; once is a retry", () => {
+  it("a Rust run that fails twice is the job's red", () => {
     const red = rustRun([1, 1])
     expect(red.calls).toHaveLength(2)
     expect(red.code).toBe(1)
     expect(red.out).toContain("result=red")
+  })
+  it("accepts a Rust run that passes on retry", () => {
     const retried = rustRun([1, 0])
     expect(retried.code).toBe(0)
     expect(retried.out).toContain("(Rust driver) failed once")
@@ -168,16 +203,59 @@ echo "| rust exit $code |" > "$out/summary.md"; echo '${steps(700)}' > "$out/jou
 // skipped for days with a green check. An empty pair is an error now, and every workflow's Stack pair is one its
 // job can read.
 describe("cloud-journey-ci.sh with no agent test account", () => {
-  it("fails with a not-run verdict instead of skipping; a baseline still exits 0", () => {
+  it("fails with a not-run verdict instead of skipping", () => {
     const r = wrapper([0], "", 0, {})
     expect(r.calls).toBe(0)
     expect(r.code).toBe(1)
     expect(r.out).toContain("::error title=Cloud journey cannot run::")
     expect(r.out).toContain("title=Cloud journey verdict::target=staging result=not-run")
+  })
+  it("allows a baseline to exit successfully with an account error", () => {
     const baseline = wrapper([0], "baseline", 0, { CMUX_DOGFOOD_STACK_EMAIL: "e" })
     expect(baseline.calls).toBe(0)
     expect(baseline.code).toBe(0)
     expect(baseline.out).toContain("::error title=Cloud journey cannot run::")
+  })
+})
+
+// cmux-vm.yml run 48857611300 (2026-12-11 19:23Z, and 48860128079 after it): journey-production went red on both
+// attempts at the capacity preflight, quota_machines held 80/80 on the production probe account, 0 leaving soon:
+// Cloud chat leases left on that account, 16 of them paused or idle past 6 h, which only cloud-prod-test-sweep.yml
+// deletes and nothing had run it since 12-10. The prod journey now runs that sweep first, the way the HQ app-chat
+// probe sweeps before its first row (cmuxterm-hq docs/handbook/probe-leaks-what-it-creates.md).
+describe("cloud-journey-ci.sh sweeps the production probe account before a prod journey", () => {
+  const prod = { TARGET: "prod", GITHUB_ACTIONS: "true", CMUX_SWEEP_ENVIRONMENT: "cmux-next-cloud-journey" }
+  it("runs the probe-account sweep (6 h floor, not a dry run) before the first journey run", () => {
+    const r = wrapper([0], "", 0, undefined, prod)
+    expect(r.sweeps).toContain("--backend prod --production-probe-account --min-age-hours 6")
+    expect(r.sweeps).not.toContain("--dry-run")
+    expect(r.sweeps).toContain("sweep order 0")
+    expect(r.calls).toBe(1)
+    expect(r.code).toBe(0)
+    expect(r.out).toContain("result=pass")
+  })
+  it("a sweep that fails is a warning, never the journey's red", () => {
+    const r = wrapper([0], "", 0, undefined, { ...prod, JOURNEY_FAKE_SWEEP: "1" })
+    expect(r.sweeps).toContain("--production-probe-account")
+    expect(r.code).toBe(0)
+    expect(r.out).toContain("title=Cloud journey sweep::")
+    expect(r.out).toContain("result=pass")
+  })
+  it("skips the sweep outside production", () => {
+    expect(wrapper([0], "", 0, undefined, { GITHUB_ACTIONS: "true", CMUX_SWEEP_ENVIRONMENT: "cmux-next-cloud-journey" }).sweeps).toBe("")
+  })
+  it("skips the sweep outside the probe account's environment", () => {
+    expect(wrapper([0], "", 0, undefined, { TARGET: "prod" }).sweeps).toBe("")
+  })
+})
+
+describe("cmux-vm.yml journey-production runs in the probe account's sweep environment", () => {
+  it("sets CMUX_SWEEP_ENVIRONMENT on the prod journey step, in the cmux-next-cloud-journey environment", () => {
+    const yml = readFileSync(join(import.meta.dir, "../../.github/workflows/cmux-vm.yml"), "utf8")
+    const job = yml.slice(yml.indexOf("\n  journey-production:"), yml.indexOf("run: bash scripts/cmux-next/cloud-journey-ci.sh", yml.indexOf("\n  journey-production:")))
+    expect(job).toContain("name: cmux-next-cloud-journey")
+    expect(job).toContain("TARGET: prod")
+    expect(job).toContain("CMUX_SWEEP_ENVIRONMENT: cmux-next-cloud-journey")
   })
 })
 
@@ -211,8 +289,12 @@ describe("every workflow reads a Stack pair its job can see", () => {
     }
     // Missing until a production pair is sealed to cmux-vm-production (cmuxterm-hq#8702): its journeys around a
     // deploy end as not-run with an error annotation, and cmux-vm.yml's journey-production job proves the deploy.
-    const awaited = new Set(["CMUX_JOURNEY_PROD_STACK_EMAIL", "CMUX_JOURNEY_PROD_STACK_PASSWORD"]
-      .map((name) => `cmux-vm.yml deploy-production (cmux-vm-production): ${name}`))
+    // The Accounts NIGHTLY probe's own pair (#60284: "dependent on ... dedicated probe secrets"), not sealed to
+    // cmux-next-cloud-journey yet; its job maps it to CMUX_UITEST_STACK_*. Sealed, it moves into `held` above.
+    const awaited = new Set([
+      ...["CMUX_JOURNEY_PROD_STACK_EMAIL", "CMUX_JOURNEY_PROD_STACK_PASSWORD"].map((name) => `cmux-vm.yml deploy-production (cmux-vm-production): ${name}`),
+      ...["CMUX_ACCOUNTS_PROBE_STACK_EMAIL", "CMUX_ACCOUNTS_PROBE_STACK_PASSWORD"].map((name) => `accounts-nightly-probe.yml probe (cmux-next-cloud-journey): ${name}`),
+    ])
     expect(wrong.filter((line) => !awaited.has(line))).toEqual([])
   })
 })

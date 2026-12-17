@@ -48,6 +48,46 @@ pub fn redact(text: &str) -> String {
     cmux_mcp_connect::redact::redact(text)
 }
 
+/// The last few lines a local server wrote to stderr after byte `from` of its log (at most
+/// 400 characters, secrets redacted): the reason it gave for not starting.
+fn stderr_since(log: &Path, from: u64) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut text = String::new();
+    if let Ok(mut f) = std::fs::File::open(log) {
+        let _ = f.seek(SeekFrom::Start(from));
+        let _ = f.take(64 * 1024).read_to_string(&mut text);
+    }
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let tail = lines[lines.len().saturating_sub(3)..].join(" / ");
+    let tail = redact(&tail);
+    match tail.char_indices().nth(400) {
+        Some((cut, _)) => format!("{}...", &tail[..cut]),
+        None => tail,
+    }
+}
+
+/// Why a local server did not start, in words: the wire's reason (with the bound it waited),
+/// then what the server itself said.
+fn start_failure(why: &str, said: &str) -> String {
+    let why = if why == WireError::Timeout.to_string() {
+        format!(
+            "the server did not answer within {} s",
+            client::DEFAULT_TIMEOUT.as_secs()
+        )
+    } else {
+        why.to_owned()
+    };
+    if said.is_empty() {
+        why
+    } else {
+        format!("{why}; it said: {said}")
+    }
+}
+
 /// Who makes a call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Caller {
@@ -495,7 +535,10 @@ impl McpHub {
         }
         match action {
             "add" | "connect" => self.add(args, caller),
-            "list" | "servers" => Ok(self.list()),
+            "list" | "servers" => {
+                self.list_unlisted();
+                Ok(self.list())
+            }
             "remove" => self.remove(
                 arg(args, "server")
                     .or(arg(args, "name"))
@@ -507,7 +550,10 @@ impl McpHub {
                     .ok_or("mcp signin: name the `server`")?;
                 self.reconnect_or_sign_in(name)
             }
-            "search" => Ok(self.search(arg(args, "query").unwrap_or(""), arg(args, "server"))),
+            "search" => {
+                self.list_unlisted();
+                Ok(self.search(arg(args, "query").unwrap_or(""), arg(args, "server")))
+            }
             "describe" => self.describe(
                 arg(args, "server").ok_or("mcp describe: name the `server`")?,
                 arg(args, "tool"),
@@ -727,6 +773,34 @@ impl McpHub {
         }
     }
 
+    /// Connects, side by side, each server that was never listed: a record
+    /// another program wrote into the shared store by hand (an installer such
+    /// as chief-mesh's writes no tool list) or an `add` that never finished.
+    /// `list` and `search` then show its real tools, or why it has none,
+    /// instead of a cached "0 tool(s)" that no one ever refreshes. A server
+    /// that failed or needs a sign-in is not tried again here.
+    fn list_unlisted(&self) {
+        let names: Vec<String> = self
+            .state()
+            .servers
+            .iter()
+            .filter(|s| {
+                s.tools.is_empty() && matches!(s.state.as_str(), "" | "added" | "connecting")
+            })
+            .map(|s| s.name.clone())
+            .collect();
+        std::thread::scope(|scope| {
+            for name in &names {
+                let hub = self.clone();
+                scope.spawn(move || {
+                    if let Err(e) = hub.connect(name) {
+                        let _ = hub.connect_error(name, e);
+                    }
+                });
+            }
+        });
+    }
+
     fn set_state(&self, name: &str, text: &str) {
         if let Some(s) = self.state().server_mut(name) {
             s.state = text.to_owned();
@@ -752,8 +826,15 @@ impl McpHub {
             can.push("resources");
         }
         let names: Vec<&str> = s.tools.iter().filter_map(|t| t["name"].as_str()).collect();
+        // A server that connects and lists no tools is broken far more often than
+        // it is a prompts-only server: say so, never a quiet "0 tool(s)".
+        let empty = if s.tools.is_empty() && s.state == "connected" {
+            " WARNING: it answered tools/list with no tools; check the server (its log is in the MCP folder)"
+        } else {
+            ""
+        };
         let mut out = format!(
-            "{} ({}{}, {}): {} tool(s){}{}",
+            "{} ({}{}, {}): {} tool(s){}{}{empty}",
             s.name,
             s.transport
                 .as_ref()
@@ -1007,6 +1088,10 @@ impl McpHub {
             .clone()
             .ok_or_else(|| ConnectError::Other("no transport".into()))?;
         let secrets = self.inner.dir.secrets(name);
+        // A local server's stderr goes to its log; what it writes while starting is the
+        // plain reason a start fails ("API key is not set"), so it goes into the error.
+        let log = self.inner.dir.log_path(name);
+        let log_from = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
         let wire: Arc<dyn Wire> = match &transport {
             Transport::Http { url } => {
                 let target = cmux_mcp_connect::target::check_url(url)
@@ -1040,15 +1125,30 @@ impl McpHub {
                         args,
                         &env,
                         cwd.as_deref(),
-                        &self.inner.dir.log_path(name),
+                        &log,
                         self.on_message_for(name),
                     )
                     .map_err(|e| ConnectError::Other(e.to_string()))?,
                 )
             }
         };
-        let client = Client::connect(wire)?;
-        let tools = client.list_all("tools/list", "tools").unwrap_or_default();
+        let stdio = matches!(transport, Transport::Stdio { .. });
+        let client = Client::connect(wire).map_err(|e| match ConnectError::from(e) {
+            ConnectError::Other(why) if stdio => {
+                ConnectError::Other(start_failure(&why, &stderr_since(&log, log_from)))
+            }
+            other => other,
+        })?;
+        // A server that says it has tools and then fails to list them is not
+        // "connected with 0 tools": that hid a broken server behind a count.
+        let tools = match client.list_all("tools/list", "tools") {
+            Ok(tools) => tools,
+            Err(e) if client.has(&["tools"]) => {
+                client.close();
+                return Err(ConnectError::Other(format!("its tools/list failed: {e}")));
+            }
+            Err(_) => Vec::new(),
+        };
         let prompts = if client.has(&["prompts"]) {
             client
                 .list_all("prompts/list", "prompts")
@@ -1207,7 +1307,10 @@ impl McpHub {
         match self.connect(&name) {
             Ok(_) => Ok(format!("outcome: done. {}", self.summary(&name, true))),
             Err(ConnectError::Auth(h)) => self.sign_in(&name, &h),
-            Err(ConnectError::Other(why)) => Err(format!("mcp signin: {name}: {why}")),
+            Err(ConnectError::Other(why)) => {
+                self.set_state(&name, &format!("failed: {why}"));
+                Err(format!("mcp signin: {name}: {why}"))
+            }
         }
     }
 
@@ -1356,7 +1459,11 @@ impl McpHub {
                     "{name} needs the person to sign in{again}: use mcp action signin, server {name}"
                 )
             }
-            ConnectError::Other(why) => format!("{name} did not connect: {why}"),
+            ConnectError::Other(why) => {
+                // Settings shows the failure, not the last state it saw ("connected").
+                self.set_state(name, &format!("failed: {why}"));
+                format!("{name} did not connect: {why}")
+            }
         }
     }
 

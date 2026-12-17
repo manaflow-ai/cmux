@@ -10,7 +10,8 @@ import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { openPullRequestDiff, pullRequestDiffUrl } from "./pullRequestDiff";
 import { heightAbove, useFoldMotion } from "./foldMotion";
 import { revealControls } from "../../../ui/revealCover";
-import { SOURCES_SHOWN, sourceLabels, scopedPath } from "./sourcesSectionModel";
+import { SOURCES_SHOWN, sourceLabels, sourcePath } from "./sourcesSectionModel";
+import { pageOpensLink } from "./sessionInfoLinks";
 import { SessionInfoFold } from "./SessionInfoSection";
 import { WindowedRows } from "./WindowedRows";
 
@@ -47,11 +48,12 @@ export function SourcesSection({
   const fold = useFoldMotion<HTMLUListElement>(expanded, (list) =>
     heightAbove(list, list.children[folders.length + SOURCES_SHOWN]),
   );
+  const { ref: foldRef } = fold;
   const shown = folds && !fold.drawn ? sources.slice(0, SOURCES_SHOWN) : sources;
   const labels = sourceLabels(t, sources);
   return (
     <>
-      <ul ref={fold.ref} className="acpmux-session-info-list" data-section="sources">
+      <ul ref={foldRef} className="acpmux-session-info-list" data-section="sources">
         {folders.map((folder) => (
           <FolderRow key={`folder:${folder}`} folder={folder} onRemove={navigation.onRemoveFolder} />
         ))}
@@ -154,7 +156,7 @@ function SourceRow({
       <span className="acpmux-session-info-source__label">{label || t("image.viewer")}</span>
     </>
   );
-  const path = source.kind === "file" ? scopedPath(source.label, cwd) : undefined;
+  const path = source.kind === "file" ? sourcePath(source.label, cwd) : undefined;
   const image = source.image;
   let target = content;
   if (image && onOpenImage && (image.src || readImage))
@@ -196,9 +198,10 @@ function SourceRow({
         className="acpmux-session-info-source__link"
         href={source.url}
         onClick={(event) => {
-          if (!onOpenBeside || event.metaKey || event.ctrlKey || event.shiftKey) return;
+          // A cmux app link keeps the anchor's own click, which the App opens (sessionInfoLinks.ts).
+          if (!onOpenBeside || !pageOpensLink(source.url) || event.metaKey || event.ctrlKey || event.shiftKey) return;
           event.preventDefault();
-          onOpenBeside(source.url!);
+          onOpenBeside(source.url);
         }}
       >
         {content}

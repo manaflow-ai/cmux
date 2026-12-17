@@ -317,6 +317,8 @@ impl PauseWatch {
         });
         let part = path.with_extension("json.part");
         if std::fs::write(&part, body.to_string()).is_ok() {
+            #[cfg(test)]
+            before_rename();
             let _ = std::fs::rename(&part, path);
         }
     }
@@ -377,6 +379,22 @@ thread_local! {
 #[cfg(test)]
 fn between_reads() {
     if let Some(publish) = BETWEEN_READS.with(|hook| hook.borrow_mut().take()) {
+        publish();
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once after a pause record's temporary file is written and before
+    /// the atomic rename publishes it. Tests use this to hold the publication
+    /// open while the updater reads the target path.
+    pub static BEFORE_RENAME: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn before_rename() {
+    if let Some(publish) = BEFORE_RENAME.with(|hook| hook.borrow_mut().take()) {
         publish();
     }
 }
@@ -861,6 +879,8 @@ impl<P: Platform> Agent<P> {
                 self.first_start.0,
                 self.first_start.1,
             )),
+            // The reader fills it (`cmux host status`): the marker is the package drain's.
+            update_pending: None,
         };
         if let Err(err) = self.platform.write_status(&status) {
             self.log.line(&format!("status write failed: {err}"));

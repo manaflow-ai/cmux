@@ -19,6 +19,9 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
     var contentView: NSView { get }
 
     var state: BrowserTabState { get }
+    /// Observable load progress in `0...1`, tracked separately from `state` so
+    /// high-frequency progress ticks do not wake observers of non-progress tab state.
+    var loadProgress: Double { get }
     var favicon: NSImage? { get }
     /// Unanswered permission requests and JavaScript dialogs, oldest first.
     var pendingPrompts: [BrowserPrompt] { get }
@@ -57,6 +60,13 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
     /// hides is of the shown page: Chromium cannot picture a hidden page, and refuses to. The default asks when
     /// the request is awaited (WebKit pictures a hidden page).
     func beginThumbnail() -> BrowserPictureRequest
+
+    /// Whether a ``beginThumbnail()`` asked in the turn the page hides is answered after the hide. False for a
+    /// Chromium page in cmux's own view tree (in-tree pages): a switch can hide, show and hide it again, after which
+    /// the picture often waits for its next show, and until then Chromium keeps a page with a picture pending "hidden
+    /// but painting" (its document hidden, its animation frames, timers and media running, hibernation's freeze mostly
+    /// not taking). The default is true.
+    var picturesAtHide: Bool { get }
 
     /// Evaluates a script and returns its completion value.
     /// - Parameters:
@@ -138,15 +148,33 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
     /// default is nil: the chrome keeps the tab's own zoom.
     var siteZoomLevels: SiteZoomLevels? { get }
 
+    /// Persisted site chrome colors this tab reads and updates (its engine's ``BrowserSharedStores``).
+    var siteChromeColors: SiteChromeColors? { get }
+
+    /// Seeds a carried-over website chrome color (e.g. from hibernation wake or stand-in swap) before the new
+    /// document paints, without marking the live document as freshly sampled.
+    func seedPageChromeARGB(_ argb: UInt32)
+
     /// The shown page's own background, as the engine read it from the document (`pageBackdropARGB`): the ground its
     /// pane shows when it closes (``BrowserChromeView`` as `PaneGroundReporting`). The default is nil: the chrome's.
     var pageGround: CGColor? { get }
+
+    /// The shown website's top chrome/theme color as opaque 0xAARRGGBB (sampled from the top edge, `<meta name="theme-color">`,
+    /// or document background), observable so the omnibar row adapts to the website. Nil on New Tab/blank pages.
+    var pageChromeARGB: UInt32? { get }
+
+    /// The tab is a plain pane, not a page: its chrome never shows the address bar row (a Cloud machine's
+    /// desktop, https://github.com/manaflow-ai/cmux/issues/66910). The default is false.
+    var hidesToolbar: Bool { get }
 }
 
 extension BrowserTab {
+    public var loadProgress: Double { state.progress }
     public func thumbnail() async throws -> CGImage { try await snapshot() }
 
     public func beginThumbnail() -> BrowserPictureRequest { BrowserPictureRequest { try await self.thumbnail() } }
+
+    public var picturesAtHide: Bool { true }
 
     /// Engines without Chromium password autofill have nothing to withhold.
     /// The favicon at `url` as this tab fetches it: the app's cookieless fetch, unless the
@@ -170,7 +198,11 @@ extension BrowserTab {
     public func handOverWebAuthn(during trigger: @Sendable () async throws -> Void) async throws { try await trigger() }
     public var isExtensionWindow: Bool { false }
     public var siteZoomLevels: SiteZoomLevels? { nil }
+    public var siteChromeColors: SiteChromeColors? { nil }
+    public func seedPageChromeARGB(_ argb: UInt32) {}
     public var pageGround: CGColor? { nil }
+    public var pageChromeARGB: UInt32? { nil }
+    public var hidesToolbar: Bool { false }
     public func setPasswordFillAllowedByProfile(_ allowed: Bool) {}
 
     public func zoomIn() { setZoom(BrowserZoom.zoomIn(from: state.zoom)) }

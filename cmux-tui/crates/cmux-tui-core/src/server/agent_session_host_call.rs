@@ -16,6 +16,7 @@
 //! - `agent-session-host-reply {surface, call_id, result | error}`: the app's answer, accepted only
 //!   from the connection and tab the call went to.
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use std::sync::mpsc::{SyncSender, sync_channel};
 
 pub const AGENT_SESSION_HOST_CALL_CAPABILITY: &str = "agent-session-host-call-v1";
@@ -83,7 +84,7 @@ fn capped(value: Option<&Value>, fallback: &str) -> String {
 
 /// The owner's live attachment of `session` whose app hears host calls.
 fn target(mux: &Mux, session: &str) -> Option<Arc<Attachment>> {
-    let sessions = &mux.control_clients.agent_sessions;
+    let sessions = &mux.control_clients().agent_sessions;
     let state = sessions.lock();
     let mut found: Vec<&Arc<Attachment>> = state
         .attachments
@@ -94,7 +95,7 @@ fn target(mux: &Mux, session: &str) -> Option<Arc<Attachment>> {
                 && !attachment.read_only.load(Ordering::Acquire)
                 && (attachment.session == session || attachment.record_session == session)
                 && mux
-                    .control_clients
+                    .control_clients()
                     .supports_capability(attachment.client, AGENT_SESSION_HOST_CALL_CAPABILITY)
         })
         .collect();
@@ -112,7 +113,7 @@ pub(super) fn call(
     writer: &MessageWriter,
 ) -> bool {
     // A process on this machine only: never a remote link (the app itself) or a WebSocket.
-    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
         return refuse(writer, id, Refusal::NotTrusted);
     }
     let Ok(params) = serde_json::from_value::<CallParams>(Value::Object(object)) else {
@@ -132,12 +133,14 @@ pub(super) fn call(
             writer,
             id,
             refused(
+                // retry-prompt-ok: the call acts in the cmux app that shows the chat; someone opens
+                // it there first, and the same call is refused until then.
                 "host_call.no_app",
                 "no cmux app shows this chat now, so it cannot act there; open the chat in cmux and try again",
             ),
         );
     };
-    let calls = &mux.control_clients.agent_sessions.host_calls;
+    let calls = &mux.control_clients().agent_sessions.host_calls;
     let (sender, receiver) = sync_channel::<Value>(1);
     let call_id = {
         let mut pending = calls.lock();
@@ -174,7 +177,7 @@ pub(super) fn call(
         .spawn(move || {
             let answer = receiver.recv_timeout(HOST_CALL_WAIT).unwrap_or_else(|_| {
                 if let Some(mux) = weak.upgrade() {
-                    mux.control_clients.agent_sessions.host_calls.lock().remove(&call_id);
+                    mux.control_clients().agent_sessions.host_calls.lock().remove(&call_id);
                 }
                 refused("host_call.timeout", "the app that shows this chat did not answer in time")
             });
@@ -197,7 +200,7 @@ pub(super) fn reply(
     let Ok(params) = serde_json::from_value::<ReplyParams>(Value::Object(object)) else {
         return refuse(writer, id, Refusal::BadRequest);
     };
-    let calls = &mux.control_clients.agent_sessions.host_calls;
+    let calls = &mux.control_clients().agent_sessions.host_calls;
     let pending = {
         let mut pending = calls.lock();
         // Only the connection and tab the call went to answers it.

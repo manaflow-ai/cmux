@@ -199,7 +199,11 @@ async fn move_matrix(harness: &'static str, harness_env: Value, mode: &str, hibe
             let gone = !log.is_empty()
                 && log.lines().all(|line| {
                     let pid = serde_json::from_str::<Value>(line).unwrap()["pid"].as_u64().unwrap();
-                    !Path::new(&format!("/proc/{pid}")).exists()
+                    // An exited agent not yet reaped is a zombie: its /proc entry stays until its
+                    // parent waits on it, so a zombie counts as gone (daemon_lifecycle.rs reads the
+                    // same `) Z ` state). Run 47094471457 failed "never hibernated" on one pid.
+                    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                        .map_or(true, |stat| stat.contains(") Z "))
                 });
             if gone {
                 break;
@@ -360,6 +364,11 @@ fn home_of(tag: &str) -> PathBuf {
 }
 
 /// Every regular file under `root`, however deep.
+/// No model probes in a daemon whose Codex store a test counts: a probe's `session/new` writes
+/// a rollout into the same `CODEX_HOME` (the probe's cleanup removes it a moment later), so a
+/// count taken while one runs read two rollouts (run 46231098870).
+const NO_PROBES: &[(&str, &str)] = &[("ACPMUX_PROBE_HARNESSES", "")];
+
 fn files_under(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut todo = vec![root.to_owned()];
@@ -494,8 +503,9 @@ async fn codex_store_moves(way: Way) {
         json!({"FAMILY": "codex", "FAKE_CODEX_STORE": "1",
                "CODEX_HOME": home_of(&format!("{tag}-{side}")).join(".codex")})
     };
-    let target = Daemon::with_env(&format!("{tag}-t"), None, env("t"), &[], "ask").await;
-    let source = Daemon::with_env(&format!("{tag}-s"), Some(&target), env("s"), &[], "ask").await;
+    let target = Daemon::with_env(&format!("{tag}-t"), None, env("t"), NO_PROBES, "ask").await;
+    let source =
+        Daemon::with_env(&format!("{tag}-s"), Some(&target), env("s"), NO_PROBES, "ask").await;
     let mut cells = Cells { harness: "codex-store", red: Vec::new() };
     let cwd = source.home.join("project");
     std::fs::create_dir(&cwd).unwrap();
@@ -684,7 +694,10 @@ async fn claude_subagent_folds_move(way: Way) {
         folds(&log).get(..folds_before.len()) == Some(&folds_before[..]),
         format!("{folds_before:?} -> {:?}", folds(&log)),
     );
-    let there = home_of(&format!("{tag}-t")).join(project(&destination));
+    // The move resolves the destination before indexing native transcripts. Keep the
+    // logical input above so this also covers Darwin's /tmp -> /private/tmp alias.
+    let physical_destination = destination.canonicalize().expect("moved destination exists");
+    let there = home_of(&format!("{tag}-t")).join(project(&physical_destination));
     let main = std::fs::read_to_string(there.join(format!("{agent_id}.jsonl"))).unwrap_or_default();
     cells.check(
         "native-transcript",
@@ -722,8 +735,9 @@ async fn a_move_whose_agent_store_cannot_land_fails_and_the_source_keeps_the_cha
         json!({"FAMILY": "codex", "FAKE_CODEX_STORE": "1",
                "CODEX_HOME": home_of(&format!("{tag}-{side}")).join(".codex")})
     };
-    let target = Daemon::with_env(&format!("{tag}-t"), None, env("t"), &[], "ask").await;
-    let source = Daemon::with_env(&format!("{tag}-s"), Some(&target), env("s"), &[], "ask").await;
+    let target = Daemon::with_env(&format!("{tag}-t"), None, env("t"), NO_PROBES, "ask").await;
+    let source =
+        Daemon::with_env(&format!("{tag}-s"), Some(&target), env("s"), NO_PROBES, "ask").await;
     let cwd = source.home.join("project");
     std::fs::create_dir(&cwd).unwrap();
     let mut src = Rpc::connect(&source.socket).await;

@@ -161,7 +161,7 @@ COMMIT's tree), so a host with no app can plan or dry-run.
 metadata, the cmux build and its companions, and the web bundles, each under the state folder by
 content (a key, a commit or a sha256), each checked when it is fetched. A later `apply SHA` then reads
 them from there, checks each against the sha256 it was fetched with, and only swaps. Run it once CI
-has published SHA (`glaeda-gh wait run` on the publish run, then `prefetch`); try-pr.sh and an agent
+has published SHA (`cmux-gh wait run` on the publish run, then `prefetch`); try-pr.sh and an agent
 that merges can run it right away. A part the app already runs is skipped: a `bin/cmux` (and its
 companions) that already hash to SHA's build, and an overlay whose commit has SHA's web key. The
 receipt names it under `unchanged`. A build file the cache lacks but the app's bin/ already has (same
@@ -207,7 +207,7 @@ COMMIT_BASE = os.environ.get("CMUX_HOT_APPLY_COMMIT_BASE") or TUI_BASE.rsplit("/
 # The executables the app bundles beside bin/cmux from the same build (bundle-cmux-tui.sh
 # place_companion): (the published artifact, the file in bin/). The daemon runs each sibling of
 # its own executable, so they go in with bin/cmux, or go away when the build has none, as there.
-COMPANIONS = (("app-host", "cmux-app-host"), ("cloud-server", "cmux-cloud"), ("browser-host", "cmux-browser-host"),
+COMPANIONS = (("app-host", "cmux-app-host"), ("cloud-server", "cmux-cloud-plugin"), ("browser-host", "cmux-browser-host"),
               ("host", "cmux-tui-host"), ("holder", "cmux-holder"),
               ("agent-screen-detection", "cmux-agent-screen-detection"))
 WEB_BASE = os.environ.get("CMUX_WEB_BUNDLES_BASE") or "https://files.cmux.com/cmux-next-web"
@@ -222,9 +222,8 @@ DEFAULT_APP = "/Applications/cmux NIGHTLY.app"
 BIN = "Contents/Resources/bin"
 APP_ABI = "Contents/Resources/CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/web-abi.json"
 SHA = re.compile(r"[0-9a-f]{40}")
-# What a temporary checkout of SHA needs to compute its web source key (web-bundle-key.py reads
-# the files): everything but the large folders no web bundle imports.
-WEB_KEY_SPARSE = ["/*", "!/cmux-next-ios/", "!/web/", "!/cmux-tui/crates/", "!/ghostty/"]
+WEB_KEY_BOOTSTRAP = ["/webviews/", "/scripts/cmux-next/web-bundle-key.py", "/scripts/cmux-next/build-web-bundles.sh",
+                     "/scripts/webviews_bun_version.py", "/.node-version"]
 
 
 class Phases:
@@ -313,14 +312,16 @@ def git(repo: Path, *args: str, check: bool = True) -> str:
 
 
 def have_commit(repo: Path, sha: str) -> bool:
-    """SHA is in REPO, fetched from origin when it is not yet."""
+    """SHA is in REPO, fetched when it is not yet: from origin, else the public repository (fetch_remotes), one commit
+    deep in a shallow checkout. A fleet step's source is shallow with no origin, so an origin-only fetch never found
+    a commit there (ui-proof-look.sh, 2026-11-29); a fetch without a depth into it pulls the whole history behind SHA."""
     def present() -> bool:
         return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"],
                               capture_output=True).returncode == 0
     if present():
         return True
-    git_fetch(repo, "origin", sha)
-    return present()
+    depth = ["--depth=1"] if git(repo, "rev-parse", "--is-shallow-repository", check=False) == "true" else []
+    return any(git_fetch(repo, "--no-tags", *depth, remote, sha) and present() for remote in fetch_remotes(repo))
 
 
 def is_ancestor(repo: Path, older: str, newer: str) -> bool:
@@ -482,9 +483,12 @@ BUNDLE_COMMIT_FILES = ("cmux-tui.version", "acpmux.version")
 
 def git_fetch(repo: Path, *args: str) -> bool:
     """`git fetch -q ARGS` in REPO, bounded by FETCH_SECONDS: False when it failed or hung. Not `fetch`: that name is
-    the HTTP read fetch_kept uses, and a second def of it replaced the first (tests/test_hot_apply_fetch_names.py)."""
+    the HTTP read fetch_kept uses, and a second def of it replaced the first (tests/test_hot_apply_fetch_names.py).
+    Auto-gc off: a fetch's detached `gc --auto` rewrites a shallow checkout's .git/shallow while the caller's next
+    fetch reads it, which then dies "shallow file has changed since we read it" (scripts/measure/fetch-commit.sh)."""
     try:
-        return subprocess.run(["git", "-C", str(repo), "fetch", "-q", *args], capture_output=True,
+        return subprocess.run(["git", "-C", str(repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                               "fetch", "-q", *args], capture_output=True,
                               timeout=FETCH_SECONDS).returncode == 0
     except subprocess.TimeoutExpired:
         return False
@@ -502,6 +506,17 @@ def bundle_commit(app: Path, short: str) -> str | None:
             if key.strip() == "commit" and SHA.fullmatch(value.strip()) and value.strip().startswith(short):
                 return value.strip()
     return None
+
+
+PUBLIC_REPO_URL = "https://github.com/manaflow-ai/cmux.git"
+
+
+def fetch_remotes(repo: Path) -> list[str]:
+    """Where a bounded fetch of feat-cmux-next is tried, in order: REPO's origin when it has one, then the public
+    repository (CMUX_PUBLIC_REPO_URL overrides it), each once."""
+    remotes = ["origin"] if git(repo, "remote", "get-url", "origin", check=False) else []
+    public = os.environ.get("CMUX_PUBLIC_REPO_URL") or PUBLIC_REPO_URL
+    return remotes + ([public] if public not in remotes else [])
 
 
 def resolve_app_commit(app: Path, repo: Path = ROOT, may_fetch: bool = True) -> dict:
@@ -528,11 +543,16 @@ def resolve_app_commit(app: Path, repo: Path = ROOT, may_fetch: bool = True) -> 
         return {"commit": recorded, "resolved": True, "via": "bundle"}
     # A short sha cannot be fetched by itself: the branch the nightly was cut from can. A nightly is at most a
     # day of merges behind it (LIVE_FROM_MAX), so a shallow checkout deepens by that much, not --unshallow.
+    # A fleet step's source has no origin remote at all (step cf62c1fe, 2026-11-29: "'origin' does not appear to
+    # be a git repository"), so the public repository is the second place to fetch the branch from.
     shallow = git(repo, "rev-parse", "--is-shallow-repository", check=False) == "true"
-    fetched = may_fetch and git_fetch(repo, *([f"--depth={LIVE_FROM_MAX}"] if shallow else []), "origin", "feat-cmux-next")
-    full = resolve()
-    if SHA.fullmatch(full):
-        return {"commit": full, "resolved": True, "via": "fetch"}
+    fetched = False
+    for remote in fetch_remotes(repo) if may_fetch else ():
+        if git_fetch(repo, *([f"--depth={LIVE_FROM_MAX}"] if shallow else []), remote, "feat-cmux-next"):
+            fetched = True
+            full = resolve()
+            if SHA.fullmatch(full):
+                return {"commit": full, "resolved": True, "via": "fetch"}
     where = "a shallow checkout" if shallow else "this checkout"
     tried = ("the fetch of feat-cmux-next brought no such commit" if fetched else
              f"feat-cmux-next could not be fetched within {FETCH_SECONDS} s" if may_fetch else "no fetch was asked")
@@ -633,6 +653,21 @@ MOBILE_HOST_BUILD = "scripts/cmux-next/build-mobile-host.sh"
 
 def under(path: str, roots: list[str]) -> bool:
     return any(path == r or path.startswith(r + "/") for r in roots)
+
+
+# A helper crate's scripts, tests and benches are not compiled into the helper binary the app bundles (a
+# measurement script under cmux-rd-host/scripts, an integration test): they never reach a running copy either way.
+HELPER_UNBUILT = re.compile(r"^cmux-tui/crates/[^/]+/(?:scripts|tests|benches)/")
+
+
+def web_build_scripts() -> list[str]:
+    """The scripts/ builders the web source key hashes (web-bundle-key.py INPUTS): a change to one publishes new
+    web bundles on the web update channel (plans/cmux-next/web-ota.md)."""
+    try:
+        inputs = load("web_bundle_key", "web-bundle-key.py").INPUTS
+    except (OSError, AttributeError, SyntaxError):
+        return []
+    return [p for p in inputs if p.startswith("scripts/")]
 
 
 def bundled_inputs(repo: Path) -> list[str]:
@@ -866,6 +901,68 @@ def plan(repo: Path, app: Path, sha: str, branch: bool = False, base: str | None
 LIVE_FROM_MAX = 400  # a NIGHTLY is at most a day of merges behind feat-cmux-next
 
 
+WORKSPACE_LOCK = "cmux-tui/Cargo.lock"
+
+
+def lock_closure(repo: Path, rev: str, roots: set[str]) -> set | None:
+    """The resolved packages of cmux-tui/Cargo.lock at REV that ROOTS reach, with their edges; None when unreadable."""
+    import tomllib
+    try:
+        lock = tomllib.loads(git(repo, "show", f"{rev}:{WORKSPACE_LOCK}"))
+    except (RuntimeError, tomllib.TOMLDecodeError):
+        return None
+    packages = lock.get("package", [])
+    by_name: dict[str, list[dict]] = {}
+    for package in packages:
+        by_name.setdefault(package.get("name", ""), []).append(package)
+
+    def resolve(entry: str) -> list[dict]:
+        name, *rest = entry.split(" ")
+        found = by_name.get(name, [])
+        return [p for p in found if p.get("version") == rest[0]] if rest and len(found) > 1 else found
+
+    seen: dict[tuple, dict] = {}
+    queue = [p for name in roots for p in by_name.get(name, []) if "source" not in p]
+    while queue:
+        package = queue.pop()
+        key = (package.get("name"), package.get("version"), package.get("source"))
+        if key in seen:
+            continue
+        seen[key] = package
+        for entry in package.get("dependencies", []):
+            queue.extend(resolve(entry))
+    return {(*key, package.get("checksum"), tuple(sorted(package.get("dependencies", []))))
+            for key, package in seen.items()}
+
+
+def helper_lock_roots(repo: Path, rev: str) -> set[str] | None:
+    """The workspace package names of the helper crates the app builds from cmux-tui (helper_rust's crate dirs)."""
+    import cmux_next_route as route
+    names = set()
+    for path in route.scheme_phase_rust_inputs(repo):
+        parts = path.rstrip("/").split("/")
+        if parts[:2] != ["cmux-tui", "crates"] or len(parts) < 3:
+            continue
+        crate = "/".join(parts[:3])
+        manifest = git(repo, "show", f"{rev}:{crate}/Cargo.toml", check=False)
+        if not manifest:
+            continue
+        match = re.search(r'^\[package\][^\[]*?^name\s*=\s*"([^"]+)"', manifest, re.M | re.S)
+        if not match:
+            return None
+        names.add(match.group(1))
+    return names
+
+
+def helper_lock_moved(repo: Path, parent: str, commit: str) -> bool:
+    """Whether COMMIT's lockfile change moves any package the bundled helpers resolve; unreadable counts as moved."""
+    roots = helper_lock_roots(repo, commit)
+    if roots is None or roots != helper_lock_roots(repo, parent):
+        return True
+    before, after = lock_closure(repo, parent, roots), lock_closure(repo, commit, roots)
+    return before is None or after is None or before != after
+
+
 def pins_daemon(repo: Path, commit: str, *, whole_app: bool = False) -> list[str]:
     """The paths of COMMIT's own change that alter what the app links.
 
@@ -880,19 +977,33 @@ def pins_daemon(repo: Path, commit: str, *, whole_app: bool = False) -> list[str
     daemon = sorted(set(files.get("daemon", [])))
     uncarried = []
     if whole_app:
-        uncarried = [path for kind in ("swift-live", "rebuild", "web-live") for path in files.get(kind, [])]
+        uncarried = [path for kind in ("swift-live", "rebuild") for path in files.get(kind, [])]
+        # webviews/ reaches a running NIGHTLY on the web update channel (plans/cmux-next/web-ota.md), so it
+        # floors the list only when its native interface moved (web-abi.json): such a bundle waits for an app.
+        # Web outside webviews/ has no channel and still floors it.
+        web = files.get("web-live", [])
+        web_abi_moved = WEB_ABI_PATH in web or abi_at(repo, parent) != abi_at(repo, commit)
+        uncarried.extend(path for path in web if web_abi_moved or not under(path, ["webviews"]))
         # Cargo.lock can classify as no-app even though a helper build consumes it. Include the
         # complete diff for matching explicit helper inputs, while leaving unrelated no-app files
         # out of the floor.
-        uncarried.extend(helper_rust(repo, daemon + files.get("no-app", [])))
+        uncarried.extend(path for path in helper_rust(repo, daemon + files.get("no-app", []))
+                         if not HELPER_UNBUILT.match(path))
         # The separately bundled helpers share the workspace dependency graph.
         uncarried.extend(path for path in daemon if path in ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock"))
+        # A lockfile edit only reaches a helper when it moves a package those helpers build from; one that
+        # moves another package's edges (a Linux-only allocator, a crate only the daemon links) is carried by bin/.
+        if WORKSPACE_LOCK in uncarried and not helper_lock_moved(repo, parent, commit):
+            uncarried = [path for path in uncarried if path != WORKSPACE_LOCK]
         # What the bundle copies or builds beside bin/ (the code-mode runner and other bundled scripts, the diff
         # sidecar's sources, cmux-mobile-host and the crates it links) classifies as no-app, ios-only or daemon,
         # yet an older app keeps its own copy of it.
         bundled = bundled_inputs(repo)
+        # The web bundle builders are web source key inputs: the web channel rebuilds and ships the bundles when
+        # one changes, so they ride it like webviews/ does, unless the native interface moved.
+        web_built = set() if web_abi_moved else set(web_build_scripts())
         uncarried.extend(path for kind in ("no-app", "ios-only", "daemon") for path in files.get(kind, [])
-                         if under(path, bundled))
+                         if under(path, bundled) and path not in web_built)
     before, after = pinned_ffi_source(repo, parent), pinned_ffi_source(repo, commit)
     if before is None and after is None:
         return sorted(set(uncarried + linked_rust(repo, daemon)))
@@ -1400,6 +1511,8 @@ def find_sockets(app: Path, cli: Path) -> list[str]:
                 by_pid[current].add(entry[1:])
     import concurrent.futures
     asked = {pid: sorted(names) for pid, names in by_pid.items() if names}
+    if asked:
+        cli = load("rust_live", "rust-live.py").terminal_cli(cli)
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(16, len(asked)))) as pool:
         answers = {pid: pool.submit(first_status, cli, names, pid) for pid, names in asked.items()}
     for pid in pids:
@@ -1460,18 +1573,6 @@ def find_socket(app: Path, cli: Path) -> str | None:
     return found[0] if found else None
 
 
-def owner_state_dir(pid) -> str | None:
-    """The CMUX_TUI_STATE_DIR daemon PID was started with (`ps eww`, this user's processes), or None."""
-    try:
-        out = subprocess.run(["ps", "eww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
-                             timeout=10).stdout
-    except (subprocess.TimeoutExpired, OSError):
-        return None
-    # The environment follows the argv, space-separated: the value runs to the next ` KEY=`.
-    found = re.search(r"(?:^|\s)CMUX_TUI_STATE_DIR=(.*?)(?=\s[A-Za-z_][A-Za-z0-9_]*=|$)", out.strip())
-    return found.group(1) if found and found.group(1) else None
-
-
 def restart_sessions(target: Path, sockets: list[str], state: Path) -> list[dict]:
     """Each other session's daemon running from the app's bin (a Chief's) restarted onto `target`, the build
     now in place: `server restart` by its socket stops the owner the way an update hands it off (its
@@ -1491,18 +1592,7 @@ def restart_sessions(target: Path, sockets: list[str], state: Path) -> list[dict
         with PHASES("find"):
             before = swapper.owner(target, timeout=10)
         with PHASES("sessions"):
-            # The cmux-tui surface keeps `server` for the daemon's lifecycle in every build (the nightly's too, for
-            # the rollback); on `cmux`, `server` is the machine server and refuses --socket (cmux 7a6e6fb, a Chief's).
-            surface = target.with_name("cmux-tui") if target.with_name("cmux-tui").exists() else target
-            # The restart's own ensure checks the owner against the CLI's state root; a Chief's daemon keeps
-            # its session in its own (CMUX_TUI_STATE_DIR, which the restart does not carry), so without it
-            # the check read the default root and refused (server.different_state, Leo's NIGHTLY 8568ebc).
-            env = dict(os.environ)
-            state_dir = owner_state_dir(before[0]) if before else None
-            if state_dir:
-                env["CMUX_TUI_STATE_DIR"] = state_dir
-            ran = subprocess.run([str(surface), "--socket", name, "--json", "server", "restart"],
-                                 capture_output=True, text=True, timeout=180, env=env)
+            ran = swapper.restart_app_owner(target, before[0] if before else None, timeout=180)
             now = swapper.owner(target, timeout=30)
         step = {"socket": name, "old_pid": before[0] if before else None, "new_pid": now[0] if now else None,
                 "seconds": round(time.monotonic() - t0, 3)}
@@ -1758,13 +1848,12 @@ def _web_key(repo: Path, sha: str) -> str:
     tree = scratch / "tree"
     try:
         git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), sha)
-        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_SPARSE)
+        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_BOOTSTRAP)
         git(tree, "checkout", "-q", sha)
-        # The inputs the key names outside those folders (web/data, a cmux-tui binding) come back.
         named = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
-                               capture_output=True, text=True, check=True).stdout.split()
-        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_SPARSE,
-            *[f"/{p.rstrip('/')}" for p in named if not p.startswith(":")])
+                               capture_output=True, text=True, check=True).stdout.splitlines()
+        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_BOOTSTRAP,
+            *[f"/{name.removeprefix(':(glob)').strip('/')}" for name in named if name])
         done = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--source"],
                               capture_output=True, text=True)
         key = done.stdout.strip()
@@ -1975,7 +2064,7 @@ def web_unchanged(live, key: str) -> bool:
 def apply_web(key: str, sha: str, live) -> dict:
     bundles = web_bundles(key, state_dir())
     with PHASES("swap"):
-        installed = subprocess.run([str(ROOT / "scripts/cmux-next/web-overlay.sh"), "install", str(bundles),
+        installed = subprocess.run(["bash", str(ROOT / "scripts/cmux-next/web-overlay.sh"), "install", str(bundles),
                                     "--commit", sha], stdout=sys.stderr, stderr=sys.stderr)
     if installed.returncode != 0:
         raise RuntimeError(f"web-overlay.sh install exited {installed.returncode}")

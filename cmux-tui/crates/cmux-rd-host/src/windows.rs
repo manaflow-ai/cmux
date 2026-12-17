@@ -550,7 +550,8 @@ fn apply_input(event: &InputEvent, stream_width: u32, stream_height: u32) -> Res
             };
             send_mouse(0, 0, flags, data)
         }
-        InputEvent::Scroll { dx, dy, .. } => {
+        // SendInput has no scroll phases (this host never lists `input.scroll_phase`).
+        InputEvent::Scroll { dx, dy, .. } | InputEvent::ScrollPhased { dx, dy, .. } => {
             if *dy != 0 {
                 send_mouse(0, 0, 0x0800, (*dy).saturating_mul(6) / 5)?;
             }
@@ -809,11 +810,5 @@ pub fn run(opts: &Opts) -> Res<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scancode_input_is_available_on_windows() {
-        let _ = send_input_scancode as fn(u16, bool) -> Res<()>;
-    }
-}
+#[path = "windows_tests.rs"]
+mod tests;

@@ -1,6 +1,6 @@
 //! `acpmux host self-update --fast-patch [--commit SHA]`: RFD 0060's
 //! fast-patch contract for the acpmux daemon. The self-update timer waits up
-//! to 15 minutes for its next run and then up to an hour for the restart
+//! to 5 minutes for its next run and then up to an hour for the restart
 //! window (merge to live p50 5,337 s); a fast-patch run skips both: it reads
 //! the channel now, takes its build (a commit on the channel's branch, never
 //! a lane's), downloads and checks it into `update/<sha256>/` beside the
@@ -157,6 +157,6 @@ pub(crate) fn detail(up: &PeerUpdate) -> String {
     parts.join("; ")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_self_update_fast_patch_tests.rs"]
 mod tests;

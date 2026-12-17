@@ -1,9 +1,11 @@
 // l10n-allow-file: test fixtures.
 // Lawrence 2026-11-10, on a composer chip that drew the OpenAI logo beside "Opus 5.5 Medium": "need to
-// make this state impossible". The chip's logo is the provider of the model its text names, on every
-// harness that can run that model (a Codex harness behind a router runs Opus), at every effort level,
-// and on every path a chip is drawn on: a live session, a chat restored from the list before its
-// session attaches, a held pick of another harness's model, and a switch to another harness.
+// make this state impossible". The person, 2026-12-13 and 2026-12-14, asked for the harness's logo
+// ("show the antigravity logo and the opus 5.5 as the model label") and only one ("there should not be
+// two model pickers here"). So the chip draws one logo on every harness, model and effort level and on
+// every path a chip is drawn on (a live session, a chat restored from the list before its session
+// attaches, a held pick of another harness's model, a switch to another harness): the harness's own
+// when another brand makes the model, else the model's provider, read off its id.
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { settleReact } from "./support/domTeardown";
 
@@ -104,7 +106,7 @@ const OC_GPT: Row = { id: "opencode/gpt-6-astra", name: "GPT-6 Astra", provider:
 const HARNESSES: { id: string; name: string; mark: string; models: Row[] }[] = [
   { id: "claude", name: "Claude Code", mark: "claude", models: [OPUS, SONNET, OPUS_ALIAS, GPT] },
   { id: "codex", name: "Codex", mark: "openai", models: [GPT, OPUS, SONNET] },
-  { id: "gemini", name: "Gemini CLI", mark: "gemini", models: [GEMINI] },
+  { id: "gemini", name: "Antigravity", mark: "antigravity", models: [GEMINI] },
   { id: "opencode", name: "OpenCode", mark: "opencode", models: [DEEPSEEK, OC_CLAUDE, OC_GPT] },
   { id: "claude-sr2", name: "Claude (router)", mark: "claude", models: [OPUS, GPT] },
 ];
@@ -198,15 +200,31 @@ async function draw(snapshot: Snapshot, fork = false) {
   });
 }
 
-/// What the chip draws: its logo's brand, its name and its effort.
+/// What the chip draws: its logos' brands, its name and its effort.
 function chip() {
   const button = host.querySelector<HTMLElement>('[data-menu="Model"]');
+  const marks = [...(button?.querySelectorAll(".agent-mark") ?? [])].map(
+    (mark) => mark.getAttribute("data-agent") ?? "",
+  );
   return {
-    mark: button?.querySelector(".agent-mark")?.getAttribute("data-agent") ?? undefined,
+    marks,
+    mark: marks[0],
     name: (button?.querySelector(".acpmux-model-name")?.textContent ?? "").trim(),
     effort: (button?.querySelector(".acpmux-model-detail")?.textContent ?? "").trim(),
   };
 }
+
+/// The one logo a chip draws for `row` run by `harness`: the harness's own when another brand makes
+/// the model (OpenCode, Antigravity, Grok on Opus), else the model's provider (Claude Code on Opus).
+async function expectedMark(harness: string, row: Row): Promise<string> {
+  const { agentBrand } = await import("../src/agent-session/shared/agentBrand");
+  const brand = agentBrand(harness) ?? harness;
+  return brand === row.provider ? row.provider : brand;
+}
+const brandOf = async (mark: string | undefined) => {
+  const { agentBrand } = await import("../src/agent-session/shared/agentBrand");
+  return mark ? (agentBrand(mark) ?? mark) : undefined;
+};
 
 /// Every harness, every model it runs, every level.
 const COMBOS = HARNESSES.flatMap((harness) =>
@@ -214,18 +232,24 @@ const COMBOS = HARNESSES.flatMap((harness) =>
 );
 const label = (combo: (typeof COMBOS)[number]) => `${combo.harness.id} ${combo.row.id} ${combo.effort}`;
 
-test("a live session's chip draws the logo of the model it names, on every harness, model and level", async () => {
+// The person, 2026-12-13, on an OpenCode chat whose chip drew only Claude's logo: "this should show the model
+// harness. if im using opencode it should show the opencode logo and then model picker please"; then
+// 2026-12-14, on a Grok chat whose chip drew Grok's logo and Claude's before "Opus 5.5 Low": "there should
+// not be two model pickers here please fix this". The chip draws one logo: the harness that runs the chat
+// when another brand makes the model, else the model's own provider. Never two.
+test("a live session's chip draws one logo: its harness's when another brand makes the model, else the model's", async () => {
   const wrong: string[] = [];
   for (const combo of COMBOS) {
     await draw({ ...base(), summary: summary(combo.harness.id, combo.row.id, combo.effort) } as unknown as Snapshot);
     const drawn = chip();
-    if (drawn.mark !== combo.row.provider || !drawn.effort.includes(combo.level))
-      wrong.push(`${label(combo)}: ${drawn.mark} "${drawn.name}" "${drawn.effort}"`);
+    const expected = await expectedMark(combo.harness.id, combo.row);
+    if (drawn.marks.length !== 1 || (await brandOf(drawn.mark)) !== expected || !drawn.effort.includes(combo.level))
+      wrong.push(`${label(combo)}: ${drawn.marks.join("+")} "${drawn.name}" "${drawn.effort}"`);
   }
   expect(wrong).toEqual([]);
 }, 900_000);
 
-test("a chat restored from the list, before its session attaches, draws its listed model's logo", async () => {
+test("a chat restored from the list, before its session attaches, draws one logo for its listed model", async () => {
   const wrong: string[] = [];
   for (const combo of COMBOS) {
     await draw({
@@ -236,12 +260,14 @@ test("a chat restored from the list, before its session attaches, draws its list
       summary: undefined,
     } as unknown as Snapshot);
     const drawn = chip();
-    if (drawn.name && drawn.mark !== combo.row.provider) wrong.push(`${label(combo)}: ${drawn.mark} "${drawn.name}"`);
+    const expected = await expectedMark(combo.harness.id, combo.row);
+    if (drawn.name && (drawn.marks.length !== 1 || (await brandOf(drawn.mark)) !== expected))
+      wrong.push(`${label(combo)}: ${drawn.marks.join("+")} "${drawn.name}"`);
   }
   expect(wrong).toEqual([]);
 }, 900_000);
 
-test("a held pick of another harness's model draws that model's logo, never the chat's harness", async () => {
+test("a held pick of another harness's model draws one logo for that pick, never the chat's harness", async () => {
   const { holdFork, clearHeldFork } = await import("../src/agent-session/acpmux/forkHold");
   const wrong: string[] = [];
   for (const combo of COMBOS) {
@@ -256,8 +282,9 @@ test("a held pick of another harness's model draws that model's logo, never the 
         true,
       );
       const drawn = chip();
-      if (drawn.mark !== combo.row.provider)
-        wrong.push(`${chat} chat, held ${label(combo)}: ${drawn.mark} "${drawn.name}"`);
+      const expected = await expectedMark(combo.harness.id, combo.row);
+      if (drawn.marks.length !== 1 || (await brandOf(drawn.mark)) !== expected)
+        wrong.push(`${chat} chat, held ${label(combo)}: ${drawn.marks.join("+")} "${drawn.name}"`);
       clearHeldFork("s-1");
     }
   }
@@ -274,8 +301,10 @@ test("a switch to another harness draws that harness alone, its mark beside its 
       summary: { ...summary(harness.id, harness.models[0]!.id, "medium"), sessionId: "" },
     } as unknown as Snapshot);
     const drawn = chip();
-    // A switch names either the harness (its own mark) or the model it starts on (that model's).
+    // A switch names either the harness (its own mark) or the model it starts on (its one logo).
     const named = harness.models.find((row) => drawn.name.includes(row.name.replace(/^Claude /, "")));
-    expect(drawn.mark, `${harness.id}: "${drawn.name}"`).toBe(named ? named.provider : harness.mark);
+    const expected = named ? await expectedMark(harness.id, named) : harness.mark;
+    expect(drawn.marks.length, `${harness.id}: ${drawn.marks.join("+")}`).toBe(1);
+    expect(await brandOf(drawn.mark), `${harness.id}: "${drawn.name}"`).toBe(await brandOf(expected));
   }
 }, 900_000);

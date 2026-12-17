@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! Wake kind 1 of a paused agent machine (cmuxterm-hq `docs/rfd/0017-pausing-agent-machines.md`):
 //! a message sent to a machine that is paused is held and delivered exactly once, also when the
 //! send is retried while the machine resumes, and also when the sending daemon restarts meanwhile.
@@ -41,7 +42,7 @@ const DELIVER_BOUND: Duration = Duration::from_secs(60);
 const PERSON_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 fn config(wake: Option<&Path>) -> Config {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut value = json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",

@@ -94,6 +94,37 @@ fn a_press_that_may_have_run_is_not_clicked_again() {
     assert!(!roles::press_error_falls_back(-25200)); // failure
 }
 
+/// 2026-12-12: an app the kernel paused for swap exhaustion is named
+/// as paused, not as a window with "no accessibility element".
+#[test]
+fn an_app_that_did_not_answer_is_named_as_slow_not_windowless() {
+    let napping = roles::unanswered_windows_message(14019, 42729, 6.0, Some(4));
+    assert!(napping.contains("pid 14019") && napping.contains("window 42729"), "{napping}");
+    assert!(
+        napping.contains("within 6 s") && napping.contains("background priority 4"),
+        "{napping}"
+    );
+    assert!(!napping.contains("no accessibility element"), "{napping}");
+    let busy = roles::unanswered_windows_message(1, 2, 6.0, Some(46));
+    assert!(busy.contains("busy or hung") && !busy.contains("background priority"), "{busy}");
+    assert!(roles::unanswered_windows_message(1, 2, 6.0, None).contains("busy or hung"));
+    // This test process runs in the foreground band.
+    assert!(sys::task_priority(std::process::id() as i32).is_some_and(|p| p > 0));
+}
+
+#[test]
+fn a_kernel_paused_app_is_named_as_paused() {
+    assert!(roles::paused_by_kernel(0x1000));
+    assert!(roles::paused_by_kernel(0x1000 | 0x400 | 0x1));
+    assert!(!roles::paused_by_kernel(0x400)); // pcontrol suspend set, not applied
+    assert!(!roles::paused_by_kernel(0x800)); // throttled, not suspended
+    let m = roles::paused_app_message(26288);
+    assert!(m.contains("pid 26288") && m.contains("swap exhaustion"));
+    assert!(m.contains("proc_clear_vmpressure(26288)"));
+    // This test process is running, so the live read says not paused.
+    assert!(!sys::paused_by_kernel(std::process::id() as i32));
+}
+
 /// Review 3 (8, 9): the scope runs only on the verified minors (26.5+,
 /// 27.0+; earlier versions and other majors run with it off), and any off
 /// switch that says 0 turns it off, whichever source says it.
@@ -1240,9 +1271,9 @@ fn keys_reach_an_inline_editor_over_the_target_only() {
     // In another window, not a text input, or no frame: refused.
     let other = roles::OverlayEditor { in_other_window: true, ..field.clone() };
     assert!(!roles::keys_reach_overlay_editor(false, true, Some(&other), &target));
-    let button = roles::OverlayEditor { role: "AXButton".into(), ..field.clone() };
+    let button = roles::OverlayEditor { role: "AXButton".into(), ..field };
     assert!(!roles::keys_reach_overlay_editor(false, true, Some(&button), &target));
-    let unread = roles::OverlayEditor { frame: None, ..field.clone() };
+    let unread = roles::OverlayEditor { frame: None, ..field };
     assert!(!roles::keys_reach_overlay_editor(false, true, Some(&unread), &target));
     assert!(!roles::keys_reach_overlay_editor(false, true, None, &target));
     // A window as big as the target is not an editor inside it.
@@ -3628,4 +3659,50 @@ fn the_cursor_is_the_logo_kite_with_no_background() {
     if let Some(path) = std::env::var_os("CMUX_CU_KITE_DUMP") {
         std::fs::write(path, &pixels).unwrap();
     }
+}
+
+#[test]
+fn cursor_is_hidden_when_target_window_is_behind_cmux_or_offscreen() {
+    use cgwindows::CgWindow;
+    use overlay::{Placement, placement_for};
+
+    let win = |id, pid, layer, frame| CgWindow {
+        id,
+        pid,
+        layer,
+        frame,
+        title: String::new(),
+        on_screen: true,
+        alpha: 1.0,
+    };
+    let cmux = win(10, 100, 0, Rect { x: 0.0, y: 0.0, width: 800.0, height: 600.0 });
+    let calc = win(20, 200, 0, Rect { x: 100.0, y: 100.0, width: 900.0, height: 400.0 });
+    let own = win(30, 999, 0, Rect { x: 0.0, y: 0.0, width: 24.0, height: 24.0 });
+    let stack = vec![own, cmux, calc];
+
+    // Point inside calc that is covered by cmux in front: cursor hides.
+    assert_eq!(
+        placement_for(Point { x: 300.0, y: 200.0 }, Some(20), &stack, 999),
+        Placement::Hidden
+    );
+    // Point inside calc peeking out to the right of cmux: cursor sits right above calc.
+    assert_eq!(
+        placement_for(Point { x: 850.0, y: 200.0 }, Some(20), &stack, 999),
+        Placement::AboveWindow { window_id: 20, level: 0 }
+    );
+    // Own overlay window in front of cmux does not occlude cmux.
+    assert_eq!(
+        placement_for(Point { x: 10.0, y: 10.0 }, Some(10), &stack, 999),
+        Placement::AboveWindow { window_id: 10, level: 0 }
+    );
+    // Target window not on screen (minimized, hidden, or another Space): cursor hides.
+    assert_eq!(
+        placement_for(Point { x: 300.0, y: 200.0 }, Some(99), &stack, 999),
+        Placement::Hidden
+    );
+    // No target window (Show Cursor spotlight): floats on top.
+    assert_eq!(
+        placement_for(Point { x: 300.0, y: 200.0 }, None, &stack, 999),
+        Placement::AlwaysOnTop
+    );
 }

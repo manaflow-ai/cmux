@@ -18,6 +18,7 @@
 
 use super::{Conn, HubEvent, str_param};
 use crate::hub::Hub;
+use crate::hub::processes::{ProcessListOrder, ProcessListState};
 use crate::protocol::process::ProcessBackgroundParams;
 use crate::rpc::{Message, RpcError, method};
 use serde_json::{Value, json};
@@ -58,14 +59,23 @@ async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Value, RpcErr
         let recent = recent_param(params)?;
         let within = byte_param(params, "endedWithin")?;
         let calls = calls_param(params)?;
+        let order = order_param(params)?;
+        let state_filter = state_param(params)?;
+        let summary = summary_param(params)?;
+        let has_page_options = order.is_some() || state_filter.is_some() || summary.is_some();
         if recent.is_some() && paging.is_some() {
             return Err(RpcError::invalid_params("recent does not take limit or cursor"));
         }
         if within.is_some() && recent.is_none() {
             return Err(RpcError::invalid_params("endedWithin requires recent"));
         }
-        if calls.is_some() && (recent.is_some() || paging.is_some()) {
-            return Err(RpcError::invalid_params("calls takes no recent, limit or cursor"));
+        if calls.is_some() && (recent.is_some() || paging.is_some() || has_page_options) {
+            return Err(RpcError::invalid_params(
+                "calls takes no recent, limit, cursor, order, state or summary",
+            ));
+        }
+        if has_page_options && paging.is_none() {
+            return Err(RpcError::invalid_params("order, state and summary require limit"));
         }
         return match params.get("sessionId").filter(|v| !v.is_null()) {
             None if recent.is_some() || calls.is_some() => Err(RpcError::invalid_params(
@@ -87,6 +97,14 @@ async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Value, RpcErr
                     return Ok(hub.list_call_processes(&session, &calls));
                 }
                 match paging {
+                    Some((limit, cursor)) if has_page_options => hub.list_processes_page_filtered(
+                        &session,
+                        limit,
+                        cursor,
+                        order.unwrap_or_default(),
+                        state_filter.unwrap_or_default(),
+                        summary.unwrap_or(false),
+                    ),
                     Some((limit, cursor)) => hub.list_processes_page(&session, limit, cursor),
                     None => Ok(hub.list_processes_reply(Some(&session))),
                 }
@@ -148,7 +166,7 @@ async fn census(_hub: &Arc<Hub>, _params: &Value) -> Result<Value, RpcError> {
 
 #[cfg(unix)]
 async fn census(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
-    use crate::cli::process_census::{self, SessionInfo, Sessions};
+    use crate::process_census::{self, SessionInfo, Sessions};
     let caller = match params.get("callerSession").filter(|v| !v.is_null()) {
         None => None,
         Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
@@ -206,6 +224,38 @@ fn process_page_params(params: &Value) -> Result<Option<(usize, Option<&str>)>, 
     Ok(Some((bounded, cursor)))
 }
 
+/// `order`: `"oldest"` (default append order) or `"newest"` (reverse order).
+fn order_param(params: &Value) -> Result<Option<ProcessListOrder>, RpcError> {
+    match params.get("order").filter(|v| !v.is_null()) {
+        None => Ok(None),
+        Some(Value::String(s)) if s == "oldest" => Ok(Some(ProcessListOrder::Oldest)),
+        Some(Value::String(s)) if s == "newest" => Ok(Some(ProcessListOrder::Newest)),
+        Some(_) => Err(RpcError::invalid_params("order must be \"oldest\" or \"newest\"")),
+    }
+}
+
+/// `state`: `"all"` (default), `"running"`, or `"finished"`.
+fn state_param(params: &Value) -> Result<Option<ProcessListState>, RpcError> {
+    match params.get("state").filter(|v| !v.is_null()) {
+        None => Ok(None),
+        Some(Value::String(s)) if s == "all" => Ok(Some(ProcessListState::All)),
+        Some(Value::String(s)) if s == "running" => Ok(Some(ProcessListState::Running)),
+        Some(Value::String(s)) if s == "finished" => Ok(Some(ProcessListState::Finished)),
+        Some(_) => {
+            Err(RpcError::invalid_params("state must be \"all\", \"running\", or \"finished\""))
+        }
+    }
+}
+
+/// `summary`: lightweight listing mode (skip output file stat() and heavy output metadata).
+fn summary_param(params: &Value) -> Result<Option<bool>, RpcError> {
+    match params.get("summary").filter(|v| !v.is_null()) {
+        None => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(RpcError::invalid_params("summary must be a boolean")),
+    }
+}
+
 /// `recent`: how many ended processes a chat's page holds beside the running ones
 /// (`Hub::list_recent_processes`), a positive integer, at most 1,000.
 fn recent_param(params: &Value) -> Result<Option<usize>, RpcError> {
@@ -261,6 +311,6 @@ pub(super) fn push_update(conn: &Conn, ev: &HubEvent) {
     conn.send(&Message::notification(method::MUX_PROCESS_UPDATE, json!({"process": process})));
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "processes_process_page_params_tests.rs"]
 mod process_page_params_tests;

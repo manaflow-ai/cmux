@@ -14,6 +14,7 @@
 //! frame's panel origin to the main queue.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -25,9 +26,10 @@ use objc2::msg_send;
 use objc2::rc::{Allocated, Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 
+use super::cgwindows::{self, CgWindow};
 use super::sys::{CFRelease, CFTypeRef, CGDisplayBounds, CGMainDisplayID};
 use crate::cursor::{CursorEvent, CursorSink, NoCursor};
-use crate::cursor_draw::{Draw, LINGER, Track, glide};
+use crate::cursor_draw::{Draw, LINGER, Track, codex_glide, first_show};
 use crate::desktop::Point;
 
 /// The panel's side, in points.
@@ -35,8 +37,25 @@ pub const SIZE: f64 = 24.0;
 /// The kite's tip inside the panel (points from its top-left): the event's
 /// point is where it lands.
 const TIP: Point = Point { x: 2.5, y: 2.5 };
-const GLIDE: Duration = Duration::from_millis(180);
-const FRAME: Duration = Duration::from_millis(16);
+/// 120 Hz frame step matching `CmuxAgentCursor` `GlideMotion.dt`.
+const FRAME: Duration = Duration::from_millis(8);
+/// How often a resting cursor re-checks its target window's visibility and
+/// z-order so covering, minimizing, hiding, or switching Spaces hides it and
+/// raising the target window puts the cursor back directly above it.
+const REPLACE: Duration = Duration::from_millis(100);
+/// Session-key prefix of Show Cursor's spotlight (`worker.rs`): the only
+/// cursor drawn above every window, since it exists to be found.
+const SPOTLIGHT_PREFIX: &str = "spotlight:";
+/// Window-pinned collection behavior: canJoinAllSpaces | stationary | ignoresCycle |
+/// fullScreenAuxiliary so the cursor renders across secondary displays ("Displays have separate
+/// Spaces") and full-screen Spaces while `level` and `orderWindow:relativeTo:` keep it directly
+/// above the target window (behind foreground apps).
+const WINDOW_BEHAVIOR: usize = 1 | 16 | 64 | 256;
+/// macOS system chrome begins at `kCGDockWindowLevel` (20): Dock (20), Notification Center (23),
+/// Menubar (24), Window Server status indicators, etc.
+const DOCK_LAYER: i64 = 20;
+/// Spotlight collection behavior: canJoinAllSpaces | stationary | ignoresCycle | fullScreenAuxiliary.
+const SPOTLIGHT_BEHAVIOR: usize = 1 | 16 | 64 | 256;
 /// Pixels per point the kite is drawn at (sharp on Retina, scaled on 1x).
 const SCALE: f64 = 2.0;
 
@@ -250,6 +269,15 @@ fn shared_application() -> Option<Retained<AnyObject>> {
     }
 }
 
+enum Msg {
+    Event(CursorEvent),
+    TargetWindow { session: String, window_id: Option<u32> },
+}
+
+fn parse_cg_window_id(id: &str) -> Option<u32> {
+    id.strip_prefix("w:").unwrap_or(id).parse::<u32>().ok()
+}
+
 /// The macOS agent cursor, when AppKit runs ([`run_with_app`]).
 pub fn cursor_overlay() -> Arc<dyn CursorSink> {
     if !APP_RUNNING.load(Ordering::SeqCst) {
@@ -262,83 +290,242 @@ pub fn cursor_overlay() -> Arc<dyn CursorSink> {
     }
 }
 
-struct Overlay(Sender<CursorEvent>);
+struct Overlay(Sender<Msg>);
 
 impl CursorSink for Overlay {
     fn show(&self, event: CursorEvent) {
-        let _ = self.0.send(event);
+        let _ = self.0.send(Msg::Event(event));
+    }
+
+    fn set_target_window(&self, session: &str, window_id: Option<&str>) {
+        let _ = self.0.send(Msg::TargetWindow {
+            session: session.to_string(),
+            window_id: window_id.and_then(parse_cg_window_id),
+        });
     }
 }
 
 /// One change to the panel, run on the main queue.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Op {
-    /// Put the tip at this point (global desktop points, top-left origin) and show it.
-    Show(Point),
+    /// Put the tip at this point (global desktop points, top-left origin) and show it,
+    /// z-ordered directly above `window_id` when set (hidden if occluded or off-screen),
+    /// or floating above every window only when `spotlight` is true.
+    Show {
+        tip: Point,
+        window_id: Option<u32>,
+        spotlight: bool,
+    },
     Hide,
+}
+
+/// Where the cursor panel belongs in the window server's z-order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Placement {
+    /// Target window is off-screen (minimized, hidden, another Space) or covered at `tip`
+    /// by a window in front of it (such as cmux): hide the panel.
+    Hidden,
+    /// Target window is visible at `tip`: place the panel at `level`, immediately above `window_id`,
+    /// so windows in front of the target naturally cover the cursor.
+    AboveWindow { window_id: u32, level: i64 },
+    /// No target window (display-level action or explicit Show Cursor spotlight): float on top.
+    AlwaysOnTop,
+}
+
+/// A usable window contains the tip in its current bounds. The cursor must
+/// disappear if its target moves or shrinks out from under its last point.
+/// Half-open bounds match the window's pixel extent.
+fn contains_tip(w: &CgWindow, tip: Point) -> bool {
+    w.alpha > 0.0
+        && w.frame.width >= 2.0
+        && w.frame.height >= 2.0
+        && tip.x >= w.frame.x
+        && tip.x < w.frame.x + w.frame.width
+        && tip.y >= w.frame.y
+        && tip.y < w.frame.y + w.frame.height
+}
+
+/// The window an action at `tip` lands on: the frontmost visible app window under
+/// it in `on_screen` (front to back), excluding this process's own panel and system chrome.
+pub(super) fn window_at(tip: Point, on_screen: &[CgWindow], own_pid: i32) -> Option<u32> {
+    on_screen
+        .iter()
+        .find(|w| w.pid != own_pid && w.layer < DOCK_LAYER && contains_tip(w, tip))
+        .map(|w| w.id)
+}
+
+/// Decides whether and at what z-order to show the cursor at `tip`, given `on_screen`
+/// windows ordered front-to-back (`cgwindows::on_screen()`).
+pub(super) fn placement_for(
+    tip: Point,
+    window_id: Option<u32>,
+    on_screen: &[CgWindow],
+    own_pid: i32,
+) -> Placement {
+    let Some(wid) = window_id else {
+        return Placement::AlwaysOnTop;
+    };
+    let Some((idx, target)) = on_screen.iter().enumerate().find(|(_, w)| w.id == wid) else {
+        return Placement::Hidden;
+    };
+    if !contains_tip(target, tip) {
+        return Placement::Hidden;
+    }
+    // Only a window on the target's own layer hides the cursor. The panel is
+    // ordered right above the target at the target's level, so the window
+    // server already draws every higher layer over it: the Dock, the menu
+    // bar, floating panels. On macOS 27 the Dock's layer-20 window spans the
+    // whole main display (mostly transparent), so counting higher layers hid
+    // the cursor on every window of that display.
+    let occluded = on_screen[..idx]
+        .iter()
+        .any(|w| w.pid != own_pid && w.layer == target.layer && contains_tip(w, tip));
+    if occluded {
+        Placement::Hidden
+    } else {
+        Placement::AboveWindow { window_id: wid, level: target.layer }
+    }
 }
 
 /// Follows the events: a new point starts a glide from where the tip is now;
 /// frames step it until it arrives.
-fn glide_loop(rx: Receiver<CursorEvent>) {
+fn glide_loop(rx: Receiver<Msg>) {
     let mut track = Track::default();
     let mut tip: Option<Point> = None;
     let mut glide_from = Point::default();
     let mut glide_to: Option<(Point, Instant)> = None;
     let mut last_event = Instant::now();
+    let mut last_placement = Instant::now();
+    let mut session_windows: HashMap<String, u32> = HashMap::new();
+    let mut active_window: Option<u32> = None;
+    let mut active_spotlight = false;
     loop {
         let wait = match (glide_to.is_some(), track.shown()) {
             (true, _) => FRAME,
             // A drawn cursor's backstop (classic cmux's feed freshness): see LINGER.
-            (false, true) => LINGER.saturating_sub(last_event.elapsed()),
+            // A cursor on a window re-checks visibility and z-order meanwhile: see REPLACE.
+            (false, true) => {
+                let linger = LINGER.saturating_sub(last_event.elapsed());
+                if tip.is_some() && active_window.is_some() {
+                    linger.min(REPLACE.saturating_sub(last_placement.elapsed()))
+                } else {
+                    linger
+                }
+            }
             (false, false) => Duration::from_secs(3600),
         };
         let received = rx.recv_timeout(wait);
-        if received.is_ok() {
-            last_event = Instant::now();
-        }
         match received {
-            Ok(event) => match track.apply(&event) {
-                Draw::Glide(at) => match tip {
-                    // First show: appear at the point, no glide from nowhere.
-                    None => {
-                        tip = Some(at);
-                        on_main(Op::Show(at));
-                    }
-                    Some(now) => {
-                        glide_from = now;
-                        glide_to = Some((at, Instant::now()));
-                    }
-                },
-                Draw::Hide => {
-                    tip = None;
-                    glide_to = None;
-                    on_main(Op::Hide);
-                }
-                Draw::Nothing => {}
-            },
-            Err(RecvTimeoutError::Timeout) => {
-                if glide_to.is_none()
-                    && last_event.elapsed() >= LINGER
-                    && track.expire() == Draw::Hide
-                {
-                    tip = None;
-                    on_main(Op::Hide);
+            Ok(Msg::TargetWindow { session, window_id }) => {
+                if let Some(wid) = window_id {
+                    session_windows.insert(session, wid);
+                } else {
+                    session_windows.remove(&session);
                 }
             }
+            Ok(Msg::Event(event)) => {
+                let session = event.session().to_string();
+                let target_window = session_windows.get(&session).copied();
+                let draw = track.apply(&event);
+                if track.owner() == Some(session.as_str()) {
+                    last_event = Instant::now();
+                }
+                match draw {
+                    Draw::Glide(at) => {
+                        // Only Show Cursor's spotlight floats above every window. Any other
+                        // action stays pinned to its target window (or the window under `at`
+                        // for screen-coordinate calls) and hides if none is resolved.
+                        active_spotlight = session.starts_with(SPOTLIGHT_PREFIX);
+                        active_window = if active_spotlight {
+                            None
+                        } else {
+                            target_window.or_else(|| {
+                                window_at(at, &cgwindows::on_screen(), std::process::id() as i32)
+                            })
+                        };
+                        match tip {
+                            // First show: from the person's real pointer, z-ordered with the
+                            // target window from the first frame, then a glide to the point
+                            // (#74466). The spotlight shows where the cursor was, at once.
+                            None => {
+                                let pointer = if active_spotlight {
+                                    None
+                                } else {
+                                    super::idle::pointer_location()
+                                };
+                                let (start, to) = first_show(at, pointer);
+                                tip = Some(start);
+                                on_main(Op::Show {
+                                    tip: start,
+                                    window_id: active_window,
+                                    spotlight: active_spotlight,
+                                });
+                                last_placement = Instant::now();
+                                if let Some(to) = to {
+                                    glide_from = start;
+                                    glide_to = Some((to, Instant::now()));
+                                }
+                            }
+                            Some(now) => {
+                                glide_from = now;
+                                glide_to = Some((at, Instant::now()));
+                            }
+                        }
+                    }
+                    Draw::Hide => {
+                        session_windows.remove(&session);
+                        tip = None;
+                        glide_to = None;
+                        active_window = None;
+                        active_spotlight = false;
+                        on_main(Op::Hide);
+                    }
+                    Draw::Nothing => {
+                        if matches!(
+                            event,
+                            CursorEvent::Hide { .. } | CursorEvent::Refused { ends: true, .. }
+                        ) {
+                            session_windows.remove(&session);
+                        }
+                    }
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
                 on_main(Op::Hide);
                 return;
             }
         }
+        // Check expiry even when unrelated sessions keep the channel busy.
+        // Their events cannot extend the lifetime of the visible pointer.
+        if glide_to.is_none() && track.shown() && last_event.elapsed() >= LINGER {
+            if let Some(owner) = track.owner() {
+                session_windows.remove(owner);
+            }
+            if track.expire() == Draw::Hide {
+                tip = None;
+                active_window = None;
+                active_spotlight = false;
+                on_main(Op::Hide);
+            }
+        }
         if let Some((to, start)) = glide_to {
-            let t = start.elapsed().as_secs_f64() / GLIDE.as_secs_f64();
-            let at = glide(glide_from, to, t);
+            let (at, settled) = codex_glide(glide_from, to, start.elapsed());
             tip = Some(at);
-            on_main(Op::Show(at));
-            if t >= 1.0 {
+            on_main(Op::Show { tip: at, window_id: active_window, spotlight: active_spotlight });
+            last_placement = Instant::now();
+            if settled {
                 glide_to = None;
             }
+        } else if track.shown()
+            && !active_spotlight
+            && last_placement.elapsed() >= REPLACE
+            && let (Some(at), Some(window_id)) = (tip, active_window)
+        {
+            // Revalidate resting cursors even when other sessions keep the
+            // message channel busy enough to prevent a receive timeout.
+            on_main(Op::Show { tip: at, window_id: Some(window_id), spotlight: false });
+            last_placement = Instant::now();
         }
     }
 }
@@ -379,7 +566,29 @@ fn apply(op: Op) {
                     }
                 }
             }
-            Op::Show(tip) => {
+            Op::Show { tip, window_id, spotlight } => {
+                let placement = if spotlight {
+                    Placement::AlwaysOnTop
+                } else {
+                    match window_id {
+                        Some(_) => placement_for(
+                            tip,
+                            window_id,
+                            &cgwindows::on_screen(),
+                            std::process::id() as i32,
+                        ),
+                        None => Placement::Hidden,
+                    }
+                };
+                if placement == Placement::Hidden {
+                    if let Some(p) = panel.as_deref() {
+                        // SAFETY: -[NSWindow orderOut:] on the main thread.
+                        unsafe {
+                            let _: () = msg_send![p, orderOut: None::<&AnyObject>];
+                        }
+                    }
+                    return;
+                }
                 if panel.is_none() {
                     *panel = make_panel();
                 }
@@ -387,11 +596,39 @@ fn apply(op: Op) {
                 // SAFETY: CGMainDisplayID and CGDisplayBounds are plain calls.
                 let primary = unsafe { CGDisplayBounds(CGMainDisplayID()) }.size.height;
                 let (x, y) = panel_origin(tip, primary);
-                // SAFETY: -setFrameOrigin: and -orderFrontRegardless on the main thread; the
-                // latter shows the panel without activating this app.
+                // SAFETY: main-thread AppKit calls; neither activates this process.
                 unsafe {
-                    let _: () = msg_send![p, setFrameOrigin: NsPoint { x, y }];
-                    let _: () = msg_send![p, orderFrontRegardless];
+                    match placement {
+                        Placement::AboveWindow { window_id, level } => {
+                            let cur_behavior: usize = msg_send![p, collectionBehavior];
+                            if cur_behavior != WINDOW_BEHAVIOR {
+                                let _: () = msg_send![p, setCollectionBehavior: WINDOW_BEHAVIOR];
+                            }
+                            let cur_level: isize = msg_send![p, level];
+                            if cur_level != level as isize {
+                                let _: () = msg_send![p, setLevel: level as isize];
+                            }
+                            let _: () = msg_send![p, setFrameOrigin: NsPoint { x, y }];
+                            // NSWindowOrderingModeAbove = 1: right above the target window on the
+                            // same layer, behind any foreground app covering it.
+                            let _: () =
+                                msg_send![p, orderWindow: 1isize, relativeTo: window_id as isize];
+                        }
+                        Placement::AlwaysOnTop => {
+                            // Show Cursor spotlight only: above menus and full-screen apps.
+                            let cur_behavior: usize = msg_send![p, collectionBehavior];
+                            if cur_behavior != SPOTLIGHT_BEHAVIOR {
+                                let _: () = msg_send![p, setCollectionBehavior: SPOTLIGHT_BEHAVIOR];
+                            }
+                            let cur_level: isize = msg_send![p, level];
+                            if cur_level != 1000isize {
+                                let _: () = msg_send![p, setLevel: 1000isize];
+                            }
+                            let _: () = msg_send![p, setFrameOrigin: NsPoint { x, y }];
+                            let _: () = msg_send![p, orderFrontRegardless];
+                        }
+                        Placement::Hidden => {}
+                    }
                 }
             }
         }
@@ -426,10 +663,8 @@ fn make_panel() -> Option<Retained<AnyObject>> {
         let _: () = msg_send![&*panel, setHidesOnDeactivate: Bool::NO];
         let _: () = msg_send![&*panel, setReleasedWhenClosed: Bool::NO];
         let _: () = msg_send![&*panel, setCanHide: Bool::NO];
-        // NSScreenSaverWindowLevel: above menus and full-screen apps.
-        let _: () = msg_send![&*panel, setLevel: 1000isize];
-        // canJoinAllSpaces | stationary | ignoresCycle | fullScreenAuxiliary.
-        let _: () = msg_send![&*panel, setCollectionBehavior: (1usize | 16 | 64 | 256)];
+        let _: () = msg_send![&*panel, setLevel: 0isize];
+        let _: () = msg_send![&*panel, setCollectionBehavior: WINDOW_BEHAVIOR];
         let view: Option<Retained<AnyObject>> = msg_send![&*panel, contentView];
         if let Some(view) = view.as_deref() {
             let _: () = msg_send![view, setWantsLayer: Bool::YES];
@@ -565,4 +800,129 @@ pub(super) fn kite_point_for_tests(p: (f64, f64)) -> (f64, f64) {
 #[cfg(test)]
 pub(super) fn tip_origin_for_tests(tip: Point, primary_height: f64) -> (f64, f64) {
     panel_origin(tip, primary_height)
+}
+
+#[cfg(test)]
+mod z_order_tests {
+    use super::{Placement, placement_for, window_at};
+    use crate::desktop::{Point, Rect};
+    use crate::platform::macos::cgwindows::CgWindow;
+
+    #[test]
+    fn cursor_hides_under_two_stacked_foreground_apps_and_resolves_window_at() {
+        let win = |id, pid, layer, frame| CgWindow {
+            id,
+            pid,
+            layer,
+            frame,
+            title: String::new(),
+            on_screen: true,
+            alpha: 1.0,
+        };
+        let own = win(30, 999, 0, Rect { x: 0.0, y: 0.0, width: 24.0, height: 24.0 });
+        let app2 = win(11, 101, 0, Rect { x: 750.0, y: 50.0, width: 200.0, height: 500.0 });
+        let cmux = win(10, 100, 0, Rect { x: 0.0, y: 0.0, width: 800.0, height: 600.0 });
+        let target = win(20, 200, 0, Rect { x: 100.0, y: 100.0, width: 900.0, height: 400.0 });
+        let stacked = vec![own, app2, cmux, target];
+
+        assert_eq!(
+            placement_for(Point { x: 850.0, y: 200.0 }, Some(20), &stacked, 999),
+            Placement::Hidden
+        );
+        assert_eq!(
+            placement_for(Point { x: 970.0, y: 200.0 }, Some(20), &stacked, 999),
+            Placement::AboveWindow { window_id: 20, level: 0 }
+        );
+        assert_eq!(window_at(Point { x: 850.0, y: 200.0 }, &stacked, 999), Some(11));
+        assert_eq!(window_at(Point { x: 970.0, y: 200.0 }, &stacked, 999), Some(20));
+    }
+
+    #[test]
+    fn a_cursor_never_follows_an_old_tip_outside_the_target_window() {
+        let mut target = CgWindow {
+            id: 20,
+            pid: 200,
+            layer: 0,
+            frame: Rect { x: -200.0, y: 100.0, width: 300.0, height: 200.0 },
+            title: String::new(),
+            on_screen: true,
+            alpha: 1.0,
+        };
+        let tip = Point { x: -100.0, y: 150.0 };
+        let placement = |w: &CgWindow| placement_for(tip, Some(20), std::slice::from_ref(w), 999);
+        assert_eq!(placement(&target), Placement::AboveWindow { window_id: 20, level: 0 });
+        target.frame.x = 200.0;
+        assert_eq!(placement(&target), Placement::Hidden, "window moved");
+        target.frame.x = -200.0;
+        target.frame.width = 100.0;
+        assert_eq!(placement(&target), Placement::Hidden, "right edge is exclusive");
+        target.frame.width = 300.0;
+        target.frame.height = 50.0;
+        assert_eq!(placement(&target), Placement::Hidden, "bottom edge is exclusive");
+        target.frame.height = 200.0;
+        target.alpha = 0.0;
+        assert_eq!(placement(&target), Placement::Hidden, "transparent window");
+        target.alpha = 1.0;
+        target.frame.width = 1.0;
+        assert_eq!(placement(&target), Placement::Hidden, "collapsed window");
+    }
+
+    #[test]
+    fn window_at_skips_dock_and_notification_center_system_chrome() {
+        let win = |id, pid, layer, frame| CgWindow {
+            id,
+            pid,
+            layer,
+            frame,
+            title: String::new(),
+            on_screen: true,
+            alpha: 1.0,
+        };
+        let notif_center =
+            win(3304, 39067, 23, Rect { x: 0.0, y: 0.0, width: 1920.0, height: 1080.0 });
+        let dock = win(14, 860, 20, Rect { x: 0.0, y: 0.0, width: 1920.0, height: 1080.0 });
+        let calc = win(62, 850, 0, Rect { x: 510.0, y: 400.0, width: 230.0, height: 408.0 });
+        let stack = vec![notif_center, dock, calc];
+        let tip = Point { x: 600.0, y: 500.0 };
+        assert_eq!(window_at(tip, &stack, 999), Some(62));
+    }
+
+    /// macOS 27's window list (seen 2026-12-16): the Dock owns a
+    /// layer-20 window over the whole main display, in front of every app.
+    /// The cursor must still draw on an uncovered window there (it is ordered
+    /// at the target's level, so the Dock's real pixels still cover it), and
+    /// still hide under a same-layer app in front.
+    #[test]
+    fn the_docks_full_screen_window_does_not_hide_the_cursor() {
+        let win = |id, pid, layer, frame| CgWindow {
+            id,
+            pid,
+            layer,
+            frame,
+            title: String::new(),
+            on_screen: true,
+            alpha: 1.0,
+        };
+        let dock = win(38296, 67999, 20, Rect { x: 0.0, y: 0.0, width: 2560.0, height: 1440.0 });
+        let menu_bar = win(5, 410, 24, Rect { x: 0.0, y: 0.0, width: 2560.0, height: 33.0 });
+        let cmux = win(47968, 39280, 0, Rect { x: 155.0, y: 162.0, width: 600.0, height: 400.0 });
+        let calculator =
+            win(43616, 93677, 0, Rect { x: 830.0, y: 688.0, width: 230.0, height: 408.0 });
+        let on_screen = vec![menu_bar, dock, cmux.clone(), calculator.clone()];
+        let center = Point { x: 945.0, y: 892.0 };
+
+        assert_eq!(
+            placement_for(center, Some(43616), &on_screen, 999),
+            Placement::AboveWindow { window_id: 43616, level: 0 },
+            "an uncovered window on the Dock's display shows the cursor"
+        );
+        let mut covering = cmux;
+        covering.frame = Rect { x: 800.0, y: 600.0, width: 600.0, height: 600.0 };
+        let covered = vec![on_screen[0].clone(), on_screen[1].clone(), covering, calculator];
+        assert_eq!(
+            placement_for(center, Some(43616), &covered, 999),
+            Placement::Hidden,
+            "a same-layer app in front still hides it"
+        );
+    }
 }

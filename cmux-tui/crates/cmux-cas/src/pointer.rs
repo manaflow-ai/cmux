@@ -36,7 +36,37 @@ pub fn open(body: &[u8], keys: &[cmux_signed_envelope::Key], channel: &str) -> R
     Ok(p)
 }
 
-/// Whether `next` may replace `current`: a higher sequence, or the same manifest.
+/// Whether `next` may replace `current`: a higher sequence, or the same manifest at the same sequence.
 pub fn newer(current: Option<&Pointer>, next: &Pointer) -> bool {
-    current.is_none_or(|c| next.sequence > c.sequence || next.manifest == c.manifest)
+    current.is_none_or(|c| {
+        next.sequence > c.sequence || (next.sequence == c.sequence && next.manifest == c.manifest)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ptr(manifest_byte: u8, sequence: u64) -> Pointer {
+        Pointer {
+            purpose: PURPOSE.to_owned(),
+            channel: "web/every-merge".to_owned(),
+            manifest: Id([manifest_byte; 32]),
+            packs: vec![],
+            sequence,
+        }
+    }
+
+    #[test]
+    fn newer_refuses_lower_sequence_even_for_same_manifest() {
+        let current = ptr(1, 10);
+        let rolled_back = ptr(1, 5);
+        assert!(
+            !newer(Some(&current), &rolled_back),
+            "replaying a lower sequence for the same manifest must not lower the sequence floor"
+        );
+        assert!(newer(Some(&current), &ptr(1, 10)));
+        assert!(newer(Some(&current), &ptr(2, 11)));
+        assert!(!newer(Some(&current), &ptr(2, 10)));
+    }
 }

@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 use super::*;
 use crate::test_exec::write_executable;
 
@@ -17,6 +18,12 @@ fn v2_surfaces_are_opt_in_and_default_empty() {
     assert!(enabled.contains("start"));
     assert!(enabled.contains("books"), "chat/start imply the books surface");
     assert!(!enabled.contains("unknown"));
+}
+
+#[test]
+fn v2_start_alone_enables_books_and_chat() {
+    let config = Config { acpmux_v2: V2Surfaces(vec!["start".into()]), ..Config::default() };
+    assert_eq!(config.acpmux_v2.enabled(), ["books", "chat", "start"].into_iter().collect());
 }
 
 #[test]
@@ -580,7 +587,7 @@ fn config_set_refuses_what_any_start_check_refuses() {
     assert_eq!(cfg.session.memory_mb, Some(6144));
     // WireGuard with its static settings and a well-formed peer passes; a malformed peer key,
     // which the transport's start refuses, is refused here first, naming the peer.
-    cfg.transport.wireguard_static = Some(crate::wireguard::StaticConfig {
+    cfg.transport.wireguard_static = Some(crate::wireguard_config::StaticConfig {
         listen: "127.0.0.1:0".parse().unwrap(),
         address: "10.77.0.1:4100".parse().unwrap(),
     });

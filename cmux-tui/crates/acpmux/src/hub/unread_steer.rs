@@ -75,7 +75,7 @@ impl Hub {
     /// Puts steer `prompt_id` back at the head of the queue and runs it after the turn, when its
     /// `user_message` is the last record about it and it is a steer that runs as the next turn.
     fn requeue_unread_steer(self: &Arc<Self>, session: &Arc<Session>, prompt_id: &str) {
-        if session.meta().status == SessionStatus::Closed {
+        if session.read_meta(|m| m.status) == SessionStatus::Closed {
             return;
         }
         let mut steer: Option<EventRecord> = None;
@@ -98,7 +98,7 @@ impl Hub {
             return;
         }
         let turn_id = uuid::Uuid::now_v7().to_string();
-        let Some(queued) = self.queued_copy(session, &steer.msg, &turn_id) else {
+        let Some(queued) = self.queued_copy_of(session, &steer, &turn_id) else {
             tracing::warn!(session = %session.id, prompt = %prompt_id, "an unread steer cannot be rebuilt; a resend runs it");
             return;
         };
@@ -127,6 +127,6 @@ fn runs_next(msg: &Value) -> bool {
         && !super::turn_cap::is_notice(p)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "unread_steer_tests.rs"]
 mod tests;

@@ -54,7 +54,8 @@ for job_name, job in DOC["jobs"].items():
         if first != again:
             failures.append(f"{job_name}: {name!r} retry must upload the same artifact as the first try")
 
-if failures:
-    print("FAIL: nightly artifact uploads retry once\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly artifact uploads retry once")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly artifact uploads retry once\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: nightly artifact uploads retry once")

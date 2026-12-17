@@ -55,13 +55,14 @@ test("the shared rim is the composer's top-lit rim", () => {
   );
 });
 
-// One material family (Leo 2026-11-21: "our shitty multi layer glass + web view. we need to properly do that
+// One material family (Leo 2026-11-21: "our poor multi layer glass + web view. we need to properly do that
 // once and for all."): the composer's card takes the popups' transient share, --ds-transient-web-tint, of
 // its own solid on every window, and the card beside it the same. Before: the popover level (72%, 50% over
 // art).
 test("the shared tint is the popups' transient share the composer's card takes, on every window", () => {
+  // A theme's hat fill (--cmux-composer-hat-fill, #49652) may stand in; without one, the transient share.
   expect(composerStates).toMatch(
-    /--acpmux-stack-tint: color-mix\(in srgb, var\(--acpmux-composer-solid\) var\(--ds-transient-web-tint\)/,
+    /--acpmux-stack-tint: (?:var\(\s*--cmux-composer-hat-fill,\s*)?color-mix\(in srgb, var\(--acpmux-composer-solid\) var\(--ds-transient-web-tint\)/,
   );
   // Only previous glass (appearance.previousGlass) brings the popover level's art share back.
   const outsidePrevious = (css: string) => css.replace(/[^{}]*data-glass-levels="previous"[^{}]*\{[^}]*\}/g, "");
@@ -73,11 +74,11 @@ test("the shared tint is the popups' transient share the composer's card takes, 
 
 test("the shared box is the one-line composer's height and corner (grid.md 5.1)", () => {
   expect(declaration(material, "--composer-material-height")).toContain("var(--grid-composer-box");
-  expect(declaration(material, "--composer-material-radius")).toContain("var(--grid-composer-radius");
+  expect(declaration(material, "--composer-material-radius")).toContain("var(--acpmux-composer-radius");
   expect(declaration(desktop, "--grid-composer-box")).toContain("48px");
   // The composer's box takes the same corner token.
   expect(read("agent-session/acpmux/composerLocation.css")).toContain(
-    "--acpmux-composer-radius: var(--grid-composer-radius)",
+    "--acpmux-composer-radius: calc(var(--acpmux-plus-chip-radius)",
   );
 });
 

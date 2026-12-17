@@ -17,6 +17,8 @@ public final class HomeChiefOnboardingSettings: ChiefOnboardingSettings {
 
     /// The settings this Mac's Chief host reads at each turn (`chief.permissionMode`).
     static let modePath = ["chief", "permissionMode"]
+    /// Whether the Chief routes each subagent to the best agent (`chief.autoRouteSubagents`), read at each spawn.
+    static let autoRoutePath = ["chief", "autoRouteSubagents"]
 
     /// - Parameter controller: The app's settings, once loaded (`AppServices.settings`).
     public init(controller: @escaping @MainActor () -> SettingsController?) {
@@ -40,31 +42,11 @@ public final class HomeChiefOnboardingSettings: ChiefOnboardingSettings {
         try await loaded().setSetting(at: Self.modePath, to: .string(mode.rawValue), by: .user)
     }
 
-    public var density: ChiefOnboardingDensity? {
-        guard let snapshot = controller()?.snapshot else { return .cozy }
-        // A theme file's or a custom density wins over the built-in one: none of the three offered is in use.
-        guard snapshot.themeDensity == nil, snapshot.customDensity == nil else { return nil }
-        return ChiefOnboardingDensity(rawValue: snapshot.density ?? DensitySetting.fallback.rawValue)
+    public var autoRouteSubagents: Bool {
+        controller()?.snapshot.root.value(at: Self.autoRoutePath)?.boolValue ?? false
     }
 
-    public func setDensity(_ density: ChiefOnboardingDensity) async throws {
-        let settings = try loaded()
-        // The built-in density applies only once no custom one is picked (`CmuxConfigSnapshot.selectedDensity`).
-        if settings.snapshot.customDensity != nil {
-            try await settings.setSetting(at: CustomDensitySelectionSetting.configPath, to: nil, by: .user)
-        }
-        try await settings.setSetting(at: DensitySetting.configPath, to: .string(density.rawValue), by: .user)
-    }
-
-    public var textSize: Double {
-        guard let snapshot = controller()?.snapshot else { return InterfaceSizeSetting.placeholder }
-        // Unset, the text follows the density's own size.
-        return snapshot.metrics["chromeFontSize"] ?? Double(snapshot.selectedDensity.bodySize)
-    }
-
-    public var textSizeRange: ClosedRange<Double> { InterfaceSizeSetting.range }
-
-    public func setTextSize(_ points: Double) async throws {
-        try await loaded().setSetting(at: InterfaceSizeSetting.configPath, to: .number(points), by: .user)
+    public func setAutoRouteSubagents(_ on: Bool) async throws {
+        try await loaded().setSetting(at: Self.autoRoutePath, to: .bool(on), by: .user)
     }
 }

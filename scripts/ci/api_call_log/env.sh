@@ -1,5 +1,5 @@
-# Sourced through BASH_ENV (set at the top of the PR workflows) by every bash step, for a few
-# hours of REST budget attribution. Every GitHub API request a step makes, from Python or from
+# Sourced through BASH_ENV (set at the top of every workflow) by every bash step, for REST budget
+# attribution. Every GitHub API request a step makes, from Python or from
 # gh, becomes one `gh-call` line in the job log (the format scripts/ci/gh_call_log.py reads).
 # Each line holds the method, the path with no query string, the X-RateLimit headers
 # Python already received, GITHUB_WORKFLOW/GITHUB_JOB, and `tok=`: the first 8 hex digits of the
@@ -7,17 +7,21 @@
 # together and the Python line's X-RateLimit-Reset names that token's installation pool. It
 # never logs a header value besides those, a body, a flag value or a token.
 #
-# It switches itself off at 2026-11-23 00:00 UTC (below), and is on again 2026-11-28 12:00 to 20:00 UTC. The third window (to 2026-11-22) was for the
-# routing App installation 164690637 (manaflow-glaeda-route); this day is for the repository's GITHUB_TOKEN
-# hour that ran dry about hourly on 2026-11-21 (about 8,000 calls an hour, ci-token-budget-sampler.yml),
-# whose calls the first three windows could not see. The first window ended 2026-11-05, the second
-# (cmux-bot's pool, hq docs/handbook/app-installation-spend-per-caller.md) 2026-11-19. A follow-up removes
-# it and the BASH_ENV lines.
+# It stays on. Five windows (2026-11-05, 11-19, 11-22, 11-23, 11-28 12:00-20:00 UTC) each needed a PR to re-arm it
+# after a pool ran dry, and each switched off before the next spender showed up; jobs whose checkout lacked this
+# file read a copy pinned to 2026-11-21 that had expired, so they logged nothing in the 11-28 window (Leo,
+# 2026-11-29: "there's prob a lot more"). Every workflow now sets BASH_ENV (tests/test_ci_api_call_log_bootstrap.py
+# checks that). To switch it off without a PR, set the repository variable API_CALL_LOG to `off`: each workflow's
+# BASH_ENV reads it and loads nothing. Earlier windows: cmux-bot's pool (hq
+# docs/handbook/app-installation-spend-per-caller.md), the routing App installation 164690637, the repository's
+# GITHUB_TOKEN hour (about 8,000 calls an hour on 2026-11-21, ci-token-budget-sampler.yml).
 #
 # This file must never fail, never print, and never change what a step does. It does these things:
 #   - puts scripts/ci/api_call_log/gh first on PATH, a shim that logs one line and execs the real gh with the same
 #     argv; the first call on each token also logs that token's hour (GET /rate_limit, which costs no quota);
 #   - puts sitecustomize.py on PYTHONPATH, which wraps http.client to log requests to api.github.com;
+#   - puts fetch_hook.cjs in NODE_OPTIONS (--require) and BUN_OPTIONS (--preload), which wraps fetch and node:https
+#     the same way for every node, npx, bun and bunx a step starts (before it, their calls went unnamed);
 #   - defines python3/python in the step's own shell, which give `-I`/`-E` programs (they ignore PYTHONPATH) the
 #     same hook (isolated.py), and curl, which names a request to api.github.com with its X-RateLimit headers (it
 #     adds -D, unless the caller already reads its own headers);
@@ -27,19 +31,24 @@
 # Copies live in $RUNNER_TEMP, never the checkout: no stray files in the tree (git status stays
 # clean), and BASH_ENV moves to the copy. A script that appends to $BASH_ENV
 # (scripts/install-rust-ci.sh) then appends to the copy.
+# Each workflow's NODE_OPTIONS loads the gh-call hook into JavaScript action steps, which BASH_ENV never reaches.
+# A bash step drops that loader here, so its own node runs see the NODE_OPTIONS they had without it (a test that
+# records its environment read it as its own: cmux#81676); this file hooks them itself, below.
+case "${NODE_OPTIONS:-}" in
+  "--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;"*)
+    case "$NODE_OPTIONS" in
+      *" "*) export NODE_OPTIONS="${NODE_OPTIONS#* }" ;;
+      *) unset NODE_OPTIONS ;;
+    esac
+    ;;
+esac
+
 _api_call_log_setup() {
   # Returns 1 when it does not switch on, and the caller then unsets BASH_ENV, so the step
   # runs exactly as it would without this file. A nested shell of an active step returns 0.
   [ -z "${API_CALL_LOG_DIR:-}" ] || return 0
   case "${RUNNER_OS:-}" in Linux | macOS) ;; *) return 1 ;; esac
   [ -n "${RUNNER_TEMP:-}" ] && [ -n "${BASH_SOURCE[0]:-}" ] || return 1
-  # Self-expiring: outside these hours (UTC) it does nothing, whether or not the cleanup PR has landed.
-  # The second window (2026-11-28 12:00 to 20:00 UTC) attributes the GITHUB_TOKEN hour that ran dry about
-  # 8 min after each reset on 2026-11-28 (1,943 of 5,000 spent in the first 3.3 min after the 10:55Z reset), which
-  # stalled every Nightly `decide` from about :10 to :55 each hour.
-  local hour
-  hour="$(date -u +%Y%m%d%H 2>/dev/null || echo 9999999999)"
-  [ "$hour" -lt 2026112300 ] || { [ "$hour" -ge 2026112812 ] && [ "$hour" -lt 2026112820 ]; } || return 1
   local src dir sink
   src=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd) || src=""
   dir="$RUNNER_TEMP/api-call-log"
@@ -55,6 +64,18 @@ _api_call_log_setup() {
     # Only where gh is installed: a shim on a machine with no gh would turn `command -v gh` true.
     if command -v gh >/dev/null 2>&1; then export PATH="$dir/bin:$PATH"; fi
     export PYTHONPATH="$dir/py${PYTHONPATH:+:$PYTHONPATH}"
+    # Node and Bun: fetch_hook.cjs, when this copy carries it (a job that fetched the older file list has none).
+    # Only on a path with no space or quote, since NODE_OPTIONS splits on spaces.
+    case $dir in
+      *[!A-Za-z0-9_./-]*) ;;
+      *)
+        if [ -f "$src/fetch_hook.cjs" ] && mkdir -p "$dir/js" 2>/dev/null &&
+          cp "$src/fetch_hook.cjs" "$dir/js/fetch_hook.cjs" 2>/dev/null; then
+          export NODE_OPTIONS="--require=$dir/js/fetch_hook.cjs${NODE_OPTIONS:+ $NODE_OPTIONS}"
+          export BUN_OPTIONS="--preload=$dir/js/fetch_hook.cjs${BUN_OPTIONS:+ $BUN_OPTIONS}"
+        fi
+        ;;
+    esac
     export BASH_ENV="$dir/env.sh"
     return 0
   fi

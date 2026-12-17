@@ -85,15 +85,15 @@ fn builds_go_to_build_hosts_and_a_fallback_host_only_when_none_has_room() {
 }
 
 #[test]
-fn a_full_swap_or_an_over_budget_verdict_passes_a_host_over_but_never_refuses_the_work() {
-    let mut swapped = health(30.0, 15, 1.0, 300.0, 0);
-    swapped["swap"] = json!({"usedBytes": (29.0 * GB) as u64, "totalBytes": (30.0 * GB) as u64});
+fn an_over_budget_verdict_passes_a_host_over_but_never_refuses_the_work() {
+    let mut busy = health(30.0, 15, 1.0, 300.0, 0);
+    busy["pressure"] = json!({"ok": false, "over": ["cpu"], "cores": 15});
     let mut over = health(30.0, 15, 1.0, 300.0, 0);
     over["pressure"] = json!({"ok": false, "over": ["memory pressure warn"], "cores": 15});
-    let v = place(&[c("desk", swapped), c("small", over)], Some(&registry()), Work::Agent);
+    let v = place(&[c("desk", busy), c("small", over)], Some(&registry()), Work::Agent);
     assert!(["desk", "small"].contains(&v["pick"].as_str().unwrap_or_default()), "{v:#}");
     assert_eq!(v["overloaded"], true, "{v:#}");
-    assert!(host(&v, "desk")["refused"].as_str().unwrap().starts_with("swap 29/30 GB"), "{v:#}");
+    assert!(host(&v, "desk")["refused"].as_str().unwrap().contains("cpu"), "{v:#}");
     assert!(host(&v, "small")["refused"].as_str().unwrap().contains("memory pressure"), "{v:#}");
     assert!(v["why"].as_str().unwrap().contains("load and lane caps only warn"), "{v:#}");
 
@@ -102,6 +102,29 @@ fn a_full_swap_or_an_over_budget_verdict_passes_a_host_over_but_never_refuses_th
     full["swap"] = json!({"usedBytes": (8.0 * GB) as u64, "totalBytes": (8.0 * GB) as u64});
     let v = place(&[c("big", full)], Some(&registry()), Work::Agent);
     assert_eq!(v["pick"], "big", "{v:#}");
+}
+
+#[test]
+fn swap_left_full_after_load_drops_never_refuses_a_host_with_free_ram_and_no_pressure() {
+    // A Mac with 17 GB RAM free, 6.4/15 cores busy, memory pressure ok and room for 8 was
+    // refused "swap 12/13 GB used, at or over 50%": macOS keeps swap it paged out under an
+    // earlier load, so swap used is no reading of pressure now. Admission reads the pressure
+    // verdict and free RAM; swap used is information only.
+    let mut idle = health(30.0, 15, 1.0, 300.0, 0);
+    idle["swap"] = json!({"usedBytes": (12.0 * GB) as u64, "totalBytes": (13.0 * GB) as u64});
+    let v = place(&[c("desk", idle)], Some(&registry()), Work::Agent);
+    assert_eq!(v["pick"], "desk", "{v:#}");
+    assert_eq!(v["overloaded"], false, "{v:#}");
+    assert_eq!(host(&v, "desk")["ok"], true, "{v:#}");
+    assert!(host(&v, "desk")["refused"].is_null(), "{v:#}");
+    assert!(host(&v, "desk")["room"].as_f64().unwrap() >= 1.0, "{v:#}");
+
+    // The same full swap under memory pressure is still refused, by the pressure verdict.
+    let mut pressed = health(30.0, 15, 1.0, 300.0, 0);
+    pressed["swap"] = json!({"usedBytes": (12.0 * GB) as u64, "totalBytes": (13.0 * GB) as u64});
+    pressed["pressure"] = json!({"ok": false, "over": ["memory pressure warn"], "cores": 15});
+    let v = place(&[c("desk", pressed)], Some(&registry()), Work::Agent);
+    assert!(host(&v, "desk")["refused"].as_str().unwrap().contains("memory pressure"), "{v:#}");
 }
 
 #[test]
@@ -242,8 +265,8 @@ fn bad_readings_and_bad_registry_values_are_unknown_not_room() {
     let mut full = neg.clone();
     full["swap"] = json!({"usedBytes": (8.0 * GB) as u64, "totalBytes": (8.0 * GB) as u64});
     let v = place(&[c("big", full)], Some(&reg), Work::Agent);
-    // The fraction is held to 1: a swap 100% full is refused, not ignored.
-    assert!(host(&v, "big")["refused"].as_str().unwrap().starts_with("swap 8/8 GB"), "{v:#}");
+    // Swap 100% full is information only, whatever the fraction: free RAM decides.
+    assert!(host(&v, "big")["refused"].is_null(), "{v:#}");
     let v = place(&[c("big", neg)], Some(&reg), Work::Agent);
     // No CPU term (load unknown) and no lane cap (max_lanes invalid): RAM (60 - 8) / 4 = 13.
     assert_eq!(host(&v, "big")["room"], 13.0, "{v:#}");
@@ -341,6 +364,57 @@ fn a_drained_lane_host_is_never_a_placement_candidate() {
         reg["machines"]["big"]["lanes"]["accept_new"] = open.clone();
         assert_eq!(place(&both, Some(&reg), Work::Agent)["pick"], "big", "{open}");
     }
+}
+
+/// A server (`agent_sessions` false) is never a placement candidate, whatever its lanes say (Leo,
+/// 2026-12-04: "we can only do ssh and such, and we cant start and resume claude sessions there").
+#[test]
+fn a_server_with_agent_sessions_off_is_refused() {
+    let both =
+        [c("big", health(60.0, 32, 1.0, 400.0, 0)), c("small", health(5.0, 8, 7.9, 30.0, 0))];
+    let mut reg = registry();
+    reg["machines"]["big"]["lanes"]["accept_new"] = json!(true);
+    reg["machines"]["big"]["agent_sessions"] = json!(false);
+    let v = place(&both, Some(&reg), Work::Agent);
+    assert_eq!(v["pick"], "small", "{v}");
+    assert_eq!(host(&v, "big")["refused"], "no agent sessions (agent_sessions false)");
+    reg["machines"]["big"]["agent_sessions_why"] = json!("ssh only");
+    assert_eq!(
+        host(&place(&both, Some(&reg), Work::Agent), "big")["refused"],
+        "no agent sessions: ssh only"
+    );
+    for on in [json!(true), Value::Null] {
+        reg["machines"]["big"]["agent_sessions"] = on.clone();
+        assert_eq!(place(&both, Some(&reg), Work::Agent)["pick"], "big", "{on}");
+    }
+}
+
+/// A CI runner (`runs` ci-runner, no agent role) is never a placement candidate unless its entry
+/// says `agent_sessions` true, the same rule lane-place holds (leo-workspace agent_hosts.py
+/// `placement_refusal`). Leo, 2026-12-12: "DONT ... HOST ... AGENT SESSIONS", "USE IT FOR ... CI".
+#[test]
+fn a_ci_runner_takes_no_agent_session() {
+    let both =
+        [c("big", health(60.0, 32, 1.0, 400.0, 0)), c("small", health(5.0, 8, 7.9, 30.0, 0))];
+    let mut reg = registry();
+    reg["machines"]["big"]["lanes"]["accept_new"] = json!(true);
+    reg["machines"]["big"]["runs"] = json!(["ci-runner", "github-runner:glaeda-hq-fleet-route"]);
+    let v = place(&both, Some(&reg), Work::Agent);
+    assert_eq!(v["pick"], "small", "{v}");
+    assert_eq!(host(&v, "big")["refused"], CI_RUNNER_WHY);
+    assert_eq!(registry_held(Some(&reg), "big").as_deref(), Some(CI_RUNNER_WHY));
+    // An agent role beside ci-runner, or agent_sessions true, keeps it a candidate.
+    reg["machines"]["big"]["runs"] = json!(["ci-runner", "agent-host"]);
+    assert_eq!(place(&both, Some(&reg), Work::Agent)["pick"], "big");
+    reg["machines"]["big"]["runs"] = json!(["ci-runner"]);
+    reg["machines"]["big"]["agent_sessions"] = json!(true);
+    assert_eq!(place(&both, Some(&reg), Work::Agent)["pick"], "big");
+    // agent_sessions false still gives its own reason first.
+    reg["machines"]["big"]["agent_sessions"] = json!(false);
+    assert_eq!(
+        host(&place(&both, Some(&reg), Work::Agent), "big")["refused"],
+        "no agent sessions (agent_sessions false)"
+    );
 }
 
 /// A machine that is never a lane host (`lanes.lane_host` false: Leo's own box; Leo,
@@ -508,6 +582,21 @@ fn disk_floor_comes_from_the_registry_lanes_entry() {
     }
 }
 
+#[test]
+fn disk_floor_is_lane_places_min_free_gb_first() {
+    let reg = json!({"lane_place": {"min_free_gb": 20}, "machines": {
+        "plain": {"lanes": {}},
+        "own": {"lanes": {"min_free_gb": 30}},
+        "legacy": {"lanes": {"free_gb_floor": 40}}}});
+    assert_eq!(disk_floor(Some(&reg), "plain"), 20_000_000_000, "the fleet floor lane-place holds");
+    assert_eq!(disk_floor(Some(&reg), "own"), 30_000_000_000, "a host's own min_free_gb wins");
+    assert_eq!(
+        disk_floor(Some(&reg), "legacy"),
+        20_000_000_000,
+        "the fleet floor beats a legacy key"
+    );
+}
+
 /// A registry with a Freestyle lane VM, a GCP lane VM, an owned host and a placement_preference.
 fn tiered() -> Value {
     let lanes = json!({"rank": 1, "build": false, "free_gb_floor": 20, "reserved_gb": 4,
@@ -553,6 +642,68 @@ fn a_freestyle_vm_with_room_beats_a_less_loaded_gcp_vm() {
         [c("other", health(60.0, 32, 0.0, 400.0, 0)), c("owned", health(12.0, 8, 4.0, 200.0, 3))];
     let v = place(&cands, Some(&tiered()), Work::Agent);
     assert_eq!((&v["pick"], &v["tier"]["index"]), (&json!("owned"), &json!(3)), "{v:#}");
+}
+
+/// The registry's list as it reads on 2026-12-01: dedicated providers first (cherry, scaleway,
+/// ovh, hetzner-robot, each declared by a machine's `provider`), then freestyle, gcp, named hosts.
+fn owned_first() -> Value {
+    let lanes = json!({"rank": 1, "build": false, "free_gb_floor": 20, "reserved_gb": 4,
+        "per_lane_gb": 4, "disk_per_lane_gb": 5, "max_lanes": 8});
+    json!({
+        "lane_place": {"placement_preference":
+            ["cherry", "scaleway", "ovh", "hetzner-robot", "freestyle", "gcp", "named"]},
+        "machines": {
+            "gcp-lane-9": {"agent_vm": true, "lanes": lanes},
+            "ovh-a": {"provider": "ovh", "lanes": lanes},
+            "hetzner-a": {"provider": "hetzner-robot", "lanes": lanes},
+            "cherry-a": {"provider": "cherry", "lanes": lanes},
+            "scw-a": {"provider": "scaleway", "lanes": lanes},
+            "named": {"lanes": lanes}
+        }
+    })
+}
+
+/// Leo, 2026-12-01: "use our other servers". Before, the dedicated providers were unknown to
+/// `tier`, so the whole list read as malformed and an idle GCP VM won on room over an owned host
+/// with room (lane-place's router step and `--machine auto` both take this order).
+#[test]
+fn an_owned_host_with_room_beats_an_idle_gcp_vm() {
+    let cands = [
+        c("gcp-lane-9", health(60.0, 32, 0.0, 400.0, 0)),
+        c("ovh-a", health(12.0, 8, 4.0, 200.0, 3)),
+    ];
+    let v = place(&cands, Some(&owned_first()), Work::Agent);
+    assert_eq!(v["pick"], "ovh-a", "{v:#}");
+    assert_eq!(v["tier"], json!({"index": 1, "of": "cherry"}), "{v:#}");
+    assert_eq!(host(&v, "gcp-lane-9")["tier"], json!({"index": 6, "of": "gcp"}), "{v:#}");
+    // Every dedicated host shares the best dedicated tier: room decides among them, not the
+    // list's order (lane-place's placement_tiers).
+    let cands = [
+        c("cherry-a", health(12.0, 8, 4.0, 200.0, 3)),
+        c("hetzner-a", health(60.0, 32, 0.0, 400.0, 0)),
+        c("gcp-lane-9", health(60.0, 32, 0.0, 400.0, 0)),
+    ];
+    let v = place(&cands, Some(&owned_first()), Work::Agent);
+    assert_eq!(v["pick"], "hetzner-a", "{v:#}");
+    assert_eq!(host(&v, "cherry-a")["tier"]["index"], 1, "{v:#}");
+    // A named host keeps its own place in the list.
+    let v = place(&[c("named", health(12.0, 8, 4.0, 200.0, 3))], Some(&owned_first()), Work::Agent);
+    assert_eq!(v["tier"], json!({"index": 7, "of": "named"}), "{v:#}");
+    // A full owned host has no tier, so the GCP VM with room takes the lane.
+    let cands = [
+        c("gcp-lane-9", health(12.0, 8, 4.0, 200.0, 3)),
+        c("ovh-a", health(60.0, 32, 0.0, 400.0, 8)),
+    ];
+    let v = place(&cands, Some(&owned_first()), Work::Agent);
+    assert_eq!((&v["pick"], &v["overloaded"]), (&json!("gcp-lane-9"), &json!(false)), "{v:#}");
+    // An entry that is neither a provider nor a machine still voids the list, as lane-place refuses it.
+    let mut bad = owned_first();
+    bad["lane_place"]["placement_preference"] = json!(["ovh", "nowhere"]);
+    let cands = [
+        c("gcp-lane-9", health(60.0, 32, 0.0, 400.0, 0)),
+        c("ovh-a", health(12.0, 8, 4.0, 200.0, 3)),
+    ];
+    assert_eq!(place(&cands, Some(&bad), Work::Agent)["pick"], "gcp-lane-9");
 }
 
 #[test]
@@ -898,6 +1049,9 @@ fn a_refusal_record_ranks_after_the_lane_cap_and_room_and_before_the_tier() {
     let v = place_demoting(&full(), &both, Some(&reg), Work::Agent);
     assert_eq!(v["pick"], place(&full(), Some(&reg), Work::Agent)["pick"], "{v:#}");
     assert!(v["pick"].is_string(), "{v:#}");
+    // Past the room too, the pick's why still says it has a record.
+    assert_eq!(v["overloaded"], true, "{v:#}");
+    assert!(v["why"].as_str().unwrap().contains("; picked although "), "{v:#}");
 }
 
 /// 2026-11-25: `machine pick` chose a host whose copy then failed with "Connection closed", and
@@ -1002,4 +1156,94 @@ fn role_holders_fold_into_machine_roles() {
     let once = reg.clone();
     fold_role_holders(&mut reg);
     assert_eq!(reg, once);
+}
+
+/// A host whose health says a Claude start from another machine has no sign-in there is left out
+/// of a Claude pick, in `down` with why; Codex work and this machine keep it, and a host that
+/// says nothing (an older build) stays a candidate (2026-11-29: `--machine auto` picked such
+/// hosts and every Claude start there failed at create).
+#[test]
+fn a_claude_pick_leaves_out_a_host_with_no_claude_sign_in() {
+    let mut unsigned = health(40.0, 32, 1.0, 200.0, 0);
+    unsigned["signIn"] = json!({"claude": {"remote": false}});
+    let all = || vec![c("big", unsigned.clone()), c("small", health(10.0, 8, 1.0, 200.0, 0))];
+    let mut down = Vec::new();
+    let kept = signed_in(all(), "claude", &mut down);
+    assert_eq!(kept.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["small"]);
+    assert_eq!(down.len(), 1);
+    assert_eq!(down[0].0, "big");
+    assert!(down[0].1.contains("no Claude sign-in"), "{down:?}");
+    let v = with_down(place(&kept, Some(&registry()), Work::Agent), &down);
+    assert_eq!(v["pick"], "small");
+    assert_eq!(host(&v, "big")["ok"], false);
+
+    let mut down = Vec::new();
+    assert_eq!(signed_in(all(), "codex", &mut down).len(), 2);
+    assert!(down.is_empty());
+    assert_eq!(place(&all(), Some(&registry()), Work::Agent)["pick"], "big");
+
+    let mut here = c("big", unsigned.clone());
+    here.local = true;
+    assert!(claude_signin_refusal(&here).is_none(), "this machine signs in its own way");
+    let mut said_yes = unsigned.clone();
+    said_yes["signIn"] = json!({"claude": {"remote": true}});
+    assert!(claude_signin_refusal(&c("big", said_yes)).is_none());
+}
+
+/// A host whose RAM headroom past `reserved_gb` is short of one lane's measured peak has under one
+/// lane of room, however many `per_lane_gb` slices it holds: one lint, type check or rustc must fit
+/// (2026-11-29: a held GCP lane VM, 31 GB and no swap, hung when one lane's `tsgolint` reached
+/// 5.7 GB). A build needs a build's peak; `lanes.peak_gb` overrides the agent default.
+#[test]
+fn a_host_takes_a_lane_only_with_ram_for_one_peak() {
+    let reg = json!({"machines": {
+        "tight": {"lanes": {"reserved_gb": 2, "per_lane_gb": 2, "max_lanes": 8, "build": true}},
+        "roomy": {"lanes": {"reserved_gb": 2, "per_lane_gb": 2, "max_lanes": 20, "build": true}},
+        "sized": {"lanes": {"reserved_gb": 2, "per_lane_gb": 2, "max_lanes": 8, "peak_gb": 2}}
+    }});
+    // 7 GB free: 2.5 lanes of `per_lane_gb`, but 5 GB is short of a 6 GB peak.
+    let tight = || c("tight", health(7.0, 16, 1.0, 200.0, 2));
+    let v = place(&[tight()], Some(&reg), Work::Agent);
+    assert_eq!(host(&v, "tight")["ok"], false, "{v}");
+    assert_eq!(host(&v, "tight")["room"].as_f64(), Some(0.0));
+    let v = place(&[tight(), c("roomy", health(30.0, 16, 1.0, 200.0, 2))], Some(&reg), Work::Agent);
+    assert_eq!(v["pick"], "roomy");
+    assert_eq!(
+        host(&v, "roomy")["room"].as_f64(),
+        Some(14.0),
+        "past one peak, per_lane_gb counts the lanes"
+    );
+    // A host measured lighter keeps its per-lane count.
+    let v = place(&[c("sized", health(7.0, 16, 1.0, 200.0, 2))], Some(&reg), Work::Agent);
+    assert_eq!(v["pick"], "sized");
+    // 12 GB free holds an agent lane's peak, not a build's.
+    let mid = c("roomy", health(12.0, 16, 1.0, 200.0, 0));
+    assert_eq!(
+        host(&place(std::slice::from_ref(&mid), Some(&reg), Work::Agent), "roomy")["ok"],
+        true
+    );
+    assert_eq!(host(&place(&[mid], Some(&reg), Work::Build), "roomy")["ok"], false);
+}
+
+#[test]
+fn lane_tools_missing_reads_declared_derived_and_unused() {
+    let reg = json!({
+        "origins": {"origin-box": {"keys": {"fleet": "k"}}},
+        "machines": {
+            "mini": {"aliases": ["mini-a"], "lane_tools": ["gh", "wt"], "lanes": {}},
+            "bare": {"lanes": {}},
+            "half": {"lane_tools": ["gh"], "lanes": {}},
+            "origin-box": {"lanes": {}},
+            "vm": {"agent_vm": true}
+        }
+    });
+    assert!(lane_tools_missing(Some(&reg), "MINI-A.local").is_empty());
+    assert_eq!(lane_tools_missing(Some(&reg), "bare"), vec!["gh", "wt"]);
+    assert_eq!(lane_tools_missing(Some(&reg), "half"), vec!["wt"]);
+    assert!(lane_tools_missing(Some(&reg), "origin-box").is_empty());
+    assert!(lane_tools_missing(Some(&reg), "vm").is_empty());
+    // Not listed, no registry, or a registry that declares no lane_tools: nothing is judged.
+    assert!(lane_tools_missing(Some(&reg), "elsewhere").is_empty());
+    assert!(lane_tools_missing(None, "bare").is_empty());
+    assert!(lane_tools_missing(Some(&registry()), "small").is_empty());
 }

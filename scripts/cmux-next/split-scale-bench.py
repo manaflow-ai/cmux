@@ -87,6 +87,7 @@ import tarfile
 import tempfile
 import time
 import uuid
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -153,7 +154,7 @@ parser.add_argument("--move-shapes", default=",".join(MOVE_SHAPES), help="rows o
 parser.add_argument("--gate", action="store_true", help="exit 1 when a move fails its verdict (--moves)")
 parser.add_argument("--app-env", action="append", default=[], metavar="NAME=VALUE",
                     help="an env var for the launched app, repeatable: an A/B of an app switch on one bench build "
-                         "(CMUX_CEF_RESIZE_FENCE=0); the report's app_env lists them")
+                         "(CMUX_CEF_RESIZE_FENCE=1: the resize fence, off by default); the report's app_env lists them")
 parser.add_argument("--motion-kind", action="append", default=[], metavar="NAME=on|off",
                     help="a DesignSettings switch set after launch through debug.motion kind, repeatable: an A/B of a "
                          "default-off setting on one bench build (sideSlidePageHold=on); the report's motion_kind lists them")
@@ -161,7 +162,7 @@ parser.add_argument("--diag-arm", action="append", default=[], metavar="NAME[@CE
                     help="a diagnostic arm, repeatable: after the matrix, the app relaunches with these env vars (and once "
                          "with none, the `control` arm) and measures --diag-cell's --diag-transitions only. Its rows go "
                          "to the report's `diagnostic_arms`, never to cells, verdicts, flatness or worst, so no score "
-                         "reads them (instant-splits: CMUX_CEF_RESIZE_FENCE=0 on the browser close stall). NAME@CELL/T,T measures "
+                         "reads them (instant-splits: CMUX_CEF_RESIZE_FENCE=1 against the default, off, on the browser close stall). NAME@CELL/T,T measures "
                          "that cell's transitions instead (each such scope gets its own `control@CELL` arm), e.g. "
                          "keepattached@s9-browser-w30/divider_drag:CMUX_CEF_DRAG_KEEP_ATTACHED=1")
 parser.add_argument("--diag-cell", default="s9-browser-w10", help="the one cell the diagnostic arms measure")
@@ -288,9 +289,9 @@ def seed_chats(root, copies):
             sent = peer.acpmux("send", session, f"turn: {i}", timeout=180)
             if sent.returncode != 0:
                 raise SystemExit(f"split-scale: seed turn {i}: {(sent.stdout + sent.stderr).strip()[-1000:]}")
+        template = peer.read_chat(session)  # before the stop: a stopped daemon writes no session.json
     finally:
         peer.stop()
-    template = icl.read_chat(peer.home, session)
     home = os.path.join(root, "acpmux")
     icl.private_dir(home)
     icl.private_dir(os.path.join(home, "sessions"))
@@ -527,6 +528,12 @@ def background(run, count, measured):
     cell is measured. Home can't be closed and the topology carries no home flag, so a workspace whose close is
     refused is remembered as Home and left out of the count (it stays idle, as a user's Home does)."""
     stress = run.stress
+    if count > 1 and not hasattr(run, "home_workspaces"):
+        # This app's first cell: Home is learnt only from a refused close, and a cell that only adds workspaces never
+        # closes one, so Home would count as a background workspace with no pane (pane None; newSurface on `pane:None`
+        # is refused). The matrix's first cells are w1 and close down first; a diagnostic arm's fresh app starts at its
+        # own cell (s9-browser-w10's three arms in nightly a4a8e83e, step 15520823). Close down to one first, the same.
+        background(run, 1, measured)
     busy = getattr(run, "busy_workspaces", set())
     home = getattr(run, "home_workspaces", set())
     run.home_workspaces = home
@@ -584,6 +591,7 @@ def record(run, gesture, label, content="focused", static=True, unchanged=None):
     reported beside the failed rounds, never as a measurement."""
     tracker0 = cef_tracker(run)
     before = unchanged() if unchanged else None
+    hangs_clear(run)
     strip, trace = record_raw(run, gesture, label, content)
     retried = False
     if timed_out(strip) and unchanged and unchanged() == before:
@@ -591,16 +599,123 @@ def record(run, gesture, label, content="focused", static=True, unchanged=None):
         retried = True
         motion_ends(run, "the timed-out gesture")
         tracker0 = cef_tracker(run)
+        hangs_clear(run)
         strip, trace = record_raw(run, gesture, f"{label}-retry", content)
     row = ssm.transition(strip, trace, opts.strip_tolerance, static=static)
     if retried:
         row["retried"] = True
     if timed_out(strip):
         row["timed_out"] = True
+    stalls = hangs_read(run)
     cef = cef_delta(tracker0, cef_tracker(run))
     if cef and isinstance(row, dict):
         row["cef"] = cef
+    if stalls and isinstance(row, dict):
+        row["stalls"] = stalls
     return row
+
+
+HANG_STACKS = 3
+HANG_FRAMES = 14
+# A stall's first frames are often Chromium's or Foundation's (its allocator, a format call): the frames of our own
+# images further down the stack name the cmux code that called them, so OWN_FRAMES of those are kept as well.
+OWN_FRAMES = 12
+OWN_IMAGE = re.compile(r"^(CmuxNext|libcmux)")
+ATOS_SLIDE = 0x200000000  # any load address: atos maps SLIDE + image offset back to the image's own address
+
+
+def hangs_clear(run):
+    """Empties the main-thread watchdog's ring (`debug.hangs`), untimed, so the next read holds one round's stalls."""
+    run.rpc("debug.hangs", {"clear": True})
+
+
+def hangs_read(run):
+    """The round's main-thread stalls (`debug.hangs`, each over the watchdog's threshold, default 50 ms;
+    `--app-env CMUX_NEXT_HANG_THRESHOLD_MS=8` samples one-frame stalls): their count, total and worst ms, and the
+    HANG_STACKS longest with their first HANG_FRAMES frames, so a slow cell names the main-thread code its frames
+    went to without a profiler run per guess. {} when the read failed or nothing stalled."""
+    reply = run.rpc("debug.hangs") or {}
+    if not isinstance(reply, dict) or not reply.get("count"):
+        return {}
+    records = [r for r in reply.get("records") or [] if isinstance(r, dict)]
+    def ms(r):
+        value = r.get("duration_ms", r.get("ms", 0))
+        return value if isinstance(value, (int, float)) else 0
+    top = sorted(records, key=ms, reverse=True)[:HANG_STACKS]
+    def entry(r):
+        item = {"ms": round(ms(r), 1), "task": r.get("task"),
+                "frames": [str(f) for f in (r.get("frames") or [])[:HANG_FRAMES]]}
+        cpu = r.get("cpu_ms")
+        if isinstance(cpu, (int, float)):
+            # Main-thread CPU in the stall: near its length, the thread worked; far under it, it waited or was preempted.
+            item["cpu_ms"] = round(cpu, 1)
+        own = own_frames(r.get("frame_details"))
+        if own:
+            item["own"] = own
+        return item
+    return {"count": reply.get("count"), "total_ms": round(reply.get("total_ms") or 0, 1),
+            "max_ms": round(reply.get("max_ms") or 0, 1), "max_gap_ms": round(reply.get("max_gap_ms") or 0, 1),
+            "top": [entry(r) for r in top]}
+
+
+def own_frames(details):
+    """The first OWN_FRAMES frames of a stall's stack that are in our own images (`frame_details`, leaf first): each
+    {"image", "offset"} and its symbol when the app named it. [] with none."""
+    own = []
+    for frame in details if isinstance(details, list) else []:
+        image, offset = (frame.get("image"), frame.get("image_offset")) if isinstance(frame, dict) else (None, None)
+        if not isinstance(image, str) or not OWN_IMAGE.match(image) or not isinstance(offset, (int, float)):
+            continue
+        item = {"image": image, "offset": hex(int(offset))}
+        if frame.get("symbol"):
+            item["symbol"] = str(frame["symbol"])
+        own.append(item)
+        if len(own) >= OWN_FRAMES:
+            break
+    return own
+
+
+def image_paths(app):
+    """{image file name: path} for every Mach-O file name under the app bundle's MacOS and Frameworks folders."""
+    paths = {}
+    for sub in ("Contents/MacOS", "Contents/Frameworks"):
+        for folder, _dirs, files in os.walk(os.path.join(app, sub)):
+            for name in files:
+                paths.setdefault(name, os.path.join(folder, name))
+    return paths
+
+
+def symbolicate_stalls(results, app, run_atos=None):
+    """Names every unnamed own frame in the report's stalls with `atos` against the app the bench ran (the Release
+    build keeps its symbols; the app's in-process `dladdr` sees only exported ones), one call per image. A frame atos
+    cannot name keeps its offset. Returns how many frames it named."""
+    def atos(path, addresses):
+        done = subprocess.run(["atos", "-o", path, "-l", hex(ATOS_SLIDE), *addresses],
+                              capture_output=True, text=True, timeout=120)
+        return done.stdout.splitlines() if done.returncode == 0 else []
+    run_atos = run_atos or atos
+    frames = [item for per in (results.get("raw") or {}).values() if isinstance(per, dict)
+              for rows in per.values() if isinstance(rows, list)
+              for row in rows if isinstance(row, dict)
+              for stall in ((row.get("stalls") or {}).get("top") or [])
+              for item in stall.get("own") or [] if not item.get("symbol")]
+    by_image = {}
+    for item in frames:
+        by_image.setdefault(item["image"], set()).add(item["offset"])
+    paths, named = image_paths(app) if by_image else {}, 0
+    for image, offsets in by_image.items():
+        path = paths.get(image)
+        if not path:
+            continue
+        offsets = sorted(offsets, key=lambda o: int(o, 16))
+        lines = run_atos(path, [hex(ATOS_SLIDE + int(o, 16)) for o in offsets])
+        names = {o: line.strip() for o, line in zip(offsets, lines)
+                 if line.strip() and not line.strip().startswith("0x")}
+        for item in frames:
+            if item["image"] == image and item["offset"] in names:
+                item["symbol"] = names[item["offset"]]
+                named += 1
+    return named
 
 
 CEF_FIELDS = ("fence", "commit", "detaches", "attaches", "geometry_posts", "hosted_pages")
@@ -1064,6 +1179,10 @@ def finish(results):
     row_markdown = ssm.row_table_markdown(rows, base_sha=results["baseline_sha"])
     print("SPLIT-ROW-TABLE-BEGIN\n" + row_markdown + "\nSPLIT-ROW-TABLE-END", flush=True)
     timeline = frame_timeline(results)
+    try:
+        say(f"split-scale: named {symbolicate_stalls(results, APP)} stall frames of our own code")
+    except (OSError, subprocess.SubprocessError) as error:  # a report without names still ships
+        say(f"split-scale: naming stall frames failed: {error!r}")
     if opts.json:
         with open(opts.json + ".tmp", "w") as handle:
             json.dump(results, handle, indent=1)

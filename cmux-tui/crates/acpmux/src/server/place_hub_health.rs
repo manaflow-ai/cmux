@@ -125,7 +125,7 @@ fn seed() -> u64 {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "place_hub_health_sample_tests.rs"]
 mod sample_tests;
 
@@ -155,11 +155,14 @@ async fn ask_through(
             None
         }
     };
-    cache.lock().unwrap_or_else(|e| e.into_inner()).answered(
+    let changed = cache.lock().unwrap_or_else(|e| e.into_inner()).answered(
         &host,
         reading,
         crate::store::now_ms(),
     );
+    if changed {
+        crate::peer_health::changes().notify_waiters();
+    }
 }
 
 /// Ask `hosts` again each minute while a placement wants readings (`HubHealth::wanted`).

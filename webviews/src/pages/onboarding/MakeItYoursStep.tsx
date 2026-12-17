@@ -4,12 +4,9 @@
 // 3 Trust and noise (the agents' permission, explained per mode, and banners and sound), 4 Tune (density,
 // asked only here, and the background rows below). Each opens on what the settings hold, so Return four
 // times is a good setup. The look, trust and noise rows are walk.ts's writes, one publish per click.
-// The rows of screens 2 (How you work, Where chats run) and 4 (Density, Background):
+// The rows of screens 2 (How you work) and 4 (Density, Background):
 //   1. How you work: Agents first (recommended; Cmd-T opens the New Tab page, where a chat starts) or
 //      Terminal first (Cmd-T opens a terminal). The words never say "classic".
-//   1b. Where chats run: This Mac (the default) or Cloud (`agentPane.newChatsIn`), each with one
-//      caption, so a Mac with no agent installed still has a way to start (ask c-8f5f7ff8b3). An
-//      older host that sends no `chatsRunIn` gets no row.
 //   2. Density: every density Settings has, by Settings' names (the host sends them).
 //   3. Background: None, Shuffle Paintings or one of a few built-in works, then the two rows
 //      Settings > Appearance draws under its own picker: Opacity (how much of the theme color covers
@@ -31,7 +28,7 @@ import { cx } from "../../ui/cx";
 import { Button } from "../../ui/Button";
 import { Switch } from "../../ui/Switch";
 import { SlidingIndicator } from "../../ui/motion/SlidingIndicator";
-import type { ChatsRunIn, MakeItYoursBackground, MakeItYoursMaterial, MakeItYoursState, WorkStyle } from "./ops";
+import type { MakeItYoursBackground, MakeItYoursMaterial, MakeItYoursState, WorkStyle } from "./ops";
 import { HostIcon, useOnboarding } from "./parts";
 import {
   COMPUTER_USE_MODES,
@@ -76,13 +73,6 @@ const WORK_KEYS: Record<WorkStyle, { title: string; detail: string }> = {
     title: "onboarding.makeItYours.work.terminal",
     detail: "onboarding.makeItYours.work.terminal.detail",
   },
-};
-// Where a new chat runs (c-8f5f7ff8b3): Cloud named on the one screen every new person sees. This
-// Mac stays the default.
-const RUN_INS: readonly ChatsRunIn[] = ["local", "cloud"];
-const RUN_IN_KEYS: Record<ChatsRunIn, { title: string; detail: string }> = {
-  local: { title: "onboarding.makeItYours.runIn.local", detail: "onboarding.makeItYours.runIn.local.detail" },
-  cloud: { title: "onboarding.makeItYours.runIn.cloud", detail: "onboarding.makeItYours.runIn.cloud.detail" },
 };
 const MATERIAL_KEYS: Record<MakeItYoursMaterial, string> = {
   none: "onboarding.makeItYours.material.none",
@@ -186,7 +176,7 @@ const NOISE_KEYS = {
   bannersSound: "onboarding.makeItYours.noise.bannersSound",
 } as const;
 
-/** Screen 1: the five look tiles (House, what the person has, first) and Tidy, off unless already set. */
+/** Screen 1: the six look tiles (Studio, our pick, badged) (House, what the person has, first) and Tidy, off unless already set. */
 function LookScreen({ opened, current }: { opened: WalkValues; current: WalkValues }) {
   const { strings } = useOnboarding();
   const walk = useWalk();
@@ -220,7 +210,12 @@ function LookScreen({ opened, current }: { opened: WalkValues; current: WalkValu
                 />
                 <Faces bundle={bundle} />
                 <span className="onb-walk-look-text">
-                  <span className="onb-walk-look-name">{strings.t(bundle.nameKey)}</span>
+                  <span className="onb-walk-look-name">
+                    {strings.t(bundle.nameKey)}
+                    {bundle.pick && (
+                      <span className="onb-make-badge">{strings.t("onboarding.makeItYours.bundle.pick")}</span>
+                    )}
+                  </span>
                   <span className="onb-walk-line">{strings.t(bundle.lineKey)}</span>
                 </span>
               </label>
@@ -532,49 +527,6 @@ export function MakeItYoursStep({
       </div>
     </Group>
   );
-  // An older host sends no `chatsRunIn`: no row.
-  const runIn =
-    choices.chatsRunIn == null ? null : (
-      <Group look={look} className="onb-make-run-in" label={strings.t("onboarding.makeItYours.runIn.label")}>
-        <div
-          className="onb-make-segments ui-slide-host"
-          style={{ "--onb-make-count": RUN_INS.length } as CSSProperties}
-        >
-          <SlidingIndicator selected={choices.chatsRunIn} selector="[data-checked]" className="onb-make-thumb" />
-          {RUN_INS.map((where) => (
-            <label
-              key={where}
-              className="onb-make-segment ui-slide-item"
-              data-checked={choices.chatsRunIn === where || undefined}
-            >
-              <input
-                type="radio"
-                name="chatsRunIn"
-                value={where}
-                aria-label={strings.t(RUN_IN_KEYS[where].title)}
-                aria-describedby="onb-make-run-in-detail"
-                checked={choices.chatsRunIn === where}
-                onChange={() => store.call("cmux.onboarding.makeItYours.chatsRunIn", { value: where })}
-              />
-              <span>{strings.t(RUN_IN_KEYS[where].title)}</span>
-            </label>
-          ))}
-        </div>
-        {/* Every location's sentence sits in the one cell, only the chosen one shown, so a pick never
-            moves the rows under it (intro walk: 14 px when the two sentences wrapped differently). */}
-        <p id="onb-make-run-in-detail" className="onb-make-option-detail onb-make-run-in-detail">
-          {RUN_INS.filter((where) => where !== choices.chatsRunIn).map((where) => (
-            <span
-              key={where}
-              className="onb-make-run-in-detail__size"
-              aria-hidden="true"
-              data-label={strings.t(RUN_IN_KEYS[where].detail)}
-            />
-          ))}
-          <span>{strings.t(RUN_IN_KEYS[choices.chatsRunIn].detail)}</span>
-        </p>
-      </Group>
-    );
   const three = choices.densities.filter((item) => DENSITY_THREE.includes(item.id));
   const folds = screen === "tune" && three.length === DENSITY_THREE.length && three.length < choices.densities.length;
   const densities = folds && !outerShown && DENSITY_THREE.includes(choices.density) ? three : choices.densities;
@@ -718,7 +670,6 @@ export function MakeItYoursStep({
         <div className="onb-make-choices">
           {shelf}
           {askWork && work}
-          {askWork && runIn}
           {density}
           {background}
         </div>
@@ -729,7 +680,6 @@ export function MakeItYoursStep({
     <div className="onb-make" data-look={look} data-screen={walkScreen}>
       {shelf}
       {askWork && work}
-      {askWork && runIn}
       {walkScreen === "work" && <ChatFeelRow opened={opened ?? current} current={current} />}
       {askTune && density}
       {askTune && background}

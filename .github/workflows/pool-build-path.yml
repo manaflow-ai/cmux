@@ -17,8 +17,91 @@ on:
     branches:
       - feat-cmux-next
     types: [opened, synchronize, reopened, ready_for_review]
+    # Only the workspace and path dependencies that reach cmux-tui/crates/cmux-app-ffi
+    # (kept in sync by tests/test_ci_pool_build_path_scope.py), so edits to unrelated
+    # crates under cmux-tui/crates/ do not queue a Linux build runner just to skip compile.
     paths:
-      - "cmux-tui/crates/**"
+      - "cmux-tui/bindings/rust/**"
+      - "cmux-tui/crates/acpmux-client/**"
+      - "cmux-tui/crates/acpmux-list-types/**"
+      - "cmux-tui/crates/cmux-acpmux-remote-wire/**"
+      - "cmux-tui/crates/cmux-action-catalog/**"
+      - "cmux-tui/crates/cmux-agent-pane-policy/**"
+      - "cmux-tui/crates/cmux-app-closed-tabs/**"
+      - "cmux-tui/crates/cmux-app-feed/**"
+      - "cmux-tui/crates/cmux-app-ffi/**"
+      - "cmux-tui/crates/cmux-app-host/**"
+      - "cmux-tui/crates/cmux-app-workspace-creation/**"
+      - "cmux-tui/crates/cmux-background-ready/**"
+      - "cmux-tui/crates/cmux-bookmarks-core/**"
+      - "cmux-tui/crates/cmux-browser-rules/**"
+      - "cmux-tui/crates/cmux-build-space/**"
+      - "cmux-tui/crates/cmux-chat-markdown/**"
+      - "cmux-tui/crates/cmux-cloud-config/**"
+      - "cmux-tui/crates/cmux-cloud-disk/**"
+      - "cmux-tui/crates/cmux-cloud-environment/**"
+      - "cmux-tui/crates/cmux-cloud-handlers/**"
+      - "cmux-tui/crates/cmux-cloud-machine/**"
+      - "cmux-tui/crates/cmux-cloud-start-core/**"
+      - "cmux-tui/crates/cmux-config/**"
+      - "cmux-tui/crates/cmux-cookie-sync/**"
+      - "cmux-tui/crates/cmux-daemon-conn-core/**"
+      - "cmux-tui/crates/cmux-daemon-launch-core/**"
+      - "cmux-tui/crates/cmux-deadline/**"
+      - "cmux-tui/crates/cmux-design-core/**"
+      - "cmux-tui/crates/cmux-egress/**"
+      - "cmux-tui/crates/cmux-embed/**"
+      - "cmux-tui/crates/cmux-embed-macros/**"
+      - "cmux-tui/crates/cmux-error-journal/**"
+      - "cmux-tui/crates/cmux-feed-push-core/**"
+      - "cmux-tui/crates/cmux-felt/**"
+      - "cmux-tui/crates/cmux-focus-core/**"
+      - "cmux-tui/crates/cmux-health-core/**"
+      - "cmux-tui/crates/cmux-home-rules/**"
+      - "cmux-tui/crates/cmux-imessage/**"
+      - "cmux-tui/crates/cmux-interactivity/**"
+      - "cmux-tui/crates/cmux-json/**"
+      - "cmux-tui/crates/cmux-keymap/**"
+      - "cmux-tui/crates/cmux-launch-draft/**"
+      - "cmux-tui/crates/cmux-launch-image/**"
+      - "cmux-tui/crates/cmux-launch-record/**"
+      - "cmux-tui/crates/cmux-launch-shell/**"
+      - "cmux-tui/crates/cmux-layout-cache/**"
+      - "cmux-tui/crates/cmux-layout-reducer/**"
+      - "cmux-tui/crates/cmux-layout-reducer-ffi/**"
+      - "cmux-tui/crates/cmux-lifeline/**"
+      - "cmux-tui/crates/cmux-local-auth/**"
+      - "cmux-tui/crates/cmux-message-preview/**"
+      - "cmux-tui/crates/cmux-mobile-host-core/**"
+      - "cmux-tui/crates/cmux-motion/**"
+      - "cmux-tui/crates/cmux-palette-ranker/**"
+      - "cmux-tui/crates/cmux-pane-pictures/**"
+      - "cmux-tui/crates/cmux-phone-core/**"
+      - "cmux-tui/crates/cmux-process/**"
+      - "cmux-tui/crates/cmux-rd-core/**"
+      - "cmux-tui/crates/cmux-rd-engine/**"
+      - "cmux-tui/crates/cmux-rd-ffi/**"
+      - "cmux-tui/crates/cmux-rd-proto/**"
+      - "cmux-tui/crates/cmux-rd-screen/**"
+      - "cmux-tui/crates/cmux-remote-browser/**"
+      - "cmux-tui/crates/cmux-rollout/**"
+      - "cmux-tui/crates/cmux-scope/**"
+      - "cmux-tui/crates/cmux-screen-stream/**"
+      - "cmux-tui/crates/cmux-screenshots/**"
+      - "cmux-tui/crates/cmux-sdk-ffi/**"
+      - "cmux-tui/crates/cmux-share-approval/**"
+      - "cmux-tui/crates/cmux-sign-clone-sweep/**"
+      - "cmux-tui/crates/cmux-signed-envelope/**"
+      - "cmux-tui/crates/cmux-tab-discard/**"
+      - "cmux-tui/crates/cmux-tasks-core/**"
+      - "cmux-tui/crates/cmux-terminal-prediction/**"
+      - "cmux-tui/crates/cmux-theme-tokens/**"
+      - "cmux-tui/crates/cmux-unix-socket/**"
+      - "cmux-tui/crates/cmux-update-prewarm-core/**"
+      - "cmux-tui/crates/cmux-url-input/**"
+      - "cmux-tui/crates/cmux-vnc/**"
+      - "cmux-tui/crates/cmux-wallpaper/**"
+      - "cmux-tui/crates/cmux-window-rules/**"
       - "cmux-tui/rust-toolchain.toml"
       - ".cargo/config.toml"
       - ".github/rust-workspaces.toml"
@@ -28,24 +111,44 @@ on:
 
 concurrency:
   group: pool-build-path-${{ github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
-  cancel-in-progress: true
+  # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+  cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
 permissions:
   contents: read
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   app-ffi:
     name: app FFI workspace compiles
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     env:
       ROOT: cmux-tui/crates/cmux-app-ffi
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2
+          sparse-checkout: |
+            .cargo
+            .github
+            Resources/sidebar-looks
+            Resources/theme-files
+            art
+            cmux-tui
+            docs/mdm
+            plans/cmux-next/spec-proposals/visuals
+            schemas
+            scripts/ci
+            scripts/cmux-next
+            scripts/measure/screen-stream-eval
+          sparse-checkout-cone-mode: true
 
       - name: Does this change reach the app FFI workspace?
         id: reach
@@ -53,7 +156,7 @@ jobs:
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then echo "hit=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           base=$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}')
-          jobs=$(python3 .github/scripts/rust-workspaces.py plan --base "$base" --own-only)
+          jobs=$(python3 .github/scripts/rust-workspaces.py plan "$ROOT" --base "$base" --own-only)
           if python3 -c 'import json, os, sys; sys.exit(0 if any(j["root"] == os.environ["ROOT"] for j in json.loads(sys.argv[1])) else 1)' "$jobs"; then
             echo "hit=true" >> "$GITHUB_OUTPUT"
             echo "the change reaches $ROOT: compiling it"
@@ -61,14 +164,22 @@ jobs:
             echo "the change does not reach $ROOT: nothing to compile"
           fi
 
+      - name: Widen sparse checkout for external Cargo path dependencies
+        if: ${{ steps.reach.outputs.hit == 'true' }}
+        run: python3 scripts/cmux-next/sparse_cargo_paths.py --add
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.reach.outputs.hit == 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Install Linux build dependencies
         if: ${{ steps.reach.outputs.hit == 'true' }}
         run: |
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Set up pinned Rust
@@ -97,4 +208,6 @@ jobs:
       - name: cargo check --workspace --all-targets
         if: ${{ steps.reach.outputs.hit == 'true' }}
         working-directory: ${{ env.ROOT }}
-        run: PATH="$HOME/.cargo/bin:$PATH" cargo check --locked --workspace --all-targets
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          PATH="$HOME/.cargo/bin:$PATH" cargo check --locked --workspace --all-targets

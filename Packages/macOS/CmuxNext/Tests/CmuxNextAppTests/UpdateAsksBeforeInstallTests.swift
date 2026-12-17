@@ -39,10 +39,14 @@ import Testing
         updater.announcementsFetch = false
         updater.notesLoader = { _ in nil }
         let effects = Effects()
-        updater.acceptAvailable = { effects.downloads += 1 }
+        updater.acceptAvailable = { _ in effects.downloads += 1; return false }
         updater.installStaged = { effects.installs += 1 }
         updater.cancelStaged = { effects.cancels += 1; return true }
         updater.preflightOverride = { nil }
+        // This updater cannot relaunch the test process: the default hook quits the running app
+        // (`InstalledBuildRelaunch`), so a click on the debug-driven Update Ready would run the
+        // simulated relaunch (#77305) in the test runner instead of installing the staged update.
+        updater.relaunchInstalledBuild = nil
         updater.configure(checkAutomatically: true, checkInterval: 3600,
                           downloadAutomatically: optIn ?? identity.track.downloadsAutomaticallyByDefault)
         updater.applyDownloadPolicy() // the driver's configure runs it; this updater has no driver
@@ -154,7 +158,9 @@ import Testing
         let (updater, effects) = Self.make(identity, optIn: false)
         updater.debugIndicatorPhase = .checking
         updater.debugIndicatorPhase = .available(version: "2.0.0")
-        #expect(updater.availableButton == UpdateAvailableButton(version: "2.0.0"), "\(identity.track): the found update did not ask")
+        // Downloads off is Notify Only: the notice card asks, not the footer's quiet icon (cmux#66319).
+        #expect(updater.card == .available(version: "2.0.0"), "\(identity.track): the found update did not ask on the card")
+        #expect(updater.availableButton == nil, "\(identity.track): the found update asked twice")
         #expect(effects.downloads == 0, "\(identity.track): the found update downloaded without an answer")
         #expect(updater.readyCard == nil)
     }

@@ -63,6 +63,12 @@ pub const NAME_KEY: &str = "ACPMUX_ROUTE_NAME";
 /// resolves it, `load` does not list it (the Account menu already shows the CLI login).
 pub const CODEX_LOGIN_ROUTE_ID: &str = "codex-login";
 
+/// The built-in route id for the Claude Code CLI's own signed-in login.
+pub const CLAUDE_LOGIN_ROUTE_ID: &str = "claude-login";
+
+/// The built-in route id for the Antigravity CLI's own signed-in login.
+pub const ANTIGRAVITY_LOGIN_ROUTE_ID: &str = "antigravity-login";
+
 /// Whether the Codex CLI is signed in in `home` (its `CODEX_HOME`), else in `~/.codex`: an
 /// `auth.json` with tokens or an API key, never an empty or broken one.
 pub fn codex_signed_in(home: Option<&Path>) -> bool {
@@ -296,6 +302,7 @@ impl RouteFile {
         }
         match self.families.first().map(String::as_str) {
             Some(f) if is_anthropic_family(f) => "anthropic",
+            Some("antigravity") => "antigravity",
             _ => "openai",
         }
     }
@@ -340,8 +347,12 @@ impl Route {
         &self,
         profile: Option<&crate::config::HarnessProfile>,
     ) -> Result<(), RouteError> {
+        // A gateway launcher (`sr2 codex app-server`) runs its own route: the plan would not apply.
         if self.file.kind == RouteKind::ChatgptPlan
-            && !profile.is_some_and(|p| crate::codex_app_server::is_profile_launch(&p.argv))
+            && !profile.is_some_and(|p| {
+                crate::codex_app_server::is_profile_launch(&p.argv)
+                    && !crate::codex_app_server::is_profile_launcher(&p.argv)
+            })
         {
             return Err(RouteError::ChatgptAppServerRequired);
         }
@@ -530,6 +541,22 @@ pub fn validate(file: &RouteFile) -> Result<(), RouteError> {
     validate_contents(file)
 }
 
+/// Refuses a route secret that is not a reference (`keychain:`, `env:`, `file:`): the secret
+/// itself (`route.secret_inline`) or an `op://` one, before anything reads or sends it.
+pub fn reference_check(secret: &str) -> Result<(), RouteError> {
+    if secret.starts_with("op://") {
+        return Err(RouteError::BadParams(
+            "op:// references are not supported yet: add a model key with `cmux cloud connect api-key --provider anthropic|openai`, or store the secret in the Keychain and pass keychain:SERVICE/ACCOUNT".into(),
+        ));
+    }
+    if !is_reference(secret) {
+        return Err(RouteError::SecretInline(
+            "secret must be a reference (keychain:SERVICE/ACCOUNT, env:VAR or file:/ABSOLUTE/PATH), never the secret itself: add a model key with `cmux cloud connect api-key --provider anthropic|openai`, which stores it in the Keychain, or store it there yourself and pass keychain:SERVICE/ACCOUNT".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_contents(file: &RouteFile) -> Result<(), RouteError> {
     for url in
         [&file.anthropic_base_url, &file.openai_base_url, &file.health_url].into_iter().flatten()
@@ -538,18 +565,8 @@ fn validate_contents(file: &RouteFile) -> Result<(), RouteError> {
             return Err(RouteError::BadParams(format!("{url:?} is not an http(s) URL")));
         }
     }
-    match &file.secret {
-        Some(s) if s.starts_with("op://") => {
-            return Err(RouteError::BadParams(
-                "op:// references are not supported yet: add a model key with `cmux cloud connect api-key --provider anthropic|openai`, or store the secret in the Keychain and pass keychain:SERVICE/ACCOUNT".into(),
-            ));
-        }
-        Some(s) if !is_reference(s) => {
-            return Err(RouteError::SecretInline(
-                "secret must be a reference (keychain:SERVICE/ACCOUNT, env:VAR or file:/ABSOLUTE/PATH), never the secret itself: add a model key with `cmux cloud connect api-key --provider anthropic|openai`, which stores it in the Keychain, or store it there yourself and pass keychain:SERVICE/ACCOUNT".into(),
-            ));
-        }
-        _ => {}
+    if let Some(secret) = &file.secret {
+        reference_check(secret)?;
     }
     for (name, value) in &file.headers {
         if name.is_empty() || name.contains([':', '\n', '\r']) {
@@ -790,7 +807,8 @@ pub(crate) fn file_from_edit(
         auth,
         secret: text("secret"),
         claude_token_expires_at: None,
-        cloud_enabled: None,
+        // Unset keeps the provider's old default; the picker's API keys send false.
+        cloud_enabled: params.get("servesCloud").and_then(Value::as_bool),
         headers,
         health_url: text("healthUrl"),
         fallback: strings("fallback"),
@@ -1183,7 +1201,9 @@ pub(crate) fn remove_with<T, E>(
 ) -> Result<(String, T), E> {
     let _guard = lock_route_files(dir).map_err(&route_error)?;
     let route = find(dir, id).map_err(&route_error)?;
-    if route.path.as_os_str().is_empty() {
+    if route.path.as_os_str().is_empty()
+        || crate::route_account::is_builtin_login_route_id(&route.id)
+    {
         return Err(route_error(RouteError::BadParams("built-in routes cannot be removed".into())));
     }
     if instance.is_some_and(|expected| route.file.credential_instance.as_deref() != Some(expected))
@@ -1193,11 +1213,108 @@ pub(crate) fn remove_with<T, E>(
         )));
     }
     let result = cleanup(&route)?;
-    let backup = backup_removed_route(home, route).map_err(route_error)?;
+    let backup = backup_removed_route(dir, home, route).map_err(route_error)?;
     Ok((backup, result))
 }
 
-fn backup_removed_route(home: &Path, route: Route) -> Result<String, RouteError> {
+fn is_cross_device(error: &std::io::Error) -> bool {
+    if error.kind() == std::io::ErrorKind::CrossesDevices {
+        return true;
+    }
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::EXDEV) {
+        return true;
+    }
+    #[cfg(windows)]
+    if error.raw_os_error() == Some(17) {
+        return true;
+    }
+    false
+}
+
+fn move_route_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    match crate::home_fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(error) if is_cross_device(&error) => {
+            crate::home_fs::copy(from, to)?;
+            if let Err(remove_error) = crate::home_fs::remove_file(from) {
+                let _ = crate::home_fs::remove_file(to);
+                return Err(remove_error);
+            }
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn default_accounts_root() -> Option<PathBuf> {
+    dirs::home_dir().and_then(|home| {
+        crate::server::account_sign_in::account_home(&home, "_").parent().map(Path::to_path_buf)
+    })
+}
+
+fn cleanup_unused_account_home(dir: Option<&Path>, route: &Route, accounts_root: Option<&Path>) {
+    if route.file.kind != RouteKind::DirectSubscription
+        || crate::route_account::is_builtin_login_route_id(&route.id)
+    {
+        return;
+    }
+    let Some(account_home) = route.file.account_home.as_deref().filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let Some(root) = accounts_root else { return };
+    let home_path = Path::new(account_home);
+    if home_path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return;
+    }
+    let Ok(meta) = crate::home_fs::symlink_metadata(home_path) else { return };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return;
+    }
+    let Ok(canon_root) = std::fs::canonicalize(root) else { return };
+    let Ok(canon_home) = std::fs::canonicalize(home_path) else { return };
+    if canon_home.parent() != Some(canon_root.as_path()) || canon_home == canon_root {
+        return;
+    }
+    if load(dir).0.iter().any(|other| {
+        other.id != route.id && other.file.account_home.as_deref() == Some(account_home)
+    }) {
+        return;
+    }
+    let is_empty = crate::home_fs::read_dir_names(home_path, 1)
+        .map(|entries| entries.is_empty())
+        .unwrap_or(false);
+    let signed_in = if is_empty {
+        false
+    } else if route.file.families.is_empty() {
+        true
+    } else {
+        route
+            .file
+            .families
+            .iter()
+            .any(|family| crate::route_account::home_signed_in(family, home_path))
+    };
+    if signed_in {
+        return;
+    }
+    if let Err(error) = crate::home_fs::remove_dir_all(home_path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(
+            route = %route.id,
+            home = %home_path.display(),
+            %error,
+            "could not remove unused account home on route removal"
+        );
+    }
+}
+
+fn backup_removed_route(
+    dir: Option<&Path>,
+    home: &Path,
+    route: Route,
+) -> Result<String, RouteError> {
     let id = route.id.as_str();
     let backups = prepare_backups(home)?;
     let stamp = std::time::SystemTime::now()
@@ -1234,7 +1351,7 @@ fn backup_removed_route(home: &Path, route: Route) -> Result<String, RouteError>
     let removed = if token_route {
         crate::home_fs::remove_file(&route.path)
     } else {
-        crate::home_fs::rename(&route.path, &backup)
+        move_route_file(&route.path, &backup)
     };
     if let Err(error) = removed {
         discard_marker();
@@ -1245,17 +1362,19 @@ fn backup_removed_route(home: &Path, route: Route) -> Result<String, RouteError>
     // family or global default that named it is cleared, so new chats fall
     // back too instead of failing on a route that is gone.
     let mut b = bindings(home);
-    b.chats.retain(|_, r| r != id);
-    b.workspaces.retain(|_, r| r != id);
-    b.families.retain(|_, r| r != id);
+    let pinned_prefix = format!("{id}:");
+    let matches_removed = |entry: &str| entry == id || entry.starts_with(&pinned_prefix);
+    b.chats.retain(|_, r| !matches_removed(r));
+    b.workspaces.retain(|_, r| !matches_removed(r));
+    b.families.retain(|_, r| !matches_removed(r));
     b.connection_order.retain(|r| r != id);
-    if b.global.as_deref() == Some(id) {
+    if b.global.as_deref().is_some_and(matches_removed) {
         b.global = None;
     }
     if let Err(error) = write_bindings(home, &b) {
         let restored = match token_text {
             Some(text) => write_route_text(&route.path, &text),
-            None => crate::home_fs::rename(&backup, &route.path).map_err(route_storage_error),
+            None => move_route_file(&backup, &route.path).map_err(route_storage_error),
         };
         match restored {
             Ok(()) => discard_marker(),
@@ -1265,6 +1384,7 @@ fn backup_removed_route(home: &Path, route: Route) -> Result<String, RouteError>
         }
         return Err(error);
     }
+    cleanup_unused_account_home(dir, &route, default_accounts_root().as_deref());
     Ok(name)
 }
 
@@ -1343,7 +1463,7 @@ pub fn restore(dir: Option<&Path>, home: &Path, backup: &str) -> Result<Route, R
     if file.credential_instance.is_some() || local_key_reference(&file).is_some() {
         write_credential_instance(&from, &text, &file, &uuid::Uuid::new_v4().to_string())?;
     }
-    crate::home_fs::rename(&from, &to).map_err(|e| RouteError::Failed(e.to_string()))?;
+    move_route_file(&from, &to).map_err(|e| RouteError::Failed(e.to_string()))?;
     find(Some(dir), &id)
 }
 
@@ -1507,6 +1627,33 @@ pub fn set_binding(home: &Path, scope: &str, route: Option<&str>) -> Result<Bind
     })
 }
 
+/// Copy an explicitly selected chat route to a newly created child chat.
+///
+/// The read and write happen under the same bindings lock so a concurrent account
+/// switch cannot be lost between the parent lookup and child insertion.
+pub(crate) fn copy_chat_binding(home: &Path, parent: &str, child: &str) -> Result<(), RouteError> {
+    let _guard = BINDINGS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut b = bindings(home);
+    // A fork is published before all of its history has been copied. A person's
+    // explicit choice for that child takes precedence over inherited defaults.
+    if b.chats.contains_key(child) {
+        return Ok(());
+    }
+    let Some(route) = b.chats.get(parent).cloned() else {
+        return Ok(());
+    };
+    b.chats.insert(child.to_owned(), route);
+    write_bindings(home, &b)
+}
+
+/// Remove a chat route binding after a child chat is refused before it can start.
+pub(crate) fn remove_chat_binding(home: &Path, chat: &str) -> Result<(), RouteError> {
+    update_bindings(home, |b| {
+        b.chats.remove(chat);
+    })
+    .map(|_| ())
+}
+
 pub(crate) fn set_default_binding(
     config: &crate::config::Config,
     scope: &str,
@@ -1519,8 +1666,10 @@ pub(crate) fn set_default_binding(
         if found.file.kind == RouteKind::ChatgptPlan {
             for (name, profile) in &config.harnesses {
                 let family = crate::config::derive_family(name, profile);
+                // A gateway launcher keeps its own route; the default is the other profiles'.
                 if scope.strip_prefix("family:").is_none_or(|target| target == family)
                     && found.serves(&family)
+                    && !crate::codex_app_server::is_profile_launcher(&profile.argv)
                 {
                     found.check_local_harness(Some(profile))?;
                 }
@@ -1755,247 +1904,6 @@ pub(crate) fn resolve_reference(value: &str) -> Result<String, String> {
     Ok(value.to_owned())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn generic_route_creation_refuses_claude_tokens_but_existing_files_still_load() {
-        let dir = tempfile::tempdir().unwrap();
-        let error = file_from_json(&json!({
-            "kind": "claude-token",
-            "families": ["claude"],
-            "secret": "keychain:fixture",
-        }))
-        .unwrap_err();
-        assert!(error.to_string().contains("cmux cloud connect claude"));
-
-        std::fs::write(
-            dir.path().join("claude-token.toml"),
-            "kind = \"claude-token\"\nfamilies = [\"claude\"]\nsecret = \"keychain:fixture\"\n",
-        )
-        .unwrap();
-        let (routes, problems) = load(Some(dir.path()));
-        assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(routes.len(), 1);
-        assert_eq!(routes[0].file.kind, RouteKind::ClaudeToken);
-    }
-
-    #[test]
-    fn failed_route_move_preserves_every_saved_binding() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("config");
-        let home = root.path().join("state");
-        let id = "work-key";
-        let file = file_from_json(&json!({
-            "kind": "direct-api-key", "families": ["claude"], "secret": "env:WORK_KEY",
-        }))
-        .unwrap();
-        let route = add(Some(&dir), id, &file, false).unwrap();
-        let before = update_bindings(&home, |b| {
-            b.chats.insert("chat".into(), id.into());
-            b.workspaces.insert("workspace".into(), id.into());
-            b.families.insert("claude".into(), id.into());
-            b.global = Some(id.into());
-            b.connection_order = vec![id.into(), "other".into()];
-        })
-        .unwrap();
-
-        // Make the rename fail after the route has been found and validated.
-        let held = dir.join("held");
-        assert!(
-            remove_with(
-                Some(&dir),
-                &home,
-                id,
-                None,
-                |route| {
-                    std::fs::rename(&route.path, &held).unwrap();
-                    Ok(())
-                },
-                |error| error,
-            )
-            .is_err()
-        );
-        std::fs::rename(held, route.path).unwrap();
-        assert_eq!(bindings(&home), before);
-        assert!(bindings_with_disconnects(&home).disconnected_credentials.is_empty());
-    }
-
-    #[test]
-    fn legacy_opt_out_is_migrated_to_an_unresolvable_reference() {
-        let instance = uuid::Uuid::new_v4().to_string();
-        let legacy_notes = crate::agent_credentials::with_stored_instance(
-            "# cmux-cloud-enabled: false anthropic\nWork connection",
-            &instance,
-        );
-        for (fields, prior_instance) in [
-            (
-                "secret = \"env:WORK_KEY\"\nnotes = \"Work connection\"\ncloud_enabled = false\n"
-                    .to_owned(),
-                None,
-            ),
-            (
-                format!("secret = \"local-only:env:WORK_KEY\"\nnotes = '''{legacy_notes}'''\n"),
-                Some(instance.as_str()),
-            ),
-        ] {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("work-key.toml");
-            let route_dir = Some(dir.path());
-            std::fs::write(
-                &path,
-                format!("kind = \"direct-api-key\"\nfamilies = [\"claude\"]\n{fields}"),
-            )
-            .unwrap();
-            assert_eq!(find(route_dir, "work-key").unwrap().file.cloud_enabled, Some(false));
-            let saved = for_credential(route_dir, "work-key").unwrap();
-            let saved_instance = saved.file.credential_instance.as_deref().unwrap();
-            if let Some(prior_instance) = prior_instance {
-                assert_eq!(saved_instance, prior_instance);
-            }
-            let text = std::fs::read_to_string(&path).unwrap();
-            let mut older: RouteFile = toml::from_str(&text).unwrap();
-            validate(&older).unwrap();
-            assert!(resolve_reference(older.secret.as_deref().unwrap()).is_err());
-            assert_eq!(saved.file.notes.as_deref(), Some("Work connection"));
-            assert_eq!(saved.file.secret.as_deref(), Some("env:WORK_KEY"));
-            assert_eq!(saved.file.cloud_enabled, Some(false));
-
-            older.name = Some("Renamed in the older build".into());
-            std::fs::write(&path, toml::to_string_pretty(&older).unwrap()).unwrap();
-            let renamed = find(route_dir, "work-key").unwrap();
-            assert_eq!(renamed.file.name, older.name);
-            assert_eq!(renamed.file.secret, saved.file.secret);
-            assert_eq!(renamed.file.notes, saved.file.notes);
-            assert_eq!(renamed.file.cloud_enabled, Some(false));
-            assert_eq!(renamed.file.credential_instance, saved.file.credential_instance);
-
-            let backup = remove(route_dir, dir.path(), "work-key").unwrap();
-            let restored = restore(route_dir, dir.path(), &backup).unwrap();
-            assert_eq!(restored.file.secret, saved.file.secret);
-            assert_eq!(restored.file.cloud_enabled, Some(false));
-            assert_ne!(restored.file.credential_instance, saved.file.credential_instance);
-            let older: RouteFile =
-                toml::from_str(&std::fs::read_to_string(restored.path).unwrap()).unwrap();
-            validate(&older).unwrap();
-            assert!(resolve_reference(older.secret.as_deref().unwrap()).is_err());
-        }
-    }
-
-    #[test]
-    fn older_rename_preserves_a_claude_tokens_disconnect_identity() {
-        for legacy in [false, true] {
-            let dir = tempfile::tempdir().unwrap();
-            let routes = Some(dir.path());
-            let added = add_claude_token(routes, "keychain:fixture", None).unwrap();
-            let instance = added.file.credential_instance.as_deref().unwrap();
-            if legacy {
-                // The previous writer stored the instance only in the TOML comment.
-                let legacy_text = toml::to_string_pretty(&added.file).unwrap();
-                std::fs::write(
-                    &added.path,
-                    crate::agent_credentials::with_stored_instance(&legacy_text, instance),
-                )
-                .unwrap();
-            }
-            let delivered = for_credential(routes, &added.id).unwrap();
-            assert_eq!(delivered.file.credential_instance.as_deref(), Some(instance));
-
-            let text = std::fs::read_to_string(&added.path).unwrap();
-            // The older account writer retains notes and drops all TOML comments.
-            let mut older: RouteFile = toml::from_str(&text).unwrap();
-            older.name = Some("Renamed in the older build".into());
-            std::fs::write(&added.path, toml::to_string_pretty(&older).unwrap()).unwrap();
-            let renamed = find(routes, &added.id).unwrap();
-            assert_eq!(renamed.file.name, older.name);
-            assert_eq!(renamed.file.notes.as_deref(), Some(CLAUDE_TOKEN_NOTES));
-            assert_eq!(renamed.file.credential_instance.as_deref(), Some(instance));
-
-            remove_with(routes, dir.path(), &added.id, Some(instance), |_| Ok(()), |e| e).unwrap();
-            assert!(
-                bindings_with_disconnects(dir.path()).disconnected_credentials[&added.id]
-                    .contains(instance)
-            );
-        }
-    }
-
-    #[test]
-    fn older_rename_preserves_the_instance_delivered_by_an_implicit_cloud_key() {
-        for (family, provider) in [("claude", "anthropic"), ("codex", "openai")] {
-            for comment_only in [false, true] {
-                let dir = tempfile::tempdir().unwrap();
-                let route_dir = Some(dir.path());
-                let id = "work-key";
-                let path = dir.path().join(format!("{id}.toml"));
-                let text = format!(
-                    "# Comment on this key\nkind = \"direct-api-key\"\nprovider = \"{provider}\"\nfamilies = [\"{family}\"]\nsecret = \"env:WORK_KEY\"\nnotes = \"Work connection\"\n"
-                );
-                let prior = comment_only.then(|| uuid::Uuid::new_v4().to_string());
-                let text = match &prior {
-                    Some(instance) => {
-                        crate::agent_credentials::with_stored_instance(&text, instance)
-                    }
-                    None => text,
-                };
-                std::fs::write(&path, text).unwrap();
-
-                let delivered = for_credential(route_dir, id).unwrap().file;
-                let instance = delivered.credential_instance.unwrap();
-                assert_eq!(delivered.cloud_enabled, None);
-                if let Some(prior) = prior {
-                    assert_eq!(instance, prior);
-                }
-
-                // The base account writer retains known fields, including notes, and drops comments.
-                let text = std::fs::read_to_string(&path).unwrap();
-                assert!(text.contains("# Comment on this key"));
-                let mut older: RouteFile = toml::from_str(&text).unwrap();
-                older.name = Some("Renamed in the older build".into());
-                std::fs::write(&path, toml::to_string_pretty(&older).unwrap()).unwrap();
-                let renamed = for_credential(route_dir, id).unwrap().file;
-                assert_eq!(renamed.name, older.name);
-                assert_eq!(renamed.notes.as_deref(), Some("Work connection"));
-                assert_eq!(renamed.cloud_enabled, None);
-                assert_eq!(renamed.credential_instance.as_deref(), Some(instance.as_str()));
-
-                remove_with(route_dir, dir.path(), id, Some(&instance), |_| Ok(()), |e| e).unwrap();
-                assert!(bindings(dir.path()).disconnected_credentials[id].contains(&instance));
-            }
-        }
-    }
-
-    #[test]
-    fn replacing_direct_api_key_preserves_cloud_opt_out() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path();
-        let mut file = file_from_json(&json!({
-            "kind": "direct-api-key",
-            "families": ["claude"],
-            "secret": "env:ROUTES_TEST_KEY",
-        }))
-        .unwrap();
-        file.cloud_enabled = Some(false);
-        add(Some(path), "work-key", &file, false).unwrap();
-
-        let replacement = file_from_json(&json!({
-            "kind": "direct-api-key",
-            "families": ["claude"],
-            "secret": "env:WORK_REPLACEMENT_KEY",
-            "replace": true,
-        }))
-        .unwrap();
-        add(Some(path), "work-key", &replacement, true).unwrap();
-        let saved = find(Some(path), "work-key").unwrap().file;
-        assert_eq!(saved.cloud_enabled, Some(false));
-        assert_eq!(saved.secret.as_deref(), Some("env:WORK_REPLACEMENT_KEY"));
-
-        for cloud_enabled in [None, Some(true)] {
-            file.cloud_enabled = cloud_enabled;
-            let route = add(Some(path), "default-key", &file, true).unwrap();
-            let text = std::fs::read_to_string(route.path).unwrap();
-            assert!(!text.contains("cloud_enabled"));
-            assert_eq!(file_from_toml(&text).unwrap().cloud_enabled, cloud_enabled);
-        }
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "routes_tests.rs"]
+mod tests;

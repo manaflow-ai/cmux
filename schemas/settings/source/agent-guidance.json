@@ -23,7 +23,7 @@
             "text": "Tells new Claude Code chats how cmux shows plans, side sessions and recaps."
           },
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "keywords": [
             "guidance",
             "skills",
@@ -46,7 +46,7 @@
             "text": "Tells new Codex chats how cmux shows plans, side sessions and recaps."
           },
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "keywords": [
             "guidance",
             "skills",
@@ -69,7 +69,7 @@
             "text": "Gemini, OpenCode and agents you added get the same guidance."
           },
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "keywords": [
             "guidance",
             "skills",

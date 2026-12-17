@@ -13,6 +13,7 @@ use super::Origin;
 use super::host_power;
 use crate::hub::Hub;
 use crate::rpc::RpcError;
+use crate::store::SessionStatus;
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -29,11 +30,10 @@ const NEXT: &str = "acpmux machine doctor";
 /// verdict and this daemon's turns, without the formula, the sessions' names
 /// (`top`) or `warning` (it names the host, which a Web or peer caller does
 /// not get).
-const PRESSURE_KEYS: [&str; 13] = [
+const PRESSURE_KEYS: [&str; 12] = [
     "ok",
     "over",
-    "load1",
-    "load_limit",
+    "cpu_limit_pct",
     "cores",
     "cores_kind",
     "pressure",
@@ -73,6 +73,20 @@ pub(crate) async fn host_health_with(
         "liveSessions": hub.live_session_count(),
         "uptimeSecs": crate::store::now_ms().saturating_sub(hub.started_at) / 1000,
     });
+    let now = crate::store::now_ms();
+    let mut running = 0;
+    let mut latest = Some(0_u64);
+    for session in hub.live_session_handles() {
+        if session.status() == SessionStatus::Running {
+            running += 1;
+            latest = latest
+                .and_then(|at| session.turn_progress_at(now).map(|progress| at.max(progress)));
+        }
+    }
+    v.set("progressSessions", json!(running));
+    if let Some(last) = latest.filter(|at| *at > 0) {
+        v.set("progressAgeMs", json!(now.saturating_sub(last)));
+    }
     // The disk acpmux's home is on, or will be: a home not made yet reads its
     // nearest folder that is.
     let home = crate::config::home();
@@ -120,6 +134,24 @@ pub(crate) async fn host_health_with(
     if let Some(problems) = super::machine_health::problems().await {
         v.set("problems", problems);
     }
+    // The harnesses whose sign-in is broken here (`placement::sign_in`): placement skips this
+    // machine for a new lane of one of them. A Claude session started here from another machine
+    // would also fail at create with no sign-in (`claude_cloud_auth::remote_sign_in_missing`):
+    // `signIn.claude.remote: false`, said only when so; the automatic pick leaves the host out of
+    // a Claude start (`placement::claude_signin_refusal`).
+    // Both readings share `signIn`: the census's `state` entries and the `claude.remote` flag above.
+    let mut sign_in = hub.sign_in_census();
+    if crate::claude_cloud_auth::remote_sign_in_missing_here()
+        && let Some(o) = sign_in.as_object_mut()
+    {
+        let claude = o.entry("claude").or_insert_with(|| json!({}));
+        if let Some(c) = claude.as_object_mut() {
+            c.insert("remote".to_owned(), json!(false));
+        }
+    }
+    if sign_in.as_object().is_some_and(|o| !o.is_empty()) {
+        v.set("signIn", sign_in);
+    }
     if !origin.web_class() {
         v.set("host", json!(crate::hub::host_label()));
     }
@@ -131,7 +163,7 @@ pub(crate) async fn host_health_with(
     // The public node identity is safe to show in status and is what the
     // platform join/registry APIs use to address this machine. The private
     // key stays in the transport-owned helper and is never serialized.
-    if let Ok(key) = crate::cli::mesh_node_key::load_or_create() {
+    if let Ok(key) = crate::mesh_node_key::load_or_create() {
         let mut node = json!({"wgPublicKey": key.public_key_b64()});
         // While the WireGuard transport runs: its UDP port and service address, which a peer
         // daemon that runs it too learns a route from (`peer_wg_learn.rs`).
@@ -184,6 +216,20 @@ pub(crate) fn link_identity(origin: Origin, install: Option<String>) -> Option<V
         return None;
     }
     install.map(|install| json!({"install": install}))
+}
+
+/// The 1, 5 and 15 minute load averages: kept only for the shadow digest, which Python
+/// reads too; nothing here decides on them.
+#[cfg(unix)]
+pub(crate) fn load() -> Option<[f64; 3]> {
+    let mut l = [0f64; 3];
+    // SAFETY: a writable array of the three entries asked for.
+    (unsafe { libc::getloadavg(l.as_mut_ptr(), 3) } == 3).then_some(l)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn load() -> Option<[f64; 3]> {
+    None
 }
 
 /// How long ago this host's meter took its last sample, in ms.
@@ -250,6 +296,15 @@ async fn peer_row(hub: &Hub, listed: &Value) -> Value {
         // Listed as connected through the hub: it is up, only this machine has no link of its own to ask.
         if listed["state"] == "connected" && listed["via"] == "hub" {
             row.set("via", json!("hub"));
+            return row;
+        }
+        // Its link closed because nothing used it (`peer_demand.rs`): no outage, no failed
+        // attempt. It reads idle, not unreachable, and reconnects on use.
+        if listed["state"] == "idle" {
+            row.set("idle", json!(true));
+            row.set("error", json!(format!(
+                "idle: no link open because nothing used it; it reconnects on use (`{NEXT} {name}` checks it now)"
+            )));
             return row;
         }
         let why = listed["error"].as_str().unwrap_or("not connected");
@@ -324,41 +379,7 @@ pub(crate) fn disk(_: &std::path::Path) -> Option<(u64, u64)> {
     None
 }
 
-/// Installed RAM in bytes: macOS `hw.memsize`, Linux `/proc/meminfo` `MemTotal`.
-#[cfg(target_os = "macos")]
-pub(crate) fn ram_total() -> Option<u64> {
-    let mut bytes = 0u64;
-    let mut len = std::mem::size_of::<u64>();
-    // SAFETY: a NUL-terminated name and a writable u64 with its length.
-    let rc = unsafe {
-        libc::sysctlbyname(
-            c"hw.memsize".as_ptr(),
-            (&mut bytes as *mut u64).cast(),
-            &mut len,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    (rc == 0 && bytes > 0).then_some(bytes)
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn ram_total() -> Option<u64> {
-    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let kb: u64 = text
-        .lines()
-        .find_map(|l| l.strip_prefix("MemTotal:"))?
-        .split_whitespace()
-        .next()?
-        .parse()
-        .ok()?;
-    (kb > 0).then_some(kb.saturating_mul(1024))
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub(crate) fn ram_total() -> Option<u64> {
-    None
-}
+pub(crate) use crate::hub_parts::ram_total;
 
 /// Swap used and total bytes: macOS `vm.swapusage`, Linux `/proc/meminfo`
 /// (`SwapTotal` less `SwapFree`). A host can read fine on pressure while its
@@ -401,18 +422,5 @@ pub(crate) fn swap() -> Option<(u64, u64)> {
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(crate) fn swap() -> Option<(u64, u64)> {
-    None
-}
-
-/// The 1, 5 and 15 minute load averages.
-#[cfg(unix)]
-pub(crate) fn load() -> Option<[f64; 3]> {
-    let mut l = [0f64; 3];
-    // SAFETY: a writable array of the three entries asked for.
-    (unsafe { libc::getloadavg(l.as_mut_ptr(), 3) } == 3).then_some(l)
-}
-
-#[cfg(not(unix))]
-pub(crate) fn load() -> Option<[f64; 3]> {
     None
 }

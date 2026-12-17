@@ -6,6 +6,14 @@ path = "tests/test_check_bridge_on_main.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_check_classical_crypto.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_check_concurrency_app_opens.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_check_concurrency_caller_isolated.py"
 lane = "linux-guard"
 
@@ -22,6 +30,11 @@ path = "tests/test_check_ghostty_zig_workflows.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_check_no_godfiles_prefetch.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_check_no_godfiles_prefetch.py"
+
+[[test]]
 path = "tests/test_check_objc_selectors_step.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Pins the argument allowlist of the fleet step wrapper scripts/cmux-next/check-objc-selectors.sh (#27406); run python3 tests/test_check_objc_selectors_step.py yourself after changing the wrapper or check-objc-selectors.py (about 25 s, bash and python3, no build)."
@@ -35,12 +48,29 @@ path = "tests/test_check_paths.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_check_pool_whole_baseline.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_check_pq_libraries.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_check_profanity.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_check_removed_ui.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_check_swift_acpmux_protocol.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_check_tailnet_names.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_check_tailnet_names.py"
 
 [[test]]
 path = "tests/test_check_team_hosts.py"
@@ -53,6 +83,10 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Pins scripts
 
 [[test]]
 path = "tests/test_check_toast_targets.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_check_ui_shell_scenes.py"
 lane = "linux-guard"
 
 [[test]]

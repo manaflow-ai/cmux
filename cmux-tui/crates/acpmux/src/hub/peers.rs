@@ -11,6 +11,8 @@ pub(super) use changes::CHANGES_PER_HOLD;
 pub(super) use resolve::{RemoteName, remote_closed, remote_match};
 #[cfg(test)]
 pub(super) use resolve::{names_remote, remote_segment};
+#[cfg(all(test, acpmux_tests_hub))]
+mod rewound_tests;
 #[cfg(test)]
 mod test_hooks;
 #[cfg(test)]
@@ -568,6 +570,7 @@ impl Hub {
         // notice finds the peer gone (`server/channels.rs`).
         crate::server::channels::link_lost(self, &peer.name, peer.generation);
         self.presence.clear_remote(&peer.name);
+        self.peer_warmed(&peer.name);
         self.peer_states().removed(&peer.name, peer.generation, peer.link().last_seen);
         self.events.origin_tee(&peer.name, OriginState::Removed, crate::store::now_ms());
     }
@@ -634,6 +637,8 @@ impl Hub {
         // Released before the rows are counted, so this read takes `peers` and
         // `remote_sessions` separately and never in the reverse nested order.
         let registry = super::agent_vm::registry_now();
+        // Indexed once for every row: a walk of the registry per row was most of this call.
+        let names = registry.as_deref().map(super::agent_vm::RegistryNames::new);
         let (listed, brokers): (Vec<(String, Value)>, std::collections::HashSet<String>) = {
             let peers = self.peers.load();
             let listed = peers
@@ -651,9 +656,9 @@ impl Hub {
                         set: p.group_override(),
                         vm_boundary: p.vm_boundary(),
                         leased: p.leased,
-                        registry_agent_vm: registry
+                        registry_agent_vm: names
                             .as_ref()
-                            .is_some_and(|r| super::agent_vm::agent_vm_in(r, &p.name, &p.url)),
+                            .is_some_and(|r| r.agent_vm(&p.name, &p.url)),
                     });
                     s.set("group", json!(group));
                     if let Some(n) = s.pointer("/health/liveSessions").and_then(Value::as_u64) {
@@ -694,9 +699,9 @@ impl Hub {
                 set: None,
                 vm_boundary: false,
                 leased: false,
-                registry_agent_vm: registry.as_ref().is_some_and(|r| {
-                    super::agent_vm::agent_vm_in(r, &host, &format!("ssh://{host}"))
-                }),
+                registry_agent_vm: names
+                    .as_ref()
+                    .is_some_and(|r| r.agent_vm(&host, &format!("ssh://{host}"))),
             });
             row.set("group", json!(group));
             row
@@ -715,17 +720,7 @@ impl Hub {
     /// This host's sessions whose agent runs (ready, running or waiting on a
     /// permission); a peer's are not counted (`acpmux peer status`).
     pub fn live_session_count(&self) -> usize {
-        self.sessions
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .filter(|s| {
-                matches!(
-                    s.status(),
-                    SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting
-                )
-            })
-            .count()
+        self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     pub fn peer_by_name(&self, name: &str) -> Option<Arc<crate::peer::Peer>> {
@@ -805,20 +800,6 @@ impl Hub {
         // Kept whole: the cache serves an attached chat's read with tools, and a census row
         // cuts it as it goes out (`without_summary_tools`, `PeerRow::listed`).
         super::views::set_composer_status(&mut summary, true);
-        summary
-    }
-
-    /// Census notices intentionally omit tools. Keep an already captured inventory in the
-    /// remote cache so `_acpmux/wait` and other per-session reads do not lose it on a change.
-    fn retain_summary_tools(mut summary: Value, previous: Option<&PeerRow>) -> Value {
-        if summary.get("tools").is_none()
-            && let Some(previous) = previous.filter(|p| p.has_tools())
-        {
-            // Only its tools are parsed, not the row.
-            for (key, value) in previous.tools() {
-                summary.set(key, value);
-            }
-        }
         summary
     }
 
@@ -1096,9 +1077,9 @@ impl Hub {
                             let id = receipt.qualified_id();
                             let previous = old.remove(&id);
                             let previous = previous.as_ref().map(|r| &r.summary);
-                            let summary =
-                                PeerRow::new(&Self::retain_summary_tools(summary, previous))
-                                    .keeping_time_breakdown(previous);
+                            let summary = PeerRow::new(&summary)
+                                .keeping_tools(previous)
+                                .keeping_time_breakdown(previous);
                             // A row back as it was before its link dropped keeps that row's
                             // text, which its outage's announcements share too.
                             let summary = match live.get(&id) {
@@ -1233,13 +1214,17 @@ impl Hub {
                     else {
                         return;
                     };
-                    {
+                    let listed = {
                         #[cfg(test)]
                         self.pause_after_peer_session_projection_for_test();
                         let mut map = self.remote_sessions.write();
-                        if !self.session_change_apply(&mut map, &mut change) {
+                        let Some(listed) = self.session_change_apply(&mut map, &mut change) else {
                             return;
-                        }
+                        };
+                        listed
+                    };
+                    if let Some((mux_id, created)) = listed {
+                        self.peer_snapshots.listed(&peer, vec![(mux_id, created)], false);
                     }
                     self.session_change_announce(change);
                 }
@@ -1317,6 +1302,30 @@ impl Hub {
                             peer_batch: false,
                         });
                     }
+                }
+                PeerNotice::Notification { method: m, params, .. } if m == method::MUX_REWOUND => {
+                    let Some(id) = params.get("sessionId").and_then(Value::as_str) else { return };
+                    let Some(last) = params.get("lastSeq").and_then(Value::as_u64) else { return };
+                    let _ = self.events.send_remote(HubEvent {
+                        session_id: id.to_owned(),
+                        record: Arc::new(EventRecord {
+                            seq: 0,
+                            at: now_ms(),
+                            dir: "peer".into(),
+                            kind: crate::peer::PEER_REWOUND.into(),
+                            msg: json!({"sessionId": id, "lastSeq": last}),
+                            host_seq: None,
+                        }),
+                        remote: Some(RemoteRef {
+                            peer: peer.clone(),
+                            summary: PeerRow::new(&Value::Null),
+                        }),
+                        update_line: Default::default(),
+                        event_params: Default::default(),
+                        row: Default::default(),
+                        list_seq: 0,
+                        peer_batch: false,
+                    });
                 }
                 // A record of the peer's session its link is not sent live: the copy continues
                 // past its seq (`peer_snapshot.rs` `take_unsent`).
@@ -1845,18 +1854,18 @@ pub(super) fn listed_remote_text(
     r.summary.listed(states.get(&r.peer).copied(), tools)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "peers_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "peer_changes_tests.rs"]
 mod peer_changes_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "restart_notice_tests.rs"]
 mod restart_notice_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "resolve_cost_bench.rs"]
 mod resolve_cost_bench;

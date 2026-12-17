@@ -5,6 +5,7 @@ import {
   createContext,
   use,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -19,10 +20,12 @@ import {
 } from "react";
 import { Menu as BaseMenu } from "@base-ui/react/menu";
 import { useOverlayPosition, usePopupHost, usePortalContainer } from "./UiProvider";
+import { useClosesWhenSurfaceHidden } from "./surfaceHidden";
 import { useEscapingPopup, type AnchorBox } from "./popupHost";
 import { useNativePopup, type NativePopupDescription, type NativePopupEvent } from "./nativePopup";
 import { popupAction } from "./popupDescriptors";
 import { cx } from "./cx";
+import { Spinner } from "../agent-session/acpmux/conversation/Spinner";
 import { KeyHint } from "./KeyHint";
 import { MenuCheckGlyph } from "./MenuCheckGlyph";
 import { useScrollEdges } from "./scrollEdges";
@@ -32,6 +35,7 @@ import { popupCollision, type UiPopupFlip } from "./openSide";
 import { usePopupPadding } from "./popupInset";
 import { isMousePress, trackPressRelease } from "./pressRelease";
 import { focusAfterEscape } from "./escapeFocus";
+import { focusRoute } from "./focusRoute";
 import { focusWithRing } from "./focusWithRing";
 import { useNativeFinalFocus } from "./useNativeFinalFocus";
 import { markPopupWithin } from "./popupWithin";
@@ -68,20 +72,29 @@ interface MenuRowActions {
   /** Closes the menu (an async row whose work settled, menu-row-states). */
   close(): void;
 }
-interface MenuContextValue {
+interface MenuStateValue {
   isOpen: boolean;
+  /** Its page is hidden under another: the popup is not drawn (surfaceHidden.ts). */
+  surfaceHidden: boolean;
   nativeAvailable: boolean;
-  /** The menu button, where Escape hands the keyboard back. */
-  trigger: RefObject<HTMLButtonElement | null>;
+}
+interface MenuActionsValue {
+  /** The menu button ref for pointer-menu anchoring; mutated only through setTrigger. */
+  readonly triggerRef: RefObject<HTMLButtonElement | null>;
+  /** Updates the menu button ref, where Escape hands the keyboard back. */
+  setTrigger(node: HTMLButtonElement | null): void;
+  getTrigger(): HTMLButtonElement | null;
   /** What had focus when the menu opened, where a pointer close puts it back. */
-  opener: RefObject<Element | null>;
+  getOpener(): Element | null;
   /** The last input in the open menu was a key (Base UI's close type names how it opened). */
-  keyed: RefObject<boolean>;
+  setKeyed(value: boolean): void;
+  isKeyed(): boolean;
   beginPointer(event: PointerEvent<HTMLElement>): void;
   /** Whether a mouse press already opened or closed the menu on its pointerdown (once per press). */
   takePress(): boolean;
 }
-const MenuContext = createContext<MenuContextValue | null>(null);
+const MenuStateContext = createContext<MenuStateValue | null>(null);
+const MenuActionsContext = createContext<MenuActionsValue | null>(null);
 const MenuRowContext = createContext<MenuRowActions | null>(null);
 
 /** A menu: a `MenuButton` and a `MenuPopup`. Non-modal, so the page keeps scrolling. */
@@ -123,10 +136,17 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
     onOpenChange?.(next);
   };
   const nativeAvailable = native !== undefined && nativePopup.available;
-  // The rows' actions close through this render's setMenuOpen, read when a row is picked.
-  const closeMenu = useRef(() => {});
+  // A page hidden under another keeps its state but not its portal: the menu shows closed there and
+  // closes once the page shows (surfaceHidden.ts).
+  const surfaceHidden = useClosesWhenSurfaceHidden(isOpen, () => setMenuOpen(false));
+  // Read when a trigger or row acts, so context action objects stay referentially stable across renders.
+  const latest = useRef({
+    isOpen,
+    nativeAvailable,
+    setMenuOpen,
+  });
   useLayoutEffect(() => {
-    closeMenu.current = () => setMenuOpen(false);
+    latest.current = { isOpen, nativeAvailable, setMenuOpen };
   });
   const [rowActions] = useState<MenuRowActions>(() => ({
     movePointer(event) {
@@ -141,7 +161,7 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
       if (current.handled) return true;
       current.handled = true;
       activate();
-      if (!keepOpen) closeMenu.current();
+      if (!keepOpen) latest.current.setMenuOpen(false);
       return true;
     },
     endPointer() {
@@ -149,27 +169,38 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
       // remains selectable while the original trigger still owns pointer capture.
     },
     close() {
-      closeMenu.current();
+      latest.current.setMenuOpen(false);
     },
   }));
-  const context: MenuContextValue = {
-    isOpen,
-    nativeAvailable,
-    trigger,
-    opener,
-    keyed,
+  const [menuActions] = useState<MenuActionsValue>(() => ({
+    triggerRef: trigger,
+    setTrigger(node) {
+      trigger.current = node;
+    },
+    getTrigger() {
+      return trigger.current;
+    },
+    getOpener() {
+      return opener.current;
+    },
+    setKeyed(value) {
+      keyed.current = value;
+    },
+    isKeyed() {
+      return keyed.current;
+    },
     beginPointer(event) {
       pressed.current = false;
       if (!isMousePress(event)) return;
       pressed.current = true;
-      const wasOpen = isOpen;
+      const { isOpen: wasOpen, nativeAvailable: isNative, setMenuOpen: setOpenNow } = latest.current;
       pointerCleanup.current?.();
       pointerCleanup.current = null;
       session.current = null;
       // A mouse press on an open trigger is a toggle. Base UI's click handler would
       // otherwise see the outside press close the menu and reopen it on the same click.
       if (wasOpen) {
-        setMenuOpen(false);
+        setOpenNow(false);
         return;
       }
       session.current = {
@@ -179,11 +210,11 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
         moved: false,
         handled: false,
       };
-      setMenuOpen(true);
+      setOpenNow(true);
       // The App draws this menu (a native popup): its panel follows the held press and picks the
       // row the release lands on (NativePopupHost's press-release). The page sees only that
       // release; a page row under the panel must not run, and the menu must not close on it.
-      if (nativeAvailable) {
+      if (isNative) {
         session.current = null;
         return;
       }
@@ -208,9 +239,9 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
         },
         // A row that keeps its menu open (`MenuItem` `closeOnClick={false}`) keeps it open here too.
         picked: (row) => {
-          if (!row.hasAttribute("data-keeps-open")) setMenuOpen(false);
+          if (!row.hasAttribute("data-keeps-open")) latest.current.setMenuOpen(false);
         },
-        close: () => setMenuOpen(false),
+        close: () => latest.current.setMenuOpen(false),
         end: () => {
           pointerCleanup.current = null;
           session.current = null;
@@ -222,7 +253,11 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
       pressed.current = false;
       return taken;
     },
-  };
+  }));
+  const menuState = useMemo<MenuStateValue>(
+    () => ({ isOpen, surfaceHidden, nativeAvailable }),
+    [isOpen, surfaceHidden, nativeAvailable],
+  );
   // A menu opened through `open` (automation, a parent's state) skips setMenuOpen: record what has
   // focus now, unless the popup already took it, so a close never returns to a past session's opener.
   useLayoutEffect(() => {
@@ -237,18 +272,21 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
     opener.current = active?.closest(".ui-popup") ? null : active;
   }, [isOpen]);
   return (
-    <MenuContext value={context}>
-      <MenuRowContext value={rowActions}>
-        <BaseMenu.Root
-          modal={false}
-          open={isOpen}
-          onOpenChange={setMenuOpen}
-          onOpenChangeComplete={onOpenChangeComplete}
-        >
-          {children}
-        </BaseMenu.Root>
-      </MenuRowContext>
-    </MenuContext>
+    <MenuStateContext value={menuState}>
+      <MenuActionsContext value={menuActions}>
+        <MenuRowContext value={rowActions}>
+          <BaseMenu.Root
+            modal={false}
+            // Closed while its page is hidden, so it never draws again as a closing menu (surfaceHidden.ts).
+            open={isOpen && !surfaceHidden}
+            onOpenChange={setMenuOpen}
+            onOpenChangeComplete={onOpenChangeComplete}
+          >
+            {children}
+          </BaseMenu.Root>
+        </MenuRowContext>
+      </MenuActionsContext>
+    </MenuStateContext>
   );
 }
 
@@ -293,9 +331,10 @@ export function MenuButton({
   size,
   children,
 }: MenuButtonProps) {
-  const context = use(MenuContext);
+  const menuState = use(MenuStateContext);
+  const menuActions = use(MenuActionsContext);
   const self = useRef<HTMLButtonElement | null>(null);
-  const isOpen = !!context?.isOpen;
+  const isOpen = !!menuState?.isOpen;
   // While open, its row keeps its actions shown (ui/popupWithin.ts), in the frame its
   // `data-popup-open` lands; cleared on close and on unmount.
   useLayoutEffect(() => (isOpen ? markPopupWithin(self.current) : undefined), [isOpen]);
@@ -305,8 +344,8 @@ export function MenuButton({
     <BaseMenu.Trigger
       ref={(node: HTMLButtonElement | null) => {
         self.current = node;
-        if (context) context.trigger.current = node;
-        if (buttonRef) buttonRef.current = node;
+        menuActions?.setTrigger(node);
+        assignRef(buttonRef, node);
       }}
       className={cx("ui-button", className)}
       aria-label={label}
@@ -319,7 +358,7 @@ export function MenuButton({
       data-field-trigger={fieldTrigger ? "" : undefined}
       data-variant={variant}
       data-size={size}
-      data-popup-open={context?.isOpen ? "" : undefined}
+      data-popup-open={isOpen ? "" : undefined}
       data-menu-join={joined ? "" : undefined}
       disabled={disabled}
       onKeyUp={(event) => {
@@ -333,7 +372,7 @@ export function MenuButton({
         active.click();
       }}
       onPointerDown={(event) => {
-        context?.beginPointer(event);
+        menuActions?.beginPointer(event);
         if (event.pointerType === "mouse" && event.button === 0) event.preventDefault();
       }}
       onMouseDown={(event: MouseEvent<HTMLButtonElement> & { preventBaseUIHandler?: () => void }) => {
@@ -343,10 +382,10 @@ export function MenuButton({
         // 3a63d6d), that toggle read it as open and closed it a frame later, and the click did
         // nothing. On a close, it would reopen it.
         if (event.button !== 0) return;
-        if (context?.takePress()) {
+        if (menuActions?.takePress()) {
           event.preventDefault();
           event.preventBaseUIHandler?.();
-        } else if (context?.isOpen) event.preventDefault();
+        } else if (isOpen) event.preventDefault();
       }}
       onClick={(event) => {
         // A mouse click has already opened on press; keep it open after release. Keyboard clicks
@@ -398,6 +437,11 @@ export interface MenuPopupProps {
    * drop-down (leo-workspace design/menus.md). The trigger says so with `data-field-trigger`.
    */
   matchTrigger?: boolean;
+  /**
+   * Aligns the currently checked radio item directly over the trigger (0 px X/Y text shift),
+   * like Linear and macOS NSPopUpButton.
+   */
+  itemAligned?: boolean;
   /** False for a custom layout with its own scrolling columns. */
   scroll?: boolean;
   /** The popup rule this menu follows instead of the shared one (ui/popupSettle.ts): "results" for a
@@ -436,6 +480,7 @@ export function MenuPopup({
   boundary,
   escapes = true,
   matchTrigger = false,
+  itemAligned = false,
   scroll = true,
   popupSettle,
   footer,
@@ -446,17 +491,17 @@ export function MenuPopup({
   const positionMethod = useOverlayPosition();
   const padding = usePopupPadding();
   const host = usePopupHost();
-  const menu = use(MenuContext);
+  const menuState = use(MenuStateContext);
+  const menuActions = use(MenuActionsContext);
   const nested = use(InPopup);
   // The boundary box, found from the menu button as the menu opens; a submenu inherits it.
   const inherited = use(PopupBoundary);
   const [own, setOwn] = useState<Element | undefined>(undefined);
-  const triggerRef = menu?.trigger;
-  const menuOpen = menu?.isOpen ?? false;
-  useNativeFinalFocus(Boolean(menu?.nativeAvailable && menuOpen), finalFocus);
+  const menuOpen = menuState?.isOpen ?? false;
+  useNativeFinalFocus(Boolean(menuState?.nativeAvailable && menuOpen), finalFocus);
   useLayoutEffect(() => {
-    if (menuOpen) setOwn(boundary ? (triggerRef?.current?.closest(boundary) ?? undefined) : undefined);
-  }, [boundary, triggerRef, menuOpen]);
+    if (menuOpen) setOwn(boundary ? (menuActions?.getTrigger()?.closest(boundary) ?? undefined) : undefined);
+  }, [boundary, menuActions, menuOpen]);
   const collisionBoundary = boundary ? own : inherited;
   // The experiments' arms (a Settings flip redraws live); a submenu draws its menu's.
   const parentArms = use(MenuArms);
@@ -469,6 +514,139 @@ export function MenuPopup({
   // The popup's last node: Base UI asks where focus goes after the close fade, as it unmounts.
   const popupNode = useRef<HTMLElement | null>(null);
   const edges = useScrollEdges();
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const attachScroller = useCallback(
+    (node: HTMLDivElement | null) => {
+      scrollerRef.current = node;
+      edges(node);
+    },
+    [edges],
+  );
+  const scrollLoop = useRef<number | null>(null);
+  const growState = useRef<{
+    mode: "none" | "grow-down" | "grow-up";
+    initialHeight: number;
+    currentHeight: number;
+    maxHeight: number;
+    reachedMax: boolean;
+    adjusting: boolean;
+  } | null>(null);
+  const handleItemAlignedScroll = useCallback((scroller: HTMLDivElement): boolean => {
+    const gs = growState.current;
+    const node = popupNode.current;
+    if (!gs || gs.reachedMax || gs.mode === "none" || gs.adjusting || !node || !node.isConnected) {
+      return false;
+    }
+    const TOL = 1;
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const scrollTop = scroller.scrollTop;
+    const diff = gs.mode === "grow-down" ? maxScroll - scrollTop : scrollTop;
+    if (diff <= 0) return false;
+
+    const remaining = gs.maxHeight - gs.currentHeight;
+    if (remaining <= TOL) {
+      gs.reachedMax = true;
+      return false;
+    }
+
+    const delta = Math.min(diff, remaining);
+    const nextHeight = Math.ceil(gs.currentHeight + delta);
+    if (nextHeight <= gs.currentHeight) return false;
+
+    gs.adjusting = true;
+    gs.currentHeight = nextHeight;
+    node.style.setProperty("--item-align-h", `${nextHeight}px`);
+    node.style.setProperty("--item-align-max-h", `${nextHeight}px`);
+    if (gs.mode === "grow-up") {
+      node.style.setProperty("--item-align-shift-y", `${-(nextHeight - gs.initialHeight)}px`);
+    }
+
+    const newMaxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (gs.mode === "grow-down") {
+      const target = gs.maxHeight - nextHeight > TOL ? newMaxScroll : Math.min(newMaxScroll, scrollTop);
+      if (Math.abs(scroller.scrollTop - target) > TOL) {
+        scroller.scrollTop = target;
+      }
+    } else {
+      const overshoot = Math.max(0, diff - delta);
+      const target = Math.min(newMaxScroll, overshoot);
+      if (Math.abs(scroller.scrollTop - target) > TOL) {
+        scroller.scrollTop = target;
+      }
+    }
+
+    if (gs.maxHeight - nextHeight <= TOL) {
+      gs.reachedMax = true;
+    }
+    gs.adjusting = false;
+    return true;
+  }, []);
+  const stopAutoScroll = useCallback(() => {
+    if (scrollLoop.current !== null) {
+      cancelAnimationFrame(scrollLoop.current);
+      scrollLoop.current = null;
+    }
+  }, []);
+  const startAutoScroll = useCallback(
+    (direction: -1 | 1) => {
+      stopAutoScroll();
+      let last: number | null = null;
+      let carry = 0;
+      const step = (now: number) => {
+        const box = scrollerRef.current;
+        if (!box || !box.isConnected) {
+          scrollLoop.current = null;
+          return;
+        }
+        const dt = last === null ? 16 : Math.min(48, Math.max(0, now - last));
+        last = now;
+        carry += direction * dt * 0.34;
+        const px = Math.trunc(carry);
+        if (px !== 0) {
+          carry -= px;
+          const before = box.scrollTop;
+          box.scrollTop = before + px;
+          const grew = handleItemAlignedScroll(box);
+          if (!grew && box.scrollTop === before) {
+            scrollLoop.current = null;
+            return;
+          }
+        }
+        scrollLoop.current = requestAnimationFrame(step);
+      };
+      scrollLoop.current = requestAnimationFrame(step);
+    },
+    [handleItemAlignedScroll, stopAutoScroll],
+  );
+  useLayoutEffect(() => {
+    if (!menuOpen) stopAutoScroll();
+    return stopAutoScroll;
+  }, [menuOpen, stopAutoScroll]);
+  // Settings item-aligned selects open directly over their trigger: immediately activate and focus
+  // the checked option so its hover pill and aria/keyboard focus are live on frame 1.
+  useLayoutEffect(() => {
+    if (!itemAligned || !menuOpen) return;
+    const node = popupNode.current;
+    if (!node || !node.isConnected) return;
+    node.removeAttribute("data-pointer-left");
+    const checked = node.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]');
+    focusRoute(checked, "person", "item-aligned menu opens on its checked row", { preventScroll: true });
+  }, [itemAligned, menuOpen]);
+  useEffect(() => {
+    if (!itemAligned || !menuOpen) return;
+    const focusCheckedIfPopupFocused = () => {
+      const node = popupNode.current;
+      if (!node || !node.isConnected) return;
+      const active = node.ownerDocument.activeElement;
+      if (active === node || !node.contains(active)) {
+        const checked = node.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]');
+        focusRoute(checked, "person", "item-aligned menu keeps focus on its checked row", { preventScroll: true });
+      }
+    };
+    focusCheckedIfPopupFocused();
+    const frame = requestAnimationFrame(focusCheckedIfPopupFocused);
+    return () => cancelAnimationFrame(frame);
+  }, [itemAligned, menuOpen]);
   const keepPopup = useCallback(
     (node: HTMLElement | null) => {
       if (node) popupNode.current = node;
@@ -478,10 +656,128 @@ export function MenuPopup({
   );
   // Opens at its final size and keeps it while data arrives (popupSettle.ts).
   const attachPopup = usePopupSettle<HTMLElement>(keepPopup);
-  const pointPlace = usePointerMenuPosition(popup, atPointer ? (triggerRef ?? null) : null);
+  // Lock the checked radio item's text directly over the trigger's text (0 px X/Y shift)
+  // via Floating UI's offset middleware. When clipped by the top or bottom viewport edge,
+  // open anchored over the checked item and grow smoothly into the open viewport room as the
+  // user scrolls toward the clipped edge (macOS NSPopUpButton / Base UI Select behavior).
+  const alignedOffsets = useRef<{ sideOffset: number; alignOffset: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!menuOpen) {
+      alignedOffsets.current = null;
+      growState.current = null;
+    }
+  }, [menuOpen]);
+  const resolveItemAligned = (alignSide: "start" | "center" | "end") => {
+    if (alignedOffsets.current) return alignedOffsets.current;
+    const node = popupNode.current;
+    const trigger = menuActions?.getTrigger();
+    if (!node || !node.isConnected || !trigger) return null;
+    const checked = node.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]');
+    if (!checked) return null;
+    const scroller = resetItemAlignedNode(node, scrollerRef.current);
+
+    const popRect = node.getBoundingClientRect();
+    const trigRect = trigger.getBoundingClientRect();
+    if (popRect.width === 0 || popRect.height === 0 || trigRect.height === 0) return null;
+    const checkedRect = checked.getBoundingClientRect();
+    const trigLabel = trigger.querySelector<HTMLElement>(".ui-select-value") ?? trigger;
+    const trigLabelRect = trigLabel.getBoundingClientRect();
+    const popStyle = globalThis.getComputedStyle?.(node);
+    const checkedStyle = globalThis.getComputedStyle?.(checked);
+    const rtl = checkedStyle?.direction === "rtl";
+    const checkedPadStart = checkedStyle
+      ? Number.parseFloat(rtl ? checkedStyle.paddingRight : checkedStyle.paddingLeft) || 0
+      : 0;
+    const padY =
+      (popStyle ? Number.parseFloat(popStyle.paddingTop) || 0 : 0) +
+      (popStyle ? Number.parseFloat(popStyle.paddingBottom) || 0 : 0);
+    const borderY =
+      (popStyle ? Number.parseFloat(popStyle.borderTopWidth) || 0 : 0) +
+      (popStyle ? Number.parseFloat(popStyle.borderBottomWidth) || 0 : 0);
+    const naturalH = scroller
+      ? Math.max(popRect.height, scroller.scrollHeight + padY + borderY)
+      : Math.max(popRect.height, node.scrollHeight);
+    const checkedCenterYUnscrolled = checkedRect.top - popRect.top + checkedRect.height / 2;
+
+    const EDGE = 12;
+    const MIN_VISIBLE = 104;
+    const vh = globalThis.innerHeight || 0;
+    const maxViewportH = vh > 0 ? Math.max(MIN_VISIBLE, vh - EDGE * 2) : naturalH;
+    const trigCenterY = trigRect.top + trigRect.height / 2;
+    const idealTop = trigCenterY - checkedCenterYUnscrolled;
+    const idealBottom = idealTop + naturalH;
+
+    let top = idealTop;
+    let availH = naturalH;
+    let initialScroll = 0;
+    let mode: "none" | "grow-down" | "grow-up" = "none";
+    let maxGrowH = Math.min(naturalH, maxViewportH);
+
+    if (vh > 0) {
+      if (idealTop >= EDGE && idealBottom <= vh - EDGE) {
+        // Fits completely with checked item aligned 0px over trigger.
+        top = idealTop;
+        availH = naturalH;
+      } else if (idealTop < EDGE) {
+        // Clipped at the top edge: pin top at EDGE, keep natural bottom (clamped to vh - EDGE),
+        // align checked item over trigger via scrollTop, and grow downward as the user scrolls up.
+        top = EDGE;
+        const bottom = Math.min(idealBottom, vh - EDGE);
+        availH = Math.max(Math.min(naturalH, MIN_VISIBLE), bottom - top);
+        maxGrowH = Math.min(naturalH, vh - EDGE - top);
+        const clippedTop = EDGE - idealTop;
+        const maxScroll = Math.max(0, naturalH - availH);
+        initialScroll = Math.max(0, Math.min(maxScroll, clippedTop));
+        if (availH < maxGrowH - 1) mode = "grow-down";
+      } else {
+        // Clipped at the bottom edge: pin bottom at vh - EDGE, keep natural top,
+        // and grow upward as the user scrolls down.
+        const bottom = vh - EDGE;
+        top = Math.max(EDGE, Math.min(idealTop, bottom - Math.min(naturalH, MIN_VISIBLE)));
+        availH = Math.max(Math.min(naturalH, MIN_VISIBLE), bottom - top);
+        maxGrowH = Math.min(naturalH, bottom - EDGE);
+        const maxScroll = Math.max(0, naturalH - availH);
+        initialScroll = Math.max(0, Math.min(maxScroll, checkedCenterYUnscrolled - (trigCenterY - top)));
+        if (availH < maxGrowH - 1 && initialScroll <= 1) mode = "grow-up";
+      }
+    }
+
+    const ceilAvailH = Math.ceil(availH);
+    const ceilMaxGrowH = Math.ceil(maxGrowH);
+    if (ceilAvailH < naturalH - 1) {
+      node.style.setProperty("--item-align-h", `${ceilAvailH}px`);
+      node.style.setProperty("--item-align-max-h", `${ceilAvailH}px`);
+      setScrollerTop(scroller, Math.round(initialScroll));
+    }
+    growState.current = {
+      mode,
+      initialHeight: ceilAvailH,
+      currentHeight: ceilAvailH,
+      maxHeight: ceilMaxGrowH,
+      reachedMax: mode === "none",
+      adjusting: false,
+    };
+
+    const trigTextStartInTrigger = rtl ? trigRect.right - trigLabelRect.right : trigLabelRect.left - trigRect.left;
+    const checkedTextStartInPopup =
+      (rtl ? popRect.right - checkedRect.right : checkedRect.left - popRect.left) + checkedPadStart;
+
+    const sideOffset = Math.round(top - trigRect.bottom);
+    const alignOffset =
+      alignSide === "end"
+        ? Math.round(trigRect.width - popRect.width + checkedTextStartInPopup - trigTextStartInTrigger)
+        : Math.round(trigTextStartInTrigger - checkedTextStartInPopup);
+    alignedOffsets.current = { sideOffset, alignOffset };
+    return alignedOffsets.current;
+  };
+  const itemAlignedSideOffset = (data: { align: "start" | "center" | "end" }) =>
+    resolveItemAligned(data.align)?.sideOffset ?? UI_ANCHOR_GAP;
+  const itemAlignedAlignOffset = (data: { align: "start" | "center" | "end" }) =>
+    resolveItemAligned(data.align)?.alignOffset ?? 0;
+  const pointPlace = usePointerMenuPosition(popup, atPointer ? (menuActions?.triggerRef ?? null) : null);
   // No room above or below in the page: past the window's edge (popupHost.ts). Side menus stay.
   useEscapingPopup(
-    escapes && (side === "top" || side === "bottom") ? host : null,
+    escapes && !itemAligned && (side === "top" || side === "bottom") ? host : null,
     popup,
     () => anchorElement(anchor, popup),
     {
@@ -490,7 +786,8 @@ export function MenuPopup({
       gap: UI_ANCHOR_GAP,
     },
   );
-  if (menu?.nativeAvailable) return null;
+  if (menuState?.nativeAvailable) return null;
+  if (menuState?.surfaceHidden) return null;
   return (
     <BaseMenu.Portal container={container}>
       <BaseMenu.Positioner
@@ -498,21 +795,47 @@ export function MenuPopup({
         positionMethod={positionMethod}
         anchor={pointPlace?.anchor ?? anchor}
         side={pointPlace?.side ?? side}
-        collisionAvoidance={popupCollision(flip)}
+        // A nested submenu stays on its inline axis: Base UI's default `fallbackAxisSide: "end"` drops a
+        // narrow-pane submenu onto `bottom`/`top` right over its parent menu when neither side has full
+        // width. `align: "flip"` keeps `flip` ahead of `shift` so wide panes still flip to `inline-start`,
+        // while `sticky` enables cross-axis shift to clamp the submenu inside narrow panes without clipping.
+        collisionAvoidance={
+          itemAligned
+            ? ({ side: "none", align: "shift", fallbackAxisSide: "none" } as const)
+            : nested && flip === true
+              ? ({ side: "flip", align: align === "center" ? "shift" : "flip", fallbackAxisSide: "none" } as const)
+              : popupCollision(flip)
+        }
+        sticky={nested && flip === true ? true : undefined}
         collisionPadding={atPointer ? 0 : padding}
         {...(collisionBoundary ? { collisionBoundary } : {})}
         align={align}
         // Base UI types both offsets as `number | OffsetFunction` (internals/useAnchorPositioning.d.ts) and calls a
         // function on each placement, so a look's tokens are read when the submenu opens, not when it mounts.
         // Unset, a submenu keeps today's offsets: flush with its row under menu-style-v2, else the anchor gap.
-        sideOffset={atPointer ? 0 : nested ? (flush ? flushSubmenuOffset : submenuOffset) : UI_ANCHOR_GAP}
-        {...(nested ? { alignOffset: flush ? flushSubmenuAlignOffset : submenuAlignOffset } : {})}
+        sideOffset={
+          atPointer
+            ? 0
+            : itemAligned
+              ? itemAlignedSideOffset
+              : nested
+                ? flush
+                  ? flushSubmenuOffset
+                  : submenuOffset
+                : UI_ANCHOR_GAP
+        }
+        {...(itemAligned
+          ? { alignOffset: itemAlignedAlignOffset }
+          : nested && align !== "center"
+            ? { alignOffset: flush ? flushSubmenuAlignOffset : submenuAlignOffset }
+            : {})}
       >
         <BaseMenu.Popup
           data-pointer-menu={atPointer ? "" : undefined}
+          data-item-aligned={itemAligned ? "" : undefined}
           // A shifted popup may use the window's height, not only the room on its side (popupSurface.css).
-          data-popup-shift={flip === "shift" ? "" : undefined}
-          data-popup-settle={popupSettle}
+          data-popup-shift={flip === "shift" || itemAligned ? "" : undefined}
+          data-popup-settle={popupSettle ?? (itemAligned ? "own" : undefined)}
           // A point menu measures its rows, as does a menu that can escape to the host.
           ref={attachPopup}
           id={id}
@@ -531,13 +854,21 @@ export function MenuPopup({
             className,
           )}
           finalFocus={
-            finalFocus ?? (nested ? undefined : (closeType) => focusAfterClose(closeType, menu, popupNode.current))
+            finalFocus ??
+            (nested ? undefined : (closeType) => focusAfterClose(closeType, menuActions, popupNode.current))
           }
           onPointerDown={() => {
-            if (menu) menu.keyed.current = false;
+            menuActions?.setKeyed(false);
+          }}
+          onPointerMove={(event) => {
+            if (itemAligned) event.currentTarget.removeAttribute("data-pointer-left");
+          }}
+          onPointerLeave={(event) => {
+            if (itemAligned) event.currentTarget.setAttribute("data-pointer-left", "");
           }}
           onKeyDown={(event) => {
-            if (menu) menu.keyed.current = true;
+            if (itemAligned) event.currentTarget.removeAttribute("data-pointer-left");
+            menuActions?.setKeyed(true);
             // Escape puts the keyboard back on the menu button (escapeFocus.ts). Its own Escape
             // only, not a submenu's (React carries that one up through the portal).
             if (
@@ -546,7 +877,7 @@ export function MenuPopup({
               finalFocus === undefined &&
               event.currentTarget.contains(event.target as Node)
             )
-              focusAfterEscape(menu?.trigger.current);
+              focusAfterEscape(menuActions?.getTrigger());
             onKeyDown?.(event);
           }}
         >
@@ -558,12 +889,84 @@ export function MenuPopup({
                     <PopupResizeGrips resize={resize} side={side} align={align === "end" ? "end" : "start"} />
                   )}
                   {scroll ? (
-                    <div ref={edges} className="ui-popup-scroll ui-scroll-edge-fade">
+                    <div
+                      ref={attachScroller}
+                      className="ui-popup-scroll ui-scroll-edge-fade"
+                      onScroll={itemAligned ? (event) => handleItemAlignedScroll(event.currentTarget) : undefined}
+                    >
                       {children}
                     </div>
                   ) : (
                     children
                   )}
+                  {itemAligned && scroll ? (
+                    <>
+                      <div
+                        className="ui-menu-scroll-arrow"
+                        data-dir="up"
+                        aria-hidden="true"
+                        onPointerEnter={() => startAutoScroll(-1)}
+                        onPointerLeave={stopAutoScroll}
+                        onPointerDown={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          const box = scrollerRef.current;
+                          if (!box) return;
+                          box.scrollTop -= 90;
+                          handleItemAlignedScroll(box);
+                        }}
+                        onWheel={(event) => {
+                          const box = scrollerRef.current;
+                          if (!box) return;
+                          box.scrollTop += event.deltaY;
+                          handleItemAlignedScroll(box);
+                        }}
+                      >
+                        <svg
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.7"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="m4.5 9.75 3.5-3.5 3.5 3.5" />
+                        </svg>
+                      </div>
+                      <div
+                        className="ui-menu-scroll-arrow"
+                        data-dir="down"
+                        aria-hidden="true"
+                        onPointerEnter={() => startAutoScroll(1)}
+                        onPointerLeave={stopAutoScroll}
+                        onPointerDown={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          const box = scrollerRef.current;
+                          if (!box) return;
+                          box.scrollTop += 90;
+                          handleItemAlignedScroll(box);
+                        }}
+                        onWheel={(event) => {
+                          const box = scrollerRef.current;
+                          if (!box) return;
+                          box.scrollTop += event.deltaY;
+                          handleItemAlignedScroll(box);
+                        }}
+                      >
+                        <svg
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.7"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="m4.5 6.25 3.5 3.5 3.5-3.5" />
+                        </svg>
+                      </div>
+                    </>
+                  ) : null}
                   {footer}
                 </PopupSurface>
               </MenuArms>
@@ -580,23 +983,43 @@ export function MenuPopup({
 /// opened (the prompt), else on the trigger, never with a focus ring: a ring left on a chip after a
 /// click away read as a stuck focus state (Leo 2026-10-18). Focus the close left elsewhere on purpose
 /// (another chip's menu opened by the same press, a field clicked into) stays there.
+function assignRef<T>(ref: RefObject<T | null> | undefined, value: T | null): void {
+  if (ref) ref.current = value;
+}
+
+function resetItemAlignedNode(node: HTMLElement, scroller: HTMLElement | null): HTMLElement | null {
+  node.style.removeProperty("--item-align-max-h");
+  node.style.removeProperty("--item-align-h");
+  node.style.removeProperty("--item-align-shift-y");
+  const box = scroller ?? node.querySelector<HTMLElement>(".ui-popup-scroll");
+  if (box) box.scrollTop = 0;
+  return box;
+}
+
+function setScrollerTop(scroller: HTMLElement | null, top: number): void {
+  if (!scroller) return;
+  scroller.scrollTop = top;
+  scroller.dispatchEvent(new Event("scroll"));
+}
+
 function focusAfterClose(
   closeType: string,
-  menu: MenuContextValue | null,
+  menu: MenuActionsValue | null,
   popup: HTMLElement | null,
 ): boolean | HTMLElement | null {
   if (!menu) return true;
-  const active = menu.trigger.current?.ownerDocument.activeElement;
+  const trigger = menu.getTrigger();
+  const active = trigger?.ownerDocument.activeElement;
   if (active && active !== active.ownerDocument.body && !popup?.contains(active)) return false;
-  if (closeType === "keyboard" || menu.keyed.current) return menu.trigger.current ?? true;
-  const opener = menu.opener.current;
+  if (closeType === "keyboard" || menu.isKeyed()) return trigger ?? true;
+  const opener = menu.getOpener();
   const target =
     opener instanceof HTMLElement &&
     opener.isConnected &&
     opener !== opener.ownerDocument.body &&
     !opener.closest("[inert]")
       ? opener
-      : menu.trigger.current;
+      : trigger;
   if (target?.isConnected) focusWithRing(target, { preventScroll: true, focusVisible: false });
   return false;
 }
@@ -664,6 +1087,7 @@ export interface MenuItemProps {
   /** The row's place among all of a windowed menu's rows (only some are mounted). */
   "aria-posinset"?: number;
   "aria-setsize"?: number;
+  "aria-describedby"?: string;
   children: ReactNode;
 }
 
@@ -699,6 +1123,7 @@ export function MenuItem({
   controls,
   "aria-posinset": posinset,
   "aria-setsize": setsize,
+  "aria-describedby": ariaDescribedBy,
   destructive,
   async: isAsync,
   children,
@@ -760,6 +1185,7 @@ export function MenuItem({
       {...(expanded === undefined ? {} : { "aria-expanded": expanded })}
       {...(controls ? { "aria-controls": controls } : {})}
       {...(posinset === undefined ? {} : { "aria-posinset": posinset, "aria-setsize": setsize })}
+      {...(ariaDescribedBy ? { "aria-describedby": ariaDescribedBy } : {})}
       {...(keepsOpen === false ? { "data-keeps-open": "" } : {})}
       {...(pending ? { "aria-busy": true, "data-pending": "" } : {})}
       onPointerMove={(event) => {
@@ -803,7 +1229,7 @@ export function MenuItem({
       {/* The async row's trailing slot, reserved from the start so its spinner moves nothing. */}
       {waits ? (
         <span className="ui-menu-async" aria-hidden="true">
-          {pending ? <span className="ui-menu-spinner" /> : null}
+          {pending ? <Spinner size={12} loading className="ui-menu-spinner" /> : null}
         </span>
       ) : null}
     </BaseMenu.Item>
@@ -977,7 +1403,7 @@ export interface SubmenuProps {
   popupClassName?: string;
   disabled?: boolean;
   /** Vertical alignment of the nested popup; omitted keeps the room-aware default. */
-  align?: "start" | "end";
+  align?: "start" | "center" | "end";
   children: ReactNode;
 }
 
@@ -993,7 +1419,7 @@ export function Submenu({ label, className, popupClassName, disabled, align: req
   const surface = use(PopupSurface);
   const boundary = use(PopupBoundary);
   const trigger = useRef<HTMLDivElement | null>(null);
-  const [align, setAlign] = useState<"start" | "end">(requestedAlign ?? "start");
+  const [align, setAlign] = useState<"start" | "center" | "end">(requestedAlign ?? "start");
   return (
     <BaseMenu.SubmenuRoot
       onOpenChange={(open) => {

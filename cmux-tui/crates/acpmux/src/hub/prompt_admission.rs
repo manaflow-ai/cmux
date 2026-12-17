@@ -260,12 +260,9 @@ pub(super) enum Unanswered {
 impl Unanswered {
     /// Reads `opts` before the prompt's setup takes them. `opts.on_accepted` is routed through
     /// the deferral, so only one of the two ever answers. None when nobody waits on its
-    /// acceptance (the daemon's own prompts), or for a Cloud turn whose fence must see it run in
-    /// place: it waits on.
+    /// acceptance (the daemon's own prompts).
     pub(super) fn of(blocks: &[Value], client: &str, opts: &mut PromptOptions) -> Option<Self> {
-        if opts.on_accepted.is_none() || opts.cloud_turn.is_some() {
-            return None;
-        }
+        opts.on_accepted.as_ref()?;
         if opts.steer_only {
             return Some(Self::SteerUnavailable);
         }
@@ -367,6 +364,7 @@ impl Hub {
             admitted: d.admitted,
             after_turn: false,
             steer_on_start: false,
+            agent_steer: false,
             answer_due: None,
         };
         if let Some(refused) = self.takes_no_prompt(session, &slot) {
@@ -377,7 +375,8 @@ impl Hub {
         let limits = {
             let cfg = self.config.try_read().map_err(|_| super::auto_resume::retry_turn::busy())?;
             if super::person_hold::holds(&slot)
-                && super::person_hold::hold_ms(&cfg, &session.meta().name).is_some()
+                && super::person_hold::hold_ms(&cfg, &session.read_meta(|m| m.name.clone()))
+                    .is_some()
             {
                 return Err(super::auto_resume::retry_turn::busy());
             }
@@ -421,6 +420,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "prompt_admission_tests.rs"]
 mod tests;

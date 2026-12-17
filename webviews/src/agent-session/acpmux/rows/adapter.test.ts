@@ -56,9 +56,56 @@ test("a new snapshot adapts only the rows that changed", async () => {
   expect(next[1]!.text).toBe("edited");
 });
 
+test("queue and paging updates reuse the transcript projection without reading historical entries", async () => {
+  const { snapshot } = await chat(Array.from({ length: 1_024 }, (_, index) => row(index + 1, { turn: 7 })));
+  const original = snapshot();
+  let reads = 0;
+  const held = original.rows.map((entry) => ({
+    ...entry,
+    get row() {
+      reads += 1;
+      return entry.row;
+    },
+  }));
+  const adapter = new ChatAdapter({ sessionId: "s1" });
+  const base = { ...original, rows: held };
+  const first = adapter.adapt(base);
+  expect(first.rows).toHaveLength(1_024);
+  expect(first.tailTurnId).toBe("7");
+  reads = 0;
+  for (let i = 0; i < 20; i += 1) {
+    const prompt = `queued ${i}`;
+    const next = adapter.adapt({
+      ...base,
+      canLoadOlder: i % 2 === 0,
+      queue: { entries: [{ id: "q", text: prompt, len: prompt.length, at: 1 }], count: 1 },
+      bodies: new Map(i % 2 === 0 ? [["prompt:q", "whole prompt"]] : []),
+    });
+    expect(next.rows).toBe(first.rows);
+    expect(next.tailTurnId).toBe("7");
+    expect(next.queue).toEqual([{ id: "q", prompt: i % 2 === 0 ? "whole prompt" : prompt }]);
+    expect(next.canLoadOlder).toBe(i % 2 === 0);
+  }
+  expect(reads).toBe(0);
+  const apart = [{ id: 1_025, rev: 1, est: 1, row: row(1_025, { open: true, turn: 8 }) }];
+  const expanded = adapter.adapt({ ...base, apart });
+  expect(expanded.rows).toHaveLength(1_025);
+  expect(expanded.rows[0]).toBe(first.rows[0]!);
+  expect(expanded.tailTurnId).toBe("8");
+  expect(adapter.adapt({ ...base, apart }).rows).toBe(expanded.rows);
+  const removed = adapter.adapt(base);
+  expect(removed.rows).toHaveLength(1_024);
+  expect(removed.tailTurnId).toBe("7");
+  expect(removed.rows[0]).toBe(first.rows[0]!);
+});
+
 test("a turn's end is adapted again when its group row changes", async () => {
   const group = row(1, { kind: "group", body: { ms: 1000, calls: 1 } });
-  const notice = row(2, { kind: "notice", group: 1, body: { notice: "turn_result", seq: 9 } });
+  const notice = row(2, {
+    kind: "notice",
+    group: 1,
+    body: { notice: "turn_result", seq: 9 },
+  });
   const { snapshot, op } = await chat([group, notice]);
   const adapter = new ChatAdapter({ sessionId: "s1" });
   expect(adapter.adapt(snapshot()).rows.map((summary) => summary.durationMs)).toEqual([1000]);
@@ -68,6 +115,14 @@ test("a turn's end is adapted again when its group row changes", async () => {
   expect(summary!.toolCount).toBe(2);
 });
 
+test("a turn's end says it failed again only when the daemon's notice does", async () => {
+  const end = (id: number, body: Record<string, unknown>) =>
+    row(id, { kind: "notice", body: { notice: "turn_result", status: "failed", ...body } });
+  const { snapshot } = await chat([end(1, { failedAgain: true }), end(2, {})]);
+  const rows = new ChatAdapter({ sessionId: "s1" }).adapt(snapshot()).rows;
+  expect(rows.map((summary) => summary.failedAgain)).toEqual([true, undefined]);
+});
+
 test("a decided ask adapted before the chat's harness is known names its mode once the harness is", async () => {
   const ask = row(1, {
     kind: "ask",
@@ -75,7 +130,10 @@ test("a decided ask adapted before the chat's harness is known names its mode on
       ask: "permission",
       permissionId: "perm1",
       decision: { kind: "fullAccess", mode: "acceptEdits" },
-      request: { toolCall: { title: "Edit the plan", kind: "edit" }, options: [] },
+      request: {
+        toolCall: { title: "Edit the plan", kind: "edit" },
+        options: [],
+      },
     },
   });
   const { snapshot } = await chat([ask]);
@@ -91,4 +149,39 @@ test("a decided ask adapted before the chat's harness is known names its mode on
   expect(mode()).toBe("Full access");
   harness = "claude";
   expect(mode()).toBe("Accept edits");
+});
+
+test("a tool call's times are the daemon's: started when its row is born, ended by a later patch", async () => {
+  const call = row(1, {
+    kind: "tool",
+    open: true,
+    body: {
+      callId: "c1",
+      title: "Read a.rs",
+      kind: "read",
+      status: "in_progress",
+      startedAt: 6000,
+    },
+  });
+  const { snapshot, op } = await chat([call]);
+  const adapter = new ChatAdapter({ sessionId: "s1" });
+  const tool = () =>
+    (
+      adapter.adapt(snapshot()).rows[0] as {
+        items: { tool?: Record<string, unknown> }[];
+      }
+    ).items[0]!.tool!;
+  expect(tool().startedAt).toBe(6000);
+  expect(tool().endedAt).toBeUndefined();
+  op({
+    op: "patch",
+    row: {
+      ...call,
+      rev: 2,
+      open: false,
+      body: { ...(call.body as Record<string, unknown>), status: "completed", endedAt: 7000 },
+    },
+  });
+  expect(tool().startedAt).toBe(6000);
+  expect(tool().endedAt).toBe(7000);
 });

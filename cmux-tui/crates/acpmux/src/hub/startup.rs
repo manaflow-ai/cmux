@@ -53,6 +53,7 @@ impl Hub {
     pub fn begin_startup(&self, login_env: bool) {
         self.login_env_requested.store(login_env, Ordering::SeqCst);
         self.startup_ready.send_replace(false);
+        self.kept_list_probes.send_replace(false);
         self.spawn_ready.send_replace(false);
         self.catalog_ready.send_replace(false);
         self.model_caches_ready.send_replace(false);
@@ -170,6 +171,7 @@ impl Hub {
             self.resume_queues();
         }
         self.startup_ready.send_replace(true);
+        self.open_kept_list_probes_after(super::model_probe::KEPT_LIST_PROBE_DEFER);
         self.care_worker();
         // Keeps a locked Mac from idle sleep while a turn runs (`lock_bridge.rs`): opt-in.
         self.lock_bridge_worker();
@@ -184,6 +186,14 @@ impl Hub {
             crate::qos::background(crate::probe_cleanup::at_daemon_start)
         })
         .await;
+        // Chats that start no task again keep their folders as they are: each comes back to the
+        // kept bound once here (`bg_tasks.rs` `bg_prune_ended`), off the start's path.
+        {
+            let hub = self.clone();
+            drop(tokio::task::spawn_blocking(move || {
+                crate::qos::background(|| hub.bg_prune_every_folder())
+            }));
+        }
         // A catalog reload already started fresh probes.
         if !reloaded {
             self.probe_models().await;

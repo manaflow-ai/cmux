@@ -9,7 +9,7 @@
 //! since). Without either it is `unknown`, never a guess from missing
 //! credential files.
 
-mod agent_files;
+pub(crate) mod agent_files;
 pub mod auto;
 pub mod channel;
 mod codex_provider;
@@ -23,8 +23,11 @@ pub(crate) use update_plan::UPDATE_PLAN_FEATURE;
 pub(crate) mod turns;
 mod update_prepare;
 pub(crate) use update_prepare::UPDATE_PREPARE_FEATURE;
+mod logins;
+pub(crate) use logins::{builtin_login, served_by_connection};
 pub mod latest;
 pub mod probe;
+pub mod verdict;
 
 use channel::{Channel, UpdatePlan};
 use serde::{Deserialize, Serialize};
@@ -96,6 +99,10 @@ pub struct Subject {
     pub id: String,
     pub program: String,
     pub family: String,
+    /// A verified Copilot CLI launch, including the registry's npx wrapper.
+    pub copilot_cli: bool,
+    /// Direct Codex CLI / app-server launch (not an ACP adapter or gateway launcher).
+    pub codex_cli: bool,
     /// The profile's `auth.check` command.
     pub check: Vec<String>,
     /// The profile's env for the check (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`);
@@ -108,6 +115,8 @@ pub struct Subject {
     pub unresolved: Vec<String>,
     /// The hub's probe error for it (`Hub::probe_errors`).
     pub probe_error: Option<String>,
+    /// The cmux connection that serves it, for the families a connection signs in (`logins.rs`).
+    pub connection: Option<String>,
 }
 
 impl Subject {
@@ -120,15 +129,27 @@ impl Subject {
     ) -> Option<Self> {
         let (resolved, unresolved): (Vec<_>, Vec<_>) =
             profile.env.iter().partition(|(_, v)| !v.contains("${"));
+        let copilot = crate::registry::copilot_login(id, &profile.argv);
+        let family = crate::config::derive_family(id, profile);
         Some(Self {
+            copilot_cli: copilot.is_some(),
+            codex_cli: codex_releases::is_codex_cli(&profile.argv, &family),
             id: id.to_owned(),
             program: profile.argv.first()?.clone(),
-            family: crate::config::derive_family(id, profile),
+            family,
             check: auth.map(|a| a.check.clone()).unwrap_or_default(),
             env: resolved.into_iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            login: auth.and_then(|a| a.login.clone()),
+            login: auth.and_then(|a| a.login.clone()).or(copilot).or_else(|| {
+                let path = profile.argv.first()?;
+                (id == "cursor"
+                    && Path::new(path).is_absolute()
+                    && Path::new(path).file_name()? == "agent"
+                    && crate::config::cursor_agent_launcher(path))
+                .then(|| format!("{} login", crate::run_elsewhere::shell_quote(path)))
+            }),
             unresolved: unresolved.into_iter().map(|(k, _)| k.clone()).collect(),
             probe_error: None,
+            connection: None,
         })
     }
 }
@@ -166,6 +187,10 @@ pub struct HealthService {
     ran: Mutex<HashMap<String, auto::AutoUpdateResult>>,
     /// One auto-update run at a time.
     updating: tokio::sync::Mutex<()>,
+    /// People waiting behind `checking` or `updating`: a background check or update holding
+    /// the lock stops queueing for background CLI slots while any wait (`background_cli`).
+    person: crate::background_cli::PersonWaits,
+    version_refresh: Mutex<codex_releases::VersionRefresh>,
     pub(crate) turns: turns::InstallTurns,
 }
 
@@ -174,32 +199,6 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
-}
-
-/// Login commands for the harnesses acpmux finds on PATH, which carry no
-/// profile (`config/discover.rs`). A profile's `auth.login` comes first.
-pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
-    Some(match family {
-        "codex" => "codex login",
-        "claude" => "claude auth login",
-        "gemini" => "gemini",
-        // Muse's official CLI owns browser/API-key sign-in. The ACP adapter
-        // starts that CLI, so keep the same command available to both health
-        // cards and `cmux harness login muse`.
-        "muse" => "muse login",
-        "opencode" => "opencode auth login",
-        // Cursor's CLI prints one cursor.com sign-in link (`agent_login`'s Cursor).
-        "cursor" => "cursor-agent login",
-        "antigravity" => "agy acp --login",
-        // The bundled CLI's own sign-in: a clean Mac has no `unii` (first-run finding 2).
-        "unii" => crate::uniichat_endpoint::LOGIN,
-        "hermes" => "hermes model",
-        "openclaw" => "openclaw onboard",
-        // oh-my-pi's terminal counterpart of `/login` (can1357/oh-my-pi
-        // `docs/cli-reference.md`, `commands/login.ts`).
-        "omp" => "omp login",
-        _ => return None,
-    })
 }
 
 /// Sign-in evidence for a harness with no `auth.check` (one acpmux found on
@@ -230,6 +229,13 @@ fn builtin_auth(s: &Subject, cwd: Option<&Path>) -> Option<(Auth, Option<String>
     }
     let program = Path::new(&s.program).file_name()?.to_string_lossy().to_lowercase();
     let home_named = |key: &str| !s.unresolved.iter().any(|k| k == key);
+    if s.copilot_cli {
+        if !home_named("COPILOT_HOME") || !home_named("HOME") {
+            return None;
+        }
+        let env = crate::login_env::effective_for(Some("copilot"), &s.env);
+        return agent_files::file_auth("copilot", "copilot", &env);
+    }
     match s.family.as_str() {
         "codex" if program.contains("codex") && home_named("CODEX_HOME") => {
             let env = crate::login_env::effective_for(Some("codex"), &s.env);
@@ -250,10 +256,26 @@ fn builtin_auth(s: &Subject, cwd: Option<&Path>) -> Option<(Auth, Option<String>
                 }
                 codex_provider::ProviderAuth::OpenAiLogin => {}
             }
+            // A wrapper that routes Codex (sr2) works with no ChatGPT login (cmux#79890).
+            if let Some(detail) = codex_wrapper_route(&s.program) {
+                return Some((Auth::SignedIn, Some(detail)));
+            }
             if !codex_login_in_file(&env) {
                 return None;
             }
-            match probe::codex_login_status(&s.env)? {
+            // A harness whose program is `codex` itself is asked; an adapter (codex-acp) runs the
+            // `codex` on its PATH, so that one is. A bare `codex` for the harness itself asked
+            // another install's sign-in: a signed-out npm Codex beside python3 in /usr/local/bin
+            // read a working Codex as signed out (the agent pane on Freestyle runners, 2026-11-24).
+            let status = if program == "codex" {
+                probe::codex_login_status_argv(
+                    &[s.program.clone(), "login".into(), "status".into()],
+                    &s.env,
+                )
+            } else {
+                probe::codex_login_status(&s.env)
+            };
+            match status? {
                 true => Some((Auth::SignedIn, Some("`codex login status` passed".into()))),
                 false => {
                     Some((Auth::SignedOut, Some("`codex login status`: not logged in".into())))
@@ -313,11 +335,46 @@ fn builtin_auth(s: &Subject, cwd: Option<&Path>) -> Option<(Auth, Option<String>
         }
         // Gemini, OpenCode, Pi, Cursor, Copilot, Grok, Muse, Antigravity, DeepSeek, Prime
         // and Hermes: their login files and keys.
-        family => {
+        family => logins::connection_auth(s).or_else(|| {
             let env = crate::login_env::effective_for(Some(family), &s.env);
             agent_files::file_auth(family, &program, &env)
-        }
+        }),
     }
+}
+
+/// A working Codex route other than the ChatGPT sign-in, for a harness that runs `program` with
+/// `profile_env` (cmux#79890): a selected `model_provider` with its credential
+/// (`codex_provider::provider_auth`), else a wrapper or gateway that routes Codex
+/// ([`codex_wrapper_route`]). None: Codex signs in with `codex login`, or its provider lacks
+/// what it names. The one rule the harness check (picker, chat start) and
+/// `_acpmux/account/readiness` (first run, Chief) share. Reads files only; runs nothing.
+pub(crate) fn codex_route(program: &str, profile_env: &BTreeMap<String, String>) -> Option<String> {
+    let env = crate::login_env::effective_for(Some("codex"), profile_env);
+    match codex_provider::provider_auth(&env) {
+        codex_provider::ProviderAuth::Configured(detail) => Some(detail),
+        codex_provider::ProviderAuth::Missing(_) => None,
+        codex_provider::ProviderAuth::OpenAiLogin => codex_wrapper_route(program),
+    }
+}
+
+/// `codex_provider::wrapper_route` for the harness's own `program`, else (an adapter such as
+/// codex-acp runs the `codex` on its PATH) for that `codex`.
+fn codex_wrapper_route(program: &str) -> Option<String> {
+    let own = Path::new(program).file_name().and_then(|n| n.to_str()) == Some("codex");
+    let found = |bin: &str| {
+        crate::config::which(bin).is_some()
+            || dirs::home_dir().is_some_and(|home| home.join(".local/bin").join(bin).is_file())
+    };
+    std::iter::once(program)
+        .chain((!own).then_some("codex"))
+        .filter_map(|bin| {
+            if Path::new(bin).is_absolute() {
+                Path::new(bin).is_file().then(|| bin.to_owned())
+            } else {
+                crate::config::which(bin)
+            }
+        })
+        .find_map(|path| codex_provider::wrapper_route(Path::new(&path), found))
 }
 
 /// Whether a Codex launch can inherit a project configuration from `cwd` or
@@ -469,6 +526,10 @@ pub(crate) fn fresh_auth_in(
             || arg.starts_with("--setting-sources=")
     });
     match builtin_auth(&s, cwd.filter(|_| !custom_settings)) {
+        // A cmux connection may sign it in, which only the health check reads (`logins.rs`).
+        Some((Auth::SignedOut, _)) if served_by_connection(&s.family) => {
+            Err("a cmux connection in Models may serve it; the health check reads those".into())
+        }
         Some((auth, detail)) if auth != Auth::Unknown => Ok((auth, detail.unwrap_or_default())),
         _ => Err(match keychain {
             Some(why) => format!("no check ran: {why}, which acpmux does not read"),
@@ -527,7 +588,7 @@ impl HealthService {
                 // A copy saved before this binary's version rules (a dev build's
                 // placeholder `0.0.0-next` read as older than a release) says
                 // outdated by this binary's comparison only.
-                row.outdated = matches!((&row.latest, &row.version), (Some(l), Some(v)) if probe::is_newer(l, v));
+                row.refresh_outdated();
             }
             self.replace_rows(rows);
         }
@@ -537,6 +598,12 @@ impl HealthService {
     /// Whether a capture fixture's rows stand in for this machine's.
     pub(crate) fn fixed(&self) -> bool {
         self.settings.lock().unwrap_or_else(PoisonError::into_inner).fixture.is_some()
+    }
+
+    /// Test only: these rows stand as the last check's.
+    #[cfg(all(test, acpmux_tests_hub))]
+    pub(crate) fn set_rows_for_test(&self, rows: Vec<HarnessHealth>) {
+        self.replace_rows(rows);
     }
 
     /// The last check's rows (the saved copy until the first check).
@@ -576,7 +643,11 @@ impl HealthService {
     /// The first check: callers that ask before any check ended share one (the
     /// daemon's own, or the first caller's) instead of each running a full check.
     pub async fn first_check(&self, subjects: Vec<Subject>) -> Vec<HarnessHealth> {
-        drop(self.checking.lock().await);
+        {
+            // Someone waits on the check that may be running (the daemon's background one).
+            let _waiting = self.person.wait();
+            drop(self.checking.lock().await);
+        }
         let rows = self.rows_for_subjects(&subjects);
         if rows.is_empty() { self.check(subjects, false).await } else { rows }
     }
@@ -593,31 +664,56 @@ impl HealthService {
 
     /// Checks every subject on this machine, and asks each channel for its
     /// newest version unless a fresh answer is kept (always with `check_latest`).
+    /// For someone who waits on it: a background check holding the lock stops queueing for
+    /// background CLI slots meanwhile, and this one takes none.
     pub async fn check(&self, subjects: Vec<Subject>, check_latest: bool) -> Vec<HarnessHealth> {
+        self.check_as(subjects, check_latest, crate::background_cli::Asker::Person).await
+    }
+
+    /// `check` that nobody waits on (the daemon's periodic one, the one after an auto-update):
+    /// each CLI it starts takes one of the daemon's background CLI slots and runs at background
+    /// priority (`background_cli`).
+    pub async fn check_in_background(&self, subjects: Vec<Subject>) -> Vec<HarnessHealth> {
+        self.check_as(subjects, false, crate::background_cli::Asker::Background).await
+    }
+
+    async fn check_as(
+        &self,
+        subjects: Vec<Subject>,
+        check_latest: bool,
+        asker: crate::background_cli::Asker,
+    ) -> Vec<HarnessHealth> {
+        let waiting = (asker == crate::background_cli::Asker::Person).then(|| self.person.wait());
         let _one = self.checking.lock().await;
+        drop(waiting);
         let settings = self.settings.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if settings.fixture.is_some() {
             return self.rows();
         }
         let previous = self.rows();
+        let codex_cli_ids: std::collections::HashSet<String> =
+            subjects.iter().filter(|s| s.codex_cli).map(|s| s.id.clone()).collect();
         // Each subject starts its CLI (`--version`, `auth.check`): a few at a time
-        // (`local_check_slots`), and one `--version` per program however many profiles run it.
+        // (`local_check_slots`), in the background through the daemon's background CLI slots,
+        // and one `--version` per program however many profiles run it.
         let versions = std::sync::Arc::new(Versions::default());
         let probes = subjects.into_iter().map(|s| {
             let home = settings.home.clone();
             let versions = versions.clone();
             move || local_with(s, &home, &versions)
         });
-        let mut rows: Vec<HarnessHealth> = run_bounded(probes, local_check_slots())
-            .await
-            .into_iter()
-            .filter_map(Result::ok)
-            .collect();
+        let mut rows: Vec<HarnessHealth> =
+            run_bounded(probes, local_check_slots(), asker, &self.person)
+                .await
+                .into_iter()
+                .filter_map(Result::ok)
+                .collect();
         let now = now_ms();
         let mut asked: HashMap<String, Option<String>> = HashMap::new();
         for row in &mut rows {
             let kept = previous.iter().find(|p| {
                 p.id == row.id
+                    && p.program == row.program
                     && p.channel == row.channel
                     && p.package == row.package
                     && p.latest.is_some()
@@ -625,21 +721,21 @@ impl HealthService {
             let fresh = kept.filter(|p| {
                 p.latest_checked_at.is_some_and(|t| now.saturating_sub(t) < LATEST_TTL_MS)
             });
-            let install = channel::Install {
-                channel: row.channel,
-                package: row.package.clone(),
-                writes: None,
-            };
-            let url = settings.sources.as_ref().and_then(|s| latest::url(&install, s));
+            let lookup = latest::lookup(row, codex_cli_ids.contains(&row.id));
+            let url = settings.sources.as_ref().and_then(|s| latest::url(&lookup, s));
+            // With no sources (fetching is off: ACPMUX_HEALTH_FETCH=0, a test machine) a fresh
+            // saved answer stands, or no row is ever outdated; with sources, only an answer this
+            // lookup can ask again (a Codex row's channel may have moved).
+            let keep = url.is_some() || settings.sources.is_none();
             match (fresh, url) {
-                (Some(p), _) if !check_latest => {
+                (Some(p), _) if !check_latest && keep => {
                     row.latest = p.latest.clone();
                     row.latest_checked_at = p.latest_checked_at;
                 }
                 (_, Some(url)) => {
                     if !asked.contains_key(&url) {
                         let answer = match latest::fetch_json(&url).await {
-                            Ok(body) => latest::parse(row.channel, &body),
+                            Ok(body) => latest::parse(lookup.channel, &body),
                             Err(e) => {
                                 tracing::info!(harness = %row.id, error = %e, "newest version not read");
                                 None
@@ -657,18 +753,21 @@ impl HealthService {
                 }
                 _ => {}
             }
-            row.outdated =
-                matches!((&row.latest, &row.version), (Some(l), Some(v)) if probe::is_newer(l, v));
+            row.refresh_outdated();
         }
         self.apply_acp_auth(&mut rows);
         // Private registries can distribute a different binary for the same version.
-        if settings.sources.as_ref().is_some_and(|s| s.npm == latest::Sources::public().npm) {
-            codex_releases::fill(&mut rows, &previous).await;
+        if settings.sources.as_ref().is_some_and(|s| {
+            let public = latest::Sources::public();
+            s.npm == public.npm && s.codex == public.codex
+        }) {
+            codex_releases::fill(&mut rows, &previous, &codex_cli_ids).await;
         }
         self.mark_auto(&mut rows, &settings);
         if let Some(path) = settings.cache.as_deref() {
             save(path, &rows);
         }
+        self.record_version_changes(&previous, &rows);
         self.replace_rows(rows.clone());
         rows
     }
@@ -731,24 +830,32 @@ fn local_check_slots() -> usize {
 }
 
 /// Runs `jobs` on the blocking pool, at most `slots` at once, and answers in their order. A
-/// job holds its slot until it returns, even when the caller stopped waiting.
+/// job holds its slot until it returns, even when the caller stopped waiting. A `Background`
+/// job also holds one of the daemon's background CLI slots (`background_cli::GATE`), unless a
+/// person comes to wait (`person`) before it got one, and starts its CLIs at background priority.
 async fn run_bounded<T, J>(
     jobs: impl IntoIterator<Item = J>,
     slots: usize,
+    asker: crate::background_cli::Asker,
+    person: &crate::background_cli::PersonWaits,
 ) -> Vec<Result<T, tokio::task::JoinError>>
 where
     T: Send + 'static,
     J: FnOnce() -> T + Send + 'static,
 {
+    use crate::background_cli::{Asker, GATE, on_this_thread};
     let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(slots.max(1)));
     let runs = jobs.into_iter().map(|job| {
         let gate = gate.clone();
         async move {
             // The gate is never closed; if it ever were, the job still runs, without a slot.
             let slot = gate.acquire_owned().await.ok();
+            let background = GATE.slot_unless(asker, person).await;
+            // Promoted (a person now waits): it runs as theirs.
+            let class = if background.is_some() { Asker::Background } else { Asker::Person };
             tokio::task::spawn_blocking(move || {
-                let _slot = slot;
-                job()
+                let _slots = (slot, background);
+                on_this_thread(class, job)
             })
             .await
         }
@@ -781,12 +888,6 @@ impl Versions {
     }
 }
 
-/// `local_with` with no other subject to share a `--version` answer with.
-#[cfg(test)]
-fn local(s: Subject, home: &Path) -> HarnessHealth {
-    local_with(s, home, &Versions::default())
-}
-
 /// The part of a check that runs here: where the program is, how it was
 /// installed, its version (`versions`: this check's answers so far), its sign-in,
 /// and its update and login commands.
@@ -797,11 +898,7 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
             crate::codex_bundle::resolve_now(&[s.program.clone(), "app-server".into()]).health()
         })
         .flatten();
-    let mut found = if Path::new(&s.program).is_absolute() {
-        Path::new(&s.program).is_file().then(|| s.program.clone())
-    } else {
-        crate::config::which(&s.program)
-    };
+    let mut found = probe::installed_program(&s);
     let real = found.as_deref().and_then(|p| std::fs::canonicalize(p).ok());
     let install = channel::detect(&s.program, real.as_deref(), home);
     let mut problem = None;
@@ -848,6 +945,10 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
         _ if builtin.as_ref().is_some_and(|(auth, _)| *auth != Auth::SignedOut) => {
             builtin.unwrap_or((Auth::Unknown, None))
         }
+        Some(e) if crate::recovery::openclaw_gateway_not_started(&s.family, e) => (
+            Auth::SignedOut,
+            Some(format!("its Gateway is not running; `openclaw onboard` sets it up ({e})")),
+        ),
         Some(e) if SIGN_IN.is_match(e) || auth_failure(e) == Auth::Expired => {
             (auth_failure(e), Some(e.clone()))
         }
@@ -882,6 +983,6 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "tests.rs"]
 mod tests;

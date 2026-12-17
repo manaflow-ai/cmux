@@ -24,6 +24,10 @@ changes a line), but a PR that adds rows to it fails the fast gates' "entry logs
   ```
 
 - State is one of the table's: **works** (on the phone and verified), **partial** (on the phone with a stated
-  limit), **missing** (not on the phone yet), **not from a phone** (kept off on purpose, with the reason, as
-  [`../../SECURITY.md`](../../SECURITY.md) records it).
+  limit), **missing** (not on the phone yet), **not from a phone** (Mac-only chrome or hardware the phone
+  cannot have, such as the menu bar, a Mac window's look or the Mac's Keychain, with the reason).
+- A trust rule is never the reason. An approved phone has the Mac app's rights (T45, 2026-12-06;
+  [`../../SECURITY.md`](../../SECURITY.md), "An approved phone has the Mac app's rights"), so a feature the
+  phone lacks only because nobody built it yet is **missing**. A phone-only limit needs the owner's explicit
+  decision, recorded in SECURITY.md and in the allowlist of `tests/test_no_phone_only_refusals.py`.
 - To read every row: `cat cmux-next-ios/verify/parity-mac/2*.md`.

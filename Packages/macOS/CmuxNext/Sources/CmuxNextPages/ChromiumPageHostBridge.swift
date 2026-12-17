@@ -1,5 +1,6 @@
 import CmuxNextCompat
 public import Foundation
+import CmuxNextSettings
 import CmuxNextWakeups
 import os
 
@@ -53,6 +54,8 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     private var reachedHost = false
     /// What waits to run in the page, in order.
     private var scripts: [Push] = []
+    /// False once a page call could not be sent or was not answered: this bridge pushes over DevTools from then on.
+    private var pageCallsWork = true
     /// The page's `globalThis` handle (`Runtime.evaluate` result `objectId`) that pushes call their
     /// function on, for the document of ``senderEpoch``; nil until a push asks for it.
     private var globalObject: (id: String, epoch: Int)?
@@ -84,6 +87,9 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// Which documents the kept senders are of: a commit or a renderer's end starts a new one, and an
     /// ask that answers after that keeps nothing (a new renderer may number its contexts again).
     private var senderEpoch = 0
+    /// A child frame's navigation invalidates the sender cache, but the main page still
+    /// needs the rest of its reply. Only replacing that page ends an in-flight transfer.
+    private var documentEpoch = 0
 
     /// - Parameters:
     ///   - page: The Chromium page.
@@ -108,15 +114,19 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// and returns what awaits their answers, so they come in about one round trip instead of one
     /// each (one at a time, the chat page's setup took about 50 ms). Other calls sent in the same
     /// turn go after them. Awaiting it throws the first failed call's error, as one at a time did.
+    /// A load may start before the answers come (`PageWebView.attachChromium` does): the calls were
+    /// sent first, in the page's order, and a failed one still fails the setup.
     public func startSetUp(documentScripts: [String]) throws -> @MainActor () async throws -> Void {
         guard let page else { throw PageError.unavailable("the Chromium page is gone") }
         // Sent in order now (the page keeps its call order), not raced as child tasks.
         let answers = Self.setupCalls(handlers: fireAndForget, documentScripts: documentScripts).map { call in
             page.startDevTools(call.0, params: call.1)
         }
+        // On from the send, not the answer: the page keeps its DevTools call order, so a load
+        // started after this turn finds the domain on (the first document's commit turns it off).
+        runtimeEnabled = true
         return {
             for answer in answers { _ = try await answer() }
-            self.runtimeEnabled = true
         }
     }
 
@@ -149,7 +159,7 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// Runtime-disable event gap without keeping the expensive Runtime domain enabled.
     public func documentCommitted(resendInputReadiness: Bool = false) {
         rendererGone = false
-        forgetSenders()
+        documentReplaced()
         let calls = Self.commitCalls(runtimeEnabled: runtimeEnabled)
         runtimeEnabled = false
         switchRuntime(calls) { [weak self] in
@@ -163,17 +173,13 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// the binding comes with the commit.
     public func rendererEnded() {
         rendererGone = true
-        forgetSenders()
-    }
-
-    /// DevTools events after which a context number may name another document's context.
-    nonisolated static func endsContexts(_ method: String?) -> Bool {
-        method == "Page.frameNavigated" || method == "Runtime.executionContextsCleared" || method == "Runtime.executionContextDestroyed"
+        documentReplaced()
     }
 
     /// A document of the page was replaced or ended, whether or not it is one the page keeps (an
     /// `about:` commit, one the navigation policy sends back): no kept sender outlives it.
     public func documentReplaced() {
+        documentEpoch += 1
         forgetSenders()
     }
 
@@ -263,6 +269,16 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// `declaration` called on the document's `globalThis` with `texts` as its one argument. A handle
     /// of a document that went (an error answer or a thrown call) is asked for again, once.
     private func call(_ declaration: String, texts: [String], on page: any PageChromiumPage) async {
+        // The renderer gets the texts as bytes; only a host or renderer that cannot (or a call that failed) goes over
+        // DevTools, whose envelope Chromium parses on the main thread (RFD 0226).
+        if pageCallsWork {
+            do {
+                if try await page.pageCall(declaration, texts: texts) { return }
+                pageCallsWork = false
+            } catch {
+                pageCallsWork = false
+            }
+        }
         for attempt in 0..<2 {
             guard let object = await globalObjectID(of: page, fresh: attempt > 0) else { return }
             let answer = try? await page.devTools("Runtime.callFunctionOn", params: [
@@ -306,7 +322,12 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         // A frame's new document, or contexts cleared (a cross-process swap), in the same ordered stream
         // as the binding calls: no call after it is answered with a sender kept from before it, whatever
         // number its context reuses (a new renderer numbers its contexts again).
-        if Self.endsContexts(head.method) { documentReplaced() }
+        if head.method == "Runtime.executionContextsCleared" {
+            documentReplaced()
+        } else if Self.endsContexts(head.method) {
+            // PageWebView calls documentReplaced for a main-frame commit.
+            forgetSenders()
+        }
         guard head.method == "Runtime.bindingCalled", head.contains(Self.bindingName) else { return false }
         if inbox == nil { startReading() }
         if case .dropped = inbox?.yield(json) { logger.error("page host binding call dropped: \(Self.maximumWaitingCalls) wait for their parse") }
@@ -337,26 +358,9 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         }
     }
 
-    /// A binding call, parsed off the caller's actor.
-    private nonisolated enum ParsedCall {
-        case call(ChromiumPageHostWire.Message, context: Int)
-        case refused
-        /// Another binding's call, or no binding call at all.
-        case other
-    }
-
-    /// The parse makes its result and keeps no reference to it, so the result is `sending`.
-    @concurrent
-    private nonisolated static func parse(_ json: String) async -> sending ParsedCall {
-        guard let call = ChromiumPageHostWire.BindingCall(event: json), call.name == bindingName else { return .other }
-        guard call.payload.utf8.count <= maximumPayloadBytes,
-              let message = ChromiumPageHostWire.Message(payload: call.payload) else { return .refused }
-        return .call(message, context: call.contextID)
-    }
-
     private func answer(_ message: ChromiumPageHostWire.Message, context: Int) async {
         guard let page else { return }
-        guard let sender = await sender(of: context) else {
+        guard let sender = await sender(of: context, keepsAsking: fireAndForget.contains(message.name)) else {
             // Answered as if from a subframe, the main frame's message was refused as untrusted and a
             // fire-and-forget one (input readiness) was lost without a word, so typing stayed held for
             // good. Dropped here instead; the page re-sends its readiness, and a call settles with null.
@@ -376,10 +380,20 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         }
         guard let handler, let seq = message.seq else { return }
         noteReached()
+        let epoch = documentEpoch
         let reply = await handler(request)
+        let large = reply as? ChromiumPageReply
+        defer { large?.gate?.open() }
         guard self.handler != nil else { return }
-        let expression = ChromiumPageHostWire.resolveExpression(seq: seq, reply: reply)
-        _ = try? await page.devTools("Runtime.evaluate", params: ["expression": expression, "contextId": context, "silent": true])
+        if let value = large?.value ?? reply.flatMap({ JSONValue(foundation: $0) }), !value.fits(PageScriptPipeline.inlineBudget) {
+            let id = message.json?["id"]?.doubleValue.flatMap(PageRouter.wireID) ?? 0
+            await ChromiumPageReply.send(value, seq: seq, id: id, context: context, page: page) {
+                self.handler != nil && self.documentEpoch == epoch
+            }
+        } else {
+            let expression = ChromiumPageHostWire.resolveExpression(seq: seq, reply: reply)
+            _ = try? await page.devTools("Runtime.evaluate", params: ["expression": expression, "contextId": context, "silent": true])
+        }
         answered += 1
     }
 
@@ -434,6 +448,29 @@ public final class ChromiumPageHostBridge: PageHostBridge {
 
     /// How many times the sender check is tried before its message is dropped.
     nonisolated static let senderTries = 3
+
+    /// The sender of a message the page sends once and never again (its first-paint report
+    /// `cmuxPagePainted`, its input readiness): asked again for ``fireAndForgetRounds`` more rounds, spaced by
+    /// ``fireAndForgetBackoff`` (each round follows a failed check), before the message is dropped. Dropped after one round,
+    /// the first-paint report was gone for good, the pane's document counted as never drawn, and the
+    /// loading state's give-up kept the cover over a live new chat for minutes (a page busy right
+    /// after its load: 192 s, 444 s, 2026-11-29). A call has its own retry (the page asks again).
+    func sender(of context: Int, keepsAsking: Bool) async -> ChromiumPageHostWire.Sender? {
+        if let sender = await sender(of: context) { return sender }
+        guard keepsAsking else { return nil }
+        var backoff = fireAndForgetBackoff
+        for _ in 0..<fireAndForgetRounds {
+            do { try await backoff.wait(owner: "page-host.sender-check") } catch { return nil }
+            guard page != nil else { return nil }
+            if let sender = await sender(of: context) { return sender }
+        }
+        return nil
+    }
+
+    /// How many further rounds a fire-and-forget message's sender check gets (tests set 0 or shorten the spacing).
+    var fireAndForgetRounds = 3
+    /// The spacing of those rounds: about 250 ms, 1 s, then 4 s, jittered, so pages that failed together never re-ask together.
+    var fireAndForgetBackoff = Backoff(initial: .milliseconds(250), maximum: .seconds(4), multiplier: 4)
 
     private func noteReached() {
         guard !reachedHost else { return }

@@ -17,14 +17,18 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (expired fetch fallback retained for reproducibility).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   cancel:
     name: Cancel runs on older heads
-    if: github.repository == 'manaflow-ai/cmux' && github.event.action == 'synchronize' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'no-janitor')
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    if: github.repository == 'manaflow-ai/cmux' && github.event.action == 'synchronize' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.event.pull_request.head.ref, 'rc/') && !startsWith(github.event.pull_request.head.ref, 'rc-dry/') && !contains(github.event.pull_request.labels.*.name, 'no-janitor') && vars.CI_CONTROLLER_SUPERSEDED_CANCEL != '1'
+    # GitHub-hosted on pull_request, like private-names and PR path routing: cmux-need-secret's one-job VMs
+    # queued this 17 s job p50 637 s, p95 1,545 s (174 runs, 2026-12-15 11:00-13:40Z) while hosted ubuntu-24.04
+    # started jobs in 3 s (p95 6 s). Its secrets are the CI pool Apps' REST budget (GH_TOKENS), not a signing or
+    # release key, and GitHub-hosted is GitHub's own runner, not an overflow vendor. Every pull_request attempt runs hosted, like the router (#84176). Leo, 2026-12-15: "faster and faster checks for everything".
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-need-secret' }} # github-hosted-required: a 17 s PR housekeeping job must not wait behind the one-job VM queue; only a non-pull_request caller keeps cmux-need-secret
     timeout-minutes: 3
     permissions:
       actions: write
@@ -33,16 +37,29 @@ jobs:
       # Three files over HTTP, not actions/checkout: a checkout of this repository, sparse or not, ran past the
       # job's 3 minutes on fsr and hetzner runners, and the cancelled check then held the pull request's land
       # (cmux#63869; tests/test_cancel_superseded_pr_runs.py names the runs).
+      # A fetch that fails leaves the job green with a warning and skips the cancel: this job is housekeeping, and
+      # its red held a land. cmux#81134 at 9e4c8b02 (2026-12-13, run 49092692798): raw.githubusercontent.com
+      # answered 429 past curl's 3 retries, "Cancel runs on older heads" went red at this step, and land-judge
+      # refused the PR on it; a rerun passed. Older heads' runs then go on until they finish or a later push cancels.
       - name: Fetch the cancel script
+        id: fetch
         run: |
           mkdir -p scripts/ci
           for name in cancel_superseded_pr_runs.py shed_superseded_runs.py deadline_http.py; do
-            curl -fsSL --retry 3 --retry-all-errors --max-time 20 -o "scripts/ci/$name" \
-              "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci/$name"
+            if ! curl -fsSL --retry 3 --retry-all-errors --max-time 20 -o "scripts/ci/$name" \
+              "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci/$name"; then
+              echo "::warning::could not fetch scripts/ci/$name; older heads' runs are not cancelled this push"
+              exit 0
+            fi
           done
+          echo "ok=1" >> "$GITHUB_OUTPUT"
 
       - name: Cancel this pull request's runs on older heads
+        if: steps.fetch.outputs.ok == '1'
         env:
+          # The CI pool Apps' tokens first, each its own hour; github.token (the repository's shared 1,000 an hour,
+          # spent at #65985's ios verify dispatch) last, held at its floor (the script's GITHUB_TOKEN_FLOOR).
+          GH_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}

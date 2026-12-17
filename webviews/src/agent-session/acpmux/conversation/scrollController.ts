@@ -34,8 +34,20 @@ const TRACE_CAP = 20_000;
 
 const traceLog = () => (globalThis as { __cmuxScrollTrace?: Trace }).__cmuxScrollTrace;
 
+/// Writes through here per scroller: an offset read before the last write is still the offset while
+/// this count holds (`scrollWrites`).
+const writes = new WeakMap<object, number>();
+
+/** How many writes this scroller's offset has taken. An offset read and the count taken with it stay the
+ * scroller's offset until the count moves or a frame scrolls it (the reader's own scroll lands at the
+ * frame's start, before its scroll event). */
+export function scrollWrites(node: object): number {
+  return writes.get(node) ?? 0;
+}
+
 /** Writes the scroller's offset. It reads nothing back unless tracing, so it forces no layout. */
 export function writeScrollTop(node: Node, top: number, writer: ScrollWriter): void {
+  writes.set(node, (writes.get(node) ?? 0) + 1);
   const log = traceLog();
   if (!Array.isArray(log) || log.length >= TRACE_CAP) {
     node.scrollTop = top;

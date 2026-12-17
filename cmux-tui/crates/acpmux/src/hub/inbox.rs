@@ -167,6 +167,12 @@ pub(super) use admit::codex_unanswered;
 pub(super) mod deadline;
 #[path = "inbox_fold.rs"]
 mod fold;
+#[path = "inbox_persons.rs"]
+mod persons;
+use persons::{capped, first_work_waits, prompt_waits};
+pub(super) use persons::{
+    notice_held, persons_prompt, persons_prompt_waits, persons_turn, persons_turn_steer_refused,
+};
 #[path = "inbox_point.rs"]
 pub(super) mod inbox_point;
 #[path = "inbox_page_rule.rs"]
@@ -175,15 +181,19 @@ pub(super) mod page_rule;
 pub(super) mod reader;
 #[path = "inbox_restore.rs"]
 mod restore;
+#[path = "inbox_shown.rs"]
+mod shown;
+use shown::display_sender_name;
+pub(crate) use shown::{address_of_shown, readdress};
 #[path = "inbox_ride_along.rs"]
 mod ride_along;
 #[path = "inbox_surge.rs"]
 mod surge;
 #[path = "inbox_topic.rs"]
 mod topics;
+use super::queue::closed_error;
 use crate::prompt_class::PromptClass;
-use std::sync::Weak;
-use std::sync::atomic::Ordering;
+use std::sync::{Weak, atomic::Ordering};
 pub(super) use topics::topic as surge_topic;
 
 /// The provenance kind of a notice.
@@ -199,16 +209,24 @@ pub const WAKE_DEBOUNCE_MS: u64 = 2_000;
 /// How long a warm idle chat holds a waking result it did not ask to steer by ([`holds_wake`]: a
 /// lane's report, a task's result, a land verdict), so whatever else comes meanwhile (another
 /// report, a background task's end, the person's prompt) goes in with it as ONE turn. Leo,
-/// 2026-11-26: "us not getting fucking swamped by our own fucking wake-ups, our own tool calls".
+/// 2026-11-26: "us not getting swamped by our own wake-ups, our own tool calls".
 /// One lane VM, 24 h: 1,459 `[inbox]` wake turns, 1,040 with no blocker, and 384 of those had
 /// another turn start within the next 5 minutes. It ends by the prompt cache's expiry
 /// (`cold_wake::cache_expires_at`), so the turn it starts still reads warm; a result's own
 /// deadline (15 minutes) is later still.
 pub const WARM_HOLD_MS: u64 = 5 * 60 * 1000;
+/// Whether a notice's answer says its agent process no longer had the chat's conversation
+/// (`-32602 unknown session <agent session id>`): the prompt was written, but no model read it.
+/// 2026-12-08: eight Codex chats on one machine answered their inbox notice so after their agent
+/// restarted without loading its conversation, and each notice was logged answered with that
+/// error, so the other agents' messages it carried were dropped; `acpmux retry` of the same
+/// notice went in. Its messages now wait again and go in on the refused notice's backoff.
+pub(super) fn agent_lost_conversation(result: &super::queue::Answer) -> bool {
+    matches!(result, Err(e) if e.code == -32602 && e.message.starts_with("unknown session"))
+}
+
 /// A notice the chat refused is tried again no sooner than this.
 pub const REFUSED_RETRY_MS: u64 = 30_000;
-/// How long a message that wakes no one waits in an idle chat, or FYIs alone wait for a running
-/// turn, before a notice brings them anyway.
 /// The minimum interval between turns started solely to carry FYIs. Keeping the
 /// interval at fifteen minutes bounds a quiet coordinator to at most four
 /// notice turns per hour while urgent classes still wake immediately.
@@ -233,6 +251,8 @@ const NEWEST_BYTES: usize = 8 * 1024;
 const NEWEST_TOTAL_BYTES: usize = 32 * 1024;
 /// Messages a chat keeps in memory; the oldest read ones go first (the log keeps them all).
 pub(super) const KEEP: usize = 500;
+/// Message text bytes a chat keeps in memory, as [`KEEP`].
+pub(super) const KEEP_BYTES: usize = 2 * 1024 * 1024;
 /// The client a notice goes under.
 const CLIENT: &str = "acpmux";
 
@@ -243,18 +263,17 @@ pub(super) struct Item {
     pub(super) prompt_id: String,
     /// The notice that carried it, once one went in: a resend answers with its outcome.
     pub(super) notice: Option<String>,
-    /// That notice's answer, once it ended (an `inbox_answered` record): a resend's answer.
-    pub(super) answered: Option<super::queue::Answer>,
+    /// That notice's answer, once it ended (an `inbox_answered` record), one shared by its messages.
+    pub(super) answered: Option<std::sync::Arc<super::queue::Answer>>,
     pub(super) thread: String,
     /// Its sender's name, and its session when it has one here (`sender_session`).
     pub(super) from: String,
     pub(super) from_session: Option<String>,
-    /// The session that asked, as the daemon bound the send (`question_replies::asker_of`): the
-    /// only one its reply goes back to. None for a sender no caller token proved.
+    /// The session that sent it, as the daemon bound the send (`question_replies::asker_of`).
+    /// None for a sender no caller token proved.
     pub(super) asker: Option<String>,
-    /// Additive, daemon-derived sender identity. Old records derive this on restore and are not
-    /// rewritten.
-    pub(super) sender: Value,
+    /// Additive, daemon-derived sender identity, shared (`intern_sender`); old records derive it.
+    pub(super) sender: std::sync::Arc<Value>,
     pub(super) class: PromptClass,
     /// A report of work this chat gave (a lane's report, a task's result): it wakes the chat
     /// as its parent's action does.
@@ -264,6 +283,13 @@ pub(super) struct Item {
     pub(super) waited: bool,
     /// The sender requested the receiver's cold batch with `--gather`.
     pub(super) gather: bool,
+    /// Its `_meta.acpmux.supersede` key: a later message of its sender under the same key
+    /// replaces it while no notice carried it ([`Hub::inbox_accept`]), as the queue's supersede
+    /// replaces a waiting prompt (`supersede.rs`).
+    pub(super) supersede: Option<String>,
+    /// A time watch's wake (`cold_wake.rs` `due_wake`): it was due when it came, so it waits
+    /// for no cold batch, only the burst window, as a blocker does.
+    pub(super) watch_due: bool,
     pub(super) at: u64,
     /// The sender's own deadline (`acpmux send --within`), which tightens its class's
     /// ([`Item::due`]).
@@ -289,42 +315,9 @@ pub(super) struct Item {
     answer: Option<Waiter>,
     /// Its sender's caller waits for the reply and prints it (`PromptOptions::reply_reader`):
     /// `true` once that caller left. None for a send nobody reads the reply of (`--no-wait`, the
-    /// outbox, a restored message): its notice says no one waits, and a question's reply goes
-    /// back to its asker (`question_replies.rs`).
+    /// outbox, a restored message): its notice says no one waits, and the receiver answers with
+    /// the send tool (`question_replies.rs`).
     pub(super) reader: Option<tokio::sync::watch::Receiver<bool>>,
-}
-
-#[cfg(test)]
-impl Item {
-    /// Message `prompt_id` from agent `from`, that a notice carries now.
-    pub(super) fn carried(prompt_id: &str, from: &str, text: &str) -> Self {
-        Self {
-            surge_held: false,
-            verdict: None,
-            prompt_id: prompt_id.to_owned(),
-            notice: None,
-            answered: None,
-            thread: format!("from:{from}"),
-            from: from.to_owned(),
-            from_session: None,
-            asker: None,
-            sender: crate::prompt_provenance::sender_record(None, None, None),
-            class: PromptClass::Result,
-            report: false,
-            waited: false,
-            gather: false,
-            at: now_ms(),
-            within: None,
-            text: text.to_owned(),
-            details: None,
-            tool_notice: None,
-            fire: false,
-            noticed: true,
-            read: false,
-            answer: None,
-            reader: None,
-        }
-    }
 }
 
 /// The waiting `session/prompt` of an inbox message.
@@ -345,9 +338,6 @@ pub struct Inbox {
     surge_rate: surge::SurgeRate,
     surge_counts: Arc<StdMutex<surge::Counts>>,
     pub(super) items: Vec<Item>,
-    /// Replies to questions no caller waits for: due under the prompt that carries them until
-    /// its turn is known, then sent to their askers when that turn ends (`question_replies.rs`).
-    pub(super) replies_due: Vec<super::question_replies::ReplyDue>,
     /// The notice in flight: its prompt id and the messages it carries. None goes after it until
     /// it ends, or, a turn of its own, until its prompt is written to the agent.
     pub(super) in_flight: Option<(String, Vec<String>)>,
@@ -466,13 +456,21 @@ pub(super) enum Unsend {
 /// it as that agent message: the app's reply in place answers its `user_message`
 /// (`app_reply_fits`). In the inbox it became a notice, so a reply in place was refused, a send to
 /// a chat that cannot run said delivered, and a send to an idle chat ran no turn.
+///
+/// A tool's notice under a supersede key (`tool_notice`, `acpmux send --notice --supersede K`) is
+/// one: the inbox keeps the key's meaning (`take_superseded` in `inbox_admit.rs`), the sender's
+/// newer message under it replacing the older one no notice carried yet. Kept in the queue, its class meant nothing: an
+/// FYI ran a turn of its own in an idle chat within seconds (the land queue's "was handed to ...
+/// and no verdict has come back" lines, 48 such turns in 24 h on one host, 2026-11-29; Leo, on
+/// the goal: "not getting swamped by our own wake-ups, our own tool calls").
 pub(crate) fn plain_send(
     team: bool,
     supersede: bool,
     steer_only: bool,
     given_provenance: bool,
+    tool_notice: bool,
 ) -> bool {
-    !team && !supersede && !steer_only && !given_provenance
+    !team && (!supersede || tool_notice) && !steer_only && !given_provenance
 }
 
 /// Whether a `session/prompt` is a watch's wake (`_meta.acpmux.watchId`, `watch_timers.rs`
@@ -766,30 +764,6 @@ fn display_sender(sender: &Value, fallback: &str) -> String {
     }
 }
 
-fn display_sender_name(sender: &Value, fallback: &str) -> String {
-    if let Some(name) = relayed_name(sender) {
-        return name;
-    }
-    let label = sender.get("label").and_then(Value::as_str).filter(|v| !v.is_empty());
-    let declared = sender.get("labelDeclared").and_then(Value::as_bool) == Some(true);
-    let authenticated = sender.get("authenticated").and_then(Value::as_bool) == Some(true);
-    // A name this host's sender token proved (`sender_token.rs`) is no self-declared label.
-    let token = sender.get(crate::sender_token::VERIFIED_BY_KEY).and_then(Value::as_str)
-        == Some(crate::sender_token::VERIFIED_BY);
-    match (label, declared, authenticated) {
-        (Some(label), true, false) if token => label.to_owned(),
-        (Some(label), true, false) => format!("{label} (self-declared, unauthenticated)"),
-        (Some(label), true, true) if fallback.is_empty() => label.to_owned(),
-        (Some(label), true, true) => format!("{fallback} (label: {label})"),
-        // A session with a given name reads by it, with the name it was known by
-        // (`Mango · HOST/NAME`, `prompt_provenance::display_label`).
-        _ => crate::prompt_provenance::display_label(
-            sender.get("displayName").and_then(Value::as_str),
-            fallback,
-        ),
-    }
-}
-
 fn thread_sender(provenance: Option<&Value>, sender: &str) -> String {
     let identity = crate::prompt_provenance::sender_record(
         provenance,
@@ -1030,7 +1004,7 @@ pub(super) fn render_read(items: &[&Item], summaries: &reader::Summaries) -> (St
             "preview": last.map(|i| preview(&i.text)), "newestAt": newest(list),
         });
         if let Some(last) = last.filter(|item| item.sender.is_object()) {
-            part.set("sender", last.sender.clone());
+            part.set("sender", Value::clone(&last.sender));
         }
         if let Some(s) = summary(list) {
             part.set("summary", json!(s.line));
@@ -1070,7 +1044,7 @@ pub(super) fn render_read(items: &[&Item], summaries: &reader::Summaries) -> (St
                     let mut m =
                         json!({"promptId": i.prompt_id, "from": shown, "at": i.at, "text": i.text});
                     if i.sender.is_object() {
-                        m.set("sender", i.sender.clone());
+                        m.set("sender", Value::clone(&i.sender));
                     }
                     if let Some(notice) = &i.tool_notice {
                         m.set("notice", notice.clone());
@@ -1341,29 +1315,19 @@ pub(super) fn reader_waits(item: &Item) -> bool {
         && item.reader.as_ref().is_some_and(|ended| !*ended.borrow())
 }
 
-/// Whether the reply to `item` goes back to its asker when the turn ends
-/// (`question_replies.rs`): a question or a block from a session here that no caller waits for.
-pub(super) fn reply_goes_back(item: &Item) -> bool {
-    asks_a_session(item) && !reader_waits(item)
-}
-
-/// A question or a block from a session here the daemon bound the send to (`Item::asker`), not
-/// a report.
-fn asks_a_session(item: &Item) -> bool {
-    matches!(item.class, PromptClass::Question | PromptClass::Block)
-        && item.asker.is_some()
-        && !item.from.is_empty()
-        && !item.report
-}
-
 /// The line a notice ends with that says how its senders get an answer, or None when none can:
-/// a sender that waits gets this turn's reply; a question nobody waits for gets it too, sent back
-/// when the turn ends; another session, `inbox_reply` or `acpmux send`; a subagent only the reply
-/// to its own send. Without it the round-2 eval's receiver tried its harness's own SendMessage,
-/// failed, and answered with apologies.
+/// a sender that waits gets this turn's reply; any other session, `inbox_reply` or the send tool
+/// (`acpmux send`); a subagent only the reply to its own send. Without it the round-2 eval's
+/// receiver tried its harness's own SendMessage, failed, and answered with apologies.
+///
+/// A question nobody waits for is answered with the send tool too, never with the turn's text:
+/// that text is the chat's own, drawn in its pane as if to the person who reads it. Leo,
+/// 2026-12-09, reading a coordinator's answer to another agent in its chat: "idk why you're
+/// sending this in the thing to me tho instead of just purely as the acpmux send". So the turn
+/// ends silently, or with one line for the person when something changed for them
+/// ([`SILENT_END`]).
 fn reply_hint(items: &[&Item]) -> Option<String> {
     let mut waiting: Vec<String> = Vec::new();
-    let mut sent_back: Vec<String> = Vec::new();
     let mut later: Vec<String> = Vec::new();
     let mut leads: Vec<String> = Vec::new();
     fn add(list: &mut Vec<String>, name: String) {
@@ -1380,8 +1344,6 @@ fn reply_hint(items: &[&Item]) -> Option<String> {
         };
         if reader_waits(item) {
             add(&mut waiting, shown());
-        } else if reply_goes_back(item) {
-            add(&mut sent_back, shown());
         } else if session && sub.is_none() {
             add(&mut later, item.from.clone());
         }
@@ -1396,13 +1358,6 @@ fn reply_hint(items: &[&Item]) -> Option<String> {
             waiting.join(", ")
         ));
     }
-    if !sent_back.is_empty() {
-        parts.push(format!(
-            "End your turn with your answer: acpmux sends this turn's reply to {} when it ends; \
-             do not send it yourself as well.",
-            sent_back.join(", ")
-        ));
-    }
     for name in &later {
         parts.push(format!(
             "To answer {name}, inbox_reply or the send tool (to: \"{name}\"); `acpmux send \
@@ -1415,92 +1370,19 @@ fn reply_hint(items: &[&Item]) -> Option<String> {
              reaches {lead} itself."
         ));
     }
+    if !later.is_empty() || !leads.is_empty() {
+        parts.push(SILENT_END.to_owned());
+    }
     (!parts.is_empty()).then(|| {
         format!("Reply with acpmux, not your harness's own messaging: {}", parts.join(" "))
     })
 }
 
-/// Whether the person's (or any) prompt waits in the queue: no notice steers into the running
-/// turn then, so it is never held up behind them. One a failed turn holds or that waits for the
-/// owner (`QueuedPrompt::aside`) runs nothing, so it holds no notice back.
-fn prompt_waits(session: &Session) -> bool {
-    session.queue.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|q| !q.aside())
-}
-
-/// Whether one of the person's prompts waits in the queue (not held, no agent's message): no other
-/// agent's steer goes into the running turn then (`turns.rs`), so the turn can end for it.
-/// Other agents' messages waiting do not hold one: they never held each other up.
-pub(super) fn persons_prompt_waits(session: &Session) -> bool {
-    let queue = session.queue.lock().unwrap_or_else(|e| e.into_inner());
-    queue.iter().any(|q| !q.aside() && q.run.agent.is_none())
-}
-
-/// Whether a chat's first work waits in its queue ([`FIRST_WORK`] on its provenance), as one a
-/// person's prompt went ahead of does, and one a restart rebuilt with no hold of its own.
-fn first_work_waits(session: &Session) -> bool {
-    let queue = session.queue.lock().unwrap_or_else(|e| e.into_inner());
-    queue.iter().any(|q| !q.aside() && is_first_work(q.run.provenance.as_ref()))
-}
-
-/// Whether a prompt is the person's own (module docs): no other agent's message, and none of
-/// acpmux's own prompts (a notice, a digest, the turn cap's notice, a subagent's retry, a cut
-/// turn's continuation, the cache compaction), whose turns take notices and steers as before.
-pub(super) fn persons_prompt(agent: Option<&str>, provenance: Option<&Value>) -> bool {
-    let kind = provenance.and_then(|p| p.get("kind")).and_then(Value::as_str);
-    let auto_resume = matches!(
-        kind,
-        Some(
-            "auto_resume"
-                | super::idle::cache_compact::KIND
-                | super::cold_wake::KIND
-                | super::plan_first::GO_KIND
-        )
-    );
-    agent.is_none()
-        && !auto_resume
-        && !is_notice(provenance)
-        && !super::digest::inbox_digest::is_digest(provenance)
-        && !super::turn_cap::is_notice(provenance)
-        && !super::subagent_retry::is_retry(provenance)
-        && !is_subagent_resume(provenance)
-}
-
-/// Whether a prompt is the Resume of a stopped subagent (`subagent_resume.rs`): acpmux's own ask
-/// of the chat's agent, never the person's words.
-fn is_subagent_resume(provenance: Option<&Value>) -> bool {
-    provenance.and_then(|p| p.get("kind")).and_then(Value::as_str)
-        == Some(super::subagent_resume::PROVENANCE_KIND)
-}
-
-/// Whether the running turn is one the person's own prompt started: no notice and no other
-/// agent's steer goes into it (module docs).
-pub(super) fn persons_turn(session: &Session) -> bool {
-    session.turn().is_some_and(|t| t.persons)
-}
-
-/// The refusal of another agent's steer-only prompt while the person's own turn runs (module
-/// docs): it goes in after that turn, as a turn of its own.
-pub(super) fn persons_turn_steer_refused() -> RpcError {
-    RpcError::invalid_params(
-        "steer.unavailable: the person's own turn runs; another agent's message goes in after it, as a turn of its own, so send without steer-only to queue",
-    )
-    .with_data(json!({"reason": "steer.unavailable", "turnCap": false, "personsTurn": true}))
-}
-
-/// Whether a notice may not steer into the running turn now: a prompt waits, the person's own
-/// prompt started the turn, or the turn is past its cap (`turns.rs` checks it again at dispatch).
-pub(super) fn notice_held(session: &Session) -> bool {
-    let turn = session.turn();
-    prompt_waits(session)
-        || review_box(session)
-        || turn.as_ref().is_some_and(|t| t.persons)
-        || turn.is_some_and(|t| capped(&session.meta(), t.started_at, now_ms()))
-}
-
-/// Whether the session's running turn is past its cap.
-fn capped(meta: &SessionMeta, started_at: u64, now: u64) -> bool {
-    super::turn_cap::turn_cap_ms(meta).is_some_and(|cap| now.saturating_sub(started_at) >= cap)
-}
+/// How a turn that answers another agent with the send tool ends ([`reply_hint`]): its text
+/// reaches no agent, and the person reads it as said to them.
+pub(super) const SILENT_END: &str = "Your turn's text goes to no agent: the person reads it \
+as said to them. Then end your turn silently, or with one line for the person only if something \
+changed for them.";
 
 /// What the inbox does now.
 #[derive(Clone, Copy)]
@@ -1562,26 +1444,6 @@ impl Hub {
                     waiters.push((item.prompt_id.clone(), answer));
                 }
             }
-            // A question nobody may wait for: the turn this notice reaches answers its asker,
-            // unless its caller reads the reply on the send then (`question_replies.rs`).
-            let due: Vec<_> = inbox
-                .items
-                .iter()
-                .filter(|i| ids.contains(&i.prompt_id) && asks_a_session(i))
-                .filter_map(|i| {
-                    let sub = i.sender.get("subagent").filter(|s| s.is_object()).cloned();
-                    let mut due = super::question_replies::ReplyDue::pending(
-                        &notice_id,
-                        i.asker.clone()?,
-                        sub,
-                    );
-                    due.reader = i.reader.clone();
-                    Some(due)
-                })
-                .collect();
-            for d in due {
-                super::question_replies::keep_due(&mut inbox, d);
-            }
             inbox.in_flight = Some((notice_id.clone(), ids.clone()));
             let carry = Carry { notice: notice_id.clone(), ids: ids.clone(), steer, waiters };
             inbox.carrying.push(carry);
@@ -1617,8 +1479,20 @@ impl Hub {
         ids: &[String],
         result: super::queue::Answer,
     ) {
+        // A transport failure is only the cut turn's first result: its automatic continuation
+        // still owns the notice's answer. Keep the written notice and its waiters until that
+        // continuation finishes, otherwise the inbox reports the failure and drops the carried
+        // messages before the retry can answer them.
+        let continuation = result.is_err() && self.continuation_pending(session);
         let answered = {
             let mut inbox = session.inbox();
+            if continuation && inbox.written.iter().any(|id| id == notice_id) {
+                if inbox.in_flight.as_ref().is_some_and(|(id, _)| id == notice_id) {
+                    inbox.in_flight = None;
+                }
+                inbox.settled.notify_waiters();
+                return;
+            }
             if inbox.in_flight.as_ref().is_some_and(|(id, _)| id == notice_id) {
                 inbox.in_flight = None;
             }
@@ -1630,18 +1504,20 @@ impl Hub {
             // Read under the inbox's lock, as `inbox_accept` reads it: a chat closed since
             // answers its waiting senders here, else `inbox_closed` did or will.
             let closed = super::queue::closing(session);
-            if went_in {
+            // Written, but the agent never read it: no answer of the model's, so its messages
+            // wait again as for a notice that did not go in (`agent_lost_conversation`).
+            if went_in && !agent_lost_conversation(&result) {
                 inbox.refused_at = 0;
                 inbox.refusals = 0;
-                let answer = if closed { Err(super::queue::closing_error()) } else { result };
+                let answer = Arc::new(if closed { Err(closed_error(session)) } else { result });
                 for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
                     item.answered = Some(answer.clone());
                 }
                 for (_, waiter) in waiters {
-                    waiter.send_replace(Some(answer.clone()));
+                    waiter.send_replace(Some(super::queue::Answer::clone(&answer)));
                 }
                 inbox.settled.notify_waiters();
-                Some(answer)
+                Some(Arc::unwrap_or_clone(answer))
             } else if super::steer_end::is_stopped_steer_refused(&result) {
                 // A Stop kept it out of its turn, or took it back unread: no refusal of the agent's,
                 // so no backoff; it goes in as the next turn (`inbox_review`).
@@ -1653,7 +1529,7 @@ impl Hub {
                     match inbox.items.iter_mut().find(|i| i.prompt_id == id) {
                         Some(item) if !closed => item.answer = Some(waiter),
                         _ => {
-                            waiter.send_replace(Some(Err(super::queue::closing_error())));
+                            waiter.send_replace(Some(Err(closed_error(session))));
                         }
                     }
                 }
@@ -1671,7 +1547,7 @@ impl Hub {
                     match inbox.items.iter_mut().find(|i| i.prompt_id == id) {
                         Some(item) if !closed => item.answer = Some(waiter),
                         _ => {
-                            waiter.send_replace(Some(Err(super::queue::closing_error())));
+                            waiter.send_replace(Some(Err(closed_error(session))));
                         }
                     }
                 }
@@ -1692,8 +1568,6 @@ impl Hub {
                 self.turn_cap_recheck(session);
             }
         }
-        // Its questions that reached no turn get no reply (`question_replies.rs`).
-        self.question_replies_settled(session, notice_id, answered.is_some());
         if let Some(answer) = answered {
             let mut msg = json!({"noticePromptId": notice_id, "promptIds": ids});
             match answer {
@@ -1707,6 +1581,29 @@ impl Hub {
             self.append(session, "mux", "inbox_answered", msg);
         }
         self.inbox_review(session);
+    }
+
+    /// Settles an inbox notice after one of its automatic continuation attempts. The original
+    /// notice id is the continuation's `auto_resume` root prompt id, so attempts can keep the
+    /// same carried messages until the retry chain finally succeeds or ends.
+    pub(super) fn inbox_auto_resume_done(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        notice_id: &str,
+        result: super::queue::Answer,
+    ) {
+        if !notice_id.starts_with(NOTICE_ID_PREFIX) {
+            return;
+        }
+        let ids = session
+            .inbox()
+            .carrying
+            .iter()
+            .find(|carry| carry.notice == notice_id)
+            .map(|carry| carry.ids.clone());
+        if let Some(ids) = ids {
+            self.notice_done(session, notice_id, &ids, result);
+        }
     }
 
     /// A notice's own turn that a restart adopted ended (`hosts.rs` `recover_work`): the
@@ -1744,11 +1641,11 @@ impl Hub {
         let Some(ids) = ids.filter(|ids| scanned.is_ok() && !answered && !ids.is_empty()) else {
             return;
         };
-        let answer = if super::queue::closing(session) {
-            Err(super::queue::closing_error())
+        let answer = Arc::new(if super::queue::closing(session) {
+            Err(closed_error(session))
         } else {
             result.clone()
-        };
+        });
         {
             let mut inbox = session.inbox();
             for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
@@ -1757,7 +1654,7 @@ impl Hub {
             inbox.settled.notify_waiters();
         }
         let mut msg = json!({"noticePromptId": notice_id, "promptIds": ids});
-        match answer {
+        match Arc::unwrap_or_clone(answer) {
             Ok(answer) => {
                 msg.set("answer", answer);
             }
@@ -1836,19 +1733,12 @@ impl Hub {
 
     /// A turn ended (`finish_turn`, `fail_unstarted_turn`): a refusal during it no longer holds
     /// the next try back.
-    /// `turn_id` and `turn` name the turn that ended; `started`: its agent got its prompt.
-    pub(super) fn inbox_turn_ended(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        turn_id: &str,
-        turn: u64,
-        started: bool,
-    ) {
+    /// `started`: its agent got its prompt.
+    pub(super) fn inbox_turn_ended(self: &Arc<Self>, session: &Arc<Session>, started: bool) {
         // Not when its agent never got its prompt (`refused_retry_at`).
         if started {
             session.inbox().refused_at = 0;
         }
-        self.question_replies_turn_ended(session, turn_id, turn, started);
         self.inbox_review(session);
     }
 
@@ -1860,7 +1750,7 @@ impl Hub {
         let waiting: Vec<Waiter> = carried.collect();
         let held = inbox.items.iter_mut().filter_map(|i| i.answer.take());
         for answer in waiting.into_iter().chain(held.collect::<Vec<_>>()) {
-            answer.send_replace(Some(Err(super::queue::closing_error())));
+            answer.send_replace(Some(Err(closed_error(session))));
         }
         inbox.settled.notify_waiters();
     }
@@ -1927,7 +1817,7 @@ impl Hub {
             .with_data(json!({"reason": "inbox.no_sender"})));
         };
         let target = self.resolve(&to)?;
-        let name = session.meta().name;
+        let name = session.read_meta(|m| m.name.clone());
         let prompt_id = uuid::Uuid::now_v7().to_string();
         let provenance = crate::prompt_provenance::session_message(&session.id, &name, &target.id);
         // A thread named by its sender's key here is named by ours there.
@@ -1973,9 +1863,15 @@ fn answered_record(msg: &Value) -> Option<(String, super::queue::Answer)> {
     Some((notice, Err(error)))
 }
 
-/// Keeps at most [`KEEP`] messages: the oldest read and noticed ones go first.
+/// Keeps at most [`KEEP`] messages and [`KEEP_BYTES`] of text: the oldest read ones go first,
+/// then, while the chat is still past either bound, the oldest ones a notice carried into a turn
+/// that ended (answered `Ok`), read or not. A notice that carried a message and was answered is
+/// the agent having had it. Before, a long chat whose messages all went in by notice never
+/// trimmed: its inbox, its inbox point and the daemon memory holding them grew with each message.
 fn trim(inbox: &mut Inbox) {
-    if inbox.items.len() <= KEEP {
+    let weight = |i: &Item| i.text.len();
+    let mut bytes = inbox.items.iter().map(weight).sum::<usize>();
+    if inbox.items.len() <= KEEP && bytes <= KEEP_BYTES {
         return;
     }
     // A message a notice carries that has not gone in yet may be new again: never trimmed.
@@ -1986,30 +1882,39 @@ fn trim(inbox: &mut Inbox) {
         .chain(inbox.carrying.iter().map(|c| &c.ids))
         .flat_map(|ids| ids.iter().cloned())
         .collect();
-    let gone = |i: &Item| {
+    let gone = |i: &Item, unread: bool| {
         i.surge_held
-            || (i.read && i.noticed && i.answered.is_some() && !carried.contains(&i.prompt_id))
+            || (i.noticed
+                && (i.read || (unread && matches!(i.answered.as_deref(), Some(Ok(_)))))
+                && i.answered.is_some()
+                && !carried.contains(&i.prompt_id))
     };
-    // The oldest `excess` messages that may go, in one pass. One `Vec::remove` each moved every
-    // later message, so restoring a long inbox cost its length squared.
-    let mut excess = inbox.items.len() - KEEP;
-    let items = std::mem::take(&mut inbox.items);
-    let mut kept = Vec::with_capacity(items.len() - excess);
-    for item in items {
-        if excess > 0 && gone(&item) {
-            excess -= 1;
-            // The archive reader and resend ledger still resolve an evicted held post.
-            if item.surge_held {
-                inbox.archive_pending.push(fold::archive_line(&item));
-                inbox.held_evicted.insert(item.thread);
-            } else {
-                inbox.trimmed.insert(item.prompt_id);
-            }
-        } else {
-            kept.push(item);
+    let mut excess = inbox.items.len().saturating_sub(KEEP);
+    // Read ones first; carried and answered ones only while still past a bound.
+    for unread in [false, true] {
+        if excess == 0 && bytes <= KEEP_BYTES {
+            break;
         }
+        // The oldest messages that may go, in one pass (`Vec::remove` each was quadratic).
+        let items = std::mem::take(&mut inbox.items);
+        let mut kept = Vec::with_capacity(items.len());
+        for item in items {
+            if (excess > 0 || bytes > KEEP_BYTES) && gone(&item, unread) {
+                excess = excess.saturating_sub(1);
+                bytes = bytes.saturating_sub(weight(&item));
+                // The archive reader and resend ledger still resolve an evicted held post.
+                if item.surge_held {
+                    inbox.archive_pending.push(fold::archive_line(&item));
+                    inbox.held_evicted.insert(item.thread);
+                } else {
+                    inbox.trimmed.insert(item.prompt_id);
+                }
+            } else {
+                kept.push(item);
+            }
+        }
+        inbox.items = kept;
     }
-    inbox.items = kept;
 }
 
 #[path = "inbox_team_page.rs"]
@@ -2022,4 +1927,4 @@ mod tests;
 /// The kinds a resent inbox message's answer is read from (`Hub::logged_inbox_answer`): each is in
 /// `store` `KEYED_KINDS`, so the read takes the chat's held heads (a test keeps them there).
 pub(crate) const INBOX_ANSWER_KINDS: &[&str] =
-    &["inbox", "inbox_noticed", "inbox_answered", "inbox_removed"];
+    &["inbox", "inbox_noticed", "inbox_returned", "inbox_answered", "inbox_removed"];

@@ -99,6 +99,67 @@ class Seed:
         return {"workspace": key, "tab": focus.get("tab"), "page": page, "top_page": keys.get("topPage"),
                 "home": keys.get("topPage") == "home" or page == "home-dock", "windows": len(top.get("windows") or [])}
 
+    def front_is_terminal(self):
+        """Whether the focused tab is a live terminal tab the daemon made (snapshot.get `kind` "terminal", no store page).
+        A new tab's stand-in (ProvisionalTab, id `pending_tab_`) is `kind` "terminal" from the key's turn, before the
+        daemon has the tab, and rolls back if the daemon refuses: 2026-11-30 step e380f7838a1970e788838a65 (startup_loop
+        at 198bf49d) passed this seed after newSurface, and floor1's relaunch restored no terminal tab at all (the seeded
+        workspace held only its conversation tab). Only a daemon tab (`tab_`) survives the quit, so only it counts."""
+        top = self.topology()
+        focused = (top.get("focus") or {}).get("tab")
+        found = []
+
+        def walk(node):
+            if isinstance(node, dict):
+                if focused and node.get("id") == focused:
+                    found.append(node)
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value)
+        walk(top.get("workspaces") or [])
+        return any(t.get("kind") == "terminal" and not t.get("page") and not t.get("dead")
+                   and not str(t.get("id", "")).startswith("pending_tab_") for t in found)
+
+    @staticmethod
+    def tabs_of(top):
+        """Every tab node (an id starting `tab_` or `pending_tab_`) in a snapshot.get topology, for a failure's census."""
+        found = []
+
+        def walk(node):
+            if isinstance(node, dict):
+                if str(node.get("id", "")).startswith(("tab_", "pending_tab_")):
+                    found.append(node)
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value)
+        walk(top.get("workspaces") or [])
+        return found
+
+    def new_workspace(self, window):
+        """workspace.newAtBottom, untargeted; where the app refuses it as disabled, again targeted at a workspace.
+
+        The action targets a workspace, and with Home in front no workspace is focused, so the untargeted run is
+        disabled. 2026-12-10 to 12-15: every launch-ready front=home step (36 of 36, every 2 h) failed its prime with
+        "workspace.newAtBottom is disabled right now", so no front=home row was ever measured. The target only names
+        the action's object: the workspace still goes to the bottom, and the caller moves it to its window."""
+        try:
+            return self.action("workspace.newAtBottom")
+        except RuntimeError as err:
+            if "'disabled'" not in str(err):
+                raise
+        top = self.topology()
+        members = self.members(window)
+        ids = [w.get("id") for w in top.get("workspaces") or [] if str(w.get("id", "")).startswith("ws_")]
+        anchor = next((w for w in ids if w in members), None) or next(iter(ids), None)
+        if not anchor:
+            raise RuntimeError("workspace.newAtBottom is disabled and no workspace exists to target it at")
+        self.row["new_workspace_targeted"] = self.row.get("new_workspace_targeted", 0) + 1
+        return self.action("workspace.newAtBottom", target=f"workspace:{anchor}")
+
     def window_ids(self):
         return [w.get("id") for w in self.topology().get("windows") or [] if w.get("id")]
 
@@ -167,7 +228,7 @@ class Seed:
                 # Creating/moving with focus=True makes this window key. Finish in the window whose Home already
                 # exists, so the final home.show cannot create an extra workspace after filling to the exact total.
                 window = prepared_front
-            created = [c for c in self.action("workspace.newAtBottom").get("created") or [] if str(c).startswith("ws_")]
+            created = [c for c in self.new_workspace(window).get("created") or [] if str(c).startswith("ws_")]
             if len(created) != 1:
                 raise RuntimeError(f"workspace.newAtBottom (workspace {index + 1}) created {created}, not one workspace")
             workspace = created[0]
@@ -181,8 +242,19 @@ class Seed:
             counts[window] += 1
         if self.front_mode == "home":  # --front tab: the last workspace's terminal tab stays in front
             self.action("home.show")
-        elif self.front == "chat":  # --front chat: a new agent chat tab in the last workspace stays in front
+        elif self.front_mode == "chat":  # --front chat: a new agent chat tab in the last workspace stays in front
             self.chat()
+        elif self.front_mode == "tab" and not self.front_is_terminal():
+            # workspace.newAtBottom copies the anchor workspace's first-tab kind (WorkspaceVerbHandlers.firstTab): where
+            # the first workspace opens an agent chat, the seeded workspace held only a conversation tab. 2026-11-30 step
+            # d00331fd0bea028ace713614 (startup_loop): "no terminal tab restored to keep in front". --front tab means a
+            # terminal tab in front, so open one (newSurface) where the front is not one.
+            self.action("newSurface")
+            # The daemon's tab, not its stand-in: a cold daemon can take a few s to spawn the PTY.
+            if not wait(self.front_is_terminal, 30):
+                tabs = [{k: t.get(k) for k in ("id", "kind", "page", "dead")} for t in self.tabs_of(self.topology())]
+                raise RuntimeError(f"--front tab: newSurface left no daemon terminal tab in front 30 s on "
+                                   f"(front {json.dumps(self.front())}; tabs {json.dumps(tabs)[:600]})")
         final = self.topology()
         listed = {w.get("id"): set(w.get("workspaces") or []) for w in final.get("windows") or []}
         mine = set().union(*ours.values())

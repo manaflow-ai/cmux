@@ -11,8 +11,9 @@
 //! bugged and we need to fix this bug". Nothing recorded what the workers were blocked on, and
 //! the waiter that now replaces a silent holder (`hung_holder.rs`, 15 s) ends the evidence too.
 //!
-//! This is the recorder. A task on the runtime stores a beat every [`BEAT_EVERY`]; a plain OS
-//! thread, off the runtime, checks it every [`CHECK_EVERY`]. A beat older than [`STALL`] (well
+//! This is the recorder. The runtime's workers store a beat each time one parks (a worker parks
+//! only once it has run every task it had, [`parked`]); a plain OS
+//! thread, off the runtime, checks it every [`CHECK_EVERY`] while a worker is awake. A beat older than [`STALL`] (well
 //! under `hung_holder::SERVING_STALL`) is a stalled runtime: one WARN line with how long and the
 //! runtime's counts, and the stacks of every thread written to `$ACPMUX_HOME/stalls/` (macOS:
 //! `/usr/bin/sample`; Linux: each thread's state, wait channel and syscall from `/proc`). A stall
@@ -34,17 +35,41 @@
 //! capture's own time is not read as the process not running: all 17 "this whole process did not
 //! run" lines that day came right after a capture that took 5 to 87 s on the slow disk.
 //!
-//! A diagnostic only: it never stops, restarts or signals the daemon.
+//! On 2026-11-29 a daemon on cmux16 sat 22 hours at 0% CPU with every worker on one std mutex
+//! (a `Session::inbox_load` re-entry), and nothing ended it: Leo, "anyways it mostly just doesnt
+//! load". A recorder alone leaves a wedge running until a person kills it. So a stall still going
+//! at [`STALL_EXIT`] (`ACPMUX_STALL_EXIT_SECS` overrides it, `off` or `0` turns it off) is taken
+//! as one the runtime will not leave: the watch takes a last capture, logs it, and ends the
+//! process through the stop's hard exit (this daemon's own child agents, its pid file and its
+//! end within the exit's bound) with [`EXIT_RUNTIME_STALL`], so the supervisor or the next client
+//! starts a fresh daemon. It never signals anything else, and a stall that recovers before the
+//! bound only logs.
+//!
+//! On 2026-11-28 the daemon's own beat, a task each 500 ms, and this check each second woke an
+//! idle daemon about 3 times a second (cmux20-bench: 11.4 wakeups/s against a 1.0/s budget, with
+//! the home watch's wakes for the beat file). An idle runtime has nothing to stall on: while every
+//! worker is parked the watch thread sleeps until one unparks ([`unparked`]), and it sends a
+//! probe task only when the workers stay awake and none parks for a check (a saturated runtime),
+//! so an idle daemon sets no timer here.
+//!
+//! On 2026-12-04 Leo's daemon froze for 17 s on a Mac whose swap was full (25 of 25.6 GB), and the
+//! capture could not say why: a release build is stripped, so `sample` listed `??? (in cmux)`
+//! addresses only, and `sample` took 8.6 s to start under that swap, so it caught the runtime
+//! after the stall had ended. Leo: "how can we prevent the daemon from getting stuck". So the
+//! stall's first line now comes before any capture and names, with no symbols, what the threads
+//! are stuck inside ([`stuck_polls`]: every `Scope` task and every request names itself while it
+//! is polled, `cmux_scope::polling`), and how many pages the process read back from disk
+//! meanwhile ([`page_ins`]: a stall under swap is page-ins on a runtime thread, not a lock). A
+//! macOS capture lists the workers' thread ids, as `sample` prints them, after its call graph.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-/// How often the runtime's task beats.
-pub(crate) const BEAT_EVERY: Duration = Duration::from_millis(500);
-/// How often the OS thread looks at the beat.
-pub(crate) const CHECK_EVERY: Duration = Duration::from_secs(1);
+/// How often the OS thread looks at the beat: each check is a wakeup of an idle daemon, and a
+/// stall is still seen within [`STALL`] plus one check, well under the waiter's replace.
+pub(crate) const CHECK_EVERY: Duration = Duration::from_millis(2500);
 /// A beat this old is a stalled runtime. At load 60 a runnable worker waits tens to hundreds of
 /// milliseconds for a core (`hung_holder.rs`), so 5 s is a runtime that runs nothing, and it
 /// is a third of the 15 s after which a waiter replaces the daemon: the stacks come first.
@@ -53,6 +78,33 @@ pub(crate) const STALL: Duration = Duration::from_secs(5);
 /// A stall still going at this age is captured a second time.
 // timeout: the second capture's age, no event to wait for; when passed it captures again
 pub(crate) const SECOND_CAPTURE: Duration = Duration::from_secs(60);
+/// A stall still going at this age ends the daemon ([`Step::Wedged`]): a minute in which no
+/// worker ran a single task is a wedge (a lock no task gives back), not load. At load 60 a worker
+/// waits hundreds of milliseconds for a core, and the waiter replaces a silent holder at 15 s.
+// timeout: bound on a held runtime; when passed the process exits non-zero for a fresh start
+pub(crate) const STALL_EXIT: Duration = Duration::from_secs(60);
+/// Overrides [`STALL_EXIT`] in whole seconds; `off` or `0` turns the exit off.
+pub(crate) const STALL_EXIT_ENV: &str = "ACPMUX_STALL_EXIT_SECS";
+/// The daemon's exit status when its runtime stayed held past [`STALL_EXIT`].
+pub(crate) const EXIT_RUNTIME_STALL: i32 = super::stop_causes::EXIT_RUNTIME_STALL;
+
+/// The stall exit's bound from `value` (the env's): none when off, never under [`STALL`].
+pub(crate) fn stall_exit_from(value: Option<&str>) -> Option<Duration> {
+    let bound = match value.map(str::trim) {
+        None | Some("") => STALL_EXIT,
+        Some("off") | Some("0") => return None,
+        Some(secs) => match secs.parse::<u64>() {
+            Ok(secs) => Duration::from_secs(secs),
+            Err(_) => STALL_EXIT,
+        },
+    };
+    Some(bound.max(STALL))
+}
+
+fn stall_exit() -> Option<Duration> {
+    stall_exit_from(std::env::var(STALL_EXIT_ENV).ok().as_deref())
+}
+
 /// The most captures in one hour, whatever the stalls: a runtime that stalls every minute
 /// writes a few files, not hundreds.
 pub(crate) const MAX_CAPTURES_PER_HOUR: usize = 6;
@@ -76,6 +128,8 @@ pub(crate) enum Step {
     Recovered { stopped: Duration },
     /// This thread itself did not run for `gap`: the process or machine stopped, not the runtime.
     ProcessLate { gap: Duration },
+    /// The stall outlasted the exit's bound: capture (when the hourly bound allows) and exit.
+    Wedged { silent: Duration, capture: bool },
 }
 
 /// The check's state: sans I/O, so a test feeds times instead of stalling a runtime.
@@ -85,6 +139,8 @@ pub(crate) struct Watch {
     stall: Option<Stall>,
     /// When captures were taken (watch time), the last hour's.
     captures: Vec<Duration>,
+    /// A stall this old ends the daemon; none never does.
+    exit_after: Option<Duration>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -96,6 +152,11 @@ struct Stall {
 }
 
 impl Watch {
+    /// A watch whose stall past `exit_after` is [`Step::Wedged`].
+    pub(crate) fn exiting(exit_after: Option<Duration>) -> Self {
+        Self { exit_after, ..Self::default() }
+    }
+
     /// One check at `now` (time since the watch's origin): the newest beat at `beat` on the same
     /// clock, and how late this thread's own sleep came back.
     pub(crate) fn check(&mut self, now: Duration, beat: Duration, own_late: Duration) -> Step {
@@ -113,12 +174,15 @@ impl Watch {
             };
         }
         let first = self.stall.is_none();
+        let wedged = self.exit_after.is_some_and(|bound| silent >= bound);
         let stall = self.stall.get_or_insert(Stall { beat, taken: 0 });
-        let due = match stall.taken {
-            0 => true,
-            1 => silent >= SECOND_CAPTURE,
-            _ => false,
-        };
+        // The exit's own capture is the last word on what held it, whatever was taken before.
+        let due = wedged
+            || match stall.taken {
+                0 => true,
+                1 => silent >= SECOND_CAPTURE,
+                _ => false,
+            };
         self.captures.retain(|&at| now.saturating_sub(at) < Duration::from_secs(3600));
         let capture = due && self.captures.len() < MAX_CAPTURES_PER_HOUR;
         if due {
@@ -127,6 +191,9 @@ impl Watch {
         }
         if capture {
             self.captures.push(now);
+        }
+        if wedged {
+            return Step::Wedged { silent, capture };
         }
         // One line when it starts and one per capture; the rest of a long stall is quiet.
         if first || capture { Step::Stalled { silent, capture, first } } else { Step::Fine }
@@ -142,9 +209,107 @@ fn origin() -> Instant {
 /// The newest beat, in ms since [`origin`].
 static BEAT_MS: AtomicU64 = AtomicU64::new(0);
 
+/// Monotonic ms since [`origin`] when the last runtime stall/pause event was observed, plus one
+/// (0: never). Updated on `Step::Stalled` (before stack capture), `Step::ProcessLate`, and
+/// `Step::Recovered` so cancel grace waits see stalls even while a capture is still running.
+static STALL_EVENT_MS: AtomicU64 = AtomicU64::new(0);
+
 fn stamp() {
     let ms = u64::try_from(origin().elapsed().as_millis()).unwrap_or(u64::MAX);
     BEAT_MS.store(ms, Ordering::Relaxed);
+}
+
+fn mark_stall_event() {
+    let ms = u64::try_from(origin().elapsed().as_millis()).unwrap_or(u64::MAX - 1);
+    STALL_EVENT_MS.store(ms.saturating_add(1), Ordering::Release);
+}
+
+fn should_mark_stall_event(step: &Step) -> bool {
+    matches!(step, Step::Stalled { .. } | Step::ProcessLate { .. } | Step::Recovered { .. })
+}
+
+fn stalled_since_ms(event_plus_one: u64, since_ms: u64) -> bool {
+    event_plus_one > 0 && event_plus_one.saturating_sub(1) >= since_ms
+}
+
+/// Whether the daemon's runtime saw a stall, process pause, or stall recovery at or after `since`.
+pub(crate) fn stalled_since(since: Instant) -> bool {
+    let event = STALL_EVENT_MS.load(Ordering::Acquire);
+    if event == 0 {
+        return false;
+    }
+    let since_ms =
+        u64::try_from(since.saturating_duration_since(origin()).as_millis()).unwrap_or(u64::MAX);
+    stalled_since_ms(event, since_ms)
+}
+
+/// The longest the watch sleeps on a parked runtime before it looks again, in case the unpark
+/// hook is not the one this runtime runs (a runtime built elsewhere): one wake in 10 minutes.
+// timeout: bound on the idle sleep; when passed the watch looks at the runtime again
+const IDLE_REST_BOUND: Duration = Duration::from_secs(600);
+
+/// Whether the park hook ran on this process's runtime: only then does an unpark wake the watch.
+static HOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The watch sleeps on a parked runtime ([`rest`]); the first unpark ends the sleep.
+static RESTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static REST: (std::sync::Mutex<()>, std::sync::Condvar) =
+    (std::sync::Mutex::new(()), std::sync::Condvar::new());
+/// A probe task the watch sent is not run yet: one at a time, however long the stall.
+static PROBING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The runtime's park hook (`cli/entry.rs`): a worker ran out of tasks, so the runtime runs them.
+pub(crate) fn parked() {
+    HOOKED.store(true, Ordering::Relaxed);
+    mark_worker();
+    stamp();
+}
+
+/// The runtime's unpark hook (`cli/entry.rs`): wakes the watch when it sleeps on a parked runtime.
+/// One atomic load per unpark otherwise.
+pub(crate) fn unparked() {
+    if RESTING.load(Ordering::SeqCst) {
+        let _turn = REST.0.lock().unwrap_or_else(|e| e.into_inner());
+        RESTING.store(false, Ordering::SeqCst);
+        stamp();
+        REST.1.notify_all();
+    }
+}
+
+/// Whether every worker is parked now (tokio counts each park and each unpark of a worker, from 0
+/// for one that starts awake: an odd count is a parked worker).
+fn all_parked(metrics: &tokio::runtime::RuntimeMetrics) -> bool {
+    (0..metrics.num_workers()).all(|w| metrics.worker_park_unpark_count(w) % 2 == 1)
+}
+
+/// Sleeps while `idle` says the runtime is parked, until a worker unparks (at most
+/// [`IDLE_REST_BOUND`]); whether it slept.
+fn rest(idle: impl Fn() -> bool) -> bool {
+    rest_for(IDLE_REST_BOUND, idle)
+}
+
+/// [`rest`], at most `bound`.
+pub(crate) fn rest_for(bound: Duration, idle: impl Fn() -> bool) -> bool {
+    if !HOOKED.load(Ordering::Relaxed) {
+        return false;
+    }
+    let turn = REST.0.lock().unwrap_or_else(|e| e.into_inner());
+    // Set before the look: an unpark after it ends the sleep.
+    RESTING.store(true, Ordering::SeqCst);
+    if !idle() {
+        RESTING.store(false, Ordering::SeqCst);
+        return false;
+    }
+    let _turn = REST
+        .1
+        .wait_timeout_while(turn, bound, |_| RESTING.load(Ordering::SeqCst))
+        .unwrap_or_else(|e| e.into_inner());
+    RESTING.store(false, Ordering::SeqCst);
+    // At the bound with every worker still parked: the runtime ran every task it had, so the beat
+    // is now. Left at the last park, the bound read as a stall of its own length.
+    if idle() {
+        stamp();
+    }
+    true
 }
 
 /// Starts the beat on the current runtime and the watch thread. Called once from the daemon's
@@ -154,14 +319,8 @@ pub(crate) fn start() {
         return;
     };
     stamp();
-    runtime.spawn(async {
-        let mut every = tokio::time::interval(BEAT_EVERY);
-        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            every.tick().await;
-            stamp();
-        }
-    });
+    #[cfg(debug_assertions)]
+    test_wedge(&runtime);
     let dir = crate::config::home().join("stalls");
     let spawned = std::thread::Builder::new()
         .name("acpmux-stall-watch".into())
@@ -172,30 +331,62 @@ pub(crate) fn start() {
 }
 
 fn watch(runtime: tokio::runtime::Handle, dir: PathBuf) {
+    let exit_after = stall_exit();
+    if let Some(bound) = exit_after {
+        tracing::debug!(
+            exit_after_s = bound.as_secs(),
+            "stall watch: a held runtime ends the daemon"
+        );
+    }
+    let metrics = runtime.metrics();
     drive(
         None,
+        exit_after,
+        || rest(|| all_parked(&metrics)),
         std::thread::sleep,
         || origin().elapsed(),
-        || Duration::from_millis(BEAT_MS.load(Ordering::Relaxed)),
+        || {
+            let beat = Duration::from_millis(BEAT_MS.load(Ordering::Relaxed));
+            // Awake workers and no park for a check: a saturated runtime parks seldom, so ask it
+            // to run one task (a stalled one never runs it).
+            if origin().elapsed().saturating_sub(beat) >= CHECK_EVERY
+                && !all_parked(&metrics)
+                && !PROBING.swap(true, Ordering::Relaxed)
+            {
+                runtime.spawn(async {
+                    stamp();
+                    PROBING.store(false, Ordering::Relaxed);
+                });
+            }
+            beat
+        },
         |step| act(&runtime, &dir, step),
     );
 }
 
 /// The watch's loop, its clock and actions passed in so a test can run it: sleep, check, act. The
 /// next sleep's lateness counts from when the action ended, so a capture slow on a slow disk is
-/// this thread's own work, not the process not running. `rounds` bounds it for a test.
+/// this thread's own work, not the process not running; so is `rest`'s sleep on a parked runtime.
+/// `rounds` bounds it for a test.
 pub(crate) fn drive(
     rounds: Option<usize>,
+    exit_after: Option<Duration>,
+    mut rest: impl FnMut() -> bool,
     mut sleep: impl FnMut(Duration),
     mut now: impl FnMut() -> Duration,
     mut beat: impl FnMut() -> Duration,
     mut act: impl FnMut(Step),
 ) {
-    let mut state = Watch::default();
+    let mut state = Watch::exiting(exit_after);
     let mut last = now();
     let mut done = 0;
     while rounds.is_none_or(|r| done < r) {
         done += 1;
+        // A parked runtime has nothing to stall on: the sleep until a worker unparks is neither
+        // the process not running nor a silent runtime (the unpark stamps the beat).
+        if rest() {
+            last = now();
+        }
         sleep(CHECK_EVERY);
         let woke = now();
         let own_late = woke.saturating_sub(last).saturating_sub(CHECK_EVERY);
@@ -204,7 +395,72 @@ pub(crate) fn drive(
     }
 }
 
+/// Pages this process read back from disk since it started (`ru_majflt`: on macOS the faults
+/// that waited on a page-in, swap included). None where it cannot be read.
+#[cfg(unix)]
+pub(crate) fn page_ins() -> Option<u64> {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+    // SAFETY: getrusage fills the struct it is given; RUSAGE_SELF is always valid.
+    let ok = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } == 0;
+    // SAFETY: zeroed is a valid rusage, and getrusage filled it on success.
+    ok.then(|| u64::try_from(unsafe { usage.assume_init() }.ru_majflt).unwrap_or(0))
+}
+
+/// Windows has no getrusage: page-ins are unknown there.
+#[cfg(not(unix))]
+pub(crate) fn page_ins() -> Option<u64> {
+    None
+}
+
+/// The page-ins at the last check that found the runtime running: a stall's page-ins are the
+/// count since then. `u64::MAX` before the first.
+static PAGE_INS_BEFORE: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// How many pages were read back from disk since the runtime last ran; none when unknown.
+fn page_ins_since_running() -> Option<u64> {
+    let before = PAGE_INS_BEFORE.load(Ordering::Relaxed);
+    (before != u64::MAX).then_some(())?;
+    page_ins().map(|now| now.saturating_sub(before))
+}
+
+/// A poll that has run this long is one a thread is stuck inside, not a busy one.
+pub(crate) const STUCK_POLL: Duration = Duration::from_millis(500);
+/// The most stuck polls one line names.
+pub(crate) const STUCK_NAMED: usize = 8;
+
+/// The named polls running for at least [`STUCK_POLL`], longest first, as one field:
+/// `rpc session/list on tokio-rt-worker for 12.3s; ...`, or `none named`.
+pub(crate) fn stuck_polls(polls: &[cmux_scope::polling::Polled]) -> String {
+    let stuck: Vec<String> = polls
+        .iter()
+        .filter(|p| p.for_ >= STUCK_POLL)
+        .take(STUCK_NAMED)
+        .map(|p| format!("{} on {} for {:.1}s", p.name, p.thread, p.for_.as_secs_f64()))
+        .collect();
+    if stuck.is_empty() { "none named".into() } else { stuck.join("; ") }
+}
+
+/// The stall's first line, before any capture (which can take seconds under swap): what the
+/// threads are stuck inside, and the page-ins since the runtime last ran.
+fn name_the_stall(silent: Duration) {
+    let polls = cmux_scope::polling::polling_now();
+    tracing::warn!(
+        silent_ms = silent.as_millis() as u64,
+        stuck = %stuck_polls(&polls),
+        page_ins = page_ins_since_running().map_or_else(|| "unknown".into(), |n| n.to_string()),
+        "the daemon's runtime is stalled; these tasks are stuck inside a poll"
+    );
+}
+
 fn act(runtime: &tokio::runtime::Handle, dir: &Path, step: Step) {
+    if should_mark_stall_event(&step) {
+        mark_stall_event();
+    }
+    if matches!(step, Step::Fine | Step::Recovered { .. } | Step::ProcessLate { .. })
+        && let Some(now) = page_ins()
+    {
+        PAGE_INS_BEFORE.store(now, Ordering::Relaxed);
+    }
     match step {
         Step::Fine => {}
         Step::ProcessLate { gap } => {
@@ -220,6 +476,7 @@ fn act(runtime: &tokio::runtime::Handle, dir: &Path, step: Step) {
             );
         }
         Step::Stalled { silent, capture, first } => {
+            name_the_stall(silent);
             let counts = counts(runtime);
             let started = Instant::now();
             let file = capture.then(|| capture_stacks(dir)).flatten();
@@ -232,11 +489,54 @@ fn act(runtime: &tokio::runtime::Handle, dir: &Path, step: Step) {
                 "the daemon's runtime has run no task: every worker is blocked or busy"
             );
         }
+        Step::Wedged { silent, capture } => {
+            name_the_stall(silent);
+            let counts = counts(runtime);
+            let file = capture.then(|| capture_stacks(dir)).flatten();
+            tracing::error!(
+                silent_ms = silent.as_millis() as u64,
+                %counts,
+                stacks = file.as_ref().map(|f| f.display().to_string()).unwrap_or_else(|| "none".into()),
+                status = EXIT_RUNTIME_STALL,
+                "the daemon's runtime has run no task for too long: a wedge it will not leave; exiting for a fresh start"
+            );
+            super::stop_watchdog::exit_wedged();
+        }
     }
 }
 
+/// Debug builds only: with `ACPMUX_TEST_WEDGE_RUNTIME` set, once the file `test-wedge` appears in
+/// the home every worker blocks on one std mutex no one gives back, as on cmux16 on 2026-11-29
+/// (`tests/runtime_wedge.rs`). Release builds have no seam.
+#[cfg(debug_assertions)]
+fn test_wedge(runtime: &tokio::runtime::Handle) {
+    if std::env::var_os("ACPMUX_TEST_WEDGE_RUNTIME").is_none() {
+        return;
+    }
+    static HELD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let trigger = crate::config::home().join("test-wedge");
+    let workers = runtime.metrics().num_workers();
+    let handle = runtime.clone();
+    let _ = std::thread::Builder::new().name("acpmux-test-wedge".into()).spawn(move || {
+        while !trigger.exists() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let guard = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        // More tasks than workers: each idle worker takes one and blocks in it.
+        for _ in 0..workers.saturating_mul(4).max(4) {
+            handle.spawn(async {
+                let _held = HELD.lock();
+            });
+        }
+        std::mem::forget(guard);
+        loop {
+            std::thread::park();
+        }
+    });
+}
+
 /// The thread ids of the runtime's workers, as they first park.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 static WORKERS: std::sync::Mutex<Vec<i64>> = std::sync::Mutex::new(Vec::new());
 
 /// The runtime's park hook (`cli/entry.rs`): records this thread as a worker, once. The blocking
@@ -259,12 +559,21 @@ fn this_tid() -> Option<i64> {
     Some(unsafe { libc::syscall(libc::SYS_gettid) } as i64)
 }
 
-#[cfg(not(target_os = "linux"))]
+/// macOS: the thread's 64-bit id, the number `sample` prints as `Thread_<id>`.
+#[cfg(target_os = "macos")]
+fn this_tid() -> Option<i64> {
+    let mut tid: u64 = 0;
+    // SAFETY: a null thread is the calling one; the id is written to `tid`.
+    let ok = unsafe { libc::pthread_threadid_np(0, &mut tid) } == 0;
+    ok.then(|| i64::try_from(tid).ok()).flatten()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn this_tid() -> Option<i64> {
     None
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn workers() -> Vec<i64> {
     WORKERS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -283,7 +592,7 @@ fn counts(runtime: &tokio::runtime::Handle) -> String {
 /// Writes every thread's stack (or state, where stacks cannot be read) to a new file in `dir`,
 /// prunes the old ones, and returns the file; None when nothing could be written.
 fn capture_stacks(dir: &Path) -> Option<PathBuf> {
-    std::fs::create_dir_all(dir).ok()?;
+    crate::home_fs::create_dirs(dir).ok()?;
     let stamp = chrono_like_stamp();
     let file = dir.join(format!("stall-{stamp}-{}.txt", std::process::id()));
     let written = write_stacks(&file);
@@ -348,7 +657,7 @@ pub(crate) fn prune(dir: &Path, keep: usize) {
         firsts.iter().rev().take(KEEP_FIRSTS).copied().collect();
     let extra = files.len().saturating_sub(keep);
     for old in files.iter().take(extra).filter(|f| !firsts.contains(f)) {
-        let _ = std::fs::remove_file(old);
+        let _ = crate::home_fs::remove_file(old);
     }
 }
 
@@ -377,6 +686,7 @@ fn write_stacks(file: &Path) -> std::io::Result<()> {
     while Instant::now() < deadline {
         if let Some(status) = child.try_wait()? {
             if status.success() {
+                append_workers(file, &workers());
                 return Ok(());
             }
             let mut err = String::new();
@@ -393,6 +703,21 @@ fn write_stacks(file: &Path) -> std::io::Result<()> {
         "sample ran past {} s and was ended",
         CAPTURE_BOUND.as_secs()
     )))
+}
+
+/// macOS: the workers' thread ids after `sample`'s report, as it prints them (`Thread_<id>`): the
+/// blocking pool's threads carry the workers' name, so only these say which is which.
+#[cfg(target_os = "macos")]
+fn append_workers(file: &Path, workers: &[i64]) {
+    let ids: Vec<String> = workers.iter().map(|t| format!("Thread_{t}")).collect();
+    let line = format!("\n# runtime workers ({}): {}\n", ids.len(), ids.join(" "));
+    let appended = crate::home_fs::OpenOptions::new()
+        .append(true)
+        .open(file)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
+    if let Err(error) = appended {
+        tracing::debug!(%error, "stall watch: could not list the workers in the capture");
+    }
 }
 
 /// Linux: each thread's name, state, wait channel and current syscall from `/proc/self/task`
@@ -452,7 +777,16 @@ fn write_stacks(file: &Path) -> std::io::Result<()> {
     for line in lines {
         out.push_str(&line);
     }
-    std::fs::write(file, out)
+    // A new file of its own name (stamp and pid): no atomic replace, so no temp and no
+    // `dead_temps::hold` stripe, which a worker blocked inside another home write can hold while
+    // this capture runs before the wedge exit (review of #66150's home_fs move).
+    use std::io::Write as _;
+    crate::home_fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(file)?
+        .write_all(out.as_bytes())
 }
 
 /// The calling thread's id, from `/proc/thread-self` ("PID/task/TID").
@@ -607,6 +941,6 @@ fn write_stacks(_file: &Path) -> std::io::Result<()> {
     Err(std::io::Error::other("no stack capture on this OS"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "runtime_stall_tests.rs"]
 mod tests;

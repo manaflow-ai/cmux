@@ -7,9 +7,10 @@
 # VM with stress-ng at 4x cores, and get frame_p95_ms and renderer_main_busy_pct publishing from there on every sensor
 # pass, with the [his Mac's] reading as a second series."
 #
-#   scripts/measure/replay-under-load.sh [--out FILE] [--cores N] [--seconds 60] [--rate 40] [--log FILE] [--profile] [--trace FILE]
-#     [--painter react|dom-floor|worker]   (bench-only viewport painter A/B: webviews/bench/support/viewportPainter.ts)
+#   scripts/measure/replay-under-load.sh [--out FILE] [--cores N] [--seconds 60] [--rate 40] [--log FILE] [--profile] [--renders] [--trace FILE]
+#     [--painter react|dom-floor|worker|native] [--history-rows N]   (bench-only viewport painter A/B: webviews/bench/support/viewportPainter.ts; native = Experiments nativeTranscript)
 #     [--load-qos default|utility|background]
+#     [--hidden-page off|rebuild|hold]   (a hidden chat page under the replay, with or without hiddenRebuild.ts's reload)
 #
 # --load-qos runs the load (and only the load: never the app, Chromium or the bench) in a lower scheduling class, to
 # ask whether the pane's frames are slow from the work itself or from sharing the CPUs with batch work at one priority.
@@ -27,6 +28,10 @@
 # threads over those CPUs, sampled from /proc while the replay ran), stressors, commit, host. Exit 0 with a reading,
 # 1 when the bench failed (the document then has `error`), 2 on bad arguments.
 set -uo pipefail
+# realpath -m is GNU-only: macOS's realpath takes only -q, so a Mac fleet step died at its first path flag
+# (2026-11-30, step 5ca89cc230ba3684342d935c: "realpath: illegal option -- m"). Python's realpath resolves a
+# path that need not exist, as -m does, on both.
+realpath_m() { python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 root="$(git rev-parse --show-toplevel)"
 out="$root/artifacts/replay-under-load/reading.json"
 cores=""
@@ -38,14 +43,17 @@ while [ $# -gt 0 ]; do
   case "$1" in
     # Paths are resolved here, from the caller's directory: the run cds into webviews/ below, where a relative
     # --out landed in webviews/ instead (run 46146790475 wrote no artifacts/vfp95/run.json).
-    --out) out="$(realpath -m "$2")"; shift 2 ;;
+    --out) out="$(realpath_m "$2")"; shift 2 ;;
     --cores) cores="$2"; shift 2 ;;
     --load-qos) load_qos="$2"; shift 2 ;;
-    --log) bench_args+=("$1" "$(realpath -m "$2")"); shift 2 ;;
-    --seconds|--rate|--warm|--painter) bench_args+=("$1" "$2"); shift 2 ;;
-    --trace) trace="$(realpath -m "$2")"; bench_args+=("$1" "$trace"); shift 2 ;;
+    --log) bench_args+=("$1" "$(realpath_m "$2")"); shift 2 ;;
+    --seconds|--rate|--warm|--painter|--history-rows|--hidden-page) bench_args+=("$1" "$2"); shift 2 ;;
+    --trace) trace="$(realpath_m "$2")"; bench_args+=("$1" "$trace"); shift 2 ;;
     --profile) bench_args+=("$1"); profile=1; shift ;;
-    *) echo "usage: replay-under-load.sh [--out FILE] [--cores N] [--seconds 60] [--rate 40] [--log FILE] [--profile] [--trace FILE] [--painter ARM] [--load-qos CLASS]" >&2; exit 2 ;;
+    # The bench's RENDERS=1 counts (which renders took a new snapshot, which memo missed) as a flag: a fleet step's
+    # env allowlist refuses RENDERS, so a Mac run could not ask for them (2026-11-30).
+    --renders) export RENDERS=1; shift ;;
+    *) echo "usage: replay-under-load.sh [--out FILE] [--cores N] [--seconds 60] [--rate 40] [--log FILE] [--profile] [--renders] [--trace FILE] [--painter ARM] [--history-rows N] [--hidden-page ARM] [--load-qos CLASS]" >&2; exit 2 ;;
   esac
 done
 case "$load_qos" in
@@ -106,12 +114,22 @@ command -v stress-ng >/dev/null 2>&1 || load_tool=busy-loops
 if [ -n "$darwin" ]; then n="$(sysctl -n hw.ncpu)"; else n="$(nproc)"; fi
 stressors=$((4 * n))
 cd "$root/webviews" || exit 1
-# A node_modules that exists but lacks the bench's deps (a partial projection link, an interrupted install) is not installed.
-[ -d node_modules/playwright ] || bash ../scripts/ci/bun-install.sh --frozen-lockfile >"$work/install.log" 2>&1 \
+# Installed means the bench's own imports resolve: a node_modules a partial or other-branch install left lacks
+# playwright, and the run then failed at import ("Cannot find package 'playwright'").
+[ -d node_modules/playwright ] && [ -d node_modules/vite ] || bash ../scripts/ci/bun-install.sh --frozen-lockfile >"$work/install.log" 2>&1 \
   || { tail -20 "$work/install.log" >&2; exit 1; }
 # The pages' generated/strings.json files are gitignored and written only by the install's best-effort postinstall,
 # so a kept node_modules (the timer's every run after the first) builds without them. Write them every run.
 bun scripts/pages/gen-strings.mjs >"$work/strings.log" 2>&1 || { tail -20 "$work/strings.log" >&2; exit 1; }
+# The bench launches what the tests launch (webviews/bench/browsers.ts, since #70812): the pinned chrome-headless-shell
+# at CMUX_CHROME_HEADLESS_SHELL, else the system Chrome. A fresh Linux pool worker has neither, so the perf-vm-replay
+# fleet job failed at launch ("Chromium distribution 'chrome' is not found at /opt/google/chrome/chrome") and
+# published no number. Fetch them here and export the shell's path, as scripts/ci/web-bisect-probe.sh does.
+if [ -z "$darwin" ] && [ -z "${CMUX_CHROME_HEADLESS_SHELL:-}" ]; then
+  chrome_out="$(bash ../scripts/ci/ensure-system-chrome.sh 2>"$work/chrome.log")" || { tail -20 "$work/chrome.log" >&2; exit 1; }
+  shell_line="$(printf '%s\n' "$chrome_out" | grep '^CMUX_CHROME_HEADLESS_SHELL=' | tail -1 || true)"
+  [ -n "$shell_line" ] && export CMUX_CHROME_HEADLESS_SHELL="${shell_line#CMUX_CHROME_HEADLESS_SHELL=}"
+fi
 
 # The class the load runs in (--load-qos); empty for default.
 load_wrap=()
@@ -174,7 +192,7 @@ if [ -n "$trace" ] && [ -s "$trace" ]; then
   python3 -I "$root/scripts/measure/replay-attribution.py" "$trace" --json "$trace.attribution.json" || status=1
   gzip -f -1 "$trace"
 fi
-if [ "$profile" -eq 1 ]; then
+if [ "$profile" -eq 1 ] || [ "${RENDERS:-}" = 1 ]; then
   cat "$work/bench.log"
 else
   # A failed build's log ends on stack frames (a Babel error ends on gensync frames, 2026-11-26), so its cause line,

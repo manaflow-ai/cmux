@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The first-turn cost guard never blocks on the router (hq-6d 2026-10-16): the
-# team subrouter answers count_tokens with 502 (Claude subscriptions are off
+# team account gateway answers count_tokens with 502 (Claude subscriptions are off
 # for count_tokens; Bedrock has none). `first_turn_cost.py count` then
 # estimates the tokens from the request bytes, says so in a WARNING line, and
 # still fails a request over the limit. Runs on a build host (python3), never
@@ -17,7 +17,7 @@ stub_pid=""
 cleanup() { if [[ -n "$stub_pid" ]]; then kill "$stub_pid" 2>/dev/null || true; fi; rm -rf "$work"; }
 trap cleanup EXIT
 
-# A router stand-in: every POST answers 502, as the subrouter's count_tokens does.
+# A router stand-in: every POST answers 502, as the account gateway's count_tokens does.
 cat > "$work/stub.py" <<'PY'
 import http.server, os, sys
 class H(http.server.BaseHTTPRequestHandler):
@@ -50,17 +50,17 @@ PY
 }
 
 # Fails the test, showing the guard's output (indented, so no line starts like the guard's verdict).
-fail() { echo "FAIL: $1; the guard printed:" >&2; sed 's/^/    | /' <<<"$out" >&2; exit 1; }
+fail() { echo "FAIL: $1; the guard printed:" >&2; sed 's/^/    | /' < <(printf '%s\n' "$out") >&2; exit 1; }
 
 status=0
 request "$work/small" 1000
 out="$(python3 -I "$tool" count "$work/small" --url "$url" --limit 50000 2>&1)" || status=$?
 [[ "$status" == 0 ]] || fail "a small request with a 502 router exits $status, not 0"
-grep -q 'FIRST-TURN-COST WARNING .*count_tokens.*502.*estimate' <<<"$out" || fail "no WARNING line names the fallback"
+grep -q 'FIRST-TURN-COST WARNING .*count_tokens.*502.*estimate' < <(printf '%s\n' "$out") || fail "no WARNING line names the fallback"
 
 status=0
 request "$work/large" 400000
 out="$(python3 -I "$tool" count "$work/large" --url "$url" --limit 50000 2>&1)" || status=$?
 [[ "$status" == 1 ]] || fail "a request over the limit with a 502 router exits $status, not 1"
-grep -q 'FIRST-TURN-COST FAIL' <<<"$out" || fail "no FAIL line over the limit"
+grep -q 'FIRST-TURN-COST FAIL' < <(printf '%s\n' "$out") || fail "no FAIL line over the limit"
 echo "PASS first-turn-cost count fallback (a small request passes on the estimate; one over the limit fails, as expected)"

@@ -47,6 +47,7 @@ pub mod op_names {
     pub const CLOUD_ENVIRONMENT_LIST: &str = "cloud.environment.list";
     pub const CLOUD_ENVIRONMENT_SET: &str = "cloud.environment.set";
     pub const CLOUD_MACHINE_ARCHIVE_DELETE: &str = "cloud.machine.archive_delete";
+    pub const CLOUD_MACHINE_BOARD: &str = "cloud.machine.board";
     pub const CLOUD_MACHINE_CONNECT_INFO: &str = "cloud.machine.connect_info";
     pub const CLOUD_MACHINE_CREATE: &str = "cloud.machine.create";
     pub const CLOUD_MACHINE_DELETE: &str = "cloud.machine.delete";
@@ -74,6 +75,7 @@ pub mod op_names {
     pub const CLOUD_USAGE_CURRENT: &str = "cloud.usage.current";
     pub const CLOUD_VM_ATTENTION_EMIT: &str = "cloud.vm.attention.emit";
     pub const CLOUD_VM_EVENT_EMIT: &str = "cloud.vm.event.emit";
+    pub const CLOUD_VM_MACHINE_KEEP_WARM: &str = "cloud.vm.machine.keep_warm";
     pub const CLOUD_VM_MACHINE_REQUEST: &str = "cloud.vm.machine.request";
     pub const CLOUD_VM_NETWORK_POLICY: &str = "cloud.vm.network_policy";
     pub const CLOUD_VM_RECEIVER_LIFECYCLE: &str = "cloud.vm.receiver.lifecycle";
@@ -204,14 +206,6 @@ pub mod op_names {
     pub const TEAM_AI_LIMIT_MEMBER_SET: &str = "team.ai_limit.member.set";
     pub const TEAM_AI_LIMIT_SET: &str = "team.ai_limit.set";
     pub const TEAM_AUDIT_LIST: &str = "team.audit.list";
-    pub const TEAM_CLOUD_SESSION_ARCHIVE: &str = "team.cloud.session.archive";
-    pub const TEAM_CLOUD_SESSION_FOLLOW: &str = "team.cloud.session.follow";
-    pub const TEAM_CLOUD_SESSION_GET: &str = "team.cloud.session.get";
-    pub const TEAM_CLOUD_SESSION_LIST: &str = "team.cloud.session.list";
-    pub const TEAM_CLOUD_SESSION_PUBLISH: &str = "team.cloud.session.publish";
-    pub const TEAM_CLOUD_SESSION_REASSIGN: &str = "team.cloud.session.reassign";
-    pub const TEAM_CLOUD_SESSION_REMOVE: &str = "team.cloud.session.remove";
-    pub const TEAM_CLOUD_SESSION_VIEWING: &str = "team.cloud.session.viewing";
     pub const TEAM_DEVICE_COMPLIANCE: &str = "team.device.compliance";
     pub const TEAM_DEVICE_ENROLL: &str = "team.device.enroll";
     pub const TEAM_DEVICE_POLICY: &str = "team.device.policy";
@@ -231,6 +225,10 @@ pub mod op_names {
     pub const TEAM_POLICY_HISTORY: &str = "team.policy.history";
     pub const TEAM_POLICY_ROLLBACK: &str = "team.policy.rollback";
     pub const TEAM_POLICY_UPDATE: &str = "team.policy.update";
+    pub const TEAM_PROVIDER_KEY_REMOVE: &str = "team.provider_key.remove";
+    pub const TEAM_PROVIDER_KEY_SET: &str = "team.provider_key.set";
+    pub const TEAM_PROVIDER_KEY_STATUS: &str = "team.provider_key.status";
+    pub const TEAM_PROVIDER_KEY_TEST: &str = "team.provider_key.test";
     pub const TEAM_VM_ACCOUNTS: &str = "team_vm.accounts";
     pub const TEAM_VM_ENSURE_AWAKE: &str = "team_vm.ensure_awake";
     pub const TEAM_VM_JOURNAL_APPEND: &str = "team_vm.journal.append";
@@ -306,6 +304,7 @@ pub mod op_names {
         CLOUD_ENVIRONMENT_LIST,
         CLOUD_ENVIRONMENT_SET,
         CLOUD_MACHINE_ARCHIVE_DELETE,
+        CLOUD_MACHINE_BOARD,
         CLOUD_MACHINE_CONNECT_INFO,
         CLOUD_MACHINE_CREATE,
         CLOUD_MACHINE_DELETE,
@@ -333,6 +332,7 @@ pub mod op_names {
         CLOUD_USAGE_CURRENT,
         CLOUD_VM_ATTENTION_EMIT,
         CLOUD_VM_EVENT_EMIT,
+        CLOUD_VM_MACHINE_KEEP_WARM,
         CLOUD_VM_MACHINE_REQUEST,
         CLOUD_VM_NETWORK_POLICY,
         CLOUD_VM_RECEIVER_LIFECYCLE,
@@ -463,14 +463,6 @@ pub mod op_names {
         TEAM_AI_LIMIT_MEMBER_SET,
         TEAM_AI_LIMIT_SET,
         TEAM_AUDIT_LIST,
-        TEAM_CLOUD_SESSION_ARCHIVE,
-        TEAM_CLOUD_SESSION_FOLLOW,
-        TEAM_CLOUD_SESSION_GET,
-        TEAM_CLOUD_SESSION_LIST,
-        TEAM_CLOUD_SESSION_PUBLISH,
-        TEAM_CLOUD_SESSION_REASSIGN,
-        TEAM_CLOUD_SESSION_REMOVE,
-        TEAM_CLOUD_SESSION_VIEWING,
         TEAM_DEVICE_COMPLIANCE,
         TEAM_DEVICE_ENROLL,
         TEAM_DEVICE_POLICY,
@@ -490,6 +482,10 @@ pub mod op_names {
         TEAM_POLICY_HISTORY,
         TEAM_POLICY_ROLLBACK,
         TEAM_POLICY_UPDATE,
+        TEAM_PROVIDER_KEY_REMOVE,
+        TEAM_PROVIDER_KEY_SET,
+        TEAM_PROVIDER_KEY_STATUS,
+        TEAM_PROVIDER_KEY_TEST,
         TEAM_VM_ACCOUNTS,
         TEAM_VM_ENSURE_AWAKE,
         TEAM_VM_JOURNAL_APPEND,
@@ -568,6 +564,7 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "cloud.environment.list" => visitor.visit::<CloudEnvironmentListOp>(),
         "cloud.environment.set" => visitor.visit::<CloudEnvironmentSetOp>(),
         "cloud.machine.archive_delete" => visitor.visit::<CloudMachineArchiveDeleteOp>(),
+        "cloud.machine.board" => visitor.visit::<CloudMachineBoardOp>(),
         "cloud.machine.connect_info" => visitor.visit::<CloudMachineConnectInfoOp>(),
         "cloud.machine.create" => visitor.visit::<CloudMachineCreateOp>(),
         "cloud.machine.delete" => visitor.visit::<CloudMachineDeleteOp>(),
@@ -595,6 +592,7 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "cloud.usage.current" => visitor.visit::<CloudUsageCurrentOp>(),
         "cloud.vm.attention.emit" => visitor.visit::<CloudVmAttentionEmitOp>(),
         "cloud.vm.event.emit" => visitor.visit::<CloudVmEventEmitOp>(),
+        "cloud.vm.machine.keep_warm" => visitor.visit::<CloudVmMachineKeepWarmOp>(),
         "cloud.vm.machine.request" => visitor.visit::<CloudVmMachineRequestOp>(),
         "cloud.vm.network_policy" => visitor.visit::<CloudVmNetworkPolicyOp>(),
         "cloud.vm.receiver.lifecycle" => visitor.visit::<CloudVmReceiverLifecycleOp>(),
@@ -725,14 +723,6 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "team.ai_limit.member.set" => visitor.visit::<TeamAiLimitMemberSetOp>(),
         "team.ai_limit.set" => visitor.visit::<TeamAiLimitSetOp>(),
         "team.audit.list" => visitor.visit::<TeamAuditListOp>(),
-        "team.cloud.session.archive" => visitor.visit::<TeamCloudSessionArchiveOp>(),
-        "team.cloud.session.follow" => visitor.visit::<TeamCloudSessionFollowOp>(),
-        "team.cloud.session.get" => visitor.visit::<TeamCloudSessionGetOp>(),
-        "team.cloud.session.list" => visitor.visit::<TeamCloudSessionListOp>(),
-        "team.cloud.session.publish" => visitor.visit::<TeamCloudSessionPublishOp>(),
-        "team.cloud.session.reassign" => visitor.visit::<TeamCloudSessionReassignOp>(),
-        "team.cloud.session.remove" => visitor.visit::<TeamCloudSessionRemoveOp>(),
-        "team.cloud.session.viewing" => visitor.visit::<TeamCloudSessionViewingOp>(),
         "team.device.compliance" => visitor.visit::<TeamDeviceComplianceOp>(),
         "team.device.enroll" => visitor.visit::<TeamDeviceEnrollOp>(),
         "team.device.policy" => visitor.visit::<TeamDevicePolicyOp>(),
@@ -752,6 +742,10 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "team.policy.history" => visitor.visit::<TeamPolicyHistoryOp>(),
         "team.policy.rollback" => visitor.visit::<TeamPolicyRollbackOp>(),
         "team.policy.update" => visitor.visit::<TeamPolicyUpdateOp>(),
+        "team.provider_key.remove" => visitor.visit::<TeamProviderKeyRemoveOp>(),
+        "team.provider_key.set" => visitor.visit::<TeamProviderKeySetOp>(),
+        "team.provider_key.status" => visitor.visit::<TeamProviderKeyStatusOp>(),
+        "team.provider_key.test" => visitor.visit::<TeamProviderKeyTestOp>(),
         "team_vm.accounts" => visitor.visit::<TeamVmAccountsOp>(),
         "team_vm.ensure_awake" => visitor.visit::<TeamVmEnsureAwakeOp>(),
         "team_vm.journal.append" => visitor.visit::<TeamVmJournalAppendOp>(),

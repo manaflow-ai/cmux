@@ -1,5 +1,5 @@
 //! Part of `Hub`; see `hub/mod.rs`. A background task whose command handed its work to something
-//! that tells the chat itself (`glaeda-gh land` queues a land, and the land queue's notice says
+//! that tells the chat itself (`cmux-gh land` queues a land, and the land queue's notice says
 //! when it merged or stopped) has no news in its end. Its exit-0 end into an idle chat starts no
 //! turn: the command says so with a last output line that starts with [`HANDED_OFF`], and the end
 //! counts as sent (`bg_output` still reads it). A failed end, and one into a running turn, go as
@@ -47,31 +47,6 @@ pub(super) fn drops_end(dir: &Path, id: &str, ok: bool, idle: bool, mark: &Path)
     drops
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_last_handed_off_line_hands_off() {
-        assert!(handed_off("o/r#1 requested\nacpmux: handed off: the land queue tells you\n\n"));
-        assert!(!handed_off("acpmux: handed off: x\nthen it failed"));
-        assert!(!handed_off("o/r#1 requested; the daemon takes it next tick"));
-        assert!(!handed_off(""));
-    }
-
-    #[test]
-    fn a_handed_off_end_into_an_idle_chat_is_dropped() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut out = bg_run::Spool::create(dir.path(), "t1", 0).unwrap();
-        out.write(b"o/r#1 requested\nacpmux: handed off: the land queue tells you\n").unwrap();
-        let mark = dir.path().join("t1.notified");
-        assert!(!drops_end(dir.path(), "t1", false, true, &mark), "a failure is news");
-        assert!(!drops_end(dir.path(), "t1", true, false, &mark), "a running turn takes it");
-        assert!(!mark.exists());
-        assert!(drops_end(dir.path(), "t1", true, true, &mark));
-        assert!(mark.exists(), "a dropped end counts as sent");
-        let mut plain = bg_run::Spool::create(dir.path(), "t2", 0).unwrap();
-        plain.write(b"done\n").unwrap();
-        assert!(!drops_end(dir.path(), "t2", true, true, &dir.path().join("t2.notified")));
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "bg_handoff_tests.rs"]
+mod tests;

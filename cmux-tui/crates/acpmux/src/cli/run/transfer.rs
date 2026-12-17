@@ -40,7 +40,7 @@ pub(super) async fn run(
     let watch = json!({"socket": socket});
     let running = (interrupt, after_turn);
     // A folder `--cwd` names is whatever it is there, never the chat's own.
-    let there = cwd.map(|cwd| There { cwd, same_folder: false });
+    let there = cwd.map(|cwd| There { cwd, same_folder: false, offer: Default::default() });
     let reach = (
         Some(Reach::Socket { path: std::path::absolute(crate::config::socket_path())? }),
         Some(Reach::Socket { path: socket.clone() }),
@@ -146,7 +146,7 @@ pub(super) const TOOL_WAIT: std::time::Duration = std::time::Duration::from_secs
 const TOOL_POLL: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// [`begin_move`] for a chat whose turn may be running, which moves with it (Leo, 2026-11-21:
-/// "you're supposed to be able to move shit while it's running. that's teh whole point."). The
+/// "you're supposed to be able to move stuff while it's running. that's teh whole point."). The
 /// begin stops the turn only between its tool calls (`atToolBoundary`, `hub/transfer_out.rs`
 /// `TurnCut`): every tool result is then in the agent's transcript, which the bundle carries,
 /// and the turn's continuation goes on from there on the target. While a call runs (a build, a
@@ -273,6 +273,9 @@ pub(super) async fn abort_move(src: &mut MoveEnd<'_>, id: &str, begun: &Begun) {
 pub(super) struct There {
     pub cwd: String,
     pub same_folder: bool,
+    /// Values the person offers the target as the chat's secrets (`session move --send-env`,
+    /// `session_move_secret_offer.rs`); its `Debug` names them only.
+    pub offer: crate::chat_secrets::Offered,
 }
 
 /// Moves the chat `id` from `src` to `dst`, both clients of the daemons' local sockets, and
@@ -334,12 +337,6 @@ pub(super) async fn whole_freeze_refusal(src: &mut MoveEnd<'_>, id: &str) -> Res
 
 pub(super) fn refused_as(e: &anyhow::Error, code: &str) -> bool {
     format!("{e:#}").contains(code)
-}
-
-/// Whether a daemon's `initialize` or `_acpmux/status` reply lists pre-copy.
-pub(super) fn lists_precopy(reply: &Value, pointer: &str) -> bool {
-    let ids = reply.pointer(pointer).and_then(Value::as_array);
-    ids.is_some_and(|ids| ids.iter().any(|id| id == crate::capabilities::TRANSFER_PRECOPY))
 }
 
 /// The chat's history as of now staged on `dst`, with no freeze, when both daemons list
@@ -774,8 +771,15 @@ async fn copy(
     paged?;
     let mut finish =
         json!({"receiveId": receive_id, "from": {"sessionId": begin["sessionId"]}, "epoch": epoch});
-    if let Some(There { cwd, same_folder }) = cwd {
+    if let Some(There { cwd, same_folder, offer }) = cwd {
         finish.set("cwd", json!(cwd));
+        // Only in the finish: never the manifest, a log or the answer (`hub/transfer_in.rs`).
+        if let Some(values) = offer.to_finish() {
+            finish.set(crate::chat_secrets::MOVE_FIELD, values);
+            // The names, for the target to check again against its own start env: it sets only
+            // those it lacks (`Hub::offers_lacking`), as for a move over the hub.
+            finish.set("envAsk", json!({"names": offer.names().collect::<Vec<_>>()}));
+        }
         // The target rebinds the chat's namespace manifest only to its own folder
         // (`hub/transfer_in.rs`); absent, as from an older client, it records one anew.
         if same_folder {

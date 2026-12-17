@@ -28,7 +28,7 @@ use cmux_tui_machine_protocol::{
     CLIENT_CAPABILITY_NEGOTIATION_CAPABILITY, CONNECTION_PROGRESS_CLIENT_CAPABILITY,
     ClientDescriptor, CloseMachineParams, CloseMachineResult, DURABLE_NOTICES_CAPABILITY,
     EXTERNAL_MACHINE_CONNECT_CAPABILITY, EventEnvelope, HelloParams, HelloResult,
-    MACHINE_LIFECYCLE_CAPABILITY, MACHINE_METADATA_CLIENT_CAPABILITY,
+    LANE_MICROVM_CAPABILITY, MACHINE_LIFECYCLE_CAPABILITY, MACHINE_METADATA_CLIENT_CAPABILITY,
     MachineLifecycleSnapshotParams, MachineLifecycleSnapshotResult,
     NegotiateClientCapabilitiesParams, NegotiateClientCapabilitiesResult, NoticeDelivery, OpaqueId,
     OpenMachineParams, OpenMachineResult, PROVIDER_ACTION_TARGETS_CLIENT_CAPABILITY, Protocol,
@@ -110,8 +110,15 @@ impl ProviderRequestDeadlines {
 
     pub(crate) fn for_request(&self, request: &ProviderRequest) -> Duration {
         match request {
-            ProviderRequest::OpenMachine(_) => self.open,
-            ProviderRequest::CreateMachine(_) | ProviderRequest::CreateWorkspace(_) => self.create,
+            // A move suspends, ships a snapshot of up to several GiB and resumes it on another host.
+            ProviderRequest::OpenMachine(_) | ProviderRequest::LaneVmMove(_) => self.open,
+            // A full snapshot writes ~7.5 s per GiB of guest (RFD 0202), past the control bound
+            // from 4 GiB; a resume may first fetch it from another host.
+            ProviderRequest::CreateMachine(_)
+            | ProviderRequest::CreateWorkspace(_)
+            | ProviderRequest::LaneVmCreate(_)
+            | ProviderRequest::LaneVmSuspend(_)
+            | ProviderRequest::LaneVmResume(_) => self.create,
             ProviderRequest::Hello(_)
             | ProviderRequest::NegotiateClientCapabilities(_)
             | ProviderRequest::SubscribeNotices(_)
@@ -130,6 +137,7 @@ impl ProviderRequestDeadlines {
             | ProviderRequest::RestoreWorkspace(_)
             | ProviderRequest::PurgeWorkspace(_)
             | ProviderRequest::InvokeAction(_)
+            | ProviderRequest::LaneVmDelete(_)
             | ProviderRequest::CloseMachine(_) => self.control,
         }
     }
@@ -154,6 +162,11 @@ pub(crate) fn request_mutation_id_mut(request: &mut ProviderRequest) -> Option<&
         | ProviderRequest::RestoreWorkspace(params)
         | ProviderRequest::PurgeWorkspace(params) => Some(&mut params.mutation_id),
         ProviderRequest::InvokeAction(params) => Some(&mut params.mutation_id),
+        ProviderRequest::LaneVmCreate(params) => Some(&mut params.mutation_id),
+        ProviderRequest::LaneVmSuspend(params) => Some(&mut params.mutation_id),
+        ProviderRequest::LaneVmResume(params) => Some(&mut params.mutation_id),
+        ProviderRequest::LaneVmMove(params) => Some(&mut params.mutation_id),
+        ProviderRequest::LaneVmDelete(params) => Some(&mut params.mutation_id),
         ProviderRequest::Hello(_)
         | ProviderRequest::NegotiateClientCapabilities(_)
         | ProviderRequest::SubscribeNotices(_)
@@ -180,6 +193,11 @@ fn mutation_capability(request: &ProviderRequest) -> Option<&'static str> {
         | ProviderRequest::DeleteWorkspace(_)
         | ProviderRequest::RestoreWorkspace(_)
         | ProviderRequest::PurgeWorkspace(_) => Some(WORKSPACE_LIFECYCLE_CAPABILITY),
+        ProviderRequest::LaneVmCreate(_)
+        | ProviderRequest::LaneVmSuspend(_)
+        | ProviderRequest::LaneVmResume(_)
+        | ProviderRequest::LaneVmMove(_)
+        | ProviderRequest::LaneVmDelete(_) => Some(LANE_MICROVM_CAPABILITY),
         _ => None,
     }
 }
@@ -211,6 +229,24 @@ pub(crate) enum ProviderClientError {
 
 #[cfg(unix)]
 impl ProviderClientError {
+    fn from_hello_decode(frame: &[u8], error: serde_json::Error) -> Self {
+        use cmux_tui_machine_protocol::{ProtocolRange, VersionPeek};
+
+        #[derive(serde::Deserialize)]
+        struct HelloVersion {
+            negotiated_version: u16,
+        }
+
+        if let Ok(ResponseEnvelope { response: ProviderResponse::Success(hello), .. }) =
+            serde_json::from_slice::<ResponseEnvelope<HelloVersion>>(frame)
+            && let Some(refusal) = (VersionPeek { version: hello.negotiated_version })
+                .check(ProtocolRange::OURS, "machine provider")
+        {
+            return Self::VersionIncompatible(refusal, None);
+        }
+        Self::Json(error)
+    }
+
     /// A hello the provider refused for its version, as the typed refusal. Providers from before
     /// RFD 0224 answer `unsupported_version`; newer ones `version.incompatible`.
     fn from_hello_refusal(error: ProviderError) -> Self {
@@ -1215,7 +1251,13 @@ impl ProviderClient {
             }
             Err(RecvTimeoutError::Disconnected) => return Err(ProviderClientError::Disconnected),
         };
-        let decoded = serde_json::from_slice(&frame);
+        let decoded = serde_json::from_slice(&frame).map_err(|error| {
+            if matches!(envelope.request, ProviderRequest::Hello(_)) {
+                ProviderClientError::from_hello_decode(&frame, error)
+            } else {
+                ProviderClientError::Json(error)
+            }
+        });
         frame.zeroize();
         let response: ResponseEnvelope<T> = decoded?;
         if response.id != id {

@@ -1,18 +1,18 @@
-//! `host self-update` on a fake host ([`FakePeer`]) with a fake file server:
-//! the channel file, the download and its sha256, the lock (shared with
-//! `host update`, `host setup` and `host enroll --fix`) and the opt-out, a
-//! rollback that is not tried again, a daemon home a drop-in moved, and the
-//! timer units' install.
+//! `host self-update` on a fake host ([`FakePeer`]) with a fake file server: the channel
+//! file, the download and its sha256, the lock (shared with `host update`, `host setup` and
+//! `host enroll --fix`) and the opt-out, a rollback that is not tried again, a daemon home a
+//! drop-in moved, and the timer units' install.
 
 use super::super::host_self_update::{
     Channel, Controller, Fetch, LocalRemote, Paths, Plan, Prepared, ROLLED_BACK, Source, Step,
-    apply, channel_url, ensure_timer, prepare, refresh_tui, tui::TuiOutcome, unpack,
+    apply, channel_url, ensure_timer, prepare, refresh_tui,
+    signed::signed_channel_url as signed_url, tui::TuiOutcome, unpack,
 };
 use super::*;
-use crate::cli::hosts::host_auto_update::{
+use crate::hosts::host_auto_update::{
     AUTO_UPDATE_OFF, NO_AUTO_UPDATE, UPDATE_SERVICE, UPDATE_TIMER, install_script,
 };
-use crate::cli::hosts::{Remote, lock_to_install, lock_updates};
+use crate::hosts::{Remote, lock_to_install, lock_updates};
 use futures::future::BoxFuture;
 use std::collections::HashMap;
 use std::path::Path;
@@ -180,7 +180,7 @@ async fn a_host_that_has_the_channels_binary_is_left_alone() {
     let up = apply(&peer, &plan, TARGET, true);
     assert_eq!(up.outcome, Outcome::Current, "{up:?}");
     assert_eq!(up.build.as_deref(), Some(OLD));
-    assert_eq!(files.asked(), [channel_url(CHANNEL).unwrap()], "nothing is downloaded");
+    assert_eq!(files.asked(), [signed_url(CHANNEL).unwrap(), channel_url(CHANNEL).unwrap()]);
     peer.assert_untouched(&installed, OLD);
 }
 
@@ -210,7 +210,7 @@ async fn a_newer_build_is_downloaded_checked_and_installed() {
     let files = serving(&new);
     let plan = ready(&peer, &files).await;
     assert!(matches!(&plan.step, Step::Current(Some(build)) if build == NEW));
-    assert_eq!(files.asked().len(), 1);
+    assert_eq!(files.asked(), [signed_url(CHANNEL).unwrap(), channel_url(CHANNEL).unwrap()]);
 }
 
 /// Review of #24232: an update stopped after the install but before the
@@ -228,7 +228,7 @@ async fn an_install_that_never_restarted_is_finished_by_the_next_run() {
     let files = serving(&new);
     let plan = ready(&peer, &files).await;
     assert!(matches!(&plan.step, Step::Current(Some(build)) if build == NEW));
-    assert_eq!(files.asked().len(), 1, "nothing is downloaded");
+    assert_eq!(files.asked(), [signed_url(CHANNEL).unwrap(), channel_url(CHANNEL).unwrap()]);
     let up = apply(&peer, &plan, TARGET, true);
     assert_eq!((up.outcome, up.build.as_deref()), (Outcome::Updated, Some(NEW)), "{up:?}");
     assert_eq!(peer.daemon(), NEW);
@@ -386,7 +386,7 @@ async fn a_channel_without_this_hosts_target_is_refused() {
     files.bodies.insert(channel_url(CHANNEL).unwrap(), other);
     let why = refused(&peer, &files).await;
     assert!(why.contains(&format!("no acpmux build for {TARGET}")), "{why}");
-    assert_eq!(files.asked().len(), 1, "nothing is downloaded");
+    assert_eq!(files.asked(), [signed_url(CHANNEL).unwrap(), channel_url(CHANNEL).unwrap()]);
     peer.assert_untouched(&fake_acpmux(OLD, Some(OLD)), OLD);
 }
 
@@ -597,118 +597,8 @@ async fn ready_from_controller(peer: &FakePeer, files: &Files) -> Plan {
     }
 }
 
-#[tokio::test]
-async fn a_marker_that_is_on_decides_acpmuxs_build_over_the_r2_channel() {
-    let peer = FakePeer::new("self-marker-on");
-    let r2s = fake_acpmux(STALE, Some(STALE));
-    let new = fake_acpmux(NEW, Some(NEW));
-    let files = with_marker(serving(&r2s), "on", &new);
-    let plan = ready_from_controller(&peer, &files).await;
-    assert_eq!(plan.picked.source, Source::Controller);
-    assert_eq!(plan.picked.source.name(), "controller");
-    assert_eq!(plan.picked.marker_skipped, None);
-    assert_eq!(
-        (plan.commit.as_str(), plan.sha256.as_str()),
-        (MARKER_COMMIT, sha_of(&new).as_str())
-    );
-    let asked = files.asked();
-    assert_eq!(asked[0], channel_url(CHANNEL).unwrap(), "the R2 channel is still read first");
-    assert!(asked.contains(&artifact_url(&sha_of(&new))), "{asked:?}");
-    assert!(asked.contains(&presigned(&sha_of(&new))), "{asked:?}");
-    assert!(!asked.contains(&binary_url()), "the R2 binary is not downloaded: {asked:?}");
-    let up = apply(&peer, &plan, TARGET, true);
-    assert_eq!((up.outcome, up.build.as_deref()), (Outcome::Updated, Some(NEW)), "{up:?}");
-    assert_eq!(peer.read(".local/bin/acpmux"), new);
-    drop(plan);
-
-    // The next run finds the marker's build installed: nothing is downloaded.
-    let files = with_marker(serving(&r2s), "on", &new);
-    let plan = ready_from_controller(&peer, &files).await;
-    assert!(matches!(&plan.step, Step::Current(Some(build)) if build == NEW));
-    assert!(!files.asked().iter().any(|u| u.contains("/v1/artifacts/")));
-}
-
-#[tokio::test]
-async fn an_r2_that_cannot_be_read_does_not_stop_the_controllers_marker() {
-    let peer = FakePeer::new("self-marker-r2-down");
-    let new = fake_acpmux(NEW, Some(NEW));
-    // No R2 channel file: R2 answers 404, the controller serves the marker.
-    let files = with_marker(Files::default(), "on", &new);
-    let plan = ready_from_controller(&peer, &files).await;
-    assert_eq!(plan.picked.source, Source::Controller);
-    assert_eq!(plan.sha256, sha_of(&new));
-    let up = apply(&peer, &plan, TARGET, true);
-    assert_eq!((up.outcome, up.build.as_deref()), (Outcome::Updated, Some(NEW)), "{up:?}");
-    drop(plan);
-
-    // With the marker off too, the update fails and names both reasons.
-    let files = with_marker(Files::default(), "off", &new);
-    let err = match from_controller(&peer, &files).await {
-        Err(e) => format!("{e:#}"),
-        Ok(_) => panic!("an update with neither source went ahead"),
-    };
-    assert!(err.contains("channel") && err.contains("controller's marker"), "{err}");
-}
-
-#[tokio::test]
-async fn a_marker_that_is_not_on_or_cannot_be_used_leaves_the_r2_channel_deciding() {
-    let new = fake_acpmux(NEW, Some(NEW));
-    let theirs = fake_acpmux(STALE, Some(STALE));
-    let reported = with_marker(serving(&new), "report", &theirs);
-    let mut absent = serving(&new);
-    absent.bodies.remove(&marker_url());
-    let mut unreadable = serving(&new);
-    unreadable.bodies.insert(marker_url(), b"<html>bad gateway</html>".to_vec());
-    let mut no_target = serving(&new);
-    let sha = sha_of(&theirs);
-    let other = marker_json("on", "riscv64gc-unknown-linux-musl", &sha);
-    no_target.bodies.insert(marker_url(), other);
-    let mut no_artifact = with_marker(serving(&new), "on", &theirs);
-    no_artifact.bodies.remove(&artifact_url(&sha));
-    let no_build = format!("no acpmux build for {TARGET}");
-    let cases = [
-        ("report", reported, "\"report\""),
-        ("absent", absent, "404"),
-        ("unreadable", unreadable, "not a marker"),
-        ("no-target", no_target, no_build.as_str()),
-        ("no-artifact", no_artifact, "asking the controller for the binary"),
-    ];
-    for (name, files, why) in cases {
-        let peer = FakePeer::new(&format!("self-marker-{name}"));
-        let plan = ready_from_controller(&peer, &files).await;
-        assert_eq!(plan.picked.source, Source::R2, "{name}");
-        let skipped = plan.picked.marker_skipped.clone().unwrap_or_default();
-        assert!(skipped.contains(why), "{name}: {skipped}");
-        assert_eq!((plan.commit.as_str(), plan.sha256.as_str()), (COMMIT, sha_of(&new).as_str()));
-        let up = apply(&peer, &plan, TARGET, true);
-        assert_eq!((up.outcome, up.build.as_deref()), (Outcome::Updated, Some(NEW)), "{name}");
-        assert!(!files.asked().contains(&presigned(&sha)), "{name}: the marker's is not fetched");
-    }
-
-    // No controller configured: R2, saying so.
-    let peer = FakePeer::new("self-marker-none");
-    let plan = ready(&peer, &serving(&new)).await;
-    assert_eq!(plan.picked.source, Source::R2);
-    let skipped = plan.picked.marker_skipped.clone().unwrap_or_default();
-    assert!(skipped.contains("no build controller"), "{skipped}");
-}
-
-#[tokio::test]
-async fn a_marker_download_that_does_not_match_is_never_installed() {
-    let peer = FakePeer::new("self-marker-bad-sha");
-    let new = fake_acpmux(NEW, Some(NEW));
-    let mut files = with_marker(serving(&fake_acpmux(STALE, Some(STALE))), "on", &new);
-    files.bodies.insert(presigned(&sha_of(&new)), b"#!/bin/sh\necho tampered\n".to_vec());
-    let why = match from_controller(&peer, &files).await {
-        Err(e) => format!("{e:#}"),
-        Ok(_) => panic!("the self-update went ahead"),
-    };
-    assert!(why.contains("sha256") && why.contains("not installed"), "{why}");
-    assert!(why.contains("controller's marker"), "{why}");
-    assert!(!peer.exists(&format!(".acpmux/update/{}", sha_of(&new))), "nothing is kept");
-    assert!(!files.asked().contains(&binary_url()), "a mismatch does not fall back to R2");
-    peer.assert_untouched(&fake_acpmux(OLD, Some(OLD)), OLD);
-}
+#[path = "host_self_update_marker_tests.rs"]
+mod marker;
 
 /// The controller's build of a commit has another sha256 than R2's build of
 /// it (another profile). Once the marker installed it, a run the controller
@@ -874,7 +764,7 @@ async fn a_host_outside_the_staged_rollout_keeps_its_build_until_pct_covers_it()
     assert!(matches!(&plan.step, Step::Current(_)), "held back: nothing to install");
     let why = plan.picked.kept_installed.as_deref().unwrap_or_default();
     assert!(why.contains("staged rollout"), "{why}");
-    assert_eq!(files.asked().len(), 1, "only the channel file was read: {:?}", files.asked());
+    assert_eq!(files.asked(), [signed_url(CHANNEL).unwrap(), channel_url(CHANNEL).unwrap()]);
     let up = apply(&peer, &plan, TARGET, true);
     assert!(!up.outcome.failed(), "{up:?}");
     assert_eq!(peer.read(".local/bin/acpmux"), fake_acpmux(OLD, Some(OLD)));
@@ -959,7 +849,7 @@ async fn a_build_whose_daemon_does_not_come_back_is_rolled_back_and_not_tried_ag
     let again = prepared(&peer, &files).await;
     assert!(matches!(&again, Prepared::RolledBackBefore(commit, _, _) if commit == COMMIT));
     assert!(peer.take_calls().is_empty(), "the daemon is not restarted again");
-    assert_eq!(files.asked().len(), 1);
+    assert_eq!(files.asked(), [signed_url(CHANNEL).unwrap(), channel_url(CHANNEL).unwrap()]);
 
     // A newer build is tried, and the rejected download goes; its
     // rejection stays.
@@ -979,7 +869,7 @@ async fn a_build_whose_daemon_does_not_come_back_is_rolled_back_and_not_tried_ag
     let again = prepared(&peer, &files).await;
     assert!(matches!(&again, Prepared::RolledBackBefore(commit, _, _) if commit == COMMIT));
     assert!(peer.take_calls().is_empty(), "the healthy daemon is not restarted");
-    assert_eq!(files.asked().len(), 1, "the bad build is not downloaded again");
+    assert_eq!(files.asked(), [signed_url(CHANNEL).unwrap(), channel_url(CHANNEL).unwrap()]);
     assert_eq!(peer.daemon(), newer);
 }
 
@@ -1519,7 +1409,7 @@ fn the_timer_units_install_once_and_a_unit_someone_else_wrote_is_left_alone() {
     assert!(UPDATE_SERVICE.contains("ExecStart=%h/.local/bin/acpmux host self-update --json"));
     assert!(UPDATE_SERVICE.contains("Type=oneshot") && UPDATE_SERVICE.contains("KillMode=process"));
     for line in
-        ["OnActiveSec=5min", "OnUnitActiveSec=15min", "RandomizedDelaySec=2min", "Persistent=true"]
+        ["OnActiveSec=5min", "OnUnitActiveSec=5min", "RandomizedDelaySec=2min", "Persistent=true"]
     {
         assert!(UPDATE_TIMER.contains(line), "{line}");
     }
@@ -1734,12 +1624,12 @@ impl Remote for SetupPeer {
 #[test]
 fn a_setup_says_when_the_host_does_not_update_itself() {
     let peer = SetupPeer(FakePeer::new("setup-auto-off"));
-    let (_, off) = crate::cli::hosts::install_daemon(&peer, 47811, true).unwrap();
+    let (_, off) = crate::hosts::install_daemon(&peer, 47811, true).unwrap();
     assert_eq!(off, None);
 
     let peer = SetupPeer(FakePeer::new("setup-auto-off-theirs"));
     peer.0.write(&format!("{UNITS}/acpmux-update.service"), "[Service]\nExecStart=/bin/true\n");
-    let (status, off) = crate::cli::hosts::install_daemon(&peer, 47811, true).unwrap();
+    let (status, off) = crate::hosts::install_daemon(&peer, 47811, true).unwrap();
     let why = off.unwrap_or_default();
     assert!(why.contains("acpmux-update.service is a unit acpmux did not write"), "{why}");
     assert!(!status.contains(AUTO_UPDATE_OFF), "{status}");

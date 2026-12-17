@@ -106,6 +106,8 @@ class AppCrateLicenseGate(unittest.TestCase):
                     "cmux-tab-discard",
                     # The browser pane's link placement and window rules (cmux-browser-rules).
                     "cmux-browser-rules",
+                    # The closed tabs feed rules (cmux-app-closed-tabs).
+                    "cmux-app-closed-tabs",
                     # The new workspace rules (cmux-app-workspace-creation).
                     "cmux-app-workspace-creation",
                     # NEXT Cloud's configuration rules (cmux-cloud-config).
@@ -114,8 +116,6 @@ class AppCrateLicenseGate(unittest.TestCase):
                     "cmux-cloud-environment",
                     # The dev build space header rule, through cmux-cloud-environment.
                     "cmux-build-space",
-                    # The follower of the app's cloud tasks (cmux-cloud-tasks).
-                    "cmux-cloud-tasks",
                     # Which imported Chrome cookie domains changed (cmux-cookie-sync).
                     "cmux-cookie-sync",
                     # The key style and keyboard layout matcher (cmux-keymap, schemas/keymap).
@@ -128,6 +128,8 @@ class AppCrateLicenseGate(unittest.TestCase):
                     "cmux-update-prewarm-core",
                     # The app health model (cmux-health-core).
                     "cmux-health-core",
+                    # A bare launch's held message box: held sends, the draft hand-off, the quit save (cmux-launch-draft).
+                    "cmux-launch-draft",
                     # Each window's last frame for the launch's first frame (cmux-launch-image).
                     "cmux-launch-image",
                     # When a hover card's live pane thumbnail is captured again (cmux-pane-pictures).

@@ -11,13 +11,16 @@
 //! token: `CMUX_CLOUD_ACCESS_TOKEN`, `--cloud-token-file PATH`, else the signed-in app's (`cmux auth token`).
 //! A value comes from a hidden prompt or stdin, never argv, and is never printed: every listing shows `••••••••`.
 //!
-//! This device's key lives in the login Keychain on a Mac and in an owner-only file elsewhere ([`OsDeviceStore`]). Supersedes the Credential Vault of cmux#26487,
+//! This device's key is the shared cmux remote identity, with a one-time import from the prior
+//! vault store ([`OsDeviceStore`]). Supersedes the Credential Vault of cmux#26487,
 //! whose noun this takes.
 
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
+use cmux_remote::identity::{ClientIdentityStore, default_state_dir};
 use cmux_vault_e2e::client::{DeviceStore, Http, Vault, VaultRef};
 use cmux_vault_e2e::{Scope, dotenv};
 use serde_json::{Value, json};
@@ -91,7 +94,7 @@ pub(super) fn parse(rest: &[String]) -> Result<(Verb, Opts), UsageError> {
                         .map(|s| s.trim().to_owned())
                         .filter(|s| !s.is_empty())
                         .collect(),
-                )
+                );
             }
             "all" => all = true,
             "json" => {}
@@ -135,19 +138,14 @@ pub(super) fn parse(rest: &[String]) -> Result<(Verb, Opts), UsageError> {
             if !cmux_vault_e2e::valid_name(&name) {
                 return Err(UsageError::new(format!("{name} is not a name the vault keeps")));
             }
-            Verb::Set { name, scope: scope.clone().unwrap_or(Scope::All) }
+            Verb::Set { name, scope: scope.unwrap_or(Scope::All) }
         }
-        ("rm" | "remove", args) => Verb::Rm { name: one(args)?, scope: scope.clone() },
+        ("rm" | "remove", args) => Verb::Rm { name: one(args)?, scope },
         ("import", args) => {
             if only.is_some() && all {
                 return Err(UsageError::new("pick one of --only and --all"));
             }
-            Verb::Import {
-                file: one(args)?.into(),
-                only: only.clone(),
-                all,
-                scope: scope.clone().unwrap_or(Scope::All),
-            }
+            Verb::Import { file: one(args)?.into(), only, all, scope: scope.unwrap_or(Scope::All) }
         }
         ("sync", []) => Verb::Sync,
         _ => return Err(usage()),
@@ -298,30 +296,59 @@ impl Http for Transport {
     }
 }
 
-/// This device's key: the login Keychain on a Mac (the build's Cloud secrets service, account
-/// `vault-device:<origin>`), an owner-only file beside the build's Cloud secrets index elsewhere. A DEV build's
-/// launch names both (`CMUX_NEXT_CLOUD_SECRETS_SERVICE`, `CMUX_NEXT_CLOUD_SECRETS_FILE`), so its device is its own.
+/// The vault adapter for the one cmux client identity. Existing per-origin vault records are
+/// read only during construction so a first upgrade can adopt their key without making a second
+/// identity. New records never use the origin-specific store.
 pub(crate) struct OsDeviceStore {
-    account: String,
+    identity: Arc<ClientIdentityStore>,
+    device_id: String,
 }
 
 impl OsDeviceStore {
-    pub(crate) fn for_origin(origin: &str) -> Self {
+    pub(crate) fn for_origin(origin: &str) -> Result<Self, String> {
+        let account = Self::account_for_origin(origin);
+        let legacy = Self::load_legacy(&account)?;
+        let legacy_private = legacy
+            .as_ref()
+            .map(|(_, private)| {
+                <[u8; 32]>::try_from(private.as_slice())
+                    .map_err(|_| "the legacy vault device key is not a 32-byte key".to_owned())
+            })
+            .transpose()?;
+        let state_dir = default_state_dir()
+            .ok_or_else(|| "no state directory for the cmux identity".to_owned())?;
+        let identity = ClientIdentityStore::load_or_create_with_private(state_dir, legacy_private)
+            .map_err(|error| format!("the cmux identity could not be loaded: {error}"))?;
+        let current = identity.identity();
+        let device_id = legacy
+            .filter(|(_, private)| private.as_slice() == current.private_key().as_slice())
+            .map(|(id, _)| id)
+            .unwrap_or_else(|| format!("dev_{}", current.fingerprint()));
+        Ok(Self::from_identity(identity, Some(device_id)))
+    }
+
+    fn from_identity(identity: Arc<ClientIdentityStore>, device_id: Option<String>) -> Self {
+        let current = identity.identity();
+        Self {
+            device_id: device_id.unwrap_or_else(|| format!("dev_{}", current.fingerprint())),
+            identity,
+        }
+    }
+
+    fn account_for_origin(origin: &str) -> String {
         let host = origin.split("://").nth(1).unwrap_or(origin).trim_end_matches('/');
-        let account: String = host
-            .chars()
+        host.chars()
             .map(|c| if c.is_ascii_alphanumeric() || "-._".contains(c) { c } else { '_' })
-            .collect();
-        Self { account }
+            .collect()
     }
 
-    fn file(&self) -> Option<PathBuf> {
+    fn file(account: &str) -> Option<PathBuf> {
         let index = super::cloud_secret::index_path()?;
-        Some(index.parent()?.join("vault-device").join(format!("{}.json", self.account)))
+        Some(index.parent()?.join("vault-device").join(format!("{account}.json")))
     }
 
-    fn keychain_account(&self) -> String {
-        format!("vault-device:{}", self.account)
+    fn keychain_account(account: &str) -> String {
+        format!("vault-device:{account}")
     }
 
     fn keychain() -> bool {
@@ -336,10 +363,8 @@ impl OsDeviceStore {
         let key = cmux_vault_e2e::b64::decode(parsed.get("privateKey")?.as_str()?)?;
         Some((id, Zeroizing::new(key)))
     }
-}
 
-impl DeviceStore for OsDeviceStore {
-    fn load(&self) -> Result<Option<cmux_vault_e2e::client::DeviceRecord>, String> {
+    fn load_legacy(account: &str) -> Result<Option<(String, Zeroizing<Vec<u8>>)>, String> {
         if Self::keychain() {
             // -g: the password on stderr, never in argv.
             let output = cmux_process::Command::new("/usr/bin/security")
@@ -348,7 +373,7 @@ impl DeviceStore for OsDeviceStore {
                     "-s",
                     &super::cloud_secret::service(),
                     "-a",
-                    &self.keychain_account(),
+                    &Self::keychain_account(account),
                     "-g",
                 ])
                 .stdin(cmux_process::Stdio::null())
@@ -371,54 +396,26 @@ impl DeviceStore for OsDeviceStore {
             );
             return Ok(Self::decode(&password));
         }
-        let Some(path) = self.file() else { return Ok(None) };
+        let Some(path) = Self::file(account) else { return Ok(None) };
         match std::fs::read_to_string(&path) {
             Ok(text) => Ok(Self::decode(&Zeroizing::new(text))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(_) => Err("the device key file could not be read".to_owned()),
         }
     }
+}
+
+impl DeviceStore for OsDeviceStore {
+    fn load(&self) -> Result<Option<cmux_vault_e2e::client::DeviceRecord>, String> {
+        let identity = self.identity.identity();
+        Ok(Some((self.device_id.clone(), Zeroizing::new(identity.private_key().to_vec()))))
+    }
 
     fn save(&self, id: &str, private_key: &[u8]) -> Result<(), String> {
-        let record = Zeroizing::new(
-            json!({"id": id, "privateKey": cmux_vault_e2e::b64::encode(private_key)}).to_string(),
-        );
-        if Self::keychain() {
-            let cmd = acpmux::cli::harness_secret::store_item(
-                "macos",
-                &super::cloud_secret::service(),
-                &self.keychain_account(),
-                "cmux vault device key",
-                &record,
-            )
-            .map_err(|_| "the Keychain refused the device key".to_owned())?;
-            return acpmux::cli::harness_secret::run_store(&cmd)
-                .map_err(|_| "the Keychain refused the device key".to_owned());
+        let identity = self.identity.identity();
+        if id != self.device_id || private_key != identity.private_key().as_slice() {
+            return Err("the vault attempted to replace the shared cmux identity".to_owned());
         }
-        let path = self.file().ok_or_else(|| "no HOME for the device key".to_owned())?;
-        let dir = path.parent().ok_or_else(|| "no folder for the device key".to_owned())?;
-        std::fs::create_dir_all(dir)
-            .map_err(|_| "the device key folder could not be made".to_owned())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
-            let tmp = path.with_extension("tmp");
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&tmp)
-                .map_err(|_| "the device key file could not be written".to_owned())?;
-            file.write_all(record.as_bytes())
-                .map_err(|_| "the device key file could not be written".to_owned())?;
-            std::fs::rename(&tmp, &path)
-                .map_err(|_| "the device key file could not be written".to_owned())?;
-        }
-        #[cfg(not(unix))]
-        std::fs::write(&path, record.as_bytes())
-            .map_err(|_| "the device key file could not be written".to_owned())?;
         Ok(())
     }
 }
@@ -471,7 +468,8 @@ pub(super) fn perform(
     let header = opts.team.clone().or(team_header);
     let http = Transport::new(origin.clone(), bearer, header)
         .map_err(|m| Failure::new("vault.transport", m))?;
-    let store = OsDeviceStore::for_origin(&origin);
+    let store = OsDeviceStore::for_origin(&origin)
+        .map_err(|message| Failure::new("vault.device_store", message))?;
     let vault_ref = match &opts.team {
         Some(team) => VaultRef(format!("team:{team}")),
         None => VaultRef::personal(),
@@ -699,67 +697,5 @@ fn pick(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The vault transport sends the cmux token only as the bearer and the team only as `x-cmux-team`; a call's
-    /// body (sealed by the vault client before it gets here) goes as given and carries neither.
-    #[test]
-    fn seeded_token_and_team_ride_only_in_their_headers() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        cmux_egress::capture::install().unwrap();
-        let bearer = "SEEDvaultBearer-1f8d";
-        let team = "SEEDvaultTeam-a6c3";
-        let http = Transport::new(
-            cmux_cloud_environment::PRODUCTION_API.to_owned(),
-            Zeroizing::new(bearer.to_owned()),
-            Some(team.to_owned()),
-        )
-        .unwrap();
-        let _ = http.send("POST", "/v1/vault/seeded", &[], Some(&json!({"sealed": "b64"})));
-        let sent = cmux_egress::capture::requests_to("cloud-api.cmux.dev");
-        assert!(sent.iter().any(|r| r.target == "/v1/vault/seeded"), "{sent:?}");
-        for (secret, place) in [(bearer, ": header authorization"), (team, ": header x-cmux-team")]
-        {
-            let places = cmux_egress::capture::leaks(secret);
-            assert!(!places.is_empty(), "{secret}: {sent:?}");
-            assert!(places.iter().all(|p| p.ends_with(place)), "{secret}: {places:?}");
-        }
-    }
-
-    fn words(s: &str) -> Vec<String> {
-        s.split_whitespace().map(str::to_owned).collect()
-    }
-
-    #[test]
-    fn parses_every_verb() {
-        assert_eq!(parse(&words("status")).unwrap().0, Verb::Status);
-        assert_eq!(
-            parse(&words("approve 1234 5678")).unwrap().0,
-            Verb::Approve("1234 5678".into())
-        );
-        assert!(parse(&words("approve 123")).is_err());
-        assert_eq!(
-            parse(&words("set OPENAI_API_KEY --repo Manaflow-AI/cmux")).unwrap().0,
-            Verb::Set {
-                name: "OPENAI_API_KEY".into(),
-                scope: Scope::Repo("manaflow-ai/cmux".into())
-            }
-        );
-        assert!(parse(&words("set PATH")).is_err());
-        assert!(parse(&words("set A --repo a/b --machine vm_abcdefghij0123456789")).is_err());
-        assert_eq!(
-            parse(&words("import .env --only A,B")).unwrap().0,
-            Verb::Import {
-                file: ".env".into(),
-                only: Some(vec!["A".into(), "B".into()]),
-                all: false,
-                scope: Scope::All
-            }
-        );
-        let (verb, opts) = parse(&words("ls --team team_abc")).unwrap();
-        assert_eq!((verb, opts.team.as_deref()), (Verb::Ls, Some("team_abc")));
-        assert!(parse(&words("ls --team nope")).is_err());
-        assert_eq!(parse(&[]).unwrap().0, Verb::Help);
-    }
-}
+#[path = "vault_tests.rs"]
+mod tests;

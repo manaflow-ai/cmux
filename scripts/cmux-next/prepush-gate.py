@@ -241,6 +241,9 @@ SCOPES = (PKG + "/", "cmux-tui/", "webviews/")
 # The paths the trees hold: SCOPES and the Swift outside the macOS package some scanners judge (the visible-only
 # ratchet's Packages/Shared, Packages/iOS and cmux-next-ios; the App Store rules' cmux-next-ios).
 CHANGED_SCOPES = SCOPES + ("Packages/Shared/", "Packages/iOS/", "cmux-next-ios/")
+# Where a RATCHET_BASELINES row may name a file its scanner reads: CHANGED_SCOPES and the state-roots scanner's extra
+# scopes (its SCANNERS entry). ratchet_row_files puts those files in both trees so the row is judged against them.
+RATCHET_ROW_SCOPES = CHANGED_SCOPES + ("Packages/macOS/", SCRIPTS + "/")
 SWIFT_SCOPE = PKG + "/"
 # Files a scanner reads besides the changed ones: present in both trees, so they never differ.
 CONTEXT = (
@@ -253,6 +256,8 @@ CONTEXT = (
     "schemas/motion-scale/motion-scale.json",  # check-motion-tokens.py reads the scale's steps
     "backend/apps/api/wrangler.jsonc",  # check-build-spaces.py reads every Durable Object binding
     "backend/apps/api/src/build-space.ts",  # and its two lists of them
+    PKG + "/app-ffi-pin.json",  # check-app-ffi-manifest.py reads the pin
+    "scripts/ci/app_ffi_pin.py",  # through the one reader the re-pin uses
 )
 # The cloud API Worker's sources: only check-build-spaces.py reads them.
 BUILD_SPACES_SCOPE = "backend/apps/api/"
@@ -280,15 +285,17 @@ SURFACE_MATERIALS_SOURCES = (PKG + "/Sources/", "webviews/src/ui/", "webviews/sr
 STALE_PAIR = re.compile(r": IMPORT_BASELINE lists (.+?), which is declared or gone now")
 DEPS_HINT = "One dependency per line"
 DEPS_CHECKER = "scripts/cmux-next/check-package-dependency-lists.py"
+APPKIT_INIT_TRAPS_CHECK = "AppKit subclasses carry no unimplemented-initializer traps"
+APPKIT_INIT_TRAPS_CHECKER = "scripts/cmux-next/check-appkit-init-traps.py"
 
 # (CI step name, command, path prefixes that make it run). {root} is the tree, {pkg} its CmuxNext
 # package, {s} its scripts/cmux-next. Mirrors the job's steps; tests/test_cmux_next_prepush_gate.py
 # keeps this list in step with the workflow.
 # The exit codes each scanner's verdicts use (audited 2026-11-11): 0 for none and 1 for findings, all of them. Exit 2
 # is a refusal to judge in check-crash-safety.sh (not a git checkout), check-state-roots.sh, check-no-process-scan.py,
-# check-no-raw-spawn.py, check-no-raw-flock.py and check-visible-only.py (a bad baseline row; for the last also an
-# ast-grep failure); any other code, or a signal, is no verdict either. A scanner whose verdicts use other codes
-# names them here.
+# check-no-raw-spawn.py, check-no-raw-flock.py, check-display-writes.py and check-visible-only.py (a bad baseline row;
+# for the last also an ast-grep failure); any other code, or a signal, is no verdict either. A scanner whose verdicts
+# use other codes names them here.
 SCANNER_VERDICT_CODES: dict[str, tuple[int, ...]] = {}
 DEFAULT_VERDICT_CODES = (0, 1)
 
@@ -303,6 +310,12 @@ SCANNERS = (
      # Only paths the gate diffs (SCOPES); CI's step reads the whole tree, the first-party apps and the Rust tokens.
      (PKG + "/", "webviews/src/", "cmux-tui/crates/acpmux/web/")),
     ("Overlays are glass, never solid", ["python3", "-I", "{s}/check-overlay-glass.py", "{root}"], (PKG + "/",)),
+    # Aziz 2026-12-05: "replace each with the real native API-backed scroll edge effect ... Add a guard so fake ones
+    # can't come back." A hand-drawn top or bottom scroll edge (a fade, mask, scrim or material strip) fails.
+    ("Scroll edges are the system's (no hand-drawn fades)",
+     ["python3", "-I", "{s}/check-native-scroll-edges.py", "{root}"],
+     (PKG + "/Sources/", "Packages/Shared/", "Packages/iOS/", "cmux-next-ios/",
+      "scripts/cmux-next/check-native-scroll-edges.py", "scripts/cmux-next/native-scroll-edges-baseline.tsv")),
     (SURFACE_MATERIALS_CHECK,
      ["python3", "-I", "{s}/check-surface-materials.py", "{root}"],
      (PKG + "/", "webviews/src/", "schemas/surface-materials/", "scripts/cmux-next/check-surface-materials.py")),
@@ -335,6 +348,12 @@ SCANNERS = (
      ["python3", "-I", "{s}/check-focus-routes.py", "{root}"], (PKG + "/", "webviews/src/", "scripts/cmux-next/focus-routes-baseline.tsv")),
     ("No raw file locks (cmux_file_lock::FileLock, lane c-agenthost lock audit)",
      ["python3", "-I", "{s}/check-no-raw-flock.py", "{root}"], ("cmux-tui/", "scripts/cmux-next/raw-flock-baseline.tsv")),
+    # The display-pass audit (2026-12-07): a view marked while Core Animation displays the layers (updateLayer,
+    # viewWillDraw, draw) makes AppKit display the window a second time in the same commit and walk every layer of
+    # the app: 28% of the main thread's busy samples in an idle sidebar flick.
+    ("A display hook writes layers only (display-pass audit)",
+     ["python3", "-I", "{s}/check-display-writes.py", "{root}"],
+     (PKG + "/Sources/", "scripts/cmux-next/check-display-writes.py", "scripts/cmux-next/display-writes-baseline.tsv")),
     ("No app id special cases (zero first-party privilege, docs/app-store-platonic-ideal.md 5)",
      ["python3", "-I", "{s}/check-app-id-special-cases.py", "{root}"],
      (PKG + "/", "cmux-tui/", "first-party-apps/", "scripts/cmux-next/app-id-special-cases-baseline.tsv")),
@@ -342,16 +361,24 @@ SCANNERS = (
     ("No Swift closed history (the daemon owns it, plans/cmux-next/reopen-closed.md 9)",
      ["/bin/bash", "{s}/check-no-swift-closed-history.sh", "{root}"], (PKG + "/",)),
     ("Tests inject their notification center", ["/bin/bash", "{s}/check-test-notification-centers.sh", "{pkg}"], (PKG + "/",)),
+    # Leo 2026-11-29: "this is lint level stuff you would've seen block scompiles and thereforeshouldnt merge".
+    ("Test arguments read no main-actor value", ["python3", "-I", "{s}/check-test-arguments-isolation.py", "--root", "{root}"],
+     (PKG + "/", "Packages/Shared/", "scripts/cmux-next/check-test-arguments-isolation.py")),
+    # Nightly 1.0.0-nightly.4675756871301 (cmux#71504/#72356/#72444): MenuFieldEditor trapped in _swift_stdlib_reportUnimplementedInitializer.
+    (APPKIT_INIT_TRAPS_CHECK,
+     ["python3", "-I", "{s}/check-appkit-init-traps.py", "--root", "{root}"],
+     ("Packages/macOS/", "Packages/Shared/", "Packages/iOS/", APPKIT_INIT_TRAPS_CHECKER)),
     ("String tables (21 languages)", ["/bin/bash", "{s}/check-l10n.sh", "{root}"], (PKG + "/",)),
     ("Module resource bundles", ["/bin/bash", "{s}/check-module-resources.sh", "{pkg}"], (PKG + "/",)),
     ("Capability texts never say update the app", ["python3", "-I", "{s}/check-capability-text.py", "--root", "{root}"], ("cmux-tui/",)),
     ("Browser chrome icons", ["python3", "-I", "{s}/lint-browser-chrome-icons.py"], (PKG + "/",)),
     ("App Store review rules (cmux-next-ios intents, Info.plist)",
-     ["python3", "-I", "{s}/check-app-store-rules.py", "--source", "{root}"], ("cmux-next-ios/",)),
+     ["python3", "-I", "{s}/check-app-store-rules.py", "--source", "{root}"],
+     ("cmux-next-ios/", "Packages/iOS/", "Packages/Shared/")),
     ("Perf source guard (no window capture or CATransaction.flush)",
      ["python3", "-I", "{s}/check-perf-source-guard.py", "{root}"], (PKG + "/",)),
     ("No fleet host names in gallery fixtures",
-     ["python3", "-I", "{s}/check-fixture-host-names.py", "{root}"], ("Packages/", "webviews/src/")),
+     ["python3", "-I", "{s}/check-fixture-host-names.py", "{root}"], ("Packages/", "webviews/src/", "cmux-tui/")),
     # Leo 2026-11-18: "we draw the visible area, right? ... there are so many places where I'm pretty sure we're just
     # drawing the whole list. And we need to be able to guard against that."
     (VISIBLE_ONLY_CHECK, ["python3", "-I", "{s}/check-visible-only.py", "{root}"],
@@ -361,6 +388,10 @@ SCANNERS = (
     # Pure Python, no build: it reads the manifest and the pushed Swift files.
     ("Package dependency lists sorted",
      ["python3", "-I", "{s}/check-package-dependency-lists.py", "{pkg}/Package.swift"], (PKG + "/",)),
+    # 2026-11-29: #43444 ended the targets list `] + [appFFI, .plugin(...)]`, a shape the pin reader refuses; nothing
+    # on its pull request read it, and every FFI re-pin failed for five hours after it (run 46236175223).
+    ("Check the app FFI pin (manifest shape)", ["python3", "-I", "{s}/check-app-ffi-manifest.py", "{root}"],
+     (PKG + "/Package.swift", PKG + "/app-ffi-pin.json", "scripts/ci/app_ffi_pin.py")),
     # Dev builds do not intertwine (AGENTS.md "Dev builds are separate"): every Durable Object binding is classified
     # per build or account-wide, and no entry point or object reaches an object outside its build space.
     ("Build spaces (backend/apps/api/src/build-space.ts)",
@@ -513,7 +544,7 @@ SIDEBAR_TRAILER = re.compile(r"^Sidebar-Look:[ \t]*(\S.*)$", re.MULTILINE)
 SIDEBAR_NO_VISUAL = re.compile(r"^no visual change\b", re.IGNORECASE)
 # A new kind of sidebar row (a case added to `SidebarRowKey`, or to a fold's `SidebarDoneFoldID.Kind`) needs words in the
 # Sidebar-Look quote that name it. #49506 added an "Automatic (N)" fold row, shown by default, under a Leo quote
-# that asked for fewer sessions in the sidebar and named no row (Leo 2026-11-27: "what the hell is automatic!? ...
+# that asked for fewer sessions in the sidebar and named no row (Leo 2026-11-27: "what is automatic!? ...
 # WE NEED TO NOT HAVE THOSE THINGS MERGE"); #55721 removed it. The file -> the enum whose cases are row kinds.
 SIDEBAR_ROW_KINDS = {f"{SIDEBAR_CODE}Logic/SidebarRow.swift": "SidebarRowKey",
                      f"{SIDEBAR_CODE}Logic/SidebarLayout+DoneFold.swift": "Kind"}
@@ -571,6 +602,7 @@ CRASH_OK = re.compile(r"^Crash-allow-OK:[ \t]*(\S.*)$", re.MULTILINE)
 # system-blue, type-scale, app-size): their CI checks read the pushed tree's own copy.
 RATCHET_BASELINES = {
     "focus-routes-baseline.tsv": ((0,), 1),
+    "display-writes-baseline.tsv": ((0,), 1),
     "process-scan-baseline.tsv": ((0,), 1),
     "keychain-no-prompt-baseline.tsv": ((0,), 1),
     "state-roots-baseline.tsv": ((0,), 1),
@@ -583,6 +615,8 @@ RATCHET_BASELINES = {
     "app-id-special-cases-baseline.tsv": ((0,), 1),
     "swift-type-scale-baseline.tsv": ((0, 1), 2),
     "visible-only-baseline.tsv": ((0, 1), 2),
+    # check-native-scroll-edges.py: path, rule, hits (Aziz 2026-12-05: no hand-drawn scroll edges).
+    "native-scroll-edges-baseline.tsv": ((0, 1), 2),
 }
 
 
@@ -602,6 +636,44 @@ def classic_ids_text(text: str) -> str:
 
 # A ratchet baseline whose key text has more than one written form: file -> {key column: its one form}.
 RATCHET_KEY_FORMS = {"classic-ids-baseline.tsv": {1: classic_ids_text}}
+# A ratchet baseline whose rows also live in an entry directory, one file per path (RFD 0212: two pushes that add rows
+# for different files no longer touch one file). The baseline's rows are its frozen file's plus every entry file's.
+RATCHET_ENTRY_DIRS = {"classic-ids-baseline.tsv": "classic-ids-baseline.d"}
+
+
+def ratchet_entry_texts(repo: Path, rev: str) -> dict[str, str]:
+    """{baseline name: the rows REV's RATCHET_ENTRY_DIRS files hold, joined}: one ls-tree and one batch read."""
+    out: dict[str, str] = {}
+    for name, folder in RATCHET_ENTRY_DIRS.items():
+        paths = [p for p in ls_tree(repo, rev, f"{SCRIPTS}/{folder}/") if p.endswith(".tsv")]
+        if not paths:
+            continue
+        try:
+            blobs = git_batch.cat_file(repo, [f"{rev}:{p}" for p in paths])
+        except git_batch.GitError as error:
+            raise CannotDecide(f"prepush-gate: {error}")
+        out[name] = "".join(_with_newline(blobs[f"{rev}:{p}"].decode(errors="replace"))
+                            for p in sorted(paths) if blobs.get(f"{rev}:{p}") is not None)
+    return out
+
+
+def _with_newline(text: str) -> str:
+    return text if not text or text.endswith("\n") else text + "\n"
+
+
+def fold_ratchet_entries(scripts_dir: Path) -> None:
+    """In SCRIPTS_DIR (a gate tree's own copy of the installed scripts), append each RATCHET_ENTRY_DIRS file's rows to
+    its baseline file and drop the folder, so the lowering and the scanners read one file, as before the split."""
+    for name, folder in RATCHET_ENTRY_DIRS.items():
+        entries = scripts_dir / folder
+        if not entries.is_dir():
+            continue
+        rows = "".join(_with_newline(f.read_text(encoding="utf-8")) for f in sorted(entries.glob("*.tsv")))
+        base = scripts_dir / name
+        if base.is_file() or rows:
+            base.write_text(_with_newline(base.read_text(encoding="utf-8") if base.is_file() else "") + rows,
+                            encoding="utf-8")
+        shutil.rmtree(entries)
 # Shrink-only baselines kept as a list of lines (path and the line's text): a push that fixes a listed site removes
 # its line, and the installed copy over both trees then reads the fix as "fixed, remove from the baseline", a new
 # finding (2026-11-17: the act-as-me consent card moved onto the shared dialog card and could not push). Each tree
@@ -643,7 +715,7 @@ UI_FONT_GUARD = "which is not in INPUTS"
 HIGHLIGHTS_CHECK = "What's New highlights (scripts/whats-new/validate.py, the release-notary test)"
 HIGHLIGHTS_DIR = "release-notes/next/highlights/"
 HIGHLIGHTS_CODE = ("scripts/whats-new/digest.py", "scripts/whats-new/validate.py")
-HIGHLIGHTS_HINT = ("Fix the highlight: add docs: https://cmux.com/docs/<page> or a tryIt; at most 2 sentences, "
+HIGHLIGHTS_HINT = ("Fix the highlight: add docs: https://cmux.com/next/docs/<page> or a tryIt; at most 2 sentences, "
                    "240 characters (release-notes/next/WRITING.md).")
 # A New or Improved highlight the push adds names where its picture comes from (goal whats-new-pretty; Leo, 2026-10-20:
 # "tho i think vids and before/afters for our techincal stuff is p important... we want things to be PRETTY!!!!").
@@ -700,7 +772,7 @@ COMMENT_LINE = re.compile(r"^\s*(//|\*|/\*)")
 LOCATION = re.compile(r"(?P<path>[\w.+@/-]+\.(?:swift|rs|ts|tsx|py|sh|json|xcstrings|md)):(?P<line>\d+)(?::\d+)?")
 NUMBER = re.compile(r"\d+")
 # Lines a scanner prints that are not findings: summaries, backlogs and warning-tier annotations.
-INFO = re.compile(r"^(needs_review \(machine translated\)|\d+ tables, \d+ keys|::warning|.*ratchet debt|perf source guard: )")
+INFO = re.compile(r"^(needs_review \(machine translated\)|note: more strings await review|\d+ [a-z]+, \d+ [a-z]+[,:]|::warning|.*ratchet debt|perf source guard: )")
 # A check that crashed instead of judging (both sides crash alike, so the diff alone would hide it).
 BROKEN = re.compile(r"Traceback \(most recent call last\)|No such file or directory|command not found|SyntaxError")
 # The warning tiers CI gives the ratchets (cmux-next.yml, checks job).
@@ -821,12 +893,17 @@ def ratchet_row_files(repo: Path, base: str, head: str) -> list[str]:
         blobs = git_batch.cat_file(repo, [f"{rev}:{SCRIPTS}/{name}" for name in RATCHET_BASELINES for rev in (base, head)])
     except git_batch.GitError as error:
         raise CannotDecide(f"prepush-gate: {error}")
+    entries = {rev: ratchet_entry_texts(repo, rev) for rev in (base, head)}
     files: set[str] = set()
     for name, (keys, count) in RATCHET_BASELINES.items():
-        rows = [_ratchet_rows(blob.decode(errors="replace"), keys, count, name) if blob else {}
-                for blob in (blobs[f"{rev}:{SCRIPTS}/{name}"] for rev in (base, head))]
+        rows = [_ratchet_rows(_with_newline(blob.decode(errors="replace") if blob else "") + entries[rev].get(name, ""),
+                              keys, count, name)
+                for rev, blob in ((rev, blobs[f"{rev}:{SCRIPTS}/{name}"]) for rev in (base, head))]
         files.update(key[0] for key in rows[0].keys() | rows[1].keys() if rows[0].get(key) != rows[1].get(key))
-    files = {p for p in files if p.startswith(CHANGED_SCOPES)}
+    # The scopes a ratchet's scanner reads, not just CHANGED_SCOPES: check-state-roots.sh's Classic ids check also
+    # reads Packages/macOS and scripts/cmux-next, so a row added there for an untouched script read as "no longer
+    # has ...: delete its row" (#62254, fast gates 140720698561: agent-conn-chaos/linux_daemon.py).
+    files = {p for p in files if p.startswith(RATCHET_ROW_SCOPES)}
     try:
         present = git_batch.cat_file(repo, [f"{rev}:{p}" for p in sorted(files) for rev in (base, head)])
     except git_batch.GitError as error:
@@ -946,10 +1023,11 @@ def ensure_tool(lock: Path, tool: str) -> Path:
 # ---------------------------------------------------------------- trees
 
 def write_tree(repo: Path, dest: Path, files: dict[str, str], index: bool = True) -> None:
-    """Write {path: rev} blobs into dest (one `git cat-file --batch`), then (INDEX) index them for ls-files."""
+    """Write {path: rev} blobs into dest and, for scanners that use Git, index the same blobs."""
     paths = sorted(files)
+    object_ids: dict[str, str] = {}
     try:
-        blobs = git_batch.cat_file(repo, [f"{files[p]}:{p}" for p in paths])
+        blobs = git_batch.cat_file(repo, [f"{files[p]}:{p}" for p in paths], ids=object_ids if index else None)
     except git_batch.GitError as error:
         raise CannotDecide(f"prepush-gate: {error}")
     for path in paths:
@@ -966,10 +1044,33 @@ def write_tree(repo: Path, dest: Path, files: dict[str, str], index: bool = True
     if not index:
         return
     # A hook runs with GIT_DIR (and maybe GIT_INDEX_FILE, GIT_WORK_TREE) of the pushing checkout:
-    # without them stripped, init and add would rewrite that repository instead of the temp tree.
+    # without them stripped, Git would modify the pushing checkout instead of the temp tree.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    subprocess.run(["git", "init", "-q", str(dest)], check=True, env=env, capture_output=True)
-    subprocess.run(["git", "-C", str(dest), "add", "-A"], check=True, capture_output=True, env=env)
+    object_format, object_dir = git(repo, "rev-parse", "--show-object-format", "--git-path", "objects").split(b"\n", 1)
+    objects = (repo / os.fsdecode(object_dir.rstrip(b"\n"))).resolve()
+    subprocess.run(["git", "init", "-q", f"--object-format={object_format.decode()}", str(dest)],
+                   check=True, env=env, capture_output=True)
+    (dest / ".git/objects/info/alternates").write_bytes(os.fsencode(objects) + b"\n")
+
+    # Keep git add's ignore rules and the modes of the materialized files. Use the IDs returned by cat-file
+    # so Git does not reread, hash and compress every file into the scratch repository.
+    present = [path for path in paths if f"{files[path]}:{path}" in object_ids]
+    ignored = git_batch.run(dest, ["check-ignore", "-z", "--stdin"],
+                            b"".join(os.fsencode(path) + b"\0" for path in present), env=env)
+    if ignored.returncode not in (0, 1):
+        raise CannotDecide(f"prepush-gate: git check-ignore failed: {ignored.stderr.decode(errors='replace').strip()}")
+    excluded = set(ignored.stdout.split(b"\0"))
+    entries = []
+    for path in present:
+        name = os.fsencode(path)
+        if name in excluded:
+            continue
+        mode = "100755" if path.endswith(".sh") else "100644"
+        oid = object_ids[f"{files[path]}:{path}"]
+        entries.append(f"{mode} {oid}\t".encode() + name + b"\0")
+    result = git_batch.run(dest, ["update-index", "-z", "--index-info"], b"".join(entries), env=env)
+    if result.returncode != 0:
+        raise CannotDecide(f"prepush-gate: git update-index failed: {result.stderr.decode(errors='replace').strip()}")
 
 
 def ls_tree(repo: Path, rev: str, prefix: str) -> list[str]:
@@ -1316,13 +1417,13 @@ def new_records(base_out: str, head_out: str, base_tree: Path, head_tree: Path,
     return fresh
 
 
-def run(cmd: list[str], cwd: Path, timeout: int = 120) -> tuple[int, str]:
+def run(cmd: list[str], cwd: Path, timeout: int = 120, extra_env: dict[str, str] | None = None) -> tuple[int, str]:
     """CMD's exit code and output, or 124 and "timed out" past TIMEOUT seconds, scaled for this host's load
-    (loaded_timeout).
+    (loaded_timeout). EXTRA_ENV is added to CMD's environment only.
 
     A timed-out command is stopped with stop(), not subprocess.run's SIGKILL, so a `git` under it clears
     the lock it holds (see stop())."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | CI_ENV
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | CI_ENV | (extra_env or {})
     cwd = absolute(cwd)
     limit = loaded_timeout(timeout)
     with subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
@@ -1613,17 +1714,52 @@ def rustfmt(repo: Path, config: Path, tree: Path, rust: list[str]) -> str:
     return "\n".join(findings)
 
 
+# SwiftLint loads sourcekitd at start, even for syntax-only rules, from the toolchain `xcrun -find swift` names, and
+# never from the Command Line Tools (their usr/lib layout). With those as the active developer dir and DEVELOPER_DIR
+# unset it traps (exit 133) before it reads a file: "Loading sourcekitdInProc.framework/Versions/A/sourcekitdInProc
+# failed".
+SOURCEKITD = "Toolchains/XcodeDefault.xctoolchain/usr/lib/sourcekitdInProc.framework/Versions/A/sourcekitdInProc"
+
+
+def swiftlint_developer_dir() -> tuple[str | None, str | None]:
+    """(the DEVELOPER_DIR to run SwiftLint with, a hint for its no verdict when no developer dir has SOURCEKITD).
+    Neither off macOS, when DEVELOPER_DIR is set, or when the active developer dir (`xcode-select -p`) has SOURCEKITD;
+    else the first installed Xcode with it: /Applications/Xcode.app, then the other /Applications/Xcode*.app by name.
+    The dir goes to SwiftLint's environment only: nothing global (xcode-select -s) changes."""
+    if platform.system() != "Darwin" or os.environ.get("DEVELOPER_DIR"):
+        return None, None
+    try:
+        active = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, text=True, timeout=10,
+                                stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        active = ""
+    if active and (Path(active) / SOURCEKITD).is_file():
+        return None, None
+    apps = Path("/Applications")
+    for app in [apps / "Xcode.app", *sorted(p for p in apps.glob("Xcode*.app") if p.name != "Xcode.app")]:
+        if (app / "Contents" / "Developer" / SOURCEKITD).is_file():
+            return str(app / "Contents" / "Developer"), None
+    return None, (f"no full Xcode: SwiftLint loads sourcekitd from one, and the active developer dir "
+                  f"({active or 'unknown'}) and /Applications/Xcode*.app have none; install Xcode, or set DEVELOPER_DIR "
+                  "to an Xcode's Contents/Developer")
+
+
 def swiftlint(binary: Path, config: Path, tree: Path, swift: list[str]) -> str:
     binary, config, tree = absolute(binary), absolute(config), absolute(tree)
     present = [p for p in swift if (tree / p).is_file()]
     if not present:
         return ""
+    developer, hint = swiftlint_developer_dir()
     code, out = run([str(binary), "lint", "--config", str(config), "--quiet", "--no-cache", "--reporter", "xcode",
-                     *present], tree)
+                     *present], tree, extra_env={"DEVELOPER_DIR": developer} if developer else None)
     # Its verdicts exit 0, 2 (serious violations) or 3 (strict warnings). A config it cannot read or a crash exits 1
     # or a signal, and keeping only the located lines of that run passed a push it never read.
     if code not in (0, 2, 3):
-        return f"SwiftLint gave no verdict: exit {code}: {' '.join(out.strip().splitlines()[-2:])[:300]}"
+        said = " ".join(out.strip().splitlines()[-2:])[:300]
+        # The hint goes first: the gate prints only this line's first 300 characters (the NoVerdict at the head).
+        if hint and "sourcekitd" in out:
+            said = f"{hint}. SwiftLint said: {said}"
+        return f"SwiftLint gave no verdict: exit {code}: {said}"
     found = "\n".join(l for l in out.splitlines() if LOCATION.search(l))
     # Exit 2 or 3 says it found violations: with no located line the gate reads, that is no verdict, never "clean".
     if code in (2, 3) and not found:
@@ -1765,12 +1901,14 @@ def lower_ratchet_baselines(repo: Path, rev: str, scripts_dir: Path, moved: dict
         texts = git_batch.cat_file(repo, [f"{rev}:{SCRIPTS}/{name}" for name in (*RATCHET_BASELINES, *LINE_BASELINES)])
     except git_batch.GitError as error:
         raise CannotDecide(f"prepush-gate: {error}")
+    entries = ratchet_entry_texts(repo, rev)
+    fold_ratchet_entries(scripts_dir)
     for name, (keys, count) in RATCHET_BASELINES.items():
         path = scripts_dir / name
         own = texts.get(f"{rev}:{SCRIPTS}/{name}")
         if not path.is_file() or own is None:
             continue
-        pushed = _ratchet_rows(own.decode(errors="replace"), keys, count, name)
+        pushed = _ratchet_rows(_with_newline(own.decode(errors="replace")) + entries.get(name, ""), keys, count, name)
         installed_lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
         carried = carry_renamed_rows(installed_lines, moved or {},
                                      lambda line: _ratchet_rows(line, keys, count, name),
@@ -2566,13 +2704,28 @@ def reusable_perms_drift(repo: Path, base: str, head: str) -> list[str]:
                                      capture_output=True)
             if archive.returncode != 0:
                 return None
-            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-                tar.extractall(tmp, filter="data")
+            # Materialize only committed regular workflow files. Python 3.9 lacks tarfile's
+            # extraction filter; unrestricted extraction would let a workflow symlink read host files.
             workflows = Path(tmp) / MAIN_TWIN_DIR
+            workflows.mkdir(parents=True)
+            prefix = MAIN_TWIN_DIR.rstrip("/") + "/"
+            invalid = []
+            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+                for member in tar:
+                    if not member.name.startswith(prefix):
+                        continue
+                    name = member.name[len(prefix):]
+                    if "/" in name or Path(name).suffix not in {".yml", ".yaml"} or member.isdir():
+                        continue
+                    if not member.isfile():
+                        invalid.append(f"{member.name}: workflow is not a regular file")
+                        continue
+                    with tar.extractfile(member) as stream:
+                        (workflows / name).write_bytes(stream.read())
             try:
-                return perms.check_workflows_dir(workflows, "write")[1]
+                return invalid + perms.check_workflows_dir(workflows, "write")[1]
             except Exception:  # a workflow its YAML-subset reader cannot parse: the workflow parse check names it
-                return None
+                return invalid or None
 
     ours = failures(head)
     if not ours:
@@ -4000,6 +4153,15 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
                             | {p for rev in (base, head) for p in ls_tree(repo, rev, SURFACE_MATERIALS_DATA)})
             trees_for[SURFACE_MATERIALS_CHECK] = build_trees(repo, base, head, judged, absolute(Path(tmp)) / "materials",
                                                              trusted_scripts, index=False)
+        if APPKIT_INIT_TRAPS_CHECK in jobs and APPKIT_INIT_TRAPS_CHECKER in changed:
+            # A checker-only push needs every scanned Swift file on both sides (not only CONTEXT), so a
+            # rule edit is judged against the whole AppKit source scope (the checker's SCAN_ROOTS).
+            macos_swift = sorted({p for rev in (base, head)
+                                  for root in ("Packages/macOS/", "Packages/Shared/", "Packages/iOS/")
+                                  for p in ls_tree(repo, rev, root) if p.endswith(".swift")})
+            trees_for[APPKIT_INIT_TRAPS_CHECK] = build_trees(repo, base, head, macos_swift,
+                                                             absolute(Path(tmp)) / "appkit-init-traps",
+                                                             trusted_scripts, index=False)
         if not lock.is_file():
             sources, swift = [], []  # a checkout older than the pinned tools: scanners only
         if sources and (only is None or "ast-grep" in only) and want(AST_GREP_JOB):
@@ -4681,13 +4843,20 @@ def advisory_port_drift(repo: Path, ranges: list) -> tuple[list[AdvisoryFinding]
     return _record_findings(ADVISORY_PORT_DRIFT, repo, found), []
 
 
-def _summary(summary: str | None, rows: list[tuple[str, str]]) -> None:
+def _advisory_report(summary: str | None, ranges: list, rows: list[tuple[str, str, str]]) -> None:
+    """One receipt in the job log, even without a step-summary file; advisory results never authorize a merge."""
+    receipt = {
+        "schema": 1,
+        "ranges": [{"base": own.base, "head": own.head, "excluded": own.before} for own in ranges],
+        "checks": [{"check": name, "state": state, "detail": detail} for name, state, detail in rows],
+    }
+    safe_print("prepush-advisory-receipt: " + json.dumps(receipt, separators=(",", ":")), flush=True)
     if not summary:
         return
     lines = ["### prepush advisory (hook-only checks, never a gate)", "",
              "Run on CI only to show what a push that skipped the pre-push hook adds; the step's result is "
              "unchanged by them.", "", "| check | result |", "| --- | --- |"]
-    lines += [f"| {name} | {result.replace('|', '/')} |" for name, result in rows]
+    lines += [f"| {name} | {result.replace('|', '/')} |" for name, _, result in rows]
     try:
         with open(summary, "a", encoding="utf-8") as stream:
             stream.write("\n".join(lines) + "\n\n")
@@ -4701,7 +4870,7 @@ def advisory_run(repo: Path, ranges: list, summary: str | None) -> None:
 
     A layer whose checker reports it did not judge everything (a rule that raised, a ratchet note that says "not
     judged") or that raised itself is "incomplete", never "clean"."""
-    rows: list[tuple[str, str]] = []
+    rows: list[tuple[str, str, str]] = []
     findings: list[AdvisoryFinding] = []
     diagnostics: list[tuple[str, str]] = []
     layers = ((ADVISORY_ARCH, advisory_arch), (ADVISORY_GUARDRAILS, advisory_guardrails),
@@ -4714,21 +4883,21 @@ def advisory_run(repo: Path, ranges: list, summary: str | None) -> None:
         except (Exception, SystemExit) as error:  # noqa: BLE001 - advisory: report it, never fail the gate
             text = f"did not run ({type(error).__name__}: {str(error)[:300]})"
             diagnostics.append((name, text))
-            rows.append((name, f"incomplete: {text}"))
+            rows.append((name, "incomplete", f"incomplete: {text}"))
             continue
         found, notes, skipped = (got + (None,))[:3]
         if skipped:
-            rows.append((name, f"skipped: {skipped}"))
+            rows.append((name, "skipped", f"skipped: {skipped}"))
             continue
         findings.extend(found)
         diagnostics += [(name, note) for note in notes]
         took = f" ({time.monotonic() - t0:.1f}s)"
         if notes:
-            rows.append((name, f"incomplete: {len(found)} finding(s), {len(notes)} check(s) did not run{took}"))
+            rows.append((name, "incomplete", f"incomplete: {len(found)} finding(s), {len(notes)} check(s) did not run{took}"))
         else:
-            rows.append((name, (f"{len(found)} finding(s)" if found else "clean") + took))
+            rows.append((name, "findings" if found else "clean", (f"{len(found)} finding(s)" if found else "clean") + took))
     print("prepush-gate: advisory, hook-only checks on this range (they never fail this step): "
-          + "; ".join(f"{name}: {result}" for name, result in rows), flush=True)
+          + "; ".join(f"{name}: {result}" for name, _, result in rows), flush=True)
     for name, text in diagnostics:
         print(f"::warning title={_workflow_property(f'prepush advisory ({name}) incomplete')}::{_workflow_data(text)}",
               flush=True)
@@ -4736,7 +4905,7 @@ def advisory_run(repo: Path, ranges: list, summary: str | None) -> None:
         print(advisory_annotation(finding), flush=True)
     if len(findings) > ADVISORY_ANNOTATIONS:
         print(f"prepush-gate: advisory: {len(findings) - ADVISORY_ANNOTATIONS} more finding(s) not annotated", flush=True)
-    _summary(summary, rows)
+    _advisory_report(summary, ranges, rows)
 
 
 def advisory_seconds() -> float:
@@ -4762,11 +4931,16 @@ def advisory_start(repo: Path, base: str | None, head: str):
         return None
 
 
-def advisory_finish(started, summary: str | None, seconds: float) -> None:
+def advisory_incomplete(summary: str | None, ranges: list, reason: str) -> None:
+    _advisory_report(summary, ranges, [(name, "incomplete", f"incomplete: {reason}") for name in ADVISORY_LAYERS])
+
+
+def advisory_finish(started, summary: str | None, seconds: float, ranges: list) -> None:
     """Wait for the advisory child until SECONDS after it started. Past that: SIGTERM then SIGKILL to its whole
     process group, reap it, and print one "timed out" warning. Returns nothing: the gate's exit code never depends
     on the child (Codex review of #40811: a stalled child joined at interpreter exit ran into the gate's watchdog)."""
     if started is None:
+        advisory_incomplete(summary, ranges, "advisory child did not start")
         return
     process, t0 = started
     try:
@@ -4790,13 +4964,14 @@ def advisory_finish(started, summary: str | None, seconds: float) -> None:
         except subprocess.TimeoutExpired:
             pass
         safe_print(f"::warning title=prepush advisory timed out::the hook-only checks gave no result in {seconds:g}s and "
-                   "were stopped; this step's result is unchanged. Run the pre-push hook (or prepush-gate.py) locally.",
+                   "were stopped; this step's result is unchanged. Rerun the applicable CI check or the local hook.",
                    flush=True)
-        _summary(summary, [(name, f"incomplete: timed out after {seconds:g}s") for name in ADVISORY_LAYERS])
+        advisory_incomplete(summary, ranges, f"timed out after {seconds:g}s")
         return
     if code != 0:
         safe_print(f"::warning title=prepush advisory incomplete::the advisory pass exited {code}; this step's result is "
                    "unchanged.", flush=True)
+        advisory_incomplete(summary, ranges, f"advisory child exited {code}")
 
 
 def _main(argv: list[str] | None = None) -> int:
@@ -4929,8 +5104,8 @@ def _main(argv: list[str] | None = None) -> int:
     for own in ranges:
         log(f"prepush-gate: judging {own.describe()}")
     # Next to the gate, in its own process group; joined (or killed at its deadline) after the gate's own checks.
-    advised = (advisory_start(repo, args.base, args.head) if args.advisory and only is None and not args.pre_push
-               else None)
+    advisory_requested = args.advisory and only is None and not args.pre_push
+    advised = advisory_start(repo, args.base, args.head) if advisory_requested else None
     # Local only: CI runs this script too (--commits, and --base/--head on pull requests), and must gain no gate.
     local_only = (not args.no_guardrails and not backup_push and not os.environ.get("GITHUB_ACTIONS")
                   and only is None)
@@ -4943,7 +5118,8 @@ def _main(argv: list[str] | None = None) -> int:
         # The highlights run where SwiftFormat runs: the hook and a plain local run, never CI or a merge-time gate.
         found_any += gate_own(repo, own, only, args.timings, trusted_scripts, swiftformat_layer,
                               highlights_layer=swiftformat_layer)
-    advisory_finish(advised, os.environ.get("GITHUB_STEP_SUMMARY"), advisory_seconds())
+    if advisory_requested:
+        advisory_finish(advised, os.environ.get("GITHUB_STEP_SUMMARY"), advisory_seconds(), ranges)
     if args.pre_push and trusted_scripts:
         stale_hook_warning(repo, trusted_scripts)
     guarded = False
@@ -5151,43 +5327,64 @@ def start_watchdog(limit: float) -> None:
     timer.start()
 
 
-GATE_LIMIT_MAX_SECONDS = 3600.0  # the most a loaded Mac's gate gets; past it the push goes through another Mac
+GATE_LIMIT_MAX_SECONDS = 3600.0  # the most a busy Mac's gate gets; past it the push goes through another Mac
+BUSY_CPU_PCT = 90.0  # CPU % busy at or past which a host is busy and a check's limit stretches
+BUSY_STRETCH = 10.0  # how much longer a check gets on a busy host
 
 
-def loaded_limit(base: float, load: float, cpus: int) -> float:
-    """BASE on a Mac with a free core, and BASE times the runnable processes per core on a loaded one, up to
-    GATE_LIMIT_MAX_SECONDS. The limit is there to refuse a hang, and a check that shares each core with LOAD/CPUS
-    others is slow, not hung: on 2026-11-10 (load average 300-770 on 18 cores) every push's gate ran to 600 s and
-    was refused with nothing wrong in it, while the same push's gate took 8 s on an idle Mac."""
-    if cpus <= 0 or load <= cpus:
+def loaded_limit(base: float, cpu_busy_pct: float | None) -> float:
+    """BASE on a host with CPU to spare, and BASE times BUSY_STRETCH on one at BUSY_CPU_PCT % busy or more, up to
+    GATE_LIMIT_MAX_SECONDS. The limit is there to refuse a hang, and a check sharing every core is slow, not hung:
+    on 2026-11-10 (every one of 18 cores busy) every push's gate ran to 600 s and was refused with nothing wrong in
+    it, while the same push's gate took 8 s on an idle Mac. Measured CPU, never a load average: Leo, 2026-12-16:
+    "\"load \" is meaningless we cant keep doing load"."""
+    if cpu_busy_pct is None or cpu_busy_pct < BUSY_CPU_PCT:
         return base
-    return max(base, min(base * load / cpus, GATE_LIMIT_MAX_SECONDS))
+    return max(base, min(base * BUSY_STRETCH, GATE_LIMIT_MAX_SECONDS))
+
+
+_CPU_BUSY: list = []
+
+
+def cpu_busy_pct() -> float | None:
+    """This host's CPU % busy, read once a process (a gate runs minutes; its checks ask often): Linux /proc/stat over
+    0.2 s (I/O wait counts idle), macOS the processes' CPU % (`ps`) over the cores. None when unread."""
+    if _CPU_BUSY:
+        return _CPU_BUSY[0]
+    got = None
+    try:
+        def ticks():
+            with open("/proc/stat", encoding="ascii") as f:
+                v = [int(x) for x in f.readline().split()[1:9]]
+            return sum(v), v[3] + v[4]
+        (t1, i1), _, (t2, i2) = ticks(), time.sleep(0.2), ticks()
+        got = round(100.0 * (1 - (i2 - i1) / (t2 - t1)), 1) if t2 > t1 else None
+    except (OSError, ValueError, IndexError):
+        try:
+            out = subprocess.run(["ps", "-A", "-o", "%cpu="], capture_output=True, text=True, timeout=10).stdout
+            got = round(min(100.0, sum(float(x) for x in out.split()) / (os.cpu_count() or 1)), 1)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            got = None
+    _CPU_BUSY.append(got)
+    return got
 
 
 def loaded_timeout(seconds: float) -> float:
-    """One check's SECONDS for this host's load (loaded_limit), so a check refuses a hang, not a busy host: on
-    2026-11-17 a 2-core lane VM at load 26 took 133 s of wall time for the single-host fallback checker's 30 s of
-    CPU, past run()'s fixed 120 s, and refused three pushes in a row with nothing wrong in them."""
-    try:
-        load = os.getloadavg()[0]
-    except OSError:
-        return seconds
-    return loaded_limit(seconds, load, os.cpu_count() or 1)
+    """One check's SECONDS for this host's CPU (loaded_limit), so a check refuses a hang, not a busy host: on
+    2026-11-17 a 2-core lane VM with both cores busy took 133 s of wall time for the single-host fallback checker's
+    30 s of CPU, past run()'s fixed 120 s, and refused three pushes in a row with nothing wrong in them."""
+    return loaded_limit(seconds, cpu_busy_pct())
 
 
 def gate_limit() -> float:
-    """CMUX_NEXT_GATE_LIMIT_SECONDS as given (a set limit is never scaled), else GATE_LIMIT_SECONDS for this load."""
+    """CMUX_NEXT_GATE_LIMIT_SECONDS as given (a set limit is never scaled), else GATE_LIMIT_SECONDS for this CPU."""
     raw = os.environ.get("CMUX_NEXT_GATE_LIMIT_SECONDS", "").strip()
     try:
         if raw:
             return float(raw)
     except ValueError:
         pass
-    try:
-        load = os.getloadavg()[0]
-    except OSError:
-        return GATE_LIMIT_SECONDS
-    return loaded_limit(GATE_LIMIT_SECONDS, load, os.cpu_count() or 1)
+    return loaded_limit(GATE_LIMIT_SECONDS, cpu_busy_pct())
 
 
 # The gate's scratch: the base and head trees it checks out (about 200 MB a run) in the temp dir. A `with

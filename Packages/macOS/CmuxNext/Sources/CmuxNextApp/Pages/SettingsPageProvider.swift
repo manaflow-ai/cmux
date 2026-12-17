@@ -37,14 +37,12 @@ final class SettingsPageProvider: PageProvider {
     /// nil in tests without an app.
     var harnessesState: (@MainActor () -> JSONValue)?
     var harnessesRun: (@MainActor (JSONValue, PageCallContext?) async throws -> JSONValue)?
-    /// Settings > Devices (the device hub): its state, one gesture, and the
-    /// watch that keeps its history current while a page shows it; nil in
-    /// tests without an app.
-    var devicesState: (@MainActor () -> JSONValue)?
+    /// Settings > Devices (the device hub): async state read, off-main snapshot watch, and gesture; nil in tests.
+    var devicesState: (@MainActor () async -> JSONValue)?
+    var devicesWatch: (@MainActor (@escaping @MainActor (JSONValue) -> Void) -> PageSubscription)?
     /// Settings > Accounts > Cloud Environments (``CloudEnvironmentsSettings``).
     var environments: CloudEnvironmentsSettings?
-    /// Settings > Cloud > Compute (``CloudAllotmentPage``): only the read; `cmux.settings.cloud.allotment.set` stays unknown here.
-    var allotment: CloudAllotmentPage?
+    var allotment: CloudAllotmentPage?, cloudPlan: (@MainActor () -> JSONValue)?
     var devicesRun: (@MainActor (JSONValue) async throws -> JSONValue)?
     /// Settings > Privacy > Shared Links (``SettingsSharedLinks``): this Mac's chat shares, and Revoke.
     var sharesList: (@MainActor () async throws -> JSONValue)?
@@ -148,7 +146,7 @@ final class SettingsPageProvider: PageProvider {
         }
     }
 
-    private func requirePersonsGesture(_ c: PageCallContext) throws { guard c.page == PageDescriptor.settings.id, c.userGesture, let event = c.gestureEvent, personBacksGesture?(event) == true, wideningGate.claimGesture(event) else { throw Self.personOnly } } // The person's own HID-backed click or key here, spent once.
+    func requirePersonsGesture(_ c: PageCallContext) throws { guard c.page == PageDescriptor.settings.id, c.userGesture, let event = c.gestureEvent, personBacksGesture?(event) == true, wideningGate.claimGesture(event) else { throw Self.personOnly } } // The person's own HID-backed click or key here, spent once.
 
     /// A host the App wires in (nil in tests without an app), or the page's `cmux.page.unavailable`.
     private static func host<Host>(_ host: Host?, _ name: String) throws -> Host {
@@ -229,7 +227,8 @@ final class SettingsPageProvider: PageProvider {
         case "cmux.settings.environments.state": return try await Self.host(environments, "environments").pageState()
         case "cmux.settings.environments.run": return try await Self.host(environments, "environments").runPage(params)
         case "cmux.settings.cloud.allotment.get": return try await Self.host(allotment, "allotment").read()
-        case "cmux.settings.devices.state": return try Self.host(devicesState, "devices")()
+        case "cmux.settings.cloud.plan.get": return try Self.host(cloudPlan, "cloud plan")()
+        case "cmux.settings.devices.state": return try await Self.host(devicesState, "devices")()
         case "cmux.settings.shares.list": return try await Self.host(sharesList, "shares")()
         case "cmux.settings.shares.revoke":
             guard let id = params["share_id"]?.stringValue, !id.isEmpty else { throw PageError.invalidParams("share_id") }
@@ -358,36 +357,21 @@ final class SettingsPageProvider: PageProvider {
     /// page, the palette, the CLI or a hand edit of the file).
     func subscribe(_ stream: String, filter: JSONValue, context: PageCallContext,
                    onEvent: @escaping @MainActor (JSONValue) -> Void) async throws -> PageSubscription {
-        if stream == "cmux.settings.accounts.changed", let accountsState {
-            return Self.watch(accountsState, onEvent: onEvent)
-        }
+        if stream == "cmux.settings.accounts.changed", let accountsState { return Self.watch(accountsState, onEvent: onEvent) }
         if stream == "cmux.settings.agents.changed", let agents {
-            // The daemon's harness events reach the list only while a page shows it.
             agents.beginWatching()
             let watch = Self.watch({ agents.pageState }, onEvent: onEvent)
-            return PageSubscription {
-                watch.cancel()
-                Task { @MainActor in agents.endWatching() }
-            }
+            return PageSubscription { watch.cancel(); Task { @MainActor in agents.endWatching() } }
         }
-        if stream == "cmux.settings.devices.changed", let devicesState {
-            // The history follows the hub's pushes only while a page shows the card.
+        if stream == "cmux.settings.devices.changed", let devicesWatch {
             devicesWatching?(true)
-            let watch = Self.watch(devicesState, onEvent: onEvent)
-            let watching = devicesWatching
-            return PageSubscription {
-                watch.cancel()
-                Task { @MainActor in watching?(false) }
-            }
+            let watch = devicesWatch(onEvent), watching = devicesWatching
+            return PageSubscription { watch.cancel(); Task { @MainActor in watching?(false) } }
         }
         if stream == "cmux.settings.keys.changed", let keys { return try await keys.subscribe(stream, filter: filter, context: context, onEvent: onEvent) }
-        if stream == "cmux.settings.harnesses.changed", let harnessesState {
-            return Self.watch(harnessesState, onEvent: onEvent)
-        }
+        if stream == "cmux.settings.harnesses.changed", let harnessesState { return Self.watch(harnessesState, onEvent: onEvent) }
         if stream == "cmux.settings.models.changed", let models { return try await models.subscribe(stream, filter: filter, context: context, onEvent: onEvent) }
-        if stream == "cmux.settings.host.changed", let hostSections {
-            return SettingsHostSection.watch(hostSections, onEvent: onEvent)
-        }
+        if stream == "cmux.settings.host.changed", let hostSections { return SettingsHostSection.watch(hostSections, onEvent: onEvent) }
         guard stream == "cmux.settings.changed" else { throw PageError.unknownOp(stream) }
         let settings = settings
         // Capture before returning the subscription so an immediate mutation cannot become
@@ -421,8 +405,24 @@ final class SettingsPageProvider: PageProvider {
         let task = Task { @MainActor in
             let (first, later) = ObservationStream.current { read() }
             var last = first
+            for await value in later where value != last { last = value; onEvent(value) }
+        }
+        return PageSubscription { task.cancel() }
+    }
+
+    /// One event per change of an `Equatable & Sendable` snapshot, encoding to JSON off the main actor only when changed.
+    static func watch<Snapshot: Equatable & Sendable>(
+        _ read: @escaping @MainActor () -> Snapshot,
+        encode: @escaping @Sendable (Snapshot) async -> JSONValue,
+        onEvent: @escaping @MainActor (JSONValue) -> Void
+    ) -> PageSubscription {
+        let task = Task { @MainActor in
+            let (first, later) = ObservationStream.current { read() }
+            var last = first
             for await value in later where value != last {
-                last = value; onEvent(value)
+                last = value
+                let encoded = await encode(value)
+                if !Task.isCancelled { onEvent(encoded) }
             }
         }
         return PageSubscription { task.cancel() }

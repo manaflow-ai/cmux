@@ -262,3 +262,35 @@ fn only_cmux_s_generated_config_counts() {
     std::fs::write(m.home.join(".codex/config.toml"), "model_provider = \"azure\"\n").unwrap();
     assert!(!inputs.cmux_config());
 }
+
+#[test]
+fn the_named_coderouter_passes_the_egress_gate_and_nothing_else_does() {
+    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+    let m = machine(Some("owner"), true);
+    let var = vars(&[("CMUX_CODEROUTER_URL", "https://coderouter-named-test.org")]);
+    let inputs = Inputs { root: &m.root, home: &m.home, var: &var, broker: false };
+    assert_eq!(inputs.team_origin().as_deref(), Some("https://coderouter-named-test.org"));
+    assert!(cmux_egress::check("coderouter-named-test.org", "test").is_ok());
+    assert!(cmux_egress::check("unrelated-coderouter-test.org", "test").is_err());
+}
+
+/// Leo, 2026-12-01: "idk how well we detect codex right now". a NIGHTLY, 2026-12-03: a
+/// Codex chat on a Cloud VM whose account has no ChatGPT connection failed its turn on a bare
+/// "unexpected status 401 Unauthorized: …" from the machine's model route, untyped, so the chat
+/// showed no Sign in card. It now says Codex is not signed in and is typed `auth.signed_out`.
+#[test]
+fn a_model_route_401_is_a_named_sign_in_failure() {
+    let bare = "unexpected status 401 Unauthorized: api key required, url: \
+                https://coderouter.cmux.internal/v1/responses";
+    let text = explain_unauthorized(bare).unwrap();
+    assert!(text.starts_with(NOT_SIGNED_IN), "{text}");
+    assert!(text.contains("Sign in to Codex"), "{text}");
+    assert!(text.contains("cmux cloud connect chatgpt"), "{text}");
+    assert!(text.ends_with(&format!("(Codex said: {bare})")), "{text}");
+    assert_eq!(explain_unauthorized(&text), None);
+    assert_eq!(explain_unauthorized("unexpected status 500 Internal Server Error"), None);
+    assert_eq!(explain_unauthorized("stream disconnected before completion"), None);
+    for message in [bare, text.as_str()] {
+        assert_eq!(crate::recovery::auth_kind(message), Some("auth.signed_out"), "{message}");
+    }
+}

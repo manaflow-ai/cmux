@@ -6,7 +6,7 @@ import { codeSpans } from "../slashCommands";
 import { ForeignFileRef, PathChip, SiblingFileChip, UrlChip } from "../chips/LinkChips";
 import { githubRefLabel } from "../chips/linkChipsModel";
 import { isBareFileName, ReplyFoldersContext } from "../chips/replyFolders";
-import { SoftBroken } from "./softBreaks";
+import { CodeBroken } from "./softBreaks";
 import { codePath, foreignFileId, isTemplatePath, linkPath, pathName, lineOf, relativeCodePath } from "../chips/paths";
 import { StartedSessionChip } from "../started/StartedSessionCard";
 import { CmuxLinkChip } from "../chips/CmuxLinkChip";
@@ -22,6 +22,8 @@ import { ArxivMark, GitHubMark, Globe } from "./icons";
 import { FileKindIcon } from "../chips/FileKindIcon";
 import { NeedsYouMark } from "../needsYou/NeedsYouMark";
 import { proseText } from "./proseText";
+import { AnnotationRef } from "../annotations/AnnotationRef";
+import { DIRECTIVE_RE } from "../annotations/annotationModel";
 import { InlineImage } from "./InlineImage";
 import type { ClaimCheck } from "../model";
 
@@ -138,6 +140,8 @@ export function linkLabel(source: string, opts: InlineOptions): ReactNode {
   );
 }
 
+const DIRECTIVE_EXACT_RE = new RegExp(`^${DIRECTIVE_RE.source}$`);
+
 /** Render inline Markdown (code, bold, italic, strikethrough, links, line breaks). */
 export function renderInline(source: string, outer: InlineOptions = {}): ReactNode[] {
   const refs: string[] = [];
@@ -153,12 +157,16 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
     const t = m[0];
     const inner = m[1] ? keptCode(t.slice(1, -1), opts) : "";
     const named = m[1] ? opts.started?.mentions.find((mention) => mention.text === inner) : undefined;
-    if (named) out.push(<StartedSessionChip key={k++} mention={named} text={named.text} onOpen={opts.started!.open} />);
+    // An annotation marker the agent put in code still reads as "Annotation N" (annotations/AnnotationRef.tsx).
+    const directive = m[1] && !opts.insideLink ? DIRECTIVE_EXACT_RE.exec(inner) : null;
+    if (directive) out.push(<AnnotationRef key={k++} index={Number(directive[1])} id={directive[2] || undefined} />);
+    else if (named)
+      out.push(<StartedSessionChip key={k++} mention={named} text={named.text} onOpen={opts.started!.open} />);
     else if (m[1]) {
       const path = codePath(inner);
       const code = (
         <code key={k++} className="cv-code">
-          <SoftBroken text={inner} />
+          <CodeBroken text={inner} />
         </code>
       );
       // An agent link or a `HOST/NAME` (sessionRefs.ts): a link to the session when it is the

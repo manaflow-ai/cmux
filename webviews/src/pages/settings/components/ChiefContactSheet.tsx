@@ -10,12 +10,10 @@ export type ContactLayout = "balanced" | "compact" | "roomy";
 
 export function ChiefContactSheet({
   service,
-  mascot,
   onClose,
   layout = "balanced",
 }: {
   service: ChiefContactClient;
-  mascot: string;
   onClose(): void;
   layout?: ContactLayout;
 }) {
@@ -58,9 +56,11 @@ export function ChiefContactSheet({
         stop = unsubscribe;
         const revision = eventRevision.current;
         const next = await service.status();
-        if (live() && eventRevision.current === revision) {
-          setStatus(next);
-          setLoaded(true);
+        if (live()) {
+          if (eventRevision.current === revision) {
+            setStatus(next);
+            setLoaded(true);
+          }
         }
       } catch {
         if (live()) setError("failed");
@@ -72,27 +72,31 @@ export function ChiefContactSheet({
     };
   }, [service, refresh]);
 
-  const run = async (operation: () => Promise<ChiefContactStatus>) => {
+  const run = (operation: () => Promise<ChiefContactStatus>) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError(undefined);
     const current = generation.current;
     const revision = eventRevision.current;
-    try {
-      const next = await operation();
-      if (generation.current === current && eventRevision.current === revision) {
-        setStatus(next);
-        setLoaded(true);
-      }
-    } catch (failure) {
-      if (generation.current === current) setError(contactError(failure));
-    } finally {
-      if (generation.current === current) {
-        inFlight.current = false;
-        setBusy(false);
-      }
-    }
+    return operation()
+      .then(
+        (next) => {
+          if (generation.current === current && eventRevision.current === revision) {
+            setStatus(next);
+            setLoaded(true);
+          }
+        },
+        (failure) => {
+          if (generation.current === current) setError(contactError(failure));
+        },
+      )
+      .finally(() => {
+        if (generation.current === current) {
+          inFlight.current = false;
+          setBusy(false);
+        }
+      });
   };
   const ready = loaded && (status.state === "idle" || status.state === "stopped");
   const send = () => {
@@ -105,7 +109,7 @@ export function ChiefContactSheet({
       open
       onOpenChange={(open) => !open && onClose()}
       label={t("settingsPage.chiefContact.title")}
-      className="chief-contact-sheet"
+      className="chief-contact-sheet ui-glass"
       initialFocus={false}
     >
       <section className="chief-contact-content" data-layout={layout}>
@@ -117,7 +121,6 @@ export function ChiefContactSheet({
         >
           <Icon name="xmark" />
         </button>
-        <img className="chief-contact-mascot" src={mascot} alt="" />
         <h2>{t("settingsPage.chiefContact.title")}</h2>
         <fieldset className="chief-contact-channels">
           <legend className="visually-hidden">{t("settingsPage.chiefContact.title")}</legend>

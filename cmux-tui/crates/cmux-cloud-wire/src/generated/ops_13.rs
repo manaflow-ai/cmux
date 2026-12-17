@@ -4,18 +4,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-wire_errors! {
-    /// The error codes tunnel.attach declares.
-    TunnelAttachError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        IdempotencyConflict = "idempotency.conflict",
-        RevisionConflict = "revision.conflict",
-        SelectorNotFound = "selector.not_found",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
 wire_op! {
     /// Detach an owned WireGuard tunnel from an owned private network.
     TunnelDetachOp {

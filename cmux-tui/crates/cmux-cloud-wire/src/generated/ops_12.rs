@@ -4,72 +4,61 @@
 #[allow(unused_imports)]
 use super::*;
 
-wire_op! {
-    /// Apply a retained past version's values as a new version (owners and admins).
-    TeamPolicyRollbackOp {
-        name: "team.policy.rollback",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:TeamDO",
-        risk: "mutate-shared",
-        principals: [Session, Install],
-        params: TeamPolicyRollbackParams,
-        result: TeamPolicy,
-        error: TeamPolicyRollbackError,
-    }
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamProviderKeyStatusParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<TeamId>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamPolicyRollbackParams {
-    pub version: i64,
-    pub expected_version: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
+pub struct TeamProviderKeyStatusResult {
+    pub team: TeamId,
+    pub can_manage: bool,
+    pub providers: Vec<TeamProviderKeyState>,
 }
 
 wire_errors! {
-    /// The error codes team.policy.rollback declares.
-    TeamPolicyRollbackError {
+    /// The error codes team.provider_key.status declares.
+    TeamProviderKeyStatusError {
         AuthForbidden = "auth.forbidden",
         AuthUnauthenticated = "auth.unauthenticated",
-        IdempotencyConflict = "idempotency.conflict",
-        PolicyInvalid = "policy.invalid",
-        RevisionConflict = "revision.conflict",
-        SelectorNotFound = "selector.not_found",
-        ValidationInvalid = "validation.invalid",
     }
 }
 
 wire_op! {
-    /// Set or clear team policy keys as one new version (owners and admins). expected_version is the compare-and-swap; a stale version fails with revision.conflict.
-    TeamPolicyUpdateOp {
-        name: "team.policy.update",
+    /// Check the team's stored key with one read-only call to the provider (owners and admins). Says whether the provider accepted it, never the key.
+    TeamProviderKeyTestOp {
+        name: "team.provider_key.test",
         class: Mutation,
         idempotency: Required,
         owner: "cloud:TeamDO",
-        risk: "mutate-shared",
-        principals: [Session, Install],
-        params: TeamPolicyUpdateParams,
-        result: TeamPolicy,
-        error: TeamPolicyUpdateError,
+        risk: "send-external",
+        principals: [Session],
+        params: TeamProviderKeyTestParams,
+        result: TeamProviderKeyTestResult,
+        error: TeamProviderKeyTestError,
     }
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamPolicyUpdateParams {
-    pub changes: Vec<PolicyChange>,
-    pub expected_version: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
+pub struct TeamProviderKeyTestParams {
+    pub provider: TeamProviderKeyProvider,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamProviderKeyTestResult {
+    pub provider: TeamProviderKeyProvider,
+    pub ok: bool,
+    pub status: Option<i64>,
+    pub message: String,
 }
 
 wire_errors! {
-    /// The error codes team.policy.update declares.
-    TeamPolicyUpdateError {
+    /// The error codes team.provider_key.test declares.
+    TeamProviderKeyTestError {
         AuthForbidden = "auth.forbidden",
         AuthUnauthenticated = "auth.unauthenticated",
         IdempotencyConflict = "idempotency.conflict",
-        PolicyInvalid = "policy.invalid",
         RevisionConflict = "revision.conflict",
         ValidationInvalid = "validation.invalid",
     }
@@ -900,4 +889,16 @@ pub struct TunnelAttachParams {
 pub struct TunnelAttachResult {
     pub tunnel_id: String,
     pub network_id: String,
+}
+
+wire_errors! {
+    /// The error codes tunnel.attach declares.
+    TunnelAttachError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        IdempotencyConflict = "idempotency.conflict",
+        RevisionConflict = "revision.conflict",
+        SelectorNotFound = "selector.not_found",
+        ValidationInvalid = "validation.invalid",
+    }
 }

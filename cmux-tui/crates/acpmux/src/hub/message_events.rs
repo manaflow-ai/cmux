@@ -108,7 +108,7 @@ pub(super) fn recover_message_events_after(
     // A fork copies historical `user_message` records before its `forked` marker. Those records
     // describe the parent's delivery and must never recreate a sender-side copy in the child.
     // Stay conservative if a crash left no marker: skip the inherited prefix entirely.
-    let mut inherited = session.meta().fork_seq.is_some();
+    let mut inherited = session.read_meta(|m| m.fork_seq).is_some();
     let scanned = hub.store.scan_kinds_after(
         &session.id,
         after,
@@ -244,6 +244,18 @@ pub(super) fn message_context(
         sender.clone()
     } else {
         let mut sender = json!({"name": name, "sessionId": sender_session, "host": host_label()});
+        // A --from label is not an address. Attach links only to the session this
+        // daemon proved, never to an author named by a different forwarder.
+        if opts
+            .provenance
+            .as_ref()
+            .and_then(|p| p.get(crate::prompt_provenance::FROM_SESSION_ID))
+            .and_then(Value::as_str)
+            == Some(sender_session.as_str())
+            && let Some(from) = resolve_exact(hub, &sender_session)
+        {
+            crate::prompt_provenance::links::attach(&mut sender, &from.meta_shared());
+        }
         if let Some(given) = crate::prompt_provenance::display_name_of(opts.provenance.as_ref()) {
             sender.set("displayName", json!(given));
         }
@@ -465,6 +477,6 @@ impl Drop for ProjectionRepairGuard {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "message_events_message_recovery_tests.rs"]
 mod message_recovery_tests;

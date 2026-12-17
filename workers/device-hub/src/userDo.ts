@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { base64Decode, isValidDeviceKey, keyFingerprint, lowSHex, sha256Hex } from "./crypto";
+import { DEVICE_HUB_API } from "./api";
 import { DEVICE_ID, REPLAY_WINDOW_MS, checkDeviceSignature, readDeviceHeaders } from "./deviceAuth";
 import { relayEntitlement } from "./billing";
 import {
@@ -15,7 +16,7 @@ import {
 import { ApiError, badRequest, errorResponse, json, notFound } from "./errors";
 import { internalCall, why } from "./internalCall";
 import { REATTACH_TTL_S, TICKET_TTL_S, type Scope, mintTicket } from "./tickets";
-import { ICE_TTL_S, type IceServer, mintTurn, selfTurn } from "./turn";
+import { type IceServer, mintTurn, ICE_TTL_S, selfTurn } from "./turn";
 
 /** Who is calling: the hub user, the public origin, and the Stack token for the billing lookup (never stored). */
 interface CallContext {
@@ -79,6 +80,22 @@ interface DeviceRow {
   mac_screen_chosen: number;
   /** The device's own screen-sharing status JSON. */
   screen_share: string | null;
+  /** What kind of device it is (`macbook`, `mac-mini`, `iphone`: cmux-device-kind's wire names); null when it never said. */
+  kind: string | null;
+}
+
+/**
+ * The install an `appId` stands for across side copies (PROTOCOL.md, One record per machine): a side copy
+ * of a build (scripts/cmux-next/side-instance.sh) is `<bundle id>.side-<NAME>-<6 hex>`, plus `-f<6 hex>` when
+ * made fresh, where the hex is the copy's root folder's hash and a per-make nonce. A fleet run makes a new
+ * root (and a fresh copy a new nonce) each time, so each run is a new bundle id with an empty Keychain and
+ * registers a new device; without this every run's record stayed listed. The copy's channel is
+ * `<bundle id>.side-<NAME>`: one per Mac, build and NAME, so the next run of that copy retires the last
+ * one's offline record, and never the build's own record or another NAME's. Any other id is its own channel.
+ */
+export function appChannel(appId: string): string {
+  const side = /^(.+\.side-[a-z0-9-]+)-[0-9a-f]{6}(?:-f[0-9a-f]{6})?$/.exec(appId);
+  return side ? side[1]! : appId;
 }
 
 /** A client's `machineKey`: lowercase hex SHA-256 of a hardware id (PROTOCOL.md, One record per machine). */
@@ -202,7 +219,7 @@ CREATE TABLE IF NOT EXISTS devices(
   removed_at INTEGER, mac_screen_shared INTEGER NOT NULL DEFAULT 0,
   name_pinned INTEGER NOT NULL DEFAULT 0,
   owner_kind TEXT NOT NULL DEFAULT 'user', owner_id TEXT NOT NULL DEFAULT '',
-  machine_id TEXT, app_id TEXT);
+  machine_id TEXT, app_id TEXT, machine TEXT, kind TEXT);
 CREATE TABLE IF NOT EXISTS permissions(
   host_id TEXT NOT NULL, viewer_id TEXT NOT NULL, scope TEXT NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -255,6 +272,9 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["sessions", "relay_paid", "INTEGER"],
   ["sessions", "relay_read_at", "INTEGER"],
   ["sessions", "relay_unread_at", "INTEGER"],
+  // What kind of device it is (PROTOCOL.md, Devices). Nullable: a row from before it, and a device
+  // whose app never sent one, read as unknown, and the apps draw their old icon.
+  ["devices", "kind", "TEXT"],
 ];
 
 /** What a ticket, `/ice` and `/me` say when billing gave no answer: never "free". */
@@ -284,6 +304,19 @@ function hasTurn(ice: IceServer[]): boolean {
 
 /** A registration's `machine`: the lowercase hex SHA-256 the app derives from the Mac's hardware id. */
 const MACHINE = /^[0-9a-f]{64}$/;
+
+/** A device kind's wire name (`mac-mini`, `linux-server`): lowercase words joined by `-`. Any such
+ * name is kept, so a newer app's kind needs no hub change; an app that does not know it draws its
+ * old icon. */
+const DEVICE_KIND = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+/** The register body's `kind`: absent or null is none, and so is a string that is not a wire name of
+ * at most 32 characters (an icon is never worth a failed registration); any other type is refused. */
+function deviceKind(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "string") throw badRequest("kind must be a string");
+  return v.length <= 32 && DEVICE_KIND.test(v) ? v : null;
+}
 const OWNED_TABLES = ["devices", "permissions", "sessions", "audit"];
 
 /** What a User DO socket carries across hibernation. */
@@ -313,6 +346,7 @@ function publicDevice(d: DeviceRow, online: boolean) {
     machineId: d.machine_id ?? null,
     appId: d.app_id ?? null,
     screenShare: screenShareOf(d),
+    kind: d.kind ?? null,
     online,
   };
 }
@@ -386,6 +420,13 @@ function str(v: unknown, field: string, max = 200): string {
   if (typeof v !== "string" || v.length === 0 || v.length > max) throw badRequest(`${field} must be a string of 1-${max} characters`);
   return v;
 }
+
+/**
+ * A list of ids in a query, bound as one JSON array parameter (`JSON.stringify(ids)`). SQLite in a
+ * Durable Object takes at most 100 bound parameters, and one `?` per id threw past that, a 500
+ * on every share between Macs with many live ids (one per build that ran there).
+ */
+const IN_IDS = "(SELECT value FROM json_each(?))";
 
 /**
  * One per user (idFromName(userId)). The single writer of the user's devices,
@@ -463,11 +504,13 @@ export class UserDO extends DurableObject<Env> {
   private permission(hostId: string, viewerId: string): PermissionScope {
     const hosts = this.sameMachine(hostId);
     const viewers = this.sameMachine(viewerId);
+    // Each Mac's ids go in as one JSON array (`inIds`), never one `?` per id: a Mac that ran many
+    // builds has hundreds of live ids, past the query's 100 bound parameters.
     const row = this.sql
       .exec(
-        `SELECT scope FROM permissions WHERE host_id IN (${hosts.map(() => "?").join(",")}) AND viewer_id IN (${viewers.map(() => "?").join(",")}) ORDER BY updated_at DESC LIMIT 1`,
-        ...hosts,
-        ...viewers,
+        `SELECT scope FROM permissions WHERE host_id IN ${IN_IDS} AND viewer_id IN ${IN_IDS} ORDER BY updated_at DESC LIMIT 1`,
+        JSON.stringify(hosts),
+        JSON.stringify(viewers),
       )
       .toArray()[0];
     return (row?.scope as PermissionScope | undefined) ?? OWN_DEVICE_DEFAULT;
@@ -517,6 +560,18 @@ export class UserDO extends DurableObject<Env> {
 
   private online(deviceId: string): boolean {
     return this.liveSockets(deviceId).length > 0;
+  }
+
+  /** Returns the live device ids with one Durable Object socket enumeration. */
+  private onlineDeviceIds(): Set<string> {
+    const now = Date.now();
+    const ids = new Set<string>();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (!this.isLive(ws, now)) continue;
+      const [deviceId] = this.ctx.getTags(ws);
+      if (deviceId) ids.add(deviceId);
+    }
+    return ids;
   }
 
   /** Closes a device's sockets and marks them closed so they stop counting as online at once. */
@@ -644,6 +699,7 @@ export class UserDO extends DurableObject<Env> {
     if (!isDevicePlatform(body.platform)) {
       throw badRequest("platform must be macos, ios, linux or windows");
     }
+    const kind = deviceKind(body.kind);
     if (!(await isValidDeviceKey(body.signingKey))) throw badRequest("signingKey must be a base64 X9.63 P-256 key");
     if (!(await isValidDeviceKey(body.agreementKey))) throw badRequest("agreementKey must be a base64 X9.63 P-256 key");
     const signingKey = body.signingKey as string;
@@ -666,8 +722,8 @@ export class UserDO extends DurableObject<Env> {
     if (existing) {
       // The first machine a device named stays: a later registration cannot move it to another Mac.
       this.sql.exec(
-        // A client that sends no machine fields (a build from before them) keeps what a newer one recorded.
-        "UPDATE devices SET name = CASE WHEN name_pinned = 1 THEN name ELSE ? END, platform = ?, agreement_key = ?, last_seen_at = ?, machine_id = COALESCE(?, machine_id), app_id = COALESCE(?, app_id), machine = COALESCE(machine, ?) WHERE id = ?",
+        // Older clients omit machine and kind fields; preserve the stored values in that case.
+        "UPDATE devices SET name = CASE WHEN name_pinned = 1 THEN name ELSE ? END, platform = ?, agreement_key = ?, last_seen_at = ?, machine_id = COALESCE(?, machine_id), app_id = COALESCE(?, app_id), machine = COALESCE(machine, ?), kind = COALESCE(?, kind) WHERE id = ?",
         name,
         body.platform,
         agreementKey,
@@ -675,11 +731,12 @@ export class UserDO extends DurableObject<Env> {
         machineId,
         appId,
         machine,
+        kind,
         h.id,
       );
     } else {
       this.sql.exec(
-        "INSERT INTO devices(id, name, platform, signing_key, agreement_key, created_at, last_seen_at, removed_at, mac_screen_shared, owner_kind, owner_id, machine_id, app_id, machine) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, 'user', ?, ?, ?, ?)",
+        "INSERT INTO devices(id, name, platform, signing_key, agreement_key, created_at, last_seen_at, removed_at, mac_screen_shared, owner_kind, owner_id, machine_id, app_id, machine, kind) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, 'user', ?, ?, ?, ?, ?)",
         h.id,
         name,
         body.platform,
@@ -691,6 +748,7 @@ export class UserDO extends DurableObject<Env> {
         machineId,
         appId,
         machine,
+        kind,
       );
       this.audit("device_added", { deviceId: h.id, detail: `${h.id} ${name}` });
     }
@@ -729,6 +787,7 @@ export class UserDO extends DurableObject<Env> {
       throw new ApiError(403, "machine_scope", "a joined machine's session can only set up and serve this machine; open cmux for this change");
     }
     if (a === "auth" && b === "device" && d === "anchor" && n === 3 && m === "POST") return this.anchor(me, c);
+    if (a === "api" && n === 1 && m === "GET") return json(DEVICE_HUB_API);
 
     if (a === "me" && n === 1 && m === "GET") {
       const answer = await this.entitlement(c).catch(() => "error" as const);
@@ -740,7 +799,8 @@ export class UserDO extends DurableObject<Env> {
     if (a === "devices") {
       if (n === 1 && m === "GET") {
         const rows = this.sql.exec("SELECT * FROM devices WHERE removed_at IS NULL ORDER BY created_at").toArray() as unknown as DeviceRow[];
-        return json({ devices: rows.map((r) => publicDevice(r, this.online(r.id))) });
+        const online = this.onlineDeviceIds();
+        return json({ devices: rows.map((r) => publicDevice(r, online.has(r.id))) });
       }
       if (n === 2 && m === "PATCH") return this.renameDevice(b!, this.parse(raw));
       if (n === 2 && m === "DELETE") return this.removeDevice(b!);
@@ -783,6 +843,7 @@ export class UserDO extends DurableObject<Env> {
 
   private async openSocket(request: Request, me: DeviceRow, c: CallContext): Promise<Response> {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") throw new ApiError(426, "bad_request", "expected a WebSocket upgrade");
+    const started = Date.now();
     this.closeSockets(me.id, 4000, "replaced");
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1], [me.id]);
@@ -790,15 +851,31 @@ export class UserDO extends DurableObject<Env> {
     this.sql.exec("DELETE FROM offline WHERE device_id = ?", me.id);
     // Everyone refetches, including this device: its cached list may say it is offline.
     this.broadcast({ type: "devices.changed" });
-    // A request waiting on this host went to a socket it no longer has (it dropped, or this one
-    // replaces it): send it again so the prompt reaches the host it waits on.
-    await this.resendPendingRequests(me.id);
-    // The same for an approved session's host ticket: pushed into the socket that dropped, it was
-    // lost, and the viewer waits on a host that never heard of the session.
-    await this.resendHostTickets(me.id, c);
     // The silence check: a device that never pings after connecting goes offline at the bound.
     await this.scheduleAlarm();
+    // The 101 does not wait on the resends: each approved session's resend asks billing (up to its
+    // 5 s bound) and mints a relay, one session after another, and the app gives its socket 15 s to
+    // connect. A host with a few stale approved sessions and a slow billing answer never connected.
+    this.ctx.waitUntil(this.resendOnOpen(me.id, c));
+    // Beside the Worker's `socket open` line: the gap between the two is the wait for this object.
+    console.log(`device-hub: socket accepted in ${Date.now() - started} ms (${this.ctx.getWebSockets().length} sockets)`);
     return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  /**
+   * What a device that just connected missed while its socket was down. A request waiting on this
+   * host went to a socket it no longer has (it dropped, or this one replaces it): send it again so
+   * the prompt reaches the host it waits on. The same for an approved session's host ticket: pushed
+   * into the socket that dropped, it was lost, and the viewer waits on a host that never heard of
+   * the session. Runs after the socket is accepted, so a slow one delays the frame, never the open.
+   */
+  private async resendOnOpen(deviceId: string, c: CallContext) {
+    try {
+      await this.resendPendingRequests(deviceId);
+      await this.resendHostTickets(deviceId, c);
+    } catch (err) {
+      console.warn(`device-hub: resend to device ${deviceId} failed (${err instanceof Error ? err.message : String(err)})`);
+    }
   }
 
   async webSocketMessage(ws: WebSocket, _message: string | ArrayBuffer): Promise<void> {
@@ -961,15 +1038,17 @@ export class UserDO extends DurableObject<Env> {
    * One record per app install on a machine (PROTOCOL.md, One record per machine): a record that
    * registers with a machine id and an app id replaces that install's older records on the machine,
    * the ones a renewal (`device_removed`, `device_key_mismatch`) left behind: an install has one
-   * identity at a time, so they are never used again. The machine's other installs' records (NIGHTLY
+   * identity at a time, so they are never used again. Every run of a side copy is one install
+   * (``appChannel``). The machine's other installs' records (NIGHTLY
    * beside DEV: another bundle id, another identity, still in use) stay, listed with the same
    * `machineId` for the app to show as one device. A record still online is kept until a later
    * registration finds it offline.
    */
   private async retireReplaced(id: string, machineId: string, appId: string, platform: DevicePlatform) {
-    const replaced = this.sql
-      .exec("SELECT * FROM devices WHERE removed_at IS NULL AND id != ? AND machine_id = ? AND app_id = ? AND platform = ?", id, machineId, appId, platform)
-      .toArray() as unknown as DeviceRow[];
+    const channel = appChannel(appId);
+    const replaced = (this.sql
+      .exec("SELECT * FROM devices WHERE removed_at IS NULL AND id != ? AND machine_id = ? AND app_id IS NOT NULL AND platform = ?", id, machineId, platform)
+      .toArray() as unknown as DeviceRow[]).filter((d) => appChannel(d.app_id!) === channel);
     for (const old of replaced) {
       if (this.online(old.id)) continue;
       await this.retire(old, `${old.id} ${old.name} (replaced by ${id})`);
@@ -1176,9 +1255,9 @@ export class UserDO extends DurableObject<Env> {
       if (scope === "none" || rank(scope) < rank(before)) {
         const open = this.sql
           .exec(
-            `SELECT * FROM sessions WHERE state != 'ended' AND host_id IN (${hosts.map(() => "?").join(",")}) AND viewer_id IN (${viewers.map(() => "?").join(",")})`,
-            ...hosts,
-            ...viewers,
+            `SELECT * FROM sessions WHERE state != 'ended' AND host_id IN ${IN_IDS} AND viewer_id IN ${IN_IDS}`,
+            JSON.stringify(hosts),
+            JSON.stringify(viewers),
           )
           .toArray() as unknown as SessionRow[];
         for (const s of open) {
@@ -1364,17 +1443,20 @@ export class UserDO extends DurableObject<Env> {
     const approved = this.sql
       .exec("SELECT * FROM sessions WHERE state = 'approved' AND host_id = ? ORDER BY created_at", hostId)
       .toArray() as unknown as SessionRow[];
-    for (const s of approved) {
-      try {
-        const answer = await this.sessionEntitlement(s, c);
-        const tickets = await this.issueTickets(s, c, await this.relayIce(s.id, answer), answer, TICKET_TTL_S, false);
-        const host = tickets?.find((t) => t.role === "host");
-        if (host) this.send(hostId, { type: "session.ticket", ...host });
-      } catch (err) {
-        // The socket opens regardless; the viewer's own wait ends a session that stays unserved.
-        console.warn(`device-hub: host ticket for session ${s.id} not resent (${err instanceof Error ? err.message : String(err)})`);
-      }
-    }
+    // Together, not one after another: each asks billing, so N sessions cost one bound, not N.
+    await Promise.all(
+      approved.map(async (s) => {
+        try {
+          const answer = await this.sessionEntitlement(s, c);
+          const tickets = await this.issueTickets(s, c, await this.relayIce(s.id, answer), answer, TICKET_TTL_S, false);
+          const host = tickets?.find((t) => t.role === "host");
+          if (host) this.send(hostId, { type: "session.ticket", ...host });
+        } catch (err) {
+          // The socket is open regardless; the viewer's own wait ends a session that stays unserved.
+          console.warn(`device-hub: host ticket for session ${s.id} not resent (${err instanceof Error ? err.message : String(err)})`);
+        }
+      }),
+    );
   }
 
   /** Approves, or ends the session (approve_failed) when the Session DO or tickets cannot be set up. */
@@ -1384,7 +1466,9 @@ export class UserDO extends DurableObject<Env> {
     } catch (err) {
       console.error("session approve failed", err instanceof Error ? err.message : String(err));
       const current = this.session(s.id);
-      if (current) await this.endSession(current, "approve_failed", "revoked", true);
+      // `step` names which part of the setup threw (init, entitlement, relay, tickets), never its message:
+      // the viewer's tab and probes can then tell a relay or billing failure from a Session DO one.
+      if (current) await this.endSession(current, "approve_failed", "revoked", true, { step: approveStep(err) });
       throw new ApiError(500, "internal", "could not start the session");
     }
   }
@@ -1408,7 +1492,7 @@ export class UserDO extends DurableObject<Env> {
     const viewer = this.device(s.viewer_id)!;
     const host = this.device(s.host_id)!;
     const stub = this.env.SESSION_DO.get(this.env.SESSION_DO.idFromName(s.id));
-    const init = await internalCall(
+    const init = await atStep("init", internalCall(
       stub,
       "https://session.do/internal/init",
       {
@@ -1420,13 +1504,14 @@ export class UserDO extends DurableObject<Env> {
         host: { id: host.id, key: host.signing_key },
       },
       `session ${s.id} init`,
-    );
+    ));
     // Ended during init: endSession closed the Session DO (a close that got there
     // first makes init refuse), so there is nothing to start.
     if (!this.stillOpen(s.id)) return;
-    if (!init.ok) throw new Error(`session init ${init.status}`);
-    const answer = await entitled;
-    const tickets = await this.issueTickets(s, c, await this.relayIce(s.id, answer), answer, TICKET_TTL_S, false, pushed);
+    if (!init.ok) throw stepError("init", new Error(`session init ${init.status}`));
+    const answer = await atStep("entitlement", entitled);
+    const ice = await atStep("relay", this.relayIce(s.id, answer));
+    const tickets = await atStep("tickets", this.issueTickets(s, c, ice, answer, TICKET_TTL_S, false, pushed));
     if (!tickets) return;
     for (const ticket of tickets) this.send(ticket.role === "viewer" ? viewer.id : host.id, { type: "session.ticket", ...ticket });
   }
@@ -1901,4 +1986,28 @@ export class UserDO extends DurableObject<Env> {
     }
     return json({ ok: false }, 404);
   }
+}
+
+/** The approve() setup steps a `session.revoked` `approve_failed` names in its `step` (PROTOCOL.md). */
+export type ApproveStep = "init" | "entitlement" | "relay" | "tickets";
+const APPROVE_STEP = Symbol("approveStep");
+
+function stepError(step: ApproveStep, err: unknown): unknown {
+  if (err && typeof err === "object" && !(APPROVE_STEP in err)) (err as Record<symbol, ApproveStep>)[APPROVE_STEP] = step;
+  return err;
+}
+
+/** Awaits `p`, tagging what it throws with `step` (the first tag wins). */
+async function atStep<T>(step: ApproveStep, p: Promise<T>): Promise<T> {
+  try {
+    return await p;
+  } catch (err) {
+    throw stepError(step, err);
+  }
+}
+
+/** The step a failed approve() threw at, else `unknown`. */
+export function approveStep(err: unknown): ApproveStep | "unknown" {
+  if (!err || typeof err !== "object") return "unknown";
+  return (err as Record<symbol, ApproveStep | undefined>)[APPROVE_STEP] ?? "unknown";
 }

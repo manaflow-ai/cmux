@@ -34,7 +34,7 @@ public struct TabsKitAddressSuggestions: View {
                     ForEach(matches) { tab in
                         Button { editing.switchToTab(tab.id) } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: tab.systemImage).font(.system(size: 17))
+                                Image(tabsSymbol: tab.systemImage).font(.system(size: 17))
                                     .frame(width: 24, height: 24)
                                     .foregroundStyle(theme.colors.secondaryLabel)
                                 VStack(alignment: .leading, spacing: 2) {
@@ -62,6 +62,9 @@ public struct TabsKitAddressSuggestions: View {
             .padding(.top, editing.safeTop + 8)
             .padding(.bottom, 400)
             .padding(.horizontal, 16)
+            // Rows between the screen's side insets; the background still fills the screen.
+            .padding(.leading, editing.safeLeading)
+            .padding(.trailing, editing.safeTrailing)
         }
         .scrollDismissesKeyboard(.never)
         .background(theme.colors.pageBackground)
@@ -79,7 +82,7 @@ public struct TabsKitAddressSuggestions: View {
     private func row(symbol: String, text: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 0) {
-                Image(systemName: symbol).font(.system(size: 17))
+                Image(tabsSymbol: symbol).font(.system(size: 17))
                     .foregroundStyle(theme.colors.secondaryLabel)
                     .frame(width: 30)
                     .padding(.leading, 3)

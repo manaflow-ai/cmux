@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A seeded simulation of moving a session to a fresh machine (review of #37284, sixth and
 //! seventh rounds): the owner's side is the real code (the copies' store, `Store`, driven op by
 //! op on this thread, with its write hook and its bounds; the outbox and its retention;

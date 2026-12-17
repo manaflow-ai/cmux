@@ -14,7 +14,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useMemo, useRef, useState } from "react";
 import { Input } from "../../../ui/Input";
 import { categoryById, homes } from "../categories";
-import { useSettingsState, useStore } from "../context";
+import { shallowEqual, useSettingsSelector, useStore } from "../context";
 import {
   checklistGroups,
   filterGroups,
@@ -30,7 +30,8 @@ import { shippedLooks } from "../customizeLooks";
 import { Switch } from "../editors/ToggleEditor";
 import { Icon } from "../icons";
 import type { LibraryRun } from "../ops";
-import { rowsByKey, schema } from "../schema";
+import { schema } from "../schema";
+import { turnOffTargets } from "./turnOffTargets";
 import type { Standup } from "../ops";
 import { LIBRARY_KEY, libraryQuery, STANDUP_KEY, standupQuery, type LibraryRead } from "../sectionQueries";
 import { Button } from "../../../ui/Button";
@@ -54,7 +55,16 @@ const GROUP_TITLE: Record<ChecklistGroupId, string> = {
 
 export function CustomizeChecklistCard() {
   const store = useStore();
-  const state = useSettingsState();
+  const state = useSettingsSelector(
+    (s) => ({
+      rows: s.rows,
+      managed: s.managed,
+      connected: s.connected,
+      readable: s.readable,
+      devBuild: s.host?.dev_build === true,
+    }),
+    shallowEqual,
+  );
   const queryClient = useQueryClient();
   const library = useQuery(libraryQuery(store));
   const standup = useQuery(standupQuery(store));
@@ -62,7 +72,7 @@ export function CustomizeChecklistCard() {
   const working = useRef(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const devBuild = state.host?.dev_build === true;
+  const { devBuild } = state;
   const rows = useMemo(() => {
     const shown = (row: (typeof schema.rows)[number]) => {
       const home = homes.get(row.key);
@@ -76,9 +86,9 @@ export function CustomizeChecklistCard() {
   }, [devBuild]);
   const groups = checklistGroups({
     rows,
-    value: (key) => valueOf(state, key),
+    value: (key) => valueOf(store.getSnapshot(), key),
     locked: (key) => {
-      const managed = managedOf(state, key);
+      const managed = managedOf(store.getSnapshot(), key);
       if (managed) return managedText(managed);
       if (busy) return t("settingsPage.customizeChecklist.busy");
       if (!state.connected || !state.readable) return t("settingsPage.customizeChecklist.connecting");
@@ -161,19 +171,6 @@ export function CustomizeChecklistCard() {
       refusal={refusal}
       standup={standup.data ?? null}
     />
-  );
-}
-
-/** Only opt-in groups offer recovery; default-on and managed switches stay unchanged. */
-const TURN_OFF_GROUPS: ReadonlySet<ChecklistGroupId> = new Set(["code", "experiments", "labs", "library"]);
-
-export function turnOffTargets(group: ChecklistGroup): ChecklistItem[] {
-  if (!TURN_OFF_GROUPS.has(group.id)) return [];
-  return group.items.filter(
-    (item) =>
-      item.on &&
-      item.locked === null &&
-      (group.id === "library" || group.id === "code" || rowsByKey.get(item.id)?.default !== true),
   );
 }
 

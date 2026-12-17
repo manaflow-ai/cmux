@@ -54,6 +54,11 @@ ALLOWED = [
     # protocol is outside this build's range, so updating the older side is
     # the only fix; callers append the install-channel command.
     ("cmux-tui/crates/cmux-tui-machine-agent-protocol/src/version_range.rs", '{ "update the cmux server" } else { "update cmux" }'),
+    # The cmux Remote supervisor handshake refusal (RFD 0224): cmux Remote's
+    # protocol is below this daemon's range, so no installed CLI can serve it
+    # and updating cmux Remote is the only fix (the daemon side names its
+    # install channel's command through release.rs).
+    ("cmux-tui/crates/cmux-tui-core/src/remote_host/hello.rs", 'UPDATE_REMOTE: &str = "update cmux Remote'),
 ]
 
 

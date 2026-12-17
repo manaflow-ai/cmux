@@ -83,6 +83,23 @@ test("a refused start's reason reads back with the prompt it handed back", () =>
   resetStartRefused();
 });
 
+test("a host refusal's reason and detail read back with its code", () => {
+  resetStartRefused();
+  const refusal = Object.assign(new Error("Refused by the cmux host"), {
+    code: "transport.path_invalid",
+    reason: "path.no_start_folder",
+  });
+  noteStartRefused(refusal, 3000);
+  expect(composerReadback({ text: "", attachments: [] }).start_refused?.error).toBe(
+    "transport.path_invalid: Refused by the cmux host (path.no_start_folder)",
+  );
+  noteStartRefused(Object.assign(refusal, { detail: "/tmp/gone" }), 4000);
+  expect(composerReadback({ text: "", attachments: [] }).start_refused?.error).toBe(
+    "transport.path_invalid: Refused by the cmux host (path.no_start_folder) (/tmp/gone)",
+  );
+  resetStartRefused();
+});
+
 test("only a composer takes the files, with the keyboard; without one the host keeps them", async () => {
   const asked: string[] = [];
   const call = async (method: string) => {

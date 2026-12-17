@@ -4,7 +4,7 @@ import CmuxNextCompat
 import CmuxNextDesignTokens
 import CmuxNextWakeups
 
-/// One composite token (`Metrics.tabStripHeight`, `PaneChromeMetrics.current`), computed once and kept
+/// One composite token (`Metrics.tabStripHeight`, `PaneChromeMetrics.current`, `OmnibarMetrics.current`), computed once and kept
 /// until an input changes, so a live window resize that lays out every strip and row many times a
 /// frame reads a stored value instead of re-walking dozens of tunables and settings. A window
 /// resize's main-thread sample (2026-11-22, Debug) had these composites at about a fifth of the busy
@@ -20,42 +20,54 @@ import CmuxNextWakeups
 /// - The change is announced in its `willSet`, before the new value is stored: from a drop until the
 ///   main queue's next turn the value is computed fresh and not kept (``settling``), so a read in that
 ///   window (an observer's own `didSet`) never stores the old value.
-/// - A scoped density (`DensityTokens.$scoped`, previews and tests) and the store's activation (not
-///   observable: it flips once at launch) bypass or re-key the memo.
+/// - A scoped density (`DensityTokens.$scoped`, previews and tests: a task-local, not observable) and the
+///   store's activation (not observable: it flips once at launch) re-key the memo: the kept value is the one
+///   computed in the same scope. A scoped read used to compute every time, so a sidebar layout at a scoped
+///   density re-walked every tunable for each column of each row.
 @MainActor
-final class TokenMemo<Value> {
+package final class TokenMemo<Value> {
     private let tracking = SingleArmedTracking()
     private var stored: Value?
     private var storedEpoch = -1
     private var storedActive = false
+    /// The scoped density `stored` was computed in (nil: the app's own).
+    private var storedScope: DensityTokens?
     /// Bumped by every drop (any thread: `withObservationTracking` calls back on the mutating one).
     nonisolated private let epoch = Atomic<Int>(0)
     /// Drops whose change may not have landed yet: the value is not kept while this is above 0.
     nonisolated private let settling = Atomic<Int>(0)
     nonisolated private let signal = TokenMemoSignal()
+    /// Times ``value(_:)`` ran its `compute` (a miss, a change of scope or a settling change): tests read it.
+    package private(set) var computes = 0
 
-    init() {}
+    package init() {}
     nonisolated deinit {}
 
     /// The kept value, else `compute()` (kept when nothing changed while it ran).
-    func value(_ compute: () -> Value) -> Value {
+    package func value(_ compute: () -> Value) -> Value {
         signal.access()
-        guard DensityTokens.scoped == nil else { return compute() }
+        let scope = DensityTokens.scoped
         let active = TunableStore.shared.isActive
         let now = epoch.load(ordering: .acquiring)
         // A change is landing: compute in the caller's own tracking, keep nothing.
-        guard settling.load(ordering: .acquiring) == 0 else { return compute() }
-        if let stored, now == storedEpoch, active == storedActive { return stored }
+        guard settling.load(ordering: .acquiring) == 0 else { return counted(compute) }
+        if let stored, now == storedEpoch, active == storedActive, scope == storedScope { return stored }
         // Keyed on the store's activation: a registration armed while it was inert holds no tunable (`override` returns
         // before it registers), so activation arms a fresh one that does.
-        let fresh = tracking.track(shape: active ? [ObjectIdentifier(TunableStore.shared)] : [], compute,
+        let fresh = tracking.track(shape: active ? [ObjectIdentifier(TunableStore.shared)] : [], { counted(compute) },
                                    onChange: { [weak self] in self?.drop() })
         if epoch.load(ordering: .acquiring) == now, settling.load(ordering: .acquiring) == 0 {
             stored = fresh
             storedEpoch = now
             storedActive = active
+            storedScope = scope
         }
         return fresh
+    }
+
+    private func counted(_ compute: () -> Value) -> Value {
+        computes += 1
+        return compute()
     }
 
     nonisolated private func drop() {
@@ -82,4 +94,25 @@ nonisolated private final class TokenMemoSignal: Observable, Sendable {
 final class TokenMemos {
     let tabStripHeight = TokenMemo<CGFloat>(), tabHeight = TokenMemo<CGFloat>(), chromeRowHeight = TokenMemo<CGFloat>()
     let paneChrome = TokenMemo<PaneChromeMetrics>(), cornerFlush = TokenMemo<CornerFlush>(), sidebarRow = TokenMemo<SidebarRowTokens>()
+    /// cmux-design-core replies for theme-input ops (`tokens.omnibar_ink_*`): one op per distinct theme and window.
+    nonisolated let designCore = DesignCore.Cache()
+    /// Replies of the design-core ops these tokens read (`tokens.corner_flush_*`), one per distinct settings-derived request.
+    let core = DesignCore.Cache(limit: 512)
+    /// The kept replies of the `tokens.metrics_*` rules (``MetricsRules``).
+    let rules = MetricsRules()
+    /// Memos of composites another module owns (``Metrics/memo(named:of:)``), by name.
+    fileprivate var named: [String: AnyObject] = [:]
+}
+
+extension Metrics {
+    /// The memo of a composite another module derives from these tokens (a value type this module does not know:
+    /// the sidebar's columns), one per `name`, held with the design module's own memos so every kept composite of a
+    /// look has one home (``DesignSettings/shared``) and no module keeps a static of its own.
+    @MainActor package static func memo<Value>(named name: String, of _: Value.Type = Value.self) -> TokenMemo<Value> {
+        let memos = memo
+        if let kept = memos.named[name] as? TokenMemo<Value> { return kept }
+        let made = TokenMemo<Value>()
+        memos.named[name] = made
+        return made
+    }
 }

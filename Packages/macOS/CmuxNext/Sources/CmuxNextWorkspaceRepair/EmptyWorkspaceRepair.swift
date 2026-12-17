@@ -59,6 +59,8 @@ public final class EmptyWorkspaceRepair {
     @ObservationIgnored public var cause: @MainActor (WorkspaceKey) async -> EmptiedWorkspaceCause
     /// Whether commands can run now. Tests replace it.
     @ObservationIgnored public var canCreate: @MainActor () -> Bool
+    /// Whether `key` stays empty on purpose: a dock, on its empty Dock page (Austin 2026-12-10); the App sets it.
+    @ObservationIgnored public var keepsEmpty: @MainActor (WorkspaceKey) -> Bool = { _ in false }
     public private(set) var states: [WorkspaceKey: FirstTerminal] = [:]
     /// Why a workspace's first terminal failed, until a pane shows or New.
     private(set) var failures: [WorkspaceKey: String] = [:]
@@ -81,6 +83,7 @@ public final class EmptyWorkspaceRepair {
     @ObservationIgnored private var everPopulated: Set<WorkspaceKey> = []
     /// The daemon store's connection epoch. Tests replace it.
     /// Explicit New may create the chat page; crash recovery still creates a terminal.
+    @ObservationIgnored var createConversation: @MainActor (NewConversationTabRequest) async throws -> SurfaceID
     @ObservationIgnored public var createFirst: (@MainActor (WorkspaceKey) async throws -> SurfaceID?)?
 
     @ObservationIgnored public var epoch: @MainActor () -> Int
@@ -115,7 +118,12 @@ public final class EmptyWorkspaceRepair {
                 cause: @escaping @MainActor (WorkspaceKey) async -> EmptiedWorkspaceCause,
                 canCreate: @escaping @MainActor () -> Bool,
                 epoch: @escaping @MainActor () -> Int,
-                isLive: @escaping @MainActor () -> Bool) {
+                isLive: @escaping @MainActor () -> Bool,
+                connection: @escaping @MainActor () -> DaemonConnection? = { nil }) {
+        createConversation = { request in
+            guard let connection = connection() else { throw DaemonError.notConnected }
+            return try await connection.newFirstTab(request, until: .now.advanced(by: .seconds(30))).surface
+        }
         self.create = create
         self.close = close
         self.cause = cause
@@ -256,6 +264,7 @@ public final class EmptyWorkspaceRepair {
     /// else owns it. Returns whether `key` is (being) closed.
     @discardableResult
     private func closeIfEmptied(_ key: WorkspaceKey) -> Bool {
+        if keepsEmpty(key) { populated[key] = nil; return true } // a dock kept empty: neither closed nor filled, no tab opened
         guard populated[key] == epoch(), states[key] == nil else { return states[key] == .closing }
         // Disconnected: the next change this repair sees tries again.
         guard canCreate() else { retries.insert(key); return false }
@@ -319,25 +328,31 @@ public final class EmptyWorkspaceRepair {
         if decisions.count > 32 { decisions.removeFirst(decisions.count - 32) }
     }
 
-    /// Checks `workspace` after a store change. A populated workspace whose
-    /// last tab closed is closed; a previously populated workspace whose host
-    /// died is refilled. A genuinely new empty workspace is left alone for
-    /// `WorkspaceContentController` to render its actions.
-    public func check(_ workspace: WorkspaceModel, created: @escaping @MainActor (SurfaceID) -> Void) {
+    /// Checks `workspace` after a store change. A populated workspace whose last tab closed is closed; a previously
+    /// populated one whose host died is refilled. A new empty one gets its first tab (`createFirst`) when `opensFirstTab`
+    /// (its window shows it on this Mac), else `WorkspaceContentController` shows its empty page; never after a failure.
+    public func check(_ workspace: WorkspaceModel, opensFirstTab: Bool = false, created: @escaping @MainActor (SurfaceID) -> Void) {
         guard let key = workspace.key, isLive(), !Self.isHome(workspace) else { return }
         guard !Self.hasPane(workspace) else { return notePopulated(key) }
-        if let failed = failureEpochs[key], failed != epoch() { clearFailure(key) }
-        guard states[key] == nil, !closeIfEmptied(key), everPopulated.contains(key), failures[key] == nil else { return }
-        createTab(key, create: create, created: created)
+        if let failed = failureEpochs[key], failed != epoch(), everPopulated.contains(key) { clearFailure(key) }
+        guard states[key] == nil, !closeIfEmptied(key), failures[key] == nil, everPopulated.contains(key) || opensFirstTab else { return }
+        createTab(key, create: everPopulated.contains(key) ? create : createFirst ?? create, created: created)
     }
 
     /// Creates the first tab after an explicit New action.
     /// The state claim makes repeated key presses idempotent while the daemon
     /// delta is still in flight.
-    public func createFirstTab(_ key: WorkspaceKey, created: @escaping @MainActor (SurfaceID) -> Void = { _ in }) {
+    public func createFirstTab(_ key: WorkspaceKey, terminal: Bool = false, conversation: String? = nil, created: @escaping @MainActor (SurfaceID) -> Void = { _ in }) {
         guard states[key] == nil, canCreate() else { return }
         clearFailure(key)
-        createTab(key, create: createFirst ?? create, created: created)
+        if let conversation {
+            guard let workspace = store?.workspace(key: key) else { return }
+            let request = NewConversationTabRequest(conversation: conversation, workspace: workspace.handle,
+                                                    origin: "cmux-next-dock", mutationID: UUID().uuidString)
+            createTab(key, create: { [createConversation] _ in try await createConversation(request) }, created: created)
+        } else {
+            createTab(key, create: terminal ? create : createFirst ?? create, created: created)
+        }
     }
 
     private func createTab(_ key: WorkspaceKey, create: @escaping @MainActor (WorkspaceKey) async throws -> SurfaceID?,
@@ -354,14 +369,6 @@ public final class EmptyWorkspaceRepair {
             }
         }
     }
-
-    /// Whether `key` is about to change by itself: its first terminal is on
-    /// its way (this app's create, or a repair) or it is being closed. An
-    /// empty workspace that is settling is not waiting for the user.
-    public func isSettling(_ key: WorkspaceKey) -> Bool { states[key] != nil }
-
-    /// Why `key`'s first terminal did not start, while it is still empty.
-    public func failure(_ key: WorkspaceKey) -> String? { failures[key] }
 
     /// `key` is emptied on purpose (its tabs are moving to another
     /// workspace) and will close: no repair until `endClosing`.
@@ -387,26 +394,31 @@ public final class EmptyWorkspaceRepair {
     }
 
     /// Creates workspace `key` (`createWorkspace`) and its first terminal or tab (`createTerminal`),
-    /// and never leaves it half-created: when a step fails, `closeWorkspace` closes the key, except
-    /// after a refused create (it made nothing, and the key may name a live workspace). The create
-    /// failure stays the one error thrown; a failed close is logged.
+    /// and never leaves it half-created: when a step fails, `closeWorkspace` closes the key unless
+    /// Rust's `workspace_creation_failure_plan` says not to (a refused create made nothing, and the
+    /// key may name a live workspace). The step's failure stays the one error thrown; a failed close
+    /// is logged and, as `workspace_creation_failure_end` answers, keeps the key for the repair.
     public func withTerminal<T>(
         _ key: WorkspaceKey,
         createWorkspace: () async throws -> Void,
         createTerminal: (WorkspaceKey) async throws -> T,
         closeWorkspace: (WorkspaceKey) async throws -> Void
     ) async throws -> T {
-        var refused = false // a refused create made nothing (the key may name a live workspace)
+        var step = FailedStep.createWorkspace
         do {
-            do { try await createWorkspace() } catch { refused = (error as? DaemonError).map { if case .command = $0 { true } else { false } } ?? false; throw error }
+            try await createWorkspace()
+            step = .firstTab
             return try await createTerminal(key)
         } catch {
-            if !refused { do {
+            let plan = Self.failurePlan(step, error)
+            var closeFailed = false
+            if plan.closes { do {
                 try await closeWorkspace(key)
             } catch let closeError {
-                // The create failure stays the one error the user sees.
+                closeFailed = true
                 createLogger.error("closing a half-created workspace failed: \(String(describing: closeError), privacy: .public)")
             } }
+            if Self.keepsAfterFailedClose(plan, closeFailed: closeFailed) { keptAfterFailedClose.insert(key) }
             throw error
         }
     }
@@ -417,7 +429,7 @@ public final class EmptyWorkspaceRepair {
     /// `body` returns with the create-terminal reply, before the delta. On
     /// failure the workspace is never repaired (its creator closes it).
     public func populating<T>(_ key: WorkspaceKey, _ body: () async throws -> T) async rethrows -> T {
-        if case .populating(let count) = states[key] { states[key] = .populating(count + 1) } else { states[key] = .populating(1) }
+        states[key] = Self.populate(states[key], finish: nil)?.state ?? .populating(1)
         do {
             let value = try await body()
             finishPopulating(key, succeeded: true)
@@ -427,9 +439,6 @@ public final class EmptyWorkspaceRepair {
             throw error
         }
     }
-
-    /// `WorkspaceCreation` could not close `key` after its terminal failed.
-    public func closeFailed(_ key: WorkspaceKey) { keptAfterFailedClose.insert(key) }
 
     /// Creates workspace `key` with the browser tab `tab` as its only tab, in one request
     /// (`workspace-first-tab-v1`), owned by this repair while it runs, so the repair never fills it.
@@ -453,18 +462,19 @@ public final class EmptyWorkspaceRepair {
         failureEpochs[key] = nil
     }
 
+    /// One populate of `key` ends, as Rust's `workspace_creation_populating` answers: another
+    /// populate keeps going; a failed one whose close failed clears the state and records the
+    /// failure (the repair may fill it); else a success awaits its pane and a failure is closing
+    /// (its creator closed it again: empty on purpose, never repaired; the state goes with it).
     private func finishPopulating(_ key: WorkspaceKey, succeeded: Bool, error: Error? = nil) {
-        guard case .populating(let count) = states[key] else { return }
-        if count > 1 {
-            states[key] = .populating(count - 1)
-        } else if !succeeded, keptAfterFailedClose.remove(key) != nil {
-            states[key] = nil
-            if let error { recordFailure(key, error) }
-        } else {
-            // A failed create was closed again by its creator
-            // (`WorkspaceCreation`): it is empty on purpose and never
-            // repaired. The state goes when the workspace is gone.
-            states[key] = succeeded ? .awaitingPane : .closing
+        guard case .populating = states[key] else { return }
+        let kept = keptAfterFailedClose.contains(key)
+        guard let end = Self.populate(states[key], finish: (succeeded, kept)) else {
+            states[key] = succeeded ? .awaitingPane : .closing // no answer: the plain end
+            return
         }
+        if end.clearsKept { keptAfterFailedClose.remove(key) }
+        states[key] = end.state
+        if end.recordsFailure, let error { recordFailure(key, error) }
     }
 }

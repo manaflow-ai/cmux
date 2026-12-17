@@ -345,8 +345,12 @@ impl LocalStore {
             let mut reader =
                 BufReader::with_capacity(256 * 1024, zstd::stream::read::Decoder::new(file)?);
             let mut line = Vec::new();
+            let session_dir = self.dir(id);
+            let mut cache = blob_offload::BlobReadCache::default();
             while reader.read_until(b'\n', &mut line)? > 0 {
-                if let Ok(record) = parse_record(&line) {
+                if let blob_offload::ParsedLine::Ok(record) =
+                    blob_offload::parse_record_hydrated(&session_dir, &line, Some(&mut cache))
+                {
                     visit(record);
                 }
                 line.clear();
@@ -363,8 +367,10 @@ impl LocalStore {
             while reader.read_until(b'\n', &mut line)? > 0 {
                 hash.update(&line);
                 copied += line.len() as u64;
+                let session_dir = self.dir(id);
                 if super::text_index::wanted(&line)
-                    && let Ok(record) = parse_record(&line)
+                    && let blob_offload::ParsedLine::Ok(record) =
+                        blob_offload::parse_record_hydrated(&session_dir, &line, None)
                 {
                     visit(record);
                 }
@@ -753,7 +759,7 @@ impl LocalStore {
     pub(super) fn commit_cold(&self, id: &str, staged: StagedCold) -> Result<bool> {
         let dir = self.dir(id);
         {
-            let mut writers = self.writers.lock_or_recover();
+            let mut writers = self.lock_writers();
             let _cold = self.cold.lock(id);
             // Closed first: a write in flight to it finishes, and none lands until `events/` is
             // renamed (a write runs under its segment's lock: `store/segment_writer.rs`).
@@ -792,6 +798,8 @@ impl LocalStore {
         let _ = crate::home_fs::remove_dir_all(dir.join(COLD_SEGMENTS_DROP_DIR));
         let _ = crate::home_fs::remove_dir_all(dir.join(super::kind_index::DIR));
         let _ = crate::home_fs::remove_dir_all(dir.join(super::text_index::DIR));
+        let _ = crate::home_fs::remove_dir_all(dir.join(super::turn_index::DIR));
+        self.turn_index.forget(id);
         Ok(true)
     }
 
@@ -828,14 +836,14 @@ impl LocalStore {
         rehydrate_pause(id);
         // From here on, read in the held home (`home_fs`), where the rehydrate writes and
         // removes: the archive it decodes and removes is the held home's (#41462 review F1).
-        let offloaded = crate::home_fs::try_exists_nofollow(&stub)?;
-        if !crate::home_fs::try_exists_nofollow(&archive)? && !offloaded {
+        let offloaded = crate::home_fs::try_exists_nofollow(stub)?;
+        if !crate::home_fs::try_exists_nofollow(archive)? && !offloaded {
             return Ok(false);
         }
         let _sealed = self.unsealed(id)?;
         let mut packed = None;
         if offloaded
-            && !crate::home_fs::try_exists_nofollow(&archive)?
+            && !crate::home_fs::try_exists_nofollow(archive)?
             && !self.held_has_segment(id)?
         {
             // Under the cold lock, so two reads fetch once and an offload cannot remove the
@@ -861,8 +869,7 @@ impl LocalStore {
         let header = if let Some(cloud) = &packed {
             self.thaw_packed(id, cloud, &thaw)?
         } else {
-            decode(&archive, &mut |entry| Ok(Some(open_private_append(&thaw.join(&entry.name))?)))?
-                .0
+            decode(archive, &mut |entry| Ok(Some(open_private_append(&thaw.join(&entry.name))?)))?.0
         };
         sync_directory(&thaw)?;
         let events = dir.join("events");
@@ -879,10 +886,10 @@ impl LocalStore {
         if packed.is_some() {
             self.remove_packed_cache(id);
         } else {
-            crate::home_fs::remove_file(&archive)?;
+            crate::home_fs::remove_file(archive)?;
         }
         if offloaded {
-            crate::home_fs::remove_file(&stub)?;
+            crate::home_fs::remove_file(stub)?;
             // The log is back and searched from its segments again.
             let _ = crate::home_fs::remove_file(dir.join(SEARCH_COPY));
         }
@@ -901,6 +908,6 @@ impl LocalStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "cold_tests.rs"]
 mod tests;

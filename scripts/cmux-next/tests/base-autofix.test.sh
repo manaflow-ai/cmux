@@ -14,6 +14,20 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/cmux-base-autofix.XXXXXX")"
 git_fixture_trap_exit 'rm -rf "$tmp"'
 fail() { echo "FAIL: $*" >&2; cat "$tmp/out" >&2 2>/dev/null || true; exit 1; }
 
+# The bindings generator runs cargo indirectly. Once the other repairs spend the
+# shared budget, even a cold generator must leave the checkout untouched.
+ffi="$tmp/bindings"
+mkdir -p "$ffi/scripts"
+echo 'echo started > "$FFI_STARTED"' > "$ffi/scripts/ios-ffi-bindings.sh"
+git -C "$ffi" init -q
+FFI_STARTED="$tmp/ffi-started" CMUX_BASE_AUTOFIX_CARGO_DEADLINE=$(($(date +%s) - 1)) \
+  bash "$FIX" --cargo-only --no-fmt --ios-ffi "$ffi" > "$tmp/out" 2>&1 || fail "the fixer must report an expired bindings build"
+[[ ! -e "$tmp/ffi-started" ]] || fail "bindings started past the shared cargo deadline"
+grep -q '^left: .*ios-ffi-bindings.sh.*ran past its 0s budget' "$tmp/out" || fail "the skipped bindings must name the deadline"
+FFI_STARTED="$tmp/ffi-started" CMUX_BASE_AUTOFIX_CARGO_DEADLINE=$(($(date +%s) + 60)) \
+  bash "$FIX" --cargo-only --no-fmt --ios-ffi "$ffi" > "$tmp/out" 2>&1 || fail "bindings failed within the budget"
+[[ -s "$tmp/ffi-started" ]] || fail "bindings did not run with time left"
+
 repo="$tmp/repo"; gen="$tmp/generated"
 mkdir -p "$repo/cmux-tui/crates/x/src" "$repo/scripts/cmux-next" "$repo/.github/workflows" \
   "$repo/schemas/new" "$repo/Packages/macOS/CmuxNext" "$repo/plans/cmux-next" \
@@ -185,15 +199,21 @@ pin="$tmp/pin"; pgen="$tmp/pin-generated"; mk=cmux-tui/crates/cmux-action-catalo
 mkdir -p "$pin/plans/cmux-next" "$pin/$mk/actions" "$pin/$mk/removal" "$pgen/plans/cmux-next"
 for f in actions/landed actions/waiting actions/half removal/gone removal/kept; do echo '# note' > "$pin/$mk/$f"; done
 # fields/ markers: a pointer the regenerated export changed from the committed one is settled (taken out; the
-# file goes with its last), one it left alone or a /surfacePlan/ one stays.
-mkdir -p "$pin/$mk/fields"
+# file goes with its last), a /surfacePlan/ one too; one it left alone stays. The other kinds swift_parity reads are
+# settled the same way: base autofix 2c6e09ec8b7 (12-10) left 404 /surfacePlan/ lines and bindings/scoped_defaults
+# behind and swift_parity stayed red until #81737.
+mkdir -p "$pin/$mk/fields" "$pin/$mk/bindings" "$pin/$mk/members" "$pin/$mk/family/f" "$pin/$mk/shortcut" "$pin/$mk/shortcut-removal"
 printf '# the dump has the old flag until the re-pin\n/focuses\n' > "$pin/$mk/fields/kept"
 printf '# note\n/focuses\n/title\n' > "$pin/$mk/fields/landed"
 printf '/surfacePlan/palette\n' > "$pin/$mk/fields/plan"
+printf '/surfacePlan/contextMenus\n' > "$pin/$mk/fields/menus"
+printf '/\n' > "$pin/$mk/bindings/scoped"; printf '/0/when\n' > "$pin/$mk/bindings/waiting"
+for f in members/arrived members/later family/f/arrived family/f/later shortcut/landed shortcut/later \
+  shortcut-removal/landed shortcut-removal/later; do echo '# note' > "$pin/$mk/$f"; done
 echo '{"actions":[{"id":"kept"}]}' > "$pin/plans/cmux-next/action-surfaces.json"
-echo '{"actions":[{"id":"kept","focuses":false},{"id":"landed","focuses":false,"title":"A"},{"id":"plan","surfacePlan":{"palette":"x"}}]}' > "$pin/plans/cmux-next/action-catalog.json"
+echo '{"actions":[{"id":"kept","focuses":false},{"id":"landed","focuses":false,"title":"A","defaultShortcut":null},{"id":"plan","surfacePlan":{"palette":"x"}},{"id":"menus","surfacePlan":{"contextMenus":["a"]}},{"id":"later","defaultShortcut":"k"}],"key_binding_defaults":{"scoped":[1],"waiting":[{"when":"a"}]},"palette":{"families":[{"id":"f","members":[]}]}}' > "$pin/plans/cmux-next/action-catalog.json"
 echo '{"actions":[{"id":"landed"},{"id":"half"},{"id":"kept"}]}' > "$pgen/plans/cmux-next/action-surfaces.json"
-echo '{"actions":[{"id":"landed","focuses":true,"title":"A"},{"id":"kept","focuses":true},{"id":"plan","surfacePlan":{"palette":"y"}}]}' > "$pgen/plans/cmux-next/action-catalog.json"
+echo '{"actions":[{"id":"landed","focuses":true,"title":"A","defaultShortcut":"j"},{"id":"kept","focuses":true},{"id":"plan","surfacePlan":{"palette":"y"}},{"id":"menus","surfacePlan":{"contextMenus":["a","b"]}},{"id":"later","defaultShortcut":"k"}],"key_binding_defaults":{"scoped":[1,2],"waiting":[{"when":"a"}]},"arrived":{},"palette":{"families":[{"id":"f","members":["arrived"]}]}}' > "$pgen/plans/cmux-next/action-catalog.json"
 git -C "$pin" init -q && git -C "$pin" add -A && git -C "$pin" -c user.name=t -c user.email=t@t commit -qm fixture
 bash "$FIX" --no-fmt --generated "$pgen" "$pin" > "$tmp/out" 2>&1 || fail "the fixer must succeed on settled re-pin markers"
 [[ ! -e "$pin/$mk/actions/landed" ]] || fail "an actions marker both regenerated exports carry must be deleted"
@@ -205,7 +225,14 @@ grep -q "^fixed: deleted $mk/fields/kept" "$tmp/out" || fail "a deleted fields m
 [[ "$(grep -v '^#' "$pin/$mk/fields/landed")" == /title ]] || fail "only the settled pointer must leave a fields marker: $(cat "$pin/$mk/fields/landed")"
 grep -q '^# note' "$pin/$mk/fields/landed" || fail "a fields marker keeps its note"
 grep -q "^fixed: took /focuses out of $mk/fields/landed" "$tmp/out" || fail "a settled pointer must be reported"
-[[ "$(cat "$pin/$mk/fields/plan")" == /surfacePlan/palette ]] || fail "a /surfacePlan/ pointer stays for a person"
+[[ ! -e "$pin/$mk/fields/plan" ]] || fail "a /surfacePlan/ pointer the regenerated export changed must be settled"
+[[ ! -e "$pin/$mk/fields/menus" ]] || fail "a /surfacePlan/contextMenus pointer the regenerated export changed must be settled"
+[[ ! -e "$pin/$mk/bindings/scoped" ]] || fail "a bindings marker whose list the regenerated export changed must be deleted"
+[[ -e "$pin/$mk/bindings/waiting" ]] || fail "a bindings marker the regenerated export left alone must stay"
+[[ ! -e "$pin/$mk/members/arrived" && -e "$pin/$mk/members/later" ]] || fail "only a member the regenerated dump has must be deleted"
+[[ ! -e "$pin/$mk/family/f/arrived" && -e "$pin/$mk/family/f/later" ]] || fail "only a family member the regenerated dump lists must be deleted"
+[[ ! -e "$pin/$mk/shortcut/landed" && -e "$pin/$mk/shortcut/later" ]] || fail "only a shortcut marker whose row gained its shortcut must be deleted"
+[[ -e "$pin/$mk/shortcut-removal/later" ]] || fail "a shortcut-removal marker whose row still has its shortcut must stay"
 # --acpmux-ir blesses the acpmux protocol IR and ABI surface with acpmux's own protocol tests (#56240 and #57905
 # each registered a method on 11-26 and left both stale on feat-cmux-next). A stand-in cargo plays the test: it
 # writes both files, and fails like protocol_abi_breaks_have_rules when ABI_BREAK says a break has no rule; then
@@ -217,7 +244,29 @@ echo old > "$ir/$spec/acpmux-protocol.json"; echo old > "$ir/$spec/acpmux-abi.su
 cat > "$tmp/cargobin/cargo" <<'SH'
 #!/bin/sh
 printf '%s\n' "$PWD $ACPMUX_PROTOCOL_BLESS $*" > "$CARGO_ARGS"
+if [ -n "$BUILD_KILLED" ]; then
+  echo "error: could not compile \`acpmux\` (lib test)"
+  echo "Caused by: process didn't exit successfully: rustc (signal: 9, SIGKILL: kill)"
+  exit 101
+fi
+if [ -n "$BUILD_ERROR" ]; then
+  echo "error[E0425]: cannot find function \`unix_socket_path_fits\` in this scope"
+  echo "  --> crates/acpmux/src/lib.rs:1:1"
+  echo
+  echo "error: could not compile \`acpmux\` (lib test) due to 1 previous error"
+  exit 101
+fi
 echo new > crates/acpmux/spec/acpmux-protocol.json
+if [ -n "$SLOW_TERM_SAYS_COMPILE" ]; then
+  stopped() {
+    echo "error: could not compile \`acpmux\` (lib test)"
+    echo "Caused by: process did not exit successfully: rustc (signal: 15, SIGTERM: termination signal)"
+    exit 101
+  }
+  trap stopped TERM
+  sleep 60 & wait $!
+fi
+[ -z "$SLOW" ] || exec sleep 60
 if [ -n "$ABI_BREAK" ]; then
   echo "thread 'protocol::tests::protocol_abi_breaks_have_rules' panicked at crates/acpmux/src/protocol/tests.rs:266:5:"
   exit 101
@@ -231,12 +280,92 @@ CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt "$i
 ABI_BREAK=1 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the bless fails"
 [[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "an uncovered ABI break must leave both files as they were"
 grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*panicked at' "$tmp/out" || fail "an uncovered ABI break must be reported"
+# A lib test that never built is not an ABI break (run 46301641807: a killed rustc on a runner that lost GitHub
+# read as one): the report names the build, and rustc's errors reach the log.
+BUILD_KILLED=1 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the lib test build is killed"
+[[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "a killed build must leave both files as they were"
+grep -q '^left: acpmux lib test build stopped with no compile error.*SIGKILL' "$tmp/out" || fail "a killed build must be reported as one: $(cat "$tmp/out")"
+! grep -q 'ABI break' "$tmp/out" || fail "a killed build must not be reported as an ABI break"
+BUILD_ERROR=1 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the lib test does not build"
+grep -q '^left: acpmux lib test does not build.*E0425' "$tmp/out" || fail "a compile error must be reported as one: $(cat "$tmp/out")"
+grep -q -- '--> crates/acpmux/src/lib.rs:1:1' "$tmp/out" || fail "the compile error's text must reach the log"
+! grep -q 'ABI break' "$tmp/out" || fail "a compile error must not be reported as an ABI break"
+# A cold bless past CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S is stopped and left like a failed one (run 46301641807: 32
+# minutes compiling acpmux's tests on a JIT runner).
+start=$(date +%s)
+SLOW=1 CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S=2 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the bless runs past its budget"
+(( $(date +%s) - start < 20 )) || fail "a bless past its budget must be stopped"
+[[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "a bless past its budget must leave both files as they were"
+grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*ran past its 2s budget' "$tmp/out" || fail "a bless past its budget must be reported: $(cat "$tmp/out")"
+# A budget kill whose cargo also says "could not compile" (rustc stopped by the timeout's TERM) is the budget,
+# not a killed runner.
+start=$(date +%s)
+SLOW=1 SLOW_TERM_SAYS_COMPILE=1 CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S=2 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when a budget kill stops rustc"
+(( $(date +%s) - start < 20 )) || fail "a bless past its budget must be stopped"
+grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*ran past its 2s budget' "$tmp/out" || fail "a budget kill that stops rustc must be reported as the budget: $(cat "$tmp/out")"
+! grep -q 'stopped with no compile error' "$tmp/out" || fail "a budget kill must not read as a killed runner"
+# CMUX_BASE_AUTOFIX_CARGO_DEADLINE caps every step's budget at the time left, so the cargo-repairs job's six 900 s steps
+# end before its timeout and it records what it built (run 49002351778 was cancelled mid-build and kept nothing).
+start=$(date +%s)
+SLOW=1 CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S=900 CMUX_BASE_AUTOFIX_CARGO_DEADLINE=$((start + 3)) CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the bless runs past the deadline"
+(( $(date +%s) - start < 20 )) || fail "a bless past the job's cargo deadline must be stopped"
+[[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "a bless past the deadline must leave both files as they were"
+grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*ran past its [1-3]s budget' "$tmp/out" || fail "a bless past the deadline must be reported as its budget: $(cat "$tmp/out")"
+# A deadline already passed: the step does not start cargo at all.
+rm -f "$tmp/cargo-args"
+CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S=900 CMUX_BASE_AUTOFIX_CARGO_DEADLINE=$(($(date +%s) - 1)) CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed past the deadline"
+[[ ! -e "$tmp/cargo-args" ]] || fail "a step past the job's cargo deadline must not start cargo"
+grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*ran past its 0s budget' "$tmp/out" || fail "a step past the deadline must be left: $(cat "$tmp/out")"
+[[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "a step past the deadline must leave both files as they were"
 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed blessing the IR"
 grep -qx "$ir/cmux-tui 1 test --locked -p acpmux --lib -- protocol::" "$tmp/cargo-args" || fail "the bless must be acpmux's protocol tests in cmux-tui: $(cat "$tmp/cargo-args")"
 for f in acpmux-protocol.json acpmux-abi.surface.json; do
   [[ "$(cat "$ir/$spec/$f")" == new ]] || fail "$f must be blessed"
   grep -q "^fixed: blessed $spec/$f" "$tmp/out" || fail "a blessed $f must be reported"
 done
+# --acpmux-ir also regenerates the wire manifests (cmux-tui/spec/wire) with each protocol's manifest test and
+# CMUX_UPDATE_WIRE_MANIFEST=1: five merges between 12-04 and 12-06 changed the wire and none regenerated them, and the
+# post-merge batch's manifest tests stayed red. A stand-in cargo plays the tests: it writes the manifest of the
+# package it is asked for, and fails for the package WIRE_FAIL names; that file is put back and left.
+wr="$tmp/wire"; wire=cmux-tui/spec/wire
+mkdir -p "$wr/$wire" "$tmp/wirebin"
+for pkg in acpmux cmux-remote-protocol cmux-transport; do
+  mkdir -p "$wr/cmux-tui/crates/$pkg"; printf '[package]\nname = "%s"\n' "$pkg" > "$wr/cmux-tui/crates/$pkg/Cargo.toml"
+done
+for f in acpmux.json cmux-remote.json relay-frame.json mobile-link.json; do echo old > "$wr/$wire/$f"; done
+cat > "$tmp/wirebin/cargo" <<'SH'
+#!/bin/sh
+printf '%s\n' "$PWD $CMUX_UPDATE_WIRE_MANIFEST $*" >> "$CARGO_ARGS"
+case "$*" in *"-p acpmux --lib"*) exit 0 ;; esac
+case "$*" in
+  *"-p acpmux "*) pkg=acpmux; out=acpmux.json ;;
+  *"-p cmux-remote-protocol "*) pkg=cmux-remote-protocol; out=cmux-remote.json ;;
+  *"-p cmux-transport "*) pkg=cmux-transport; out=relay-frame.json ;;
+  *) exit 2 ;;
+esac
+[ -n "$CMUX_UPDATE_WIRE_MANIFEST" ] || exit 3
+echo new > "spec/wire/$out"
+if [ "$WIRE_FAIL" = "$pkg" ]; then
+  echo "thread 'manifest_is_current' panicked at crates/$pkg/tests/wire_lockstep.rs:1:1:"
+  exit 101
+fi
+SH
+chmod +x "$tmp/wirebin/cargo"
+git -C "$wr" init -q && git -C "$wr" add -A && git -C "$wr" -c user.name=t -c user.email=t@t commit -qm fixture
+rm -f "$tmp/wire-args"
+CARGO_ARGS="$tmp/wire-args" PATH="$tmp/wirebin:$PATH" bash "$FIX" --no-fmt "$wr" > "$tmp/out" 2>&1 || fail "the fixer must succeed without --acpmux-ir"
+[[ ! -e "$tmp/wire-args" ]] || fail "the wire manifests must be regenerated only with --acpmux-ir"
+WIRE_FAIL=cmux-remote-protocol CARGO_ARGS="$tmp/wire-args" PATH="$tmp/wirebin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$wr" > "$tmp/out" 2>&1 || fail "the fixer must succeed when a manifest test fails"
+grep -qx "$wr/cmux-tui 1 test --locked -p acpmux --test wire_lockstep -- --exact manifest_is_current" "$tmp/wire-args" || fail "acpmux.json must come from acpmux's manifest test: $(cat "$tmp/wire-args")"
+grep -qx "$wr/cmux-tui 1 test --locked -p cmux-remote-protocol --lib -- --exact wire_lockstep::wire_lockstep_manifest_is_current" "$tmp/wire-args" || fail "cmux-remote.json must come from cmux-remote-protocol's manifest test: $(cat "$tmp/wire-args")"
+grep -qx "$wr/cmux-tui 1 test --locked -p cmux-transport --test wire_lockstep -- --exact wire_lockstep_manifest_is_current" "$tmp/wire-args" || fail "relay-frame.json must come from cmux-transport's manifest test: $(cat "$tmp/wire-args")"
+for f in acpmux.json relay-frame.json; do
+  [[ "$(cat "$wr/$wire/$f")" == new ]] || fail "$f must be regenerated"
+  grep -q "^fixed: regenerated $wire/$f" "$tmp/out" || fail "a regenerated $f must be reported"
+done
+[[ "$(cat "$wr/$wire/cmux-remote.json")" == old ]] || fail "a manifest whose test failed must be put back"
+grep -q "^left: $wire/cmux-remote.json not regenerated .*panicked at" "$tmp/out" || fail "a failed manifest test must be reported: $(cat "$tmp/out")"
+[[ "$(cat "$wr/$wire/mobile-link.json")" == old ]] || fail "a manifest no test here writes must be left alone"
 # --phone-api regenerates the phone's API contract with cmux-mobile-host's phone_api_contract test (#54186 changed
 # the acpmux protocol at the skipped tier and left phone-api.json stale on feat-cmux-next). A stand-in cargo plays
 # the test: it writes both files, and fails like the compat check when PHONE_BREAK says a break has no rule; then
@@ -258,6 +387,14 @@ SH
 chmod +x "$tmp/pabin/cargo"
 git -C "$pa" init -q && git -C "$pa" add -A && git -C "$pa" -c user.name=t -c user.email=t@t commit -qm fixture
 rm -f "$tmp/pa-args"
+# A host with no phone_api_contract test (#73277 put cmux-mobile-host back to 11-22, before the test) has nothing to
+# regenerate with: cargo must not be asked for a test target that is not there ("no test target named
+# phone_api_contract", run 48434772571), and the files are left with a note.
+CARGO_ARGS="$tmp/pa-args" PATH="$tmp/pabin:$PATH" bash "$FIX" --no-fmt --phone-api "$pa" > "$tmp/out" 2>&1 || fail "the fixer must succeed on a host without the contract test"
+[[ ! -e "$tmp/pa-args" ]] || fail "a host without phone_api_contract.rs must not run cargo for it: $(cat "$tmp/pa-args")"
+grep -q "^left: $pdir/phone-api.json not regenerated (cmux-mobile-host has no phone_api_contract test)" "$tmp/out" || fail "a host without the contract test must be reported: $(cat "$tmp/out")"
+mkdir -p "$pa/cmux-next-ios/rust/crates/cmux-mobile-host/tests"; : > "$pa/cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs"
+git -C "$pa" add -A && git -C "$pa" -c user.name=t -c user.email=t@t commit -qm "contract test"
 CARGO_ARGS="$tmp/pa-args" PATH="$tmp/pabin:$PATH" bash "$FIX" --no-fmt "$pa" > "$tmp/out" 2>&1 || fail "the fixer must succeed without --phone-api"
 [[ ! -e "$tmp/pa-args" ]] || fail "the phone API must be regenerated only with --phone-api"
 PHONE_BREAK=1 CARGO_ARGS="$tmp/pa-args" PATH="$tmp/pabin:$PATH" bash "$FIX" --no-fmt --phone-api "$pa" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the contract test fails"
@@ -271,9 +408,9 @@ for f in phone-api.json phone-api.surface.json; do
 done
 # The phoneapi area follows the contract's inputs, including the acpmux spec 5b regenerates in the same run.
 for path in cmux-tui/crates/acpmux/spec/acpmux-protocol.json cmux-tui/spec/sdk-schema.json cmux-next-ios/rust/crates/cmux-mobile-host/src/api.rs cmux-next-ios/rust/Cargo.lock; do
-  grep -qx 'phoneapi=true' <<<"$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" <<<"$path")" || fail "$path must turn the phoneapi repair on"
+  grep -qx 'phoneapi=true' < <(printf '%s\n' "$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" < <(printf '%s\n' "$path"))") || fail "$path must turn the phoneapi repair on"
 done
-grep -qx 'phoneapi=false' <<<"$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" <<<"cmux-next-ios/rust/crates/cmux-mobile-tailnet/src/lib.rs")" || fail "an unrelated iOS crate must not turn the phoneapi repair on"
+grep -qx 'phoneapi=false' < <(printf '%s\n' "$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" < <(printf '%s\n' "cmux-next-ios/rust/crates/cmux-mobile-tailnet/src/lib.rs"))") || fail "an unrelated iOS crate must not turn the phoneapi repair on"
 # Both bots pass the phoneapi area on as --phone-api: the pull request's own autofix makes the change carry its
 # contract (#59376 went red at 65a872b1 and b6f7f3ed on another merge's drift), the base autofix is the backstop.
 for wf in cmux-next-pr-autofix.yml cmux-next-base-autofix.yml; do
@@ -376,4 +513,45 @@ ABI_REQUIRE_LOCK=1 CARGO_ARGS="$tmp/abi-args" PATH="$tmp/abibin:$PATH" \
   || fail "combined lock and daemon repair failed"
 [[ "$(cat "$abi/$surface")" == new ]] || fail "daemon refresh ran before lock repair"
 grep -q "^fixed: refreshed $surface" "$tmp/out" || fail "combined daemon repair was not reported"
+# --cargo-only: the cargo repairs alone, for the base autofix workflow's cargo-repairs job on a warm pool target (the
+# autofix job's one-shot VM built the acpmux bless cold past its 900 s budget); --no-api-compat: the autofix job after
+# that job's patch, where --sdk still makes the bindings. base-autofix-cargo-repairs.test.sh tests the hand-off.
+ir="$tmp/cargo-only"
+mkdir -p "$ir/$spec" "$ir/cmux-tui/crates/cmux-api-compat" "$ir/cmux-tui/spec" "$tmp/cobin"
+printf '[package]\nname = "acpmux"\n' > "$ir/cmux-tui/crates/acpmux/Cargo.toml"
+printf '[package]\nname = "cmux-api-compat"\n' > "$ir/cmux-tui/crates/cmux-api-compat/Cargo.toml"
+echo old > "$ir/$spec/acpmux-protocol.json"; echo old > "$ir/$spec/acpmux-abi.surface.json"
+echo old > "$ir/cmux-tui/spec/api-compat.surface.json"
+cat > "$tmp/cobin/cargo" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >> "$CARGO_ARGS"
+case "$*" in
+  *acpmux*) echo new > crates/acpmux/spec/acpmux-protocol.json; echo new > crates/acpmux/spec/acpmux-abi.surface.json ;;
+  *api-compat-check*) echo new > spec/api-compat.surface.json ;;
+esac
+SH
+chmod +x "$tmp/cobin/cargo"
+# A stand-in tree-inputs check: --cargo-only must not make the reports every run makes.
+mkdir -p "$tmp/cofix/scripts/cmux-next" "$tmp/cofix/scripts/ci"
+cp "$FIX" "$tmp/cofix/scripts/cmux-next/base-autofix.sh"
+: > "$tmp/cofix/scripts/cmux-next/base-autofix-frozen.txt"
+printf 'import sys\nprint("blob cmux-tui/missing.txt", file=sys.stderr)\n' > "$tmp/cofix/scripts/ci/check_cmux_tui_tree_inputs.py"
+git -C "$ir" init -q && git -C "$ir" add -A && git -C "$ir" -c user.name=t -c user.email=t@t commit -qm fixture
+CARGO_ARGS="$tmp/co-args" PATH="$tmp/cobin:$PATH" bash "$tmp/cofix/scripts/cmux-next/base-autofix.sh" \
+  --cargo-only --no-fmt --api-compat --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "--cargo-only failed"
+grep -qx "fixed: blessed $spec/acpmux-protocol.json" "$tmp/out" || fail "--cargo-only did not bless the acpmux IR"
+grep -qx "fixed: refreshed cmux-tui/spec/api-compat.surface.json" "$tmp/out" || fail "--cargo-only --api-compat did not refresh the daemon ABI surface"
+grep -q "tree input" "$tmp/out" && fail "--cargo-only made the tree-inputs report"
+git -C "$ir" checkout -q -- .
+rm -f "$tmp/co-args"
+# The autofix job after the patch: --sdk regenerates the bindings, --no-api-compat leaves the surface to the patch.
+CARGO_ARGS="$tmp/co-args" PATH="$tmp/cobin:$PATH" bash "$tmp/cofix/scripts/cmux-next/base-autofix.sh" \
+  --no-fmt --sdk --no-api-compat "$ir" > "$tmp/out" 2>&1 || fail "--sdk --no-api-compat failed"
+[[ ! -e "$tmp/co-args" ]] || fail "--no-api-compat still ran cargo: $(cat "$tmp/co-args")"
+grep -q "tree input blob cmux-tui/missing.txt" "$tmp/out" || fail "a full run lost the tree-inputs report"
+# --sdk alone still refreshes the surface (the fallback when the cargo-repairs job did not run).
+CARGO_ARGS="$tmp/co-args" PATH="$tmp/cobin:$PATH" bash "$tmp/cofix/scripts/cmux-next/base-autofix.sh" \
+  --no-fmt --sdk "$ir" > "$tmp/out" 2>&1 || fail "--sdk failed"
+grep -q api-compat-check "$tmp/co-args" || fail "--sdk no longer refreshes the daemon ABI surface"
+
 echo "base autofix: ok"

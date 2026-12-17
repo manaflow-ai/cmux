@@ -1,6 +1,6 @@
 //! `acpmux host self-update`: a Linux host brings its own daemon to the
 //! newest build of a channel (feat-cmux-next) with no Mac pushing it;
-//! `acpmux-update.timer` (`host_auto_update.rs`) runs it every 15 minutes.
+//! `acpmux-update.timer` (`host_auto_update.rs`) runs it every 5 minutes.
 //! Two places name a channel's build. Our build controller (cmuxterm-hq's
 //! `build-fleet`) runs the channel's daemon tests and builds acpmux itself,
 //! and on a pass serves a marker at `{controller}/v1/channels/<channel>`:
@@ -42,7 +42,7 @@ use super::{
     RESTART_WINDOW_ENV, RESTART_WINDOW_FILE, RESTART_WINDOW_SECS, UpdateOptions, build_commit,
     embedded_build, is_own_unit, local_target, update_peer,
 };
-use crate::cli::output::print_json;
+use crate::output::print_json;
 use anyhow::{Context, Result, anyhow, bail};
 use futures::future::BoxFuture;
 use serde::Deserialize;
@@ -59,8 +59,21 @@ pub(super) mod rd;
 pub(crate) mod fast_patch;
 use rd::{RdOutcome, RdPaths};
 
+#[path = "host_self_update_controller.rs"]
+mod controller;
+#[path = "host_self_update_profile_token.rs"]
+mod profile_token;
+#[path = "host_self_update_web_fetch.rs"]
+mod web_fetch;
+pub(super) use controller::Controller;
+use controller::marker_skip;
+use web_fetch::{CONTROLLER_FETCH, R2_FETCH};
+
 #[path = "host_self_update_tui.rs"]
 pub(super) mod tui;
+
+#[path = "host_self_update_signed.rs"]
+pub(crate) mod signed;
 
 #[path = "host_self_update_ring.rs"]
 pub(crate) mod ring_tick;
@@ -104,6 +117,11 @@ pub(crate) struct Channel {
     /// at once. Missing in channel files from before the field: every host.
     #[serde(default)]
     pub(super) rollout: cmux_rollout::Rollout,
+    /// The commit's committer time (RFC 3339). With the controller marker's own, the
+    /// later one decides acpmux's build ([`controller::newer_than_marker`]). Missing in channel files
+    /// from before the field: the marker decides, as before.
+    #[serde(default)]
+    pub(super) committed_at: Option<String>,
 }
 
 impl Channel {
@@ -177,199 +195,11 @@ pub(crate) fn channel_url(channel: &str) -> Result<String> {
     Ok(format!("{FILES}/channels/{channel}.json"))
 }
 
-/// Reads a URL. The command uses [`WebFetch`]; tests pass fakes, so they
+/// Reads a URL. The command uses [`web_fetch::WebFetch`]; tests pass fakes, so they
 /// need no network.
 pub(super) trait Fetch: Send + Sync {
     /// The body of `url`, at most `max` bytes.
     fn get<'a>(&'a self, url: &'a str, max: usize) -> BoxFuture<'a, Result<Vec<u8>, String>>;
-}
-
-/// A GET with no redirects, a timeout and a body cap, through the crate's
-/// reqwest and ring rustls provider (as `catalog/fetch.rs`).
-struct WebFetch {
-    /// Refuse plain http: the R2 files and the binaries the controller's
-    /// presigned URLs point at are HTTPS. The controller itself is plain
-    /// http on the tailnet.
-    https_only: bool,
-    /// The whole request's limit, and the connect's.
-    timeout: std::time::Duration,
-    connect_timeout: std::time::Duration,
-}
-
-/// R2: the channel file and every binary download.
-const R2_FETCH: WebFetch = WebFetch {
-    https_only: true,
-    timeout: std::time::Duration::from_secs(600),
-    connect_timeout: std::time::Duration::from_secs(30),
-};
-
-/// The build controller's marker and artifact lookup: small answers, so a
-/// controller that is down costs the timer seconds, not minutes.
-const CONTROLLER_FETCH: WebFetch = WebFetch {
-    https_only: false,
-    timeout: std::time::Duration::from_secs(10),
-    connect_timeout: std::time::Duration::from_secs(5),
-};
-
-impl WebFetch {
-    async fn body(&self, url: &str, max: usize) -> Result<Vec<u8>, String> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = crate::happy_dial::http_client()
-            .https_only(self.https_only)
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(self.timeout)
-            .connect_timeout(self.connect_timeout)
-            .user_agent(concat!("acpmux/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|e| e.to_string())?;
-        let mut response = client.get(url).send().await.map_err(|e| e.to_string())?;
-        let status = response.status().as_u16();
-        if status != 200 {
-            return Err(format!("the server answered {status}"));
-        }
-        let over = || format!("the body is above the {max} byte limit");
-        if response.content_length().is_some_and(|n| n > max as u64) {
-            return Err(over());
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-            if body.len() + chunk.len() > max {
-                return Err(over());
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(body)
-    }
-}
-
-impl Fetch for WebFetch {
-    fn get<'a>(&'a self, url: &'a str, max: usize) -> BoxFuture<'a, Result<Vec<u8>, String>> {
-        Box::pin(self.body(url, max))
-    }
-}
-
-/// The build controller a self-update asks first: its base URL (no trailing
-/// `/`) and how it is read.
-pub(super) struct Controller<'a> {
-    pub(super) url: String,
-    pub(super) fetch: &'a dyn Fetch,
-}
-
-impl Controller<'_> {
-    /// The base URL: `CMUX_CI_CONTROLLER`, else `controller` in the fleet
-    /// client's `~/.local/share/cmux-fleet-client/client.json`. None when
-    /// neither names an http(s) URL.
-    fn configured() -> Option<String> {
-        let from_env = std::env::var("CMUX_CI_CONTROLLER").ok().filter(|v| !v.trim().is_empty());
-        let url = from_env.or_else(|| {
-            let file = dirs::home_dir()?.join(".local/share/cmux-fleet-client/client.json");
-            let text = std::fs::read(file).ok()?;
-            let client: serde_json::Value = serde_json::from_slice(&text).ok()?;
-            client.get("controller")?.as_str().map(str::to_owned)
-        })?;
-        let url = url.trim().trim_end_matches('/').to_owned();
-        (url.starts_with("http://") || url.starts_with("https://")).then_some(url)
-    }
-
-    fn marker_url(&self, channel: &str) -> String {
-        format!("{}/v1/channels/{channel}", self.url)
-    }
-
-    fn artifact_url(&self, sha: &str) -> String {
-        format!("{}/v1/artifacts/sha256:{sha}/url", self.url)
-    }
-
-    /// The channel's marker, when it is on and has an acpmux build for
-    /// `target`; else why it is not used.
-    async fn marker(&self, channel: &str, target: &str) -> Result<Marker, String> {
-        let url = self.marker_url(channel);
-        let body = self
-            .fetch
-            .get(&url, CHANNEL_MAX_BYTES)
-            .await
-            .map_err(|e| format!("reading the controller's marker ({url}): {e}"))?;
-        let marker = Marker::parse(&body, channel, target)
-            .map_err(|e| format!("the controller's marker ({url}): {e}"))?;
-        Ok(marker)
-    }
-
-    /// The presigned URL of the binary whose sha256 is `sha`.
-    async fn binary_url(&self, sha: &str) -> Result<String, String> {
-        let url = self.artifact_url(sha);
-        let body = self
-            .fetch
-            .get(&url, CHANNEL_MAX_BYTES)
-            .await
-            .map_err(|e| format!("asking the controller for the binary ({url}): {e}"))?;
-        let answer: ArtifactUrl = serde_json::from_slice(&body)
-            .map_err(|e| format!("the controller's answer ({url}) is not an artifact URL: {e}"))?;
-        if answer.sha256 != format!("sha256:{sha}") {
-            return Err(format!("the controller ({url}) answered for {}", answer.sha256));
-        }
-        if !answer.url.starts_with("https://") {
-            return Err(format!("the controller ({url}) gave a URL that is not https"));
-        }
-        Ok(answer.url)
-    }
-}
-
-/// `{controller}/v1/artifacts/sha256:<hex>/url`'s answer.
-#[derive(Deserialize)]
-struct ArtifactUrl {
-    url: String,
-    sha256: String,
-}
-
-/// The build controller's channel marker (schema `ci-channel/v1`), the
-/// fields a self-update reads.
-#[derive(Debug, Deserialize)]
-struct MarkerFile {
-    schema: String,
-    channel: String,
-    commit: String,
-    /// `on` is installed from; `report` (the controller tests and builds but
-    /// GitHub Actions' channel still decides) and anything else is not.
-    #[serde(default)]
-    mode: String,
-    /// sha256s by binary, then by target: `"sha256:<hex>"`.
-    #[serde(default)]
-    binaries: BTreeMap<String, BTreeMap<String, String>>,
-}
-
-/// A marker a self-update installs from.
-#[derive(Debug)]
-pub(super) struct Marker {
-    commit: String,
-    sha256: String,
-}
-
-impl Marker {
-    fn parse(body: &[u8], channel: &str, target: &str) -> Result<Marker, String> {
-        let file: MarkerFile =
-            serde_json::from_slice(body).map_err(|e| format!("not a marker: {e}"))?;
-        if file.schema != "ci-channel/v1" {
-            return Err(format!("schema {:?}, not ci-channel/v1", file.schema));
-        }
-        if file.channel != channel {
-            return Err(format!("it is for channel {:?}, not {channel}", file.channel));
-        }
-        if file.mode != "on" {
-            return Err(format!("its mode is {:?}, not \"on\"", file.mode));
-        }
-        if !lower_hex(&file.commit, 40) {
-            return Err("it names no commit".to_owned());
-        }
-        let sha = file
-            .binaries
-            .get("acpmux")
-            .and_then(|targets| targets.get(target))
-            .ok_or_else(|| format!("it has no acpmux build for {target}"))?;
-        let sha = sha
-            .strip_prefix("sha256:")
-            .filter(|hex| lower_hex(hex, 64))
-            .ok_or_else(|| format!("its sha256 for {target} is not a sha256"))?;
-        Ok(Marker { commit: file.commit, sha256: sha.to_owned() })
-    }
 }
 
 /// Where the plan's acpmux build comes from.
@@ -389,6 +219,7 @@ impl Source {
 }
 
 /// Which build a self-update follows and why the marker was not used.
+#[derive(Debug)]
 pub(super) struct Picked {
     pub(super) source: Source,
     /// Why the controller's marker was skipped, when the R2 channel decided.
@@ -532,22 +363,19 @@ pub(super) async fn prepare(
     if paths.cloud_vm.exists() && !own_unit(&paths.unit) {
         bail!("this host is a cmux Cloud VM: `cmux link machine update --to-bundled` updates it");
     }
-    let url = channel_url(channel)?;
+    channel_url(channel)?;
     let Some(lease) = Lease::take(&paths.home)? else {
         return Ok(Prepared::Locked);
     };
-    // The R2 channel is read every run (cmux-rd follows it), but an R2 that
-    // cannot be read fails only the R2 path: the controller's marker still
-    // updates acpmux, so the update never depends on a service we do not run.
-    let feed = match fetch.get(&url, CHANNEL_MAX_BYTES).await {
-        Err(e) => Err(format!("reading the {channel} channel ({url}): {e}")),
-        Ok(body) => {
-            Channel::parse(&body).map_err(|e| format!("the {channel} channel ({url}): {e:#}"))
+    let keys = cmux_signed_envelope::linux_release::trusted_keys();
+    let feed_result =
+        signed::fetch_channel(&paths.home, fetch, channel, &keys, &[], signed::now_secs()).await;
+    let (feed, tui_source) = match feed_result {
+        Ok((feed, from_signed)) => {
+            let src = Ok(TuiSource::of(&feed, paths.target, from_signed));
+            (Ok(feed), src)
         }
-    };
-    let tui_source = match &feed {
-        Ok(feed) => Ok(TuiSource::of(feed, paths.target)),
-        Err(why) => Err(why.clone()),
+        Err(why) => (Err(why.clone()), Err(why)),
     };
     // cmux-rd first: a restart of acpmux below never waits on it, and its
     // outcome never fails acpmux's update.
@@ -570,39 +398,41 @@ pub(super) async fn prepare(
         None => NO_CONTROLLER.to_owned(),
         Some(ctl) => match ctl.marker(channel, paths.target).await {
             Err(why) => why,
-            Ok(marker)
-                if let Some(why) = feed
-                    .as_ref()
-                    .ok()
-                    .and_then(|f| f.revokes(&marker.sha256, Some(marker.commit.as_str()))) =>
-            {
-                format!("the marker names a revoked build ({why})")
-            }
+            // A match arm's `if let` guard needs Rust 1.95; the workspace MSRV is 1.91.
             Ok(marker) => {
-                let picked = Picked {
-                    source: Source::Controller,
-                    marker_skipped: None,
-                    kept_installed: None,
-                };
-                let sha = marker.sha256.clone();
-                let from = Origin::Controller(ctl);
-                match choose(paths, fetch, &downloads, installed.as_deref(), &sha, from).await? {
-                    Ok(Some(step)) => {
-                        return Ok(Prepared::Ready(Plan {
-                            commit: marker.commit,
-                            sha256: sha,
-                            step,
-                            rd,
-                            picked,
-                            allow_downgrade,
-                            revoked_installed,
-                            tui_source,
-                            dir: downloads.join(&marker.sha256),
-                            lease,
-                        }));
+                match marker_skip(feed.as_ref().ok(), &marker, paths.target, installed.as_deref()) {
+                    Some(why) => why,
+                    None => {
+                        let picked = Picked {
+                            source: Source::Controller,
+                            marker_skipped: None,
+                            kept_installed: None,
+                        };
+                        let sha = marker.sha256.clone();
+                        let from = Origin::Controller(ctl);
+                        match choose(paths, fetch, &downloads, installed.as_deref(), &sha, from)
+                            .await?
+                        {
+                            Ok(Some(step)) => {
+                                return Ok(Prepared::Ready(Plan {
+                                    commit: marker.commit,
+                                    sha256: sha,
+                                    step,
+                                    rd,
+                                    picked,
+                                    allow_downgrade,
+                                    revoked_installed,
+                                    tui_source,
+                                    dir: downloads.join(&marker.sha256),
+                                    lease,
+                                }));
+                            }
+                            Ok(None) => {
+                                return Ok(Prepared::RolledBackBefore(marker.commit, rd, picked));
+                            }
+                            Err(why) => why,
+                        }
                     }
-                    Ok(None) => return Ok(Prepared::RolledBackBefore(marker.commit, rd, picked)),
-                    Err(why) => why,
                 }
             }
         },

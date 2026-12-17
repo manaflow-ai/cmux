@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextSettingsWindow
+import UiSettingsScenes
 import Foundation
 import UiShellShootKit
 
@@ -10,20 +10,12 @@ import UiShellShootKit
 @main
 @MainActor
 struct UiSettingsHostMain {
-    /// The playground's owner outlives `open`: the shooter draws its window after the scene returns.
-    static var densityOverlay: DensityOverlayPlaygroundWindow?
-
     static func main() {
         UiShellShooter.runIfAsked { _ in scenes() }
-        FileHandle.standardError.write(Data("usage: cmux-ui-settings --shoot DIR [--scene NAME,...]\n".utf8))
+        let usage = "usage: cmux-ui-settings --shoot DIR [--scene S] [--variant V] [--appearance light,dark] | --list\n"
+        FileHandle.standardError.write(Data(usage.utf8))
         exit(64)
     }
 
-    static func scenes() -> [UiShellScene] {
-        [UiShellScene(name: "density-overlay", module: "CmuxNextSettingsWindow") {
-            let playground = densityOverlay ?? DensityOverlayPlaygroundWindow()
-            densityOverlay = playground
-            playground.show()
-        }]
-    }
+    static func scenes() -> [UiShellScene] { UiSettingsScenes.all() }
 }

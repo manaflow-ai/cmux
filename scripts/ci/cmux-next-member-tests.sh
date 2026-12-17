@@ -12,13 +12,14 @@
 #
 # Fails when a test fails, when nothing compiles, and when the filter runs no test (as the gate does). A recognized
 # Cargo fetch failure is retried twice, as in the gate.
+# bash32-parse: skip (the step table's linux job runs it; declare -A)
 set -euo pipefail
 member="${1:?usage: $0 MEMBER_DIR [TEST FILTER]}"
 only_test="${2:-}"
 filter="${3:-cmux_next_}"
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo/cmux-tui"
-read -r -a args <<<"$(../scripts/ci/cmux-next-daemon-test-packages.sh "$member")"
+read -r -a args < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh "$member")")
 if [[ -n "$only_test" ]]; then
   # The gate's own target only, so the gate's saved target covers it and a red here is a red there.
   [[ " ${args[*]} " == *" --test $only_test "* ]] || { echo "::error::$member's gate targets (${args[*]}) have no --test $only_test"; exit 2; }
@@ -28,7 +29,7 @@ if [[ -n "$only_test" ]]; then
   # span-locations among them, which re-hashes every syn-built crate) and the gate's saved target misses: 154
   # third-party and 98 workspace crates compiled, 32 to 37 minutes a landing head (job 140967378678). `--test NAME`
   # builds only the named packages' NAME targets, so the test binaries are the gate's own.
-  read -r -a gate <<<"$(../scripts/ci/cmux-next-daemon-test-packages.sh)"
+  read -r -a gate < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh)")
   args=()
   for ((i = 0; i < ${#gate[@]}; i++)); do
     if [[ "${gate[$i]}" == -p ]]; then args+=(-p "${gate[$((i + 1))]}"); fi
@@ -55,7 +56,7 @@ for ((i = 0; i < ${#targets[@]}; i++)); do
 done
 owner_args=()
 for name in "${!owners[@]}"; do owner_args+=("$name=${owners[$name]}/Cargo.toml"); done
-read -r -a gate <<<"$(../scripts/ci/cmux-next-daemon-test-packages.sh)"
+read -r -a gate < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh)")
 selected=()
 for ((i = 0; i < ${#gate[@]}; i++)); do
   case "${gate[i]}" in
@@ -146,6 +147,22 @@ for attempt in 1 2 3; do
   status=${PIPESTATUS[0]}
   set -e
   if [ "$status" -ne 0 ] && python3 ../scripts/cmux-next/cargo-locks.py explain "$log"; then break; fi
+  # OOM_RERUN_ONE_JOB: acpmux (936k lines) and cmux-tui-core (674k) compile at once when a change reaches both (a
+  # Cargo.lock change does), and at CARGO_BUILD_JOBS=2 their two rustc outgrow a w4b pool slot's memory: the kernel
+  # SIGKILLed the acpmux rustc twice on cmux#59165 (run 46165310642, jobs 141041525983 and 141052004120, 2026-11-28),
+  # and "could not compile" below read it as a compile error. cargo lets the survivor finish, so one rerun at one job
+  # keeps its units and compiles the killed crate alone (cargo-groups.sh's OOM_RERUN_ALONE). Once; a second kill fails.
+  # It runs before the SIGKILL error below, which breaks on any SIGKILL (cmux#65020 put that break ahead of this rerun
+  # and left it unreachable: 6 false reds on 11-28/29 that passed on rerun).
+  if [ "$status" -ne 0 ] && [ "$oom_rerun_done" -eq 0 ] && grep -q 'signal: 9, SIGKILL' "$log"; then
+    oom_now=$(oom_kills)
+    if [ -z "$oom_before" ] || [ -z "$oom_now" ] || [ "$oom_now" -gt "$oom_before" ]; then
+      echo "::warning::cmux_next_ tests of $member: the kernel OOM-killed a rustc (oom_kill ${oom_before:-?} -> ${oom_now:-?}); rerunning once at CARGO_BUILD_JOBS=1, its finished units kept"
+      export CARGO_BUILD_JOBS=1
+      oom_rerun_done=1
+      continue
+    fi
+  fi
   if [ "$status" -eq 137 ] || { [ "$status" -ne 0 ] && grep -q 'signal: 9, SIGKILL' "$log"; }; then
     echo "::error::the runner killed cargo, rustc or a test (SIGKILL, exit $status; out of memory is the usual cause, not confirmed here) at CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS; not a test failure of $member"
     break
@@ -155,20 +172,6 @@ for attempt in 1 2 3; do
     echo "::error::cargo test ran no cmux_next_ test of $member (the filter matched nothing)"
     status=1
     break
-  fi
-  # OOM_RERUN_ONE_JOB: acpmux (936k lines) and cmux-tui-core (674k) compile at once when a change reaches both (a
-  # Cargo.lock change does), and at CARGO_BUILD_JOBS=2 their two rustc outgrow a w4b pool slot's memory: the kernel
-  # SIGKILLed the acpmux rustc twice on cmux#59165 (run 46165310642, jobs 141041525983 and 141052004120, 2026-11-28),
-  # and "could not compile" below read it as a compile error. cargo lets the survivor finish, so one rerun at one job
-  # keeps its units and compiles the killed crate alone (cargo-groups.sh's OOM_RERUN_ALONE). Once; a second kill fails.
-  if [ "$oom_rerun_done" -eq 0 ] && grep -q 'signal: 9, SIGKILL' "$log"; then
-    oom_now=$(oom_kills)
-    if [ -z "$oom_before" ] || [ -z "$oom_now" ] || [ "$oom_now" -gt "$oom_before" ]; then
-      echo "::warning::cmux_next_ tests of $member: the kernel OOM-killed a rustc (oom_kill ${oom_before:-?} -> ${oom_now:-?}); rerunning once at CARGO_BUILD_JOBS=1, its finished units kept"
-      export CARGO_BUILD_JOBS=1
-      oom_rerun_done=1
-      continue
-    fi
   fi
   if grep -qE 'test result: FAILED|error(\[E[0-9]+\])?: could not compile|^error\[E[0-9]+\]' "$log" \
     || ! grep -qiE 'spurious network error|failed to download|unable to update registry|failed to (fetch|get|query)|could not resolve host|couldn.t resolve host|connection (reset|refused|timed out)|operation timed out|ssl (connect )?error|http2 error|early eof|download of .* failed|registry index .*(failed|error)' "$log"; then

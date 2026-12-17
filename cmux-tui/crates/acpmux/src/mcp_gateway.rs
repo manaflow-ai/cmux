@@ -91,6 +91,10 @@ const MAX_HEAD: usize = 64 * 1024;
 const MAX_BODY: usize = 32 * 1024 * 1024;
 /// The id of the `initialize` the gateway replays to a server it started for a later request.
 const REPLAY_ID: &str = "acpmux-gateway-initialize";
+/// The id of the `tools/list` a new chat's server is started with ([`Gateway::prestart`]).
+const PRESTART_ID: &str = "acpmux-gateway-prestart";
+/// `0` starts a new chat's server on its harness's first request, as before ([`Gateway::prestart`]).
+pub const PRESTART_ENV: &str = "ACPMUX_MCP_GATEWAY_PRESTART";
 
 // test-hook-allow: holds no hook; only the daemon's start sets it, once, and tests bind their own Gateway
 static GATEWAY: OnceLock<Arc<Gateway>> = OnceLock::new();
@@ -199,6 +203,36 @@ impl Holder {
     }
 }
 
+/// The kept port's listener, handed over by the daemon this one takes over from
+/// (`daemon/listener_handover.rs`): its queue never closed, and this start never waits for that
+/// daemon to exit to bind it. A daemon from before the hand-over sends none: [`bind_kept`] waits.
+#[cfg(unix)]
+fn handed(port: u16) -> Option<TcpListener> {
+    let listener = crate::daemon::listener_handover::take_mcp_gateway()?;
+    let addr = listener.local_addr().ok()?;
+    if addr.port() != port || !addr.ip().is_loopback() {
+        return None;
+    }
+    listener.set_nonblocking(true).ok()?;
+    TcpListener::from_std(listener).ok()
+}
+
+#[cfg(not(unix))]
+fn handed(_port: u16) -> Option<TcpListener> {
+    None
+}
+
+/// The accept loop of the gateway's kept-port listener, stopped once it is handed over.
+static KEPT_ACCEPT: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
+
+/// Stop accepting on the kept port: the daemon that takes over serves its queue from here on.
+/// Connections already accepted go on until this process ends.
+pub fn stop_accepting() {
+    if let Some(accepting) = KEPT_ACCEPT.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        accepting.abort();
+    }
+}
+
 /// When `pid` started, where the platform can say (`process_identity` is Unix only). Without it
 /// no holder is recorded, so a successor waits for the kept port as before the holder existed.
 #[cfg(unix)]
@@ -228,8 +262,8 @@ fn may_hand_over(kept: &Listener, home: &Path) -> bool {
 pub struct Gateway {
     port: u16,
     /// The earlier ports this gateway bound as well as `port`, all serving the same routes and
-    /// tokens.
-    recovered: Vec<u16>,
+    /// tokens (updated dynamically when background recovery claims a freed earlier port).
+    recovered: Mutex<Vec<u16>>,
     key: Vec<u8>,
     home: PathBuf,
     /// The daemon socket the tool servers' calls go to.
@@ -350,6 +384,8 @@ struct Chat {
     server: tokio::sync::Mutex<Option<Arc<Server>>>,
     /// Its tool servers' daemon connection, made by their first call.
     tools_daemon: Arc<crate::tools_mcp::Daemon>,
+    /// Live `/mcp/<session>/tools` endpoint for refreshing stale upstream URLs on spawn.
+    tools_endpoint: Endpoint,
     /// Its tool servers, made by their first request for the launch they were made from.
     tools: Mutex<Option<(Launch, Arc<Vec<crate::tools_mcp::Served>>)>>,
     last: Mutex<Instant>,
@@ -466,6 +502,8 @@ fn forget_on(gateway: Option<&Gateway>, home: &Path, session: &str) {
     let _ = crate::home_fs::remove_file(launch_path(home, session));
     // Its Computer Use session ends on the worker, as the stdio bridge's ended with its pipe.
     crate::computer_use::served::end(session);
+    #[cfg(unix)]
+    crate::mcp_pool::hub::forget(session);
     if let Some(gateway) = gateway {
         gateway.forget_chat(session);
     }
@@ -505,7 +543,8 @@ fn pooled_ended_on(gateway: Option<&Gateway>, home: &Path, session: &str, claime
 pub async fn start(home: &Path) {
     match bind(home, IDLE_STOP, REAP_EVERY).await {
         Ok(gateway) => {
-            match gateway.recovered_ports() {
+            let recovered = gateway.recovered_ports();
+            match recovered.as_slice() {
                 [] => tracing::info!("mcp gateway on 127.0.0.1:{}", gateway.port),
                 ports => tracing::info!(
                     "mcp gateway on 127.0.0.1:{}, and on {ports:?} for the chats configured there \
@@ -570,6 +609,8 @@ pub async fn bind_at(
         None => bind_derived(home).await?,
     };
     let port = listener.local_addr()?.port();
+    #[cfg(unix)]
+    crate::daemon::listener_handover::offer_mcp_gateway(std::os::fd::AsFd::as_fd(&listener));
     // The record is one daemon's memory and can be short, stale or lost; the configs the daemon
     // wrote are what the live harnesses dial. Both, so a chat whose port fell off the record is
     // served again.
@@ -577,16 +618,20 @@ pub async fn bind_at(
     let mut seen = std::collections::HashSet::new();
     earlier.retain(|p| *p != 0 && *p != port && seen.insert(*p));
     earlier.truncate(PORTS_REMEMBERED);
-    // Every earlier port that is free now, served with this gateway's routes and tokens.
+    // Bind every free earlier port now; retry busy ones in the background until released.
     let mut recovered = Vec::new();
+    let mut pending_earlier = Vec::new();
     let mut listeners = vec![listener];
-    for earlier in &earlier {
-        match TcpListener::bind(("127.0.0.1", *earlier)).await {
+    for earlier_port in &earlier {
+        match TcpListener::bind(("127.0.0.1", *earlier_port)).await {
             Ok(l) => {
-                recovered.push(*earlier);
+                recovered.push(*earlier_port);
                 listeners.push(l);
             }
-            Err(e) => tracing::debug!("mcp gateway: earlier port {earlier} is not free ({e})"),
+            Err(e) => {
+                tracing::debug!("mcp gateway: earlier port {earlier_port} busy ({e}); will retry");
+                pending_earlier.push(*earlier_port);
+            }
         }
     }
     let record = Listener { port, key: encode_hex(&key), earlier, holder: Holder::of_self(home) };
@@ -594,7 +639,7 @@ pub async fn bind_at(
         .context("mcp gateway: keeping the port and key")?;
     let gateway = Arc::new(Gateway {
         port,
-        recovered,
+        recovered: Mutex::new(recovered),
         key,
         home: home.to_owned(),
         socket,
@@ -605,10 +650,15 @@ pub async fn bind_at(
         used: Arc::new(tokio::sync::Notify::new()),
         shared: Arc::default(),
     });
-    for listener in listeners {
-        gateway.scope.spawn_named("mcp gateway listener", serve(gateway.clone(), listener));
+    for (i, listener) in listeners.into_iter().enumerate() {
+        let accepting =
+            gateway.scope.spawn_named("mcp gateway listener", serve(gateway.clone(), listener));
+        if i == 0 {
+            *KEPT_ACCEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(accepting);
+        }
     }
     gateway.scope.spawn_named("mcp gateway idle stop", reap(gateway.clone(), reap_every));
+    recovery::spawn_earlier_recovery(&gateway, pending_earlier);
     Ok(gateway)
 }
 
@@ -702,6 +752,9 @@ pub(crate) fn derived_port(home: &Path) -> u16 {
 /// 2026-11-22: eight restarts, eight new ports, `ECONNREFUSED ... dialing
 /// http://127.0.0.1:41227/mcp/...` in a chat for the rest of its life).
 async fn bind_kept(port: u16, wait: Duration) -> std::io::Result<TcpListener> {
+    if let Some(listener) = handed(port) {
+        return Ok(listener);
+    }
     let deadline = Instant::now() + wait;
     loop {
         match TcpListener::bind(("127.0.0.1", port)).await {
@@ -767,15 +820,16 @@ impl Gateway {
         self.port
     }
 
-    /// The earlier ports it serves besides [`Gateway::port`], for the harnesses configured at
-    /// them before a restart moved the gateway.
-    pub fn recovered_ports(&self) -> &[u16] {
-        &self.recovered
+    /// The earlier ports it serves besides [`Gateway::port`].
+    pub fn recovered_ports(&self) -> Vec<u16> {
+        self.recovered.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Every port it serves: `port` first, then the earlier ones it took back.
-    fn ports(&self) -> impl Iterator<Item = u16> + '_ {
-        std::iter::once(self.port).chain(self.recovered.iter().copied())
+    fn ports(&self) -> Vec<u16> {
+        let mut all = vec![self.port];
+        all.extend(self.recovered.lock().unwrap_or_else(PoisonError::into_inner).iter().copied());
+        all
     }
 
     pub fn endpoint(&self, session: &str) -> Endpoint {
@@ -804,7 +858,39 @@ impl Gateway {
         self.keep(session, launch)
             .map_err(|e| tracing::warn!("mcp gateway: {session}: {e:#}"))
             .ok()?;
+        self.prestart(session);
         Some(self.endpoint(session))
+    }
+
+    /// A new chat whose start no kept or shared answer covers: its harness's `tools/list` would
+    /// start its `cmux mcp serve`, and that server's first list starts each of its other servers
+    /// (the hosted one is a round trip to the platform) and asks the app for its actions. Claude
+    /// Code's first turn waits on that list (its `system/init` waits for every MCP server's
+    /// `tools/list`): on a fresh Cloud VM most of the 1.6 s between the prompt and init. The
+    /// server starts now, while the harness boots, and lists once, so the harness's own list
+    /// finds its other servers started. The answer is not kept: it was asked with the replayed
+    /// `initialize`, not the harness's. A chat that would have answered from what it kept starts
+    /// nothing, so no chat holds a server it would not have had.
+    fn prestart(&self, session: &str) {
+        if std::env::var(PRESTART_ENV).is_ok_and(|v| v.trim() == "0")
+            || tokio::runtime::Handle::try_current().is_err()
+        {
+            return;
+        }
+        let Some(chat) =
+            self.chats.lock().unwrap_or_else(PoisonError::into_inner).get(session).cloned()
+        else {
+            return;
+        };
+        if chat.has_start_list() {
+            return;
+        }
+        let scope = chat.scope.clone();
+        scope.spawn_named("mcp gateway prestart", async move {
+            if let Err(e) = chat.prestart().await {
+                tracing::debug!("mcp gateway: prestart {}: {e:#}", chat.id);
+            }
+        });
     }
 
     /// The env the chat's `acpmux tools-mcp` would have had, for its servers run here: the
@@ -840,6 +926,14 @@ impl Gateway {
             crate::person_tokens::caller_token(session),
         );
         env.insert(crate::person_tokens::CALLER_SOCKET_ENV.to_owned(), socket);
+        // The chat's own folder: what `acpmux tools-mcp` ran in, so a child (`acpmux new`) starts
+        // there and not in the daemon's state directory (`tool_env::CALLER_CWD_ENV`).
+        if let Some(cwd) = launch.cwd.as_deref().filter(|cwd| cwd.is_absolute()) {
+            env.insert(
+                crate::tool_env::CALLER_CWD_ENV.to_owned(),
+                cwd.to_string_lossy().into_owned(),
+            );
+        }
         for key in [
             crate::acpmux_mcp_names::SESSION_ENV,
             crate::secret_mcp::SESSION_ENV,
@@ -967,6 +1061,7 @@ impl Chat {
             kept: Mutex::new(kept),
             server: tokio::sync::Mutex::new(None),
             tools_daemon: Arc::new(crate::tools_mcp::Daemon::at(gateway.socket.clone())),
+            tools_endpoint: gateway.tools_endpoint(id),
             tools: Mutex::new(None),
             // Made holding nothing: nothing to let go until its first request.
             last: Mutex::new(now),
@@ -1067,6 +1162,41 @@ impl Chat {
         slot.as_ref().filter(|(asked, _)| asked == params).map(|(_, result)| result.clone())
     }
 
+    /// Whether a `tools/list` of the harness may be answered from a kept or shared list.
+    fn has_start_list(&self) -> bool {
+        let launch = {
+            let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+            let own = kept.answers.as_ref().filter(|a| a.stamp == stamp(&kept.launch));
+            if own.is_some_and(|a| a.list.is_some()) {
+                return true;
+            }
+            kept.launch.clone()
+        };
+        let shape = self.shape(&launch);
+        let by_shape = self.shared.by_shape.lock().unwrap_or_else(PoisonError::into_inner);
+        by_shape.get(&shape).is_some_and(|(at, a)| at.elapsed() < SHARED_FOR && a.list.is_some())
+    }
+
+    /// [`Gateway::prestart`]: the server, started with the replayed `initialize`, lists once.
+    async fn prestart(self: &Arc<Self>) -> Result<()> {
+        self.inflight.fetch_add(1, Ordering::SeqCst);
+        let listed = async {
+            let server = self.server(false).await?;
+            let ask =
+                json!({"jsonrpc": "2.0", "id": PRESTART_ID, "method": "tools/list", "params": {}});
+            let (reply, ()) = server.send(&ask, None).await?;
+            tokio::time::timeout(START_TIMEOUT, reply)
+                .await
+                .map_err(|_| anyhow!("the server did not answer tools/list"))?
+                .map_err(|_| anyhow!("the server ended before it answered tools/list"))?;
+            Ok(())
+        }
+        .await;
+        self.inflight.fetch_sub(1, Ordering::SeqCst);
+        self.touch();
+        listed
+    }
+
     /// [`Chat::kept_answer`], else another chat's of the same shape ([`Shared`]), which is then
     /// this chat's own kept answer too (its wakes get the same list).
     fn start_answer(&self, method: &str, params: &Value) -> Option<Value> {
@@ -1152,9 +1282,11 @@ impl Chat {
                 chat.forget_list();
             }
         });
-        let server = Arc::new(Server::spawn(&kept.launch, &self.scope, on_list_changed).with_context(|| {
-            format!("starting {} for {}", kept.launch.command.display(), self.id)
-        })?);
+        let launch = refresh_gateway_upstreams(&kept.launch, &self.id, &self.tools_endpoint);
+        let server =
+            Arc::new(Server::spawn(&launch, &self.scope, on_list_changed).with_context(|| {
+                format!("starting {} for {}", kept.launch.command.display(), self.id)
+            })?);
         if !for_initialize {
             let params = kept.initialize.unwrap_or_else(|| {
                 json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "acpmux", "version": env!("CARGO_PKG_VERSION")}})
@@ -1182,6 +1314,8 @@ impl Chat {
     }
 }
 
+pub(crate) use recovery::{DAEMON_ONLY_SERVER_ENV, refresh_gateway_upstreams, server_env};
+
 impl Server {
     /// Starts the server; its reader runs in `scope`. The [`Child`] ends it when dropped.
     fn spawn(
@@ -1192,7 +1326,8 @@ impl Server {
         let mut command = Command::new(&launch.command);
         command
             .args(&launch.args)
-            .envs(launch.env.iter().map(|(k, v)| (k, v)))
+            .env_clear()
+            .envs(server_env(std::env::vars_os(), &launch.env))
             .env(NO_CLIENT_NOTICES_ENV, "1")
             .stdin(cmux_process::Stdio::piped())
             .stdout(cmux_process::Stdio::piped())
@@ -1400,7 +1535,7 @@ async fn connection(gateway: Arc<Gateway>, mut stream: TcpStream) {
     // Any port this gateway listens on: a harness configured before a restart names an earlier
     // one ([`bind_at`]), and its `Host` is the port it dialed.
     let host_ok = request.header("host").is_some_and(|h| {
-        gateway.ports().any(|port| {
+        gateway.ports().into_iter().any(|port| {
             h == format!("127.0.0.1:{port}")
                 || h == format!("localhost:{port}")
                 || h == format!("[::1]:{port}")
@@ -1412,6 +1547,10 @@ async fn connection(gateway: Arc<Gateway>, mut stream: TcpStream) {
     }
     let path = request.path.split_once('?').map_or(request.path.as_str(), |(p, _)| p);
     let rest = path.strip_prefix("/mcp/").unwrap_or_default();
+    #[cfg(unix)]
+    if let Some((session, key)) = rest.split_once("/pool/") {
+        return pool_route::serve(&gateway, session, key, &request, &mut stream).await;
+    }
     // `/mcp/<session>/tools/<server>`: one of acpmux's own servers, named by the path, for a
     // harness that has it as its own entry (no `cmux` server to name it in `_meta`).
     let (session, tools, server) = match rest.split_once("/tools/") {
@@ -1540,6 +1679,7 @@ async fn tool_answer(
     chat.touch();
     // `initialized` and the like carry no id: the servers here keep no state for them.
     message.get("id")?;
+    let asked = per_server::Asked::new(&message);
     let launch = chat.kept.lock().unwrap_or_else(PoisonError::into_inner).launch.clone();
     let env = gateway.tools_env(&chat.id, &launch);
     let servers = chat.tools(&launch, &env);
@@ -1554,26 +1694,8 @@ async fn tool_answer(
     .await;
     chat.inflight.fetch_sub(1, Ordering::SeqCst);
     chat.touch();
+    asked.note(&chat.id, server.unwrap_or("cmux"), "live", answer.as_ref());
     answer
-}
-
-/// `message` for server `name` of a chat's tool servers: its params' `_meta` names it
-/// ([`crate::tools_mcp::SERVER_META`]) as the `cmux` server's request would, whatever the
-/// harness put there.
-pub(crate) fn for_server(message: &mut Value, name: &str) {
-    let Some(fields) = message.as_object_mut() else { return };
-    let params = fields.entry("params").or_insert_with(|| json!({}));
-    if !params.is_object() {
-        *params = json!({});
-    }
-    let Some(params) = params.as_object_mut() else { return };
-    let meta = params.entry("_meta").or_insert_with(|| json!({}));
-    if !meta.is_object() {
-        *meta = json!({});
-    }
-    if let Some(meta) = meta.as_object_mut() {
-        meta.insert(crate::tools_mcp::SERVER_META.to_owned(), json!(name));
-    }
 }
 
 /// What one relayed message gets back.
@@ -1620,6 +1742,7 @@ async fn post(chat: &Arc<Chat>, request: &Request, stream: &mut TcpStream) {
 /// call that carries a progress token streams its progress there as it comes.
 async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStream>) -> Reply {
     chat.touch();
+    let asked = per_server::Asked::new(&message);
     let method = message.get("method").and_then(Value::as_str).unwrap_or("").to_owned();
     let Some(id) = message.get("id").cloned() else {
         // A notification, or an answer to a request the server never sends. `initialized` and
@@ -1644,6 +1767,7 @@ async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStre
         let kept =
             if method == "ping" { Some(json!({})) } else { chat.start_answer(&method, &params) };
         if let Some(result) = kept {
+            asked.note(&chat.id, "cmux", "kept", Some(&result));
             return Reply::Json(json!({"jsonrpc": "2.0", "id": id, "result": result}));
         }
     }
@@ -1665,6 +1789,7 @@ async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStre
         chat.share_answer(&launch, &method, &params, result);
         chat.keep_answer(&method, params, result.clone());
     }
+    asked.note(&chat.id, "cmux", "live", answer.as_ref().ok());
     let answer = answer.unwrap_or_else(|e| {
         json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": format!("cmux MCP server: {e:#}")}})
     });
@@ -1803,22 +1928,18 @@ fn valid_session(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-fn encode_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
+#[path = "mcp_gateway_hex.rs"]
+mod hex;
+#[path = "mcp_gateway_per_server.rs"]
+mod per_server;
+#[path = "mcp_gateway_recovery.rs"]
+mod recovery;
+pub(crate) use per_server::for_server;
+#[cfg(unix)]
+#[path = "mcp_gateway_pool_route.rs"]
+mod pool_route;
+use hex::{decode_hex, encode_hex};
 
-fn decode_hex(text: &str) -> Option<Vec<u8>> {
-    text.len()
-        .is_multiple_of(2)
-        .then(|| {
-            (0..text.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
-                .collect()
-        })
-        .flatten()
-}
-
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "mcp_gateway_tests.rs"]
 mod tests;

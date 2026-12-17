@@ -308,6 +308,8 @@ pub const SAVED: Argument = Argument { name: "saved", title: t("ScreenActions", 
 pub const ON: Argument = Argument { name: "on", title: t("Localizable", "argument.on", "On"), kind: ArgKind::Bool, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const APP: Argument = Argument { name: "app", title: t("Localizable", "argument.app", "App"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+#[rustfmt::skip]
+pub const APP_PANE_WINDOW: Argument = Argument { name: "window", title: t("ActionCatalog", "argument.appPane.window", "Window ID"), kind: ArgKind::Int(Some((1, 4294967295))), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 /// Open In ▸'s right-click choices: the most used editors of cmux-window-rules `EDITORS` (ids from that table);
 /// More… opens the palette's full list of installed ones.
 #[rustfmt::skip]
@@ -333,6 +335,11 @@ pub const URL_2: Argument = Argument { name: "url", title: t("Localizable", "arg
 pub const THEME_2: Argument = Argument { name: "theme", title: t("Localizable", "argument.theme", "Theme"), kind: ArgKind::Enumeration(CASES_SYSTEM_LIGHT), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const DEVICE: Argument = Argument { name: "device", title: t("Localizable", "argument.device", "Device"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+/// `browser.cloudEgress`'s `choice`: where a Cloud browser tab's sites load from (the omnibar's egress switch).
+#[rustfmt::skip]
+pub const CASES_CLOUD_EGRESS: &[EnumCase] = &[EnumCase { value: "automatic", title: t("ActionCatalog", "argument.value.browser.cloudEgress.automatic", "Automatic") }, EnumCase { value: "cloud", title: t("ActionCatalog", "argument.value.browser.cloudEgress.cloud", "Every Site from the Machine") }, EnumCase { value: "local", title: t("ActionCatalog", "argument.value.browser.cloudEgress.local", "Every Site from This Mac") }];
+#[rustfmt::skip]
+pub const CLOUD_EGRESS: Argument = Argument { name: "choice", title: t("ActionCatalog", "argument.browser.cloudEgress.choice", "Load Sites From"), kind: ArgKind::Enumeration(CASES_CLOUD_EGRESS), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 /// `macScreen.open`'s `scope`: what an agent's or the CLI's open asks the device for (View Only or Full Control).
 #[rustfmt::skip]
 pub const CASES_SCREEN_VIEW_FULL: &[EnumCase] = &[EnumCase { value: "view", title: t("ActionCatalog", "argument.value.macScreen.scope.view", "View Only") }, EnumCase { value: "full", title: t("ActionCatalog", "argument.value.macScreen.scope.full", "Full Control") }];

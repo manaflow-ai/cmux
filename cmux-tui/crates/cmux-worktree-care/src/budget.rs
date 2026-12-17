@@ -3,9 +3,9 @@
 //!
 //! - A sample (used bytes, total bytes, time) is recorded per pass and on a
 //!   cheap tick into a bounded ring file in the store folder.
-//! - The fill rate is a least-squares slope over the last day of samples,
-//!   with the drops a cleanup made left out, so a cleanup does not read as
-//!   a disk that stopped filling.
+//! - The fill rate is a least-squares slope of used bytes over the last
+//!   day of samples, given only once they span [`MIN_SPAN_MS`] and only
+//!   while the disk still rises over the last [`RECENT_MS`].
 //! - The forecast is the hours until the disk crosses the budget and the
 //!   critical share at that rate. A crossing of the budget within one pass
 //!   spacing counts as pressure now: act before trouble.
@@ -31,7 +31,13 @@ pub const MAX_SAMPLES: usize = 2016;
 pub const WINDOW_MS: u64 = 24 * HOUR_MS;
 /// Fewer samples than this, or a span shorter than [`MIN_SPAN_MS`], give no rate.
 const MIN_SAMPLES: usize = 3;
-const MIN_SPAN_MS: u64 = 30 * MINUTE_MS;
+/// A rate needs hours of samples, not one write burst. 2026-11-29: the
+/// disk-pressure reds' writer rates (4.8, 6.1, 15 GB/day) came from fits
+/// over 2 or 3 points a few hours apart.
+const MIN_SPAN_MS: u64 = 6 * HOUR_MS;
+/// A disk whose used bytes have not risen over this last stretch is flat
+/// now, whatever the day's slope says: no rate.
+const RECENT_MS: u64 = 6 * HOUR_MS;
 const FILE: &str = "disk-samples.jsonl";
 
 /// One reading of the volume.
@@ -119,27 +125,36 @@ pub struct Forecast {
 }
 
 /// Bytes per hour the volume fills, from the samples in the last
-/// [`WINDOW_MS`] before `now_ms`. The series is rebuilt from its rises only
-/// (a drop is a cleanup, not a disk that emptied), then a least-squares
-/// line is fitted through it. `None` for fewer than 3 samples or under 30
-/// minutes of them.
+/// [`WINDOW_MS`] before `now_ms`: the least-squares slope of used bytes.
+/// `None` for fewer than 3 samples, under [`MIN_SPAN_MS`] of them, or a
+/// disk whose slope over the last [`RECENT_MS`] is not rising (flat now).
+///
+/// The slope is of used bytes, drops included. Before 2026-11-29 it was of
+/// the running sum of rises, so a disk the pressure pass kept level (fill
+/// 15 GB, pass frees 15 GB) read as filling at its gross write rate. Over
+/// that day's NOW host_disk samples (99 hosts, ~30 min apart) the old fit
+/// raised budget pressure ("predicted") 149 times, 78 of them on a disk
+/// that did not cross 75% within the next 6 h, and forecast 90% within a
+/// day 595 times (335 false); this fit: 13 (6) and 54 (18).
 pub fn fill_rate(samples: &[Sample], now_ms: u64) -> Option<f64> {
-    let start = now_ms.saturating_sub(WINDOW_MS);
+    let rate = slope(samples, now_ms.saturating_sub(WINDOW_MS), now_ms, MIN_SPAN_MS)?;
+    let recent = slope(samples, now_ms.saturating_sub(RECENT_MS), now_ms, RECENT_MS / 2)?;
+    (recent > 0.0).then_some(rate.max(0.0))
+}
+
+/// Least-squares slope, bytes per hour, of the samples in `start..=end`;
+/// `None` under [`MIN_SAMPLES`] or a span under `min_span_ms`.
+fn slope(samples: &[Sample], start: u64, end: u64, min_span_ms: u64) -> Option<f64> {
     let window: Vec<&Sample> =
-        samples.iter().filter(|s| s.at_ms >= start && s.at_ms <= now_ms).collect();
+        samples.iter().filter(|s| s.at_ms >= start && s.at_ms <= end).collect();
     let (first, last) = (window.first()?, window.last()?);
-    if window.len() < MIN_SAMPLES || last.at_ms.saturating_sub(first.at_ms) < MIN_SPAN_MS {
+    if window.len() < MIN_SAMPLES || last.at_ms.saturating_sub(first.at_ms) < min_span_ms {
         return None;
     }
-    // Hours since the first sample, and the running sum of rises in bytes.
-    let mut points = Vec::with_capacity(window.len());
-    let mut cumulative = 0.0f64;
-    let mut previous = first.used;
-    for sample in &window {
-        cumulative += sample.used.saturating_sub(previous) as f64;
-        previous = sample.used;
-        points.push(((sample.at_ms - first.at_ms) as f64 / HOUR_MS as f64, cumulative));
-    }
+    let points: Vec<(f64, f64)> = window
+        .iter()
+        .map(|s| ((s.at_ms - first.at_ms) as f64 / HOUR_MS as f64, s.used as f64))
+        .collect();
     let n = points.len() as f64;
     let mean_x = points.iter().map(|p| p.0).sum::<f64>() / n;
     let mean_y = points.iter().map(|p| p.1).sum::<f64>() / n;
@@ -148,7 +163,7 @@ pub fn fill_rate(samples: &[Sample], now_ms: u64) -> Option<f64> {
         return None;
     }
     let covariance: f64 = points.iter().map(|p| (p.0 - mean_x) * (p.1 - mean_y)).sum();
-    Some((covariance / variance).max(0.0))
+    Some(covariance / variance)
 }
 
 /// Hours until `fraction` of `total` is used, given `used` now and a fill
@@ -184,6 +199,91 @@ pub fn spacing_ms(used_fraction: f64) -> u64 {
         30 * MINUTE_MS
     } else {
         6 * HOUR_MS
+    }
+}
+
+/// Whether an automatic pass waits for the host: its 1-minute load is at or over its cores
+/// (`overloaded`) and the disk is under 90% used. A pass reads every worktree on the machine
+/// (`git status`, `ls-files --others --ignored`, `rev-list`, `merge-tree` per folder: about five
+/// git processes a second over 1,215 worktrees), so at 87% used its 10-minute spacing kept one
+/// running back to back on a person's Mac at load 50-90 (2026-12-04), with git at 200% CPU. It
+/// is tried again at the next look (a tick or a session going idle), so it runs once the host
+/// is under its cores; from 90% the disk outranks the load and it runs regardless.
+pub fn waits_for_load(overloaded: bool, used_fraction: f64) -> bool {
+    overloaded && used_fraction < 0.90
+}
+
+/// What a running automatic pass asks before each git it runs: whether it gives way to the host
+/// now. `None` outside an automatic pass (a clean someone asked for never waits).
+type GiveWay = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+/// The running pass's hook and the instant past which it never gives way.
+static GIVE_WAY: std::sync::Mutex<Option<(GiveWay, std::time::Instant)>> =
+    std::sync::Mutex::new(None);
+
+/// How long a pass that gives way sleeps before it asks again.
+const GIVE_WAY_NAP: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// While held, every git the pass runs first waits while `gives_way` says so, never past the
+/// pass's [`crate::pass::BUDGET`] from now (one wall-clock end that all of the pass's workers
+/// share). [`waits_for_load`] gated only a pass's start: one started on a quiet host kept reading
+/// every worktree for hours while the load climbed past the cores, git the host's top
+/// system-time user, and it freed nothing.
+#[must_use = "the pass stops giving way when the guard is dropped"]
+pub struct GivingWay(());
+
+impl Drop for GivingWay {
+    fn drop(&mut self) {
+        *GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
+/// Makes the pass now running give way while `gives_way` is true; ends when the guard drops.
+pub fn give_way_while(gives_way: impl Fn() -> bool + Send + Sync + 'static) -> GivingWay {
+    give_way_until(gives_way, std::time::Instant::now() + crate::pass::BUDGET)
+}
+
+fn give_way_until(
+    gives_way: impl Fn() -> bool + Send + Sync + 'static,
+    until: std::time::Instant,
+) -> GivingWay {
+    *GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some((std::sync::Arc::new(gives_way), until));
+    GivingWay(())
+}
+
+/// Held by every test that installs or reads the process-wide hook, so they never overlap.
+#[cfg(test)]
+pub(crate) static HOOK_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn current_hook() -> Option<(GiveWay, std::time::Instant)> {
+    GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+/// Waits while the running pass gives way, never past its end or after its guard drops. Returns
+/// how many naps it took.
+pub(crate) fn give_way() -> u32 {
+    let Some((gives_way, until)) = current_hook() else { return 0 };
+    let still_held = || {
+        current_hook().is_some_and(|(now_held, _)| std::sync::Arc::ptr_eq(&now_held, &gives_way))
+    };
+    wait_while(&*gives_way, &still_held, until, GIVE_WAY_NAP)
+}
+
+/// Naps `nap` at a time while the guard is `still_held`, `gives_way` says so and `until` is ahead.
+fn wait_while(
+    gives_way: &dyn Fn() -> bool,
+    still_held: &dyn Fn() -> bool,
+    until: std::time::Instant,
+    nap: std::time::Duration,
+) -> u32 {
+    let mut naps = 0;
+    loop {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() || !still_held() || !gives_way() {
+            return naps;
+        }
+        std::thread::sleep(nap.min(left));
+        naps += 1;
     }
 }
 

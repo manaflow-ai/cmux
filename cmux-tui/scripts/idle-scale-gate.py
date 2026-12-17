@@ -7,9 +7,12 @@
 Runs bench-scale.py (one headless daemon, durable mode, every terminal idle) at each count and checks, at every step
 against the first:
 
-  processes   one daemon; one terminal host per terminal; extra processes per added terminal <= --procs-per-terminal
-              (2: its host and its shell). A helper, poller or watcher the daemon starts per session, per workspace
-              or per minute shows up here as more than 2.
+  processes   one daemon; at most one terminal host per terminal plus --standby-hosts (1: the spare host the
+              owner keeps started ahead of the next new tab, R81, terminal_work/standby_host.rs, cap one); all
+              processes <= 1 daemon + --procs-per-terminal per terminal (2: its host and its shell) + the spare.
+              Absolute, not against the first step: the first step's terminal may not have launched its host yet
+              (lazy), which would make "first + 2 per added terminal" 2 short. A helper, poller or watcher the
+              daemon starts per session, per workspace or per minute still shows up here as more than 2.
   idle CPU    daemon + hosts + shells cpu% over the idle window <= first step's + --cpu-pct-floor
               + --cpu-pct-per-terminal per added terminal. An idle session costs a timer or a poll only if
               something polls; the bound is what N idle sessions may cost, not what they cost today.
@@ -71,12 +74,13 @@ def judge(result: dict, a: argparse.Namespace) -> tuple[list[str], list[dict]]:
             fails.append(f"{n} terminals: step error {str(s['error'])[:300]}")
         if row["daemon"] != 1:
             fails.append(f"{n} terminals: {row['daemon']} daemon processes, want 1")
-        if row["hosts"] > n:
-            fails.append(f"{n} terminals: {row['hosts']} terminal hosts for {n} terminals")
-        proc_bound = procs(first) + a.procs_per_terminal * added
+        spare = int(a.standby_hosts)
+        if row["hosts"] > n + spare:
+            fails.append(f"{n} terminals: {row['hosts']} terminal hosts for {n} terminals (+{spare} standby)")
+        proc_bound = 1 + a.procs_per_terminal * n + spare
         if row["processes"] > proc_bound:
-            fails.append(f"{n} terminals: {row['processes']} processes > {proc_bound} "
-                         f"({procs(first)} at {n0} + {a.procs_per_terminal} per added terminal)")
+            fails.append(f"{n} terminals: {row['processes']} processes > {proc_bound:g} "
+                         f"(1 daemon + {a.procs_per_terminal:g} per terminal + {spare} standby host)")
         cpu_bound = cpu(first) + a.cpu_pct_floor + a.cpu_pct_per_terminal * added
         if row["cpu_pct"] > cpu_bound:
             fails.append(f"{n} terminals: idle CPU {row['cpu_pct']}% > {round(cpu_bound, 3)}% "
@@ -108,6 +112,8 @@ def main(argv=None) -> int:
     ap.add_argument("--root-dir", default=os.environ.get("RUNNER_TEMP") or "")
     ap.add_argument("--timeout", type=float, default=600)
     ap.add_argument("--procs-per-terminal", type=float, default=2)
+    ap.add_argument("--standby-hosts", type=int, default=1,
+                    help="spare terminal hosts the owner may keep ahead of the next new tab (R81: cap one)")
     ap.add_argument("--cpu-pct-floor", type=float, default=1.0)
     ap.add_argument("--cpu-pct-per-terminal", type=float, default=0.02)
     ap.add_argument("--wakeups-floor", type=float, default=50)
@@ -123,7 +129,7 @@ def main(argv=None) -> int:
         ap.error("--bin or --check")
     fails, rows = judge(result, a)
     doc = {"ok": not fails, "failures": fails, "steps": rows,
-           "bounds": {"procs_per_terminal": a.procs_per_terminal, "cpu_pct_floor": a.cpu_pct_floor,
+           "bounds": {"procs_per_terminal": a.procs_per_terminal, "standby_hosts": a.standby_hosts, "cpu_pct_floor": a.cpu_pct_floor,
                       "cpu_pct_per_terminal": a.cpu_pct_per_terminal, "wakeups_floor": a.wakeups_floor,
                       "wakeups_per_terminal": a.wakeups_per_terminal}}
     text = json.dumps(doc, indent=1)

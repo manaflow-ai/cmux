@@ -80,6 +80,8 @@ names its executable (rivals.sh installs it), run in a pseudo-terminal (see CLI)
 from __future__ import annotations
 
 import argparse
+import atexit
+from datetime import datetime, timezone
 import json
 import os
 import platform
@@ -88,8 +90,10 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
+from urllib.parse import urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -213,8 +217,109 @@ def growth_by_process(series: dict, settle_cut: float) -> list[dict]:
         out.append({"pid": pid, "kind": entry["kind"], "group": group_of(entry["kind"]),
                     "command": entry.get("command", "")[:120], "first_mb": round(settled[0][1], 1),
                     "last_mb": round(settled[-1][1], 1), "growth_mb_per_min": slope_per_min(settled),
-                    "added_mb": round(added, 1), "steady": steady, "born_s": born, "gone_s": gone})
+                    "added_mb": round(added, 1), "steady": steady, "born_s": born, "gone_s": gone,
+                    "page": entry.get("page")})
     return sorted(out, key=lambda row: -row["added_mb"])
+
+
+def renderer_pages(report: dict) -> dict[int, str]:
+    """Join the renderers.list helpers to pages by client ID. Never keep URLs, titles or tab identifiers."""
+    roles: dict[int, set[str]] = {}
+    for page in report["pages"]:
+        url = page["url"]
+        if url.startswith("cmux-page://cmux."):
+            role = urlsplit(url).netloc.removeprefix("cmux.")
+            if role not in {"agent", "artifacts", "chief-views", "diff", "home", "markdown", "onboarding",
+                            "settings", "sidebar-chats"}:
+                role = "internal"
+        elif url.startswith(("http://", "https://")):
+            role = "browser-tab"
+        else:
+            role = "blank" if url in ("", "about:blank") else "other"
+        owner = (page.get("owner") or {}).get("kind")
+        if owner in ("agent", "browser"):
+            role += f" [{owner} tab]"
+        if page.get("hidden"):
+            role += " (hidden)"
+        for client in page["renderer_clients"]:
+            roles.setdefault(client, set()).add(role)
+    return {helper["pid"]: "(extension)" if helper["extension"] else
+            " + ".join(sorted(roles.get(helper.get("client"), ()))) or "(no page)"
+            for helper in report["helpers"]}
+
+
+def label_renderers(sock: str, series: dict, pids: list[int]) -> None:
+    """One snapshot per sample with a new renderer. Allow two retries while a page is attaching."""
+    from session_real import app_rpc
+
+    pending = [pid for pid in pids if series[pid]["kind"] == "renderer"
+               and series[pid].get("page") in (None, "(no page)", "(unavailable)")
+               and series[pid].get("attempts", 0) < 3]
+    if not pending:
+        return
+    try:
+        labels = renderer_pages(app_rpc(sock, "renderers.list", {"interval_ms": 0}, timeout=4))
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError):
+        # A missing socket or an older report must not abort a measurement or expose the raw reply.
+        labels = {}
+    for pid in pending:
+        entry = series[pid]
+        entry["attempts"] = entry.get("attempts", 0) + 1
+        entry["page"] = labels.get(pid, entry.get("page", "(unavailable)"))
+
+
+# Keep only the time and a fixed label for each known CEFRuntime notice. In particular, a renderer-end
+# message can contain a tab ID and an extension notice can contain an extension ID.
+CEF_EVENTS = {
+    "renderer ended ": "renderer-exit",
+    # CEFRuntime reports abnormal extension exits through the child monitor, without a tab.
+    "helper ended type=extension ": "extension-helper-exit",
+    "hidden page unresponsive ": "hidden-page-unresponsive",
+    "web spare window and page released": "spare-released",
+    "spare page stalled:": "spare-stalled",
+    "Extension installed ": "extension-installed",
+    "Extension prompt ": "extension-prompt",
+    "built-in extensions:": "extensions-configured",
+    "CEF ready ": "cef-ready",
+}
+
+
+def renderer_birth_events(pid: int, started: float, rows: list[dict]) -> None:
+    """Attach app events around the first sighting of each renderer, after sampling ends."""
+    born = [r for r in rows if r["kind"] == "renderer" and r["born_s"] is not None]
+    if not born:
+        return
+    # Read the measured app once, even when multiple helpers appeared in the same window.
+    predicate = f'processID == {pid} AND subsystem == "com.cmuxterm.app.next" AND category == "cef"'
+    predicate += " AND (" + " OR ".join(f'eventMessage BEGINSWITH "{key}"' for key in CEF_EVENTS) + ")"
+
+    def stamp(seconds: int) -> str:
+        return datetime.fromtimestamp(started + seconds, timezone.utc).strftime("%Y-%m-%d %H:%M:%S%z")
+
+    try:
+        out = subprocess.run(["/usr/bin/log", "show", "--style", "ndjson", "--info", "--predicate", predicate,
+                              "--start", stamp(max(0, min(r["born_s"] for r in born) - 25)),
+                              "--end", stamp(max(r["born_s"] for r in born) + 3)],
+                             capture_output=True, text=True, check=True, timeout=30)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        for row in born:
+            row["nearby_cef_events"] = None
+        return
+    for row in born:
+        row["nearby_cef_events"] = []
+    for line in out.stdout.splitlines():
+        try:
+            event = json.loads(line)
+            if event["processID"] != pid:
+                continue
+            t = datetime.strptime(event["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z").timestamp() - started
+            label = next((v for k, v in CEF_EVENTS.items() if event["eventMessage"].startswith(k)), None)
+        except (TypeError, KeyError, ValueError, AttributeError):
+            continue
+        if label and t >= 0:
+            for row in born:
+                if -25 <= t - row["born_s"] <= 2:
+                    row["nearby_cef_events"].append({"t": round(t, 2), "event": label})
 
 
 def growth_split(rows: list[dict], group: str, minutes: float) -> dict:
@@ -365,9 +470,76 @@ def can_purge() -> bool:
     return purge_error() is None
 
 
-def make_writable_and_remove(path: str):
+def make_writable_and_remove(path: str) -> bool:
+    """Removes PATH, read-only parts too; whether it is gone (App Management refuses a chmod inside a launched bundle
+    copy, so a copy has to be writable before its launch: make_removable)."""
     subprocess.run(["chmod", "-R", "u+w", path], capture_output=True)
     shutil.rmtree(path, ignore_errors=True)
+    return not os.path.lexists(path)
+
+
+COPIES = "rivals-copies"
+
+
+def run_copies(cache: str, pid: int) -> str:
+    """The folder that holds one run's bundle copies (one run, one folder: a later run sweeps it whole)."""
+    return os.path.join(cache, COPIES, str(pid))
+
+
+def copy_bundle(source: str, dest: str):
+    """A new copy of SOURCE at DEST, as an APFS clone: `cp -c` clones each file (clonefile(2)), so the copy shares the
+    cache's blocks and one App Management keeps costs no data; BSD cp makes each folder writable until its contents
+    are in (the cache is read-only) and keeps the extended attributes, so the signature still verifies. A volume
+    that cannot clone gets a plain copy, logged."""
+    if sys.platform == "darwin":
+        cloned = subprocess.run(["cp", "-c", "-R", source, dest], capture_output=True, text=True, timeout=900)
+        if cloned.returncode == 0:
+            make_removable(dest)
+            return
+        log(f"cp -c failed ({cloned.stderr.strip()[:200]}): a plain copy of {source}")
+        make_writable_and_remove(dest)
+    subprocess.run(["cp", "-R", source, dest], check=True, timeout=900)
+    make_removable(dest)
+
+
+def make_removable(bundle: str):
+    """Makes a new copy writable before its first launch. The cache is read-only, so the copy's folders are too, and
+    once the copy has run, macOS App Management refuses any chmod inside it (EPERM) to a process without App
+    Management: this bench, the fleet worker's step cleanup and the disk-pressure agent all failed, and each rivals
+    step left its copies behind (fleet, 2026-12-06). Unlinking a writable file in a launched
+    copy is still allowed, so a copy made writable here goes at the round's end. Modes are not part of the code
+    signature, and on a clone chmod writes metadata only."""
+    subprocess.run(["chmod", "-R", "u+w", bundle], check=True, capture_output=True, timeout=300)
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def sweep_copies(cache: str) -> list:
+    """Removes the copies of runs that are gone (their pid ends a folder's name: `<pid>`, or `<app>-r1-<pid>` of the
+    layout before run folders); the ones that stay, each logged."""
+    root = os.path.join(cache, COPIES)
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return []
+    kept = []
+    for name in names:
+        tail = name.rsplit("-", 1)[-1]
+        if not tail.isdigit() or pid_alive(int(tail)):
+            continue
+        path = os.path.join(root, name)
+        if not make_writable_and_remove(path):
+            log(f"a gone run's bundle copies stay (App Management?): {path}")
+            kept.append(path)
+    return kept
 
 
 def cli_version(path: str) -> str:
@@ -403,6 +575,7 @@ class App:
         self.bundle = self.source
         self.helper = helper
         self.instance = None
+        self.socket_dir = None
         self.translocated = False  # quarantined launch: look for the app under AppTranslocation too
 
     def launch(self, profile: str, urls: list[str] | None = None):
@@ -419,9 +592,15 @@ class App:
             config = os.path.join(profile, "cmux.json")
             if not os.path.exists(config):
                 with open(config, "w") as handle:
-                    json.dump({"updates": {"checkAutomatically": False, "downloadAutomatically": False}}, handle)
+                    json.dump({"updates": {"automatic": "off", "installOnQuit": False}}, handle)
+            # CMUX_DISABLE_AUTO_UPDATE is the forced policy (ManagedUpdatePolicy): no check, whatever the config says.
             env.update({"USER": os.environ.get("USER", ""), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-                        "CMUX_NEXT_CONFIG_FILE": config, "CMUX_MOCK_KEYCHAIN": "1", "CMUX_NEXT_NO_ACTIVATE": "1"})
+                        "CMUX_NEXT_CONFIG_FILE": config, "CMUX_MOCK_KEYCHAIN": "1", "CMUX_NEXT_NO_ACTIVATE": "1",
+                        "CMUX_DISABLE_AUTO_UPDATE": "1"})
+            # A short path (a socket path caps at 104 bytes): the soak asks it which page a new renderer hosts.
+            self.socket_dir = tempfile.TemporaryDirectory(prefix="rivals-", dir="/tmp")
+            env.update({"CMUX_NEXT_SOCKET_PATH": os.path.join(self.socket_dir.name, "app.sock"),
+                        "CMUX_NEXT_SOCKET_MODE": "automation"})
         if self.name in CHROMIUM:
             args = [f"--user-data-dir={os.path.join(profile, 'data')}", "--password-store=basic", "--use-mock-keychain"]
         elif self.name in ELECTRON:
@@ -498,6 +677,9 @@ class App:
             self.helper.run("terminate", str(self.instance.pid))
             self.instance.end(grace=15)
             self.instance = None
+        if self.socket_dir:
+            self.socket_dir.cleanup()
+            self.socket_dir = None
 
     def cpu_seconds(self) -> float:
         import procs
@@ -528,6 +710,7 @@ class Run:
                 raise SystemExit(f"--signed-in {item}: no such folder")
             self.signed_in[name] = os.path.abspath(folder)
         self.pressure = False
+        self.completed_soaks: set[tuple[str, int]] = set()
 
     def record(self, app: str, round_no: int, row: str, value, **extra):
         sample = {"browser": app, "round": round_no, "row": row,
@@ -548,6 +731,12 @@ class Run:
         load = self.quiet()
         if app.name in CLI:
             return self.launch_cli(app, round_no, kind, profile, load)
+        if app.name not in SYSTEM and app.bundle != app.source and not os.path.isdir(app.bundle):
+            # The copy went away before this launch: say so with the disk's free space, and copy it again once.
+            free = shutil.disk_usage(self.work).free / 2**30
+            log(f"{app.name} r{round_no} {kind}: copy gone before launch ({app.bundle}); {free:.1f} GiB free, copying again")
+            os.makedirs(os.path.dirname(app.bundle), exist_ok=True)
+            copy_bundle(app.source, app.bundle)
         prefixes = [os.path.join(os.path.realpath(app.bundle), "Contents/MacOS/")]
         if app.translocated and translocation_root():
             prefixes.append(translocation_root())  # only quarantined apps opened in place run from there
@@ -611,18 +800,35 @@ class Run:
         forced: list[tuple[float, float]] = []
         drops: list[float] = []
         next_trough = every
+        started = time.time()
         began = time.monotonic()
         last_memory = last_window = detail_memory = None
         series: dict = {}  # pid -> {kind, command, points}: which process grew (growth_by_process)
+
+        def sample_memory() -> dict | None:
+            # Bundle helpers may outlive the app. A partial tree would turn an exit into a memory drop.
+            reading = app.instance.memory(per_pid=True)
+            if any(row["pid"] == app.instance.pid for row in reading["pids"]):
+                return reading
+            self.record(app.name, round_no, f"{prefix}-memory-growth", None,
+                        note=f"incomplete soak: main PID {app.instance.pid} missing from memory sample",
+                        points=[[round(t), round(mb, 1)] for t, mb in points])
+            return None
+
         while time.monotonic() - began < a.soak:
             last_round = time.monotonic() - began + a.sample >= a.soak
             window = app.instance.window(a.sample, per_pid=last_round)
-            memory = app.instance.memory(per_pid=True)
+            memory = sample_memory()
+            if memory is None:
+                return
             now = time.monotonic() - began
             points.append((now, memory["mb"]))
-            for row in memory.get("pids", []):
+            rows = memory.get("pids", [])
+            for row in rows:
                 entry = series.setdefault(row["pid"], {"kind": row["kind"], "command": row["command"], "points": []})
                 entry["points"].append((now, row["footprint_mb"]))
+            if app.socket_dir:
+                label_renderers(os.path.join(app.socket_dir.name, "app.sock"), series, [row["pid"] for row in rows])
             groups.append(by_group(memory["kinds"], window["kinds"]))
             if last_round:
                 last_window, detail_memory = window, memory
@@ -633,9 +839,14 @@ class Run:
             if pressure and time.monotonic() - began >= next_trough:
                 next_trough += every
                 if memory_pressure("warn"):
-                    app.instance.window(a.sample)  # the app's answer to the notice (GC, cache drops)
-                    after = app.instance.memory()["mb"]
-                    memory_pressure("normal")
+                    try:
+                        app.instance.window(a.sample)  # the app's answer to the notice (GC, cache drops)
+                        response = sample_memory()
+                    finally:
+                        memory_pressure("normal")
+                    if response is None:
+                        return
+                    after = response["mb"]
                     forced.append((time.monotonic() - began, after))
                     drops.append(memory["mb"] - after)
                 else:
@@ -684,11 +895,15 @@ class Run:
         stamps = [t for t, _mb in settled]
         minutes = (stamps[-1] - stamps[0]) / 60 if len(stamps) > 1 else 0.0
         by_process = growth_by_process(series, a.settle_cut)
+        if app.name == "cmux" and prefix == "soak":
+            renderer_birth_events(app.instance.pid, started, by_process)
         self.record(app.name, round_no, f"{prefix}-growth-by-process", len(by_process), settle_cut=a.settle_cut,
                     minutes=round(minutes, 2), pids=by_process,
                     split={g: growth_split(by_process, g, minutes) for g in GROUPS},
                     series={str(pid): {"kind": e["kind"], "points": [[round(t), mb] for t, mb in e["points"]]}
                             for pid, e in series.items()})
+        if prefix == "soak":
+            self.completed_soaks.add((app.name, round_no))
 
     def extra_pass(self, app: App, round_no: int, kind: str):
         """One more launch and idle soak after the signed-out session: signed-in (a copied profile) or tabs."""
@@ -712,8 +927,7 @@ class Run:
             time.sleep(2)  # bench: the quit's last writes
 
     def session(self, app: App, round_no: int, purge: bool):
-        copies = os.path.join(self.args.cache, "rivals-copies")
-        copy_dir = os.path.join(copies, f"{app.name}-r{round_no}-{os.getpid()}")
+        copy_dir = os.path.join(self.copies, f"{app.name}-r{round_no}")
         profile = os.path.join(self.work, "runs", f"{app.name}-r{round_no}")
         make_writable_and_remove(profile)
         if app.name in CLI:
@@ -724,11 +938,10 @@ class Run:
             else:
                 os.makedirs(copy_dir, exist_ok=True)
                 app.bundle = os.path.join(copy_dir, os.path.basename(app.source))
-                # cp -R, not ditto: the cache is read-only (chmod a-w), and ditto copies a directory's mode before
+                # cp, not ditto: the cache is read-only (chmod a-w), and ditto copies a directory's mode before
                 # its contents, so it cannot write into Chrome's read-only framework folders ("Permission denied",
-                # cmux-ci step ae86578f9527fb43dc8ffcb2). BSD cp makes each folder writable until its contents are in,
-                # and keeps the extended attributes, so the signature still verifies.
-                subprocess.run(["cp", "-R", app.source, app.bundle], check=True, timeout=900)
+                # cmux-ci step ae86578f9527fb43dc8ffcb2). A clone, not a full copy (copy_bundle).
+                copy_bundle(app.source, app.bundle)
             if round_no == 1:
                 self.record(app.name, round_no, "bundle-size", bundle_mb(app.bundle))
                 items = signed_items(app.bundle)
@@ -760,7 +973,7 @@ class Run:
         finally:
             app.quit()
             if app.name not in SYSTEM:
-                make_writable_and_remove(copy_dir)  # best effort: App Management may keep a launched copy
+                self.remove_copy(copy_dir)
         if self.args.quarantined:
             self.quarantined(app, round_no)
 
@@ -784,13 +997,13 @@ class Run:
         if app.name in SYSTEM:
             self.record(app.name, round_no, "quarantined-window", None, note="a sealed system app is never downloaded")
             return
-        copy_dir = os.path.join(self.args.cache, "rivals-copies", f"{app.name}-q{round_no}-{os.getpid()}")
+        copy_dir = os.path.join(self.copies, f"{app.name}-q{round_no}")
         profile = os.path.join(self.work, "runs", f"{app.name}-q{round_no}")
         make_writable_and_remove(profile)
         try:
             os.makedirs(copy_dir, exist_ok=True)
             app.bundle = os.path.join(copy_dir, os.path.basename(app.source))
-            subprocess.run(["cp", "-R", app.source, app.bundle], check=True, timeout=900)
+            copy_bundle(app.source, app.bundle)
             quarantine(app.bundle)
             app.translocated = True
             self.launch(app, round_no, "quarantined", profile)
@@ -799,10 +1012,24 @@ class Run:
         finally:
             app.quit()
             app.translocated = False
-            make_writable_and_remove(copy_dir)
+            self.remove_copy(copy_dir)
+
+    def remove_copy(self, copy_dir: str):
+        """A round's copy goes at the round's end; one App Management keeps is a clone (no data) and goes with the
+        run's folder, here at exit or in a later run's sweep."""
+        if not make_writable_and_remove(copy_dir):
+            log(f"the copy stays until a later run's sweep (App Management?): {copy_dir}")
 
     def main(self):
         a = self.args
+        swept = sweep_copies(a.cache)
+        # The step's own work folder, not --cache: a fleet worker below its disk floor prunes caches while a step
+        # runs, and two RFD 0062 born-at-idle soaks lost the cmux copy between the copy and its first `open -n`
+        # (cmux-ci e9b589d9 and a196b6ca: "no such file" ~75 s after bundle-size read it, updates already off).
+        self.copies = run_copies(self.work, os.getpid())
+        atexit.register(make_writable_and_remove, self.copies)
+        if swept:
+            log(f"{len(swept)} gone run(s)' copies could not be removed: {', '.join(swept)}")
         apps = dict(item.split("=", 1) for item in a.app)
         apps.setdefault("safari", "/Applications/Safari.app")
         if "rex" not in apps and os.path.isdir("/Applications/Rex.app"):
@@ -820,8 +1047,8 @@ class Run:
                 continue
             chosen.append(App(name, bundle, self.helper))
         machine = self.xbench.Run.machine(self)
-        purge = can_purge()
-        self.pressure = trough_every(a.soak, a.trough_every) > 0 and memory_pressure("normal")
+        purge = bool(chosen) and can_purge()
+        self.pressure = bool(chosen) and trough_every(a.soak, a.trough_every) > 0 and memory_pressure("normal")
         meta = {"machine": machine, "cmux_ref": a.cmux_ref, "args": vars(a), "purge": purge,
                 "pressure": self.pressure, "signed_in": sorted(self.signed_in),
                 "apps": {app.name: {"name": LABELS.get(app.name, app.name), "bundle": app.source,
@@ -830,6 +1057,10 @@ class Run:
                                     "team": self.xbench.team_id(app.source)} for app in chosen}}
         with open(os.path.join(self.out, "meta.json"), "w") as handle:
             json.dump(meta, handle, indent=1)
+        if not chosen:
+            # rivals.sh still runs report with this metadata and the per-app skip reasons.
+            log("No requested app was available to measure.")
+            sys.exit(1)
         log(f"machine {json.dumps(machine)}; purge {'yes' if purge else 'no (restart rows are null)'}")
         if not self.xbench.can_launch_apps():
             print("PERF-BENCH-NO-GUI: `open` cannot start an app here (needs a logged-in console user)", flush=True)
@@ -846,8 +1077,15 @@ class Run:
                     except Exception as error:  # one app's failure costs its row, never the other apps' numbers
                         log(f"{app.name} round {round_no} failed: {error!r}")
                         self.record(app.name, round_no, "fresh-window", None, note=f"session failed: {error}"[:200])
+                    if a.soak > 0 and (app.name, round_no) not in self.completed_soaks:
+                        self.record(app.name, round_no, "soak-memory-start", None,
+                                    note="no complete idle soak was recorded")
         finally:
             caffeinate.terminate()
+        if a.soak > 0 and not self.completed_soaks:
+            log("No requested app produced a complete idle soak.")
+            return 1
+        return 0
 
 
 # ---------------------------------------------------------------- report
@@ -936,14 +1174,21 @@ def growth_by_process_lines(samples: list[dict], present: list[str], top: int = 
             if row and (row["steady"] or row["churn"] or row["born"] or row["gone"]):
                 lines.append(f"| {GROUP_LABELS[group]} | {row['steady']:+.3f} | {row['churn']:+.3f} | {row['born']} | "
                              f"{row['gone']} |")
-        lines += ["", "| pid | group | kind | first (MB) | last (MB) | added (MB) | slope (MB/min) | born / gone (s) |",
-                  "|---:|---|---|---:|---:|---:|---:|---|"]
+        lines += ["", "| pid | group | kind | page | first (MB) | last (MB) | added (MB) | slope (MB/min) | born / gone (s) |",
+                  "|---:|---|---|---|---:|---:|---:|---:|---|"]
         for row in (last.get("pids") or [])[:top]:
             slope = row.get("growth_mb_per_min")
             when = " / ".join(str(v) if v is not None else "-" for v in (row.get("born_s"), row.get("gone_s")))
-            lines.append(f"| {row['pid']} | {row['group']} | {row['kind']} | {row['first_mb']:,.1f} | "
+            lines.append(f"| {row['pid']} | {row['group']} | {row['kind']} | {row.get('page') or '–'} | {row['first_mb']:,.1f} | "
                          f"{row['last_mb']:,.1f} | {row['added_mb']:+,.1f} | "
                          f"{'–' if slope is None else f'{slope:+.3f}'} | {when} |")
+        for row in last.get("pids") or []:
+            if "nearby_cef_events" in row:
+                lines.append("")
+                events = row["nearby_cef_events"]
+                summary = "log unavailable" if events is None else (
+                    ", ".join(f"{e['event']} at {e['t']} s" for e in events) or "no matching events")
+                lines.append(f"Renderer {row['pid']} first seen at {row['born_s']} s. Nearby CEF events: {summary}.")
         lines.append("")
     return lines
 
@@ -1075,8 +1320,7 @@ def main():
     if args.command == "run":
         if platform.system() != "Darwin":
             raise SystemExit("rivals.py run: macOS only")
-        Run(args).main()
-        return 0
+        return Run(args).main()
     return report(args.out, args.md, args.json)
 
 

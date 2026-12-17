@@ -10,7 +10,8 @@
   "appearance.theme": "Kanagawa Lotus",
   "colors": {
     "background": "#f4eee1",
-    "foreground": "#1f1c18",
+    // Ink near black: the chat's tool rows mix it 58% over the paper; #1f1c18 read 4.01:1 there (golden-look-contrast).
+    "foreground": "#0c0a08",
     "cursor": "#b8322a",
     "selection": "#6b5a48",
     "accent": "#b8322a",
@@ -41,7 +42,7 @@
   "appearance.wallpaperTint": false,
 
   // One sheet of paper: no borders, a slightly darker sidebar, quiet sections in lines.
-  "appearance.chromeStyle": "flat-sidebar-line",
+  "appearance.chromeStyle": "flat",
   "appearance.sidebarSurface": "separate",
   "appearance.surfaces.sidebar.color": "#f3eddf",
   "appearance.surfaces.sidebar.opacity": 0.9,

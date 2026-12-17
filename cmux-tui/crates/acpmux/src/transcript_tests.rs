@@ -106,6 +106,36 @@ fn steer_relog_replayed_from_history_shows_the_prompt_once() {
     assert_one_relogged_prompt(&t);
 }
 
+/// A re-run steer adds no row at the end, so with no turn end logged between them its turn's
+/// reply is a reply of its own, not more of the reply before it: as a read of only the newest
+/// records draws it (`cli/last_reply.rs`, whose whole-log check found it).
+#[test]
+fn steer_relog_starts_a_reply_of_its_own() {
+    // The first turn's reply goes on after the steer row, and no turn end is logged before the re-run.
+    let mut records: Vec<Value> =
+        steer_relog_records().into_iter().filter(|r| r["kind"] != "turn_end").collect();
+    let more = {
+        let mut m = records[2].clone();
+        m["msg"]["params"]["update"]["content"]["text"] = json!("and more");
+        m["seq"] = json!(14);
+        m
+    };
+    records.insert(4, more);
+    let mut t = Transcript::default();
+    for e in &records {
+        t.apply_event(e);
+    }
+    let replies: Vec<&str> = t
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Assistant { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(replies, vec!["working on it", "and more", "done"], "{:?}", t.items);
+}
+
 #[test]
 fn steer_relog_split_across_forward_pages_shows_the_prompt_once() {
     // Lag recovery reads forward pages (`afterSeq`); the daemon may repeat the boundary.

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
@@ -52,6 +52,7 @@ use cmux_remote::service::{EndpointRole, ServiceMultiplexer};
 use cmux_remote::services::DaemonServices;
 use cmux_remote::session::SessionLimits;
 use cmux_remote::ssh_bootstrap::{BootstrapError, SshBootstrapConfig, SshBootstrapper};
+use cmux_remote::ssh_control::SshTarget;
 use cmux_remote_protocol::{LanePolicy, SessionId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -189,7 +190,7 @@ impl DaemonCleanupPauseHandle {
     }
 
     fn assert_not_reached_before(&self, other_shutdown: &thread::JoinHandle<anyhow::Result<()>>) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             match self.reached.try_recv() {
                 Ok(()) => panic!("an unrelated daemon entered the lifecycle cleanup pause"),
@@ -201,10 +202,7 @@ impl DaemonCleanupPauseHandle {
             if other_shutdown.is_finished() {
                 return;
             }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "unrelated daemon shutdown did not finish"
-            );
+            assert!(Instant::now() < deadline, "unrelated daemon shutdown did not finish");
             thread::sleep(Duration::from_millis(1));
         }
     }
@@ -400,15 +398,21 @@ pub struct DaemonRuntimeHandle {
     shutdown: watch::Sender<bool>,
     thread: Option<thread::JoinHandle<anyhow::Result<()>>>,
     finished: Arc<AtomicBool>,
+    #[cfg(unix)]
+    finished_wake: Option<std::os::unix::net::UnixStream>,
 }
 
-/// Marks the daemon runtime finished and wakes the headless owner loop when
-/// the runtime thread's work ends.
-struct FinishedSignal(Arc<AtomicBool>);
+/// Marks the daemon runtime finished and wakes the headless owner loop and any
+/// event-driven sidecar waiter when the runtime thread's work ends.
+struct FinishedSignal {
+    finished: Arc<AtomicBool>,
+    #[cfg(unix)]
+    _wake_writer: Option<std::os::unix::net::UnixStream>,
+}
 
 impl Drop for FinishedSignal {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
+        self.finished.store(true, Ordering::Release);
         crate::wake_headless();
     }
 }
@@ -420,6 +424,12 @@ impl DaemonRuntimeHandle {
 
     pub fn is_finished(&self) -> bool {
         self.finished.load(Ordering::Acquire)
+    }
+
+    #[cfg(unix)]
+    pub fn finished_wake_fd(&self) -> Option<std::os::fd::RawFd> {
+        use std::os::fd::AsRawFd;
+        self.finished_wake.as_ref().map(AsRawFd::as_raw_fd)
     }
 
     pub fn shutdown(mut self) -> anyhow::Result<()> {
@@ -793,10 +803,10 @@ fn start_client_runtime_with(
             result
         })
         .context("could not start remote client thread")?;
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let deadline = keep_waiting.is_none().then(|| started + startup_timeout);
     let ready = loop {
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         let excluded = auth_clock.as_ref().map_or(Duration::ZERO, |clock| clock.excluded(now));
         let left = deadline.map_or(STARTUP_SIGNAL_POLL, |deadline| {
             (deadline + excluded).saturating_duration_since(now)
@@ -1072,7 +1082,27 @@ fn initial_route_order(
     }
     // The stagger follows the leading route's last connect time when it is the remembered one.
     let lead = first.and(last_good.and_then(LastGoodRoute::connect_time));
-    RouteOrder::raced(first, RouteRace::after(lead)).with_late(late)
+    RouteOrder::raced(first, RouteRace::after(lead)).with_late(late).with_beside(preferred_beside(
+        &options.routes,
+        first,
+        late,
+    ))
+}
+
+/// The route raced beside a remembered fallback (cmuxterm-hq#37116 F1): the candidates' first
+/// route ahead of `first` that is not broken on this network and needs no SSH bootstrap (a
+/// bootstrap is too heavy to start on every launch). It starts with the fallback, so the
+/// launch is no slower; when it answers first it wins and is remembered, and the next launch
+/// leads with it again. Its cost is one dial dropped per launch while the fallback is faster.
+fn preferred_beside(
+    routes: &[ResolvedRouteCandidate],
+    first: Option<usize>,
+    late: u64,
+) -> Option<usize> {
+    (0..first?.min(routes.len()).min(64)).find(|&index| {
+        late & (1 << index) == 0
+            && routes.get(index).is_some_and(|route| route.endpoint.scheme() != "ssh")
+    })
 }
 
 /// `CMUX_REMOTE_ROUTE_RACE=0` dials the routes one at a time again (the A/B for the race's
@@ -1222,6 +1252,10 @@ impl InitialRouteAttempt<(Arc<ClientConnection>, String)> for RuntimeInitialRout
         )
         .await
         .map_err(|error| {
+            // A cancel says nothing about the route: keep its memory, as `connect` does.
+            if error.is::<SshBootstrapInterrupted>() {
+                return InitialRouteAttemptError::Fatal(error);
+            }
             if let Some(memory) = self.last_good {
                 memory.failed(endpoint);
                 memory.leg(endpoint, cmux_braid_path::Outcome::of_text(&format!("{error:#}")));
@@ -1403,6 +1437,19 @@ async fn close_failed_initial_group(group: &Arc<dyn LinkGroup>) {
     let _ = tokio::time::timeout(INITIAL_GROUP_CLOSE_TIMEOUT, group.close()).await;
 }
 
+/// The SSH bootstrap stopped because the client is shutting down: a cancel, not a verdict on
+/// the route, so the route's last-known-good memory survives it.
+#[derive(Debug)]
+pub(crate) struct SshBootstrapInterrupted;
+
+impl fmt::Display for SshBootstrapInterrupted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SSH bootstrap interrupted")
+    }
+}
+
+impl std::error::Error for SshBootstrapInterrupted {}
+
 async fn bootstrap_initial_ssh_route(
     endpoint: &Url,
     ssh: &SshProviderConfig,
@@ -1419,8 +1466,8 @@ async fn bootstrap_initial_ssh_route(
     let mut config = SshBootstrapConfig::defaults(
         destination,
         crate::build_identity::identity(),
-        crate::distribution::DISTRIBUTION_VERSION,
-        crate::distribution::NPM_BOOTSTRAP_VERSION,
+        crate::distribution::distribution_version(),
+        crate::distribution::npm_bootstrap_version(),
     );
     config.ssh_binary = ssh.ssh_binary.clone();
     config.port = port;
@@ -1436,7 +1483,7 @@ async fn bootstrap_initial_ssh_route(
     tokio::select! {
         result = bootstrap.connect() => result?,
         () = wait_for_shutdown_request(shutdown.clone()) => {
-            return Err(anyhow!("SSH bootstrap interrupted"));
+            return Err(SshBootstrapInterrupted.into());
         }
     }
     tokio::select! {
@@ -1454,7 +1501,7 @@ async fn bootstrap_initial_ssh_route(
             result.map_err(|_| BootstrapError::Timeout)??;
             Ok(())
         }
-        () = wait_for_shutdown_request(shutdown) => Err(anyhow!("SSH bootstrap interrupted")),
+        () = wait_for_shutdown_request(shutdown) => Err(SshBootstrapInterrupted.into()),
     }
 }
 
@@ -1463,7 +1510,7 @@ async fn bootstrap_initial_ssh_route(
 async fn open_shared_ssh_connection(endpoint: &Url, ssh: &SshProviderConfig) -> anyhow::Result<()> {
     let (destination, port) = ssh_bootstrap_destination(endpoint)?;
     ssh.connection_share
-        .client_arguments(&cmux_remote::ssh_control::SshTarget {
+        .client_arguments(&SshTarget {
             ssh_binary: ssh.ssh_binary.clone(),
             destination,
             port,
@@ -1619,6 +1666,7 @@ struct ReconnectGroupsInner {
     /// The reconnect pass's race (`None`: one route at a time), as the first connect's.
     race: Option<RouteRace>,
     prepared_ssh: Vec<AtomicBool>,
+    ssh_targets: Vec<SshTarget>,
     shutdown: Option<watch::Receiver<bool>>,
     /// The warm standby route (`warm_standby.rs`); empty until [`Self::start_standby`].
     standby: WarmStandby<Arc<dyn LinkGroup>>,
@@ -1669,12 +1717,31 @@ impl RuntimeReconnectGroups {
             })
             .collect();
         let race = reconnect_race(&options);
+        let mut ssh_targets = Vec::new();
+        for candidate in &options.routes {
+            if candidate.endpoint.scheme() != "ssh" {
+                continue;
+            }
+            let Ok((destination, port)) = ssh_bootstrap_destination(&candidate.endpoint) else {
+                continue;
+            };
+            let target = SshTarget {
+                ssh_binary: options.ssh.ssh_binary.clone(),
+                destination,
+                port,
+                extra_args: options.ssh.extra_args.clone(),
+            };
+            if !ssh_targets.contains(&target) {
+                ssh_targets.push(target);
+            }
+        }
         Self {
             inner: Arc::new(ReconnectGroupsInner {
                 options,
                 next: AtomicUsize::new(selected_index.saturating_add(1)),
                 race,
                 prepared_ssh,
+                ssh_targets,
                 shutdown,
                 standby: WarmStandby::new(selected_index),
             }),
@@ -1733,11 +1800,9 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
     }
 
     fn resolution_time_excluded(&self) -> Duration {
-        self.options
-            .ssh
-            .connection_share
-            .auth_clock()
-            .map_or(Duration::ZERO, |clock| clock.excluded(std::time::Instant::now()))
+        self.options.ssh.connection_share.auth_clock().map_or(Duration::ZERO, |clock| {
+            clock.excluded_for_targets(&self.ssh_targets, Instant::now())
+        })
     }
 
     /// Every route this client can authenticate on but the link's own. Without the route race
@@ -1754,8 +1819,11 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
         Some(routes.saturating_sub(1))
     }
 
+    async fn begin_resolution(&self) {
+        self.options.ssh.connection_share.retry_unavailable(&self.ssh_targets).await;
+    }
+
     async fn next_group(&self) -> Result<Arc<dyn LinkGroup>, ProviderError> {
-        self.options.ssh.connection_share.retry_unavailable();
         let attempt = RuntimeReconnectRouteAttempt {
             options: &self.options,
             prepared_ssh: &self.prepared_ssh,
@@ -1764,11 +1832,13 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
         let (group, stale) = next_warm_route(
             &self.standby,
             &self.next,
-            &self.options.routes,
+            warm_standby::RouteDial {
+                routes: &self.options.routes,
+                session: self.options.session,
+                lane_policy: self.options.lane_policy,
+                auth: followup_auth_kind(&self.options.auth),
+            },
             self.race,
-            self.options.session,
-            self.options.lane_policy,
-            followup_auth_kind(&self.options.auth),
             &attempt,
             group_alive,
         )
@@ -1825,10 +1895,12 @@ async fn keep_standby(weak: std::sync::Weak<ReconnectGroupsInner>, wake: Arc<tok
         let armed = arm_standby(
             &inner.standby,
             &inner.next,
-            &inner.options.routes,
-            inner.options.session,
-            inner.options.lane_policy,
-            followup_auth_kind(&inner.options.auth),
+            warm_standby::RouteDial {
+                routes: &inner.options.routes,
+                session: inner.options.session,
+                lane_policy: inner.options.lane_policy,
+                auth: followup_auth_kind(&inner.options.auth),
+            },
             &attempt,
             group_alive,
             |group: Arc<dyn LinkGroup>| async move { group.hold().await },
@@ -2163,12 +2235,24 @@ fn start_daemon_runtime_with_timeout(
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
     let finished = Arc::new(AtomicBool::new(false));
     let thread_finished = finished.clone();
+    #[cfg(unix)]
+    let (finished_wake, thread_wake_writer) = match std::os::unix::net::UnixStream::pair() {
+        Ok((reader, writer)) => {
+            let _ = reader.set_nonblocking(true);
+            (Some(reader), Some(writer))
+        }
+        Err(_) => (None, None),
+    };
     let thread = thread::Builder::new()
         .name(format!("cmux-remote-{}", options.session))
         .spawn(move || {
             // The headless owner loop blocks until this runtime ends, on
             // every return path including a failed runtime build.
-            let _finished = FinishedSignal(thread_finished);
+            let _finished = FinishedSignal {
+                finished: thread_finished,
+                #[cfg(unix)]
+                _wake_writer: thread_wake_writer,
+            };
             let runtime = build_remote_runtime("cmux-remote-daemon-worker")?;
             let result = runtime.block_on(run_daemon(
                 mux_socket,
@@ -2198,7 +2282,14 @@ fn start_daemon_runtime_with_timeout(
             return Err(anyhow!("remote daemon did not become ready: {error}"));
         }
     };
-    Ok(DaemonRuntimeHandle { info, shutdown: shutdown_tx, thread: Some(thread), finished })
+    Ok(DaemonRuntimeHandle {
+        info,
+        shutdown: shutdown_tx,
+        thread: Some(thread),
+        finished,
+        #[cfg(unix)]
+        finished_wake,
+    })
 }
 
 #[cfg(test)]

@@ -239,7 +239,7 @@ impl Hub {
         if !archived {
             // The tag is a logged record: a cold chat's log comes back first, whole, so the
             // record lands in it, and goes cold again below.
-            if session.meta().cold.is_some()
+            if session.read_meta(|m| m.cold.clone()).is_some()
                 && let Err(e) = self.rehydrate_chat(session)
             {
                 tracing::warn!(session = %session.id, "lifecycle: rehydrate: {e:#}");
@@ -256,7 +256,7 @@ impl Hub {
         }
         let preview = match self.cold_archive_chat(session, None, hosted) {
             Ok(preview) => Some(preview),
-            Err("archived") => session.meta().cold,
+            Err("archived") => session.read_meta(|m| m.cold.clone()),
             Err(why) => {
                 tracing::info!(session = %session.id, "lifecycle: archived, not cold: {why}");
                 None
@@ -281,7 +281,7 @@ impl Hub {
         }
         Ok(Taken {
             id: session.id.clone(),
-            name: session.meta().name,
+            name: session.read_meta(|m| m.name.clone()),
             reason: reason.to_owned(),
             bytes_before,
             bytes_after,
@@ -467,13 +467,17 @@ impl Hub {
         if deleted {
             self.history_restore(&session).map_err(|e| RpcError::internal(e.to_string()))?;
         }
-        let unarchived = self.set_archived(&session, false, false)? || deleted;
+        // The log comes back before the unarchive: that writes a record, and an append to a cold
+        // log brings it back itself, its `cold` mark cleared later by the cold worker; a
+        // rehydrate after it found the log warm and, once the worker had run, reported nothing
+        // brought back.
         let hub = self.clone();
         let chat = session.clone();
         let rehydrated = tokio::task::spawn_blocking(move || hub.rehydrate_chat(&chat))
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?
             .map_err(|e| RpcError::internal(format!("{e:#}")))?;
+        let unarchived = self.set_archived(&session, false, false)? || deleted;
         Ok(json!({"sessionId": session.id, "unarchived": unarchived, "rehydrated": rehydrated}))
     }
 }
@@ -493,6 +497,6 @@ fn append_line(path: &std::path::Path, taken: &Taken) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "session_lifecycle_tests.rs"]
 mod tests;

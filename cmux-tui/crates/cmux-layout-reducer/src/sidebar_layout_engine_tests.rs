@@ -41,6 +41,7 @@ fn layout(sections: Vec<Value>, options: Value) -> Layout {
     .expect("request");
     match respond(&request) {
         Reply::Make(layout) => *layout,
+        other => panic!("not a layout: {other:?}"),
     }
 }
 
@@ -263,6 +264,46 @@ fn a_collapsed_group_hides_its_whole_subtree() {
     assert!(row(&l, &g("g_leaf")).is_none());
     assert!(row(&l, &w("a1")).is_none());
     assert!(row(&l, &w("a2")).is_some());
+}
+
+/// A collapsed group is its header alone, whichever workspace is active. `revealedWorkspaces` (the members an
+/// earlier rule kept drawing) is no option any more: a request that still carries it is read, and it changes nothing.
+#[test]
+fn a_collapsed_group_draws_no_member() {
+    let sections = || {
+        let shut = json!({"group": {"id": "shut", "name": "shut", "isCollapsed": true,
+                                    "workspaces": [ws("m0"), ws("m1"), ws("m2")]}});
+        vec![machine("local", "local", vec![shut, loose("after")])]
+    };
+    for options in [
+        json!({}),
+        json!({"activeWorkspaceId": "m1"}),
+        json!({"activeWorkspaceId": "after"}),
+        json!({"activeWorkspaceId": "m1", "revealedWorkspaces": {"shut": ["m0", "m2"]}}),
+    ] {
+        let l = layout(sections(), options.clone());
+        assert_eq!(keys(&l), [g("shut"), w("after")], "{options}");
+        assert!(row(&l, &g("shut")).is_some_and(|r| r.is_collapsed && r.child_count == 3));
+    }
+}
+
+/// A group of one member named as the group draws that member's row in the header's place while it is open. Collapsed,
+/// it draws its header like any other group, the active member too.
+#[test]
+fn a_collapsed_group_of_one_draws_its_header() {
+    let solo = |collapsed: bool| {
+        let group = json!({"group": {"id": "solo", "name": "solo", "isCollapsed": collapsed,
+                                     "workspaces": [ws("solo")]}});
+        vec![machine("local", "local", vec![group])]
+    };
+    let open = layout(solo(false), json!({"activeWorkspaceId": "solo"}));
+    assert_eq!(keys(&open), [w("solo")]);
+    assert!(row(&open, &w("solo")).is_some_and(|r| r.stands_for_group));
+    for options in [json!({}), json!({"activeWorkspaceId": "solo"})] {
+        let shut = layout(solo(true), options.clone());
+        assert_eq!(keys(&shut), [g("solo")], "{options}");
+        assert!(row(&shut, &g("solo")).is_some_and(|r| r.is_collapsed && !r.stands_for_group));
+    }
 }
 
 #[test]
@@ -530,4 +571,41 @@ fn same(a: &Value, b: &Value) -> bool {
         }
         _ => a == b,
     }
+}
+
+// MARK: - Group by Folder
+
+fn in_folder(id: &str, folder: Option<&str>) -> Value {
+    let mut w = ws(id);
+    if let Some(folder) = folder {
+        w["folder"] = json!(folder);
+    }
+    json!({"workspace": w})
+}
+
+#[test]
+fn folder_headers_then_no_folder_last() {
+    let sections =
+        vec![machine("local", "local", vec![in_folder("a", None), in_folder("b", Some("/src"))])];
+    let l = layout(sections, json!({"grouping": {"by": "folder"}}));
+    assert_eq!(
+        keys(&l),
+        [
+            json!({"folder": [{"machine": "local"}, "/src"]}),
+            w("b"),
+            json!({"folder": [{"machine": "local"}, ""]}),
+            w("a"),
+        ]
+    );
+}
+
+#[test]
+fn folderless_ungrouped_draws_the_no_folder_rows_with_no_header() {
+    let sections =
+        vec![machine("local", "local", vec![in_folder("a", None), in_folder("b", Some("/src"))])];
+    let l = layout(sections, json!({"grouping": {"by": "folder", "folderlessUngrouped": true}}));
+    assert_eq!(keys(&l), [json!({"folder": [{"machine": "local"}, "/src"]}), w("b"), w("a")]);
+    let a = row(&l, &w("a")).expect("a");
+    let b = row(&l, &w("b")).expect("b");
+    assert_eq!(a.y, b.y + b.height + 2.0, "no slot where the header was");
 }

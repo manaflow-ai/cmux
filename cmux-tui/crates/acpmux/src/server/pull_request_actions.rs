@@ -362,7 +362,7 @@ async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
                 .ok_or_else(|| error("pr.head_required", "Read the full PR head before acting"))?,
         )
     };
-    let cwd = session.meta().cwd;
+    let cwd = session.read_meta(|m| m.cwd.clone());
     let pr = snapshot(&cwd).await?;
     verify(&pr, url, head)?;
     if action == "arm" {
@@ -386,6 +386,6 @@ async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "pull_request_actions/tests.rs"]
 mod tests;

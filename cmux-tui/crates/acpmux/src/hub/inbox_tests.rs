@@ -1,7 +1,42 @@
+#![cfg(acpmux_tests_hub)]
 //! The inbox's pure parts (`inbox.rs`): threads, what it takes, what wakes a chat, the notice.
 
 use super::*;
 use crate::hub::inbox::admit::notice_waited;
+
+impl Item {
+    /// Message `prompt_id` from agent `from`, that a notice carries now.
+    pub(in crate::hub) fn carried(prompt_id: &str, from: &str, text: &str) -> Self {
+        Self {
+            surge_held: false,
+            verdict: None,
+            prompt_id: prompt_id.to_owned(),
+            notice: None,
+            answered: None,
+            thread: format!("from:{from}"),
+            from: from.to_owned(),
+            from_session: None,
+            asker: None,
+            sender: crate::prompt_provenance::sender_record(None, None, None).into(),
+            class: PromptClass::Result,
+            report: false,
+            waited: false,
+            gather: false,
+            supersede: None,
+            watch_due: false,
+            at: now_ms(),
+            within: None,
+            text: text.to_owned(),
+            details: None,
+            tool_notice: None,
+            fire: false,
+            noticed: true,
+            read: false,
+            answer: None,
+            reader: None,
+        }
+    }
+}
 
 #[test]
 fn fyi_flush_is_a_fifteen_minute_austerity_window() {
@@ -36,11 +71,13 @@ fn item(
         from: from.to_owned(),
         from_session: None,
         asker: None,
-        sender: Value::Null,
+        sender: Value::Null.into(),
         class,
         report: false,
         waited: false,
         gather: false,
+        supersede: None,
+        watch_due: false,
         at,
         within: None,
         text: text.to_owned(),
@@ -173,11 +210,12 @@ fn the_inbox_takes_another_agents_text_only() {
 
 #[test]
 fn only_a_plain_send_goes_to_the_inbox() {
-    assert!(plain_send(false, false, false, false), "from this host or a peer's forward");
-    assert!(!plain_send(true, false, false, false), "a team message");
-    assert!(!plain_send(false, true, false, false), "a correction under a supersede key");
-    assert!(!plain_send(false, false, true, false), "a steer-only send");
-    assert!(!plain_send(false, false, false, true), "a cmux agent message");
+    assert!(plain_send(false, false, false, false, false), "from this host or a peer's forward");
+    assert!(!plain_send(true, false, false, false, false), "a team message");
+    assert!(!plain_send(false, true, false, false, false), "a correction under a supersede key");
+    assert!(plain_send(false, true, false, false, true), "a tool's notice under a supersede key");
+    assert!(!plain_send(false, false, true, false, false), "a steer-only send");
+    assert!(!plain_send(false, false, false, true, false), "a cmux agent message");
     assert!(plain_kind(None));
     assert!(plain_kind(Some(&json!({"kind": "session_message"}))));
     assert!(plain_kind(Some(&json!({"kind": "agent_message"}))));
@@ -403,7 +441,7 @@ fn trim_lets_go_only_of_answered_read_messages_and_remembers_them() {
         (i.noticed, i.read) = (true, true);
         // The first two are answered; the third went in with no answer yet (its notice runs).
         if n < 2 {
-            i.answered = Some(Ok(json!({"stopReason": "end_turn"})));
+            i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
         }
         inbox.items.push(i);
     }
@@ -411,6 +449,92 @@ fn trim_lets_go_only_of_answered_read_messages_and_remembers_them() {
     assert_eq!(inbox.items.len(), KEEP + 1, "only the answered ones go");
     assert!(inbox.trimmed.contains("m-0") && inbox.trimmed.contains("m-1"));
     assert!(inbox.items.iter().any(|i| i.prompt_id == "m-2"));
+}
+
+#[test]
+fn trim_lets_go_of_answered_noticed_messages_never_read_past_the_bound() {
+    // A chat whose notices carried its messages into turns that ended, few of them read: none
+    // was let go, so its inbox and its point grew with every message.
+    let mut inbox = Inbox::default();
+    for n in 0..KEEP * 4 {
+        let mut i = item(&format!("m-{n}"), "from:a", "a", PromptClass::Result, n as u64, "x");
+        i.noticed = true;
+        // All but the last are answered; one errored notice keeps its message to go in again.
+        if n + 1 < KEEP * 4 {
+            i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
+        }
+        if n == 7 {
+            i.answered = Some(Err(RpcError::internal("the agent died")).into());
+        }
+        inbox.items.push(i);
+    }
+    trim(&mut inbox);
+    assert_eq!(inbox.items.len(), KEEP, "the bound holds for unread answered messages");
+    assert!(inbox.trimmed.contains("m-0"), "the oldest go first");
+    assert!(inbox.items.iter().any(|i| i.prompt_id == "m-7"), "an errored notice's message stays");
+    let last = format!("m-{}", KEEP * 4 - 1);
+    assert!(inbox.items.iter().any(|i| i.prompt_id == last), "an unanswered one stays");
+}
+
+#[test]
+fn trim_lets_go_of_read_ones_before_unread_ones() {
+    let mut inbox = Inbox::default();
+    for n in 0..KEEP + 2 {
+        let mut i = item(&format!("m-{n}"), "from:a", "a", PromptClass::Result, n as u64, "x");
+        i.noticed = true;
+        i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
+        // Two read ones, newest of all: they go before the older unread ones.
+        i.read = n >= KEEP;
+        inbox.items.push(i);
+    }
+    trim(&mut inbox);
+    assert_eq!(inbox.items.len(), KEEP);
+    assert!(inbox.items.iter().all(|i| !i.read), "the read ones went first");
+}
+
+/// Under duress: the inbox of one chat fed 20,000 messages, each carried by a notice that
+/// ended, a few read. Before the fix it held every unread one; after, at most [`KEEP`].
+#[test]
+fn inbox_stays_flat_under_a_long_run_of_answered_notices() {
+    let mut inbox = Inbox::default();
+    let mut peak = 0usize;
+    let text = "y".repeat(1024);
+    for n in 0..20_000u64 {
+        let mut i = item(&format!("m-{n}"), "from:a", "a", PromptClass::Result, n, &text);
+        i.noticed = true;
+        i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
+        i.read = n % 50 == 0;
+        inbox.items.push(i);
+        trim(&mut inbox);
+        peak = peak.max(inbox.items.len());
+    }
+    let bytes: usize = inbox.items.iter().map(|i| i.text.len()).sum();
+    eprintln!(
+        "inbox duress: 20000 answered notices, peak {peak} items, end {} items, {bytes} text bytes",
+        inbox.items.len()
+    );
+    assert!(peak <= KEEP + 1, "peak {peak} items");
+    assert!(bytes <= KEEP_BYTES);
+}
+
+#[test]
+fn trim_bounds_a_chats_text_bytes_not_only_its_count() {
+    let mut inbox = Inbox::default();
+    let big = "x".repeat(KEEP_BYTES / 4);
+    for n in 0..10 {
+        let mut i = item(&format!("m-{n}"), "from:a", "a", PromptClass::Result, n as u64, &big);
+        (i.noticed, i.read) = (true, true);
+        // The last two are not answered yet: they stay however many bytes the rest hold.
+        if n < 8 {
+            i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
+        }
+        inbox.items.push(i);
+    }
+    trim(&mut inbox);
+    let bytes: usize = inbox.items.iter().map(|i| i.text.len()).sum();
+    assert!(bytes <= KEEP_BYTES, "kept {bytes} bytes of text");
+    assert!(inbox.trimmed.contains("m-0"), "the oldest answered one went first");
+    assert!(inbox.items.iter().any(|i| i.prompt_id == "m-9"));
 }
 
 #[test]
@@ -540,6 +664,7 @@ async fn inbox_accepts_a_new_notice_while_configuration_is_being_written() {
         "acpmux",
         PromptClass::Result,
         true,
+        None,
         None,
         None,
         false,
@@ -1112,7 +1237,7 @@ fn a_relayed_sender_is_named_plainly_and_its_preview_is_the_message() {
         1,
         &relayed_text("7f70dca3", name, &long),
     );
-    a.sender = verified;
+    a.sender = verified.into();
     let mut b = item(
         "p2",
         "declared:gcp-codex-swarm-05/cloud-start-matrix",
@@ -1121,7 +1246,7 @@ fn a_relayed_sender_is_named_plainly_and_its_preview_is_the_message() {
         2,
         &relayed_text("56d7d1c5", "gcp-codex-swarm-05/cloud-start-matrix", "matrix green"),
     );
-    b.sender = declared;
+    b.sender = declared.into();
     let (text, parts) = render(&[&a, &b]);
     // What the agent reads: the label in a message's text, and a declared sender said so.
     assert!(
@@ -1204,7 +1329,7 @@ mod agent_messaging {
         // Waiting on its send: this turn's reply goes back to it.
         let mut asked = item("p1", "from:claude-17", "claude-17", PromptClass::Question, 1, "2+2?");
         asked.from_session = Some("s-lead".into());
-        asked.sender = sender.clone();
+        asked.sender = sender.clone().into();
         let (tx, _rx) = tokio::sync::watch::channel(None);
         asked.answer = Some(tx);
         // Its caller reads the reply (`send --wait`) and is still connected.
@@ -1273,7 +1398,7 @@ async fn an_opened_thread_names_its_senders_plainly_for_the_transcript() {
     let session = hub.resolve("inbox-open").unwrap();
     let declared = crate::prompt_provenance::named_sender("dot", "inbox-open");
     let mut message = item("p1", "declared:dot", "dot", PromptClass::Result, 1, "hello");
-    message.sender = crate::prompt_provenance::sender_record(Some(&declared), None, None);
+    message.sender = crate::prompt_provenance::sender_record(Some(&declared), None, None).into();
     session.inbox().items.push(message);
     let thread = hub.inbox_thread(&session, "declared:dot", false);
     let m = &thread["messages"][0];
@@ -1302,7 +1427,7 @@ fn a_peers_forward_of_an_unclassified_relay_message_goes_to_the_inbox_and_wakes_
         json!({"type": "text", "text": "[message 29188b72f511 from gcp-agent-lane-9/civ2-bench-labels (an agent, not Leo), relayed by the lane-gh broker; its text ends at \"[end of message 29188b72f511]\"]\n\nno merge SHA yet\n\n[end of message 29188b72f511]"}),
     ];
     // `server/requests.rs` gives a peer's forward the inbox as it gives a local send.
-    assert!(plain_send(false, false, false, false));
+    assert!(plain_send(false, false, false, false, false));
     assert!(plain_kind(Some(&provenance)));
     assert_eq!(
         super::super::digest::agent_sender(Some(&provenance), None).as_deref(),
@@ -1352,7 +1477,7 @@ fn an_inbox_line_names_a_sender_by_its_given_name() {
     let from = "studio-mac/claude-sr2-coord-old";
     assert_eq!(display_sender(&sender, from), "Mango · studio-mac/claude-sr2-coord-old");
     let mut mango = item("p1", "from:coord-old-id", from, PromptClass::Fyi, 1, "PR is green");
-    mango.sender = sender;
+    mango.sender = sender.into();
     let (text, _) = render(&[&mango]);
     assert!(text.contains("from Mango · studio-mac/claude-sr2-coord-old"), "{text}");
     // No given name: the old line.
@@ -1518,7 +1643,7 @@ fn the_one_pass_trim_lets_go_of_what_the_removing_loop_did() {
                 match n % stride {
                     0 => {
                         (i.noticed, i.read) = (true, true);
-                        i.answered = Some(Ok(Value::Null));
+                        i.answered = Some(Ok(Value::Null).into());
                     }
                     1 => i.surge_held = n % 2 == 0,
                     _ => i.read = true,
@@ -1633,6 +1758,21 @@ async fn fifty_messages_to_a_cold_large_idle_chat_go_in_as_one_notice_at_its_bat
     session.inbox().items.push(item("q1", "t", "lane", PromptClass::Question, at, "which?"));
     hub.inbox_review(&session);
     assert!(tried(&session), "a question wakes a cold chat at once");
+
+    // A time watch's wake to a cold chat (`cold_wake.rs` `due_wake`): it was due when it came,
+    // so it waits no cold batch and opens none. Before, it waited the whole 5-minute window
+    // (lane VM, 2026-11-29: watch due 09:00:07Z, `cold wake batch opened window_ms=300000`,
+    // its turn at 09:05:11Z).
+    let (hub, session) = hub_with_chat("cold-due");
+    cold(&session, now - 40 * 60_000);
+    let mut it = item("d1", "t", "timer-watch", PromptClass::Result, at, "due");
+    it.report = true;
+    it.watch_due = true;
+    session.inbox().items.push(it);
+    hub.inbox_review(&session);
+    assert!(tried(&session), "a due watch wake wakes a cold chat after the burst window");
+    assert!(session.cold_batch.lock().unwrap().is_none(), "and opens no cold batch");
+    super::cold_wake::KNOBS_FOR_TEST.with(|k| k.set(None));
 }
 
 // The page rule (`inbox_page_rule.rs`, RFD 0041 slice 1): in a chat on the coordinator list only
@@ -2149,7 +2289,7 @@ fn the_ls_row_counts_new_messages_past_their_deadline_and_names_the_soonest() {
 /// A warm idle chat holds a report for [`WARM_HOLD_MS`] so what else comes goes in with it as one
 /// turn; a blocker, a fire notice and a message from its delegator still wake after the 2 s
 /// burst window, and a held report wakes the chat once it is [`WARM_HOLD_MS`] old. Leo,
-/// 2026-11-26: "us not getting fucking swamped by our own fucking wake-ups, our own tool calls".
+/// 2026-11-26: "us not getting swamped by our own wake-ups, our own tool calls".
 #[tokio::test]
 async fn a_warm_idle_chat_holds_a_report_for_company_and_blockers_still_wake() {
     let burst = now_ms().saturating_sub(WAKE_DEBOUNCE_MS + 1);
@@ -2400,6 +2540,7 @@ async fn a_named_fyi_that_waited_does_not_wake_an_idle_chat() {
             PromptClass::Fyi,
             given,
             None,
+            None,
             Some(&provenance),
             false,
             false,
@@ -2425,6 +2566,60 @@ async fn a_named_fyi_that_waited_does_not_wake_an_idle_chat() {
     assert!(!notice_waited(PromptClass::Fyi, false, None));
 }
 
+/// A program's FYI the lane-gh broker relayed with no class rides along even when a peer's
+/// outbox resent it (`ride_along::program_fyi_waits_quiet`): before, `notice_waited` took the
+/// resend for a possible question and woke the idle chat at once, 120 of 224 program FYIs in a
+/// day on one lane VM. An agent's unclassed message that waited still wakes (#55196), and so does
+/// a program's question.
+#[tokio::test]
+async fn a_programs_unclassed_fyi_that_waited_rides_along() {
+    let (hub, session) = hub_with_chat("program-waited");
+    for (id, from_name, class, wakes_expected) in [
+        ("program-fyi", "coord-host/coord-successor", PromptClass::Fyi, false),
+        ("agent-fyi", "vm-5/desk-b", PromptClass::Fyi, true),
+        ("program-question", "coord-host/coord-successor", PromptClass::Question, true),
+    ] {
+        let blocks = [json!({"type": "text", "text": id})];
+        let mut provenance = crate::prompt_provenance::named_sender(from_name, &session.id);
+        provenance
+            .set("fromRelay", json!({"by": "lane-gh", "machine": "vm-5", "session": "desk-b"}));
+        provenance.set(crate::prompt_provenance::WAITED, json!(true));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut accept = |notice| tx.send(notice).unwrap();
+        let given = class != PromptClass::Fyi;
+        let prompt = hub.inbox_accept(
+            &session,
+            &blocks,
+            "test",
+            id,
+            from_name,
+            class,
+            given,
+            None,
+            None,
+            Some(&provenance),
+            false,
+            false,
+            None,
+            &mut accept,
+        );
+        tokio::pin!(prompt);
+        tokio::select! {
+            result = &mut prompt => { result.expect("delivered"); }
+            ack = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()) => {
+                assert_eq!(ack.expect("bounded acceptance").expect("accepted")["promptId"], id);
+            }
+        }
+        let meta = session.meta();
+        let inbox = session.inbox();
+        let item = inbox.items.iter().find(|i| i.prompt_id == id).expect("in the inbox");
+        assert_eq!(wakes(&meta, item), wakes_expected, "{id}: wakes");
+        if id == "program-fyi" {
+            assert!(item.rides_along(), "a program's waited FYI rides along");
+        }
+    }
+}
+
 #[path = "inbox_cold_restart_tests.rs"]
 mod cold_restart;
 
@@ -2445,4 +2640,71 @@ fn notices_refused_in_a_row_back_off_to_an_hour() {
     assert_eq!(waits[9], admit::REFUSED_RETRY_MAX_MS, "{waits:?}");
     inbox.refusals = u32::MAX;
     assert_eq!(admit::refused_retry_at(&inbox), 1_000 + admit::REFUSED_RETRY_MAX_MS);
+}
+
+/// A notice its agent answers `unknown session` (the agent lost the chat's conversation) is not
+/// answered: its messages wait again on the refused backoff. Any other error still answers them.
+#[tokio::test]
+async fn a_notice_the_agent_lost_its_conversation_for_waits_again() {
+    for (error, lost) in [
+        (RpcError::new(-32602, "unknown session 01a25234-3441"), true),
+        (RpcError::internal("the agent died"), false),
+    ] {
+        let (hub, session) = hub_with_chat(if lost { "lost-conv" } else { "died-conv" });
+        let notice = "inbox-notice-lost";
+        {
+            let mut inbox = session.inbox();
+            let mut it = item("p1", "t", "other", PromptClass::Result, now_ms(), "please review");
+            it.noticed = true;
+            inbox.items.push(it);
+            inbox.written.push(notice.to_owned());
+        }
+        assert_eq!(agent_lost_conversation(&Err(error.clone())), lost);
+        hub.notice_done(&session, notice, &["p1".to_owned()], Err(error));
+        let inbox = session.inbox();
+        let p1 = inbox.items.iter().find(|i| i.prompt_id == "p1").expect("kept");
+        assert_eq!(p1.answered.is_none(), lost, "lost: {lost}");
+        assert_eq!(!p1.noticed, lost, "lost: {lost}");
+        assert_eq!(inbox.refusals, u32::from(lost));
+    }
+}
+
+/// A notice whose turn is cut is held by the automatic continuation, then answered by that
+/// continuation's result rather than by the first transport error.
+#[tokio::test]
+async fn a_notice_waits_for_its_automatic_continuation() {
+    let (hub, session) = hub_with_chat("retry-notice");
+    let notice = "inbox-notice-retry";
+    {
+        let mut inbox = session.inbox();
+        let mut it = item("p1", "t", "other", PromptClass::Result, now_ms(), "please review");
+        it.noticed = true;
+        inbox.items.push(it);
+        inbox.written.push(notice.to_owned());
+        inbox.carrying.push(Carry {
+            notice: notice.to_owned(),
+            ids: vec!["p1".to_owned()],
+            steer: false,
+            waiters: Vec::new(),
+        });
+    }
+    hub.set_ending_for_test(&session, Some("cut"));
+    let cut = RpcError::internal("stream disconnected");
+    hub.notice_done(&session, notice, &["p1".to_owned()], Err(cut));
+    {
+        let inbox = session.inbox();
+        assert!(inbox.written.iter().any(|id| id == notice));
+        assert!(inbox.carrying.iter().any(|carry| carry.notice == notice));
+        assert!(inbox.items[0].answered.is_none());
+    }
+
+    hub.set_ending_for_test(&session, None);
+    hub.inbox_auto_resume_done(&session, notice, Ok(json!({"stopReason": "end_turn"})));
+    let inbox = session.inbox();
+    assert!(inbox.written.is_empty());
+    assert!(inbox.carrying.is_empty());
+    assert_eq!(
+        inbox.items[0].answered.as_ref().unwrap().as_ref().as_ref().unwrap()["stopReason"],
+        "end_turn"
+    );
 }

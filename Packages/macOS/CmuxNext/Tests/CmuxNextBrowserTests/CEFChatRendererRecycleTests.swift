@@ -82,9 +82,11 @@ import Testing
         #expect(CEFChatRendererRecycle.decide(pages, personIdle: true, shuttingDown: true) == .skip("shutting down"))
     }
 
-    @Test func onlySparesIsNothingToWin() {
-        #expect(CEFChatRendererRecycle.decide([.spare, .spare], personIdle: true, shuttingDown: false) == .skip("no chat page"))
-        #expect(CEFChatRendererRecycle.decide([], personIdle: true, shuttingDown: false) == .skip("no chat page"))
+    @Test func onlySparesStillRecycles() {
+        // Only spares left (the New Tab spare, the reserved Cmd-N page): the released chats' memory is still there.
+        #expect(CEFChatRendererRecycle.decide([.spare, .spare], personIdle: true, shuttingDown: false) == .recycle(release: [], show: []))
+        #expect(CEFChatRendererRecycle.decide([.spare, .spare], personIdle: false, shuttingDown: false) == .skip("the person is using the app"))
+        #expect(CEFChatRendererRecycle.decide([], personIdle: true, shuttingDown: false) == .skip("no page"))
     }
 
     @Test func tabPagesFollowTheHiddenPagePolicy() {
@@ -92,5 +94,43 @@ import Testing
         #expect(CEFChatRendererRecycle.tabPage(key: "n", newTab: true, reservedUntouched: false, exemption: nil, shown: false) == .keeps("a New Tab page"))
         #expect(CEFChatRendererRecycle.tabPage(key: "c", newTab: false, reservedUntouched: false, exemption: "agentTurnsUnknown", shown: true) == .keeps("agentTurnsUnknown"))
         #expect(CEFChatRendererRecycle.tabPage(key: "c", newTab: false, reservedUntouched: false, exemption: nil, shown: true) == .idleChat(key: "c", shown: true))
+    }
+
+    /// Leo, 2026-11-29: "every now and then the entire chat re-renders". A chat he only reads (no input for 30 s)
+    /// is in sight: it keeps the renderer, so the recycle waits until it is out of sight and never rebuilds it.
+    @Test func aChatInSightDefersTheRecycle() {
+        let reading = CEFChatRendererRecycle.tabPage(key: "c", newTab: false, reservedUntouched: false, exemption: nil, shown: true, inSight: true)
+        #expect(reading == .keeps(CEFChatRendererRecycle.inSightReason))
+        let idleAway = CEFChatRendererRecycle.personIdle(secondsSinceInput: 120, appActive: false)
+        #expect(CEFChatRendererRecycle.decide([reading, .idleChat(key: "b", shown: false)], personIdle: idleAway, shuttingDown: false)
+            == .skip(CEFChatRendererRecycle.inSightReason))
+        // Out of sight (an occluded or miniaturized window): still recycled, and built again after.
+        let covered = CEFChatRendererRecycle.tabPage(key: "c", newTab: false, reservedUntouched: false, exemption: nil, shown: true, inSight: false)
+        #expect(CEFChatRendererRecycle.decide([covered], personIdle: true, shuttingDown: false) == .recycle(release: ["c"], show: ["c"]))
+    }
+
+    @Test func compressedRendererFootprintCountsTowardRecycleBound() {
+        // Hidden renderer on macOS with compressed pages: 95 MB RSS, 1516 MB physical footprint.
+        let measured = ChromiumHelperProcess.memoryBytes(resident: UInt64(95 * mb), footprint: UInt64(1516 * mb))
+        #expect(measured == 1516 * mb)
+        var state = CEFChatRendererRecycle()
+        let due = state.isDue(renderer: 81, resident: measured, now: .now, live: [81])
+        #expect(due)
+        // When resident exceeds footprint, the larger value is still used.
+        #expect(ChromiumHelperProcess.memoryBytes(resident: UInt64(600 * mb), footprint: UInt64(400 * mb)) == 600 * mb)
+    }
+
+    @Test func perRendererSkipsAllowCheckingOtherChatRenderersAndSettledPicksFreshRenderer() {
+        #expect(CEFChatRendererRecycle.isPerRendererSkip(CEFChatRendererRecycle.inSightReason))
+        #expect(CEFChatRendererRecycle.isPerRendererSkip("agentBusy"))
+        #expect(CEFChatRendererRecycle.isPerRendererSkip("a New Tab page"))
+        #expect(!CEFChatRendererRecycle.isPerRendererSkip("shutting down"))
+        #expect(!CEFChatRendererRecycle.isPerRendererSkip("the person is using the app"))
+        // Recycling renderer 32 while renderer 6 stays alive: fresh renderer 99 is selected, never 6.
+        #expect(CEFChatRendererRecycle.settledRenderer(live: [6, 99], before: [6, 32]) == 99)
+        // If no fresh renderer spawned yet and another old renderer still lives, do not corrupt its baseline.
+        #expect(CEFChatRendererRecycle.settledRenderer(live: [6], before: [6, 32]) == nil)
+        // Single-renderer fallback still settles when only one renderer exists.
+        #expect(CEFChatRendererRecycle.settledRenderer(live: [6], before: [6]) == 6)
     }
 }

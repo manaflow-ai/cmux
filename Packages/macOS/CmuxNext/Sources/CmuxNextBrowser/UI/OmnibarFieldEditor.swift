@@ -34,6 +34,13 @@ final class OmnibarFieldEditor: NSTextView {
     private var isChangingText = false
     private var isPasting = false
     private var kind: OmnibarState.EditKind = .insert
+    /// The fade over the hidden ends of an address longer than the field (`OmnibarFieldEditor+Overflow`): a mask on
+    /// the layer of the field that edits, `fadedLayer`, while an end is hidden.
+    let overflowFade = CAGradientLayer()
+    weak var fadedLayer: CALayer?
+    var isUpdatingFade = false
+    /// Inside `mouseDown`'s tracking: the selection changes there are the pointer's (`settleLine`).
+    var isTrackingMouse = false
 
     convenience init() {
         self.init(frame: .zero)
@@ -97,6 +104,7 @@ final class OmnibarFieldEditor: NSTextView {
         isChangingText = false
         // Posts NSText.didChangeNotification: the field's delegate reports it.
         super.didChangeText()
+        settleLine()
     }
 
     /// The kind of the edit that just finished.
@@ -123,15 +131,28 @@ final class OmnibarFieldEditor: NSTextView {
     }
 
     override func paste(_ sender: Any?) {
-        isPasting = true
-        defer { isPasting = false }
-        super.paste(sender)
+        pasteSanitized()
     }
 
     override func pasteAsPlainText(_ sender: Any?) {
+        pasteSanitized()
+    }
+
+    /// Sanitizes pasted text as Chromium `omnibox::SanitizeTextForPaste` does
+    /// (joining wrapped URLs, trimming ends, stripping `javascript:` schemes).
+    private func pasteSanitized() {
+        let string = pasteboard.string(forType: .string)
+        let raw = string?.isEmpty == false ? string : NSURL(from: pasteboard)?.absoluteString
+        guard isEditable, let raw, !raw.isEmpty else { return }
+        let cleaned = OmnibarRules.sanitizedForPaste(raw)
+        guard !cleaned.isEmpty else { return }
+        if hasMarkedText() {
+            unmarkText()
+            inputContext?.discardMarkedText()
+        }
         isPasting = true
         defer { isPasting = false }
-        super.pasteAsPlainText(sender)
+        insertText(cleaned, replacementRange: NSRange(location: NSNotFound, length: 0))
     }
 
     /// The text container's origin, never left of the inset. For a line wider than its clip view AppKit moves the
@@ -147,8 +168,28 @@ final class OmnibarFieldEditor: NSTextView {
     /// For a line wider than the field AppKit clamps the clip view to its document and moves the text container 2 pt
     /// left, which put a long address 5 pt left of its resting place on focus and back on blur (Lawrence 2026-11-20).
     override func scrollRangeToVisible(_ range: NSRange) {
-        guard range.location == 0 else { return super.scrollRangeToVisible(range) }
+        guard range.location == 0 else {
+            super.scrollRangeToVisible(range)
+            return settleLine()
+        }
         scrollToLineStart()
+    }
+
+    /// As wide as the line where this editor draws it (`widthHoldingTheLine`), so the address's end and the caret
+    /// after its last letter show (Lucas 2026-12-05).
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(NSSize(width: widthHoldingTheLine(newSize.width), height: newSize.height))
+        updateOverflowFade()
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if superview == nil { dropOverflowFade() } else { updateOverflowFade() }
+    }
+
+    override func layout() {
+        super.layout()
+        updateOverflowFade()
     }
 
     /// Moves the clip view so the text container's origin lands on the field's title rect, where
@@ -158,14 +199,21 @@ final class OmnibarFieldEditor: NSTextView {
         guard let clip = superview as? NSClipView, let field = delegate as? NSTextField, let cell = field.cell else { return }
         let start = convert(textContainerOrigin, to: field).x
         let shift = start - cell.titleRect(forBounds: field.bounds).minX
-        guard abs(shift) > 0.01 else { return }
+        guard abs(shift) > 0.01 else { return updateOverflowFade() }
         clip.setBoundsOrigin(NSPoint(x: clip.bounds.origin.x + shift, y: clip.bounds.origin.y))
         field.needsDisplay = true
+        updateOverflowFade()
     }
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
-        if !stillSelecting, ranges.count == 1, ranges[0].rangeValue.location == 0 { scrollToLineStart() }
+        if stillSelecting {
+            updateOverflowFade() // a drag past an end scrolls the line as it goes: the fade follows each step
+        } else if ranges.count == 1, ranges[0].rangeValue.location == 0 {
+            scrollToLineStart()
+        } else {
+            settleLine()
+        }
         // Drags report once, when they end; edits report through didChangeText.
         guard !stillSelecting, !isChangingText else { return }
         sink?.fieldEditorDidChange(kind: nil)
@@ -195,6 +243,8 @@ final class OmnibarFieldEditor: NSTextView {
         sink?.fieldEditorMouseDown(clickCount: event.clickCount, button: .left, word: word(at: event))
         probe?("editor.tracking")
         // Tracks the click or drag until mouse-up.
+        isTrackingMouse = true
+        defer { isTrackingMouse = false }
         super.mouseDown(with: event)
         probe?("editor.tracked")
         if event.omnibarDragged(to: NSApp.currentEvent) { sink?.fieldEditorMouseDragged() }
@@ -273,29 +323,67 @@ final class OmnibarFieldEditor: NSTextView {
 /// Inter at 14 pt the editor's baseline sits 1 pt below the cell's string drawing (-1 to +3 pt
 /// from 12 to 18 pt).
 final class AddressFieldCell: EditorAlignedTextFieldCell {
-    let editor = OmnibarFieldEditor()
+    private var editorStorage: OmnibarFieldEditor?
+    private weak var sink: (any OmnibarFieldEditorSink)?
+    private var probe: ((String) -> Void)?
+
+    /// The browser chrome creates its fields while restoring a window. Keep the
+    /// NSTextView subclass out of that path because AppKit may still hold the
+    /// dyld metadata lock while it builds the first window.
+    var editorIfCreated: OmnibarFieldEditor? { editorStorage }
+
+    func setSink(_ sink: (any OmnibarFieldEditorSink)?) {
+        self.sink = sink
+        editorStorage?.sink = sink
+    }
+
+    func setProbe(_ probe: ((String) -> Void)?) {
+        self.probe = probe
+        editorStorage?.probe = probe
+    }
 
     /// A long address fades out before the star and the toolbar buttons, as a tab's title fades before its edge
-    /// (`MarqueeLabel.fadeWidth`).
-    override var overflowFadeWidth: CGFloat { Metrics.space6 }
+    /// (`MarqueeLabel.fadeWidth`); in the tab row over a tab title's own length, beside the tabs.
+    override var overflowFadeWidth: CGFloat { controlView.map(BrowserTabRowField.isInTabRow) == true ? PaneTabRowFieldRow.titleFadeWidth : Metrics.space6 }
 
     /// No expansion tool tip: AppKit's hover window redrew a truncated address's whole text on top of the star and
     /// the toolbar buttons, off the field's own line, until a click (Lawrence 2026-11-20). The address fades instead.
     override func expansionFrame(withFrame cellFrame: NSRect, in view: NSView) -> NSRect { .zero }
 
-    override func fieldEditor(for controlView: NSView) -> NSTextView? { editor }
+    override func fieldEditor(for controlView: NSView) -> NSTextView? {
+        if editorStorage == nil {
+            let editor = OmnibarFieldEditor()
+            editor.sink = sink
+            editor.probe = probe
+            editorStorage = editor
+        }
+        return editorStorage
+    }
+
+    /// Match the editor's 2 pt padding while it is still deferred. Calling
+    /// `fieldEditor(for:)` from resting layout would defeat the deferral.
+    override func restLinePadding(for controlView: NSView) -> CGFloat? {
+        editorStorage?.textContainer?.lineFragmentPadding ?? 2
+    }
 }
 
 extension OmnibarInput.Disposition {
-    /// Cmd background tab, Shift-Cmd or Option foreground
-    /// tab, Shift new window.
+    /// Chromium `ComputeOpenDispositionFromModifiersAndLogToUma`:
+    /// Option or Shift-Cmd foreground tab, Cmd or Option-Shift background tab,
+    /// Shift new window.
     init(_ flags: NSEvent.ModifierFlags) {
-        let flags = flags.intersection([.command, .shift, .option])
-        if flags.contains(.command) {
-            self = flags.contains(.shift) ? .newForegroundTab : .newBackgroundTab
-        } else if flags.contains(.option) {
+        let shift = flags.contains(.shift)
+        let option = flags.contains(.option)
+        let command = flags.contains(.command)
+        if option && !shift {
             self = .newForegroundTab
-        } else if flags.contains(.shift) {
+        } else if shift && command {
+            self = .newForegroundTab
+        } else if option && shift {
+            self = .newBackgroundTab
+        } else if command && !shift {
+            self = .newBackgroundTab
+        } else if shift && !option {
             self = .newWindow
         } else {
             self = .currentTab

@@ -1,5 +1,6 @@
-import CmuxNextDesign
 public import AppKit
+import CmuxNextCompat
+import CmuxNextDesign
 
 /// One Mac Screen page tab (`MacScreenPages`): the home page, or one paired
 /// Mac's screen (`MacScreenPane`), in a view of its own. No browser engine,
@@ -43,12 +44,6 @@ public final class MacScreenTab {
         // Asked each time: the pane's target changes with its state (a card's button, the strip's, the screen).
         view.fill(with: pane.view, focus: { [weak pane] in pane?.focusTarget })
         if view.isShown { pane.resume() }
-    }
-
-    /// Nothing yet.
-    func showLoading() {
-        clear()
-        view.fill(with: nil, focus: { nil })
     }
 
     func rename(_ name: String) { pane?.model.name = name }
@@ -103,8 +98,28 @@ public final class MacScreenTabView: NSView {
         if hadKeyboard { FocusRoute(.system, "a Mac screen tab refilled").moveKeyboard(in: window, to: focusTarget) }
     }
 
+    /// The window said it is not on screen (minimized, fully covered, on another Space, the app hidden):
+    /// the tab counts as hidden, so its stream ends after the pane's hidden grace like a tab switched away
+    /// (Leo 2026-11-29: "also when i click away from it i hope it saves on resources and eventually reaps it?").
+    /// Set only by the window's own occlusion state, so a window never ordered front (tests) still shows.
+    private var occluded = false
+    private let windowVisibility = WindowVisibilityObserver()
+
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        occluded = false
+        // A window not ordered front yet reports no `.visible`: follow its changes, not its first answer.
+        var first = true
+        windowVisibility.observe(window) { [weak self] visible in
+            defer { first = false }
+            guard !first else { return }
+            self?.occlusionChanged(visible: visible)
+        }
+        updateShown()
+    }
+
+    func occlusionChanged(visible: Bool) {
+        occluded = !visible
         updateShown()
     }
 
@@ -119,7 +134,7 @@ public final class MacScreenTabView: NSView {
     }
 
     private func updateShown() {
-        let shown = window != nil && !isHiddenOrHasHiddenAncestor
+        let shown = window != nil && !isHiddenOrHasHiddenAncestor && !occluded
         guard shown != isShown else { return }
         isShown = shown
         onVisibilityChange?(shown)

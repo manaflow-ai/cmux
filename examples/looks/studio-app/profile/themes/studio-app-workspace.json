@@ -1,6 +1,6 @@
 {
   "name": "Thread workspace",
-  "description": "Black conversation canvas with a quiet sidebar and compact project rows.",
+  "description": "Black page, quiet sidebar, compact rows.",
   "appearance.sidebarSurface": "separate",
   "sidebar.border": true,
   "sidebar.borderWidth": 1,
@@ -16,7 +16,7 @@
   },
   "appearance.theme": "Builtin Dark",
   "appearance.appTheme": "followTerminal",
-  "appearance.chromeStyle": "flat-sidebar-line",
+  "appearance.chromeStyle": "flat",
   "appearance.accent": "theme",
   "colors": {
     "background": "#000000",

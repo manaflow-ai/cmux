@@ -15,6 +15,8 @@ import Foundation
 @MainActor
 public final class AgentSubagentPanes {
     private var tabs: [String: String] = [:]
+    /// The chat tab this tracker opens subagent panes beside (``chat(_:source:)``).
+    private var source: String?
     /// Every subagent this chat showed a pane for: an open nobody asked for runs once per subagent, so a page built
     /// again that takes a long-running subagent for new never brings back a pane the person closed (Leo, 2026-11-07:
     /// "it opened up the side sub-agent chat again"). The person's own open shows it again.
@@ -113,6 +115,8 @@ public final class AgentSubagentPanes {
         public var isOpen: (String) -> Bool
         /// Focuses tab `key`; `script` for a focus the user did not ask for (a refocus).
         public var focus: (_ key: String, _ script: Bool) -> Void
+        /// Re-reveals `turn` (`subagent:<id>`) in an already-open tab `key` when the subagent is clicked again.
+        public var reveal: (_ key: String, _ turn: String) -> Void
         /// Opens the subagent's tab where `decision` says, beside chat tab `chat` (its panes are
         /// ``RightColumnPlacement/Column`` keys); calls `created` with the new tab, then `finished`
         /// with whether it moved. False when nothing opened.
@@ -129,12 +133,14 @@ public final class AgentSubagentPanes {
         public var watchUser: (_ acted: @escaping @MainActor @Sendable () -> Void) -> () -> Void
 
         public init(isOpen: @escaping (String) -> Bool, focus: @escaping (String, Bool) -> Void,
+                    reveal: @escaping (_ key: String, _ turn: String) -> Void = { _, _ in },
                     place: @escaping (String, RightColumnPlacement.Decision<String>, @escaping @MainActor (String) -> Void, @escaping @MainActor (Bool) -> Void) -> Bool,
                     column: @escaping (String) -> RightColumnPlacement.Column = { _ in RightColumnPlacement.Column() },
                     again: @escaping (Request) -> Void, now: @escaping () -> ContinuousClock.Instant = { .now },
                     watchUser: @escaping (@escaping @MainActor @Sendable () -> Void) -> () -> Void) {
             self.isOpen = isOpen
             self.focus = focus
+            self.reveal = reveal
             self.place = place
             self.column = column
             self.again = again
@@ -150,6 +156,10 @@ public final class AgentSubagentPanes {
     /// subagent this chat already showed, and hands its turn to the next waiting request. False when nothing opened.
     public func open(_ agent: String, focus: Bool, asked: Bool? = nil, chat: String, hooks: Hooks) -> Bool {
         if let open = tab(for: agent, isOpen: hooks.isOpen) {
+            // Every open shows the subagent in its tab, not only that tab: its page may show the chat by now (Escape,
+            // a page built again), and a focus alone left the click looking like it did nothing (Leo, 2026-12-08: "me
+            // clicking the subagent does not show it"). Only the person's open (`focus`) also moves focus there.
+            hooks.reveal(open, Self.reveal(agent))
             if focus { hooks.focus(open, false) }
             return true
         }
@@ -198,7 +208,34 @@ extension AgentSubagentPanes {
     /// The tracker of source chat `source` on acpmux session `session`: a session can have several chat
     /// tabs, and each keeps its own remembered subagent tabs, so a click in one chat never reuses a tab
     /// opened beside another (and never pulls the person into another workspace).
-    public static func chat(_ session: String, source: String) -> AgentSubagentPanes { self.session("\(session):\(source)") }
+    public static func chat(_ session: String, source: String) -> AgentSubagentPanes {
+        let panes = self.session("\(session):\(source)")
+        panes.source = source
+        return panes
+    }
+
+    /// Subagent tab `own` goes back to the chat tab that opened it (Lucas, 2026-11-06: "close the subagent
+    /// tab, and bring them back to the open chat instead"): `focus` that tab, then `close` this one; the
+    /// chat stays open in its own tab, so the close never needs to ask. False when no tracker remembers
+    /// an opener, or its tab is gone (`exists`).
+    public static func back(from own: String, resolve: (String) -> String, exists: (String) -> Bool,
+                            focus: (String) -> Void, close: (String) -> Void) -> Bool {
+        // The opener's key as it is now: a chat tab that was provisional when it opened the split has its own key since.
+        guard let source = opener(ofTab: own, resolve: resolve).map(resolve), source != own, exists(source) else { return false }
+        focus(source)
+        close(own)
+        return true
+    }
+
+    /// The chat tab that opened subagent tab `key` (``chat(_:source:)``'s `source`), or nil when no
+    /// tracker remembers it. `resolve` maps a provisional tab key to the tab's key now.
+    public static func opener(ofTab key: String, resolve: (String) -> String) -> String? {
+        for panes in sessions.values {
+            guard let source = panes.source, panes.tabs.values.contains(where: { resolve($0) == key }) else { continue }
+            return source
+        }
+        return nil
+    }
 
     /// Whether a remembered subagent tab at `candidate` is still in the clicked chat's pane (`source`) or
     /// in one of the panes of its current right column (`column`). Pane keys are scoped to a daemon (a

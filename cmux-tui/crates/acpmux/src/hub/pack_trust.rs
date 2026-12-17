@@ -11,11 +11,23 @@
 //!
 //! The kept trust holds only while everything it was made from holds: the log's stamp
 //! ([`Store::log_stamp`], persisted in the chat's `STAMP`; a rewrite of lines already written
-//! bumps it), this daemon's build ([`crate::build_info::build`]: another build may write other
-//! lines for the same records, and an unstamped build is never trusted), and the sealed
-//! segments it covered, by a hash of their hashes, still the first segments of the manifest. A
-//! segment sealed after it was extended from it at the same stamp. Any failed seal, a purged or
-//! moved chat, and a history that arrived (`unpack_staged`) forget it, on disk too.
+//! bumps it), the lines version ([`LINES`]: the shape of the lines a pack is made of), and the
+//! sealed segments it covered, by a hash of their hashes, still the first segments of the
+//! manifest. A segment sealed after it was extended from it at the same stamp. Any failed seal,
+//! a purged or moved chat, and a history that arrived (`unpack_staged`) forget it, on disk too.
+//! The pack's own format (its params, its turn rule) is checked by `pack_after` and `pack_kept`,
+//! which pack whole when either differs.
+//!
+//! Not the daemon's build. It was: a trust held only for the build that checked it. Leo's
+//! NIGHTLY updates several times a day, and each update's daemon found every growing chat's
+//! trust another build's, packed it whole and checked every sealed segment against the log
+//! again. On his Mac on 2026-12-16, after a take-over by a new NIGHTLY, the daemon spent 12 of
+//! its first 16 minutes of CPU on it (`acpmux-pack-grow` busy in every sample), one chat at a
+//! time across 1.1 to 1.6 GB chats of 1,700 to 2,000 sealed segments. What a build changes in
+//! the lines is the display line acpmux stamps on a permission ask (`display_logged`), and a
+//! reader works that out again whenever it reads the record, whatever the line kept; a sealed
+//! segment made by an earlier build is a good pack of the log. A change to the lines a reader
+//! does not redo bumps [`LINES`], and every kept trust goes with it.
 //!
 //! The seal scratch folders in the pack store are named for their owner pid
 //! (`work-<pid>-<uuid>`), and one whose owner is gone, or one named before that and older than
@@ -34,8 +46,10 @@ const TRUST_FILE: &str = "checked.json";
 struct KeptTrust {
     /// The log's stamp the segments were checked at.
     stamp: u64,
-    /// The build that checked them.
-    build: String,
+    /// The [`LINES`] version they were checked at. A file an earlier build kept has none, and
+    /// holds lines of version 1 (it also names its `build`, read by nobody now).
+    #[serde(default = "lines_before_the_field")]
+    lines: u32,
     /// How many of the manifest's first segments, all sealed, were checked.
     sealed: usize,
     /// SHA-256 of their `raw_hash`es, one a line.
@@ -56,15 +70,20 @@ fn sealed_hash(manifest: &pack::Manifest, n: usize) -> Option<String> {
     Some(crate::sha256::sha256_hex(joined.as_bytes()))
 }
 
-/// Whether this build may keep trust across daemons: an unstamped build's lines are not known
-/// to be any other unstamped build's.
-fn build_kept() -> Option<&'static str> {
-    Some(crate::build_info::build()).filter(|b| *b != "unstamped")
+/// The version of the lines a pack is made of ([`Hub::write_lines`]) that a kept trust is good
+/// for. Bump it when a build writes other bytes for the same records and a reader of the pack
+/// does not work them out again as it reads (module docs); a display line on a permission ask
+/// is worked out again.
+const LINES: u32 = 1;
+
+/// The lines version of a kept trust written before it named one: [`LINES`] was 1 then.
+fn lines_before_the_field() -> u32 {
+    1
 }
 
 impl Hub {
     /// Whether chat `id`'s sealed segments in `store` are trusted at the log's stamp `stamp`:
-    /// checked by this daemon, or by an earlier one of this build whose trust still holds
+    /// checked by this daemon, or by an earlier one (of any build) whose trust still holds
     /// (module docs), which this daemon then holds too.
     pub(in crate::hub) fn pack_trusted(&self, id: &str, store: &pack::Store, stamp: u64) -> bool {
         if self.pack_checked.lock().unwrap_or_else(|e| e.into_inner()).get(id) == Some(&stamp) {
@@ -74,7 +93,7 @@ impl Hub {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<KeptTrust>(&bytes).ok());
         let Some(kept) = kept else { return false };
-        if kept.stamp != stamp || build_kept() != Some(kept.build.as_str()) {
+        if kept.stamp != stamp || kept.lines != LINES {
             return false;
         }
         let Ok(Some(manifest)) = pack::Manifest::load(store, id) else { return false };
@@ -97,8 +116,11 @@ impl Hub {
         self.pack_checked.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_owned(), stamp);
         let path = store.root().join(TRUST_FILE);
         let sealed = manifest.segments.iter().take_while(|s| s.sealed).count();
-        let kept = build_kept().zip(sealed_hash(manifest, sealed)).map(|(build, sealed_hash)| {
-            KeptTrust { stamp, build: build.to_owned(), sealed, sealed_hash }
+        let kept = sealed_hash(manifest, sealed).map(|sealed_hash| KeptTrust {
+            stamp,
+            lines: LINES,
+            sealed,
+            sealed_hash,
         });
         let written = match kept {
             Some(kept) => serde_json::to_vec(&kept)
@@ -115,23 +137,25 @@ impl Hub {
     /// Forgets the trust in chat `id`'s sealed segments, this daemon's and the kept one.
     pub(in crate::hub) fn forget_pack_trust(&self, id: &str) {
         self.pack_checked.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
-        if let Some(chat) = self.store.session_dir(id) {
+        // The path only (`session_path`): `session_dir` of a fork writes its whole history into
+        // it first, and a pack file is no record of the chat's.
+        if let Some(chat) = self.store.session_path(id) {
             let _ = crate::home_fs::remove_file(chat.join(PACK_DIR).join(TRUST_FILE));
         }
     }
 
-    /// Removes the seal scratch a gone daemon left in chat `id`'s pack store (module docs).
-    pub(in crate::hub) fn sweep_pack_work(&self, id: &str) {
-        let Some(chat) = self.store.session_dir(id) else { return };
-        sweep_pack_work_in(&chat.join(PACK_DIR));
-    }
-
-    /// [`Self::sweep_pack_work`] of every chat this daemon holds, at its start.
+    /// [`sweep_pack_work_in`] of every chat this daemon holds, at its start: the evicted ones
+    /// too, whose folders keep their pack stores (and whatever scratch a gone daemon left there).
+    /// The path only: a start's sweep of every chat through `session_dir` copied each fork's
+    /// whole history into the fork (`long_chat_tests`, a fork's Session Info copies none).
     pub(in crate::hub) fn sweep_all_pack_work(&self) {
-        let ids: Vec<String> =
+        let mut ids: Vec<String> =
             self.sessions.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+        ids.extend(self.evicted.rows().iter().map(|row| row.keys.id.clone()));
         for id in ids {
-            self.sweep_pack_work(&id);
+            if let Some(chat) = self.store.session_path(&id) {
+                sweep_pack_work_in(&chat.join(PACK_DIR));
+            }
         }
     }
 }
@@ -141,7 +165,7 @@ pub(in crate::hub) fn pack_work_dir(root: &Path) -> PathBuf {
     root.join(format!("work-{}-{}", std::process::id(), uuid::Uuid::now_v7().simple()))
 }
 
-/// [`Hub::sweep_pack_work`] of the pack store folder `dir`.
+/// Removes the seal scratch a gone daemon left in the pack store folder `dir` (module docs).
 pub(in crate::hub) fn sweep_pack_work_in(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
@@ -164,6 +188,6 @@ fn not_found_is_ok(error: std::io::Error) -> std::io::Result<()> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "pack_trust_tests.rs"]
 mod tests;

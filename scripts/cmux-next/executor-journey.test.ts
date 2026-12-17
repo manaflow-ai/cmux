@@ -1,10 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { guestCommand, parseGuest, phaseProblem, resultProblem, retryingExec, staleExecutorMachines } from "./executor-journey.ts";
+import { guestCommand, machineFailure, parseGuest, phaseProblem, resultProblem, retryingExec, staleExecutorMachines } from "./executor-journey.ts";
 import { STALE_JOURNEY_MS } from "./cloud-journey.ts";
 
 const GOOD = { status: "completed", execution: { ok: true, value: { pages: 20, mentionsOverview: true, chars: 3886 }, toolCalls: [{ name: "deepwiki.read_wiki_structure", outcome: "success", durationMs: 556 }] }, unavailableApps: [] };
 
 describe("executor journey", () => {
+  test("a failed machine is named by its own error, not a record cut before it", () => {
+    const m = { id: "vm_1", team: "team_1", creator: "user_1", name: "cmux-test-exec-x", size: { cpu: 2, memory_mb: 4096, disk_mb: 16384 },
+      status: "failed", image: { id: "cloud-native-auto-0d98fc1a", daemon_version: null }, host: null, classic: false,
+      created_at: 1, last_active_at: null, idle_policy: { idle_seconds: 600 }, provider: "fly",
+      error: { code: "provider_create_failed", message: "no capacity in region", at: 2 } };
+    expect(machineFailure(m)).toBe("provider_create_failed: no capacity in region (image cloud-native-auto-0d98fc1a, provider fly, host none)");
+    expect(machineFailure({ status: "failed", host: null })).toBe("no error on the record (image ?, provider ?, host none)");
+  });
+
   test("an exec staging refuses as vm_unavailable is sent again, and other errors are not", async () => {
     let clock = 0;
     const answers: (Error | string)[] = [new Error('exec: HTTP 503 "vm_unavailable" (overloaded)'), new Error("exec: HTTP 502 vm_unavailable"), "exj-ok"];

@@ -11,6 +11,7 @@
 .acpmux-running-tray[data-crown][data-crown] {
   /* Opaque surface a small step recessed from the opaque composer box, derived from theme tokens.
      At half the composer's lift it sat at the page's own tone and read as a hole above the input. */
+  /* chat-surface-allow: the crown's own opaque level, one step recessed from the opaque composer (#65805) */
   --acpmux-crown-bg: color-mix(
     in srgb,
     var(--acpmux-composer-solid) 80%,
@@ -213,7 +214,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--ds-space-1);
+  gap: var(--acpmux-tray-gap);
   box-sizing: border-box;
   min-height: var(--acpmux-crown-head-min);
   padding: 0 var(--acpmux-tray-inset);
@@ -318,7 +319,7 @@
   min-width: calc(3.5 * var(--grid-base));
   height: calc(3.5 * var(--grid-base));
   padding: 0 var(--grid-half-step);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--acpmux-crown-elev);
   /* The cutout ring is an outline in the crown's own color (it follows the pill's radius), not a shadow. */
   outline: 1.5px solid var(--acpmux-crown-bg);
@@ -362,6 +363,20 @@
   color: var(--agent-text);
 }
 
+/* The sentence's subagent words and the subagents' badge are their own click targets (SubagentTray.tsx
+   `onCrownHead`; Leo, 2026-12-14: "still cant see subagent transcripts"): above the bar's stretched
+   button face, so a click lands on them, and the words underline on hover. */
+.acpmux-crown__words,
+.acpmux-crown__icon-badge[data-crown-part="agents"] {
+  position: relative;
+  z-index: var(--layer-raised, 1);
+}
+
+.acpmux-running-tray[data-crown]:not([data-hover-quiet]) .acpmux-crown__words:hover {
+  text-decoration-line: underline;
+  text-decoration-color: var(--agent-muted);
+}
+
 .acpmux-crown__bar[data-done] .acpmux-crown__name {
   color: color-mix(in srgb, var(--agent-text) 82%, transparent);
 }
@@ -395,14 +410,14 @@
   color: var(--agent-muted);
 }
 
-/* ---------- Fixed 24px state/Stop slot (zero layout shift on hover) ---------- */
+/* ---------- State/Stop slot on the composer control column (zero layout shift on hover) ---------- */
 .acpmux-crown__state-slot {
   position: relative;
   flex: none;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: var(--acpmux-tray-control);
+  height: var(--acpmux-tray-control);
   color: var(--agent-muted);
   /* Let clicks pass through to the stretched bar/row button when no Stop button is active. */
   pointer-events: none;
@@ -456,8 +471,8 @@
   opacity: 1;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: var(--acpmux-tray-control);
+  height: var(--acpmux-tray-control);
   margin: 0;
   padding: 0;
   border: 0;
@@ -504,7 +519,7 @@
   :is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:has([data-popup-open])
   > .acpmux-crown__state-slot
   > .acpmux-crown__run-ind,
-:is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:focus-within
+:is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:has(:focus-visible)
   > .acpmux-crown__state-slot
   > .acpmux-crown__run-ind {
   opacity: 0;
@@ -518,7 +533,7 @@
   :is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:has([data-popup-open])
   > .acpmux-crown__state-slot
   > .acpmux-crown__stop-wrap,
-:is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:focus-within
+:is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:has(:focus-visible)
   > .acpmux-crown__state-slot
   > .acpmux-crown__stop-wrap {
   opacity: 1;
@@ -533,14 +548,17 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: var(--grid-half-step);
+  gap: var(--acpmux-tray-gap);
 }
 
+/* Equal gap on both sides: .acpmux-crown__bar and .acpmux-crown__tools both use --acpmux-tray-gap,
+   and the state slot and tool buttons share --acpmux-tray-control so the hairline centers between
+   their icons while the trailing tools center directly over the composer action buttons below. */
 .acpmux-crown__vdiv {
   flex: none;
   width: var(--cmux-hairline, 0.5px);
   height: calc(3.25 * var(--grid-base));
-  margin-inline: var(--ds-space-1);
+  margin-inline: 0;
   background: var(--acpmux-crown-vdiv);
 }
 
@@ -549,8 +567,8 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: var(--acpmux-tray-control);
+  height: var(--acpmux-tray-control);
   margin: 0;
   padding: 0;
   border: 0;
@@ -591,8 +609,8 @@
   top: auto;
   right: auto;
   left: auto;
-  width: 24px;
-  height: 24px;
+  width: var(--acpmux-tray-control);
+  height: var(--acpmux-tray-control);
   opacity: 1;
   pointer-events: auto;
   transform: none;
@@ -621,8 +639,8 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: var(--acpmux-tray-control);
+  height: var(--acpmux-tray-control);
   border-radius: var(--ds-radius-control, 6px);
   color: var(--acpmux-crown-faint);
   pointer-events: none;
@@ -635,6 +653,27 @@
 
 .acpmux-crown__chev[data-open] > svg {
   transform: rotate(0deg);
+}
+
+/* ---------- Narrow bar: one order of giving up, never one thing over another (crownFit.ts) ----------
+   Leo, 2026-12-08: "the composer hat not properly tucking away things when really small like the time/hide buttons
+   side buttons". The fit measures the bar and writes its steps on `data-fit`; each rule here is one step. The
+   badges, the spinner and the chevron have none: they always stay. */
+.acpmux-crown__tool-set {
+  display: contents;
+}
+.acpmux-running-tray[data-crown] .acpmux-crown__bar:not([data-fit~="tools"]) .acpmux-crown__more,
+.acpmux-running-tray[data-crown] .acpmux-crown__bar[data-fit~="tools"] .acpmux-crown__tool-set {
+  display: none;
+}
+.acpmux-crown__bar[data-fit~="name"] :is(.acpmux-crown__name, .acpmux-crown__state-word) {
+  display: none;
+}
+/* The clock drops whole units from its end ("3h 57m 30s", "3h 57m", "3h"), never a cut figure. */
+.acpmux-crown__bar[data-fit~="units2"] .acpmux-crown__time [data-elapsed-place="2"],
+.acpmux-crown__bar[data-fit~="units1"] .acpmux-crown__time [data-elapsed-place]:not([data-elapsed-place="0"]),
+.acpmux-crown__bar[data-fit~="time"] .acpmux-crown__time {
+  display: none;
 }
 
 /* ---------- Open inset matte well & flat direct-click rows ---------- */
@@ -656,10 +695,10 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--ds-space-1);
+  gap: var(--acpmux-tray-gap);
   box-sizing: border-box;
   min-height: var(--acpmux-crown-row-min);
-  padding: 0 var(--ds-space-1);
+  padding: 0 max(0px, calc(var(--acpmux-tray-inset) - var(--ds-space-1)));
   border-radius: var(--ds-radius-control, 6px);
   user-select: none;
   transition: background-color var(--acpmux-crown-fade);
@@ -758,12 +797,21 @@
   color: var(--agent-muted);
 }
 
-/* Fixed 24px trailing navigation arrow: zero translateX, zero shift when Stop reveals. */
+/* Keep row Stop/state slots cleanly inset inside the 30px row while matching the control width. */
+.acpmux-crown__row > .acpmux-crown__state-slot,
+.acpmux-running-tray[data-crown]
+  .acpmux-crown__row
+  .acpmux-crown__stop-wrap
+  :is(.cv-subagent__stop, .acpmux-session-info-stop, .cv-subagent-resume) {
+  height: 24px;
+}
+
+/* Trailing navigation arrow on the composer control column: zero translateX, zero shift when Stop reveals. */
 .acpmux-crown__nav-arrow {
   flex: none;
   display: grid;
   place-items: center;
-  width: 24px;
+  width: var(--acpmux-tray-control);
   height: 24px;
   color: var(--acpmux-crown-faint);
   pointer-events: none;

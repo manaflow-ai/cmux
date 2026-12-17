@@ -2,7 +2,7 @@
 
 Lints never fail the clippy step, so its red is a compile error or a killed compiler. The panic ratchet and the
 frame work contracts then rebuilt the same packages into the job's 40-min budget (2026-11-28 20-22Z). A base red,
-which the clippy step marks in CMUX_CLIPPY_BASE_RED_FILE, still runs both, as scripts/ci/feat-parity-check.sh does.
+which the clippy step marks in CMUX_CLIPPY_BASE_RED_FILE, still runs both, as feat-parity-check.sh does.
 """
 
 from __future__ import annotations
@@ -39,9 +39,15 @@ class ClippyRedSkipsRatchetTest(unittest.TestCase):
             with self.subTest(step=name):
                 item = self.steps[self.names.index(name)]
                 self.assertGreater(self.names.index(name), gate)
-                self.assertEqual(item["if"], "${{ !cancelled() && steps.clippy-red.outputs.own != 'true' }}")
+                self.assertEqual(
+                    item["if"],
+                    "${{ !cancelled() && steps.clippy.outcome != 'skipped' && steps.clippy-red.outputs.own != 'true' }}",
+                )
         # The source scan reads the tree, not a build: it still runs on every change.
-        self.assertEqual(self.steps[self.names.index("visible-only draw ratchet")]["if"], "${{ !cancelled() }}")
+        self.assertEqual(
+            self.steps[self.names.index("visible-only draw ratchet")]["if"],
+            "${{ !cancelled() && steps.clippy.outcome != 'skipped' }}",
+        )
 
     def test_the_marker_is_the_one_the_clippy_script_writes(self) -> None:
         script = (ROOT / ".github/scripts/cmux-tui-clippy-changed.py").read_text(encoding="utf-8")

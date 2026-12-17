@@ -383,7 +383,7 @@ struct FakeVault {
     lease: RefCell<vault::Lease>,
 }
 
-impl vault::NodeVault for FakeVault {
+impl NodeVault for FakeVault {
     fn put(&self, name: &str, state: &Secret) -> Result<u64, String> {
         if self.refuse_put {
             return Err("your vault is unreachable (offline)".to_owned());
@@ -480,7 +480,7 @@ fn the_put_body_carries_the_sha256_of_the_decoded_bytes() {
 #[test]
 fn the_vaults_answer_must_match_its_fingerprint() {
     let body = vault::put_body("leo-cmux", &Secret::new("c3RhdGU=")).unwrap();
-    let mut answer = body.clone();
+    let mut answer = body;
     answer["revision"] = json!(3);
     let node = vault::parse_node(&answer).unwrap();
     assert_eq!(
@@ -638,9 +638,7 @@ fn connect_refuses_while_the_vault_keeps_a_node() {
 
 const NODE: &str = "leo-cmux.tail1.ts.net";
 
-fn resumed(
-    store: Result<Option<&dyn vault::NodeVault>, &String>,
-) -> (Option<String>, bool, Vec<String>) {
+fn resumed(store: Result<Option<&dyn NodeVault>, &String>) -> (Option<String>, bool, Vec<String>) {
     let mut vm = fake(vec![said("cmux-tailnet-stood-down\n")]);
     let (note, stood_down) = settle_resumed(store, "vm_a", NODE, |_| vault::stand_down(&mut vm));
     (note, stood_down, vm.commands)
@@ -671,7 +669,7 @@ fn a_resumed_vm_stops_the_node_another_vm_now_holds() {
 #[test]
 fn a_resumed_vm_with_no_lease_or_no_sign_in_is_unchanged() {
     let free = kept("leo-cmux", "c3RhdGU=");
-    for store in [Ok(Some(&free as &dyn vault::NodeVault)), Ok(None)] {
+    for store in [Ok(Some(&free as &dyn NodeVault)), Ok(None)] {
         let (note, stood_down, commands) = resumed(store);
         assert_eq!((note, stood_down), (None, false));
         assert!(commands.is_empty());
@@ -710,4 +708,31 @@ fn a_resumed_vm_that_will_not_stop_keeps_its_record_and_says_so() {
     });
     assert!(!stood_down);
     assert!(note.unwrap().contains("did not stop (exit 3: tailscaled did not stop)"));
+}
+
+#[test]
+fn the_acl_snippet_owns_reaches_and_lets_ssh_into_the_tag() {
+    assert_eq!(parse_acl(&[]).unwrap(), "tag:cmux");
+    assert_eq!(parse_acl(&words("--tag tag:dev")).unwrap(), "tag:dev");
+    assert_eq!(parse_acl(&words("--tag=dev")).unwrap(), "dev");
+    assert!(parse_acl(&words("--tag")).is_err());
+    assert!(parse_acl(&words("vm_1")).is_err());
+
+    let acl = cmux_tailnet_join::acl_snippet("dev").unwrap();
+    let lines: Vec<&str> = acl.lines().collect();
+    assert_eq!(lines.len(), 3, "{acl}");
+    assert!(lines[0].starts_with("\"tagOwners\": {\"tag:dev\""), "{acl}");
+    assert!(
+        lines[1].starts_with("\"grants\": ") && lines[1].contains("\"dst\": [\"tag:dev\"]"),
+        "{acl}"
+    );
+    assert!(
+        lines[2].starts_with("\"ssh\": ") && lines[2].contains("\"action\": \"accept\""),
+        "{acl}"
+    );
+    // Each line is one key of a policy file: wrapped in braces, the three parse as JSON.
+    let whole = format!("{{{}}}", acl.trim_end_matches(','));
+    let policy: Value = serde_json::from_str(&whole).expect("the snippet is policy JSON");
+    assert_eq!(policy["grants"][0]["src"][0], "autogroup:member");
+    assert!(cmux_tailnet_join::acl_snippet("tag:9bad").is_err());
 }

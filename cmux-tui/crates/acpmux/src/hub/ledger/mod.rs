@@ -190,7 +190,7 @@ pub(crate) fn repo_of_pull(url: &str) -> Option<String> {
 }
 
 /// The vendor a model's spend goes to: from the session's family, else the model's
-/// `provider/` prefix or the price table, else the family itself.
+/// `provider/` prefix or the price table, else the family itself (`antigravity`/`agy` -> `google`).
 pub fn vendor_of(family: &str, model: &str) -> String {
     match family {
         "claude" => return "anthropic".into(),
@@ -204,7 +204,11 @@ pub fn vendor_of(family: &str, model: &str) -> String {
     if let Some((vendor, _)) = crate::pricing::table().lookup(model) {
         return vendor.to_owned();
     }
-    if family.is_empty() { "unknown".into() } else { family.to_owned() }
+    match family {
+        "" => "unknown".into(),
+        "antigravity" | "agy" => "google".into(),
+        _ => family.to_owned(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -421,7 +425,10 @@ impl Ledger {
             let path = dir.join(store::FILE);
             let (size, awaiting_seed) = {
                 let mut s = state.lock().unwrap_or_else(PoisonError::into_inner);
-                let size = store::fold(&path, &mut s);
+                let size = {
+                    let _phase = crate::gauges::global().phase("ledger fold");
+                    store::fold(&path, &mut s)
+                };
                 // Folded sessions with no repository yet: their folder's origin, once.
                 let ids: Vec<Arc<str>> = s.sessions.keys().cloned().collect();
                 for id in ids {
@@ -791,5 +798,5 @@ impl Seed {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod tests;

@@ -6,18 +6,19 @@ GPUI app and other readers never copy the list by hand. With --check nothing is 
 status says whether the JSON equals what the Swift gives (the cmux-next checks job runs it).
 
 Read from Packages/macOS/CmuxNext/Sources/CmuxNextDesign:
-- BackdropArt.swift: each work's id (its raw value) in catalog order, and its English title;
-- BackdropArt+Entries.swift (written at build time, so rendered here by
-  scripts/cmux-next/art/generate_backdrop_art.py from art/manifest.json, as the build does): artist, year, museum, collection, source, license, sha256, bundled, and
+- BackdropArt.swift and BackdropArt+Entries.swift (written at build time, so rendered here by
+  scripts/cmux-next/art/generate_backdrop_art.py from art/manifest.json, as the build does): each
+  work's id (its raw value) in catalog order and its English title; artist, year, museum, collection, source, license, sha256, bundled, and
   the framing and color hints the app's tint and crop use: focal (the crop's focal anchor, x and y
   in 0...1), subject (the box the window keeps whole and in view, from the top-left, 0...1), tint (the preferred tint opacity), darkest and lightest (the image's range, #RRGGBB);
 - BackdropArt+Library.swift: the collections in picker order with their titles, and retired ids;
-- BackdropArt+DailyRotation.swift: the Shuffle Daily list (BackdropArt.dailyRotation);
-- BackdropArtDownloads.swift: the download base (remoteBase), for the full image URL;
+- the Shuffle Daily list (BackdropArt.dailyRotation): `ROTATION` in cmux-design-core's wallpaper/catalog/daily.rs;
+- the download base, for the full image URL: `REMOTE_BASE` in cmux-design-core's wallpaper/catalog/downloads.rs,
+  which answers the app's `wallpaper.downloadPlan` since #69584 (the Swift's own `remoteBase` went with it);
 - AppleWallpapers.swift: the macOS wallpaper and video sources, which the app lists at run time.
 
 URLs are the ones .github/workflows/cmux-art-publish.yml uploads: the full image is
-<remoteBase><sha256>.avif, the thumbnail <remoteBase><sha256 of its .thumb.avif>.avif. Bundled
+<REMOTE_BASE><sha256>.avif, the thumbnail <REMOTE_BASE><sha256 of its .thumb.avif>.avif. Bundled
 works also name their files in the app's resources. The bundled art has no light/dark pairs and no
 videos: the macOS dynamic wallpapers (light/dark frames) and the video wallpapers are read from the
 Mac at run time, so the JSON describes those sources, not entries.
@@ -49,12 +50,14 @@ def read(name: str) -> str:
     return (DESIGN / name).read_text(encoding="utf-8")
 
 
-def entries_swift() -> str:
-    """BackdropArt+Entries.swift as the build writes it (BackdropArtEntriesPlugin): not in git."""
+def generated_swift() -> tuple[str, str]:
+    """BackdropArt.swift and BackdropArt+Entries.swift as the build writes them (BackdropArtEntriesPlugin):
+    not in git."""
     spec = importlib.util.spec_from_file_location("generate_backdrop_art", ROOT / "scripts/cmux-next/art/generate_backdrop_art.py")
     generator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(generator)
-    return generator.render_entries(json.loads(generator.MANIFEST.read_text(encoding="utf-8"))["works"])
+    works = json.loads(generator.MANIFEST.read_text(encoding="utf-8"))["works"]
+    return generator.render_swift(works), generator.render_entries(works)
 
 
 def block(text: str, start: str, name: str) -> str:
@@ -73,7 +76,7 @@ def block(text: str, start: str, name: str) -> str:
 
 
 def works() -> list[dict]:
-    art = read("BackdropArt.swift")
+    art, entries_text = generated_swift()
     cases = re.findall(r'^    case (\w+) = ' + STRING + r'$', block(art, "enum BackdropArt: String, CaseIterable, Sendable {", "BackdropArt.swift"), re.M)
     if not cases:
         fail("BackdropArt.swift: no cases")
@@ -85,15 +88,16 @@ def works() -> list[dict]:
                           + r'tone: \.\w+, palette: \[[^\]]*\], quietLeft: (?:true|false), tint: ([0-9.]+), '
                           + r'darkest: 0x([0-9A-F]{6}), lightest: 0x([0-9A-F]{6})\)$', re.M)
     for (case, artist, year, museum, collection, source, license, sha, bundled,
-         focal_x, focal_y, sub_x0, sub_y0, sub_x1, sub_y1, tint, darkest, lightest) in entry_re.findall(entries_swift()):
+         focal_x, focal_y, sub_x0, sub_y0, sub_x1, sub_y1, tint, darkest, lightest) in entry_re.findall(entries_text):
         entries[case] = dict(artist=unescape(artist), year=unescape(year), museum=unescape(museum), collection=collection,
                              source=unescape(source), license=unescape(license), sha256=sha, bundled=bundled == "true",
                              focal={"x": float(focal_x), "y": float(focal_y)},
                              subject={"minX": float(sub_x0), "minY": float(sub_y0), "maxX": float(sub_x1), "maxY": float(sub_y1)}, tint=float(tint),
                              darkest=f"#{darkest}", lightest=f"#{lightest}")
-    remote = re.search(r'static let remoteBase = URL\(string: ' + STRING + r'\)', read("BackdropArtDownloads.swift"))
+    downloads = ROOT / "cmux-tui/crates/cmux-design-core/src/wallpaper/catalog/downloads.rs"
+    remote = re.search(r'pub const REMOTE_BASE: &str = ' + STRING + r';', downloads.read_text(encoding="utf-8"))
     if not remote:
-        fail("BackdropArtDownloads.swift: no remoteBase")
+        fail(f"{downloads.relative_to(ROOT)}: no REMOTE_BASE")
     base = remote.group(1)
     out = []
     for case, slug in cases:
@@ -134,12 +138,17 @@ def library(case_ids: dict) -> tuple[list[dict], dict]:
 
 
 def daily(case_ids: dict) -> list[str]:
-    body = block(read("BackdropArt+DailyRotation.swift"), "static let dailyRotation: [BackdropArt] = [", "BackdropArt+DailyRotation.swift")
-    cases = re.findall(r'\.(\w+)', body)
-    unknown = [c for c in cases if c not in case_ids]
-    if unknown or not cases:
-        fail(f"dailyRotation: unknown cases {unknown}")
-    return [case_ids[c] for c in cases]
+    # `ROTATION` in cmux-design-core answers `wallpaper.dailyRotation` (BackdropArt+DailyRotation.swift) since #69584.
+    source = ROOT / "cmux-tui/crates/cmux-design-core/src/wallpaper/catalog/daily.rs"
+    found = re.search(r"pub const ROTATION: \[&str; \d+\] = \[(.*?)\];", source.read_text(encoding="utf-8"), re.S)
+    if not found:
+        fail(f"{source.name}: no ROTATION")
+    body = found.group(1)
+    ids = [unescape(i) for i in re.findall(STRING, body)]
+    unknown = [i for i in ids if i not in set(case_ids.values())]
+    if unknown or not ids:
+        fail(f"ROTATION: unknown ids {unknown}")
+    return ids
 
 
 def apple() -> dict:

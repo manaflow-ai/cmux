@@ -47,7 +47,7 @@ pub(super) fn route_to_frontend(
     let keyed = mux.has_frontend_browser_key(&key).map_err(resource_operation_error)?;
     if !keyed
         && (mux.browser_provider_snapshot().is_some()
-            || !mux.control_clients.any_client_supports(FRONTEND_BROWSER_TABS_CAPABILITY)
+            || !mux.clients.any_client_supports(FRONTEND_BROWSER_TABS_CAPABILITY)
             || received_before(mux, request))
     {
         return Ok(());

@@ -155,6 +155,7 @@ pub(super) fn delivery(w: &Watch, id: String, text: String, done: bool) -> Deliv
         relay_post: None,
         relay_unreached: false,
         direct_maybe: false,
+        broker_maybe: false,
         open_on_peer: false,
         pin: None,
         proof: None,
@@ -165,6 +166,6 @@ pub(super) fn delivery(w: &Watch, id: String, text: String, done: bool) -> Deliv
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "watch_timers_tests.rs"]
 mod tests;

@@ -26,6 +26,7 @@
 //! parse is the default too (`sessions.allowFullAccess` fails closed on its own).
 
 use serde_json::{Map, Value, json};
+use std::path::{Path, PathBuf};
 
 /// The sandbox choice.
 pub const MODE_SETTING: &str = "agents.sandbox.mode";
@@ -105,9 +106,41 @@ impl Sandbox {
     }
 }
 
+/// Read-only upload folders a local sandboxed chat needs to inspect attached files:
+/// the app's `Chat Uploads` folder (`<data_dir>/<NEXT_DIR>/Chat Uploads`, which holds
+/// pre-session uploads, screenshots, recordings, and per-session `sessions/<id>` folders)
+/// and this chat's own acpmux uploads folder (`<ACPMUX_HOME>/uploads/<session_id>`).
+pub fn upload_read_roots(session_id: &str) -> Vec<PathBuf> {
+    upload_read_roots_in(
+        dirs::data_dir().as_deref(),
+        crate::hub_parts::upload_session_dir(session_id),
+    )
+}
+
+pub(crate) fn upload_read_roots_in(
+    data_dir: Option<&Path>,
+    session_uploads: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let mut push = |path: PathBuf| {
+        let resolved = std::fs::canonicalize(&path).unwrap_or(path);
+        if !roots.contains(&resolved) {
+            roots.push(resolved);
+        }
+    };
+    if let Some(dir) = data_dir {
+        push(dir.join(cmux_config::NEXT_DIR).join("Chat Uploads"));
+    }
+    if let Some(dir) = session_uploads {
+        push(dir);
+    }
+    roots
+}
+
 /// The settings Claude Code's sandbox starts with under `workspaceWrite`, over `flag` (the
-/// launch's own `--settings`): its `sandbox` object keeps every other key it set.
-pub fn claude_settings(flag: Option<&Map<String, Value>>) -> String {
+/// launch's own `--settings`): its `sandbox` object keeps every other key it set, and grants
+/// read-only access (`sandbox.filesystem.allowRead`) to `allow_read` without widening writes.
+pub fn claude_settings(flag: Option<&Map<String, Value>>, allow_read: &[PathBuf]) -> String {
     let mut settings = flag.cloned().unwrap_or_default();
     let sandbox = settings.entry("sandbox").or_insert_with(|| json!({}));
     if !sandbox.is_object() {
@@ -116,6 +149,26 @@ pub fn claude_settings(flag: Option<&Map<String, Value>>) -> String {
     if let Value::Object(sandbox) = sandbox {
         sandbox.insert("enabled".to_owned(), Value::Bool(true));
         sandbox.insert("allowUnsandboxedCommands".to_owned(), Value::Bool(false));
+        if !allow_read.is_empty() {
+            let fs = sandbox.entry("filesystem").or_insert_with(|| json!({}));
+            if !fs.is_object() {
+                *fs = json!({});
+            }
+            if let Value::Object(fs) = fs {
+                let list = fs.entry("allowRead").or_insert_with(|| json!([]));
+                if !list.is_array() {
+                    *list = json!([]);
+                }
+                if let Value::Array(list) = list {
+                    for path in allow_read {
+                        let Some(text) = path.to_str() else { continue };
+                        if !list.iter().any(|existing| existing.as_str() == Some(text)) {
+                            list.push(Value::String(text.to_owned()));
+                        }
+                    }
+                }
+            }
+        }
     }
     Value::Object(settings).to_string()
 }
@@ -124,7 +177,7 @@ pub fn claude_settings(flag: Option<&Map<String, Value>>) -> String {
 /// `--settings` replaced by one at its end with the sandbox on (`claude_settings`). A launch
 /// whose own `--settings` cannot be read as a JSON object is left alone, with a warning: Claude
 /// would refuse the merged one the same way.
-pub fn claude_argv(sandbox: Sandbox, argv: &mut Vec<String>, cwd: &std::path::Path) {
+pub fn claude_argv(sandbox: Sandbox, argv: &mut Vec<String>, cwd: &Path, allow_read: &[PathBuf]) {
     if sandbox.mode != Mode::WorkspaceWrite {
         return;
     }
@@ -140,8 +193,15 @@ pub fn claude_argv(sandbox: Sandbox, argv: &mut Vec<String>, cwd: &std::path::Pa
     out.insert(0, program.clone());
     // Before a `--`: after it every word is positional.
     let at = out.iter().position(|w| w == "--").unwrap_or(out.len());
-    out.splice(at..at, ["--settings".to_owned(), claude_settings(flag.as_ref())]);
+    out.splice(at..at, ["--settings".to_owned(), claude_settings(flag.as_ref(), allow_read)]);
     *argv = out;
+}
+
+/// Applies the current sandbox settings for a local Claude Code session, granting read-only access
+/// to its upload directories (`upload_read_roots`).
+pub fn claude_argv_for_session(argv: &mut Vec<String>, cwd: &Path, session_id: &str) {
+    let allow_read = upload_read_roots(session_id);
+    claude_argv(Sandbox::current(), argv, cwd, &allow_read);
 }
 
 /// A `codex app-server` launch's arguments (`launch`, after its program) under `sandbox`: under
@@ -158,70 +218,6 @@ pub fn codex_args(
     launch
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn words(w: &[&str]) -> Vec<String> {
-        w.iter().map(|s| (*s).to_owned()).collect()
-    }
-
-    #[test]
-    fn reads_both_choices_and_defaults_what_it_does_not_know() {
-        let doc = json!({"agents": {"sandbox": {"mode": "workspaceWrite", "network": "allow"}}});
-        assert_eq!(
-            Sandbox::from_doc(&doc),
-            Sandbox { mode: Mode::WorkspaceWrite, network: Network::Allow }
-        );
-        let flat =
-            json!({"agents.sandbox.mode": "permissionMode", "agents.sandbox.network": "harness"});
-        assert_eq!(Sandbox::from_doc(&flat), Sandbox::default());
-        let odd = json!({"agents.sandbox.mode": "everything", "agents.sandbox.network": true});
-        assert_eq!(Sandbox::from_doc(&odd), Sandbox::default());
-        assert_eq!(Sandbox::from_doc(&json!({})), Sandbox::default());
-    }
-
-    #[test]
-    fn workspace_write_turns_claude_codes_sandbox_on_over_its_own_settings() {
-        let on = Sandbox { mode: Mode::WorkspaceWrite, network: Network::Harness };
-        let cwd = std::env::temp_dir();
-        let mut argv = words(&[
-            "claude",
-            "--settings",
-            r#"{"env":{"A":"1"},"sandbox":{"excludedCommands":["git"],"enabled":false}}"#,
-            "-p",
-            "--",
-            "--settings",
-        ]);
-        claude_argv(on, &mut argv, &cwd);
-        assert_eq!(&argv[..2], ["claude", "-p"]);
-        assert_eq!(argv[2], "--settings");
-        let merged: Value = serde_json::from_str(&argv[3]).unwrap();
-        assert_eq!(merged["env"]["A"], "1");
-        assert_eq!(merged["sandbox"]["enabled"], true);
-        assert_eq!(merged["sandbox"]["allowUnsandboxedCommands"], false);
-        assert_eq!(merged["sandbox"]["excludedCommands"], json!(["git"]));
-        assert_eq!(&argv[4..], ["--", "--settings"], "positional words stay");
-
-        let mut plain = words(&["claude"]);
-        claude_argv(Sandbox::default(), &mut plain, &cwd);
-        assert_eq!(plain, ["claude"], "permissionMode adds nothing");
-
-        let mut unreadable = words(&["claude", "--settings", "/nonexistent/settings.json"]);
-        let before = unreadable.clone();
-        claude_argv(on, &mut unreadable, &cwd);
-        assert_eq!(unreadable, before);
-    }
-
-    #[test]
-    fn network_allow_adds_codexs_key_unless_it_is_set() {
-        let allow = Sandbox { mode: Mode::PermissionMode, network: Network::Allow };
-        let launch = words(&["app-server"]);
-        assert_eq!(
-            codex_args(allow, launch.clone(), || false),
-            ["-c", "sandbox_workspace_write.network_access=true", "app-server"]
-        );
-        assert_eq!(codex_args(allow, launch.clone(), || true), ["app-server"]);
-        assert_eq!(codex_args(Sandbox::default(), launch, || false), ["app-server"]);
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "agent_sandbox_tests.rs"]
+mod tests;

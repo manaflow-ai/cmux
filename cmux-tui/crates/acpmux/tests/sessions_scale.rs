@@ -1,5 +1,5 @@
 //! What the daemon pays for each remote session attached to it, at 50, 200 and 2,000 (2026-11-19).
-//! Leo: "a couple thousand fucking sessions across VMs talking to Cosmic Gray ... Whatever's
+//! Leo: "a couple thousand sessions across VMs talking to Cosmic Gray ... Whatever's
 //! missing, whatever tools should be built, you build them." The goal: at 2,000 remote sessions
 //! the daemon's attach p95, fan-out p95, CPU and RSS within 1.2x of their value at 50.
 //!
@@ -291,7 +291,12 @@ impl Daemon {
             // A `dhat-heap` build writes its heap profile here when it stops (`heap_profile.rs`).
             .envs(std::env::var_os("ACPMUX_SCALE_DHAT_DIR").map(|dir| {
                 ("ACPMUX_DHAT_OUT", PathBuf::from(dir).join(format!("dhat-{tag}.json")))
-            }));
+            }))
+            // The link's timing knobs (`LinkTimings::from_env`), so one binary A/Bs its ping.
+            .envs(
+                std::env::vars_os()
+                    .filter(|(k, _)| k.to_str().is_some_and(|k| k.starts_with("ACPMUX_PEER_"))),
+            );
         let spawned = Instant::now();
         let mut child = command.spawn().unwrap();
         while UnixStream::connect(&socket).is_err() {

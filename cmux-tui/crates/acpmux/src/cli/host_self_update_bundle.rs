@@ -106,7 +106,8 @@ pub(super) async fn tick(
         Ok(body) => body,
         Err(why) => return BundleOutcome::NotRead(why),
     };
-    let bundle = match patch_bundle::verify(&body, keys, target, base, now) {
+    let ratchet = home.join("pq-ratchet.json");
+    let bundle = match patch_bundle::verify_at(&body, keys, target, base, now, Some(&ratchet)) {
         Ok(bundle) => bundle,
         Err(why) => return BundleOutcome::Refused(why),
     };
@@ -115,7 +116,7 @@ pub(super) async fn tick(
         return BundleOutcome::Bad { id: bundle.id };
     }
     let root = root(home, target);
-    if let Err(e) = std::fs::create_dir_all(&root) {
+    if let Err(e) = crate::home_fs::create_dirs(&root) {
         return BundleOutcome::Refused(format!("making {}: {e}", root.display()));
     }
     // A one-shot CLI run: the probe blocks this run (bounded by HEALTH_BOUND), nothing else.
@@ -147,9 +148,9 @@ pub(crate) fn daemon_probe(
     state: &Path,
     bound: std::time::Duration,
 ) -> Result<(), String> {
-    std::fs::create_dir_all(state).map_err(|e| format!("making {}: {e}", state.display()))?;
+    crate::home_fs::create_dirs(state).map_err(|e| format!("making {}: {e}", state.display()))?;
     let out_path = state.join("probe-status.json");
-    let out = std::fs::File::create(&out_path)
+    let out = crate::home_fs::create_file(&out_path)
         .map_err(|e| format!("making {}: {e}", out_path.display()))?;
     let mut child = Command::new(installed)
         .args(["--json", "daemon", "status"])
@@ -173,6 +174,6 @@ pub(crate) fn daemon_probe(
     status_gap(&status).map_or(Ok(()), Err)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_self_update_bundle_tests.rs"]
 mod tests;

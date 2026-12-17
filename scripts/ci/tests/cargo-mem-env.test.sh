@@ -14,7 +14,11 @@ printf '#!/bin/sh\necho 8\n' > "$tmp/bin/getconf"; chmod +x "$tmp/bin/getconf"
 echo "0::/slot" > "$tmp/proc-cgroup"
 echo max > "$tmp/cg/memory.max"
 echo $((14 * 1073741824)) > "$tmp/cg/slot/memory.max"
+# A fake MemTotal too: cargo-mem-jobs.sh caps by MemTotal when it is under the cgroup's, so the runner's own RAM leaked
+# in, and on a 31 GiB runner the uncapped case got -j5 and the lock (fast tier run 46252042197, base b341a7c3).
+echo "MemTotal:       $((1024 * 1048576)) kB" > "$tmp/meminfo"
 export PATH="$tmp/bin:$PATH" CARGO_GROUPS_CGROUP_ROOT="$tmp/cg" CARGO_GROUPS_PROC_CGROUP="$tmp/proc-cgroup" RUNNER_TEMP="$tmp"
+export CARGO_GROUPS_MEMINFO="$tmp/meminfo"
 unset CARGO_BUILD_JOBS RUSTC_WRAPPER CARGO_GROUPS_GIANTS CARGO_GROUPS_GIANT_LOCK CARGO_GROUPS_NO_GIANT_LOCK || true
 fail() { echo "FAIL: $*"; exit 1; }
 
@@ -58,4 +62,20 @@ printf '#!/bin/sh\necho inner >> "$LOG"\nexec "$@"\n' > "$tmp/bin/inner"; chmod 
 : > "$LOG"
 ( RUSTC_WRAPPER="$tmp/bin/inner"; source "$env_sh" >/dev/null; "$RUSTC_WRAPPER" fake-rustc --crate-name acpmux )
 [[ "$(head -1 "$LOG")" == inner ]] || fail "inner wrapper: $(tr '\n' ' ' < "$LOG")"
+# 6. cargo's jobserver fds reach a giant's rustc, unchanged. Two ways they were lost: the wrapper's Python child closed
+#    every fd but the lock's (fds 13,16 on run 47235511266), and the lock was opened on fd 9 itself, replacing a
+#    jobserver fd 9 (fds 8,9 on run 47244218153). Without the jobserver rustc ran its codegen on every host thread
+#    and an 8 GiB slot SIGKILLed the acpmux lib. Fd 9 and fd 13 stand in for the jobserver pipes here.
+# bash, not sh: dash (Linux's /bin/sh) cannot redirect from a fd above 9.
+cat > "$tmp/bin/fd-rustc" <<'R'
+#!/usr/bin/env bash
+for fd in 9 13; do
+  if line=$(eval "head -1 <&$fd" 2>/dev/null) && [ "${line%% *}" = MemTotal: ]; then echo "fd$fd ok" >> "$LOG"; else echo "fd$fd lost" >> "$LOG"; fi
+done
+R
+chmod +x "$tmp/bin/fd-rustc"
+: > "$LOG"
+( source "$env_sh" >/dev/null; exec 9<"$tmp/meminfo" 13<"$tmp/meminfo"; "$RUSTC_WRAPPER" fd-rustc --crate-name acpmux )
+( source "$env_sh" >/dev/null; exec 9<"$tmp/meminfo" 13<"$tmp/meminfo"; "$RUSTC_WRAPPER" fd-rustc --crate-name serde )
+[[ "$(tr '\n' ' ' < "$LOG")" == "fd9 ok fd13 ok fd9 ok fd13 ok " ]] || fail "jobserver fds: $(tr '\n' ' ' < "$LOG")"
 echo "cargo-mem-env: ok"

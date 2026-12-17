@@ -25,6 +25,8 @@ nonisolated extension AgentChatPullRequestReader {
             case probe
             /// One `gh pr view`.
             case view
+            /// A batched `gh api graphql` find of each folder's branch's pull request.
+            case branches
             /// One `gh pr diff`, for the GitHub page's diff tab.
             case diff
         }
@@ -34,8 +36,9 @@ nonisolated extension AgentChatPullRequestReader {
             var probes = 0
             var views = 0
             var diffs = 0
+            var branches = 0
 
-            var total: Int { reads + probes + views }
+            var total: Int { reads + probes + views + branches }
         }
 
         private let state = OSAllocatedUnfairLock(initialState: Counts())
@@ -51,6 +54,7 @@ nonisolated extension AgentChatPullRequestReader {
                 case .probe: counts.probes += 1
                 case .view: counts.views += 1
                 case .diff: counts.diffs += 1
+                case .branches: counts.branches += 1
                 }
             }
         }

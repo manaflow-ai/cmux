@@ -16,6 +16,8 @@
 //! event for [`crate::cursor_draw::LINGER`] hides too, so a lost turn end
 //! never leaves it on screen.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::desktop::Point;
@@ -25,7 +27,38 @@ pub const CMUX_BLUE: [u8; 3] = [0x0A, 0x84, 0xFF];
 /// The outline, for contrast on blue and dark content.
 pub const OUTLINE: [u8; 3] = [0xFF, 0xFF, 0xFF];
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+/// The colors agent cursors take when more than one agent works at once:
+/// cmux blue first, then hues far enough apart to tell two cursors side by
+/// side, each dark enough for the white outline and label.
+pub const AGENT_COLORS: [[u8; 3]; 8] = [
+    CMUX_BLUE,
+    [0xBF, 0x5A, 0xF2], // purple
+    [0xFF, 0x9F, 0x0A], // orange
+    [0x30, 0xB0, 0x50], // green
+    [0xFF, 0x37, 0x5F], // pink
+    [0x40, 0xC8, 0xE0], // teal
+    [0xA2, 0x84, 0x5E], // brown
+    [0x5E, 0x5C, 0xE6], // indigo
+];
+
+/// A session's own cursor color: the same session always gets the same one
+/// (FNV-1a of its key), so a person learns which cursor is which agent, and
+/// `status` and the sidebar show the same color as the cursor.
+pub fn session_color(session: &str) -> [u8; 3] {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in session.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    AGENT_COLORS[(h % AGENT_COLORS.len() as u64) as usize]
+}
+
+/// `#RRGGBB`.
+pub fn hex(rgb: [u8; 3]) -> String {
+    format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CursorEvent {
     /// Glide to a point (global desktop points) before acting there.
@@ -77,6 +110,27 @@ pub enum CursorEvent {
     Hide { session: String },
 }
 
+// Cursor events also carry display captions and other desktop-derived data.
+// Keep Debug suitable for diagnostic logs, independently of the event's
+// explicitly consumed overlay representation.
+impl fmt::Debug for CursorEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kind = match self {
+            Self::Move { .. } => "Move",
+            Self::Click { .. } => "Click",
+            Self::Typing { .. } => "Typing",
+            Self::Keys { .. } => "Keys",
+            Self::Scroll { .. } => "Scroll",
+            Self::Drag { .. } => "Drag",
+            Self::Look { .. } => "Look",
+            Self::Paused { .. } => "Paused",
+            Self::Refused { .. } => "Refused",
+            Self::Hide { .. } => "Hide",
+        };
+        f.debug_struct(kind).field("session", &self.session()).finish_non_exhaustive()
+    }
+}
+
 fn one() -> u8 {
     1
 }
@@ -101,6 +155,11 @@ impl CursorEvent {
 /// Where cursor events go. The worker forwards them to its overlay.
 pub trait CursorSink: Send + Sync {
     fn show(&self, event: CursorEvent);
+    /// The platform window id `session` is currently targeting (e.g. a macOS
+    /// `CGWindowID`), or `None` for display-level / spotlight events. Overlays
+    /// use this to z-order directly above the target window (behind foreground
+    /// windows like cmux) and hide when the target is occluded or off-screen.
+    fn set_target_window(&self, _session: &str, _window_id: Option<&str>) {}
 }
 
 /// No overlay (headless, or the person turned the cursor off).
@@ -177,6 +236,10 @@ impl CursorSink for Lifecycle {
         }
         self.inner.show(event);
     }
+
+    fn set_target_window(&self, session: &str, window_id: Option<&str>) {
+        self.inner.set_target_window(session, window_id);
+    }
 }
 
 /// Keeps a short caption for typing (no secrets in full on screen).
@@ -191,3 +254,7 @@ pub fn caption(text: &str) -> String {
         s
     }
 }
+
+#[cfg(test)]
+#[path = "cursor_privacy_tests.rs"]
+mod privacy_tests;

@@ -32,6 +32,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -41,6 +42,7 @@ from typing import Callable, Iterable, TypeVar
 T = TypeVar("T")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gate_read  # noqa: E402
 import gh_http  # noqa: E402
 
 KIND = "cmux-proof-record"
@@ -86,6 +88,28 @@ def problems(record: object) -> list[str]:
         if not isinstance(c, dict) or c.get("verdict") not in CAPTURE_VERDICTS:
             out.append(f"captures[{i}] verdict is not one of {', '.join(CAPTURE_VERDICTS)}")
     return out
+
+
+# A gh call worth trying again: one that died of a signal (SIGPIPE, -13: the gh shim's hub socket closed under it,
+# before gh ran) or answered a transient error. A real refusal (no such PR, no permission) is not.
+GH_TRANSIENT = re.compile(r"HTTP 5\d\d|HTTP 429|timed? ?out|connection (reset|refused)|unexpected EOF|TLS handshake|"
+                          r"temporar|secondary rate limit|broken pipe|no such host|i/o timeout", re.I)
+
+
+def gh_transient(rc: int, stderr: str) -> bool:
+    return rc < 0 or rc in (141, 143) or bool(GH_TRANSIENT.search(stderr or ""))
+
+
+def gh_run(cmd: list[str], tries: int = 4, backoff_s: float = 5.0, **kw) -> subprocess.CompletedProcess:
+    """CMD (a gh call) run with capture, tried again while it fails transiently; the last answer is returned."""
+    for i in range(tries):
+        p = subprocess.run(cmd, capture_output=True, text=True, **kw)
+        if not p.returncode or i + 1 == tries or not gh_transient(p.returncode, p.stderr):
+            return p
+        print(f"{' '.join(cmd[:3])} failed ({p.returncode}): {p.stderr.strip()[-200:]}; trying again "
+              f"({i + 2}/{tries})", file=sys.stderr, flush=True)
+        time.sleep(backoff_s * (i + 1))
+    return p
 
 
 # The longest comment render returns: the lane-gh broker refuses a body past 32768, GitHub one past 65536.
@@ -200,7 +224,18 @@ def gate(record: dict | None, suite: str) -> tuple[str, str]:
     if record is None:
         return "pending", f"Waiting for the {suite} proof at this head: run `cmux ios verify`"
     if record["verdict"] != "pass":
-        failed = [r["name"] for r in record["runs"] if r.get("result") in ("fail", "error")]
+        failed = [r["name"] for r in record["runs"] if r.get("result") == "fail"]
+        not_run = [r for r in record["runs"] if r.get("result") == "error"]
+        changed = (record.get("visual") or {}).get("unjustified") or []
+        if not_run and not failed and not changed:
+            # A step that never ran says so: an `error` the rerun clears, not a test red to chase (cmux#65607).
+            # A status description holds 140 characters and the gate job prefixes "Build passed; ": the reason
+            # gives way, the next step stays.
+            head, tail = f"{suite} proof at this head did not run (", "); rerun `cmux ios verify`"
+            why = "; ".join(f"{r['name']}: {r.get('reason') or 'not placed'}" for r in not_run)
+            room = 140 - len("Build passed; ") - len(head) - len(tail)
+            return "error", head + (why if len(why) <= room else why[:room - 3] + "...") + tail
+        failed += [r["name"] for r in not_run]
         return "failure", f"{suite} proof at this head failed: {', '.join(failed) or 'see the record'}"
     took = (record.get("timing") or {}).get("push_to_proof_s")
     flows = (record.get("selection") or {}).get("flows") or []
@@ -306,9 +341,20 @@ def rerun_gate_job(repo: str, run_id: int | str, job_id: int | str, run=subproce
     return "reran"
 
 
-# Exit status of `gate` when the record could not be read: the caller fails its job (rerunnable) rather than post
-# the printed `error` for a build that passed, which no sanctioned path could refresh.
+# Exit status of `gate` when the record could not be read after its retries (scripts/ci/gate_read.py, about 2 min).
+# It prints `pending` with an "unknown" description: an unread record is no verdict, so never a pass and never a red
+# (a rate limit or a 5xx is not the pull request's fault). Callers post that pending, warn, and do not fail the job.
 UNREAD = 3
+
+
+def unread_line(what: str, error: BaseException) -> str:
+    """The state and description a gate prints for a read that still failed: pending, unknown, never a pass.
+    The description names the error's kind only (read_error), never a response body."""
+    inner = error.error if isinstance(error, gate_read.Unread) else error
+    kind = read_error(inner) if isinstance(inner, Exception) else type(inner).__name__
+    print(f"::warning title={what}: unknown (GitHub read failed)::{what} not read ({kind}) after its retries; "
+          "posted pending, not a verdict. Re-run this job once GitHub answers.", file=sys.stderr)
+    return f"pending\tunknown: {what} not read ({kind}); re-run this job"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -332,11 +378,14 @@ def main(argv: list[str] | None = None) -> int:
     if not (repo and pr and sha and tokens):
         print("error\tproof record not read: REPO, PR, SHA and GH_TOKEN are needed")
         return UNREAD
+    bots = [b for b in a.bots.split(",") if b]
     try:
-        comments = with_tokens(lambda token: pr_comments(repo, pr, token), tokens)
-        record = find(comments, a.suite, sha, [b for b in a.bots.split(",") if b], writer_check(repo, tokens))
-    except Exception as e:  # noqa: BLE001 - an unread record is an error state, never a pass
-        print(f"error\tproof record not read ({read_error(e)}): see job log")
+        record = gate_read.read(
+            lambda: find(with_tokens(lambda token: pr_comments(repo, pr, token), tokens), a.suite, sha, bots,
+                         writer_check(repo, tokens)),
+            what=f"the {a.suite} proof record", describe=gate_read.kind)
+    except gate_read.Unread as e:  # unknown: never a pass, never a red
+        print(unread_line(f"{a.suite} proof record", e))
         return UNREAD
     state, desc = gate(record, a.suite)
     print(f"{state}\t{desc}")

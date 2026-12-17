@@ -30,9 +30,10 @@ export function spawnFloor(_autoApprove: boolean, turnAsk: boolean, askChildLive
 }
 
 export const CLAUDE_STDIO = "claude-stdio";
+/** The team subrouter's addresses. Its MagicDNS name is private: CMUX_TEAM_SUBROUTER_TAILNET_URL names it. */
 export const TEAM_SUBROUTER_URLS = [
   "http://cmux-lawrences-mac-mini:31415",
-  "http://cmux-lawrences-mac-mini.tail137216.ts.net:31415",
+  ...(process.env.CMUX_TEAM_SUBROUTER_TAILNET_URL?.startsWith("http://") ? [process.env.CMUX_TEAM_SUBROUTER_TAILNET_URL] : []),
   "http://100.89.225.106:31415",
 ];
 

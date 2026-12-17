@@ -16,7 +16,7 @@ extension MachineRegistry {
     /// unreachable server), the home record whose `transport` names it.
     func sessionID(machine machineID: String) -> String? {
         if let id = anyDaemon(machine: machineID)?.store.registryID { return id }
-        return local.store.personal.sessionIcons.first { Self.machineID(transport: $0.transport) == machineID }?.id
+        return local.store.personal.sessionID(keyedBy: { Self.machineID(transport: $0.transport) }, machineID)
     }
 
     /// The machine a registry `transport` (`SessionRegistrar.transport`)
@@ -56,6 +56,6 @@ extension MachineRegistry {
     /// its header's icon, else a Cloud machine's cloud, else its device's symbol.
     func shellTabIcon(machine machineID: String) -> TabIcon? {
         TabItem.shellMachineIcon(registry: TabUserIcon.shared.icon(icon(machine: machineID), asset: IconAssetImages.shared.tabIcon(owner: local)),
-                                 isCloud: session(machineID) != nil, deviceSymbol: anyDaemon(machine: machineID)?.store.identity?.machineSymbol)
+                                 isCloud: false, deviceSymbol: anyDaemon(machine: machineID)?.store.identity?.machineSymbol)
     }
 }

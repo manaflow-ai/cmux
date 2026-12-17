@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextBridge
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextLayout
 import CmuxNextSidebar
@@ -18,7 +19,7 @@ extension TabDragSession {
         let emptied = emptiedSourceWorkspace(drag)
         // The tabs leave their workspace for another one: the emptied
         // workspace closes once they landed, and is never repaired meanwhile.
-        emptied.map { claimClosing($0) }
+        emptied.map { WorkspaceMerge.claimClosing($0, services: services) }
         // A landed move settles once the store holds its result (its echo),
         // so ending the presentation shows the daemon's placement, never a
         // stale one.
@@ -47,7 +48,7 @@ extension TabDragSession {
                 }
             }
             if ok, let daemon { daemon.whenApplied(transaction, end) } else { end() }
-            if let emptied { self?.finishClosing(emptied, moved: ok) }
+            if let emptied, let self { WorkspaceMerge.finishClosing(emptied, moved: ok, services: self.services) }
         }
         switch drag.source.item {
         case .tab(let id):
@@ -69,10 +70,10 @@ extension TabDragSession {
         case .strip(let stripID, let index, let groupID):
             guard let pane = paneController(stripID: stripID) else { return gone(settle) }
             let paneIndex = StripOrder.paneIndex(forDisplayIndex: index, moving: StripTabID(tab.id), in: pane)
+            let groupIndex = groupID.map { StripOrder.groupIndex(index, moving: StripTabID(tab.id), group: CmuxNextTabs.TabGroupID($0), in: pane) }
             TabMoves.move(tab, to: pane.pane, index: paneIndex, services: services, transaction: transaction) { [weak pane] ok in
                 if ok {
-                    pane?.syncGroupMembership(of: tab, to: groupID)
-                    StripOrder.settle([pane])
+                    if pane?.syncGroupMembership(of: tab, to: groupID, index: groupIndex) != true { StripOrder.settle([pane]) }
                 } else {
                     pane?.syncStripFromStore()
                 }

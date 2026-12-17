@@ -36,11 +36,16 @@
 //!   (`lane_report_subagents.rs`): left in its folder, handed over after its next Bash or acpmux
 //!   MCP call, and marked sent once left. One it never took, or one that ended after it stopped
 //!   or while no subagent runs, goes to the chat, saying whose it was (W5-M, 2026-11-08: the end of a subagent's
-//!   `acpmux run` task carried a lane's reply into its lead's chat). One that went well waits in
-//!   the chat's inbox for its next turn (or the held result's deadline), as a coordinator's does;
-//!   a failed one wakes it ([`holds_end`]). The lead's own end that went well, in an idle chat,
-//!   waits too, but only for company that can come: [`OWN_END_HOLD_MS`] while another of its
-//!   tasks with `notify` runs, else the inbox's burst window ([`end_hold`]).
+//!   `acpmux run` task carried a lane's reply into its lead's chat). One that went well goes
+//!   through the chat's inbox, as a coordinator's does; a failed one wakes it at once
+//!   ([`holds_end`]). Every exit-0 end that waits in the inbox, these and the lead's own in an
+//!   idle chat, waits only for company that can come: [`OWN_END_HOLD_MS`] while another of its
+//!   tasks with `notify` runs, else the inbox's burst window, longer only in a loop
+//!   ([`end_hold`]). None waits for a class deadline, so a job's end wakes its owner within
+//!   seconds.
+
+#[path = "bg_task_watch.rs"]
+pub(super) mod task_watch;
 
 use super::bg_tasks::{bg_generation, bg_view};
 use super::*;
@@ -74,7 +79,7 @@ impl Hub {
                 || r.subagent.is_some()
                 || r.exit_code != Some(0)
                 || r.command != record.command
-                || !r.ended_at.is_some_and(|at| at < end)
+                || r.ended_at.is_none_or(|at| at >= end)
             {
                 return false;
             }
@@ -90,37 +95,6 @@ impl Hub {
                 .map_or(0, |at| u64::try_from(at.as_millis()).unwrap_or(u64::MAX));
             end.saturating_sub(sent) < POLL_WINDOW_MS
         })
-    }
-
-    /// Watches task `record` of folder `dir` and, once its runner is gone, logs its ended row in
-    /// the process registry (`bg_registry.rs`) and sends its end to its chat ([`Hub::bg_notify`],
-    /// a task with `notify`). Outside a runtime it watches nothing.
-    pub(super) fn bg_watch(self: &Arc<Self>, dir: &Path, record: &Record) {
-        let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
-        let lock = bg_run::lock_path(dir, &record.id);
-        let (dir, id) = (dir.to_owned(), record.id.clone());
-        let session = record.session_id.clone();
-        // Weak: a watch never keeps a dropped hub alive, and a dropped hub sends nothing.
-        let hub = Arc::downgrade(self);
-        let owner = Arc::as_ptr(self) as usize;
-        // A stopping hub sends nothing (`bg_notify`), so it no longer holds the watch.
-        let alive = hub.clone();
-        let alive = move || alive.upgrade().is_some_and(|h| !h.stopping.load(Ordering::SeqCst));
-        watcher().watch(lock, owner, record.session_id.clone(), alive, move || {
-            handle.spawn(async move {
-                if let Some(hub) = hub.upgrade() {
-                    // Off the runtime's workers: a publish takes its chat's lock, writes the log,
-                    // and waits to try again when the log refused the end (`bg_registry.rs`).
-                    let ended = hub.clone();
-                    let (d, s, i) = (dir.clone(), session.clone(), id.clone());
-                    let _ = tokio::task::spawn_blocking(move || {
-                        ended.bg_ended_until_logged(&d, &s, &i)
-                    })
-                    .await;
-                    hub.bg_notify(&dir, &session, &id).await;
-                }
-            });
-        });
     }
 
     /// Stops watching the tasks of chat `session_id` (it is purged): their ends go nowhere, and
@@ -290,7 +264,7 @@ comes to you."
         let ok = notice.get("severity").and_then(Value::as_str) == Some("info");
         // An exit-0 end whose command handed off, in an idle chat, starts no turn
         // (`bg_handoff.rs`).
-        let idle = session.turn().is_none() && session.meta().turn_count > 0;
+        let idle = session.turn().is_none() && session.read_meta(|m| m.turn_count) > 0;
         if super::bg_handoff::drops_end(dir, id, ok, idle, &mark) {
             return;
         }
@@ -298,7 +272,8 @@ comes to you."
         let company =
             self.bg_running_in(dir, |r| r.notify && r.id != id && r.subagent.is_none()) > 0;
         let polling = ok && idle && self.bg_own_end_recently(dir, record);
-        let end = TaskEnd { prompt_id, text, provenance, ok, orphan: ended.is_some(), company, polling };
+        let end =
+            TaskEnd { prompt_id, text, provenance, ok, orphan: ended.is_some(), company, polling };
         self.deliver_task_end(session, end, move || {
             if let Err(e) = crate::home_fs::write(&mark, b"") {
                 tracing::warn!(mark = %mark.display(), "a task end was not marked sent: {e}");
@@ -318,15 +293,15 @@ comes to you."
         taken: impl FnOnce() + Send + 'static,
     ) {
         let TaskEnd { prompt_id, text, mut provenance, ok, orphan, company, polling } = end;
-        // An ok end starts no turn when it is a coordinator's or its subagent ended first
-        // ([`holds_end`]): it waits in the inbox for the next turn or its deadline, and counts
-        // as sent there. A failed one wakes the chat, as does the lead's own end off the list.
-        let listed = self.page_rule_lists(&session.meta().name);
-        // The lead's own exit-0 end in an idle chat waits for company that can come, longer in
-        // a loop ([`end_hold`]); into a running turn it steers in.
-        let idle = session.turn().is_none() && session.meta().turn_count > 0;
+        // An ok end goes through the inbox when it is a coordinator's or its subagent ended
+        // first ([`holds_end`]), or the chat is idle: it waits there seconds for company that
+        // can come, longer only in a loop ([`end_hold`]), then wakes the chat, and counts as
+        // sent there. A failed one wakes the chat at once; the lead's own end in a running turn
+        // steers in.
+        let listed = self.page_rule_lists(&session.read_meta(|m| m.name.clone()));
+        let idle = session.turn().is_none() && session.read_meta(|m| m.turn_count) > 0;
         let hold = end_hold(ok, listed, orphan, idle, company, polling);
-        if let Some(within) = hold.flatten() {
+        if let Some(within) = hold {
             provenance.set(crate::prompt_provenance::WITHIN, json!(within));
         }
         if hold.is_some() && self.inbox_hold_end(session, &prompt_id, &text, &provenance) {
@@ -334,6 +309,9 @@ comes to you."
             return;
         }
         let id = prompt_id.clone();
+        // A prompt that wakes an idle chat for an ended subagent's task resumes the chat's
+        // session id: one start at a time, and not while a subagent still runs (`resume_gate.rs`).
+        let gate = super::resume_gate::ResumeGate::for_end(session, orphan).await;
         let opts = PromptOptions {
             prompt_id: Some(prompt_id),
             // A send the chat took before a restart is answered from its log, never run again.
@@ -342,7 +320,10 @@ comes to you."
             agent: Some(SENDER.to_owned()),
             class: Some(crate::prompt_class::PromptClass::Result),
             // Taken (or a duplicate of one taken): never sent again.
-            on_accepted: Some(Box::new(move |_| taken())),
+            on_accepted: Some(Box::new(move |_| {
+                drop(gate);
+                taken()
+            })),
             ..PromptOptions::default()
         };
         let blocks = vec![json!({"type": "text", "text": text})];
@@ -440,22 +421,45 @@ impl Hub {
     }
 }
 
-/// The end's notice: its outcome as the title, `warn` unless it went well.
+/// The end's notice: its outcome as the title, `warn` unless it went well (an exit 0 whose
+/// command may hide a failure, `bg_run::exit_warning`, is not known to have gone well).
+///
+/// `outcome` is what the chat's line says (webviews `bgDoneNotice.ts`): `failed` only for an end that
+/// failed (a nonzero exit, stopped, killed, lost), `unverified` for an exit 0 whose command may hide
+/// a failure, `finished` otherwise. The severity stays `warn` for an unverified end, so the agent
+/// still looks; the person's line no longer calls an exit 0 a failure (Leo, 2026-12-04, on
+/// "Background task failed" for a task that exited 0: "wtf happened to the chat rendering?").
 fn end_notice(dir: &Path, record: &Record) -> Value {
     let view = bg_view(dir, record, 0);
     let (summary, status) = bg_run::outcome(&view);
-    let severity = if status == "ok" { "info" } else { "warn" };
-    json!({"sender": SENDER, "severity": severity, "title": summary})
+    let warned = view.get("exitWarning").is_some();
+    let severity = if status == "ok" && !warned { "info" } else { "warn" };
+    json!({"sender": SENDER, "severity": severity, "title": summary,
+        "outcome": end_outcome(status, warned)})
 }
 
-/// Whether a task end waits in the chat's inbox instead of starting a turn of its own: one that
-/// went well (`ok`), in a coordinator's chat (`listed`, RFD 0041), or whose subagent ended before
-/// it (`orphan`). An orphan's end is the leftover of work its subagent already reported on: on one
-/// lane VM's transcripts (2026-11-26), 74 of 213 turns such an end started did nothing (35%,
-/// against 13% for the lead's own ends), and 167 of the 213 had another turn of the chat within
-/// the 15 minutes a held result waits at most (`prompt_class::due_at`), which now carries it.
-/// Leo, 2026-11-26: "simply clear th bullshit. theres noway tere's >100 of actually needed
-/// stuff much less >400". A failed end still wakes the chat: its exit is the news.
+/// A task end's outcome for the chat's line (`end_notice`).
+fn end_outcome(status: &str, exit_warning: bool) -> &'static str {
+    match (status, exit_warning) {
+        ("ok", false) => "finished",
+        ("ok", true) => "unverified",
+        _ => "failed",
+    }
+}
+
+/// Whether a task end goes through the chat's inbox even into a running turn: one that went well
+/// (`ok`), in a coordinator's chat (`listed`, RFD 0041), or whose subagent ended before it
+/// (`orphan`), so ends that come together steer in as one notice. A failed end still wakes the
+/// chat at once: its exit is the news.
+///
+/// These were held to the result class's deadline (15 minutes, `prompt_class::due_at`), which
+/// was the remaining way a task end woke its owner minutes late: an orphan's end because 35% of
+/// the turns it started did nothing (74 of 213 on one lane VM, 2026-11-26; Leo: "simply clear th
+/// nonsense"), a coordinator's to batch. But the owner may have ended its turn to wait for that
+/// very end, and the Chief then read the silence as "nothing woke it" and nudged it, which
+/// cancelled the late wake (a1193, 2026-11-28): one end, two wakes, minutes lost. Now each wakes
+/// within seconds as the lead's own does ([`end_hold`]); an orphan's exit-0 end with no output
+/// is still dropped ([`orphan_display`]), and a no-op turn costs less than a stalled owner.
 fn holds_end(ok: bool, listed: bool, orphan: bool) -> bool {
     ok && (listed || orphan)
 }
@@ -463,8 +467,8 @@ fn holds_end(ok: bool, listed: bool, orphan: bool) -> bool {
 /// How long the lead's own exit-0 end waits in a plain chat's inbox before it wakes the chat,
 /// while another of the chat's tasks with `notify` runs (`company`): an end that comes within it
 /// goes in the same notice. One lane's 24 h (one lane VM, 2026-11-26): 1,177 of its 3,060 wakes
-/// (38%) were task ends, each a turn of its own. Leo: "us not getting fucking swamped by our own
-/// fucking wake-ups, our own tool calls".
+/// (38%) were task ends, each a turn of its own. Leo: "us not getting swamped by our own
+/// wake-ups, our own tool calls".
 ///
 /// It was 5 minutes, for every such end, and that was most of what made an acpmux chat slower
 /// than the same agent in a terminal, where Claude Code's own background command wakes it at
@@ -486,12 +490,13 @@ pub(super) const OWN_END_POLL_HOLD_MS: u64 = 3 * 60 * 1000;
 /// See [`OWN_END_POLL_HOLD_MS`].
 pub(super) const POLL_WINDOW_MS: u64 = 3 * 60 * 1000;
 
-/// Whether a task end waits in the chat's inbox, and its own deadline there: `None` sends it as
-/// a prompt (a failure: its exit is the news); `Some(None)` holds it to its class's deadline
-/// ([`holds_end`]); `Some(Some(ms))` holds the lead's own exit-0 end when its chat is `idle` (no
-/// turn runs, and it ran one): [`OWN_END_POLL_HOLD_MS`] when another of its own ended well just
-/// before (`polling`), [`OWN_END_HOLD_MS`] while another of its `notify` tasks runs (`company`),
-/// else only the inbox's burst window, as nothing of its own can join it.
+/// Whether a task end waits in the chat's inbox, and its deadline there (ms): `None` sends it as
+/// a prompt (a failure: its exit is the news; the lead's own exit-0 end into a running turn
+/// steers in). An exit-0 end when the chat is `idle` (no turn runs, and it ran one), or one
+/// [`holds_end`] routes through the inbox, waits [`OWN_END_POLL_HOLD_MS`] in an idle chat when
+/// another of its own runs of the same command ended well just before (`polling`, a loop),
+/// [`OWN_END_HOLD_MS`] while another of its `notify` tasks runs (`company`), else only the
+/// inbox's burst window, as nothing of its own can join it. No end waits for a class deadline.
 fn end_hold(
     ok: bool,
     listed: bool,
@@ -499,20 +504,17 @@ fn end_hold(
     idle: bool,
     company: bool,
     polling: bool,
-) -> Option<Option<u64>> {
-    if holds_end(ok, listed, orphan) {
-        Some(None)
-    } else if ok && idle {
-        Some(Some(if polling {
-            OWN_END_POLL_HOLD_MS
-        } else if company {
-            OWN_END_HOLD_MS
-        } else {
-            super::inbox::WAKE_DEBOUNCE_MS
-        }))
-    } else {
-        None
+) -> Option<u64> {
+    if !(ok && (idle || holds_end(ok, listed, orphan))) {
+        return None;
     }
+    Some(if polling && idle {
+        OWN_END_POLL_HOLD_MS
+    } else if company {
+        OWN_END_HOLD_MS
+    } else {
+        super::inbox::WAKE_DEBOUNCE_MS
+    })
 }
 
 /// The provenance field that says how the chat draws a task end (`"none"` or `"line"`).
@@ -532,6 +534,48 @@ fn orphan_display(orphan: bool, wrote: bool, notice: &Value) -> Option<&'static 
     Some(if ok && !wrote { "none" } else { "line" })
 }
 
+/// The command sends its stdout to a file: an unquoted `>` or `>>` (also `1>`, `&>`), not an fd
+/// copy (`2>&1`, `>&2`) and not stderr alone (`2>`). Read, never run; a quoted `>` is text.
+fn stdout_to_file(command: &str) -> bool {
+    let cs: Vec<char> = command.chars().collect();
+    let mut quote: Option<char> = None;
+    let mut i = 0;
+    while let Some(&c) = cs.get(i) {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                } else if c == '\\' && q == '"' {
+                    i += 1;
+                }
+            }
+            None => match c {
+                '\'' | '"' => quote = Some(c),
+                '\\' => i += 1,
+                '>' => {
+                    let before = i.checked_sub(1).and_then(|j| cs.get(j)).copied();
+                    let after = cs.get(i + 1).copied();
+                    let after2 = if after == Some('>') { cs.get(i + 2).copied() } else { after };
+                    let other_fd = before.is_some_and(|b| b.is_ascii_digit() && b != '1')
+                        && i.checked_sub(2)
+                            .and_then(|j| cs.get(j))
+                            .is_none_or(|p| p.is_whitespace());
+                    if after2 != Some('&')
+                        && !other_fd
+                        && before != Some('>')
+                        && before != Some('<')
+                    {
+                        return true;
+                    }
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    false
+}
+
 /// The message's body: the task's id and command, and its last [`NOTICE_LINES`] lines; and
 /// whether the task wrote any output.
 fn notice_body(dir: &Path, record: &Record) -> (String, bool) {
@@ -546,7 +590,11 @@ fn notice_body(dir: &Path, record: &Record) -> (String, bool) {
     let tail = lines.get(from..).unwrap_or_default();
     let mut body = format!("Task {}: {}", record.id, bg_run::label(None, &record.command));
     if tail.is_empty() {
-        body.push_str("\nIt wrote no output.");
+        // A command that sent its stdout to a file wrote its output there: "wrote no output"
+        // says the opposite of what it did, and the command line in this body already shows where.
+        if !stdout_to_file(&record.command) {
+            body.push_str("\nIt wrote no output.");
+        }
     } else {
         body.push_str(&format!("\nLast {} lines of its output:\n", tail.len()));
         body.push_str(&tail.join("\n"));
@@ -613,6 +661,8 @@ struct Watch {
     /// Whether the hub that watched still runs (not dropped, not stopping).
     alive: Box<dyn Fn() -> bool + Send>,
     end: Box<dyn FnOnce() + Send>,
+    /// Created only for a task with a waiting tool call. Dropped when its watch ends.
+    completion: Option<tokio::sync::watch::Sender<()>>,
     /// Its close watch; none: the thread probes it each tick.
     #[cfg(target_os = "linux")]
     close: Option<inotify::WatchDescriptor>,
@@ -713,6 +763,12 @@ fn wait_for_close(
 }
 
 impl Watcher {
+    fn subscribe(&self, path: &Path, owner: usize) -> Option<tokio::sync::watch::Receiver<()>> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let watch = state.watches.get_mut(path).filter(|watch| watch.owner == owner)?;
+        Some(watch.completion.get_or_insert_with(|| tokio::sync::watch::channel(()).0).subscribe())
+    }
+
     /// Calls `end` once nothing holds the lock at `path` (a missing file holds nothing: at once).
     fn watch(
         &self,
@@ -754,6 +810,7 @@ impl Watcher {
                 session,
                 alive: Box::new(alive),
                 end: Box::new(end),
+                completion: None,
                 #[cfg(target_os = "linux")]
                 close,
             };
@@ -851,11 +908,20 @@ fn unlocked(file: &std::fs::File) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod tests {
     use super::*;
     use crate::hub::inbox::Item;
     use crate::prompt_class::PromptClass;
+
+    /// Only a failed end says failed: an exit 0 a pipe may have hidden is unverified, not failed.
+    #[test]
+    fn an_exit_0_with_an_exit_warning_is_unverified_not_failed() {
+        assert_eq!(end_outcome("ok", false), "finished");
+        assert_eq!(end_outcome("ok", true), "unverified");
+        assert_eq!(end_outcome("failed", false), "failed");
+        assert_eq!(end_outcome("failed", true), "failed");
+    }
 
     /// The body names the task and carries only its last lines; a cut first line goes.
     #[test]
@@ -874,6 +940,15 @@ mod tests {
         let (body, wrote) = notice_body(dir.path(), &quiet);
         assert!(!wrote);
         assert!(body.ends_with("It wrote no output."));
+        assert!(stdout_to_file("make test > log 2>&1; echo done"));
+        assert!(stdout_to_file("make test >> log"));
+        assert!(stdout_to_file("make test &> log"));
+        assert!(stdout_to_file("make test 1> log"));
+        assert!(!stdout_to_file("make test 2>&1"));
+        assert!(!stdout_to_file("make test 2> err.log"));
+        assert!(!stdout_to_file("make test >&2"));
+        assert!(!stdout_to_file("echo 'a > b'"));
+        assert!(!stdout_to_file("sleep 5"));
     }
 
     /// A task end whose subagent ended draws nothing when it went well with no output, one quiet
@@ -1005,8 +1080,9 @@ mod tests {
         }
     }
 
-    /// In a chat on the coordinator list, an end with exit 0 starts no turn: it waits in the
-    /// inbox, counts as sent, goes with the next notice, and a second send adds no second one.
+    /// In a chat on the coordinator list, an end with exit 0 goes through the inbox: it waits
+    /// there seconds (its wake timed), counts as sent, rides with any notice that goes first, and
+    /// a second send adds no second one.
     #[tokio::test]
     async fn a_listed_chats_exit_zero_end_waits_in_the_inbox() {
         let (hub, session) = hub_with_chat("coord-bg-ok", true).await;
@@ -1078,8 +1154,9 @@ mod tests {
         assert!(!holds_end(false, false, true));
     }
 
-    /// In a chat not on the list, the exit-0 end of a task whose subagent ended starts no turn:
-    /// it waits in the inbox, counts as sent, and names whose it was. Its failed end still wakes.
+    /// In a chat not on the list, the exit-0 end of a task whose subagent ended goes through the
+    /// inbox: it waits there seconds, counts as sent, and names whose it was. Its failed end
+    /// still wakes at once.
     #[tokio::test]
     async fn an_ended_subagents_exit_zero_end_waits_in_any_chat() {
         let (hub, session) = hub_with_chat("plain-bg-orphan", false).await;
@@ -1102,28 +1179,42 @@ mod tests {
         assert!(!bg_run::notified_path(dir.path(), "o2").exists(), "o2 took the prompt path");
     }
 
-    /// Which ends wait, and how long: a coordinator's or an orphan's to its class's deadline,
-    /// the lead's own exit 0 in an idle chat [`OWN_END_HOLD_MS`] while another of its tasks can
-    /// join it, else the burst window, a failure not at all.
+    /// Which ends wait, and how long: every exit-0 end that waits, a coordinator's and an
+    /// orphan's too, [`OWN_END_HOLD_MS`] while another of its chat's tasks can join it, else the
+    /// burst window, longer only in an idle chat's loop; a failure not at all.
     #[test]
     fn how_long_task_ends_wait() {
-        for company in [false, true] {
-            assert_eq!(end_hold(true, true, false, true, company, false), Some(None));
-            assert_eq!(end_hold(true, false, true, false, company, false), Some(None));
-            assert_eq!(end_hold(true, false, false, false, company, true), None, "a turn may wait on it");
-            assert_eq!(end_hold(false, false, false, true, company, false), None, "a failure wakes");
-            assert_eq!(end_hold(false, true, true, true, company, false), None);
+        let window = crate::hub::inbox::WAKE_DEBOUNCE_MS;
+        for idle in [false, true] {
+            let soon = |company| if company { OWN_END_HOLD_MS } else { window };
+            for company in [false, true] {
+                assert_eq!(end_hold(true, true, false, idle, company, false), Some(soon(company)));
+                assert_eq!(end_hold(true, false, true, idle, company, false), Some(soon(company)));
+                assert_eq!(
+                    end_hold(false, false, false, idle, company, false),
+                    None,
+                    "a failure wakes"
+                );
+                assert_eq!(end_hold(false, true, true, idle, company, false), None);
+            }
         }
-        assert_eq!(end_hold(true, false, false, true, true, false), Some(Some(OWN_END_HOLD_MS)));
+        for company in [false, true] {
+            assert_eq!(
+                end_hold(true, false, false, false, company, true),
+                None,
+                "a turn may wait on it"
+            );
+        }
+        assert_eq!(end_hold(true, false, false, true, true, false), Some(OWN_END_HOLD_MS));
         for company in [false, true] {
             let looping = end_hold(true, false, false, true, company, true);
-            assert_eq!(looping, Some(Some(OWN_END_POLL_HOLD_MS)), "a loop's ends wake it less");
+            assert_eq!(looping, Some(OWN_END_POLL_HOLD_MS), "a loop's ends wake it less");
         }
         let alone = end_hold(true, false, false, true, false, false);
-        assert_eq!(alone, Some(Some(crate::hub::inbox::WAKE_DEBOUNCE_MS)), "nothing can join it");
+        assert_eq!(alone, Some(window), "nothing can join it");
         // The chat ended its turn to wait for this end: it hears of it about as soon as a
         // terminal agent's own background command would wake it, never 5 minutes on (#65869).
-        assert!(OWN_END_HOLD_MS <= 30_000);
+        const { assert!(OWN_END_HOLD_MS <= 30_000) };
     }
 
     /// A chat not on the list holds its own exit-0 end: an inbox item due within the burst window
@@ -1205,22 +1296,30 @@ mod tests {
         let mut next = ended("p2", &session, 0);
         next.ended_at = Some(now);
         hub.bg_end_to_chat(&session, &dir, &next, None).await;
-        let inbox = session.inbox();
-        let within = |id: &str| inbox.items.iter().find(|i| i.prompt_id == id).unwrap().within;
-        assert_eq!(within("bg-done-p1"), Some(crate::hub::inbox::WAKE_DEBOUNCE_MS));
-        assert_eq!(within("bg-done-p2"), Some(OWN_END_POLL_HOLD_MS));
-        drop(inbox);
+        {
+            let inbox = session.inbox();
+            let within = |id: &str| inbox.items.iter().find(|i| i.prompt_id == id).unwrap().within;
+            assert_eq!(within("bg-done-p1"), Some(crate::hub::inbox::WAKE_DEBOUNCE_MS));
+            assert_eq!(within("bg-done-p2"), Some(OWN_END_POLL_HOLD_MS));
+        }
         // An earlier end of the same command that was handed off (dropped, never shown) is no
         // loop either.
-        std::fs::write(bg_run::notified_path(&dir, "p0"), super::super::bg_handoff::HANDED_OFF_MARK)
-            .unwrap();
+        std::fs::write(
+            bg_run::notified_path(&dir, "p0"),
+            super::super::bg_handoff::HANDED_OFF_MARK,
+        )
+        .unwrap();
         let mut again = ended("p4", &session, 0);
         again.ended_at = Some(now);
         hub.bg_end_to_chat(&session, &dir, &again, None).await;
         {
             let inbox = session.inbox();
             let within = inbox.items.iter().find(|i| i.prompt_id == "bg-done-p4").unwrap().within;
-            assert_eq!(within, Some(crate::hub::inbox::WAKE_DEBOUNCE_MS), "a dropped end is no loop");
+            assert_eq!(
+                within,
+                Some(crate::hub::inbox::WAKE_DEBOUNCE_MS),
+                "a dropped end is no loop"
+            );
         }
         // A build, then its tests: another command, so no loop; it wakes the chat at once.
         let mut chain = ended("p3", &session, 0);
@@ -1230,6 +1329,30 @@ mod tests {
         let inbox = session.inbox();
         let within = inbox.items.iter().find(|i| i.prompt_id == "bg-done-p3").unwrap().within;
         assert_eq!(within, Some(crate::hub::inbox::WAKE_DEBOUNCE_MS));
+    }
+
+    /// Every exit-0 end wakes its owner within seconds: a coordinator's own and one whose
+    /// subagent ended too, not at the result class's 15-minute deadline. a1193, 2026-11-28: a
+    /// held end read as "nothing woke it", and the Chief's nudge cancelled the late wake.
+    #[tokio::test]
+    async fn a_coordinators_and_an_orphans_exit_zero_end_wake_within_seconds() {
+        let window = crate::hub::inbox::WAKE_DEBOUNCE_MS;
+        let (hub, session) = hub_with_chat("coord-bg-soon", true).await;
+        let dir = cmux_unix_socket::short_test_dir("bg-soon-coord");
+        hub.bg_end_to_chat(&session, dir.path(), &ended("s1", &session, 0), None).await;
+        let (plain, lead) = hub_with_chat("plain-bg-orphan-soon", false).await;
+        let lead_dir = cmux_unix_socket::short_test_dir("bg-soon-orphan");
+        let mut spool = bg_run::Spool::create(lead_dir.path(), "s2", 1 << 20).unwrap();
+        spool.write(b"3 passed\n").unwrap();
+        let sub = json!({"id": "a9d84c88ffff", "type": "fork"});
+        plain.bg_end_to_chat(&lead, lead_dir.path(), &ended("s2", &lead, 0), Some(&sub)).await;
+        for (chat, id) in [(&session, "bg-done-s1"), (&lead, "bg-done-s2")] {
+            let inbox = chat.inbox();
+            let item = inbox.items.iter().find(|i| i.prompt_id == id).expect(id);
+            assert_eq!(item.within, Some(window), "{id}: nothing of its chat can join it");
+            assert_eq!(item.due(), item.at + window, "{id}: due in seconds, not 15 minutes");
+            assert!(inbox.timer.is_some(), "{id}: its wake is timed");
+        }
     }
 
     /// Its failed end is still a prompt, at once.
@@ -1247,7 +1370,7 @@ mod tests {
 /// tasks running, the watcher thread's context switches over 10 idle seconds, then the delay
 /// from each task's end (its lock let go) to its end firing. Touches only `watcher().watch`, so
 /// the same bench runs on a tree without the close watch.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, acpmux_tests_hub, target_os = "linux"))]
 mod idle_bench {
     use super::*;
     use std::time::{Duration, Instant};

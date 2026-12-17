@@ -45,7 +45,7 @@ use crate::store::LinePos;
 use crate::subagents::SubagentTree;
 
 /// The checkpoint's format and the folds' meaning. Another one is not read.
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 /// The most a chat's turn-end checkpoint writes on average, bytes a second. A checkpoint is the
 /// whole fold state written whole (`write_atomic`), tens of MB for a long chat, and a turn-end
@@ -79,7 +79,7 @@ pub(super) fn write_gap(id: &str, floor: std::time::Duration) -> std::time::Dura
     gap_for_bytes(bytes, floor)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod write_budget_tests {
     use super::gap_for_bytes;
     use std::time::Duration;
@@ -94,6 +94,108 @@ mod write_budget_tests {
         assert_eq!(gap_for_bytes(13_788_595, floor), Duration::from_secs(210));
         // A 4 GB checkpoint is held to the hour.
         assert_eq!(gap_for_bytes(4_000_000_000, floor), Duration::from_secs(3600));
+    }
+
+    #[test]
+    fn work_fold_prunes_answered_requests_in_live_fold_and_legacy_checkpoints() {
+        use super::super::journal::WorkFold;
+        use super::{FoldInputs, Folds};
+        use crate::store::{EventRecord, RecordHead};
+        let inputs = FoldInputs {
+            own: None,
+            roots: Vec::new(),
+            remote_claude: false,
+            sandbox_profile: "p".into(),
+            env_policy: "e".into(),
+        };
+        let mut folds = Folds::new(&inputs);
+        let step_rec = |folds: &mut Folds, rec: EventRecord| {
+            let head = RecordHead::parsed(&rec);
+            folds.step(&head, "inc1", &inputs, super::super::journal::open_work_reads, 0);
+        };
+        step_rec(
+            &mut folds,
+            EventRecord {
+                seq: 1,
+                at: 1,
+                dir: "mux".into(),
+                kind: "host_started".into(),
+                msg: serde_json::json!({"incarnation": "inc1"}),
+                host_seq: Some(1),
+            },
+        );
+        let payload = "x".repeat(1024);
+        let n = 1_000u64;
+        for i in 0..n {
+            let id = format!("tg-{i}");
+            step_rec(
+                &mut folds,
+                EventRecord {
+                    seq: 2 + i * 2,
+                    at: 2 + i * 2,
+                    dir: "in".into(),
+                    kind: "_acpmux/claude/tool_gate".into(),
+                    msg: serde_json::json!({"id": id, "method": "_acpmux/claude/tool_gate", "params": {"toolCall": payload}}),
+                    host_seq: Some(2 + i * 2),
+                },
+            );
+            step_rec(
+                &mut folds,
+                EventRecord {
+                    seq: 3 + i * 2,
+                    at: 3 + i * 2,
+                    dir: "out".into(),
+                    kind: "response".into(),
+                    msg: serde_json::json!({"id": id, "result": {"decision": "allow"}}),
+                    host_seq: Some(3 + i * 2),
+                },
+            );
+        }
+        // Leave one open request at the end.
+        step_rec(
+            &mut folds,
+            EventRecord {
+                seq: 2 + n * 2,
+                at: 2 + n * 2,
+                dir: "in".into(),
+                kind: "_acpmux/claude/tool_gate".into(),
+                msg: serde_json::json!({"id": "open-1", "method": "_acpmux/claude/tool_gate", "params": {"toolCall": payload}}),
+                host_seq: Some(2 + n * 2),
+            },
+        );
+        let serialized = serde_json::to_vec(&folds.work).unwrap();
+        let raw_json: serde_json::Value = serde_json::from_slice(&serialized).unwrap();
+        assert_eq!(raw_json["requests"].as_array().unwrap().len(), 1);
+        assert_eq!(raw_json["requests"][0][0], "open-1");
+        // Without pruning, 1000 x 1 KB requests would exceed 1 MB; pruned is ~15 KB.
+        assert!(
+            serialized.len() < 64 * 1024,
+            "pruned WorkFold should stay small, got {} bytes",
+            serialized.len()
+        );
+        // Simulate a legacy checkpoint on disk whose `requests` still holds all answered payloads.
+        let mut legacy = raw_json.clone();
+        let reqs = legacy["requests"].as_array_mut().unwrap();
+        for i in 0..n {
+            reqs.push(serde_json::json!([format!("tg-{i}"), "_acpmux/claude/tool_gate", {"toolCall": payload}, i]));
+        }
+        let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
+        let mut loaded: WorkFold = serde_json::from_slice(&legacy_bytes).unwrap();
+        loaded.prune_answered();
+        let after_bytes = serde_json::to_vec(&loaded).unwrap();
+        assert!(
+            after_bytes.len() * 10 < legacy_bytes.len(),
+            "legacy prune should cut >90%: before={} after={}",
+            legacy_bytes.len(),
+            after_bytes.len()
+        );
+        eprintln!(
+            "BENCH work_fold_checkpoint requests={} legacy_bytes={} pruned_bytes={} reduction_pct={:.1}",
+            n,
+            legacy_bytes.len(),
+            after_bytes.len(),
+            (1.0 - after_bytes.len() as f64 / legacy_bytes.len() as f64) * 100.0
+        );
     }
 }
 
@@ -121,6 +223,13 @@ pub(super) struct Checkpoint {
     /// The folds through `seq` of an incarnation whose `host_started` comes after it.
     #[serde(default)]
     pub(super) unstarted: Option<Folds>,
+    /// `unstarted` was the same as `folds` when saved, and is left out: a checkpoint saved by a
+    /// daemon with no host running (`UNSTARTED`) held the same folds twice. A reader puts it
+    /// back ([`Hub::adoption_checkpoint`]).
+    /// A build before it reads no `unstarted`, which is a whole read for another incarnation,
+    /// never a wrong one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unstarted_same: bool,
     /// The chat's process table (`processes.rs`) through `seq` or an earlier record; one an
     /// incarnation does not change. None in a checkpoint saved before it was kept: the next
     /// adoption reads the table from the log's copies, then keeps it.
@@ -195,8 +304,30 @@ impl Checkpoint {
             inputs,
             folds,
             unstarted,
+            unstarted_same: false,
             processes: None,
         }
+    }
+
+    /// Takes `unstarted` out when it is the same as `folds` (marking `unstarted_same`), for the
+    /// write; gives it back so the caller restores it. An unstarted checkpoint's are the same by
+    /// construction (`journal.rs` `fold_open_work` marks them, `unstarted_is_folds`): it was written twice. A host's
+    /// are not compared, which would serialize them twice more on every save.
+    /// An unstarted checkpoint, whose unstarted folds are its folds: marked so, not copied
+    /// (`leave_out_same_unstarted` would leave the copy out of the write anyway).
+    pub(super) fn unstarted_is_folds(mut self) -> Self {
+        self.unstarted = None;
+        self.unstarted_same = self.incarnation == UNSTARTED;
+        self
+    }
+
+    fn leave_out_same_unstarted(&mut self) -> Option<Folds> {
+        let same = self.unstarted.is_some() && self.incarnation == UNSTARTED;
+        if !same {
+            return None;
+        }
+        self.unstarted_same = true;
+        self.unstarted.take()
     }
 }
 
@@ -223,13 +354,26 @@ impl Hub {
     ) -> Option<Checkpoint> {
         let bytes = self.store.adoption_checkpoint(&session.id)?;
         let mut point: Checkpoint = serde_json::from_slice(&bytes).ok()?;
+        drop(bytes);
+        point.folds.work.prune_answered();
+        if let Some(unstarted) = point.unstarted.as_mut() {
+            unstarted.work.prune_answered();
+        }
+        let same = point.unstarted_same;
+        if same {
+            point.unstarted = Some(point.folds.clone());
+            point.unstarted_same = false;
+        }
         if point.incarnation != incarnation {
             // Another host's: its folds before any start of this one are this one's.
-            let unstarted = point.unstarted.clone()?;
+            point.unstarted.as_ref()?;
             if self.started_through(session, incarnation, point.seq) {
                 return None;
             }
-            point.folds = unstarted;
+            // Left out as the same, they are its folds already: no second copy.
+            if !same {
+                point.folds = point.unstarted.clone()?;
+            }
             point.incarnation = incarnation.to_owned();
         }
         if point.v != VERSION
@@ -238,7 +382,7 @@ impl Hub {
             || point.inputs != *inputs
             || point.boot != acpmux_core::boot::system_boot_id()
             || self.store.log_stamp(&session.id).ok() != Some(point.stamp)
-            || session.meta().fork_seq.is_some()
+            || session.read_meta(|m| m.fork_seq).is_some()
         {
             return None;
         }
@@ -274,7 +418,9 @@ impl Hub {
         incarnation: &str,
     ) {
         static PRIMING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-        if session.meta().fork_seq.is_some() || tokio::runtime::Handle::try_current().is_err() {
+        if session.read_meta(|m| m.fork_seq).is_some()
+            || tokio::runtime::Handle::try_current().is_err()
+        {
             return;
         }
         let (hub, session, incarnation) = (self.clone(), session.clone(), incarnation.to_owned());
@@ -294,7 +440,9 @@ impl Hub {
                 {
                     hub.catch_up(&session);
                     let settled = hub.settled_seq(&session);
-                    if let Some(point) = hub.fold_checkpoint(&session, &incarnation, settled) {
+                    if !hub.shutting_down()
+                        && let Some(point) = hub.fold_checkpoint(&session, &incarnation, settled)
+                    {
                         let _ = hub.save_adoption_checkpoint(&session, point);
                     }
                 }
@@ -314,8 +462,12 @@ impl Hub {
         session: &Session,
         mut point: Checkpoint,
     ) -> Option<SavedProcesses> {
+        if self.shutting_down() {
+            return point.processes;
+        }
         let save = |point: &mut Checkpoint| {
-            if session.meta().fork_seq.is_some()
+            if self.shutting_down()
+                || session.read_meta(|m| m.fork_seq).is_some()
                 || self.store.log_stamp(&session.id).ok() != Some(point.stamp)
             {
                 return;
@@ -328,7 +480,13 @@ impl Hub {
             if self.store.log_stamp(&session.id).ok() != Some(point.stamp) {
                 return;
             }
-            let Ok(bytes) = serde_json::to_vec(&*point) else { return };
+            let left_out = point.leave_out_same_unstarted();
+            let written = serde_json::to_vec(&*point);
+            if left_out.is_some() {
+                point.unstarted = left_out;
+            }
+            point.unstarted_same = false;
+            let Ok(bytes) = written else { return };
             let len = bytes.len() as u64;
             match self.store.save_adoption_checkpoint(&session.id, bytes) {
                 Ok(()) => note_saved_bytes(&session.id, len),

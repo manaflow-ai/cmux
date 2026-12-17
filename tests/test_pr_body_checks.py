@@ -138,7 +138,23 @@ class BodyChecksTests(unittest.TestCase):
         wanted = {"scripts/ci/pr_capture_check.py", "scripts/cmux-next/media/path_map.py",
                   "scripts/ci/pr_design_spec_check.py", ".github/design-surfaces.json",
                   "scripts/ci/pr_perf_section_check.py", "scripts/ci/pr_cloud_backend_check.py",
-                  ".github/cloud-backend-paths.json", "ci/steps.toml", "scripts/ci/ci_steps.py", ".gitmodules"}
+                  ".github/cloud-backend-paths.json", "ci/steps.toml", "ci/steps.d/", "scripts/ci/ci_steps.py",
+                  # What builds the steps' generated `inputs_from` lists as ci_steps.load reads the table (#68507,
+                  # #70777): those lists are built where used, never committed.
+                  *ci_steps.BUILT_INPUTS_SPARSE,
+                  ".gitmodules",
+                  # The token pool the checks read GitHub through, and gh_http's own import.
+                  "scripts/ci/ci_pool_tokens.py", "scripts/ci/gh_http.py", "scripts/ci/deadline_http.py",
+                  "scripts/ci/gh_budget_wait.sh",
+                  # The overflow switch the job reads (#76204, #78543).
+                  "scripts/ci/fleet_config.py",
+                  # What those scripts import, as the sparse-set generator writes it (#80529, --fix), and
+                  # ci_process_tree.py the overlay scripts import since #81465.
+                  "scripts/ci/app_ffi_pin.py", "scripts/ci/cargo_affected.py", "scripts/ci/cmux_next_route.py",
+                  "scripts/ci/gh_expressions.py", "scripts/ci/run_python_test_lane.py",
+                  "scripts/ci/select_package_tests.py", "scripts/ci/test_execution_registry.py",
+                  "scripts/ci/ci_process_tree.py"}
+        # The two read maps are built where read (cmux#76175), never committed or checked out.
         self.assertEqual(set(checkout["sparse-checkout"].split()), wanted)
 
     def test_it_runs_on_drafts_and_the_labels_it_reads(self):

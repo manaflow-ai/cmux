@@ -77,6 +77,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from select_package_tests import input_prefixes, package_dirs, under  # noqa: E402
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
+import cmux_next_rust_inputs as rust_inputs  # noqa: E402
+from cmux_next_rust_inputs import (  # noqa: E402,F401 - re-exported: callers and tests read them here
+    APP_FFI_CRATE, APP_PROJECT, CARGO_PATH, CARGO_WORKSPACE_DEP, CMUX_TUI, PHASE_INPUT, _scheme_phase_rust_inputs,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = "Packages/macOS/CmuxNext/"
@@ -93,6 +97,7 @@ FULL_INPUTS = (
     GRAPH,
     ".github/workflows/cmux-next.yml",
     "scripts/ci/cmux_next_route.py",
+    "scripts/ci/cmux_next_rust_inputs.py",
     "scripts/ci/select_package_tests.py",
     "scripts/cmux-next/ci-target-graph.py",
     "scripts/cmux-next/swift-test-with-hang-sampler.sh",
@@ -163,6 +168,8 @@ SWIFT_JOB_INPUTS = (
     "tests/test_check_app_personalities.sh",
     ".github/actions/setup-cmux-tui-rust/",
     ".github/actions/runner-cargo-home/",
+    # The warm target dir the sidebar layout reducer's cargo test sources on a self-hosted Mac (#66891).
+    "scripts/ci/fleet-rust-cache.sh",
     # check-app-ffi-pin.sh's sources (the pinned CCmuxAppFFI release) and the
     # sidebar layout reducer's cargo test.
     "cmux-tui/crates/cmux-app-ffi/",
@@ -170,6 +177,7 @@ SWIFT_JOB_INPUTS = (
     "cmux-tui/crates/cmux-cloud-start-core/",
     "cmux-tui/crates/cmux-tab-discard/",
     "cmux-tui/crates/cmux-browser-rules/",
+    "cmux-tui/crates/cmux-app-closed-tabs/",
     "cmux-tui/crates/cmux-app-workspace-creation/",
     "cmux-tui/crates/cmux-cloud-config/",
     "cmux-tui/crates/cmux-cloud-environment/",
@@ -182,6 +190,7 @@ SWIFT_JOB_INPUTS = (
     "cmux-tui/crates/cmux-daemon-launch-core/",
     "cmux-tui/crates/cmux-update-prewarm-core/",
     "cmux-tui/crates/cmux-health-core/",
+    "cmux-tui/crates/cmux-launch-draft/",
     "cmux-tui/crates/cmux-sign-clone-sweep/",
     "cmux-tui/crates/cmux-launch-image/",
     "cmux-tui/crates/cmux-pane-pictures/",
@@ -203,6 +212,12 @@ SWIFT_JOB_INPUTS = (
     # CmuxNextAgentPane's relay policy tables are generated from it at build time (AgentPanePolicyPlugin).
     "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
     "scripts/cmux-next/gen-agent-pane-policy-swift.py",
+    # CmuxNextWindowRules' FFI wire types are generated from its Rust source at build time
+    # (WindowRulesWireTypesPlugin), so a Rust type edit changes the Swift build without a repin.
+    "cmux-tui/crates/cmux-window-rules/src/",
+    # CmuxNextHomeEngine's rule wire types likewise (HomeRulesWireTypesPlugin, home_rules.json).
+    "cmux-tui/crates/cmux-home-rules/src/",
+    "cmux-tui/bindings/codegen/swift_ffi/",
     "cmux-tui/rust-toolchain.toml",
     "scripts/cmux-next/build-app-ffi.sh",
 )
@@ -271,6 +286,23 @@ MAC_RELEASE_INPUTS = (
 )
 
 
+# What scripts/cmux-next/build-cef-shim.sh compiles against the pinned Chromium engine: the CEF shim's Objective-C++
+# and headers, the C header Swift shares with it, the pin and the build script. No Swift compile reads them (SwiftPM
+# and xcodebuild see only the header, as a resource), so the build fleet's app compile passes on a shim that does not
+# compile: #66874 (2026-11-29) merged with that check green and every nightly from 17:41Z to 19:59Z failed on
+# shim_history_actor.mm (docs/ci/cmux-next-workflow-notes/2026-11-29-cef-shim-pr-compile.md). A same-repository
+# pull request that changes one runs the Mac Release compile, whose shim steps compile them, whatever the fleet said.
+CEF_SHIM_INPUTS = (
+    "Packages/macOS/CmuxNext/CEFShim/src/*",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/*",
+    "scripts/cmux-next/build-cef-shim.sh", "scripts/cmux-next/cef-manifest.json",
+)
+
+
+def cef_shim_input(path: str) -> bool:
+    return any(fnmatch.fnmatch(path, pattern) for pattern in CEF_SHIM_INPUTS)
+
+
 def mac_release_input(path: str) -> bool:
     return any(fnmatch.fnmatch(path, pattern) for pattern in MAC_RELEASE_INPUTS)
 
@@ -310,6 +342,8 @@ BUNDLE_INPUTS = (
     "scripts/cmux-next/build-agent-activity-web.sh",
     "scripts/cmux-next/build-optchat-inspector-web.sh",
     "scripts/cmux-next/build-web-bundles.sh", "scripts/cmux-next/web-bundle-key.py",
+    # The Node pin the bundles build on (web-bundle-key.py INPUTS).
+    ".node-version",
     # Files outside webviews/ that webviews sources import (web-bundle-key.py --inputs;
     # tests/test_web_bundle_key_inputs.sh keeps this list complete).
     "web/data/model-catalog/*", "Resources/markdown-viewer/viewer-navigation.js", "config/vite-plus/*",
@@ -318,6 +352,8 @@ BUNDLE_INPUTS = (
     "schemas/layout-grid/layout-grid.json",
     # The cloud catalog's wire types the Cloud page imports (src/pages/cloud/ops.ts).
     "clients/ts/cloud/src/generated.ts",
+    # The upstream-error vocabulary the failure card imports (src/agent-session/acpmux/failureCopy.ts, #62023).
+    "web/services/upstreamError.ts",
     "schemas/type-scale/type-scale.json",
     # The design scale the shared tooltip tokens import (src/ui/tooltipTokens.ts).
     "schemas/design-scale/design-scale.json",
@@ -343,6 +379,10 @@ BUNDLE_INPUTS = (
     "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",
     # The peek pin the composer status imports (src/agent-session/acpmux/peekPin.ts).
     "schemas/composer-status/peek-pin.json",
+    # The upstream-error copy the agent pane's failure card imports (src/agent-session/acpmux/failureCopy.ts).
+    "web/services/upstreamError.ts",
+    # The theme sides the Settings theme page imports (src/pages/settings/themeSides.ts).
+    "schemas/theme/theme-sides.json",
 )
 BUNDLE_TARGETS = ("CmuxNextAgentPane", "CmuxNextPages", "CmuxNextAgentActivity")
 BUNDLE_SWIFT_TEST_REASON = "(no swift test suite reads a built bundle; only the tests that read this file run)"
@@ -411,15 +451,19 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ghosttykit-checksums.txt",
     "scripts/cmux-next/cmux-tui-tree-inputs.txt",
     "scripts/cmux-next/cef-license/LICENSE.txt",
-    "scripts/ci/macho_minos.py", "scripts/ci/cmux_tui_tree_key.py",
+    "scripts/ci/macho_minos.py", "scripts/ci/macos-floor/swift-exports-14.bin", "scripts/ci/macos-floor/swift-exports-15.bin", "scripts/ci/cmux_tui_tree_key.py",
     "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/signing-keychain.sh",
+    # scripts/live-code/seed.sh runs seed_derived_data.py, which reads these two: the app build reads them.
+    "scripts/ci/seed_derived_data.py", "scripts/ci/owned_build_state.py", "scripts/ci/r2-cache.sh",
+    # reload.sh builds through run-xcodebuild-with-diagnostics.sh, which sources github-egress-direct.sh for the
+    # package fetches xcodebuild resolves before it builds, and swiftpm-binary-module-guard.sh (fetch retries).
+    "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/github-egress-direct.sh", "scripts/ci/swiftpm-binary-module-guard.sh",
     "scripts/ci/nightly_version.py", "scripts/ci/swift_incremental_diagnostics.py",
+    # The job deadline pin-cmux-tui.sh sources for its rate-limit waits (#67214).
+    "scripts/ci/job_deadline.sh",
     # The app's daemon capability list, which a build phase checks the bundled daemon against (also a
     # daemon input), and the Rust cache helper the Chief build phase runs.
     "plans/cmux-next/daemon-capabilities.json", "scripts/ci/fleet-rust-cache.sh",
-    # The acpmux build reload.sh runs for the dev app's bundled acpmux: its shipping feature list and the
-    # Go toolchain it sources.
-    "scripts/ci/acpmux-build-features.sh", "scripts/ci/tailnet-go.sh",
     # The Screen Sharing helper identity check sign-cmux-bundle.sh runs, and the stall bound
     # ensure-cef.sh wraps its CEF download in.
     "scripts/ci/check-screen-share-identity.sh", "scripts/ci/timeout.sh",
@@ -435,7 +479,8 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ci/screen_sharing_helper_release.py", "scripts/ci/cmux-machine-channel.py",
 )
 # The CI files that route themselves (the router reads them; the replay checks them).
-CI_SELF = (".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py", "scripts/ci/select_package_tests.py")
+CI_SELF = (".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py", "scripts/ci/cmux_next_rust_inputs.py",
+           "scripts/ci/select_package_tests.py")
 
 # These suites already have dedicated workflow steps after the broad package
 # pass. Running them in the priority shard would execute the same coverage
@@ -615,6 +660,9 @@ class Route:
     # An input only the Mac Release compile sees changed (MAC_RELEASE_INPUTS): a same-repository
     # pull request runs it. Every tier sets it.
     mac_release: bool = False
+    # A CEF shim compile input changed (CEF_SHIM_INPUTS): the pull request's Mac Release compile runs for its shim
+    # steps even when the build fleet compiled the head. Pull requests only: the push run is as it was.
+    cef_shim: bool = False
     webview: bool = False
     scheme: bool = False
     generated: bool = False
@@ -675,29 +723,44 @@ class DaemonGraph:
         if self.placement.unknown(path):
             return f"{path} is under cmux-tui/ in no Cargo package and no job's input: the daemon tier runs"
         # An entry is a file, or a directory with or without its "/" (a gitlink: the submodule's path itself).
-        hit = next((entry for entry in self.inputs
-                    if path == entry.rstrip("/") or path.startswith(entry.rstrip("/") + "/")), None)
-        if hit is None:
+        # The path and each folder above it are looked up in an index of the inputs (the first listed entry
+        # wins, as a scan of the list did): a scan of every input per path cost changed files x inputs and
+        # made a diff of a few hundred files take minutes (tests/test_cmux_next_route.py exit 124, 2026-12-13).
+        index = self._input_index()
+        parts = path.split("/")
+        hits = [index[a] for a in ("/".join(parts[:i]) for i in range(1, len(parts) + 1)) if a in index]
+        if not hits:
             return None
+        hit = self.inputs[min(hits)]
         return f"{path} reaches the daemon ({hit} is an input of {AFFECTED_JOBS_MAP} {DAEMON_JOB})"
 
+    def _input_index(self) -> dict[str, int]:
+        """Each input without its trailing "/", to its first position in self.inputs; built once."""
+        index = self.__dict__.get("_index")
+        if index is None:
+            index = {}
+            for i, entry in enumerate(self.inputs):
+                index.setdefault(entry.rstrip("/"), i)
+            self.__dict__["_index"] = index
+        return index
 
-def daemon_graph(root: Path) -> DaemonGraph | None:
-    """The daemon tier's inputs at ROOT's HEAD, read once per commit. None when the graph cannot be read (no tomllib
-    before Python 3.11, a partial clone, a manifest it cannot parse): the daemon tier then routes by the tree key's
-    inputs, every file the published binaries' key holds."""
+
+def daemon_graph(root: Path, changed: list[str]) -> DaemonGraph | None:
+    """The daemon tier's inputs and placement of CHANGED at ROOT's HEAD; unreadable graphs return None."""
     try:
         import affected_jobs  # noqa: PLC0415 - cargo_test_verdict needs tomllib (Python 3.11)
         import git_tree  # noqa: PLC0415
         head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True,
                               check=True).stdout.strip()
         key = ("daemon", str(root.resolve()), head)
-        if key not in _READ:
-            with git_tree.GitTree(root, head) as tree:
-                found = affected_jobs.placement(DAEMON_JOB, tree, root)
-                present = frozenset(tree.entries())
-            _READ[key] = DaemonGraph(found.inputs, found, present)
-        return _READ[key]
+        cached = _READ.get(key)
+        if cached is not None and cached.placement.covers(changed):
+            return cached
+        with git_tree.GitTree(root, head) as tree:
+            found = affected_jobs.placement(DAEMON_JOB, tree, root, changed=changed)
+            present = frozenset(tree.entries())
+        _READ[key] = daemon = DaemonGraph(found.inputs, found, present)
+        return daemon
     except Exception:  # noqa: BLE001 - unreadable: never fewer daemon runs than the tree key gives
         return None
 
@@ -717,9 +780,6 @@ def tree_input_paths(root: Path) -> list[str]:
     return paths
 
 
-import re  # noqa: E402 - the Cargo and Xcode project readers below
-
-CMUX_TUI = "cmux-tui/"
 # The routing replay (cmux_next_route_replay.py) accepts dropped native and scheme tiers with this reason.
 NO_SWIFT_COMPILE_REASON = "(no Swift compile reads it)"
 # Top-level trees no Swift compile of the app reads. The pull request compiles (the build fleet's SwiftPM app
@@ -740,13 +800,6 @@ NO_SWIFT_COMPILE_ROOTS = (
 
 def no_swift_compile_root(path: str) -> bool:
     return path.startswith(NO_SWIFT_COMPILE_ROOTS)
-
-
-APP_FFI_CRATE = "cmux-tui/crates/cmux-app-ffi"
-APP_PROJECT = "cmux.xcodeproj/project.pbxproj"
-CARGO_PATH = re.compile(r'path\s*=\s*"([^"]+)"')
-CARGO_WORKSPACE_DEP = re.compile(r'^\s*([A-Za-z0-9_-]+)\s*(?:\.workspace\s*=\s*true|=\s*\{[^}\n]*\bworkspace\s*=\s*true)', re.M)
-PHASE_INPUT = re.compile(r'"\$\(SRCROOT\)/(cmux-tui/[^"]+)"')
 
 
 _READ: dict = {}  # (reader, root) -> its paths, read once a run
@@ -785,55 +838,8 @@ def scheme_phase_rust_inputs(root: Path) -> list[str]:
 
 
 def _app_ffi_inputs(root: Path) -> list[str]:
-    """The CCmuxAppFFI sources, the only Rust the Swift compiles link: cmux-app-ffi and every crate it
-    reaches through Cargo path dependencies (its own or the workspace's), the toolchain and the build
-    script, as scripts/cmux-next/check-app-ffi-pin.sh derives them, plus the swift test job's crates. A
-    change to one also needs a new pin (app-ffi-pin.json, which runs every tier)."""
-    workspace: dict[str, str] = {}
-    try:
-        manifest = (root / "cmux-tui/Cargo.toml").read_text(encoding="utf-8")
-        for line in manifest.splitlines():
-            named = re.match(r'\s*([A-Za-z0-9_-]+)\s*=\s*\{[^}]*\bpath\s*=\s*"([^"]+)"', line)
-            if named:
-                workspace[named.group(1)] = "cmux-tui/" + named.group(2).strip("/")
-    except OSError:
-        pass
-    seen: set[str] = set()
-    pending = [APP_FFI_CRATE]
-    while pending:
-        crate = pending.pop()
-        if crate in seen or not (root / crate / "Cargo.toml").is_file():
-            continue
-        seen.add(crate)
-        text = (root / crate / "Cargo.toml").read_text(encoding="utf-8")
-        found = [(Path(crate) / dep).as_posix() for dep in CARGO_PATH.findall(text)]
-        found += [workspace[name] for name in CARGO_WORKSPACE_DEP.findall(text) if name in workspace]
-        for dep in found:
-            resolved = (root / dep).resolve()
-            try:
-                relative = resolved.relative_to(root.resolve()).as_posix()
-            except ValueError:
-                continue
-            if (resolved / "Cargo.toml").is_file():
-                pending.append(relative)
-    prefixes = {crate + "/" for crate in seen}
-    prefixes |= {p for p in SWIFT_JOB_INPUTS if p.startswith(CMUX_TUI)}
-    prefixes |= {"cmux-tui/rust-toolchain.toml", "scripts/cmux-next/build-app-ffi.sh"}
-    return sorted(prefixes)
-
-
-def _scheme_phase_rust_inputs(root: Path) -> list[str]:
-    """The cmux-tui files and directories the app scheme's build phases name as inputs (the diff sidecar,
-    the mobile host, the CLI resources). The Bundle cmux-tui phase names the whole tree: it bundles the
-    same-tree build the daemon tier makes, so that entry adds nothing here."""
-    try:
-        text = (root / APP_PROJECT).read_text(encoding="utf-8")
-    except OSError:
-        return [CMUX_TUI]
-    found = set()
-    for entry in PHASE_INPUT.findall(text):
-        found.add(entry + "/" if (root / entry).is_dir() else entry)
-    return sorted(found)
+    """cmux_next_rust_inputs.app_ffi_inputs, plus the swift test job's crates."""
+    return rust_inputs.app_ffi_inputs(root, SWIFT_JOB_INPUTS)
 
 
 def matches(path: str, pattern: str) -> bool:
@@ -1388,6 +1394,12 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
         result.mac_release = True
         more = f" and {len(mac_inputs) - 3} more" if len(mac_inputs) > 3 else ""
         result.reasons.append(f"{', '.join(mac_inputs[:3])}{more} only the Mac Release compile sees: it runs")
+    shim_inputs = [path for path in changed or [] if cef_shim_input(path)]
+    if shim_inputs and event == "pull_request":
+        result.cef_shim = result.mac_release = result.native = True
+        more = f" and {len(shim_inputs) - 3} more" if len(shim_inputs) > 3 else ""
+        result.reasons.append(f"{', '.join(shim_inputs[:3])}{more} only the CEF shim compile sees: the Mac Release "
+                              "compile runs for it")
     # Release-only optimizer crashes (cx-ebm.59.5) are invisible to the Debug tiers, so a PR that
     # changes any CmuxNext package Swift file runs the Release compile, whatever else it changes.
     result.cmuxnext_swift = any(path.startswith(PACKAGE) and path.endswith(".swift") for path in changed or [])
@@ -1467,7 +1479,7 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
         return result
     packages = package_inputs(root, graph)
     tree_inputs = tree_input_paths(root)
-    daemon = daemon_graph(root)
+    daemon = daemon_graph(root, changed)
     if daemon is None:
         result.reasons.append("the crate graph could not be read: the daemon tier routes by the tree key's inputs")
     daemon_closure = closure(graph, set(LIVE_DAEMON_SUBJECTS))
@@ -1666,6 +1678,7 @@ def outputs(result: Route) -> dict[str, str]:
         "swift_canary": flag(result.swift_canary),
         "cmuxnext_swift": flag(result.cmuxnext_swift),
         "mac_release": flag(result.mac_release),
+        "cef_shim": flag(result.cef_shim),
         "macos": flag(macos),
         "fast_tier": flag(fast_tier),
         "ffi_repin": flag(result.ffi_repin),

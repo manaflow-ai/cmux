@@ -120,6 +120,20 @@ fn the_tool_list_carries_the_artifact_tools_only_when_offered() {
     assert!(save["description"].as_str().unwrap().contains("artifact_search first"));
 }
 
+#[test]
+fn artifact_tools_explain_how_to_read_a_saved_file() {
+    let tools = definitions();
+    let save = tools.iter().find(|t| t["name"] == "artifact_save").unwrap();
+    let read = tools.iter().find(|t| t["name"] == "artifact_read").unwrap();
+    let inputs = &read["inputSchema"]["properties"];
+    let output = save["description"].as_str().unwrap();
+    assert!(output.contains("files[]") && output.contains("headSha"));
+    let path = inputs["path"]["description"].as_str().unwrap();
+    assert!(path.contains("files[]") && path.contains("folder"));
+    let git_ref = inputs["ref"]["description"].as_str().unwrap();
+    assert!(git_ref.contains("headSha") && git_ref.contains("session/<name>"));
+}
+
 /// Each length the calls refuse past is in the schema, so a caller sees it before calling.
 #[test]
 fn the_schemas_carry_the_length_limits_the_calls_enforce() {
@@ -378,6 +392,7 @@ async fn save_provisions_then_creates_and_retries_once_on_a_conflict() {
     assert!(retry["files"][0].get("contentBase64").is_none());
     let data = &result["structuredContent"]["data"];
     assert_eq!(data["id"], id);
+    assert_eq!(data["headSha"], "3".repeat(40));
     assert_eq!(data["path"], format!("artifacts/{id}"));
     assert_eq!(data["files"][0], format!("artifacts/{id}/index.html"));
 }
@@ -696,4 +711,13 @@ fn legacy_fallback_obeys_only_the_old_api_inline_and_rpc_contract() {
             .is_none()
     );
     assert!(legacy_inline_files(&[one("too-big.bin".into(), (8 << 20) + 1)]).is_none());
+}
+
+#[test]
+fn the_named_artifacts_origin_passes_the_egress_gate_and_nothing_else_does() {
+    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+    let named = "https://artifacts-named-test.debussy.workers.dev";
+    assert_eq!(base_url(Some(named), &ArtifactsConfig::default(), None), named);
+    assert!(cmux_egress::check("artifacts-named-test.debussy.workers.dev", "test").is_ok());
+    assert!(cmux_egress::check("unrelated-artifacts-test.debussy.workers.dev", "test").is_err());
 }

@@ -37,7 +37,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEVBOX_WORK_HOME, DEVBOX_WORK_USER } from "../../services/vms/workUser";
-import { A11Y_TEMPLATE_UNIT, A11Y_UNIT, AGENT_DISPLAY, AGENT_DISPLAY_SIZE, AGENT_TOOLS_BIN, CUA_REFUSE_DIR, DESKTOP_CHECK_SCRIPT, DESKTOP_CHECK_SECONDS, DESKTOP_SESSION_UNIT, DESKTOP_STARTER, AGENT_XAUTHORITY, CUA_UNIT, DISPLAY_TEMPLATE_UNIT, DISPLAY_UNIT, NO_NEW_PRIVS_ENV, RD_HOST_DIR, RD_PEER_UID, RD_RUN_DIR, RD_SOCKET, RD_SOCKET_UNIT, RD_START_SCRIPT, RD_UNIT, RD_USER, RD_XAUTHORITY, WORK_USER_CMUX_JSON } from "./agent-tools";
+import { A11Y_TEMPLATE_UNIT, A11Y_UNIT, AGENT_DISPLAY, AGENT_DISPLAY_SIZE, AGENT_TOOLS_BIN, CUA_REFUSE_DIR, DESKTOP_CHECK_SCRIPT, DESKTOP_CHECK_SECONDS, DESKTOP_SESSION_UNIT, DESKTOP_STARTER, AGENT_XAUTHORITY, CUA_UNIT, DISPLAY_TEMPLATE_UNIT, DISPLAY_UNIT, NO_NEW_PRIVS_ENV, RD_HOST_DIR, RD_OPENH264_START_TIMEOUT_S, RD_OPENH264_UNIT, RD_PEER_UID, RD_RUN_DIR, RD_SOCKET, RD_SOCKET_UNIT, RD_START_SCRIPT, RD_UNIT, RD_USER, RD_XAUTHORITY, WORK_USER_CMUX_JSON } from "./agent-tools";
 import { createVm, deleteVm, firstExec, freestyleClient, Ledger, run, type Vm } from "./guest";
 import { BROWSER_CHECKS, checkRegressionGate, ensureOutputFile, harnessEnsureScript, LIVE_FAILING_FILE, liveBootImage, liveFailingLines, pickerHarnesses, regressionGate } from "./harness-gate";
 import { CURRENT_BIN, sq } from "./lock";
@@ -546,6 +546,43 @@ function displayWindowCommand(page: string): string {
   ].join("\n");
 }
 
+/**
+ * Where a browser that never answered the host is stuck. The host's first CDP call (Browser.setPermission, a 10 s
+ * bound) times out on a clone of a just-baked snapshot in a large share of rolls (14 of 25 sampled failures,
+ * hq docs/findings/2026-11-23-image-roll-slot-held.md; roll 46234670709, 5 attempts of 10 s), and the host sends
+ * Chrome's stderr to /dev/null, so no failure has said why. As root: the machine's load and pressure; each of the
+ * work user's Chrome and host processes with its state, kernel wait channel, stack and open files; the host's
+ * environment names (values only for display, font, XDG, HOME and browser-host settings); then, as the work user, a
+ * timed fontconfig scan and a timed fresh headless Chrome start with its stderr kept: a start past 10 s says the cold
+ * clone is the cause, a quick one says the host's own launch is.
+ */
+export function browserStallDiagnosticsCommand(): string {
+  const user = DEVBOX_WORK_USER;
+  const asUser = `setpriv --reuid=${user} --regid=${user} --init-groups env HOME=${DEVBOX_WORK_HOME}`;
+  return [
+    `echo "== machine"; ${stallEvidenceCommand()}`,
+    `chrome=$(tr '\\0' '\\n' < /proc/$(pgrep -f 'cmux-tui server [s]tart' | head -1)/environ 2>/dev/null | sed -n 's/^CMUX_BROWSER_HOST_CHROMIUM=//p')`,
+    `for p in $(pgrep -u ${user} -f '[c]hrome|[c]mux-browser-host'); do`,
+    `  echo "== pid $p $(awk '{print "state="$3}' /proc/$p/stat 2>/dev/null) wchan=$(cat /proc/$p/wchan 2>/dev/null) etime=$(ps -o etime= -p $p 2>/dev/null | tr -d ' ')"`,
+    `  tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null | cut -c1-300; echo`,
+    `  sed 's/^/  stack /' /proc/$p/stack 2>/dev/null | head -12`,
+    `  ls -l /proc/$p/fd 2>/dev/null | awk 'NR>1 {print "  fd "$9" "$10" "$11}' | grep -v -E 'socket:|pipe:|anon_inode:|/dev/null' | head -20`,
+    "done",
+    `h=$(pgrep -u ${user} -f '[c]mux-browser-host serve' | head -1); [ -n "$h" ] && { echo "== host env"; tr '\\0' '\\n' < /proc/$h/environ | sed -E '/^(DISPLAY|XAUTHORITY|WAYLAND_DISPLAY|FONTCONFIG_[A-Z_]*|XDG_[A-Z_]*|HOME|CMUX_BROWSER_HOST_[A-Z_]*)=/!s/=.*/=(set)/' | sort; }`,
+    `echo "== fc-list"; s=$(date +%s%N); ${asUser} timeout 60 fc-list 2>&1 | wc -l; echo "fc-list-ms=$(( ($(date +%s%N) - s) / 1000000 ))"`,
+    `echo "== fresh headless start"; d=$(mktemp -d); chown ${user} "$d"; s=$(date +%s%N); ${asUser} timeout 60 "$chrome" --headless --no-first-run --user-data-dir="$d/p" --dump-dom about:blank >"$d/out" 2>"$d/err"; echo "exit=$? chrome-start-ms=$(( ($(date +%s%N) - s) / 1000000 ))"; tail -20 "$d/err"; rm -rf "$d"`,
+  ].join("\n");
+}
+
+/** Reads Chrome's install tree and the fonts to /dev/null (bounded), so a cold clone pages them in before the first browser call. */
+export function browserWarmCommand(): string {
+  return [
+    `chrome=$(tr '\\0' '\\n' < /proc/$(pgrep -f 'cmux-tui server [s]tart' | head -1)/environ 2>/dev/null | sed -n 's/^CMUX_BROWSER_HOST_CHROMIUM=//p')`,
+    `[ -n "$chrome" ] && timeout 120 find "$(dirname "$chrome")" /usr/share/fonts -type f -exec cat {} + >/dev/null 2>&1`,
+    "true",
+  ].join("\n");
+}
+
 /** Each recorded server started as acpmux would start it, from a daemon terminal; tools listed and called. */
 async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: string, servers: RecordedServer[]): Promise<void> {
   const calls: Record<string, { before?: string; calls: unknown[] }> = {
@@ -573,9 +610,9 @@ async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: 
     },
     // The browser host's first call after launch sets the browser up (Browser.setPermission, a 10 s bound in the
     // host); on a clone of a just-baked snapshot it timed out in about half the rolls (cmux run 45119294989) and
-    // answered in 631 ms on the next (45124861415). A timed-out attempt is repeated for up to 60 s, and the
+    // answered in 631 ms on the next (45124861415). A timed-out attempt is repeated for up to 150 s, and the
     // check names the attempts, so a slow first start shows its numbers and a host that never answers still fails.
-    cmux: { calls: [{ name: "browser_repl_eval", arguments: { session: "probe", code: `await page.goto(${JSON.stringify(`http://127.0.0.1:${PAGE_PORT}/`)}); console.log(await page.title()); screenshot()` }, copy_png_to: `${WORK_DIR}/browser.png`, until: PAGE_TITLE, until_s: 60 }] },
+    cmux: { calls: [{ name: "browser_repl_eval", arguments: { session: "probe", code: `await page.goto(${JSON.stringify(`http://127.0.0.1:${PAGE_PORT}/`)}); console.log(await page.title()); screenshot()` }, copy_png_to: `${WORK_DIR}/browser.png`, until: PAGE_TITLE, until_s: 150 }] },
   };
   const lines: string[] = [];
   for (const server of servers.filter((s) => s.name in calls)) {
@@ -584,6 +621,11 @@ async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: 
     lines.push(`timeout 280 python3 ${PROBE_DIR}/mcp-client.py ${PROBE_DIR}/mcp-${server.name}.spec.json`);
   }
   await run(vm, `chown -R ${DEVBOX_WORK_USER}:${DEVBOX_WORK_USER} ${PROBE_DIR}`);
+  // A clone's disk pages in on first read: in the 2026-12-02 roll's smoke clone Chrome sat in state D (ext4 read,
+  // wchan folio_wait_bit_common) for the whole 60 s and the host never answered, while the same Chrome answered in
+  // 598 ms on the bake VM. Read Chrome's tree and the fonts once before the first call, bounded, so the page-in is
+  // not charged to the browser's first start.
+  await run(vm, browserWarmCommand(), 150_000).catch(() => undefined);
   result.timings.mcpMs = await inTerminal(vm, "mcp", terminalScript("mcp", lines.join("\n")), 600);
   // Only the Computer Use server acpmux attached is judged; with none, CU_SERVER's checks fail.
   const cu = attachedComputerUse(servers) ?? { name: CU_SERVER, ok: false, legacy: false };
@@ -616,6 +658,22 @@ async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: 
   }
   const mcpBrowser = await readGuest(vm, `${PROBE_DIR}/mcp-cmux.json`).catch(() => "");
   check("browser-page-title", mcpBrowser.includes(PAGE_TITLE), `the browser host ${mcpBrowser.includes(PAGE_TITLE) ? "returned" : "did not return"} "${PAGE_TITLE}"`);
+  // A red browser call keeps what the VM knew, since the VM is deleted: the browser processes with their
+  // state and kernel wait channel, and the journal's browser lines (the host's stderr reaches the daemon's).
+  if (!mcpBrowser.includes(PAGE_TITLE)) {
+    const facts = await run(vm, [
+      "ps -eo pid,ppid,user,stat,wchan:32,etimes,args --sort=start_time | grep -E '[c]hrome|[c]mux-browser-host|[c]mux-tui server' | cut -c1-400",
+      "echo '== journal'",
+      "journalctl -m --no-pager -o short-monotonic --since -10min | grep -iE 'browser|chrom|cdp|setPermission' | tail -200 | cut -c1-400",
+      "echo '== load'; cat /proc/loadavg; nproc; free -m",
+    ].join("; "), 60_000).catch((error) => ({ stdout: `unreadable: ${String(error).slice(0, 200)}` }));
+    writeFileSync(path.join(outDir, "browser-failure.txt"), facts.stdout);
+  }
+  if (!mcpBrowser.includes(PAGE_TITLE)) {
+    const stall = await run(vm, browserStallDiagnosticsCommand(), 180_000).catch((error) => ({ stdout: `unreadable: ${String(error).slice(0, 200)}`, stderr: "" }));
+    writeFileSync(path.join(outDir, "browser-stall.txt"), `${stall.stdout}\n${stall.stderr}`);
+    console.log(`INFO browser-stall (browser-stall.txt):\n${stall.stdout.split("\n").slice(0, 60).join("\n")}`);
+  }
   await pngCheck(vm, check, result, outDir, "browser");
   await pngCheck(vm, check, result, outDir, "cua", AGENT_DISPLAY_SIZE);
   const host = await run(vm, `pgrep -u ${DEVBOX_WORK_USER} -f '[c]mux-browser-host serve' | wc -l; tr '\\0' ' ' < /proc/$(pgrep -u ${DEVBOX_WORK_USER} -f '[c]hrome-linux64/chrome' | head -1)/cmdline 2>/dev/null | grep -cE -- '--no-sandbox|--disable-setuid-sandbox' || true`);
@@ -711,13 +769,18 @@ export function rdOtherUserCommand(): string {
  * As root: a connection made as the work user (the link receiver's uid) and held open starts the
  * host (bounded: the first start downloads OpenH264); then who runs it and what sockets it has.
  */
-export function rdActivateCommand(waitSeconds = 90): string {
+export function rdActivateCommand(waitSeconds = RD_OPENH264_START_TIMEOUT_S + 10): string {
   return [
     `{ setpriv --reuid=${DEVBOX_WORK_USER} --regid=${DEVBOX_WORK_USER} --init-groups ${rdConnectCommand(waitSeconds + 10)} > /tmp/cmux-rd-probe-connect.txt 2>&1 & held=$!; }`,
     `for i in $(seq 1 ${waitSeconds * 5}); do pid=$(systemctl show -p MainPID --value ${RD_UNIT}); [ "\${pid:-0}" != 0 ] && break; sleep 0.2; done`,
     "sleep 1",
     `pid=$(systemctl show -p MainPID --value ${RD_UNIT})`,
     `echo "rd-unit-active=$(systemctl is-active ${RD_UNIT})"`,
+    // Why a start failed, in the step log: the first start downloads Cisco's OpenH264 (roll 48852573583 failed there
+    // with only "unit failed" to read).
+    `echo "rd-openh264=$(systemctl is-active ${RD_OPENH264_UNIT})"`,
+    `echo "rd-openh264-log=$(journalctl -u ${RD_OPENH264_UNIT} --no-pager -o cat -n 4 2>/dev/null | tr '\\n' ' ' | cut -c1-400)"`,
+    `echo "rd-unit-log=$(journalctl -u ${RD_UNIT} --no-pager -o cat -n 4 2>/dev/null | tr '\\n' ' ' | cut -c1-400)"`,
     `echo "rd-host-user=$(ps -o user= -p "\${pid:-0}" 2>/dev/null | tr -d ' ')"`,
     `echo "rd-host-cmd=$(tr '\\0' ' ' < /proc/\${pid:-0}/cmdline 2>/dev/null | sed 's/^[^ ]*cmux-rd /cmux-rd /')"`,
     `echo "rd-host-tcp=$(ss -Htanp 2>/dev/null | grep -c "pid=\${pid:-0}," || true)"`,
@@ -763,11 +826,12 @@ async function desktopChecks(vm: Vm, check: Checker): Promise<void> {
   check("rd-host-families", families === "AF_INET AF_NETLINK AF_UNIX", `RestrictAddressFamilies=${s["rd-families"]}`);
   const other = kv((await run(vm, rdOtherUserCommand(), 30_000)).stdout);
   check("rd-other-user-refused", other["other-connect"] === "EACCES", `connect as nobody: ${other["other-connect"]}`);
-  const a = kv((await run(vm, rdActivateCommand(), 190_000)).stdout);
+  // Bounded by the OpenH264 unit's start timeout (its retries), the desktop session's wait and slack.
+  const a = kv((await run(vm, rdActivateCommand(), (RD_OPENH264_START_TIMEOUT_S + 110) * 1000)).stdout);
   check(
     "rd-work-user-connection-starts-host-as-its-user-no-tcp-or-udp",
     a["rd-work-connect"] === "connected" && a["rd-unit-active"] === "active" && a["rd-host-user"] === RD_USER && (a["rd-host-cmd"] ?? "").includes(`--listen-systemd --peer-uid ${RD_PEER_UID} `) && a["rd-host-tcp"] === "0" && a["rd-host-udp"] === "0",
-    JSON.stringify({ connect: a["rd-work-connect"], unit: a["rd-unit-active"], user: a["rd-host-user"], cmd: a["rd-host-cmd"], tcpSockets: a["rd-host-tcp"], udpSockets: a["rd-host-udp"] }),
+    JSON.stringify({ connect: a["rd-work-connect"], unit: a["rd-unit-active"], user: a["rd-host-user"], cmd: a["rd-host-cmd"], tcpSockets: a["rd-host-tcp"], udpSockets: a["rd-host-udp"], openh264: a["rd-openh264"], openh264Log: a["rd-openh264-log"], unitLog: a["rd-unit-log"] }),
   );
   check("rd-cookie-copy", a["rd-xauth"] === `600:${RD_USER}` && a["rd-host-dir"] === `700:${RD_USER}`, `${RD_XAUTHORITY} ${a["rd-xauth"]}, ${RD_HOST_DIR} ${a["rd-host-dir"]}`);
   // Read while the host runs (in rdActivateCommand): EACCES only; ENOENT would mean the copy was not there to test.
@@ -886,7 +950,10 @@ async function liveBaseline(fs: ReturnType<typeof freestyleClient>, ledger: Ledg
     warn("result", e);
     return none;
   } finally {
-    if (created) await deleteVm(created.vm, created.vmId, name, ledger);
+    if (created) {
+      await guestEvidence(created.vm, outDir);
+      await deleteVm(created.vm, created.vmId, name, ledger);
+    }
   }
 }
 
@@ -912,6 +979,33 @@ function browserGate(result: ProbeResult, live: Record<string, Check> | null, ou
   const summary = process.env.GITHUB_STEP_SUMMARY;
   if (summary && gate.warnings.length) {
     appendFileSync(summary, ["", "### Image browser check: already failing on the live image (not blocking)", "", ...gate.warnings.map((w) => `- **${w.check}**: ${one(w.detail).slice(0, 400)}`), ""].join("\n"));
+  }
+}
+
+/**
+ * What the guest looked like when the probe ended, kept as `guest-evidence.txt` beside the probe's files. Rolls
+ * 46234670709 and 46237724910 failed the candidate's browser, gemini and acpmux starts on timeouts ("Browser.setPermission
+ * timed out after 10000 ms", "acpmux daemon did not come up within 8s") and the artifact had no load, no process list
+ * and no daemon.log, so it could not tell a loaded guest from a broken one. Best effort: a guest that does not answer
+ * writes why instead.
+ */
+export function guestEvidenceCommand(): string {
+  return [
+    `echo '## machine'; ${stallEvidenceCommand()}`,
+    "echo '## free -m'; free -m",
+    "echo '## ps by cpu time'; ps -eo pid,user,etimes,time,pcpu,rss,args --sort=-time | cut -c1-240 | head -25",
+    `for f in $(find ${PROBE_DIR} ${DEVBOX_WORK_HOME} /root /tmp -maxdepth 6 -name daemon.log -mmin -180 2>/dev/null | head -8); do echo "## $f (tail 120)"; tail -n 120 "$f"; done`,
+    "echo '## journal warnings (last 15 min)'; journalctl --no-pager -p warning --since -15min 2>/dev/null | tail -60",
+  ].join("; ");
+}
+
+async function guestEvidence(vm: Vm, outDir: string): Promise<void> {
+  const file = path.join(outDir, "guest-evidence.txt");
+  try {
+    const r = await run(vm, `{ ${guestEvidenceCommand()}; } 2>&1`, 60_000);
+    writeFileSync(file, `${r.stdout}${r.stderr}\nexit ${r.code} in ${r.ms} ms\n`);
+  } catch (e) {
+    writeFileSync(file, `guest evidence not read: ${String(e)}\n`);
   }
 }
 
@@ -964,6 +1058,7 @@ export async function main(argv = process.argv): Promise<number> {
     error = String(e);
     console.error(`AGENT TOOLS PROBE FAILED: ${error}`);
   } finally {
+    await guestEvidence(vm, options.outDir);
     if (!options.vmId) await deleteVm(vm, vmId, name, ledger);
   }
   let gone = "kept (existing machine)";

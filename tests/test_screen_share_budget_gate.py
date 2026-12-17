@@ -21,8 +21,8 @@ def results(encode_ms: float) -> dict:
     def part(p50):
         return {"n": 50, "p50": p50, "p95": p50 * 2}
     split = {"encode_ms": encode_ms, "transport_ms": 6.0, "decode_ms": 2.0,
-             "input_to_capture_parts": {"render_ms": part(9.0), "sck_ms": part(3.0), "pickup_ms": part(1.0),
-                                        "gate_ms": part(1.0), "encode_ms": part(encode_ms)}}
+             "input_to_capture_parts": {"render_ms": part(9.0), "sck_ms": part(3.0), "pickup_ms": part(0.5),
+                                        "gate_ms": part(0.3), "encode_ms": part(encode_ms)}}
     return {"schema": "cmux.screen-stream-eval/1", "run": {"link": "lan", "rev": "0123456789abcdef0123"},
             "targets": {"rd": {"latency": {"key": {"p50_ms": 40.0}}, "split": {"key": split}}}}
 
@@ -64,10 +64,10 @@ class ScreenShareBudgetGateTests(unittest.TestCase):
 
     def test_cut_before_judgement_is_a_fail_naming_the_last_stage(self):
         self.assertEqual(self.gate(SHIM, "init"), 0)
-        self.assertEqual(self.gate(SHIM, "mark-stage", "eval started on cmux18"), 0)
+        self.assertEqual(self.gate(SHIM, "mark-stage", "eval started on host-a"), 0)
         rec = self.record()
         self.assertEqual((rec["verdict"], rec["stage"], rec["last_stage_reached"]),
-                         ("fail", "unknown", "eval started on cmux18"))
+                         ("fail", "unknown", "eval started on host-a"))
 
 
 if __name__ == "__main__":

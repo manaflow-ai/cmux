@@ -3,6 +3,7 @@
 //! every platform's Home orders and names its chats alike. Each op reads a JSON request in the
 //! Swift types' own Codable shapes and answers JSON; words stay Swift's (an answer names a kind).
 
+pub mod actions;
 pub mod group;
 pub mod layout;
 pub mod list;
@@ -11,8 +12,11 @@ pub mod people;
 pub mod pins;
 pub mod router;
 pub mod sidebar;
+pub mod source;
 pub mod text;
 
+use crate::ops::Cost::{Constant, Derived};
+use crate::ops::{Op, op};
 use crate::ops::{OpError, parse, reply};
 use model::{ChiefPlace, Contact, Participant, Row};
 use serde::Deserialize;
@@ -20,51 +24,130 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 /// This area's op names (without the `inbox.` prefix).
-pub const OPS: &[&str] = &[
-    "agent_indicator",
-    "agent_shortlist",
-    "chief_default",
-    "chief_place",
-    "contacts_agents",
-    "contacts_connections",
-    "contacts_merged",
-    "contacts_without_dm",
-    "group_info",
-    "group_member",
-    "group_sheet_new",
-    "group_sheet_step",
-    "group_sheet_view",
-    "invite_waiting",
-    "lines",
-    "list_time",
-    "name_key",
-    "needs_first_workspace",
-    "participant_names",
-    "pending_invites",
-    "pins_arrange",
-    "pins_is_pinned",
-    "pins_leading",
-    "pins_place",
-    "pins_set_pinned",
-    "pins_split",
-    "roster_group_members",
-    "roster_main_first",
-    "router_merged_connection",
-    "router_route",
-    "router_step",
-    "router_upload_rejection",
-    "row_matches",
-    "row_preview",
-    "sections",
-    "sidebar",
-    "sidebar_neighbor",
-    "sidebar_number",
-    "sidebar_unread",
-    "width_clamp",
-    "width_column_minimum",
-    "width_constants",
-    "width_drag",
+pub const OPS: &[Op] = &[
+    op("agent_indicator", Constant),
+    op("agent_shortlist", Derived),
+    op("chief_default", Constant),
+    op("chief_place", Constant),
+    op("contacts_agents", Derived),
+    op("contacts_connections", Derived),
+    op("contacts_merged", Derived),
+    op("contacts_without_dm", Derived),
+    op("group_actions_addable", Derived),
+    op("group_actions_contact", Derived),
+    op("group_actions_info", Derived),
+    op("group_actions_member", Derived),
+    op("group_actions_names", Constant),
+    op("group_info", Constant),
+    op("group_member", Constant),
+    op("group_sheet_new", Derived),
+    op("group_sheet_step", Derived),
+    op("group_sheet_view", Derived),
+    op("invite_waiting", Derived),
+    op("lines", Derived),
+    op("list_time", Constant),
+    op("name_key", Constant),
+    op("needs_first_workspace", Derived),
+    op("participant_names", Derived),
+    op("pending_invites", Derived),
+    op("pins_arrange", Derived),
+    op("pins_is_pinned", Derived),
+    op("pins_leading", Derived),
+    op("pins_place", Derived),
+    op("pins_set_pinned", Derived),
+    op("pins_split", Derived),
+    op("roster_group_members", Derived),
+    op("roster_main_first", Derived),
+    op("router_merged_connection", Constant),
+    op("router_route", Derived),
+    op("router_step", Derived),
+    op("router_upload_rejection", Constant),
+    op("row_matches", Derived),
+    op("row_preview", Derived),
+    op("sections", Derived),
+    op("sidebar", Derived),
+    op("sidebar_neighbor", Derived),
+    op("sidebar_number", Derived),
+    op("sidebar_unread", Derived),
+    op("source_accept", Derived),
+    op("source_adopt_positions", Derived),
+    op("source_can_mute", Derived),
+    op("source_mark_unread", Derived),
+    op("source_mute", Derived),
+    op("source_pin", Derived),
+    op("source_place", Derived),
+    op("source_refresh_on", Constant),
+    op("width_clamp", Constant),
+    op("width_column_minimum", Constant),
+    op("width_constants", Derived),
+    op("width_drag", Constant),
 ];
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SourceRefreshReq {
+    #[serde(default)]
+    is_cloud: bool,
+    event: source::OwnerEvent,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SourceAcceptReq {
+    reply: source::InboxReply,
+    #[serde(default)]
+    last: Option<source::InboxReply>,
+    #[serde(default)]
+    pending_writes: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SourcePinReq {
+    #[serde(default)]
+    rows: Option<Vec<source::InboxRow>>,
+    id: String,
+    #[serde(default)]
+    on: bool,
+    #[serde(default)]
+    now: u64,
+}
+
+#[derive(Deserialize)]
+struct SourcePosition {
+    id: String,
+    position: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SourcePlaceReq {
+    #[serde(default)]
+    rows: Option<Vec<source::InboxRow>>,
+    #[serde(default)]
+    positions: Vec<SourcePosition>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SourceAdoptReq {
+    #[serde(default)]
+    ids: Vec<String>,
+    #[serde(default)]
+    base: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SourceFlagReq {
+    #[serde(default)]
+    is_cloud: bool,
+    #[serde(default)]
+    rows: Option<Vec<source::InboxRow>>,
+    id: String,
+    #[serde(default)]
+    on: bool,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -380,6 +463,33 @@ fn ids(rows: &[&Row]) -> Vec<String> {
     rows.iter().map(|row| row.id.clone()).collect()
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActionsAddableReq {
+    contacts: Vec<Contact>,
+    #[serde(default)]
+    present: Vec<String>,
+    #[serde(default)]
+    people_only: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActionsNamedReq {
+    text: String,
+    #[serde(default)]
+    contacts: Vec<Contact>,
+    #[serde(default)]
+    participants: Vec<Participant>,
+    #[serde(default)]
+    me: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ActionsNamesReq {
+    list: String,
+}
+
 /// Runs `inbox.NAME`.
 pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
     match name {
@@ -548,6 +658,26 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             let r: WorkspaceReq = parse(request)?;
             reply(&layout::needs_first_workspace(&r.workspaces, &r.leftover, r.home.as_deref()))
         }
+        "group_actions_info" => {
+            let r: actions::InfoFacts = parse(request)?;
+            reply(&actions::info(&r))
+        }
+        "group_actions_addable" => {
+            let r: ActionsAddableReq = parse(request)?;
+            reply(&actions::addable(&r.contacts, &r.present, r.people_only))
+        }
+        "group_actions_names" => {
+            let r: ActionsNamesReq = parse(request)?;
+            reply(&actions::names(&r.list))
+        }
+        "group_actions_member" => {
+            let r: ActionsNamedReq = parse(request)?;
+            reply(&actions::member(&r.text, &r.participants))
+        }
+        "group_actions_contact" => {
+            let r: ActionsNamedReq = parse(request)?;
+            reply(&actions::contact(&r.text, &r.contacts, &r.participants, r.me.as_deref()))
+        }
         "group_info" => {
             let r: GroupInfoReq = parse(request)?;
             reply(&group::info_flags(r.is_group, r.can_add_people, r.can_rename, r.member_count))
@@ -577,6 +707,48 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             let mut r: RouterStepReq = parse(request)?;
             let effects = router::step(&mut r.state, &r.event);
             Ok(json!({ "state": reply(&r.state)?, "effects": reply(&effects)? }))
+        }
+        "source_refresh_on" => {
+            let r: SourceRefreshReq = parse(request)?;
+            Ok(json!(source::refresh_on(r.is_cloud, &r.event)))
+        }
+        "source_accept" => {
+            let r: SourceAcceptReq = parse(request)?;
+            Ok(
+                json!({ "reply": reply(&source::accept(&r.reply, r.last.as_ref(), r.pending_writes))? }),
+            )
+        }
+        "source_pin" => {
+            let r: SourcePinReq = parse(request)?;
+            reply(&source::set_pinned(r.rows.as_deref(), &r.id, r.on, r.now))
+        }
+        "source_place" => {
+            let r: SourcePlaceReq = parse(request)?;
+            let positions: Vec<(String, u64)> =
+                r.positions.into_iter().map(|p| (p.id, p.position)).collect();
+            reply(&source::place(r.rows.as_deref(), &positions))
+        }
+        "source_adopt_positions" => {
+            let r: SourceAdoptReq = parse(request)?;
+            let positions = source::adopt_positions(&r.ids, r.base);
+            Ok(Value::Array(
+                positions
+                    .into_iter()
+                    .map(|(id, position)| json!({ "id": id, "position": position }))
+                    .collect(),
+            ))
+        }
+        "source_mark_unread" => {
+            let r: SourceFlagReq = parse(request)?;
+            reply(&source::set_marked_unread(r.rows.as_deref(), &r.id, r.on))
+        }
+        "source_mute" => {
+            let r: SourceFlagReq = parse(request)?;
+            reply(&source::set_muted(r.is_cloud, r.rows.as_deref(), &r.id, r.on))
+        }
+        "source_can_mute" => {
+            let r: SourceFlagReq = parse(request)?;
+            Ok(json!(source::can_mute(r.is_cloud, r.rows.as_deref(), &r.id)))
         }
         "router_route" => {
             let r: RouterRouteReq = parse(request)?;
