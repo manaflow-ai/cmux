@@ -1,0 +1,18 @@
+{
+  "fakeHarness": true,
+  "steps": [
+    {
+      "chat": {
+        "prompt": "Open the staged transcript and leave it visible.",
+        "history": 20,
+        "harness": "fake",
+        "show": true,
+        "timeout": 120
+      },
+      "name": "stage a long transcript for the scroll rail",
+      "record": true
+    },
+    {"wait": 3},
+    {"shot": "rail-history"}
+  ]
+}
