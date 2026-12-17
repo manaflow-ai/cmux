@@ -2,7 +2,8 @@ public import Foundation
 public import CmuxNextDaemon
 
 /// Launch-boundary checks for the daemon's sibling app host.
-public enum DaemonAppHostLaunchSupport {
+public struct DaemonAppHostLaunchSupport {
+    public init() {}
     /// Checks the sibling app host without making the launch actor perform a blocking filesystem call.
     @concurrent public nonisolated static func available(beside binary: URL) async -> Bool {
         let appHost = binary.deletingLastPathComponent().appending(path: "cmux-app-host", directoryHint: .notDirectory)
