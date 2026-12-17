@@ -65,7 +65,10 @@ pub fn resolve_binary() -> Option<PathBuf> {
 /// host shipped beside the daemon. An inherited override can outlive a probe
 /// or build tree, so it must not hide a valid same-bundle host after its file
 /// is removed.
-fn resolve_binary_from(override_path: Option<PathBuf>, executable: Option<PathBuf>) -> Option<PathBuf> {
+fn resolve_binary_from(
+    override_path: Option<PathBuf>,
+    executable: Option<PathBuf>,
+) -> Option<PathBuf> {
     if let Some(path) = override_path.filter(|path| path.is_file()) {
         return Some(path);
     }
@@ -232,7 +235,8 @@ mod resolve_tests {
     use std::path::PathBuf;
 
     fn root(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("cmux-app-host-{name}-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("cmux-app-host-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -243,7 +247,10 @@ mod resolve_tests {
         let root = root("stale-override");
         let sibling = root.join("cmux-app-host");
         fs::write(&sibling, b"host").unwrap();
-        let resolved = resolve_binary_from(Some(root.join("gone-app-host")), Some(root.join("cmux")));
+        let resolved = resolve_binary_from(
+            Some(root.join("gone-app-host")),
+            Some(root.join(PathBuf::from("cmux"))),
+        );
         assert_eq!(resolved, Some(sibling));
         let _ = fs::remove_dir_all(root);
     }
@@ -255,7 +262,13 @@ mod resolve_tests {
         let override_path = root.join("override-host");
         fs::write(&sibling, b"sibling").unwrap();
         fs::write(&override_path, b"override").unwrap();
-        assert_eq!(resolve_binary_from(Some(override_path.clone()), Some(root.join("cmux"))), Some(override_path));
+        assert_eq!(
+            resolve_binary_from(
+                Some(override_path.clone()),
+                Some(root.join(PathBuf::from("cmux")))
+            ),
+            Some(override_path)
+        );
         let _ = fs::remove_dir_all(root);
     }
 }

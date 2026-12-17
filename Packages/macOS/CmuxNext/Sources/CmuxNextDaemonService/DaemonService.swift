@@ -242,8 +242,6 @@ public final class DaemonService {
         }
         endpointProvider = launcher.endpointProvider
         recovery.attach(launcher, wake: retryWake)
-        let appHostExpected = launcher.configuration.binaryIsBundled
-            && DaemonLauncher.appHostAvailable(beside: launcher.configuration.binary)
         // Before the first connection the retry loop has no socket watch of its own (the connection installs one
         // after its first handshake): watch the socket the last launch used and its ready marker, so a daemon
         // that finishes a long restore or handoff wakes a loop past its timed budget (cx-4bd8m).
@@ -283,8 +281,7 @@ public final class DaemonService {
                 let outcome = await withTaskCancellationHandler { await prestart.outcome() } onCancel: { prestart.cancel() }
                 // The handoff check below keeps this daemon: its socket is the attachments' now, off the main actor.
                 if case .success(let (connection, identity)) = outcome,
-                   case .keep = DaemonService.launchVersionCheck(identity: identity, bundled: await bundledBuild.value,
-                                                                 appHostExpected: appHostExpected),
+                   case .keep = DaemonService.launchVersionCheck(identity: identity, bundled: await bundledBuild.value, appHostExpected: launcher.configuration.binaryIsBundled && DaemonAppHostLaunchSupport.available(beside: launcher.configuration.binary)),
                    let endpoint = await connection.endpoint {
                     early.set(endpoint)
                 }
@@ -294,8 +291,7 @@ public final class DaemonService {
         weak let weakSelf = self
         let handOff: @Sendable (DaemonConnection, DaemonIdentity) async -> Bool = { connection, identity in
             let bundled = await bundledBuild.value
-            var decision = DaemonService.launchVersionCheck(identity: identity, bundled: bundled,
-                                                            appHostExpected: appHostExpected)
+            var decision = DaemonService.launchVersionCheck(identity: identity, bundled: bundled, appHostExpected: launcher.configuration.binaryIsBundled && DaemonAppHostLaunchSupport.available(beside: launcher.configuration.binary))
             if case .restart = decision {
                 decision = await launcher.handOffIfStale(identity: identity, using: connection, bundled: bundled,
                                                          onHandoffEnd: { handedOff in
