@@ -531,17 +531,7 @@ impl Gate {
         };
         let key =
             (method == "input.key").then(|| params.get("key").and_then(Value::as_str)).flatten();
-        let modifiers: Vec<String> = match method {
-            "input.key" => params
-                .get("modifiers")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
-            _ => Vec::new(),
-        };
+        let modifiers = crate::automation_input::key_modifiers(method, params);
         // A `{__secret}` handle: its value is never read here.
         let secret = raw.is_some_and(Value::is_object);
         let text = raw.and_then(Value::as_str).filter(|t| !t.is_empty());

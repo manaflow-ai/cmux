@@ -217,6 +217,21 @@ pub fn selected_text(params: &Value) -> Option<String> {
     (!names.is_empty()).then(|| Typing::shown(&names.join(", "), false))
 }
 
+/// The modifiers an `input.key` holds (none for any other method).
+pub fn key_modifiers(method: &str, params: &Value) -> Vec<String> {
+    match method {
+        "input.key" => params
+            .get("modifiers")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Publishes one session's inputs on its event sink.
 pub struct InputEmitter {
     session_id: String,
