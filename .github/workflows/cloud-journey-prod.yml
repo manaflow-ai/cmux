@@ -72,6 +72,10 @@ on:
         description: "Run acpmux exec-router conformance on the journey's machine, every routed side on a run VM (dispatch only: it forks one run VM per case)"
         type: boolean
         default: false
+      restart_watch:
+        description: "Record guest daemon restart process names and their parents"
+        type: boolean
+        default: false
       idle_pause:
         description: "Times the idle pause and the resume by a message (--idle-pause default): paused after idle, resume by a message, then a person's pause and resume, each its own row. Dispatch only; the hourly run skips them."
         type: boolean
@@ -88,12 +92,12 @@ permissions:
 # pending run per group and cancels the older one, so one shared 'dispatch' group let any newer dispatch (a different
 # journey_ref, model or preclaim) silently cancel another lane's queued measurement (run 46233985782).
 concurrency:
-  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}-{6}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.idle_pause, inputs.standby_size) }}
+  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}-{6}-{7}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.idle_pause, inputs.standby_size, inputs.restart_watch) }}
   cancel-in-progress: false
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else printf ''%s\n'' ''unset BASH_ENV; case " ${NODE_OPTIONS-} " in *" --import=data:text/javascript,"*api-call-log*) read -r -a _w <<<"$NODE_OPTIONS"; _k=; for _x in "${_w[@]}"; do case $_x in --import=data:text/javascript,*api-call-log*) ;; *) _k="${_k:+$_k }$_x" ;; esac; done; if [ -n "$_k" ]; then export NODE_OPTIONS="$_k"; else unset NODE_OPTIONS; fi; unset _w _k _x ;; esac'' > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
   # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
   NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
@@ -416,6 +420,8 @@ jobs:
           # sign-in and AutoCloud on (cloud-journey-exec-conformance.ts). Dispatch only: each case forks a run VM, and the
           # test team's create limit is 20 an hour.
           CMUX_JOURNEY_EXEC_CONFORMANCE: ${{ github.event_name == 'workflow_dispatch' && inputs.exec_conformance && '1' || '' }}
+          # Older journey refs only recognize "1" and record command arguments.
+          CMUX_JOURNEY_RESTART_WATCH: ${{ github.event_name == 'workflow_dispatch' && inputs.restart_watch && 'names' || '' }}
         run: |
           set -uo pipefail
           out="$RUNNER_TEMP/cloud-journey"
@@ -432,8 +438,9 @@ jobs:
           # the claude stub (hourly) still proves a cold create boots at the size it asked for.
           skip=sync,pause
           if [ "$AGENT" = codex ] && [ "$MODEL" = stub ]; then skip=sync,pause,cold; fi
-          # idle_pause (dispatch): the pause and resume rows run, the idle one at the deployment's default policy.
-          if [ "$IDLE_PAUSE" = 1 ]; then skip="${skip/pause,/}"; skip="${skip/,pause/}"; home_chat_args+=(--idle-pause default); fi
+          # idle_pause (dispatch): the pause and resume rows run, the idle one at the deployment's default policy. The agent test
+          # team predates new teams starting with cloud.idlePause on, so --team-idle-policy on sets it as a new team has it.
+          if [ "$IDLE_PAUSE" = 1 ]; then skip="${skip/pause,/}"; skip="${skip/,pause/}"; home_chat_args+=(--idle-pause default --team-idle-policy on); fi
           # mac_back (dispatch): the Mac side cut mid-turn N times, the turn left to the VM, each reconnect timed.
           case "$MAC_BACK" in ''|*[!0-9]*) echo "::error::mac_back must be a whole number 0-100, got '$MAC_BACK'"; exit 2;; esac
           if [ "$MAC_BACK" -gt 0 ]; then home_chat_args+=(--mac-back "$MAC_BACK"); fi

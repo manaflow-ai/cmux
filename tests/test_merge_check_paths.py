@@ -643,6 +643,40 @@ class LocalCheckPathsReadTests(unittest.TestCase):
             api.check_paths(gate.BRANCH)
         self.assertIn("couldn't read", str(caught.exception))
 
+    def test_a_404_after_a_failed_local_fetch_is_unreadable_not_no_list(self):
+        # Review follow-up F2 on #82293: local git failed to read the base, so the API's 404 is no evidence the
+        # list is gone; a list that is there but unread would skip the gate. Only with no checkout named is the
+        # 404 the answer.
+        self.run("remote", "set-url", "origin", str(Path(self.tmp.name) / "no-such-origin.git"), cwd=self.clone)
+        api, calls = self.api(gh_error=gate.Refused("gh api repos/x/contents failed: HTTP 404: Not Found"))
+        with self.assertRaises(gate.Unreadable) as caught:
+            api.check_paths(gate.BRANCH)
+        self.assertIn("couldn't read", str(caught.exception))
+        self.assertIn("git fetch", str(caught.exception))
+        self.assertEqual(len(calls), 1)
+
+    def test_a_git_failure_reading_the_fetched_tree_is_not_no_list(self):
+        # Review follow-up F1 on #82323: only a path the fetched tree lacks is "no list"; git failing to read the
+        # tree (a corrupt object, a lock) is a read that failed, which would otherwise skip the gate.
+        import subprocess
+        api, calls = self.api(gh_error=gate.Refused("gh api repos/x/contents failed: HTTP 404: Not Found"))
+        real = api._git
+
+        def git(*args):
+            if args[0] in ("fetch", "remote"):
+                return real(*args)
+            return subprocess.CompletedProcess(["git", *args], 128, "", "fatal: unable to read tree 1234")
+        api._git = git
+        with self.assertRaises(gate.Unreadable) as caught:
+            api.check_paths(gate.BRANCH)
+        self.assertIn("unable to read tree", str(caught.exception))
+
+    def test_a_404_with_no_checkout_named_is_still_no_list(self):
+        for repo_dir in (None, str(Path(self.tmp.name) / "missing")):
+            with self.subTest(repo_dir=repo_dir):
+                api = gate.Api("manaflow-ai/cmux", repo_dir=repo_dir)
+                api.gh = lambda *args: (_ for _ in ()).throw(gate.Refused("gh api repos/x/contents failed: HTTP 404"))
+                self.assertIsNone(api.check_paths(gate.BRANCH))
     def test_the_api_fallback_carries_the_wrappers_source_pass(self):
         """2026-12-14: cmux-gh refuses a contents-API read of source a checkout on the host holds; the list is
         asked of the API only after local git could not answer, so that read carries GLAEDA_GH_ALLOW_API_SOURCE."""

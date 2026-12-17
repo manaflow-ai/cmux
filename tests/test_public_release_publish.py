@@ -130,6 +130,164 @@ class Handoff(unittest.TestCase):
     def promote(self, write=True):
         return p.run(self.env, self.c, self, write, self.read)
 
+    def test_optional_receipt_write_failure_after_publication(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = Path(tmp) / "homebrew.json"
+            receipt.write_text("stale")
+            output = Path(tmp) / "output"
+            output.touch()
+            self.env.update(HOMEBREW_RECEIPT=str(receipt), GITHUB_OUTPUT=str(output),
+                            GITHUB_RUN_ID="91", GITHUB_RUN_ATTEMPT="2")
+            write = Path.write_text
+
+            def partial(path, data, *args, **kwargs):
+                if path.name == receipt.name:
+                    write(path, data[:10])
+                    raise OSError("simulated disk full")
+                return write(path, data, *args, **kwargs)
+
+            with patch.object(Path, "write_text", partial), patch("sys.stderr", new_callable=io.StringIO) as log:
+                report = self.promote()
+            self.assertIn("::warning::", log.getvalue())
+            self.assertIn("simulated disk full", log.getvalue())
+            self.assertEqual(report["feeds_written"], 3)
+            self.assertFalse(self.release["draft"])
+            self.assertFalse(receipt.exists())
+            self.assertEqual(output.read_text(), "")
+
+            self.publish.side_effect = OSError("feed publication failed")
+            with self.assertRaisesRegex(OSError, "feed publication failed"):
+                self.promote()
+            self.assertEqual(output.read_text(), "")
+
+    def test_homebrew_publication(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = Path(tmp) / "homebrew.json"
+            output = Path(tmp) / "output"
+            self.env.update(HOMEBREW_RECEIPT=str(receipt), GITHUB_OUTPUT=str(output),
+                            GITHUB_RUN_ID="91", GITHUB_RUN_ATTEMPT="2")
+            self.promote(False)
+            self.assertFalse(receipt.exists())
+            self.assertFalse(output.exists())
+            self.promote()
+            self.assertEqual(output.read_text(), "homebrew_ready=true\n")
+            self.assertTrue(receipt.exists(), "successful publication left no Homebrew handoff")
+
+            import homebrew_publication as gate
+
+            run = dict(self.run_data, id=91, workflow_id=455842988, head_branch="main",
+                       head_sha="c"*40, path=".github/workflows/publish-prepared-release.yml", conclusion="success")
+            comparison = {"status": "ahead"}
+            self.api[f"compare/{run['head_sha']}...main?per_page=1"] = comparison
+            publisher = yaml.safe_load((ROOT / run["path"]).read_text())
+            steps = [dict(name=s["name"], conclusion="success") for s in publisher["jobs"]["finalize"]["steps"][-2:]]
+            job = dict(name="finalize", run_id=91, run_attempt=2, conclusion="success", head_sha=run["head_sha"], steps=steps)
+            self.api["actions/runs/91/attempts/2/jobs"] = {"jobs": [job]}
+            name = "homebrew-91-2"
+            self.archive(300, name, {"homebrew.json": receipt.read_bytes()})
+            meta = self.api["actions/artifacts/300"]
+            meta["workflow_run"].update(id=91, head_sha=run["head_sha"], head_branch="main")
+            page = {"artifacts": [meta]}
+            self.api["actions/runs/91/artifacts?name=" + name] = page
+            self.latest["assets"] = [dict(name=k, **v) for k, v in self.files.items()]
+            self.assertEqual(gate.verify(run, self.read), ("v2.0.1", pin(b"signed")["digest"][7:]))
+            for obj, key, bad in (
+                (comparison, "status", "diverged"), (job, "run_attempt", 1), (steps[-1], "conclusion", "skipped"),
+                (run, "workflow_id", 1), (run, "event", "pull_request"), (run, "head_branch", "rc/2"),
+                (run, "conclusion", "failure"), (run, "path", p.PRODUCER),
+                (run, "head_repository", {"full_name": "fork/cmux", "id": 2}),
+                (meta["workflow_run"], "id", 92), (self.tag, "sha", "b"*40),
+                (self.latest, "tag_name", "v2.0.0"), (self.latest, "id", 20),
+                (self.latest, "draft", True), (self.latest, "prerelease", True),
+                (self.latest, "assets", self.latest["assets"][:-1]),
+                (self.latest["assets"][0], "digest", "sha256:" + "b"*64),
+            ):
+                with self.subTest(key=key), patch.dict(obj, {key: bad}), self.assertRaises(ValueError):
+                    gate.verify(run, self.read)
+            page["artifacts"] = []
+            self.assertIsNone(gate.verify(run, self.read))
+
+
+    def test_homebrew_steps(self):
+        """Execute the consumer shell with a fixture DMG and a local-only tap."""
+        import os
+        import subprocess
+        import tempfile
+
+        jobs = yaml.safe_load((ROOT / ".github/workflows/update-homebrew.yml").read_text())["jobs"]
+        steps = jobs["update-cask"]["steps"]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            out = folder / "output"
+            env = dict(PATH=tmp + os.pathsep + os.environ["PATH"], HOME=tmp, GITHUB_OUTPUT=str(out),
+                       GITHUB_REPOSITORY=p.REPO, GITHUB_SERVER_URL="https://github.com", GITHUB_RUN_ID="9")
+            for name, script in {
+                "curl": 'truncate -s 1000001 cmux.dmg; echo 200',
+                "gh": '''case "$1" in
+                  api) if test -f "$HOME/open"; then echo existing; fi ;;
+                  pr) test "$2" = create && test "$4" = manaflow-ai/homebrew-cmux || exit 2
+                      test -f "$HOME/allow" || exit 1
+                      echo "$@" >> "$HOME/open" ;;
+                  *) exit 2 ;;
+                esac''',
+            }.items():
+                (folder / name).write_text("#!/bin/bash\n" + script)
+                (folder / name).chmod(0o755)
+
+            def run(*args, **extra):
+                return subprocess.run(args, cwd=folder, env={**env, **extra}, capture_output=True,
+                                      text=True, check=True).stdout.strip()
+
+            def shell(step, **extra):
+                out.write_text("")
+                run("bash", "-e", "-c", step["run"], **extra)
+                return dict(line.split("=", 1) for line in out.read_text().splitlines())
+
+            version = next(s for s in steps if s.get("id") == "version")
+            self.assertEqual(version["env"]["PUBLISHED_TAG"], "${{ needs.gate.outputs.tag }}")
+            tag = shell(version, PUBLISHED_TAG="v2.0.1", HEAD_BRANCH="main", EVENT_NAME="workflow_run")
+            self.assertEqual(tag["version"], "2.0.1")
+            self.assertEqual(shell(version, INPUT_VERSION="v1.2.3", EVENT_NAME="workflow_dispatch")["version"], "1.2.3")
+            self.assertEqual(shell(version, HEAD_BRANCH="v1.2.3", EVENT_NAME="workflow_run")["version"], "1.2.3")
+            env.update(VERSION=tag["version"], PREPARED="true")
+            download = next(s for s in steps if s.get("id") == "sha")
+            with self.assertRaises(subprocess.CalledProcessError):
+                shell(download, EXPECTED_SHA="0"*64)
+            digest = hashlib.sha256(bytes(1000001)).hexdigest()
+            env.update(SHA256=shell(download, EXPECTED_SHA=digest)["sha256"])
+
+            run("git", "init", "--bare", "-b", "main", "remote")
+
+            def git(*args):
+                return run("git", "-C", "homebrew-cmux", *args)
+
+            for attempt in range(3):
+                run("git", "clone", "remote", "homebrew-cmux")
+                tap = folder / "homebrew-cmux"
+                if attempt == 0:
+                    (tap / "Casks").mkdir()
+                    (tap / "Casks/cmux.rb").write_text('  version "0.64.25"\n')
+                    git("add", ".")
+                    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.org", "commit", "-m", "base")
+                    git("push", "origin", "main")
+                    base = git("rev-parse", "HEAD")
+                for step in steps[-3:-1]:
+                    shell(step)
+                if attempt == 0:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        shell(steps[-1])
+                    (folder / "allow").touch()
+                else:
+                    shell(steps[-1])
+                tap.rename(folder / str(attempt))
+            self.assertEqual(run("git", "-C", "remote", "rev-parse", "main"), base)
+            self.assertIn(digest, run("git", "-C", "remote", "show", "update-cmux-2.0.1:Casks/cmux.rb"))
+            self.assertEqual(len((folder / "open").read_text().splitlines()), 1)
+
     def test_fast_path_and_retry(self):
         self.lanes(["arm64", "x86_64", "universal"])
         report = self.promote()
@@ -227,6 +385,97 @@ class Handoff(unittest.TestCase):
             self.promote()
         self.assertFalse(self.writes)
 
+    def replace_receipt(self, arch, **changes):
+        # Re-pin the ZIP so the publisher reaches the inner receipt checks.
+        ident = int(self.c["receipts"][arch]["id"])
+        path = f"actions/artifacts/{ident}"
+        with zipfile.ZipFile(io.BytesIO(self.api[path + "/zip"])) as z:
+            record = json.loads(z.read("release-receipt.json"))
+        record.update(changes)
+        self.c["receipts"][arch] = self.archive(
+            ident, self.api[path]["name"], {"release-receipt.json": json.dumps(record)})
+
+    def test_rehearsal_missing_or_foreign_slice_receipt(self):
+        for change in (None, {"draft": "18"}, {"source": "b"*40}):
+            with self.subTest(change=change):
+                self.lanes(["arm64", "x86_64", "universal"])
+                if change is None:
+                    del self.c["receipts"]["x86_64"]
+                else:
+                    self.replace_receipt("x86_64", **change)
+                for write in (False, True):
+                    with self.assertRaisesRegex(ValueError, "wrong candidate" if change else "universal archive"):
+                        self.promote(write)
+                self.assertFalse(self.writes)
+                self.preflight.assert_not_called()
+                self.publish.assert_not_called()
+
+    def test_rehearsal_valid_zip_with_wrong_dmg_bytes(self):
+        self.lanes(["arm64", "x86_64", "universal"])
+        dmg = p.DMGS["x86_64"]
+        del self.files[dmg]
+        package = self.archive(101, "cmux-release-variant-x86_64", {dmg: b"forged"})
+        self.replace_receipt("x86_64", artifact_digest=package["digest"][7:])
+        self.assertEqual(self.promote(False)["fallback_packages"], ["x86_64"])
+        with self.assertRaisesRegex(ValueError, "bad member digest"):
+            self.promote()
+        self.assertFalse(self.writes)
+        self.publish.assert_not_called()
+
+    def test_rehearsal_retry_after_lost_upload_response(self):
+        import tempfile
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        receipt = Path(folder.name) / "homebrew.json"
+        self.env.update(HOMEBREW_RECEIPT=str(receipt), GITHUB_OUTPUT=str(receipt.with_name("output")),
+                        GITHUB_RUN_ID="91", GITHUB_RUN_ATTEMPT="1")
+        self.lanes(["arm64", "x86_64", "universal"])
+        dmg = p.DMGS["x86_64"]
+        original = self.files.pop(dmg)
+        upload = self.upload
+
+        def lose_response(rid, asset):
+            upload(rid, asset)
+            if asset.path.name in p.feeds.NAMES:
+                raise ConnectionError("lost upload response")
+
+        with patch.object(self, "upload", lose_response), self.assertRaisesRegex(ConnectionError, "lost upload"):
+            self.promote()
+        self.assertFalse(receipt.exists())
+        self.assertEqual(self.files[dmg], original)
+        self.assertEqual(len(self.writes), 2)
+        self.assertEqual(self.writes[0], dmg)
+        staged = self.writes[1]
+        self.assertIn(staged, p.feeds.NAMES)
+        self.assertTrue(self.release["draft"])
+        self.publish.assert_not_called()
+
+        self.writes.clear()
+        with patch.dict(self.files[staged], digest="sha256:" + "0"*64):
+            with self.assertRaisesRegex(ValueError, "conflicting draft asset"):
+                self.promote()
+        self.assertFalse(self.writes)
+        self.publish.assert_not_called()
+
+        remaining = set(p.feeds.NAMES) - {staged}
+        plan = self.promote(False)
+        self.assertCountEqual(plan["missing"], remaining)
+        self.assertFalse(plan["fallback_packages"])
+        self.assertFalse(self.writes)
+        self.publish.assert_not_called()
+        self.assertFalse(receipt.exists())
+        self.env["GITHUB_RUN_ATTEMPT"] = "2"
+        self.promote()
+        handoff = json.loads(receipt.read_text())
+        self.assertEqual(handoff["attempt"], "2")
+        self.assertEqual(handoff["tag"], self.c["tag"])
+        self.assertFalse(p.missing_assets(self.files, handoff["assets"]))
+        self.assertCountEqual(self.writes[:-2], remaining)
+        self.assertEqual(self.writes[-2:], [{"prerelease": False}, {"draft": False, "make_latest": "true"}])
+        self.assertEqual(self.downloads.count("actions/artifacts/101/zip"), 1)
+        self.publish.assert_called_once()
+
     def test_dispatch_has_no_compilation_inputs_or_automatic_event(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/publish-prepared-release.yml").read_text())
         events = workflow.get("on", workflow.get(True))
@@ -236,18 +485,148 @@ class Handoff(unittest.TestCase):
         self.assertEqual(fields["mode"]["default"], "check")
         job = workflow["jobs"]["finalize"]
         self.assertEqual(job["environment"], "release")
-        # Only one release VM, on every attempt. Check the resolved matrix label
-        # directly as well as the repository's routing tests.
-        self.assertEqual(job["runs-on"], "${{ matrix.runner }}")
-        self.assertEqual(job["strategy"]["matrix"], {"runner": ["cmux-need-secret"]})
-        runner, = job["strategy"]["matrix"]["runner"]
-        self.assertIn(runner, KEY_JIT_LABELS)
-        self.assertTrue(leads_with_jit(runner))
+        # Only one release VM, on every attempt, with no variable or matrix indirection.
+        self.assertEqual(
+            job["runs-on"],
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}",
+        )
+        self.assertNotIn("strategy", job)
+        self.assertIn("cmux-need-secret", KEY_JIT_LABELS)
+        self.assertTrue(leads_with_jit(job["runs-on"]))
         self.assertEqual(set(job["env"]), {"CI_READ_POOL_TOKENS"})
         self.assertNotIn("CI_READ_POOL_TOKENS", workflow["env"])
-        self.assertEqual(job["steps"][-1]["env"]["GH_TOKEN"], "${{ github.token }}")
+        mint_step = next(s for s in job["steps"] if s.get("id") == "publish-app-token")
+        self.assertTrue(mint_step.get("continue-on-error"))
+        self.assertEqual(mint_step["with"]["app-id"], "${{ secrets.CMUX_RELEASE_APP_ID }}")
+        self.assertEqual(mint_step["with"]["private-key"], "${{ secrets.CMUX_RELEASE_APP_KEY }}")
+        self.assertEqual(mint_step["with"]["permission-contents"], "write")
+        self.assertEqual(mint_step["with"]["permission-actions"], "read")
+        upload = job["steps"][-1]
+        self.assertEqual(job["steps"][-2]["id"], "publication")
+        self.assertEqual(upload["if"], "inputs.mode == 'publish' && steps.publication.outputs.homebrew_ready == 'true'")
+        self.assertEqual(upload["with"]["path"], job["steps"][-2]["env"]["HOMEBREW_RECEIPT"])
+        self.assertEqual(job["steps"][-2]["env"]["GH_APP_TOKEN"], "${{ steps.publish-app-token.outputs.token }}")
+        self.assertEqual(job["steps"][-2]["env"]["GH_TOKEN"], "${{ github.token }}")
         self.assertEqual(job["permissions"], {"actions": "read", "contents": "write"})
         self.assertEqual(job["steps"][0]["with"]["ref"], "${{ github.workflow_sha }}")
+
+    def test_get_prefers_release_app_token_and_falls_back_to_github_token(self):
+        import os, subprocess, tempfile
+        seen = []
+
+        def ok_app(cmd, stdout=None, stderr=None, env=None, timeout=None):
+            seen.append((env or os.environ).get("GH_TOKEN"))
+            return subprocess.CompletedProcess(cmd, 0, stdout=b'{"ok": true}')
+
+        with patch.dict(os.environ, {"GH_APP_TOKEN": "app-tok", "GH_TOKEN": "job-tok"}),                 patch.object(p.subprocess, "run", side_effect=ok_app):
+            self.assertEqual(p.get("releases/latest"), {"ok": True})
+        self.assertEqual(seen, ["app-tok"])
+
+        seen.clear()
+
+        def fail_app_then_fallback(cmd, stdout=None, stderr=None, env=None, timeout=None):
+            tok = (env or os.environ).get("GH_TOKEN")
+            seen.append(tok)
+            if tok == "app-tok":
+                if stdout not in (None, subprocess.PIPE):
+                    stdout.write(b"partial")
+                return subprocess.CompletedProcess(cmd, 1, stdout=b"")
+            if stdout not in (None, subprocess.PIPE):
+                stdout.write(b"clean-zip")
+                return subprocess.CompletedProcess(cmd, 0, stdout=None)
+            return subprocess.CompletedProcess(cmd, 0, stdout=b'{"fallback": true}')
+
+        with patch.dict(os.environ, {"GH_APP_TOKEN": "app-tok", "GH_TOKEN": "job-tok"}),                 patch.object(p.subprocess, "run", side_effect=fail_app_then_fallback):
+            self.assertEqual(p.get("releases/19"), {"fallback": True})
+            self.assertEqual(seen, ["app-tok", "job-tok"])
+            seen.clear()
+            with tempfile.TemporaryFile() as buf:
+                p.get("actions/artifacts/100/zip", buf)
+                buf.seek(0)
+                self.assertEqual(buf.read(), b"clean-zip")
+            self.assertEqual(seen, ["app-tok", "job-tok"])
+
+    def test_reviewed_tag_bridge_producers_replay_check_and_publish_across_variants(self):
+        workflow = self.api[f"contents/{p.PRODUCER}?ref={self.c['source']}"]
+        selector = f"contents/.github/scripts/public_release_tag.py?ref={self.c['source']}"
+        preparer = f"contents/.github/scripts/public_release_prepare.py?ref={self.c['source']}"
+        cases = [
+            (sha, p.BLOBS[".github/scripts/public_release_prepare.py"]) for sha in p.TAG_BRIDGE_PRODUCERS
+        ] + [
+            (sha, p.PREPARE_ZERO_REST) for sha in p.ZERO_REST_PREPARE_PRODUCERS
+        ]
+        for workflow_sha, prepare_sha in cases:
+            workflow["sha"] = workflow_sha
+            self.api[selector] = {"sha": p.TAG_BRIDGE_SELECTOR}
+            self.api[preparer] = {"sha": prepare_sha}
+            for arches in (["universal"], ["arm64", "x86_64", "universal"]):
+                with self.subTest(workflow=workflow_sha[:8], arches=arches):
+                    self.release.update(draft=True, prerelease=True)
+                    self.latest.update(id=18, tag_name="v2.0.0")
+                    self.writes.clear()
+                    self.publish.reset_mock()
+                    self.lanes(arches)
+                    check_result = self.promote(False)
+                    self.assertFalse(check_result["fallback_packages"])
+                    self.assertFalse(self.writes)
+                    self.publish.assert_not_called()
+
+                    pub_result = self.promote(True)
+                    self.assertFalse(self.release["draft"])
+                    self.assertIn("total_seconds", pub_result)
+                    self.publish.assert_called_once()
+                    # Retrying publish after finalization stays idempotent without mutating GitHub assets.
+                    self.writes.clear()
+                    self.latest.update(id=self.release["id"], tag_name=self.c["tag"])
+                    self.promote(True)
+                    self.assertFalse(self.writes)
+
+        # Tampered tag-bridge selector or mismatched prepare script is rejected.
+        workflow["sha"] = p.TAG_BRIDGE_PRODUCERS[-1]
+        self.api[preparer] = {"sha": p.BLOBS[".github/scripts/public_release_prepare.py"]}
+        self.api[selector] = {"sha": "f" * 40}
+        with self.assertRaisesRegex(ValueError, "unreviewed producer"):
+            self.promote(False)
+
+        workflow["sha"] = p.ZERO_REST_PREPARE_PRODUCERS[-1]
+        self.api[selector] = {"sha": p.TAG_BRIDGE_SELECTOR}
+        self.api[preparer] = {"sha": p.BLOBS[".github/scripts/public_release_prepare.py"]}
+        with self.assertRaisesRegex(ValueError, "unreviewed producer"):
+            self.promote(False)
+
+    def test_go_restore_producer_requires_all_four_reviewed_files(self):
+        # Independent git ls-tree snapshot. Only release.yml changed from #85365.
+        source = "d9bd4e27b6dec56e330138d2b50ab4321372ae3b"
+        self.c.update(source=source, tag="v2.0.0")
+        self.run_data.update(head_sha=source, head_branch="rc/v2.0.0")
+        self.jobs[0]["head_sha"] = source
+        blobs = {
+            ".github/workflows/release.yml": "d59b80b5d5146328fe7b7f45681529e39c156206",
+            ".github/scripts/public_release_prepare.py": "85a290841d6b6a6f84a2893905b17e6bf506f9a9",
+            ".github/scripts/public_release_tag.py": "c337460cf7ada749617a33b9848f89e56b760ccc",
+            "scripts/cmux-next/appcast-require-arm64.py": "b6bf0af078175b9f1e257ce20780935b4a4e7ebd",
+        }
+        self.api.update({f"contents/{path}?ref={source}": {"sha": sha} for path, sha in blobs.items()})
+        self.assertEqual(p.producer(self.c, self.read), "rc/v2.0.0")
+        for path, sha in blobs.items():
+            with self.subTest(path=path):
+                record = self.api[f"contents/{path}?ref={source}"]
+                record["sha"] = "f" * 40
+                with self.assertRaisesRegex(ValueError, "unreviewed producer"):
+                    p.producer(self.c, self.read)
+                record["sha"] = sha
+
+    def test_split_or_thin_only_candidates_are_rejected_without_mutations(self):
+        for thin_set in (["arm64", "x86_64"], ["arm64"], ["x86_64"]):
+            with self.subTest(variants=thin_set):
+                self.lanes(["arm64", "x86_64", "universal"])
+                self.c["receipts"] = {k: self.c["receipts"][k] for k in thin_set}
+                self.writes.clear()
+                self.publish.reset_mock()
+                with self.assertRaisesRegex(ValueError, "universal archive"):
+                    self.promote(False)
+                self.assertFalse(self.writes)
+                self.publish.assert_not_called()
 
 
 if __name__ == "__main__":

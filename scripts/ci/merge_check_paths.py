@@ -46,6 +46,8 @@ with no API call and no gh (public_read: git ls-remote, then raw.githubuserconte
 commit), and only then from the contents API: on 2026-12-15 a host with no local git refused #80968 as "couldn't
 read" while the gh-quota hub could not judge the contents call. A list none can read is "couldn't read" (exit 4),
 never a failed check, and its reason names each route's own failure, not gh-quota's progress lines.
+An API 404 is "no list" only when no checkout was named: after a failed local read it may be a list that is
+there but unread, which would skip the gate.
 
 Prints `checked=<what>` and `waited=<seconds>`. Exit 0: pass; 1: refused (the reason on stderr); 3: GitHub
 rate-limited a read (the reset time on stderr); 4: the check-path list could not be read (nothing was judged).
@@ -91,6 +93,7 @@ GH_TIMEOUT = 150
 GH_ATTEMPTS = 3
 # The local fetch of the base for the check-path list; past it the contents API is asked instead.
 GIT_TIMEOUT = 60
+NO_CHECKOUT = "no local cmux checkout named, or none at that path"
 GH_RETRY_PAUSE = 5
 
 
@@ -242,16 +245,21 @@ class Api:
 
     def _local_check_paths(self, branch: str) -> tuple[bool, str | None]:
         """(True, the list or None when the base has none) from local git, or (False, why it could not)."""
-        if not self.repo_dir:
-            return False, "no local cmux checkout named"
+        if not self.repo_dir or not os.path.isdir(self.repo_dir):
+            return False, NO_CHECKOUT
         # Keyed by this run and deleted after the read: parallel runs share the checkout, and gh-merge-green
         # leaves no ref under refs/gh-merge-green behind (its merged-head refs are keyed and pruned too).
         ref = f"refs/gh-merge-green/check-paths/{os.getpid()}/{branch}"
         try:
             fetch = self._git("fetch", "--quiet", "--no-tags", self._remote(), f"+refs/heads/{branch}:{ref}")
             if fetch.returncode != 0:
-                return False, f"git fetch of {branch} failed: {(fetch.stderr or fetch.stdout).strip()[:200]}"
-            if self._git("cat-file", "-e", f"{ref}:{CHECK_PATHS}").returncode != 0:
+                return False, (f"git fetch of {branch} failed (exit {fetch.returncode}): "
+                               f"{(fetch.stderr or fetch.stdout).strip()[:200] or 'no output'}")
+            # ls-tree tells a path the tree lacks (empty output) from git failing to read the tree (nonzero).
+            tree = self._git("ls-tree", "--name-only", ref, "--", CHECK_PATHS)
+            if tree.returncode != 0:
+                return False, f"git ls-tree of {branch} failed: {(tree.stderr or tree.stdout).strip()[:200]}"
+            if not tree.stdout.strip():
                 return True, None
             show = self._git("show", f"{ref}:{CHECK_PATHS}")
         except (OSError, subprocess.TimeoutExpired) as error:
@@ -283,7 +291,9 @@ class Api:
         except RateLimited:
             raise
         except Refused as error:
-            if re.search(r"HTTP 404|Not Found", str(error)):
+            # A 404 says the base has no list only when local git was never asked: after a failed local read it
+            # may be a read the API could not make either, and a list that is there but unread would skip the gate.
+            if local == NO_CHECKOUT and re.search(r"HTTP 404|Not Found", str(error)):
                 return None
             raise Unreadable(f"couldn't read {CHECK_PATHS} on {branch}: local git: {local}; "
                              f"the no-API read: {public}; the contents API: {error}") from None

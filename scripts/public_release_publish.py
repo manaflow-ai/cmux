@@ -38,6 +38,109 @@ BLOBS = {PRODUCER: "50cb2538fa3fab8a5e78e0d44a660cec37b7d3c4",
 # valid for its retention window and require both new files as a pair.
 TAG_ROUTE = {**BLOBS, PRODUCER: "c5108e79e7c02dc3ffaffd01ecab71d702f58d2e",
              ".github/scripts/public_release_tag.py": "6209948635e13392515c3290f1cf0aa26fe602ae"}
+# Reviewed feat-cmux-next release.yml producers paired with the reviewed #85134
+# tag bridge (.github/scripts/public_release_tag.py) and reviewed prepare script.
+TAG_BRIDGE_SELECTOR = "c337460cf7ada749617a33b9848f89e56b760ccc"
+PREPARE_ZERO_REST = "85a290841d6b6a6f84a2893905b17e6bf506f9a9"
+TAG_BRIDGE_PRODUCERS = (
+    "29ae5fbb5170f605acc69a6a6d4f844c2a1651e3",  # #85122/#85134/#85150/#85152/#85164
+    "d4cea7eaee43d18fca47086ce43df62388dddcc7",  # + #85118/#85231 (live v2.0.0 RC 6a51584a3e72 / b6e2b3602ac9)
+    "8cf5a1f19a7907fcd7956e99ec70d72faa2ca632",  # + #85283 (sealed post-notarization checkpoint, 7f60c0338ab0)
+    "96cd0d473cde2e88ba41137a8e5dfa4c61a58204",  # + #85229 (pre-#85231)
+    "22dc7c5c4c996a0003d33f7f055bb3d187d51815",  # + #85229 (on #85231)
+    "96a17ee48c405f3e57fc15398ed6bf7d2b5fa7f9",  # + #85230 (pre-#85231)
+    "cb63f4ac9aad2d298bb77ad27dc5331de491644c",  # + #85230 (on #85231)
+    "465ff9e948207e6410916125556fedc5d55e660b",  # + #85229 + #85230 (pre-#85231)
+    "8fd402bd1303dad3bc71cfbede9cd930277c13a1",  # + #85229 + #85230 (on #85231)
+)
+ZERO_REST_PREPARE_PRODUCERS = (
+    "a78ff4699b0b8cdf2191866290e785563f90b4a2",  # + #85287 (0-REST ls-remote + release App token)
+    "8f2d3e1b37d8f68507a9c2755fff860254f43115",  # + #85230/#85287/#85294/#85314/#85303 (d8c8d3de1c6a)
+    "7b791678e6c1f2b6b826aa3081252931d9077f23",  # + #85331 (prepare public app permissions before signing, 64c06ac766cf)
+    "d59b80b5d5146328fe7b7f45681529e39c156206",  # + #85328 (restore pinned Go before setup-go, d9bd4e27b6de)
+)
+PREPARE_ONLY_TAG_SELECTOR = "b46ef6dfb19b8a02e7b416dbdacfa903e1483036"  # + #85342 (Prepare ONLY run-name)
+PREPARE_ONLY_PRODUCERS = (
+    "c4062f711162cfee4e66c1071066a08e8903dc08",  # + #85331/#85348/#85342 (feat-cmux-next b571c7317f09)
+)
+# Auto-synced reviewed producer tuples from feat-cmux-next (human review required on main).
+# sync-reviewed-release-producers:begin
+SYNCED_PRODUCERS = {
+    'd25cb3ceb28640dfe30d23f0bcc5b0eb90bb9e99': {  # feat-cmux-next b6b6347aa82f: feat(release): extract typed release and publish state machine (RFD 0026) (#85623)
+        '.github/workflows/release.yml': 'd25cb3ceb28640dfe30d23f0bcc5b0eb90bb9e99',
+        'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
+        '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
+        '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
+    },
+    '982e0d7a3ed335f2f88a680018b8405b56cd82ff': {  # feat-cmux-next 977fc5868f9a: ci(release): add Linux R2 fast-path and macOS 26 fallback for Ghostty CLI helper (#85719)
+        '.github/workflows/release.yml': '982e0d7a3ed335f2f88a680018b8405b56cd82ff',
+        'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
+        '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
+        '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
+    },
+    '0bc4a0264aefeccd45316daa8f15f71404afd848': {  # feat-cmux-next 1dea3ad4c1dd: perf(nightly): restore web bundles from files.cmux.com R2 and variant DMGs from CDN feed before Azur
+        '.github/workflows/release.yml': '0bc4a0264aefeccd45316daa8f15f71404afd848',
+        'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
+        '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
+        '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
+    },
+    'd8d668b346d1f3e9006d3da0694f1d2f71b96858': {  # feat-cmux-next 31964c107710: fix(release): propagate manifest-universal.json from TUI preflight to build-sign-notarize (#85784)
+        '.github/workflows/release.yml': 'd8d668b346d1f3e9006d3da0694f1d2f71b96858',
+        'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
+        '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
+        '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
+    },
+    'fb96dc64abee7a1d08b6601c8c88b504f6e9ce25': {  # feat-cmux-next ef7679d44890: ci(release): route release Linux control-plane jobs onto deploy pool on attempt 1 (#85811)
+        '.github/workflows/release.yml': 'fb96dc64abee7a1d08b6601c8c88b504f6e9ce25',
+        'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
+        '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
+        '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
+    },
+    '13683780ef08a5ef31401c602c97c69723236c03': {  # feat-cmux-next 08ca583d8150: Verify each reused cmux-tui slice against its producer before the release build (#85820)
+        '.github/workflows/release.yml': '13683780ef08a5ef31401c602c97c69723236c03',
+        'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
+        '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
+        '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
+    },
+    '1fa2cc3be7acb208a2474befcb57bd3ed15d7506': {  # feat-cmux-next ec088bca3ac2: ci(release): compile universal once, thin 3x, and sign+notarize in parallel (#85826)
+        '.github/workflows/release.yml': '1fa2cc3be7acb208a2474befcb57bd3ed15d7506',
+        'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
+        '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
+        '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
+    },
+}
+# sync-reviewed-release-producers:end
+REVIEWED_PRODUCERS = {
+    BLOBS[PRODUCER]: BLOBS,
+    TAG_ROUTE[PRODUCER]: TAG_ROUTE,
+    **{
+        workflow_sha: {
+            **BLOBS,
+            PRODUCER: workflow_sha,
+            ".github/scripts/public_release_tag.py": TAG_BRIDGE_SELECTOR,
+        }
+        for workflow_sha in TAG_BRIDGE_PRODUCERS
+    },
+    **{
+        workflow_sha: {
+            **BLOBS,
+            PRODUCER: workflow_sha,
+            ".github/scripts/public_release_prepare.py": PREPARE_ZERO_REST,
+            ".github/scripts/public_release_tag.py": TAG_BRIDGE_SELECTOR,
+        }
+        for workflow_sha in ZERO_REST_PREPARE_PRODUCERS
+    },
+    **{
+        workflow_sha: {
+            **BLOBS,
+            PRODUCER: workflow_sha,
+            ".github/scripts/public_release_prepare.py": PREPARE_ZERO_REST,
+            ".github/scripts/public_release_tag.py": PREPARE_ONLY_TAG_SELECTOR,
+        }
+        for workflow_sha in PREPARE_ONLY_PRODUCERS
+    },
+    **SYNCED_PRODUCERS,
+}
 DMGS = {"arm64": "cmux-macos-arm64.dmg", "x86_64": "cmux-macos-x86_64.dmg", "universal": "cmux-macos.dmg"}
 COMMON = {"cmuxd-remote-" + name for name in ("darwin-arm64", "darwin-amd64", "linux-arm64", "linux-amd64",
           "manifest.json", "checksums.txt", "THIRD_PARTY_LICENSES.txt")} | {
@@ -68,6 +171,19 @@ def dispatch(env, c):
 
 def get(path, out=None):
     command = ["gh", "api", "--method", "GET", f"repos/{REPO}/{path}"]
+    app_token = os.environ.get("GH_APP_TOKEN", "")
+    fallback_token = os.environ.get("GH_TOKEN", "")
+    if app_token and app_token != fallback_token:
+        app_env = dict(os.environ, GH_TOKEN=app_token)
+        result = subprocess.run(command, stdout=out or subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                env=app_env, timeout=150)
+        if result.returncode == 0:
+            return None if out is not None else json.loads(result.stdout)
+        if not fallback_token:
+            require(False, f"cannot read {path}")
+        if out is not None:
+            out.seek(0)
+            out.truncate(0)
     result = subprocess.run(command, stdout=out or subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=150)
     require(result.returncode == 0, f"cannot read {path}")
     if out is None:
@@ -84,7 +200,7 @@ def producer(c, read):
             and all(run[k]["id"] == 1144115288 and run[k]["full_name"] == REPO
                     for k in ("repository", "head_repository")), "wrong producer")
     workflow = read(f"contents/{PRODUCER}?ref={c['source']}")["sha"]
-    expected = TAG_ROUTE if workflow == TAG_ROUTE[PRODUCER] else BLOBS
+    expected = REVIEWED_PRODUCERS.get(workflow, BLOBS)
     for file, blob in expected.items():
         actual = workflow if file == PRODUCER else read(f"contents/{file}?ref={c['source']}")["sha"]
         require(actual == blob, "unreviewed producer")
@@ -202,6 +318,22 @@ def missing_assets(existing, wanted):
     return wanted.keys() - existing.keys()
 
 
+def retain_homebrew_receipt(env, receipt):
+    # Only this step's positive output authorizes upload, even if a stale
+    # destination cannot be removed or the runner cannot record the output.
+    target = Path(env["HOMEBREW_RECEIPT"])
+    try:
+        target.unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            staged = Path(tmp) / target.name
+            staged.write_text(json.dumps(receipt))
+            staged.replace(target)
+        with open(env["GITHUB_OUTPUT"], "a") as output:
+            print("homebrew_ready=true", file=output)
+    except OSError as exc:
+        print(f"::warning::Release published but Homebrew receipt unavailable: {exc}", file=sys.stderr)
+
+
 def run(env, c, client, write, read=get):
     dispatch(env, c)
     started, start = time.time(), time.monotonic()
@@ -258,6 +390,10 @@ def run(env, c, client, write, read=get):
                      finalize_seconds=finalized-staged, total_seconds=time.monotonic()-start,
                      verified_to_public_seconds=time.time()-ready)
         times["under_five_minutes"] = times["verified_to_public_seconds"] < 300
+        if env.get("HOMEBREW_RECEIPT"):
+            receipt = dict(mode="publish", run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"],
+                           id=rid, tag=c["tag"], source=c["source"], assets=assets)
+            retain_homebrew_receipt(env, receipt)
         return times
 
 
