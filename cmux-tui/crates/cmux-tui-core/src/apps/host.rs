@@ -55,10 +55,21 @@ pub struct HostProcess {
 /// daemon executable. `None` when neither exists (the capability is then not
 /// advertised).
 pub fn resolve_binary() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("CMUX_APP_HOST_BIN").map(PathBuf::from) {
-        return path.is_file().then_some(path);
+    resolve_binary_from(
+        std::env::var_os("CMUX_APP_HOST_BIN").map(PathBuf::from),
+        std::env::current_exe().ok(),
+    )
+}
+
+/// Resolve an explicit host override when it is usable, then fall back to the
+/// host shipped beside the daemon. An inherited override can outlive a probe
+/// or build tree, so it must not hide a valid same-bundle host after its file
+/// is removed.
+fn resolve_binary_from(override_path: Option<PathBuf>, executable: Option<PathBuf>) -> Option<PathBuf> {
+    if let Some(path) = override_path.filter(|path| path.is_file()) {
+        return Some(path);
     }
-    let path = std::env::current_exe().ok()?.parent()?.join("cmux-app-host");
+    let path = executable?.parent()?.join("cmux-app-host");
     path.is_file().then_some(path)
 }
 
@@ -213,3 +224,38 @@ pub(super) mod test_seams;
 #[cfg(test)]
 #[path = "host_spawn_tests.rs"]
 mod spawn_tests;
+
+#[cfg(test)]
+mod resolve_tests {
+    use super::resolve_binary_from;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("cmux-app-host-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn stale_override_falls_back_to_sibling_host() {
+        let root = root("stale-override");
+        let sibling = root.join("cmux-app-host");
+        fs::write(&sibling, b"host").unwrap();
+        let resolved = resolve_binary_from(Some(root.join("gone-app-host")), Some(root.join("cmux")));
+        assert_eq!(resolved, Some(sibling));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn valid_override_wins_over_sibling_host() {
+        let root = root("valid-override");
+        let sibling = root.join("cmux-app-host");
+        let override_path = root.join("override-host");
+        fs::write(&sibling, b"sibling").unwrap();
+        fs::write(&override_path, b"override").unwrap();
+        assert_eq!(resolve_binary_from(Some(override_path.clone()), Some(root.join("cmux"))), Some(override_path));
+        let _ = fs::remove_dir_all(root);
+    }
+}
