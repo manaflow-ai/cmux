@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50019449216",
+  "recorded_at": "2026-12-17T09:34:11Z",
+  "reason": "cmux-tui 152950aa5ae1 changes the image's cmux-tui (pinned b1c24d2f7d37)",
+  "dry_run": false,
+  "cmux_tui": "152950aa5ae161585c6668f462934092a794f25f",
+  "fixes": [
+    {
+      "sha": "152950aa5ae161585c6668f462934092a794f25f",
+      "mergedAt": "2026-12-17T01:01:25-08:00",
+      "subject": "Bring every classic Settings choice over on the update to cmux 2.0 (#86156)"
+    },
+    {
+      "sha": "830937afacfd5842e4fc66421337342006794954",
+      "mergedAt": "2026-12-17T00:53:29-08:00",
+      "subject": "perf(remote-sidecar): replace 250ms mux-monitor polling loop with event-driven kqueue/poll wait (#84063)"
+    },
+    {
+      "sha": "0b1ba1ac7fcacced5a476beb24511d72b7bf6008",
+      "mergedAt": "2026-12-17T00:47:59-08:00",
+      "subject": "cmux-tui: distinguish ended agents from unread turns in the terminal guide (#85562)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T09:34:11Z",
+    "snapshot_id": "sh-e248b9e15a6f4d36b7f979ebb87a1792",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50019449216): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7e02c08f66f4aa51aac928097ecf34707d26764f",
+    "image": "cloud-native-auto-152950aa-50019449216-1",
+    "revision": "ci-50019449216-1",
+    "at": "2026-12-17T09:34:11Z"
+  },
+  "rolled_back": false
+}
