@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-shipping-summary",
+  "step": "Read scripts/ci from the host's git mirror",
+  "plumbing": true
+}

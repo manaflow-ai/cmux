@@ -334,7 +334,7 @@ class ProfileBudget(unittest.TestCase):
     def test_unmarked_profile_is_kept(self):
         # No build has marked its live units (the profile predates the mark, or every push since skipped cargo):
         # oldest-first would drop the dependency units the next build reuses.
-        dep = self.put("deps/libserde-aaaaaaaaaaaaaaaa.rlib", 4, 30)
+        dep = self.put("deps/libserde-aaaaaaaaaaaaaaaa.rlib", 4, 2)  # inside UNMARKED_KEEP_H
         own = self.put("deps/cmux_tui-bbbbbbbbbbbbbbbb", 4, 0.1)
         report = []
         self.assertEqual(loop.budget_profile(self.p, report, cap_gb=4 / 1024), 0)
@@ -388,7 +388,8 @@ class ProfileBudget(unittest.TestCase):
         (self.prof / loop.LIVE_STAMP).write_text(f"{old}\n")
         loop.touch_live_units(self.prof, '{"filenames":["%s"]}' % pr)  # then the push
         self.assertEqual(loop.live_marks(self.prof)[0], old)
-        loop.budget_profile(self.p, [], cap_gb=4 / 1024)  # 4 MiB budget, 12 MiB present
+        # 10 MiB budget, 12 MiB present: only the stale unit goes; the two builds' 8 MiB fit the 80% goal
+        loop.budget_profile(self.p, [], cap_gb=10 / 1024)
         self.assertFalse(stale.exists())
         self.assertTrue(tip.exists())
         self.assertTrue(pr.exists())
@@ -536,7 +537,8 @@ class PushPreemptsKeepWarm(unittest.TestCase):
             seen["wait_s"] = wait_s
             raise Stop
 
-        args = mock.Mock(slot="a", background=background, owner=owner, branch=owner, lease=None, holder=None)
+        args = mock.Mock(slot="a", background=background, owner=owner, branch=owner, lease=None, holder=None,
+                         bundle_stdin=False)
         with tempfile.TemporaryDirectory() as d, \
                 mock.patch.object(loop, "slot_paths", return_value={"cache": Path(d)}), \
                 mock.patch.object(loop, "load_state", return_value={"ready": True}), \
@@ -730,9 +732,124 @@ class PatchName(unittest.TestCase):
         self.assertEqual(loop.patch_name("patch.py: /tmp/live/patch-1-2.dylib lookup_s=0 total_s=1"), "patch-1-2")
 
 
+class SwiftPatchLogRead(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory(prefix="swift-patch-log.")
+        self.addCleanup(self._td.cleanup)
+        self.tmp = Path(self._td.name)
+        self.live = self.tmp / "live"
+        self.live.mkdir()
+        self.log = self.live / "live-code.log"
+        self.p = {"checkout": self.tmp / "co", "build": self.tmp / "build"}
+        self.state = {"slot": "a", "cores": 4}
+
+    def _run_swift_patch(self, patch_line: str, on_compile=None, on_sleep=None):
+        fake_res = mock.Mock(returncode=0, stdout=patch_line + "\n", stderr="")
+
+        def fake_run(*args, **kwargs):
+            if on_compile:
+                on_compile()
+            return fake_res
+
+        with mock.patch.object(loop, "side_live_dir", return_value=self.live), \
+                mock.patch.object(loop, "run", side_effect=fake_run), \
+                mock.patch.object(loop.time, "sleep", side_effect=on_sleep or (lambda _s: None)):
+            return loop.swift_patch(self.p, self.state, ["App.swift"])
+
+    def test_utf8_prefix_reads_appended_applied_receipt_by_byte_offset(self):
+        # 100 multi-byte UTF-8 characters (400 bytes) before the receipt:
+        # character slicing by st_size would skip past the appended receipt.
+        self.log.write_bytes(("🔥" * 100 + "\n").encode("utf-8"))
+        line = "patch.py: /tmp/live/patch-utf8-1.dylib lookup_s=0.1 total_s=1.2"
+
+        def append_receipt():
+            with self.log.open("ab") as fh:
+                fh.write(b"2026-12-13 applied patch-utf8-1.dylib\n")
+
+        res = self._run_swift_patch(line, on_compile=append_receipt)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["patch"], "patch-utf8-1")
+
+    def test_partial_utf8_and_line_writes_converge_without_false_timeout(self):
+        self.log.write_bytes(("✓" * 60 + "\n").encode("utf-8"))
+        line = "patch.py: /tmp/live/patch-partial-2.dylib lookup_s=0.1 total_s=1.0"
+        emoji_bytes = "🎉".encode("utf-8")
+        chunks = [
+            emoji_bytes[:2],  # split multi-byte UTF-8 sequence on first read
+            emoji_bytes[2:] + b" applied ",  # incomplete receipt line on second read
+            b"patch-partial-2.dylib\n",  # completed receipt line on third read
+        ]
+        step = {"i": 0}
+
+        def write_next(_delay=None):
+            if step["i"] < len(chunks):
+                with self.log.open("ab") as fh:
+                    fh.write(chunks[step["i"]])
+                step["i"] += 1
+
+        res = self._run_swift_patch(line, on_compile=write_next, on_sleep=write_next)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["patch"], "patch-partial-2")
+        self.assertEqual(step["i"], 3)
+
+    def test_log_truncation_reads_from_start(self):
+        self.log.write_bytes(("x" * 500 + "\n").encode("utf-8"))
+        line = "patch.py: /tmp/live/patch-trunc-3.dylib lookup_s=0.1 total_s=1.0"
+
+        def truncate_and_write():
+            with self.log.open("wb") as fh:
+                fh.write(b"applied patch-trunc-3.dylib\n")
+
+        res = self._run_swift_patch(line, on_compile=truncate_and_write)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["patch"], "patch-trunc-3")
+
+    def test_log_rotation_to_larger_new_inode_reads_from_start(self):
+        self.log.write_bytes(b"old-log-entry\n")
+        line = "patch.py: /tmp/live/patch-rot-4.dylib lookup_s=0.1 total_s=1.0"
+
+        def rotate_and_write():
+            self.log.rename(self.live / "live-code.log.1")
+            # Even when the new rotated file is already larger than the old file,
+            # the inode changed so reading starts at byte 0.
+            new_log = self.live / "live-code.log.new"
+            new_log.write_bytes(b"applied patch-rot-4.dylib\n" + b"padding\n" * 20)
+            new_log.replace(self.log)
+
+        res = self._run_swift_patch(line, on_compile=rotate_and_write)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["patch"], "patch-rot-4")
+
+    def test_refused_receipt_after_utf8_prefix_returns_failure_reason(self):
+        self.log.write_bytes(("日本語" * 40 + "\n").encode("utf-8"))
+        line = "patch.py: /tmp/live/patch-ref-5.dylib lookup_s=0.1 total_s=1.0"
+
+        def append_refused():
+            with self.log.open("ab") as fh:
+                fh.write(b"refused patch-ref-5.dylib: abi mismatch\n")
+
+        res = self._run_swift_patch(line, on_compile=append_refused)
+        self.assertFalse(res["ok"])
+        self.assertIn("refused patch-ref-5.dylib: abi mismatch", res["why"])
+
+    def test_log_created_after_patch_start_or_transiently_absent_during_rotation(self):
+        line = "patch.py: /tmp/live/patch-new-6.dylib lookup_s=0.1 total_s=1.0"
+        step = {"i": 0}
+
+        def write_on_second_poll(_delay=None):
+            step["i"] += 1
+            if step["i"] == 2:
+                self.log.write_bytes(b"applied patch-new-6.dylib\n")
+
+        res = self._run_swift_patch(line, on_sleep=write_on_second_poll)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["patch"], "patch-new-6")
+        self.assertEqual(step["i"], 2)
+
+
 class TreeStore(unittest.TestCase):
     def test_build_env_names_the_host_tree_store(self):
-        p = {"bin": Path(tempfile.mkdtemp()), "cargo": Path("/tmp/c"), "dd": Path("/tmp/dd"), "cache": Path("/tmp/x")}
+        p = {"checkout": Path(tempfile.mkdtemp()), "bin": Path(tempfile.mkdtemp()), "cargo": Path("/tmp/c"), "dd": Path("/tmp/dd"), "cache": Path("/tmp/x")}
         with mock.patch.object(loop, "ensure_shim"), mock.patch.object(loop, "slot_rustup_home", return_value=None), \
                 mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("CMUX_TUI_TREE_STORE", None)
@@ -762,3 +879,65 @@ class KeepWarmFollowsTip(unittest.TestCase):
     def test_defaults(self):
         self.assertLessEqual(loop.KEEP_WARM_GAP_S, 600)
         self.assertEqual(loop.KEEP_WARM_TRACK, "tip")
+
+
+class DevBuildReceipt(unittest.TestCase):
+    def test_annotation_preserves_total_and_marks_healthy_target(self):
+        out = loop.annotate_dev_build_receipt({"ok": True, "total_s": 42.5})
+        self.assertEqual(out["total_s"], 42.5)
+        self.assertEqual(out["edit_to_running_s"], 42.5)
+        self.assertEqual(out["edit_to_running_target_s"], 300.0)
+        self.assertTrue(out["edit_to_running_target_met"])
+        self.assertEqual(out["owner"], "Prism")
+
+    def test_annotation_marks_failed_or_over_target_results(self):
+        self.assertFalse(loop.annotate_dev_build_receipt({"ok": False, "total_s": 42.5})[
+            "edit_to_running_target_met"])
+        self.assertFalse(loop.annotate_dev_build_receipt({"ok": True, "total_s": 300.01})[
+            "edit_to_running_target_met"])
+
+
+class ResolveAcpmuxTimeout(unittest.TestCase):
+    def test_a_timed_out_resolve_builds_the_daemons_locally(self):
+        # A published-acpmux fetch past the 300 s bound raised TimeoutExpired out of the lease: a slot Mac refused to
+        # lease at all. A timeout is a miss, so the slot builds the daemons itself.
+        p = {"checkout": Path(tempfile.mkdtemp())}
+        state = {}
+        boom = subprocess.TimeoutExpired(["resolve-acpmux.sh"], 300)
+        with mock.patch.object(loop, "build_env", return_value={}), \
+                mock.patch.object(loop, "tree_key_substitute", return_value=("miss", None)), \
+                mock.patch.object(loop, "run", side_effect=boom), \
+                mock.patch.object(loop, "cargo_build") as built:
+            self.assertEqual(loop._resolve_daemons(p, state, "sha", False), "local")
+        built.assert_called_once()
+        self.assertEqual(state["daemons"], "local")
+
+
+class InstallHeadCli(unittest.TestCase):
+    """`side-instance.sh cli` runs the side instance's copy of the app, not the build product: both get the head's CLI."""
+
+    def test_the_side_copy_and_the_build_product_both_get_the_built_cli(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            built_dir = td / "out"
+            built_dir.mkdir()
+            (built_dir / "cmux-tui").write_bytes(b"head cli " * 50)
+            apps = {}
+            for name in ("product", "copy"):
+                b = td / f"{name}.app/Contents/Resources/bin"
+                b.mkdir(parents=True)
+                (b / "cmux").write_bytes(b"stale")
+                apps[name] = td / f"{name}.app"
+            res = mock.Mock(stdout=str(apps["copy"]) + "\n")
+            with mock.patch.object(loop, "cargo_out", return_value=built_dir), \
+                    mock.patch.object(loop, "side", return_value=res), \
+                    mock.patch.object(loop, "side_name", return_value="warm-a"):
+                out = loop.install_head_cli({}, {"app": str(apps["product"]), "slot": "a"})
+            self.assertTrue(out["installed"])
+            for app in apps.values():
+                self.assertEqual((app / "Contents/Resources/bin/cmux").read_bytes(), b"head cli " * 50)
+            with mock.patch.object(loop, "cargo_out", return_value=built_dir), \
+                    mock.patch.object(loop, "side", return_value=res), \
+                    mock.patch.object(loop, "side_name", return_value="warm-a"):
+                again = loop.install_head_cli({}, {"app": str(apps["product"]), "slot": "a"})
+            self.assertFalse(again["installed"])

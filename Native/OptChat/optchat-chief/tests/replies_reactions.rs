@@ -501,7 +501,11 @@ fn auto_threads_reply_to_specific_message_and_frames_parent_inline() {
     let welcome = {
         let mut owner = h.owner.lock().unwrap();
         let seq = owner.messages.len() as u64 + 1;
-        let m = message(seq, "agent_mux", "I run cmux for you. Ask me to send off agents.");
+        let m = message(
+            seq,
+            "agent_mux",
+            "I run cmux for you. Ask me to send off agents.",
+        );
         owner.messages.push(m.clone());
         m
     };
@@ -545,7 +549,9 @@ fn auto_threads_reply_to_specific_message_and_frames_parent_inline() {
         .map(|b| b["text"].as_str().unwrap_or_default())
         .collect();
     assert!(
-        prompt_text.contains("[replying to #1 (Chief): I run cmux for you. Ask me to send off agents.] elaborate"),
+        prompt_text.contains(
+            "[replying to #1 (Chief): I run cmux for you. Ask me to send off agents.] elaborate"
+        ),
         "turn must carry inline reply parent on the user message: {prompt_text}"
     );
     let replies = sends_starting(&h, "answer");

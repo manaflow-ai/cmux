@@ -37,7 +37,7 @@ public final class SessionTimeline: Sendable {
 
     /// Where a step belongs. The catalog's `area` values.
     public enum Area: String, Sendable, Equatable, Codable, CaseIterable {
-        case app, net, signal, dial, link, channel, request, list, ui, backend, traffic, hub, meta
+        case app, net, signal, dial, link, channel, request, list, ui, backend, traffic, bandwidth, hub, meta
     }
 
     /// How much of a kind of event there is. ``high`` (a fast request that worked, an RTT sample) stays in the

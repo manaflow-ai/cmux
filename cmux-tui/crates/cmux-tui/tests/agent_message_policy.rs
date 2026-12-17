@@ -9,7 +9,7 @@
 use crate::harness;
 
 /// One module, so `cargo test agent_message_policy` selects these tests.
-mod agent_message_policy {
+mod tests {
     use super::harness::{Daemon, delivery, refusal, started_terminal, wait_for_file};
     use serde_json::{Value, json};
 

@@ -14,9 +14,9 @@ have not shipped yet.
 
 ## Choose the right surface
 
-cmux-next reads one settings file, `~/.config/cmux/cmux-next.json`; classic
-`~/.config/cmux/cmux.json` is copied into it once on first launch and not read
-after that.
+Use the NEXT settings file for the target build. See [cmux-settings](../cmux-settings/SKILL.md)
+for platform defaults, the override, and Classic import behavior. Classic's
+settings file is separate.
 
 | Want to change | Edit |
 |---|---|
@@ -60,11 +60,9 @@ existing default (the cmux-ios skill's default-flip rule).
 
 ## Workflow
 
-1. Inspect the existing file.
-
-   ```bash
-   test -f ~/.config/cmux/cmux-next.json && sed -n '1,220p' ~/.config/cmux/cmux-next.json
-   ```
+1. Inspect the existing settings with `cmux settings get`. For hand-edited actions,
+   inspect the target build's actual JSONC file using the path rules in
+   [cmux-settings](../cmux-settings/SKILL.md); avoid assuming the old macOS location.
 
 2. Open a draft instead of making a backup copy. cmux keeps every applied setup as a numbered generation, so what was there is one step away.
 
@@ -292,7 +290,7 @@ keys and the picture shown now.
 - `--every` takes `15m`, `30m`, `1h`, `daily`, or a number of minutes (1 to 1440).
 - `schedule --clear` stops a schedule. Add `--json` for one object a script can read.
 
-The same settings by hand, in `~/.config/cmux/cmux-next.json` (or a theme file):
+The same settings by hand, in the target build's `cmux-next.json` (or a theme file):
 
 ```jsonc
 // Follow light/dark

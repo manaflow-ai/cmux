@@ -3,7 +3,7 @@
 // Leo, 2026-12-12: "we need our faster-than-real-time ethos to propagate to interacting with the app
 // itself AND the rendering of the app itself". A 2 s CSS transition, a 2 s rAF tween and a 1 s timer are
 // rendered on the virtual clock (support/virtualClock.ts): the frames land at the virtual instants asked
-// for (the transition is half way at 1 s), twice give the same boxes, and 2 s of page time costs far
+// for (the transition is half way at 1 s), twice give the same boxes, and 30 s of page time costs far
 // less than 2 s of wall time.
 //
 // Real Chromium from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
@@ -16,19 +16,19 @@ import { chromium } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { installVirtualClock } from "./support/virtualClock";
 
-const PAGE = `<style>
-  #a{position:absolute;left:0;top:0;width:10px;height:10px;background:#09f;transition:transform 2000ms linear}
-  #a.go{transform:translateX(200px)}
-</style><div id=a></div><div id=b style="position:absolute;left:0;top:40px;width:0;height:10px;background:#f90"></div>
-<div id=c style="position:absolute;left:0;top:80px">wait</div>
-<script>
-  setTimeout(()=>document.getElementById('a').classList.add('go'),0);
-  const t0=performance.now();
-  (function tick(){const p=Math.min(1,(performance.now()-t0)/2000);document.getElementById('b').style.width=200*p+'px';if(p<1)requestAnimationFrame(tick)})();
-  setTimeout(()=>{document.getElementById('c').textContent='done'},1000);
-</script>`;
-
 await requireBrowserLane("virtual-clock-browser.test.ts", async () => {
+  const PAGE = `<style>
+    #a{position:absolute;left:0;top:0;width:10px;height:10px;background:#09f;transition:transform 2000ms linear}
+    #a.go{transform:translateX(200px)}
+  </style><div id=a></div><div id=b style="position:absolute;left:0;top:40px;width:0;height:10px;background:#f90"></div>
+  <div id=c style="position:absolute;left:0;top:80px">wait</div>
+  <script>
+    setTimeout(()=>document.getElementById('a').classList.add('go'),0);
+    const t0=performance.now();
+    (function tick(){const p=Math.min(1,(performance.now()-t0)/2000);document.getElementById('b').style.width=200*p+'px';if(p<1)requestAnimationFrame(tick)})();
+    setTimeout(()=>{document.getElementById('c').textContent='done'},1000);
+  </script>`;
+
   setDefaultTimeout(120_000);
   try {
     await (await chromium.launch({ headless: true })).close();
@@ -47,8 +47,9 @@ await requireBrowserLane("virtual-clock-browser.test.ts", async () => {
       await clock.start();
       const dir = await mkdtemp(path.join(os.tmpdir(), "vclock-"));
       const wall = performance.now();
-      // 2 s of page time at 60 fps: 120 frames.
-      const frames = await clock.captureFrames({ dir, frames: 120, dtMs: 1000 / 60, selectors });
+      // 30 s of page time in 120 deterministic steps. The larger virtual interval makes the speed proof
+      // robust on slow CI runners while preserving the transition's 1 s midpoint check.
+      const frames = await clock.captureFrames({ dir, frames: 120, dtMs: 250, selectors });
       return { frames, wallMs: performance.now() - wall, text: await page.textContent("#c") };
     } finally {
       await browser.close();
@@ -69,7 +70,11 @@ await requireBrowserLane("virtual-clock-browser.test.ts", async () => {
       expect(first.frames.at(-1)!.boxes.b!.w).toBeCloseTo(200, 0);
       expect(first.text).toBe("done");
       expect(second.frames.map((f) => f.boxes)).toEqual(first.frames.map((f) => f.boxes));
-      console.log(`virtual-clock: 2000 ms of page time, 121 frames in ${first.wallMs.toFixed(0)} ms of wall time`);
+      const virtualMs = first.frames.at(-1)!.t - first.frames[0]!.t;
+      console.log(
+        `virtual-clock: ${virtualMs.toFixed(0)} ms of page time, 121 frames in ${first.wallMs.toFixed(0)} ms of wall time`,
+      );
+      expect(virtualMs).toBeGreaterThan(first.wallMs);
       expect(first.wallMs).toBeLessThan(15_000); // 121 PNGs on a slow runner
     });
     test("settle runs a transition out at once", async () => {

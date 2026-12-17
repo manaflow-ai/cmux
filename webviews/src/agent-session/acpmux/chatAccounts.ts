@@ -138,19 +138,22 @@ function isMaterializedBuiltin(route: RawRouteRow | null | undefined): boolean {
   return (
     route.id === "codex-login" ||
     route.id === "claude-login" ||
+    route.id === "antigravity-login" ||
     route.kind === "codex-login" ||
     route.kind === "claude-login" ||
+    route.kind === "antigravity-login" ||
     route.builtin === true
   );
 }
 
 function isBuiltinRouteId(routeId: string): boolean {
-  return routeId === "codex-login" || routeId === "claude-login";
+  return routeId === "codex-login" || routeId === "claude-login" || routeId === "antigravity-login";
 }
 
 function builtinFamilyOf(route: RawRouteRow, fallbackFamily?: string): string | undefined {
   if (route.id === "codex-login" || route.kind === "codex-login") return "codex";
   if (route.id === "claude-login" || route.kind === "claude-login") return "claude";
+  if (route.id === "antigravity-login" || route.kind === "antigravity-login") return "antigravity";
   if (Array.isArray(route.families)) {
     const first = route.families.find((entry): entry is string => typeof entry === "string" && entry.length > 0);
     if (first) return first;

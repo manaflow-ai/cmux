@@ -79,7 +79,19 @@ const SCRIPTS: &[Script] = &[
         path: "fish/vendor_conf.d/cmux-tui-incognito-history.fish",
         contents: include_str!("shell_integration/cmux-tui-incognito-history.fish"),
     },
+    // Neovim's half of OSC 7577 (docs/program-resume.md, "Neovim"): every
+    // `nvim` started from an integrated shell loads it from
+    // `XDG_DATA_DIRS/nvim/site/plugin` ([`NVIM_DATA_DIR`]).
+    Script {
+        path: "share/nvim/site/plugin/cmux-program-resume.lua",
+        contents: include_str!("program_resume/nvim-program-resume.lua"),
+    },
 ];
+
+/// The directory under the scripts root that integrated shells add to
+/// `XDG_DATA_DIRS`, for Neovim's program resume plugin. Its own entry, after
+/// the others: fish's integration removes the root's own entry at startup.
+const NVIM_DATA_DIR: &str = "share";
 
 /// The directory holding cmux-tui's `codex` and `claude` shims. Integrated
 /// shells move it back to the front of PATH after the user's startup files
@@ -543,7 +555,31 @@ fn apply(
         }
     }
     cli_path::wrap(shell, &mut env, lookup);
+    add_nvim_data_dir(&mut env, &root_str, lookup);
     ShellLaunch { command, env }
+}
+
+/// Append the scripts root's [`NVIM_DATA_DIR`] to `XDG_DATA_DIRS` (after
+/// what the shell would have, so the person's own directories still win).
+fn add_nvim_data_dir(
+    env: &mut Vec<(String, String)>,
+    root: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) {
+    let entry = format!("{root}/{NVIM_DATA_DIR}");
+    let current = env
+        .iter()
+        .rev()
+        .find(|(key, _)| key == "XDG_DATA_DIRS")
+        .map(|(_, value)| value.clone())
+        .or_else(|| lookup("XDG_DATA_DIRS"))
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    if current.split(':').any(|dir| dir == entry) {
+        return;
+    }
+    env.retain(|(key, _)| key != "XDG_DATA_DIRS");
+    env.push(("XDG_DATA_DIRS".into(), format!("{current}:{entry}")));
 }
 
 fn scripts_root() -> Option<PathBuf> {

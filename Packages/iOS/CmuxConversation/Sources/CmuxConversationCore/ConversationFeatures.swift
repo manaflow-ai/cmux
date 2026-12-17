@@ -9,4 +9,13 @@ public enum ConversationFeatures {
     /// reactions that arrive from the backend still render as badges, and an
     /// emoji I already gave still shows in the bar so I can remove it.
     public static let customEmojiReactions = false
+
+    /// Tapbacks (emoji reactions) in the iPhone conversation (CmuxConversationUI, Chief's
+    /// screen): the tapback bar on long-press and double-tap, the badge on a reacted
+    /// bubble and its reactor card, the Tapback custom action, the Reactions element and
+    /// the reactions in a bubble's spoken label. Off: they do nothing for the person
+    /// (Aziz, 2026-12-15). Reactions given elsewhere stay in the model and on the wire;
+    /// the phone only stops showing them, and a reacted message runs with its neighbors.
+    /// macOS (CmuxConversationMacUI) does not read this.
+    public static let iOSTapbacks = false
 }

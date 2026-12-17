@@ -1,5 +1,4 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
-import { mockAgentKeys } from "./mockAgentKeys";
 import { settingsPageEntry, type PageFixtureStep, type SettingsPageVariant } from "../../gallery/format";
 import type {
   AccountsCmux,
@@ -18,7 +17,7 @@ import { mockDefaultEnvironment, mockTeamEnvironment } from "./mockCloudEnvironm
 import type { CloudEnvironment } from "../cloud/environmentModel";
 import { mockThemeColors } from "./mockThemes";
 import { schema } from "./schema";
-import { mockDevicesState, mockDomains } from "./mockProvider";
+import { mockDevicesState, mockDomains, mockGitHub, withGitHubIdentities, mockWebKitSites } from "./mockProvider";
 import { ACCOUNT_LISTS } from "../shared/signIn/galleryFixtures";
 import MARTIN_PANDEMONIUM from "../../gallery/fixtures/art/martin-pandemonium.jpg?inline";
 import FRIEDRICH_FOREST_MOONLIGHT from "../../gallery/fixtures/art/friedrich-forest-moonlight.jpg?inline";
@@ -363,6 +362,11 @@ export const heightChangingVariants: Record<string, SettingsPageVariant> = {
 };
 
 const variants: Record<string, SettingsPageVariant> = {
+  "work-style-terminals": variant("general", {
+    focus: "tabs.newTabTemplate",
+    options: { values: { "tabs.newTabTemplate": "terminal" } },
+    note: "Workflow > Work style set to Terminals: Cmd-T and Cmd-N open a terminal, not the New Tab page.",
+  }),
   "model-picker-placement-inherited": variant("chat", {
     focus: "agentPane.display.harnessPlacement",
     host: { ...host, harness_placement: "left" },
@@ -1024,8 +1028,8 @@ Object.assign(variants, {
       "dore-empyrean": DORE_EMPYREAN,
     },
     steps: [
-      wait('[data-card="backdrop"]'),
-      { selector: '[data-card="backdrop"] button[aria-pressed="true"]', action: "focus" },
+      wait('[data-card="backgroundShelf"]'),
+      { selector: '[data-card="backgroundShelf"] button[aria-pressed="true"]', action: "focus" },
     ],
     note: "The background picker grouped into Dark Art, Museum Icons, Calm and Doré, credited, one picked.",
   }),
@@ -1124,6 +1128,13 @@ Object.assign(variants, {
   }),
   "not-found": variant("general", { options: { failing: { "cmux.settings.snapshot": "cmux.settings.not_found" } } }),
   "managed-controls": variant("browser", { focus: "browser.remoteLocalhost" }),
+  // Sites Moved to WebKit: the built-in browser.siteEngines sites (Spotify, Netflix, ...) above one learned site.
+  "webkit-sites": variant("browser", {
+    focus: "browser.learnedWebKitSites",
+    host: { ...host, browser_webkit_sites: mockWebKitSites(undefined) },
+    options: { values: { "browser.learnedWebKitSites": ["listen.tidal.com"] } },
+    note: "The built-in WebKit sites, read-only and labeled Built-in, above the person's own site and the Add field.",
+  }),
   "empty-rooms": variant("rooms", { host: { ...host, rooms: [], browser_profiles: [] } }),
   "unsupported-rooms": variant("rooms", { host: { ...host, rooms: null } }),
   "empty-machines": variant("machines", { host: { ...host, machines: [] } }),
@@ -1889,7 +1900,49 @@ Object.assign(variants, {
   }),
   "accounts-cmux-signing-in": variant("accounts", {
     accounts: accounts({}, { cmux: cmuxSigningIn }),
-    note: "Sign In to cmux in progress: open it in the browser, or cancel.",
+    note: "Sign In to cmux in progress: the spinner in the mark's place, one status line, Open in Browser as a link and Cancel.",
+  }),
+  "accounts-cmux-switching": variant("accounts", {
+    accounts: accounts(
+      {},
+      {
+        cmux: {
+          ...cmuxSigningIn,
+          name: "Sam Okafor",
+          detail: "samuel.okafor.longname@example-company.com",
+          initials: "SO",
+        },
+      },
+    ),
+    note: "Switch Account in progress: the old account appears only as the one that stays signed in until the new sign-in finishes.",
+  }),
+  "accounts-cmux-signed-in": variant("accounts", {
+    accounts: accounts({}, { cmux: { ...cmuxSignedIn, detail: "samuel.okafor.longname@example-company.com" } }),
+    note: "Signed in: a long email wraps on the text column instead of being cut.",
+  }),
+  "accounts-cmux-switch-failed": variant("accounts", {
+    accounts: accounts({}, { cmux: { ...cmuxSignedIn, error: "Sign-in did not finish. Try again." } }),
+    note: "A switch that did not finish: still the old account, the failure on its own line under the email.",
+  }),
+  "accounts-cmux-signed-out-failed": variant("accounts", {
+    accounts: accounts({}, { cmux: cmuxSignedOut }),
+    note: "Signed out after a failed sign-in: Not signed in, the failure, Sign In.",
+  }),
+  "accounts-github-merged": variant("accounts", {
+    accounts: withGitHubIdentities(accounts({}, mockGitHub.merged)),
+    note: "One GitHub list: the App and gh for the same login are one row with both grants, the default marked once, an App-only org after.",
+  }),
+  "accounts-github-cli-only": variant("accounts", {
+    accounts: withGitHubIdentities(accounts({}, mockGitHub.cliOnly)),
+    note: "gh logins only: the signed-out one's one button is Sign In; More adds the App.",
+  }),
+  "accounts-github-app-only": variant("accounts", {
+    accounts: withGitHubIdentities(accounts({}, mockGitHub.appOnly)),
+    note: "The App only: Reconfigure and Disconnect in the row's More menu.",
+  }),
+  "accounts-github-empty": variant("accounts", {
+    accounts: withGitHubIdentities(accounts({}, mockGitHub.empty)),
+    note: "No GitHub account yet: one Add GitHub Account… menu (GitHub CLI or the cmux GitHub App).",
   }),
   "accounts-refreshing": variant("accounts", {
     accounts: accounts(
@@ -1918,15 +1971,25 @@ Object.assign(variants, {
   }),
   "accounts-team-roles": variant("accounts", {
     accounts: withTeams(),
-    note: "Teams: each team with your role (Admin or Member), the active one marked, and New Team.",
+    note: "Teams: one list, the active team checked; each team with your role (Admin or Member) and Details.",
   }),
   "accounts-team-roles-unknown": variant("accounts", {
     accounts: withTeams((teams) => (teams.rolesUnknown = true)),
-    note: "Only the sign-in service answered: roles read Role unknown.",
+    note: "Only the sign-in service answered: the rows show no role line rather than Role unknown.",
+  }),
+  "accounts-team-pick-held": variant("accounts", {
+    accounts: (() => {
+      const state = withTeams();
+      return {
+        ...state,
+        teams: state.teams && { ...state.teams, disabled: true, note: "A team switch is being saved." },
+      };
+    })(),
+    note: "Picking is held (a managed device, or a switch being saved): the checked row stays, the others cannot be picked.",
   }),
   "accounts-team-admin": variant("accounts", {
     accounts: withTeams((teams) => teams.run({ action: "team.details", team: "team-personal" })),
-    note: "Details as an admin: your role, member count and plan, members (You marked), pending invitations, Rename and Delete.",
+    note: "Details as an admin: your role, member count and plan, members with pictures or initials (You marked), pending invitations, Rename and Delete.",
   }),
   "accounts-team-member": variant("accounts", {
     accounts: withTeams((teams) => teams.run({ action: "team.details", team: "team-acme" })),
@@ -1985,10 +2048,6 @@ Object.assign(variants, {
     }),
     note: "Join Team: the team joins your list as a member and becomes your active team.",
   }),
-  "accounts-team-create": variant("accounts", {
-    accounts: withTeams((teams) => teams.run({ action: "team.new" })),
-    note: "New Team: you become its admin and it becomes your active team.",
-  }),
   "accounts-team-deleted": variant("accounts", {
     accounts: withTeams((teams) => {
       teams.run({ action: "team.details", team: "team-personal" });
@@ -2015,7 +2074,7 @@ Object.assign(variants, {
         teamList: null,
       },
     ),
-    note: "The active team switcher: one row with a pop-up menu of the teams, the active one checked.",
+    note: "A host without the roles list: the same list of teams to pick from, the active one checked, no Details.",
   }),
   "accounts-success": variant("accounts", {
     accounts: accounts({ outcome: { kind: "success", text: "Account connected." } }),
@@ -2126,19 +2185,6 @@ variants["github-connect-empty"] = variant("accounts", {
     },
   ),
 });
-// Settings > Accounts > Team agent keys (TeamAgentKeysCard.tsx): admin, member, signed out,
-// personal team and a conflict refusal, each with the app's copy (mockAgentKeys.ts).
-for (const [state, agentKeys] of Object.entries(mockAgentKeys)) {
-  // Variant names are lower kebab case: the mock's `signedOut` is `signed-out` here.
-  const name = state.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-  variants[`team-agent-keys-${name}`] = variant("accounts", {
-    accounts: accounts({}, { agentKeys }),
-    play: async (ctx) => {
-      await ctx.waitFor(() => ctx.document.querySelector('[data-card="team-agent-keys"]'));
-      ctx.document.querySelector<HTMLElement>('[data-card="team-agent-keys"]')!.scrollIntoView({ block: "center" });
-    },
-  });
-}
 variants["github-connect-pending"] = variant("accounts", {
   accounts: accounts(
     {},

@@ -242,8 +242,8 @@ class PrePushGateTests(unittest.TestCase):
                     if not key.startswith("GIT_") and key not in AGENT_VARS}
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(self.global_config),
                         HOME=str(self.root), CMUX_LINT_TOOLS_DIR=str(TOOLS),
-                        # An idle host for the hook: on a loaded one it leaves the CI layers to CI (--defer-ci-layers).
-                        CMUX_PREPUSH_LOAD_FOR_TEST="0")
+                        # An idle host for the hook: on a busy one it leaves the CI layers to CI (--defer-ci-layers).
+                        CMUX_PREPUSH_CPU_BUSY_FOR_TEST="0")
         git_fixture_env.without_auto_maintenance(self.env)
 
         # The base (repository and origin, before the hook installs) is the same for every test of a class's
@@ -495,6 +495,7 @@ class PrePushGateTests(unittest.TestCase):
         self.assertEqual(advised.returncode, 0, output)
         self.assertEqual(advised.returncode, plain.returncode, plain.stdout + plain.stderr)
         self.assertNotIn("::warning", plain.stdout, "without --advisory CI shows nothing new")
+        self.assertNotIn("prepush-advisory-receipt:", plain.stdout)
         kit = f"{PKG}/Sources/CmuxNextKit"
         self.assertRegex(advised.stdout, rf"::warning file={kit}/Cache\.swift,line=3,title=prepush advisory \(arch "
                                          r"ratchet\) \[stateful_singletons\]::", output)
@@ -4253,6 +4254,51 @@ class AdvisoryGuardrailsDiagnosticsTests(unittest.TestCase):
             gate.load_guardrails = original
         self.assertEqual(found, [])
         self.assertEqual(diagnostics, ["rule app-type failed (KeyError: x)"])
+
+
+class AdvisoryReceiptTests(unittest.TestCase):
+    """CI-only contributors read the actual advisory result without a local checkout."""
+
+    def receipt(self, output):
+        lines = [line for line in output.splitlines() if line.startswith("prepush-advisory-receipt: ")]
+        self.assertEqual(len(lines), 1, output)
+        return json.loads(lines[0].split(": ", 1)[1])
+
+    def test_receipt_names_the_evaluated_range_and_each_layers_state_without_a_summary_file(self):
+        gate = load_gate_tools()
+        own = unittest.mock.Mock(base="b" * 40, head="a" * 40, before=(("c" * 40, "d" * 40),))
+        finding = gate.AdvisoryFinding(gate.ADVISORY_GUARDRAILS, None, None, "fixture", "fixture finding")
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(unittest.mock.patch.object(gate, "advisory_arch", return_value=([], [])))
+            stack.enter_context(unittest.mock.patch.object(gate, "advisory_guardrails", return_value=([finding], [])))
+            stack.enter_context(unittest.mock.patch.object(gate, "advisory_swiftformat",
+                                                           return_value=([], [], "binary unavailable")))
+            stack.enter_context(unittest.mock.patch.object(gate, "advisory_pictures", return_value=([], ["no verdict"])))
+            stack.enter_context(unittest.mock.patch.object(gate, "advisory_port_drift", side_effect=RuntimeError("fixture")))
+            output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            gate.advisory_run(Path("."), [own], None)
+        receipt = self.receipt(output.getvalue())
+        self.assertEqual(receipt["schema"], 1)
+        self.assertEqual(receipt["ranges"], [{"base": own.base, "head": own.head,
+                                               "excluded": [[own.before[0][0], own.before[0][1]]]}])
+        self.assertEqual({row["check"]: row["state"] for row in receipt["checks"]},
+                         dict(zip(gate.ADVISORY_LAYERS, ["clean", "findings", "skipped", "incomplete", "incomplete"])))
+
+    def test_child_start_failure_or_nonzero_exit_reports_every_layer_incomplete(self):
+        gate = load_gate_tools()
+        own = unittest.mock.Mock(base="b" * 40, head="a" * 40, before=())
+        for child, reason in ((None, "did not start"),
+                              ((unittest.mock.Mock(wait=unittest.mock.Mock(return_value=7)), time.monotonic()), "exited 7")):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp:
+                summary = Path(tmp) / "summary.md"
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    gate.advisory_finish(child, str(summary), 5, [own])
+                receipt = self.receipt(output.getvalue())
+                self.assertEqual(receipt["ranges"][0]["head"], own.head)
+                self.assertEqual([row["check"] for row in receipt["checks"]], list(gate.ADVISORY_LAYERS))
+                self.assertTrue(all(row["state"] == "incomplete" and reason in row["detail"]
+                                    for row in receipt["checks"]))
+                self.assertEqual(summary.read_text().count("| incomplete:"), len(gate.ADVISORY_LAYERS))
 
 
 class MergeUpstreamRunTests(unittest.TestCase):

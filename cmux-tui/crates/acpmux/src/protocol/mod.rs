@@ -221,6 +221,8 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_V2, Request),
         // First-request pipe to another machine's cmux-tui remote daemon (cmux_tui_service.rs).
         untyped(method::MUX_REMOTE_PIPE, Request),
+        // The pipe host's redial of a pipe it holds: a pipe this daemon does not hold.
+        untyped(crate::remote_circuit::METHOD, Request),
         // Embedded tailnet controls (also report not_built in unsupported builds).
         untyped(method::MUX_TAILNET_JOIN, Request),
         untyped(method::MUX_TAILNET_LOGIN, Request),
@@ -368,6 +370,12 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_GOAL_SET, Request),
         untyped(method::MUX_GOAL_UPDATE, Request),
         untyped(method::MUX_GOAL_GET, Request),
+        untyped(method::ARTIFACT_CREATE, Request),
+        untyped(method::ARTIFACT_UPDATE, Request),
+        untyped(method::ARTIFACT_LIST, Request),
+        untyped(method::ARTIFACT_GET, Request),
+        untyped(method::ARTIFACT_DELETE, Request),
+        untyped(method::ARTIFACT_EXPORT, Request),
         untyped(method::MUX_HISTORY_READ, Request),
         untyped(method::MUX_SURGERY, Request),
         untyped(method::MUX_PLAN_BUILD, Request),
@@ -484,6 +492,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_TASKS, Request),
         keyed::<params::ResolveParams>(method::MUX_RESOLVE, Request),
         untyped(method::MUX_WHO_ELSE, Request),
+        untyped(method::MUX_WORKSPACE_ROSTER, Request),
         untyped(method::MUX_SEND_FANOUT, Request),
         untyped(method::MUX_MEDIA_OPEN, Request),
         untyped(method::MUX_MEDIA_RANGE, Request),

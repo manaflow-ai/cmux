@@ -33,6 +33,11 @@ public struct WindowActivation {
         /// Brings a window forward without making it key or activating the
         /// app: a link opened in the background (Cmd held) or by a script.
         case bringForward
+        /// Reopens the app from the Dock or another launcher. Ordering the
+        /// window front without making it key avoids CEF's synchronous
+        /// make-key restore path, which can wait on WindowServer during the
+        /// Dock animation. Activation then gives the window focus normally.
+        case reopen
     }
 
     /// How a window is ordered in, and whether the app activates.
@@ -63,6 +68,16 @@ public struct WindowActivation {
                                         startsBehind: Bool = false, relaunchToFront: Bool = false) -> Plan {
         // In front of the app's windows, never key, in any launch.
         if intent == .bringForward { return Plan(order: .orderFront, activatesApp: false) }
+        // Dock reopen callbacks run synchronously on AppKit's event path. CEF
+        // swizzles makeKeyAndOrderFront and may block in WindowServer while the
+        // Dock restore animation is active, which prevents the app from
+        // dispatching the next click. Order first, then activate without the
+        // synchronous make-key call.
+        if intent == .reopen {
+            return noActivate
+                ? Plan(order: .orderFrontRegardless, activatesApp: false)
+                : Plan(order: .orderFront, activatesApp: true)
+        }
         if startsBehind, !noActivate, intent == .present || intent == .raise { return Plan(order: .orderFront, activatesApp: false) }
         if intent == .presentBehind {
             return Plan(order: noActivate && testScreen ? .orderFrontRegardless : .orderBack, activatesApp: false)
@@ -73,7 +88,7 @@ public struct WindowActivation {
         }
         switch intent {
         case .present, .presentBehind: return Plan(order: testScreen ? .orderFrontRegardless : .orderBack, activatesApp: false)
-        case .raise, .focus, .bringForward: return Plan(order: .orderFrontRegardless, activatesApp: false)
+        case .raise, .focus, .bringForward, .reopen: return Plan(order: .orderFrontRegardless, activatesApp: false)
         }
     }
 
