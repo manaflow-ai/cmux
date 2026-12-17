@@ -542,7 +542,7 @@ impl Hub {
                     }
                 }
                 Err(e) => {
-                    let defer = deferred_codex_busy.as_ref().is_some_and(|marker| {
+                    let defer = deferred_codex_busy.as_ref().is_some_and(|_| {
                         crate::turn_errors::is_codex_turn_already_running(e.code, &e.message)
                     });
                     if defer {
