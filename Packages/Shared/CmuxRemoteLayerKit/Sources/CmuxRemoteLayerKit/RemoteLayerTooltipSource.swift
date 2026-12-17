@@ -139,11 +139,13 @@ final class RemoteLayerTooltipRects {
     func count(of view: NSView) -> Int { table.object(forKey: view)?.list.count ?? 0 }
 
     /// The words of the newest rect of `view` that holds `point` (the view's coordinates), as its owner gives them:
-    /// by `view(_:stringForToolTip:point:userData:)`, else the owner's description, as AppKit shows it.
+    /// by `view(_:stringForToolTip:point:userData:)`, else the owner's description, as AppKit shows it. A rect whose
+    /// owner is a string is skipped: that is how AppKit may keep a view's own `toolTip`, which is read from the view,
+    /// and which AppKit takes away without the public calls recorded here (the words would outlive the tooltip).
     func tooltip(of view: NSView, at point: NSPoint) -> (text: String, rect: NSRect)? {
         guard let entries = table.object(forKey: view) else { return nil }
         for entry in entries.list.reversed() where entry.rect.contains(point) {
-            guard let owner = entry.owner else { continue }
+            guard let owner = entry.owner, !(owner is NSString) else { continue }
             let text = (owner as? any NSViewToolTipOwner)?.view(view, stringForToolTip: entry.tag, point: point, userData: entry.userData)
                 ?? (owner as? NSObject)?.description ?? ""
             if !text.isEmpty { return (text, entry.rect) }

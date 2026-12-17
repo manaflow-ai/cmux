@@ -126,7 +126,7 @@ final class RemoteLayerOverlays: NSObject {
     func sync() {
         let found = current()
         let ids = found.map { ObjectIdentifier($0.window) }
-        let changed = ids != windows.map(ObjectIdentifier.init)
+        let changed = ids != windows.map { ObjectIdentifier($0) }
         guard changed || !found.isEmpty else { return }
         let known = Set(kinds.keys)
         let before = keyTarget

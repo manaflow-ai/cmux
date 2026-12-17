@@ -132,10 +132,10 @@ final class RemoteLayerTooltips {
     /// A rest check came due: show the tip if the pointer has rested long enough, else wait for the rest of it.
     private func rested() {
         guard hasPointer, !suspended, shown == nil, let window else { return }
-        let delay = delay
+        let wait = self.delay
         let rest = now() - lastMove
-        if rest + 0.001 < delay {
-            arm(after: delay - rest)
+        if rest + 0.001 < wait {
+            arm(after: wait - rest)
             return
         }
         guard let hit = resolve(window, point), hit.area != spent else { return }

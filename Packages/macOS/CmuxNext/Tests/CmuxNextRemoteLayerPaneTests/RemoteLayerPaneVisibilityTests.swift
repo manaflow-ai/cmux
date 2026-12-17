@@ -9,6 +9,11 @@ import Testing
 struct RemoteLayerPaneVisibilityTests {
     typealias Session = RemoteLayerPaneSessionTests
 
+    /// Where cmux's cards are, as the test says.
+    @MainActor final class Cards {
+        var rects: [NSRect] = []
+    }
+
     let pane = NSRect(x: 100, y: 100, width: 400, height: 300)
 
     @Test func aPaneInNoWindowOrHiddenIsNotShown() {
@@ -49,15 +54,15 @@ struct RemoteLayerPaneVisibilityTests {
         let (session, helper, window) = try await Session.running(launcher)
         let pane = window.convertToScreen(session.view.convert(session.view.bounds, to: nil))
         // A child window that is no card of cmux's (its overlay host is one, the size of the window) covers nothing.
-        var cards: [NSRect] = []
-        session.view.visibility.cards = { cards }
+        let cards = Cards()
+        session.view.visibility.cards = { cards.rects }
         NotificationCenter.default.post(name: RemoteLayerPaneVisibility.coverChanged, object: nil)
         try await Task.sleep(for: .milliseconds(50)) // test: a turn of the main run loop, for a report that must not come
         #expect(Self.visibilities(helper).isEmpty)
-        cards = [NSRect(x: pane.maxX - 120, y: pane.maxY - 80, width: 300, height: 160)]
+        cards.rects = [NSRect(x: pane.maxX - 120, y: pane.maxY - 80, width: 300, height: 160)]
         NotificationCenter.default.post(name: RemoteLayerPaneVisibility.coverChanged, object: nil)
         try await Session.until { Self.visibilities(helper).last == .init(shown: true, covered: true) }
-        cards = []
+        cards.rects = []
         NotificationCenter.default.post(name: RemoteLayerPaneVisibility.coverChanged, object: nil)
         try await Session.until { Self.visibilities(helper).last == .init(shown: true, covered: false) }
         window.close()

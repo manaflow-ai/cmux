@@ -20,7 +20,7 @@ final class RemoteLayerPaneVisibility: NSObject {
 
     /// Where cmux's dialog cards are on screen now (tests replace it).
     var cards: @MainActor () -> [NSRect] = {
-        NSApp.windows.filter { $0 is CmuxFloatingDialogPanel && $0.isVisible }.map(\.frame)
+        NSApplication.shared.windows.filter { $0 is CmuxFloatingDialogPanel && $0.isVisible }.map(\.frame)
     }
 
     private weak var view: RemoteLayerPaneView?

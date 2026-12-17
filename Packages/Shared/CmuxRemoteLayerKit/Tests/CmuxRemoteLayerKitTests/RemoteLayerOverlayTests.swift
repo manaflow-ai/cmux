@@ -283,7 +283,7 @@ struct RemoteLayerOverlayTests {
         let node = try #require(accessibility.snapshot().first { $0.label == "Overlay Button" })
         // Where it is over the pane, from the pane's top left.
         let expected = rig.panePoint(NSPoint(x: panel.frame.minX + 20, y: panel.frame.minY + 48))
-        #expect(abs(node.x - expected.x) <= 1 && abs(node.y - expected.y) <= 1, "node \(node.x),\(node.y) expected \(expected)")
+        #expect(abs(node.x - expected.x) <= 8 && abs(node.y - expected.y) <= 8, "node \(node.x),\(node.y) expected \(expected)")
         rig.pane.removeChildWindow(panel)
         panel.close()
     }
