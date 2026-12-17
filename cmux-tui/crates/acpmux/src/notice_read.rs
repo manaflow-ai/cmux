@@ -32,10 +32,10 @@ pub fn read(text: &str) -> Option<Value> {
         "key": condition_key(sender, title), "read": true,
     });
     if let Some(condition) = condition.filter(|c| !c.trim().is_empty()) {
-        notice["condition"] = json!(condition.trim());
+        crate::surge_triage::set_key(&mut notice, "condition", json!(condition.trim()));
     }
     if let Some(host) = host {
-        notice["host"] = json!(host);
+        crate::surge_triage::set_key(&mut notice, "host", json!(host));
     }
     Some(notice)
 }

@@ -129,7 +129,7 @@ class, after_turn: None, fired: None, supersede,
 display_parts: { let parts = crate::hub::prompt_images::validated_display_parts( mux_meta(&params).and_then(|meta| meta.get("inlineParts")), &blocks,
 ); (!parts.is_empty()).then(|| { let mut parts: Vec<_> = parts.into_iter().collect(); parts.sort_by_key(|(index, _)| *index);
 Value::Array( parts .into_iter() .map(|(index, mut part)| {
-part["blockIndex"] = Value::Number((index as u64).into()); part }) .collect(),
+crate::surge_triage::set_key(&mut part, "blockIndex", Value::Number((index as u64).into())); part }) .collect(),
 ) }) }, full_access_device: super::remote_guard::sending_device(conn, &params),
 no_queue: false, admitted: false, send_now: false, thread,
 wake_or_fail: flag("wakeOrFail") == Some(true), reply_reader: reader.as_ref().map(super::prompt_cancel::ReaderGone::subscribe), inbox: inbox_on && crate::hub::inbox::plain_send(
@@ -319,7 +319,7 @@ method::MUX_HARNESS_DISABLE => { super::harness_enable::disable(hub, conn.origin
 super::agent_login::handle(hub, name, &params).await } name if super::harness_admin::METHODS.contains(&name) => { heap(|| super::harness_admin::handle(hub, conn.origin, name, &params)).await
 } method::MUX_ROUTE_LIST | method::MUX_ROUTE_SHOW | method::MUX_ROUTE_ADD
 | method::MUX_ROUTE_EDIT | method::MUX_ROUTE_REMOVE | method::MUX_ROUTE_RESTORE | method::MUX_ROUTE_TEST
-| method::MUX_ROUTE_DEFAULT_SET | method::MUX_CHAT_ROUTE_SET => { if m == method::MUX_ROUTE_TEST && params["listModels"] == true && !conn.is_person() { return Err(conn.person_only("checking a model connection"));
+| method::MUX_ROUTE_DEFAULT_SET | method::MUX_CHAT_ROUTE_SET => { if m == method::MUX_ROUTE_TEST && params.get("listModels") == Some(&Value::Bool(true)) && !conn.is_person() { return Err(conn.person_only("checking a model connection"));
 } let reply = heap(|| super::routes::handle(hub, conn.origin, m, &params)).await; if reply.is_ok() && super::connections::changes_connections(m) { super::connections::announce_later(hub);
 } reply } name if super::account_sign_in::lifecycle::handles(name) => {
 heap(|| super::account_sign_in::lifecycle::handle(hub, conn, name, &params)).await } method::MUX_ACCOUNTS | method::MUX_ACCOUNT_SET | method::MUX_ACCOUNT_USAGE => { let reply = heap(|| super::accounts::handle(hub, conn.origin, m, &params)).await;
@@ -405,8 +405,8 @@ let opener = turn_opener::turn_opener(hub, &s.id, &page); anyhow::Ok((page, open
 let through = if events::reads_to_end(after.is_some(), before, last, page.has_more) { last } else { events::newest_seq(&page.events)
 }; hub.lane_report_events_read(conn.caller(), &s.id, &page.events); let events: Vec<Value> = events::values(&s.id, page.events); let presence = if view::a_link(conn) {
 hub.presence.shared_snapshot(&s.id) } else { hub.presence.snapshot(&s.id) };
-let reader = crate::author::author(&params).ok().flatten(); let read_through = hub.read_through(&s, crate::hub::reader_of(reader.as_ref())); let mut reply = json!({"session":detail,"events":events,"hasMore":page.has_more,"lastSeq":last,"pageThrough":through,"presence":presence,"turnOpener":opener,"readThrough":read_through}); reply["logStamp"] = json!(hub.page_log_stamp(&s.id));
-if let Some(key) = settled_key { reply["settled"] = Value::Null; hub.settle_view_for_open(&s, key); }
+let reader = crate::author::author(&params).ok().flatten(); let read_through = hub.read_through(&s, crate::hub::reader_of(reader.as_ref())); let mut reply = json!({"session":detail,"events":events,"hasMore":page.has_more,"lastSeq":last,"pageThrough":through,"presence":presence,"turnOpener":opener,"readThrough":read_through}); crate::surge_triage::set_key(&mut reply, "logStamp", json!(hub.page_log_stamp(&s.id)));
+if let Some(key) = settled_key { crate::surge_triage::set_key(&mut reply, "settled", Value::Null); hub.settle_view_for_open(&s, key); }
 time_breakdown_gate::apply(&mut reply, &params, conn); crate::hub::fit_reply(&mut reply); Ok(reply) }
 method::MUX_DETACH => { view::detach(hub, conn, &*hub.resolve(session_key(&params)?)?); Ok(json!({})) }
 method::MUX_VIEW => { let done = view::view(hub, conn, &params)?; if params.get("visible").and_then(Value::as_bool) == Some(true) && crate::author::author(&params).ok().flatten().is_none()
@@ -477,7 +477,7 @@ let gated = super::trust_gate::gated(conn.origin, &params); hub.queue_edit(&s, &
 method::MUX_SEND_HOP => heap(|| super::send_hop::serve(hub, conn, &params)).await, method::MUX_SEND_QUEUE | method::MUX_SEND_STATUS => { heap(|| super::outbox::handle(hub, conn, m, &params)).await }
 method::MUX_SESSION_AUTH => heap(|| super::session_auth::handle(hub, conn, params)).await, method::MUX_PROMPT_WITHDRAW | method::MUX_AGENT_PAIR_RESUME | method::MUX_AGENT_HOLD
 | method::MUX_RETRY | method::MUX_INBOX_DIGEST => super::agent_messages::handle(hub, conn, m, &params).await, method::MUX_PERMISSION_GROUPS => { let s = hub.resolve(session_key(&params)?)?;
-let mut list = hub.permission_groups(&s, &params)?; if !conn.is_person() { list["allowRefused"] = json!(crate::hub::person::REASON); list["macAllowOnce"] = json!(true);
+let mut list = hub.permission_groups(&s, &params)?; if !conn.is_person() { crate::surge_triage::set_key(&mut list, "allowRefused", json!(crate::hub::person::REASON)); crate::surge_triage::set_key(&mut list, "macAllowOnce", json!(true));
 } Ok(list) } method::MUX_PERMISSION_GROUP_RESPOND => {
 let s = hub.resolve(session_key(&params)?)?; let control = super::remote_guard::control_of(conn.origin, conn.auth, &params); let device = super::remote_guard::sending_device(conn, &params); hub.respond_permission_group(&s, params, control, conn.is_person(), device.as_deref())
 .await } method::MUX_PERMISSION_CHAT_REVOKE => { let s = hub.resolve(session_key(&params)?)?;

@@ -331,8 +331,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     print_json(&v);
                 } else if v.pointer("/fleetHold/on").and_then(Value::as_bool) == Some(true) {
                     let now = allow_of(&v);
-                    let set: crate::hub::session_hold::FleetHold =
-                        serde_json::from_value(v["fleetHold"].clone()).unwrap_or_default();
+                    let set: crate::hub::session_hold::FleetHold = v
+                        .get("fleetHold")
+                        .cloned()
+                        .and_then(|h| serde_json::from_value(h).ok())
+                        .unwrap_or_default();
                     println!(
                         "{}",
                         crate::cli::hold_line::fleet_hold_line(
@@ -1069,7 +1072,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         v.get("pid").and_then(Value::as_u64).unwrap_or(0),
                         age(v.get("startedAt").and_then(Value::as_u64).unwrap_or(0))
                     );
-                    for stuck in v["stuckSessions"].as_array().into_iter().flatten() {
+                    for stuck in
+                        v.get("stuckSessions").and_then(Value::as_array).into_iter().flatten()
+                    {
                         println!(
                             "stuck: {} ({}) since {}: {}",
                             stuck["name"].as_str().unwrap_or(""),
@@ -1103,11 +1108,14 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     );
                     let url = v.get("webUrl").and_then(Value::as_str);
                     println!("web:      {}", web_line(url, show_token));
-                    if let Some(line) = host_pressure_line(&v["host_pressure"]) {
+                    if let Some(line) =
+                        host_pressure_line(v.get("host_pressure").unwrap_or(&Value::Null))
+                    {
                         println!("host:     {line}");
                     }
-                    if let Some(line) = crate::gauges::carrier::status_line(&v["gauges"]["carrier"])
-                    {
+                    if let Some(line) = crate::gauges::carrier::status_line(
+                        v.get("gauges").and_then(|g| g.get("carrier")).unwrap_or(&Value::Null),
+                    ) {
                         println!("carrier:  {line}");
                     }
                     if let Some(fleet) = v.get("fleetHold").filter(|f| !f.is_null())
@@ -1121,10 +1129,12 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                             crate::cli::hold_line::fleet_hold_line(&hold, held)
                         );
                     }
-                    if let Some(line) = crate::session_budget::budget_line(&v["sessionBudgets"]) {
+                    if let Some(line) = crate::session_budget::budget_line(
+                        v.get("sessionBudgets").unwrap_or(&Value::Null),
+                    ) {
                         println!("budget:   {line}");
                     }
-                    let login = match &v["loginSession"] {
+                    let login = match v.get("loginSession").unwrap_or(&Value::Null) {
                         Value::Bool(here) => Some(Some(*here)),
                         Value::String(s) if s == "unknown" => Some(None),
                         _ => None,
@@ -1733,7 +1743,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     };
                     let mut reply = reply;
                     if let Some(warning) = warning {
-                        reply["warning"] = warning;
+                        crate::surge_triage::set_key(&mut reply, "warning", warning);
                     }
                     reply
                 }
@@ -1762,7 +1772,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     let work = if build { "build" } else { "agent" };
                     let mut params = json!({"work": work});
                     if !skip.is_empty() {
-                        params["skip"] = json!(skip);
+                        crate::surge_triage::set_key(&mut params, "skip", json!(skip));
                     }
                     let v = client.request("_acpmux/place", params).await?;
                     if json_out {
@@ -1780,7 +1790,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     };
                     let mut p = json!({"on": state.as_deref().map(|s| s == "on")});
                     if let Some(name) = &name {
-                        p["name"] = json!(name);
+                        crate::surge_triage::set_key(&mut p, "name", json!(name));
                     }
                     let v = client.request("_acpmux/vm_host", p).await?;
                     if json_out {

@@ -873,9 +873,11 @@ fn filter_threads(answer: &mut Value, args: &Value) -> usize {
     let limit = args.get("limit").and_then(Value::as_u64).filter(|n| *n > 0);
     let Some(threads) = answer.get_mut("threads").and_then(Value::as_array_mut) else { return 0 };
     let sent_by = |t: &Value, who: &str| {
-        let names = t["from"].as_array().into_iter().flatten().filter_map(Value::as_str);
-        let sender = ["label", "session", "machine"].map(|k| t["sender"][k].as_str());
-        let host_name = match (t["sender"]["machine"].as_str(), t["sender"]["label"].as_str()) {
+        let names =
+            t.get("from").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+        let sender = ["label", "session", "machine"]
+            .map(|k| t.get("sender").and_then(|s| s.get(k)).and_then(Value::as_str));
+        let host_name = match (sender[2], sender[0]) {
             (Some(m), Some(l)) => Some(format!("{m}/{l}")),
             _ => None,
         };
