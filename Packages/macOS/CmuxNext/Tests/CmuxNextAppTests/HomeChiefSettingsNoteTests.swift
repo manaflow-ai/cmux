@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDaemon
 @testable import CmuxNextHomeEngine
 import Testing
 
@@ -46,6 +47,15 @@ import Testing
         await view.pick("effort", "low").value
         await view.use(RefusingChief(refuses: [])).value
         #expect(view.failure.isHidden)
+    }
+
+    @Test func pictureFailuresExplainWhatWentWrong() {
+        #expect(HomeEngineStrings.pictureWriteError(CocoaError(.fileReadTooLarge)) == HomeEngineStrings.gifTooLarge)
+        #expect(HomeEngineStrings.pictureWriteError(CocoaError(.fileReadCorruptFile)) == HomeEngineStrings.pictureUnreadable)
+        #expect(HomeEngineStrings.pictureWriteError(DaemonError.notConnected) == HomeEngineStrings.errorLocalUnreachable)
+        let closed = DaemonError.connectionClosed(reason: "disconnected")
+        #expect(HomeEngineStrings.pictureWriteError(closed) == HomeEngineStrings.errorLocalUnreachable)
+        #expect(HomeEngineStrings.pictureWriteError(CocoaError(.fileWriteNoPermission)) == HomeEngineStrings.pictureSaveFailed)
     }
 
     @Test func aDisconnectedOwnerDoesNotReportAFileSizeError() async throws {

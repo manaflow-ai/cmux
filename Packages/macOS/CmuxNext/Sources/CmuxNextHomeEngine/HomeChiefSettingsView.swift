@@ -408,28 +408,19 @@ public final class HomeChiefSettingsView: NSView {
         changeFailed = false
         // task-owner: one picture write (registry or files), then the header reads it
         let task = Task { [weak self] in
-            let failure: String?
             do {
                 try await write(store)
-                failure = nil
-            } catch CocoaError.fileReadTooLarge {
-                failure = HomeEngineStrings.gifTooLarge
-            } catch CocoaError.fileReadCorruptFile {
-                failure = HomeEngineStrings.pictureUnreadable
-            } catch DaemonChiefAvatarRegistry.Failure.unreachable, DaemonError.notConnected, DaemonError.connectionClosed {
-                failure = HomeEngineStrings.errorLocalUnreachable
             } catch {
-                failure = HomeEngineStrings.pictureSaveFailed
+                guard let self else { return }
+                pictureSaved = false
+                NSSound.beep()
+                note(HomeEngineStrings.pictureWriteError(error), kept: true)
+                return
             }
             guard let self else { return }
-            pictureSaved = failure == nil
-            if let failure {
-                NSSound.beep()
-                note(failure, kept: true)
-            } else {
-                hideNote()
-                onAvatar()
-            }
+            pictureSaved = true
+            hideNote()
+            onAvatar()
         }
         pictureWrite = task
         return task

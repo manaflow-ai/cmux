@@ -1,3 +1,4 @@
+import CmuxNextDaemon
 import Foundation
 
 public nonisolated enum HomeEngineStrings {
@@ -235,6 +236,17 @@ public nonisolated enum HomeEngineStrings {
         String(localized: "home.engine.pictureReadFailed", defaultValue: "Could not read the picture.",
                table: "Home", bundle: .localizedModule)
     }
+
+    static func pictureWriteError(_ error: any Error) -> String {
+        switch error {
+        case CocoaError.fileReadTooLarge: gifTooLarge
+        case CocoaError.fileReadCorruptFile: pictureUnreadable
+        case DaemonChiefAvatarRegistry.Failure.unreachable, DaemonError.notConnected, DaemonError.connectionClosed:
+            errorLocalUnreachable
+        default: pictureSaveFailed
+        }
+    }
+
     static var answeredBy: String { String(localized: "home.engine.answeredBy", defaultValue: "Recent replies, answered by:", table: "Home", bundle: .localizedModule) }
 
     /// "“Both subagents are done…” claude-sr, claude-opus-5-5", or the engine
