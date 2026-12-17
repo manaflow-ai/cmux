@@ -64,6 +64,14 @@ pub const SLOW_OPEN: Duration = Duration::from_secs(1);
 /// Failed checks in a row (45 s) before the next check has the daemon cut its kept circuit to the
 /// owner and dial a new one: a circuit whose far end vanished unclosed left every ping unanswered.
 pub const REDIAL_AFTER_MISSES: u32 = 3;
+/// How long `acpmux machine broker-forward` may go without one good check of any owner before it
+/// exits for its launcher (a KeepAlive agent, or the next call that starts one) to start it
+/// again. On one lane Mac (2026-12-15/16) a forward failed every check to both owners for 28 h
+/// ("the relay closed the circuit (close 1011: circuit peer disconnected)", "no ping answer
+/// within 5 s"): its `fresh` redial asks the daemon to cut the kept circuit, and that Mac's
+/// daemon predated `fresh`, so it was never cut. Killed, the forward's restart reached the broker
+/// in 20 s. Detector: `a_forward_that_reaches_no_owner_for_the_backstop_is_due_a_restart`.
+pub const UNREACHED_EXIT: Duration = Duration::from_secs(600);
 /// How long a call's "no store for this repo" answer keeps that owner last for the repo, without
 /// a ping that lists it: a broker from before `repos_unready` says so only in its answers.
 pub const UNSERVED_HOLD: Duration = Duration::from_secs(600);
@@ -95,6 +103,10 @@ pub struct OwnerRecord {
     /// Repos a call through this owner was answered "no store" for, and when (unix seconds).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub repos_unserved: BTreeMap<String, u64>,
+    /// When the last good check ended (unix seconds), so a watcher reads how long the owner has
+    /// been out of reach (`checkedAt` moves on every check, good or not).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ok_at: Option<u64>,
     /// Failed checks and opens in a row; a good check clears it.
     #[serde(skip)]
     pub misses: u32,
@@ -119,6 +131,8 @@ const RTT_BAND_MS: u64 = 25;
 pub struct Owners {
     records: Mutex<Vec<OwnerRecord>>,
     file: Option<PathBuf>,
+    /// When this forward started (unix seconds): the backstop's clock before any good check.
+    started: u64,
 }
 
 impl Owners {
@@ -144,11 +158,20 @@ impl Owners {
                     carried: 0,
                     repos_unready: old.map(|r| r.repos_unready.clone()).unwrap_or_default(),
                     repos_unserved: old.map(|r| r.repos_unserved.clone()).unwrap_or_default(),
+                    ok_at: old.and_then(|r| r.ok_at),
                     misses: 0,
                 }
             })
             .collect();
-        Self { records: Mutex::new(records), file }
+        Self { records: Mutex::new(records), file, started: now_s() }
+    }
+
+    /// How long, at `now` (unix seconds), since any owner last answered a check, counted from
+    /// this forward's start when none has since (a saved `okAt` from an earlier run counts only
+    /// past the start, so a restart gets its own [`UNREACHED_EXIT`]).
+    pub fn unreached_for(&self, now: u64) -> Duration {
+        let last_ok = self.lock().iter().filter_map(|r| r.ok_at).max().unwrap_or(0);
+        Duration::from_secs(now.saturating_sub(last_ok.max(self.started)))
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<OwnerRecord>> {
@@ -203,6 +226,7 @@ impl Owners {
             Ok(rtt) => {
                 r.healthy = Some(true);
                 r.rtt_ms = Some(u64::try_from(rtt.as_millis()).unwrap_or(u64::MAX));
+                r.ok_at = r.checked_at;
                 r.error = None;
                 r.misses = 0;
             }
@@ -316,6 +340,7 @@ pub async fn run(owners: Vec<String>, socket: PathBuf) -> Result<()> {
         owners.order().join(", then ")
     );
     let daemon = crate::config::socket_path();
+    tokio::spawn(backstop(owners.clone(), socket.clone(), socket_id(&socket)));
     let watch = crate::exe_handover::ExeWatch::current();
     let listener = serve_watching(listener, owners.clone(), daemon.clone(), watch.as_ref()).await?;
     let (Some(watch), Ok(handed)) = (watch, listener.into_std()) else {
@@ -328,6 +353,47 @@ pub async fn run(owners: Vec<String>, socket: PathBuf) -> Result<()> {
     eprintln!("broker-forward: the new build did not start ({why}); serving on");
     let listener = UnixListener::from_std(handed).context("the listener kept")?;
     serve(listener, owners, daemon).await
+}
+
+/// Why this forward should end now: no owner answered a check for [`UNREACHED_EXIT`] (its
+/// launcher starts a fresh one, which is what healed a 28 h outage on a lane Mac), or another
+/// forward took its socket path (`mine` is the socket file this one bound). A forward behind an
+/// unlinked socket reaches no client and only pings the owners: on one lane Mac three such
+/// forwards lived 3.5 days beside the one that held the path, each pinging its owner every 15 s.
+/// Detector: `a_forward_whose_socket_was_taken_is_due_an_exit`.
+pub(crate) fn backstop_verdict(
+    owners: &Owners,
+    socket: &Path,
+    mine: Option<(u64, u64)>,
+    now: u64,
+) -> Option<String> {
+    let unreached = owners.unreached_for(now);
+    if unreached >= UNREACHED_EXIT {
+        return Some(format!(
+            "no owner answered a check in {} s; exiting so the launcher starts a fresh forward",
+            unreached.as_secs()
+        ));
+    }
+    if mine.is_some() && socket_id(socket) != mine {
+        return Some(format!(
+            "{} is no longer this forward's socket (another took the path); exiting",
+            socket.display()
+        ));
+    }
+    None
+}
+
+/// [`backstop_verdict`] every [`HEALTH_EVERY`]; ends the process on one (the CLI forward only:
+/// the daemon-held forward and the fallback never run this).
+async fn backstop(owners: Arc<Owners>, socket: PathBuf, mine: Option<(u64, u64)>) {
+    loop {
+        tokio::time::sleep(HEALTH_EVERY).await;
+        if let Some(why) = backstop_verdict(&owners, &socket, mine, now_s()) {
+            owners.save();
+            eprintln!("broker-forward: {why}");
+            std::process::exit(75);
+        }
+    }
 }
 
 /// How long a replaced forward waits for its calls in flight before it hands the socket over;
