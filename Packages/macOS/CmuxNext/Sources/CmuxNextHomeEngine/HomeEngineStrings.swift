@@ -1,3 +1,4 @@
+import CmuxNextDaemon
 import Foundation
 
 public nonisolated enum HomeEngineStrings {
@@ -226,10 +227,27 @@ public nonisolated enum HomeEngineStrings {
     static var cropSave: String {
         String(localized: "home.engine.cropSave", defaultValue: "Save", table: "Home", bundle: .localizedModule)
     }
+    static var gifTooLarge: String {
+        String(localized: "home.engine.gifTooLarge", defaultValue: "Choose a GIF up to 1 MB.", table: "Home", bundle: .localizedModule)
+    }
+    static var pictureSaveFailed: String {
+        String(localized: "home.engine.pictureSaveFailed", defaultValue: "Could not save the picture.", table: "Home", bundle: .localizedModule)
+    }
     static var pictureUnreadable: String {
-        String(localized: "home.engine.pictureUnreadable", defaultValue: "That picture could not be used. Choose a PNG, JPEG, HEIC, WebP, or a GIF up to 1 MB.",
+        String(localized: "home.engine.pictureReadFailed", defaultValue: "Could not read the picture.",
                table: "Home", bundle: .localizedModule)
     }
+
+    static func pictureWriteError(_ error: any Error) -> String {
+        switch error {
+        case CocoaError.fileReadTooLarge: gifTooLarge
+        case CocoaError.fileReadCorruptFile: pictureUnreadable
+        case DaemonChiefAvatarRegistry.Failure.unreachable, DaemonError.notConnected, DaemonError.connectionClosed:
+            errorLocalUnreachable
+        default: pictureSaveFailed
+        }
+    }
+
     static var answeredBy: String { String(localized: "home.engine.answeredBy", defaultValue: "Recent replies, answered by:", table: "Home", bundle: .localizedModule) }
 
     /// "“Both subagents are done…” claude-sr, claude-opus-5-5", or the engine
