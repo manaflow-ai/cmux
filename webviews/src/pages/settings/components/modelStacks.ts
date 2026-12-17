@@ -439,6 +439,7 @@ export function buildProviderStacks(
             builtin: connection.kind === "claude-login" || connection.kind === "codex-login",
             richness: harnessAccount ? 2 : 1,
             plan: harnessAccount?.plan ?? connection.plan,
+            accountKey: harnessAccount?.accountKey ?? null,
           };
         }
         const { account } = item;
@@ -454,6 +455,7 @@ export function buildProviderStacks(
           builtin: account.builtin,
           richness: 0,
           plan: account.plan,
+          accountKey: account.accountKey ?? null,
         };
       }),
     );

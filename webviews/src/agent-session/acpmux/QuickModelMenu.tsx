@@ -1,4 +1,4 @@
-import { authBlocksSend, authLoginText, authText, canSessionLogin } from "./sessionAuth";
+import { authLoginText, authText, canSessionLogin, authBlocksSend } from "./sessionAuth";
 import React, {
   Fragment,
   useCallback,
@@ -19,6 +19,7 @@ import {
 } from "../../pages/shared/accountLabels";
 import {
   mergePickerAccounts,
+  pickerAccountGroupKey,
   signInName,
   useChatAccounts,
   type ChatAccountList,
@@ -38,7 +39,7 @@ import { useT } from "./i18n";
 import { useChatDisplay } from "./chatDisplay";
 import { resolveHarnessPlacement } from "../../ui/harnessPlacement";
 import { CHAT_COLUMN } from "./modelPickerLayout";
-import { HarnessUpdateDismissButton, HarnessUpdatesSection } from "./HarnessUpdates";
+import { HarnessUpdatesSection, HarnessUpdateDismissButton } from "./HarnessUpdates";
 import { useOpenSide } from "../../ui/openSide";
 import { OnNewTab } from "./newTabComposer";
 import { useScrollEdges } from "../../ui/scrollEdges";
@@ -610,16 +611,24 @@ export function QuickModelMenu({
             : undefined,
       )
       .find(Boolean);
-    if (custom) return custom;
     const email =
       group.primary.email?.trim() ||
       group.members.map((member) => member.email?.trim()).find(Boolean) ||
       group.email ||
       undefined;
+    const duplicateEmail =
+      !!group.email && mergedAccountGroups.filter((candidate) => candidate.email === group.email).length > 1;
+    const organization = duplicateEmail
+      ? (group.primary.kind === "route" ? group.primary.account.org : group.primary.org) ||
+        group.members.map((member) => (member.kind === "route" ? member.account.org : member.org)).find(Boolean)
+      : undefined;
+    if (custom) return organization ? `${custom} · ${organization}` : custom;
     if (group.primary.kind === "route") {
-      return defaultAccountLabel(group.primary.account.id, group.primary.account.name, email);
+      const label = defaultAccountLabel(group.primary.account.id, group.primary.account.name, email);
+      return organization ? `${label} · ${organization}` : label;
     }
-    return email || defaultSignIn;
+    const label = email || defaultSignIn;
+    return organization ? `${label} · ${organization}` : label;
   };
   const activeGroup = mergedAccountGroups.find((group) => group.anyActive);
   const activeAccount = activeGroup
@@ -1454,11 +1463,7 @@ function AccountRows({
     const member = pickMemberOf(group);
     const itemValue = member.routeId ?? "";
     const disabled = workspaceOrGlobal && member.routeId === null;
-    const key = group.email
-      ? `email:${group.email}`
-      : member.kind === "builtin"
-        ? "builtin"
-        : `route:${member.routeId}`;
+    const key = pickerAccountGroupKey(group);
     return (
       <MenuRadioItem key={key} value={itemValue} closeOnClick disabled={disabled} className="acpmux-quick-item">
         <span className="acpmux-menu-label">{labelOf(group)}</span>

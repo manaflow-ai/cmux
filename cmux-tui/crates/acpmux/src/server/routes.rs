@@ -91,6 +91,7 @@ fn enrich_route_view(
                 };
                 if let Some(login) = login {
                     obj.insert("signedIn".into(), json!(login.signed_in));
+                    insert_account_identity(obj, &login);
                     if let Some(email) = login.email {
                         obj.insert("email".into(), json!(email));
                     }
@@ -103,6 +104,11 @@ fn enrich_route_view(
         routes::RouteKind::ChatgptPlan => {
             if let Some(meta) = crate::chatgpt::store::metadata(state, &route.id) {
                 obj.insert("signedIn".into(), json!(meta.signed_in()));
+                if let Some(account_key) =
+                    super::accounts::account_key(meta.email.as_deref(), meta.workspace.as_deref())
+                {
+                    obj.insert("accountKey".into(), json!(account_key));
+                }
                 if let Some(email) = meta.email {
                     obj.insert("email".into(), json!(email));
                 }
@@ -136,6 +142,23 @@ fn enrich_route_view(
     view
 }
 
+/// The login's organization and which account it is (`Login::account_key`), so the picker keeps
+/// one email's accounts in two orgs apart and a pick lands on the one chosen.
+fn insert_account_identity(
+    obj: &mut serde_json::Map<String, Value>,
+    login: &super::accounts::Login,
+) {
+    if let Some(key) = login.account_key() {
+        obj.insert("accountKey".into(), json!(key));
+    }
+    if let Some(org) = &login.org {
+        obj.insert("org".into(), json!(org));
+    }
+    if let Some(org_id) = &login.org_id {
+        obj.insert("orgId".into(), json!(org_id));
+    }
+}
+
 fn builtin_metadata(dir: Option<&Path>, bindings: &routes::Bindings) -> Value {
     let mut map = serde_json::Map::new();
     if let Ok(codex_route) = routes::find(dir, routes::CODEX_LOGIN_ROUTE_ID) {
@@ -149,6 +172,7 @@ fn builtin_metadata(dir: Option<&Path>, bindings: &routes::Bindings) -> Value {
         let mut entry = serde_json::Map::new();
         entry.insert("enabled".into(), json!(!codex_route.file.disabled));
         entry.insert("signedIn".into(), json!(login.signed_in));
+        insert_account_identity(&mut entry, &login);
         if let Some(email) = login.email {
             entry.insert("email".into(), json!(email));
         }
@@ -161,6 +185,7 @@ fn builtin_metadata(dir: Option<&Path>, bindings: &routes::Bindings) -> Value {
     let mut entry = serde_json::Map::new();
     entry.insert("enabled".into(), json!(super::accounts::claude_login_enabled(bindings)));
     entry.insert("signedIn".into(), json!(claude.signed_in));
+    insert_account_identity(&mut entry, &claude);
     if let Some(email) = claude.email {
         entry.insert("email".into(), json!(email));
     }
@@ -432,6 +457,27 @@ mod tests {
         .unwrap();
         routes::add(Some(&dir), "claude-work", &work_file, false).unwrap();
 
+        let chatgpt_file = routes::file_from_json(&json!({
+            "kind": "chatgpt-plan",
+            "families": ["codex"],
+            "name": "ChatGPT Work",
+        }))
+        .unwrap();
+        routes::add(Some(&dir), "chatgpt-work", &chatgpt_file, false).unwrap();
+        crate::chatgpt::store::write(
+            &state,
+            "chatgpt-work",
+            &crate::chatgpt::store::Record {
+                client_id: crate::chatgpt::CODEX_CLIENT_ID.into(),
+                sub: "fixture-user".into(),
+                email: Some("Austin@cmux.dev".into()),
+                workspace: Some("workspace-team".into()),
+                refresh_token: "fixture-refresh".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
         // Added Antigravity subscription route with isolated oauth token.
         let agy_home = root.path().join("antigravity-work");
         std::fs::create_dir_all(agy_home.join("antigravity-cli")).unwrap();
@@ -458,11 +504,50 @@ mod tests {
         assert_eq!(work["enabled"], true);
         assert_eq!(work["signedIn"], true);
         assert_eq!(work["email"], "work@cmux.dev");
+        let chatgpt = listed.iter().find(|r| r["id"] == "chatgpt-work").expect("chatgpt-work");
+        assert_eq!(chatgpt["accountKey"], "austin@cmux.dev/workspace-team", "{reply}");
         let agy = listed.iter().find(|r| r["id"] == "antigravity-work").expect("antigravity-work");
         assert_eq!(agy["enabled"], true);
         assert_eq!(agy["signedIn"], true);
         assert_eq!(agy["email"], "agy-work@cmux.dev");
         assert_eq!(reply["builtins"]["codex"]["enabled"], false);
         assert!(reply["builtins"]["claude"]["enabled"].is_boolean());
+    }
+
+    /// Leo, 2026-12-11: "Apparently Austin ran into this bug where he couldn't switch accounts?
+    /// When clicking in the model picker". One email signed in to two orgs is two accounts: the
+    /// route list names each by `accountKey`, so the picker never folds them into one row.
+    #[test]
+    fn route_list_names_one_emails_two_orgs_as_two_accounts() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("routes");
+        let state = root.path().join("state");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&state).unwrap();
+        for (id, org_name, org_id) in [
+            ("claude-personal", "Austin's Organization", "org-p"),
+            ("claude-team", "Manaflow", "org-t"),
+        ] {
+            let home = root.path().join(id);
+            std::fs::create_dir_all(&home).unwrap();
+            let account = json!({"oauthAccount": {"emailAddress": "Austin@cmux.dev",
+                "organizationName": org_name, "organizationUuid": org_id}});
+            std::fs::write(home.join(".claude.json"), account.to_string()).unwrap();
+            let file = routes::file_from_json(&json!({
+                "kind": "direct-subscription",
+                "families": ["claude"],
+                "accountHome": home.display().to_string(),
+            }))
+            .unwrap();
+            routes::add(Some(&dir), id, &file, false).unwrap();
+        }
+        let reply = list_response(Some(&dir), &state, None);
+        let listed = reply["routes"].as_array().unwrap();
+        let row = |id: &str| listed.iter().find(|r| r["id"] == id).cloned().expect(id);
+        let (personal, team) = (row("claude-personal"), row("claude-team"));
+        assert_eq!(personal["accountKey"], "austin@cmux.dev/org-p", "{reply}");
+        assert_eq!(team["accountKey"], "austin@cmux.dev/org-t", "{reply}");
+        assert_eq!(personal["org"], "Personal");
+        assert_eq!(team["orgId"], "org-t");
     }
 }

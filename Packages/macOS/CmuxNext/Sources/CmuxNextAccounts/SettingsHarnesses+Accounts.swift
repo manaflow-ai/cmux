@@ -15,6 +15,7 @@ nonisolated struct SettingsProviderAccount: Equatable, Sendable {
     let signedIn: Bool
     let plan: String?
     let email: String?
+    let accountKey: String?
     let enabled: Bool
     let builtin: Bool
     /// New chats of its family run on it (acpmux: the family binding, else the global one, else the CLI login).
@@ -35,6 +36,7 @@ nonisolated struct SettingsProviderAccount: Equatable, Sendable {
         signedIn = value["signedIn"]?.boolValue ?? false
         plan = value["plan"]?.stringValue
         email = value["email"]?.stringValue
+        accountKey = value["accountKey"]?.stringValue
         enabled = value["enabled"]?.boolValue ?? false
         builtin = value["builtin"]?.boolValue ?? false
         isDefault = value["default"]?.boolValue ?? false
@@ -82,6 +84,7 @@ nonisolated struct SettingsProviderAccount: Equatable, Sendable {
             "signedIn": .bool(signedIn), "plan": (plan ?? self.plan).map(JSONValue.string) ?? .null,
             // Only this local Settings page shows the address; it is never logged or sent on.
             "email": email.map(JSONValue.string) ?? .null,
+            "accountKey": accountKey.map(JSONValue.string) ?? .null,
             "enabled": .bool(enabled), "builtin": .bool(builtin), "usage": usage,
             "default": .bool(isDefault), "key": .bool(key),
         ]
