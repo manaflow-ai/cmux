@@ -17,8 +17,91 @@ on:
     branches:
       - feat-cmux-next
     types: [opened, synchronize, reopened, ready_for_review]
+    # Only the workspace and path dependencies that reach cmux-tui/crates/cmux-app-ffi
+    # (kept in sync by tests/test_ci_pool_build_path_scope.py), so edits to unrelated
+    # crates under cmux-tui/crates/ do not queue a Linux build runner just to skip compile.
     paths:
-      - "cmux-tui/crates/**"
+      - "cmux-tui/bindings/rust/**"
+      - "cmux-tui/crates/acpmux-client/**"
+      - "cmux-tui/crates/acpmux-list-types/**"
+      - "cmux-tui/crates/cmux-acpmux-remote-wire/**"
+      - "cmux-tui/crates/cmux-action-catalog/**"
+      - "cmux-tui/crates/cmux-agent-pane-policy/**"
+      - "cmux-tui/crates/cmux-app-closed-tabs/**"
+      - "cmux-tui/crates/cmux-app-feed/**"
+      - "cmux-tui/crates/cmux-app-ffi/**"
+      - "cmux-tui/crates/cmux-app-host/**"
+      - "cmux-tui/crates/cmux-app-workspace-creation/**"
+      - "cmux-tui/crates/cmux-background-ready/**"
+      - "cmux-tui/crates/cmux-bookmarks-core/**"
+      - "cmux-tui/crates/cmux-browser-rules/**"
+      - "cmux-tui/crates/cmux-build-space/**"
+      - "cmux-tui/crates/cmux-chat-markdown/**"
+      - "cmux-tui/crates/cmux-cloud-config/**"
+      - "cmux-tui/crates/cmux-cloud-disk/**"
+      - "cmux-tui/crates/cmux-cloud-environment/**"
+      - "cmux-tui/crates/cmux-cloud-handlers/**"
+      - "cmux-tui/crates/cmux-cloud-machine/**"
+      - "cmux-tui/crates/cmux-cloud-start-core/**"
+      - "cmux-tui/crates/cmux-config/**"
+      - "cmux-tui/crates/cmux-cookie-sync/**"
+      - "cmux-tui/crates/cmux-daemon-conn-core/**"
+      - "cmux-tui/crates/cmux-daemon-launch-core/**"
+      - "cmux-tui/crates/cmux-deadline/**"
+      - "cmux-tui/crates/cmux-design-core/**"
+      - "cmux-tui/crates/cmux-egress/**"
+      - "cmux-tui/crates/cmux-embed/**"
+      - "cmux-tui/crates/cmux-embed-macros/**"
+      - "cmux-tui/crates/cmux-error-journal/**"
+      - "cmux-tui/crates/cmux-feed-push-core/**"
+      - "cmux-tui/crates/cmux-felt/**"
+      - "cmux-tui/crates/cmux-focus-core/**"
+      - "cmux-tui/crates/cmux-health-core/**"
+      - "cmux-tui/crates/cmux-home-rules/**"
+      - "cmux-tui/crates/cmux-imessage/**"
+      - "cmux-tui/crates/cmux-interactivity/**"
+      - "cmux-tui/crates/cmux-json/**"
+      - "cmux-tui/crates/cmux-keymap/**"
+      - "cmux-tui/crates/cmux-launch-draft/**"
+      - "cmux-tui/crates/cmux-launch-image/**"
+      - "cmux-tui/crates/cmux-launch-record/**"
+      - "cmux-tui/crates/cmux-launch-shell/**"
+      - "cmux-tui/crates/cmux-layout-cache/**"
+      - "cmux-tui/crates/cmux-layout-reducer/**"
+      - "cmux-tui/crates/cmux-layout-reducer-ffi/**"
+      - "cmux-tui/crates/cmux-lifeline/**"
+      - "cmux-tui/crates/cmux-local-auth/**"
+      - "cmux-tui/crates/cmux-message-preview/**"
+      - "cmux-tui/crates/cmux-mobile-host-core/**"
+      - "cmux-tui/crates/cmux-motion/**"
+      - "cmux-tui/crates/cmux-palette-ranker/**"
+      - "cmux-tui/crates/cmux-pane-pictures/**"
+      - "cmux-tui/crates/cmux-phone-core/**"
+      - "cmux-tui/crates/cmux-process/**"
+      - "cmux-tui/crates/cmux-rd-core/**"
+      - "cmux-tui/crates/cmux-rd-engine/**"
+      - "cmux-tui/crates/cmux-rd-ffi/**"
+      - "cmux-tui/crates/cmux-rd-proto/**"
+      - "cmux-tui/crates/cmux-rd-screen/**"
+      - "cmux-tui/crates/cmux-remote-browser/**"
+      - "cmux-tui/crates/cmux-rollout/**"
+      - "cmux-tui/crates/cmux-scope/**"
+      - "cmux-tui/crates/cmux-screen-stream/**"
+      - "cmux-tui/crates/cmux-screenshots/**"
+      - "cmux-tui/crates/cmux-sdk-ffi/**"
+      - "cmux-tui/crates/cmux-share-approval/**"
+      - "cmux-tui/crates/cmux-sign-clone-sweep/**"
+      - "cmux-tui/crates/cmux-signed-envelope/**"
+      - "cmux-tui/crates/cmux-tab-discard/**"
+      - "cmux-tui/crates/cmux-tasks-core/**"
+      - "cmux-tui/crates/cmux-terminal-prediction/**"
+      - "cmux-tui/crates/cmux-theme-tokens/**"
+      - "cmux-tui/crates/cmux-unix-socket/**"
+      - "cmux-tui/crates/cmux-update-prewarm-core/**"
+      - "cmux-tui/crates/cmux-url-input/**"
+      - "cmux-tui/crates/cmux-vnc/**"
+      - "cmux-tui/crates/cmux-wallpaper/**"
+      - "cmux-tui/crates/cmux-window-rules/**"
       - "cmux-tui/rust-toolchain.toml"
       - ".cargo/config.toml"
       - ".github/rust-workspaces.toml"
@@ -52,6 +135,20 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          sparse-checkout: |
+            .cargo
+            .github
+            Resources/sidebar-looks
+            Resources/theme-files
+            art
+            cmux-tui
+            docs/mdm
+            plans/cmux-next/spec-proposals/visuals
+            schemas
+            scripts/ci
+            scripts/cmux-next
+            scripts/measure/screen-stream-eval
+          sparse-checkout-cone-mode: true
 
       - name: Does this change reach the app FFI workspace?
         id: reach
@@ -59,13 +156,17 @@ jobs:
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then echo "hit=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           base=$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}')
-          jobs=$(python3 .github/scripts/rust-workspaces.py plan --base "$base" --own-only)
+          jobs=$(python3 .github/scripts/rust-workspaces.py plan "$ROOT" --base "$base" --own-only)
           if python3 -c 'import json, os, sys; sys.exit(0 if any(j["root"] == os.environ["ROOT"] for j in json.loads(sys.argv[1])) else 1)' "$jobs"; then
             echo "hit=true" >> "$GITHUB_OUTPUT"
             echo "the change reaches $ROOT: compiling it"
           else
             echo "the change does not reach $ROOT: nothing to compile"
           fi
+
+      - name: Widen sparse checkout for external Cargo path dependencies
+        if: ${{ steps.reach.outputs.hit == 'true' }}
+        run: python3 scripts/cmux-next/sparse_cargo_paths.py --add
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.reach.outputs.hit == 'true'"

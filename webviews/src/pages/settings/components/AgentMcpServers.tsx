@@ -334,7 +334,7 @@ export function AgentMcpServers() {
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     void store.runAgentMcp({ action: "refresh" }).then(setState);
-  }, [store]);
+  }, [store, setState]);
   const run = useCallback(
     (gesture: AgentMcpRun) => {
       setBusy(true);
@@ -343,7 +343,7 @@ export function AgentMcpServers() {
         .then(setState)
         .finally(() => setBusy(false));
     },
-    [store],
+    [store, setState],
   );
   if (!state?.enabled) return null;
   return (

@@ -390,7 +390,11 @@ for (const [kind, error] of KINDS)
 
 test("capacity: the wait card goes once the continuation answers, though acpmux's wait still names the turn", async () => {
   const { CapacityWaitContext } = await import("../src/agent-session/acpmux/capacityWait");
-  const failedTurn = [prompt("p1", 1_000, { turnId: "t1" }), answer("a1", 30_000), summary("s1", 223_000, { turnId: "t1" })];
+  const failedTurn = [
+    prompt("p1", 1_000, { turnId: "t1" }),
+    answer("a1", 30_000),
+    summary("s1", 223_000, { turnId: "t1" }),
+  ];
   const wait = { reason: "capacity" as const, turnId: "t1", error: "Selected model is at capacity." };
   const waitCard = async (row: AcpmuxRow) => {
     await act(async () =>
@@ -407,7 +411,11 @@ test("capacity: the wait card goes once the continuation answers, though acpmux'
   expect(await waitCard(waiting!)).not.toBeNull();
   expect(host.querySelector(".cv-turn-error")).toBeNull();
   // The continuation answers (a hidden prompt opens its turn): neither the wait nor the red card.
-  const [answered] = footers([...failedTurn, prompt("p1~resume-1", 230_000, { incoming: { kind: "hidden" } }), answer("a2", 240_000)]);
+  const [answered] = footers([
+    ...failedTurn,
+    prompt("p1~resume-1", 230_000, { incoming: { kind: "hidden" } }),
+    answer("a2", 240_000),
+  ]);
   expect(await waitCard(answered!)).toBeNull();
   expect(host.querySelector(".cv-turn-error")).toBeNull();
 });

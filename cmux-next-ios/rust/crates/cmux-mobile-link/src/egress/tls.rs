@@ -248,7 +248,8 @@ mod tests {
             Ok(HandshakeSignatureValid::assertion())
         }
         fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-            vec![SignatureScheme::ED25519]
+            // The tests call verify_server_cert only; no handshake asks for a scheme.
+            Vec::new()
         }
     }
 

@@ -1,5 +1,6 @@
 // DEBUG and Demo builds only (compiled out of Release): the agent chat transcript's scroll bench.
 #if DEBUG && os(iOS)
+import CmuxMobileMarkdown
 import CmuxMobileSupport
 import Darwin
 import Foundation
@@ -35,6 +36,12 @@ import UIKit
 /// turn streams: its `jump` says whether the tap reached the list's first row (`landed`), how often the
 /// rows turned back on the way (`turns`), and when they last moved (`lastMoveMs`); with `CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP=1` the tap is UIKit's
 /// own scroll to the top, as before the fix).
+/// What the stress Mac spent before the bench's chat could open (writing its chats' histories), so a
+/// launch's time to rows can be told apart from it.
+public enum ChatBenchClock {
+    nonisolated(unsafe) public static var mockSetupMs: Double = 0
+}
+
 @MainActor
 final class ChatScrollBench: NSObject {
     /// The transcript the bench drives (`ChatTranscriptController.benchPort`).
@@ -54,24 +61,86 @@ final class ChatScrollBench: NSObject {
         /// A tap on the status bar, as UIKit handles one; returns the route it took (`uikit`: UIKit's
         /// own scroll to the top; `list`: the transcript took the tap itself).
         var statusBarTap: () -> String
-        /// Jump to top is still going on to the chat's first turn: each older page that goes in
-        /// above puts the reader on its first row.
-        var goesToTop: () -> Bool
-        /// Jump to top's one-screen motion is running, or the jump waits for the chat's first page.
+        /// Jump to top's one-screen motion is running, or the jump waits for the store.
         var topBusy: () -> Bool
-        /// Jump to top was asked and holds the reader where they are until the chat's first page is on this phone.
+        /// Jump to top was asked and holds the reader where they are until the store is free.
         var topHolding: () -> Bool
+        /// The rows on screen that fold a long body behind Show more (`ChatLongFold`), closed or open.
+        var foldables: () -> [String] = { [] }
+        /// Whether the row's long body is open (Show less).
+        var foldOpen: (String) -> Bool = { _ in false }
+        /// A tap on the row's Show more (or Show less), as the person's tap does.
+        var toggleFold: (String) -> Void = { _ in }
+        /// The composer takes focus (the keyboard comes up) or lets go of it.
+        var keyboard: (Bool) -> Void = { _ in }
     }
 
+    /// Posted (DEBUG) by the `open` pass to the app's shell (`ChatBenchLaunch`): `userInfo["leave"]` true goes
+    /// back to the Workspaces list, false opens a stress chat again (`["chat"]`: which of the seeded chats).
+    public static let reopenNotification = Notification.Name("cmux.chatbench.reopen")
+
     static var isRequested: Bool { ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH"] == "1" }
+
+    /// The disclosure a long body's Show more opens (the transcript's `code-` key, as a long prompt's and a
+    /// code card's: `ChatRowLookup.fold` keys its heights by it).
+    static func foldKey(_ id: String) -> String { "code-\(id)" }
+
+    /// Whether `row`'s fold is a `ChatLongBody`, whose Show more and Show less snap in one frame.
+    static func snapsFold(_ row: ChatRow) -> Bool {
+        switch row.kind {
+        case .incoming(let incoming, _, _): return incoming.isNotice
+        case .steer(let message): return message.incoming?.isNotice == true
+        default: return false
+        }
+    }
+
+    /// Whether the bench counts `row` as a long body that should open with Show more: a long prompt, another
+    /// agent's or acpmux's long message, a long paragraph, a long code block.
+    static func isLongBody(_ row: ChatRow) -> Bool {
+        switch row.kind {
+        case .prompt(let text, _, _, _): return text.utf8.count > 1_500
+        case .incoming(let incoming, _, _): return ChatLongFold.foldsLine(incoming)
+        case .steer(let message):
+            guard let incoming = message.incoming else { return message.text.utf8.count > 1_500 }
+            return ChatLongFold.foldsLine(incoming)
+        case .block(_, let block):
+            switch block.kind {
+            case .paragraph(let text), .quote(let text): return text.utf8.count > 3_000
+            case .code(_, let code, _): return code.utf8.count > 3_000
+            default: return false
+            }
+        default: return false
+        }
+    }
+
+    /// A transcript is about to show (its `viewWillAppear`): the `open` pass that waits for one measures it
+    /// from its first frame, not from the end of the push.
+    static func appearing(_ port: Port) {
+        guard let current, current.awaitsTranscript else { return }
+        current.rebind(port)
+    }
+
+    /// The `open` pass left the chat and waits for the next transcript to show.
+    private var awaitsTranscript: Bool { openPhase == .opening && !openBound }
+
+    private func rebind(_ port: Port) {
+        self.port = port
+        openBound = true
+    }
     private static var current: ChatScrollBench?
 
     /// Once per launch: the first transcript shown.
     static func start(_ port: Port) {
+        if let current, current.awaitsTranscript {
+            current.rebind(port)
+            return
+        }
         guard current == nil else { return }
         let bench = ChatScrollBench(port: port)
         current = bench
         ChatFrameSampler.startIfRequested()
+        // Labels the window shows before their text is set (a long message's pieces, `fillsNearWindow`).
+        NativeMarkdownView.onBlank = { ChatPerfSignal.count("chat.blankLabels", Double($0)) }
         bench.begin()
     }
 
@@ -93,6 +162,9 @@ final class ChatScrollBench: NSObject {
         case jump(toTop: Bool)
         /// A tap on the status bar (the system's scroll to the top).
         case statusBar
+        /// `taps` taps on the status bar, `every` seconds apart, through UIKit's handler as `statusBar`
+        /// (Aziz, 2026-12-15: Jump to top tapped again and again hung the app and it was killed).
+        case statusBarBurst(taps: Int, every: Double)
         /// Jump to top, and a finger that touches the list 0.12 s into the jump and holds it for 0.6 s.
         case jumpTouched
         /// The stress Mac streams turns into the chat (or stops): waits for the first one.
@@ -114,7 +186,20 @@ final class ChatScrollBench: NSObject {
         /// a second, up again, `pages` times or until the chat's first turn. `band`: they wait pulled 40 pt
         /// past the top, the page still gliding (the rubber band), not at rest on it.
         case restAtTop(pages: Int, band: Bool)
+        /// Up the chat a little at a time, and each long body that folds (Show more) on screen opened and
+        /// closed again, `taps` of them (the `expand` pass): the tapped row's top and the rows above it must
+        /// not move on screen.
+        case expandScan(taps: Int)
+        /// The keyboard comes up (or goes down) from the composer (the `keyboard` pass): the rows just
+        /// above the composer must move with it, never behind or ahead of it.
+        case keyboard(up: Bool)
+        /// The chat is left for the Workspaces list and opened again (the `open` pass): how long until its
+        /// rows stand in place, frames it showed without them, and how far its rows moved after.
+        /// `chat`: which seeded chat opens (0: the bench's own, warm; others: never opened before).
+        case reopen(chat: Int)
     }
+
+    private enum OpenPhase { case idle, leaving, opening, watching }
 
     private struct Step {
         var pass: String
@@ -180,7 +265,6 @@ final class ChatScrollBench: NSObject {
         var reachedEdge: Bool?
         var stalled = false
         var landMs: Double?
-        var topFollowFrames = 0
         /// The chat took up following with the reader more than 80 pt from the newest row and no jump
         /// asked for: times it did, and how far the reader was from the newest row at the worst.
         var grabs = 0, grabWorstPt = 0.0
@@ -190,13 +274,14 @@ final class ChatScrollBench: NSObject {
         var endFromBottomPt: Double?
         /// The `knob` pass: where the indicator was put, and what showed there.
         var knob: [String: Any]?
-        var landedOnFirstTurn: Bool?
+        /// The jump landed on the oldest turn this phone holds (none on disk before it, none waiting
+        /// above the list for its heights). Turns still on the Mac do not count: the jump never goes to them.
+        var landedOnOldestHeld: Bool?
         /// After a Jump to top was asked in this pass: frames the list rested with its first row on screen while
-        /// the chat's first turn was not in it (`short`), times another row became the list's first after the
+        /// the oldest turn held was not in it (`short`), times another row became the list's first after the
         /// landing (`inserts`), frames the jump held the reader in place (`hold`) and frames rows moved in them.
         var topShort = 0, topInserts = 0, topHold = 0, topHoldMoves = 0
-        /// Where the chat's first page was when Jump to top was asked: `disk` (this phone's),
-        /// `kept` (read ahead from the Mac), `wait` (still on the Mac), `memory` (in the list).
+        /// Where the oldest turn held was when Jump to top was asked: `disk` (this phone's), `memory` (in the store).
         var topRoute: String?
         /// After a jump or a status-bar tap, by the rows as drawn (a row on screen in two frames running):
         /// frames they moved, how far in all, the times they turned back, frames with no row in common
@@ -238,6 +323,28 @@ final class ChatScrollBench: NSObject {
         /// The most turns the chat held in memory at once (its window, however far the reader went).
         var turnsMax = 0
         var cpuStart = 0.0, mainCpuStart = 0.0
+        /// The tallest row drawn on screen in the step (a giant card or answer block shown whole).
+        var tallestRowPt = 0.0
+        /// The tallest row's kind (`costKind`) and its text's bytes, to tell which row it is across builds.
+        var tallestRow = ""
+        /// The `expand` pass: Show more and Show less taps, how far the tapped row's top moved on screen while its
+        /// body opened or closed, how far a row above it did, and the most a body grew.
+        var expandTaps = 0, expandTopDrift = 0.0, expandAboveDrift = 0.0, expandGrowPt = 0.0, expandDriftFrames = 0
+        /// A snapped Show more or Show less (`snapsFold`): the most frames its row's cell took to take its new
+        /// height, and the frames (from the second on) in which the row below was not at its gap under it as
+        /// drawn (verifier 003: a collapse left a blank gap for 4 to 8 frames, then the rows below slid up).
+        var expandResizeLagFrames = 0, expandBelowLagFrames = 0, expandBelowLagPt = 0.0
+        /// The `keyboard` pass: how far the row just above the composer moved against the composer's top, at
+        /// worst, and in how many frames by more than a point.
+        var keyboardDrift = 0.0, keyboardDriftFrames = 0
+        /// The `open` pass: from the open asked to its rows standing in place, frames on screen without them,
+        /// and how far a row moved on screen after it first stood.
+        var openMs: Double?, openBlankFrames = 0, openShift = 0.0, openShiftFrames = 0, openChat = 0
+        /// The open's largest move: which row, from where to where in the band, how long after the rows
+        /// stood, and whether the list's content height or offset changed with it (a row resized, or the
+        /// list scrolled) so a shift can be told from a measuring slip (verifier 001, P4).
+        var openShiftRow = "", openShiftFrom = 0.0, openShiftTo = 0.0, openShiftAtMs = 0.0, openShiftHeight = 0.0,
+            openShiftOffset = 0.0, openShiftRows = 0
 
         mutating func note(_ shift: ShiftRecord) {
             shifts += 1
@@ -256,7 +363,7 @@ final class ChatScrollBench: NSObject {
         var fromCenter: CGFloat
     }
 
-    private let port: Port
+    private var port: Port
     private var link: CADisplayLink?
     private var steps: [Step] = []
     private var passes: [String] = []
@@ -288,6 +395,9 @@ final class ChatScrollBench: NSObject {
     private var jumpAt: CFTimeInterval = 0
     /// `jumpTouched`: when the finger came down (nil: not yet).
     private var touchAt: CFTimeInterval?
+    /// `statusBarBurst`: the taps made so far, and when the last one was.
+    private var burstTaps = 0
+    private var burstLast: CFTimeInterval = 0
     /// Each row's place on screen last frame, and the rows' last move (`noteRowMotion`).
     private var drawnBefore: [String: CGFloat] = [:]
     private var lastRowMove: CGFloat = 0
@@ -352,6 +462,9 @@ final class ChatScrollBench: NSObject {
 
     private var frameCounts: [String: Double] = [:]
     private var frameCpuStart = 0.0
+    /// The step's first frame carries its setup (seeding a pass took 2.7 s of main-thread CPU): not a frame's work
+    /// (verifier 005: SE and Pro Max `expand.worstCpuMs` 2711 and 2855).
+    private var setupFrame = false
     private var frameWallStart: CFTimeInterval = 0
     private var awakeSince = 0.0
     private var frameAwake = 0.0
@@ -409,6 +522,42 @@ final class ChatScrollBench: NSObject {
 
     private func plan(screen: CGFloat) {
         for (index, name) in passes.enumerated() {
+            if name == "expand" {
+                // Long bodies behind Show more (acpmux's notices, another agent's long message, a giant answer
+                // block): each opened and closed on screen, the tapped row's top held.
+                if index > 0 {
+                    steps.append(Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true))
+                    steps.append(Step(pass: name, name: "settle", drive: .rest, seconds: 1, quiet: true))
+                }
+                steps.append(Step(pass: name, name: "showMoreAndLess", drive: .expandScan(taps: 6), seconds: 60))
+                steps.append(Step(pass: name, name: "restAfterExpand", drive: .rest, seconds: 1))
+                continue
+            }
+            if name == "keyboard" {
+                // The keyboard up and down at the newest row (following), and again a screen up the chat.
+                steps += [
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                    Step(pass: name, name: "settle", drive: .rest, seconds: 1, quiet: true),
+                    Step(pass: name, name: "keyboardUpAtNewest", drive: .keyboard(up: true), seconds: 1.5),
+                    Step(pass: name, name: "keyboardDownAtNewest", drive: .keyboard(up: false), seconds: 1.5),
+                    Step(pass: name, name: "dragUp", drive: .drag(velocity: -2 * screen / 3), seconds: 1.5, quiet: true),
+                    Step(pass: name, name: "settleUp", drive: .rest, seconds: 1, quiet: true),
+                    Step(pass: name, name: "keyboardUpReading", drive: .keyboard(up: true), seconds: 1.5),
+                    Step(pass: name, name: "keyboardDownReading", drive: .keyboard(up: false), seconds: 1.5),
+                ]
+                continue
+            }
+            if name == "open" {
+                // Leave the chat and open it again, five times (warm), and two chats never opened before (cold).
+                for cycle in 0..<5 {
+                    steps.append(Step(pass: name, name: "reopenWarm\(cycle)", drive: .reopen(chat: 0), seconds: 25))
+                }
+                for chat in 1...2 {
+                    steps.append(Step(pass: name, name: "openCold\(chat)", drive: .reopen(chat: chat), seconds: 25))
+                    steps.append(Step(pass: name, name: "backToBench\(chat)", drive: .reopen(chat: 0), seconds: 25, quiet: true))
+                }
+                continue
+            }
             if name == "openstill" {
                 // Nothing is asked: the chat as it opened, left alone (what moves by itself, `watchMoves`).
                 steps.append(Step(pass: name, name: "leftAlone", drive: .rest, seconds: edgeSeconds))
@@ -512,9 +661,9 @@ final class ChatScrollBench: NSObject {
                 continue
             }
             if name == "jumpholddrag" || name == "jumpholdtwice" {
-                // Jump to top while the chat's first page is still on the Mac (and slow: `CMUX_MOBILE_STRESS_FIRST_PAGE_MS`):
-                // the jump holds the reader in place, and a drag or a second tap ends the hold there. The page
-                // that arrives after must move nothing.
+                // Jump to top, then a drag or a second tap at once. Where the store is busy with a page off disk
+                // the jump holds the reader in place, and the drag or the tap ends the hold there; anything that
+                // arrives after must move nothing.
                 steps.append(Step(pass: name, name: "jumpToTop", drive: .jump(toTop: true), seconds: 0.4))
                 steps.append(name == "jumpholddrag"
                     ? Step(pass: name, name: "dragInHold", drive: .drag(velocity: -300), seconds: 0.5)
@@ -522,20 +671,47 @@ final class ChatScrollBench: NSObject {
                 steps.append(Step(pass: name, name: "afterHoldEnded", drive: .rest, seconds: 4))
                 continue
             }
+            if name == "jumprapid" {
+                // Jump to top tapped again and again (Aziz, 2026-12-15: "hitting jump to top in consecutive fashion
+                // in chief makes the app hang and crash"): ten taps on the status bar 0.15 s apart, from the newest
+                // row with the turns in memory; again once the list rests at the top; from the newest row after
+                // the chat's older pages went to this phone's disk; at 0.1 s apart from the middle; and while a
+                // turn streams. Each burst must end with the reader on the oldest turn held, the frames short.
+                func burst(_ phase: String, every: Double) -> Step {
+                    Step(pass: name, name: phase, drive: .statusBarBurst(taps: 10, every: every), seconds: 20)
+                }
+                func rest(_ seconds: Double) -> Step { Step(pass: name, name: "rest", drive: .rest, seconds: seconds, quiet: true) }
+                let toBottom = Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true)
+                steps += [
+                    burst("burstFromNewest", every: 0.15), rest(1),
+                    burst("burstAtTop", every: 0.15), rest(1),
+                    Step(pass: name, name: "flingUpToTop", drive: .flingToEdge(up: true), seconds: edgeSeconds, quiet: true),
+                    Step(pass: name, name: "flingDownToBottom", drive: .flingToEdge(up: false), seconds: edgeSeconds, quiet: true), rest(1),
+                    burst("burstFromDisk", every: 0.15), rest(1),
+                    toBottom, rest(1),
+                    Step(pass: name, name: "dragUp", drive: .drag(velocity: -2 * screen), seconds: 2, quiet: true), rest(0.5),
+                    burst("burstFromMiddleFast", every: 0.1), rest(1),
+                    Step(pass: name, name: "streamOn", drive: .stream(on: true), seconds: 20, quiet: true),
+                    toBottom, rest(1),
+                    burst("burstStreaming", every: 0.15), rest(1),
+                    Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
+                ]
+                continue
+            }
             if name == "jumptop" {
-                // Jump to top from the newest row while older pages are still on the Mac: the jump goes on
-                // through each page to the chat's first turn.
+                // Jump to top from the newest row while older pages are still on the Mac: the jump lands on the
+                // oldest turn this phone holds and asks the Mac for nothing.
                 steps.append(Step(pass: name, name: "jumpToTop", drive: .jump(toTop: true), seconds: 12))
-                // The jump's own step ends when the list first comes to rest; the pages go on arriving.
-                steps.append(Step(pass: name, name: "throughPagesToFirstTurn", drive: .rest, seconds: edgeSeconds))
+                // The rest after it: no page goes in above the reader until they scroll themselves.
+                steps.append(Step(pass: name, name: "restAtOldestHeld", drive: .rest, seconds: edgeSeconds))
                 continue
             }
             if ["jumpmid", "jumpnear", "jumpdisk", "jumpkept", "jumpstream"].contains(name) {
                 // One Jump to top per run, after the setup that makes its case, with a rest after it: what
                 // the frame sheets read. `mid`: from the middle of the loaded rows. `near`: from a little
-                // below the chat's top (a whole short chat is loaded: `--history 20`). `disk`: the first
-                // page has gone to this phone's disk (a fling to the first turn and back). `kept`: the
-                // first page was read ahead before the jump. `stream`: from the middle while a turn streams.
+                // below the chat's top (a whole short chat is loaded: `--history 20`). `disk`: the oldest
+                // page read has gone to this phone's disk (a fling to the first turn and back). `kept`: after
+                // a rest of 3 s (once the first page read ahead; nothing is now). `stream`: from the middle while a turn streams.
                 func rest(_ seconds: Double) -> Step { Step(pass: name, name: "rest", drive: .rest, seconds: seconds, quiet: true) }
                 let flingUp = Step(pass: name, name: "flingUp", drive: .fling(velocity: -speed), seconds: 1.2, quiet: true)
                 switch name {
@@ -558,7 +734,7 @@ final class ChatScrollBench: NSObject {
                 continue
             }
             if name == "jumptouch" || name == "jumptouchkept" {
-                // `jumptouchkept`: the same after a rest long enough for the first page to have been read ahead.
+                // `jumptouchkept`: the same after a rest of 3 s.
                 if name == "jumptouchkept" { steps.append(Step(pass: name, name: "rest", drive: .rest, seconds: 3, quiet: true)) }
                 // Jump to top, and a finger that touches the list in the middle of the jump: the list stays where
                 // the finger holds it, and nothing moves under it after.
@@ -634,9 +810,230 @@ final class ChatScrollBench: NSObject {
         }
     }
 
+
+    // MARK: Show more, the keyboard, and opening the chat again
+
+    /// One frame of the `expand` pass: a Show more on screen opened and closed again while its row's top
+    /// and the rows above it are watched; with none on screen, the reader goes up the chat. Returns the
+    /// frame's velocity.
+    private func expandFrame(_ scrollView: ChatTranscriptCollectionView, _ list: ChatTranscriptList, _ rows: [VisibleRow],
+                             offset: CGFloat, bandTop: CGFloat, bandBottom: CGFloat, minOffset: CGFloat,
+                             now: CFTimeInterval, taps: Int, done: inout Bool) -> CGFloat {
+        if stepFrames == 0 {
+            expandTarget = nil
+            expandDone = []
+        }
+        if let id = expandTarget {
+            guard let row = rows.first(where: { $0.id == id }) else {
+                // Scrolled away under it (it should not): counted as the worst drift there is.
+                stats.expandTopDrift = max(stats.expandTopDrift, 999)
+                expandDone.insert(id)
+                expandTarget = nil
+                return 0
+            }
+            let y = row.frame.minY - offset
+            let drift = Double(abs(y - expandY0))
+            stats.expandTopDrift = max(stats.expandTopDrift, drift)
+            if drift > 1 { stats.expandDriftFrames += 1 }
+            for other in rows {
+                guard let y0 = expandAbove[other.id] else { continue }
+                stats.expandAboveDrift = max(stats.expandAboveDrift, Double(abs(other.frame.minY - offset - y0)))
+            }
+            stats.expandGrowPt = max(stats.expandGrowPt, Double(abs(row.frame.height - expandHeight0)))
+            if expandSnaps {
+                expandTapFrames += 1
+                if !expandResized, abs(row.frame.height - expandHeight0) > 1 {
+                    expandResized = true
+                    stats.expandResizeLagFrames = max(stats.expandResizeLagFrames, expandTapFrames)
+                } else if !expandResized, expandTapFrames > 30 {
+                    // Never took a new height in half a second.
+                    expandResized = true
+                    stats.expandResizeLagFrames = max(stats.expandResizeLagFrames, 99)
+                }
+                if expandTapFrames >= 2, let below = expandBelow, let next = rows.first(where: { $0.id == below.id }) {
+                    let lag = Double(abs(next.shown.minY - row.shown.maxY - below.gap))
+                    if lag > 1 {
+                        stats.expandBelowLagFrames += 1
+                        stats.expandBelowLagPt = max(stats.expandBelowLagPt, lag)
+                    }
+                }
+            }
+            if now - expandAt >= 1.2 {
+                if expandOpening, port.foldOpen(id) {
+                    // Show less, from where the open left it.
+                    expandOpening = false
+                    expandAt = now
+                    expandY0 = y
+                    expandHeight0 = row.frame.height
+                    expandAbove = Dictionary(rows.filter { $0.frame.maxY - offset <= y && $0.frame.maxY - offset > bandTop }
+                        .map { ($0.id, $0.frame.minY - offset) }, uniquingKeysWith: { first, _ in first })
+                    watchSnap(id, row, rows)
+                    port.toggleFold(id)
+                    stats.expandTaps += 1
+                } else {
+                    expandDone.insert(id)
+                    expandTarget = nil
+                    if expandDone.count >= taps { done = true }
+                }
+            }
+            return 0
+        }
+        let foldables = Set(port.foldables())
+        let candidate = rows
+            .filter { foldables.contains($0.id) && !expandDone.contains($0.id) && !port.foldOpen($0.id) && $0.drawn }
+            .filter { $0.frame.minY - offset > bandTop + 8 && $0.frame.minY - offset < bandBottom - 160 }
+            .min { $0.frame.minY < $1.frame.minY }
+        if let row = candidate {
+            if scrollView.benchTracking { release(scrollView, list, decelerate: false) }
+            let y = row.frame.minY - offset
+            expandTarget = row.id
+            expandOpening = true
+            expandAt = now
+            expandY0 = y
+            expandHeight0 = row.frame.height
+            expandAbove = Dictionary(rows.filter { $0.frame.maxY - offset <= y && $0.frame.maxY - offset > bandTop }
+                .map { ($0.id, $0.frame.minY - offset) }, uniquingKeysWith: { first, _ in first })
+            watchSnap(row.id, row, rows)
+            port.toggleFold(row.id)
+            stats.expandTaps += 1
+            return 0
+        }
+        if !scrollView.benchTracking { beginDrag(scrollView, list) }
+        let store = list.store
+        let more = store.hasEarlierHistory || store.turnsOnDisk > 0 || store.isLoadingEarlier || list.steadyWaitingTurns > 0
+        if offset <= minOffset + 0.5, !more { done = true }
+        return -900
+    }
+
+    private func noteTallest(_ row: VisibleRow) {
+        guard Double(row.frame.height) > stats.tallestRowPt else { return }
+        stats.tallestRowPt = Double(row.frame.height)
+        let kind = port.list?.row(row.id)
+        stats.tallestRow = (kind?.costKind ?? "?") + " " + row.id.suffix(24)
+    }
+
+    /// Before a Show more or Show less tap: whether it snaps, and the row below it as drawn now.
+    private func watchSnap(_ id: String, _ row: VisibleRow, _ rows: [VisibleRow]) {
+        expandSnaps = port.list?.row(id).map(Self.snapsFold) ?? false
+        expandTapFrames = 0
+        expandResized = false
+        expandBelow = rows.filter { $0.id != id && $0.frame.minY >= row.frame.maxY - 0.5 }.min { $0.frame.minY < $1.frame.minY }
+            .map { ($0.id, $0.shown.minY - row.shown.maxY) }
+    }
+
+    /// One frame of the `keyboard` pass: the row just above the composer when the keyboard was asked for keeps
+    /// its distance to the composer's top in every frame of the keyboard's motion.
+    private func keyboardFrame(_ rows: [VisibleRow], offset: CGFloat, bandBottom: CGFloat, up: Bool) {
+        if stepFrames == 0 {
+            let anchor = rows.filter { $0.drawn && $0.frame.maxY - offset <= bandBottom + 1 }.max { $0.frame.maxY < $1.frame.maxY }
+            keyboardAnchor = anchor?.id
+            keyboardGap = anchor.map { bandBottom - ($0.frame.maxY - offset) } ?? 0
+            port.keyboard(up)
+            return
+        }
+        guard let id = keyboardAnchor else { return }
+        guard let row = rows.first(where: { $0.id == id }) else {
+            stats.keyboardDrift = max(stats.keyboardDrift, 999)
+            keyboardAnchor = nil
+            return
+        }
+        let drift = Double(abs(bandBottom - (row.frame.maxY - offset) - keyboardGap))
+        stats.keyboardDrift = max(stats.keyboardDrift, drift)
+        if drift > 1 { stats.keyboardDriftFrames += 1 }
+    }
+
+    /// The `open` pass's frames: leave the chat, ask for it again, and watch the new transcript from its first
+    /// frame on screen until its rows have stood for a second and a half.
+    private func reopenTick(_ link: CADisplayLink, chat: Int) {
+        let now = link.timestamp
+        let interval = lastTimestamp > 0 ? now - lastTimestamp : 0
+        lastTimestamp = now
+        switch openPhase {
+        case .idle:
+            if stepFrames == 0 { stats = Stats(); stepStart = now }
+            stepFrames += 1
+            openPhase = .leaving
+            openLeftAt = now
+            openBound = false
+            port.keyboard(false)
+            NotificationCenter.default.post(name: Self.reopenNotification, object: nil, userInfo: ["leave": true])
+            return
+        case .leaving:
+            // The list shows for a moment, as a person's back and tap take.
+            guard now - openLeftAt >= 0.7 else { return }
+            openPhase = .opening
+            openAskedAt = now
+            openBound = false
+            stats.openChat = chat
+            NotificationCenter.default.post(name: Self.reopenNotification, object: nil, userInfo: ["leave": false, "chat": chat])
+            return
+        case .opening, .watching:
+            break
+        }
+        guard openBound, let scrollView = port.scrollView, let list = port.list, scrollView.window != nil else {
+            if now - openAskedAt > 20 {
+                openPhase = .idle
+                return finish(error: "the chat did not open again in 20 s")
+            }
+            return
+        }
+        // A frame the chat is on screen in.
+        let ms = interval * 1000
+        stats.frames += 1
+        stats.seconds += interval
+        if ms > 20 { stats.over20 += 1 }
+        if ms > 33.4 { stats.over33 += 1 }
+        if ms > 100 { stats.over100 += 1 }
+        stats.worstFrameMs = max(stats.worstFrameMs, ms)
+        scrollView.layoutIfNeeded()
+        let offset = scrollView.contentOffset.y
+        let bandTop = port.headerBottom() - scrollView.frame.minY
+        let bandBottom = port.stackTop() - scrollView.frame.minY
+        let rows = visibleRows(scrollView, list).filter { $0.drawn && $0.frame.maxY - offset > bandTop && $0.frame.minY - offset < bandBottom }
+        for row in rows { noteTallest(row) }
+        // Where a row is in the window: a row's place in the scroll view moved 47 pt on a cold open while
+        // the scroll view itself moved back by as much, and nothing moved on screen (verifier 006).
+        func screenY(_ row: VisibleRow) -> CGFloat { scrollView.convert(CGPoint(x: 0, y: row.frame.minY), to: nil).y }
+        if openPhase == .opening {
+            if port.isPositioned(), !rows.isEmpty {
+                stats.openMs = (now - openAskedAt) * 1000
+                openStood = Dictionary(rows.map { ($0.id, screenY($0)) }, uniquingKeysWith: { first, _ in first })
+                openStoodHeight = scrollView.contentSize.height
+                openStoodOffset = offset
+                openPhase = .watching
+                openWatchAt = now
+            } else {
+                stats.openBlankFrames += 1
+            }
+            return
+        }
+        for row in rows {
+            guard let y0 = openStood[row.id] else { continue }
+            let y = screenY(row)
+            let moved = Double(abs(y - y0))
+            if moved > stats.openShift {
+                stats.openShiftRow = row.id
+                stats.openShiftFrom = Double(y0)
+                stats.openShiftTo = Double(y)
+                stats.openShiftAtMs = (now - openWatchAt) * 1000
+                stats.openShiftHeight = Double(scrollView.contentSize.height - openStoodHeight)
+                stats.openShiftOffset = Double(offset - openStoodOffset)
+                stats.openShiftRows = rows.filter { openStood[$0.id] != nil && abs(screenY($0) - openStood[$0.id]!) > 1 }.count
+            }
+            stats.openShift = max(stats.openShift, moved)
+            if moved > 1 { stats.openShiftFrames += 1 }
+        }
+        stats.memMaxMB = max(stats.memMaxMB, Self.footprintMB())
+        if now - openWatchAt >= 1.5 {
+            openPhase = .idle
+            advance(scrollView, list, now: now)
+        }
+    }
+
     // MARK: Frames
 
     @objc private func tick(_ link: CADisplayLink) {
+        if stepIndex >= 0, case .reopen(let chat) = steps[stepIndex].drive { return reopenTick(link, chat: chat) }
         // The `reopen` pass's rest: the chat is left and opened again, so the transcript the bench
         // drove is gone or off screen. The bench only listens (the `block` lines) until the step's time is up.
         if stepIndex >= 0, steps[stepIndex].name == "leaveAndComeBack",
@@ -677,6 +1074,7 @@ final class ChatScrollBench: NSObject {
         let bandTop = port.headerBottom() - scrollView.frame.minY
         let bandBottom = port.stackTop() - scrollView.frame.minY
         let rows = visibleRows(scrollView, list)
+        for row in rows where row.drawn { noteTallest(row) }
         // Turns that came or went, and rows the list took in or let go (a page's rows go in a few frames after its turns).
         let counts = [store.turns.count, store.turnsOnDisk, store.newerOnDisk, list.layout.items.count]
         let paged = counts != lastCounts
@@ -708,7 +1106,8 @@ final class ChatScrollBench: NSObject {
         }
         if ms > 100 { stats.over100 += 1 }
         stats.worstFrameMs = max(stats.worstFrameMs, ms)
-        let cpuMs = (Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - frameCpuStart) * 1000
+        let cpuMs = setupFrame ? 0 : (Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - frameCpuStart) * 1000
+        setupFrame = false
         let tickAt = CACurrentMediaTime()
         if cpuMs > 8 { stats.cpuOver8 += 1 }
         if cpuMs > 12 { stats.cpuOver12 += 1 }
@@ -912,6 +1311,15 @@ final class ChatScrollBench: NSObject {
                 stats.reversals += 1
             }
             velocity = zigzagLeg % 2 == 0 ? -2400 : 2400
+        case .expandScan(let taps):
+            checksAnchors = false
+            velocity = expandFrame(scrollView, list, rows, offset: offset, bandTop: bandTop, bandBottom: bandBottom,
+                                   minOffset: minOffset, now: now, taps: taps, done: &done)
+        case .keyboard(let up):
+            checksAnchors = false
+            keyboardFrame(rows, offset: offset, bandBottom: bandBottom, up: up)
+        case .reopen:
+            break
         case .streamLong:
             checksAnchors = false
             if stepFrames == 0 {
@@ -934,7 +1342,7 @@ final class ChatScrollBench: NSObject {
                 topAsked = toTop
                 topLandedFirst = nil
                 if toTop {
-                    stats.topRoute = store.oldestOnDisk ? "disk" : store.firstPageHeld ? "kept" : store.hasEarlierHistory ? "wait" : "memory"
+                    stats.topRoute = store.oldestOnDisk ? "disk" : "memory"
                 }
                 // Tapped while the fling before it still runs, when there was one.
                 port.jump(toTop)
@@ -958,7 +1366,7 @@ final class ChatScrollBench: NSObject {
                 }
                 if landRun >= 12 {
                     stats.landMs = landAt
-                    if toTop { stats.landedOnFirstTurn = !store.hasEarlierHistory && store.turnsOnDisk == 0 }
+                    if toTop { stats.landedOnOldestHeld = store.turnsOnDisk == 0 && list.steadyWaitingTurns == 0 }
                     done = true
                 }
             }
@@ -967,7 +1375,7 @@ final class ChatScrollBench: NSObject {
                 checksAnchors = false
                 jumped = true
                 jumpAt = now
-                stats.topRoute = store.oldestOnDisk ? "disk" : store.firstPageHeld ? "kept" : store.hasEarlierHistory ? "wait" : "memory"
+                stats.topRoute = store.oldestOnDisk ? "disk" : "memory"
                 port.jump(true)
                 scrollView.benchTracking = false
                 scrollView.benchDecelerating = false
@@ -1001,10 +1409,35 @@ final class ChatScrollBench: NSObject {
                 // loaded (older pages that go in above it after that, held, move nothing).
                 if stats.landMs == nil, firstRowOnScreen(rows, list, offset: offset, bandTop: bandTop, bandBottom: bandBottom) {
                     stats.landMs = (now - jumpAt) * 1000
-                    stats.landedOnFirstTurn = !store.hasEarlierHistory && store.turnsOnDisk == 0
+                    stats.landedOnOldestHeld = store.turnsOnDisk == 0 && list.steadyWaitingTurns == 0
                 }
                 // Done once the rows have stood still for a second and a half (or the step's time is up:
                 // they never did).
+                if stillFrames >= 90 { done = true }
+            }
+        case .statusBarBurst(let taps, let every):
+            checksAnchors = false
+            if burstTaps < taps {
+                if burstTaps == 0 || now - burstLast >= every {
+                    if burstTaps == 0 {
+                        jumpAt = now
+                        stats.topRoute = store.oldestOnDisk ? "disk" : "memory"
+                    }
+                    burstTaps += 1
+                    burstLast = now
+                    stillFrames = 0
+                    scrollView.benchTracking = false
+                    scrollView.benchDecelerating = false
+                    stats.tapRoute = port.statusBarTap()
+                }
+            } else {
+                let moved = noteRowMotion(rows, offset: offset, elapsedMs: (now - jumpAt) * 1000)
+                stillFrames = moved || port.topBusy() ? 0 : stillFrames + 1
+                if stats.landMs == nil, !port.topBusy(), firstRowOnScreen(rows, list, offset: offset, bandTop: bandTop, bandBottom: bandBottom) {
+                    stats.landMs = (now - jumpAt) * 1000
+                    stats.landedOnOldestHeld = store.turnsOnDisk == 0 && list.steadyWaitingTurns == 0
+                }
+                // Done once the rows have stood still for a second and a half after the last tap.
                 if stillFrames >= 90 { done = true }
             }
         case .stream(let on):
@@ -1112,12 +1545,35 @@ final class ChatScrollBench: NSObject {
 
     private var lastOffset: CGFloat = 0
     private var lastFollowing = true
+    // The `open` pass.
+    private var openPhase = OpenPhase.idle
+    private var openBound = false
+    private var openLeftAt: CFTimeInterval = 0
+    private var openAskedAt: CFTimeInterval = 0
+    private var openWatchAt: CFTimeInterval = 0
+    private var openStood: [String: CGFloat] = [:]
+    private var openStoodHeight: CGFloat = 0
+    private var openStoodOffset: CGFloat = 0
+    // The `expand` pass.
+    private var expandTarget: String?
+    private var expandOpening = false
+    private var expandAt: CFTimeInterval = 0
+    private var expandY0: CGFloat = 0
+    private var expandHeight0: CGFloat = 0
+    private var expandAbove: [String: CGFloat] = [:]
+    private var expandSnaps = false
+    private var expandTapFrames = 0
+    private var expandResized = false
+    /// The gap between the tapped row and the row below as drawn when tapped, and that row's id.
+    private var expandBelow: (id: String, gap: CGFloat)?
+    private var expandDone: Set<String> = []
+    // The `keyboard` pass.
+    private var keyboardAnchor: String?
+    private var keyboardGap: CGFloat = 0
     private var lastFromBottom: CGFloat = 0
     private var topResting = false
     private var topStill = 0
     private var topWaitMs = 0.0
-    private var goesToTop = false
-    private var lastOldest: String?
 
     /// How the rows as drawn moved since the last frame (a row on screen in both): counted in the step's
     /// `moveFrames`, and a move against the one before it is a turn back. Whether they moved.
@@ -1169,7 +1625,7 @@ final class ChatScrollBench: NSObject {
         topHoldDrawn = [:]
         guard !port.topBusy(), firstRowOnScreen(rows, list, offset: offset, bandTop: bandTop, bandBottom: bandBottom) else { return }
         let first = list.layout.items.first?.id
-        if store.hasEarlierHistory || store.turnsOnDisk > 0 || list.steadyWaitingTurns > 0 {
+        if store.turnsOnDisk > 0 || list.steadyWaitingTurns > 0 {
             stats.topShort += 1
         } else if let landed = topLandedFirst {
             if landed != first, first != "session-start" || landed != list.layout.items.dropFirst().first?.id { stats.topInserts += 1 }
@@ -1254,6 +1710,19 @@ final class ChatScrollBench: NSObject {
         watchLog.append(line)
     }
     private var openRowsMs: Double?
+    /// From the process's start to the chat's rows first standing (a cold launch straight into the chat).
+    private var launchToRowsMs: Double?
+
+    /// How long ago this process started, in ms (its `kinfo_proc` start time).
+    private static func processAgeMs() -> Double? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { return nil }
+        let start = info.kp_proc.p_un.__p_starttime
+        let started = Double(start.tv_sec) + Double(start.tv_usec) / 1_000_000
+        return (Date().timeIntervalSince1970 - started) * 1000
+    }
     private var openWorstMs: Double = 0
     private var openLastFrame: CFTimeInterval = 0
 
@@ -1263,7 +1732,10 @@ final class ChatScrollBench: NSObject {
             && scrollView.contentSize.height > scrollView.bounds.height
         readyFrames = loaded ? readyFrames + 1 : 0
         // The open's own cost: when its rows first stood, and its longest frame until the steps start.
-        if loaded, openRowsMs == nil { openRowsMs = (now - startedAt) * 1000 }
+        if loaded, openRowsMs == nil {
+            openRowsMs = (now - startedAt) * 1000
+            launchToRowsMs = Self.processAgeMs()
+        }
         if openLastFrame > 0 { openWorstMs = max(openWorstMs, (now - openLastFrame) * 1000) }
         openLastFrame = now
         if now - startedAt > 90 { return finish(error: "the transcript did not load in 90 s (turns \(store.turns.count))") }
@@ -1291,6 +1763,8 @@ final class ChatScrollBench: NSObject {
             "list": ChatListEngine.isSteady ? "steady" : "classic", "indicator": Self.indicatorName(list),
             "reduceMotion": ChatStreamPace.reducesMotion, "memMB": num(Self.footprintMB(), 0),
             "openRowsMs": num(openRowsMs ?? 0, 0), "openWorstFrameMs": num(openWorstMs, 1),
+            "launchToRowsMs": num(launchToRowsMs ?? 0, 0), "mockSetupMs": num(ChatBenchClock.mockSetupMs, 0),
+            "launchToRowsAppMs": num(max(0, (launchToRowsMs ?? 0) - ChatBenchClock.mockSetupMs), 0),
         ]
         results.append(start)
         emit(Self.line(start))
@@ -1300,6 +1774,7 @@ final class ChatScrollBench: NSObject {
 
     private func startStep(now: CFTimeInterval) {
         stats = Stats()
+        setupFrame = true
         stats.cpuStart = Self.cpuSeconds(CLOCK_PROCESS_CPUTIME_ID)
         stats.mainCpuStart = Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID)
         stepStart = now
@@ -1308,6 +1783,8 @@ final class ChatScrollBench: NSObject {
         edgeWaitRun = 0
         jumped = false
         touchAt = nil
+        burstTaps = 0
+        burstLast = 0
         lastDelta = 0
         drawnBefore = [:]
         lastRowMove = 0
@@ -1316,7 +1793,7 @@ final class ChatScrollBench: NSObject {
         if !steps[stepIndex].quiet { ChatPerfSignal.event("chat.bench", "\(pass) \(steps[stepIndex].name)") }
         switch steps[stepIndex].drive {
         case .jump(let toTop) where toTop: setMarker(true)
-        case .jumpTouched, .statusBar: setMarker(true)
+        case .jumpTouched, .statusBar, .statusBarBurst: setMarker(true)
         default: setMarker(false)
         }
     }
@@ -1381,13 +1858,15 @@ final class ChatScrollBench: NSObject {
         var id: String
         var frame: CGRect
         var drawn: Bool
+        /// Where the cell draws this frame (its presentation layer's frame), mid-animation included.
+        var shown: CGRect = .zero
     }
 
     private func visibleRows(_ scrollView: ChatTranscriptCollectionView, _ list: ChatTranscriptList) -> [VisibleRow] {
         list.visibleRowIDs.compactMap { id in
             guard let cell = list.cell(for: id) else { return nil }
             let drawn = !cell.isHidden && cell.alpha > 0.01 && cell.contentView.alpha > 0.01
-            return VisibleRow(id: id, frame: cell.frame, drawn: drawn)
+            return VisibleRow(id: id, frame: cell.frame, drawn: drawn, shown: cell.layer.presentation()?.frame ?? cell.frame)
         }
     }
 
@@ -1411,16 +1890,6 @@ final class ChatScrollBench: NSObject {
                 if moved > 1, lastFollowMove < -1 { stats.followJitters += 1 }
                 if abs(moved) > 1 { lastFollowMove = moved }
             }
-            return
-        }
-        // Jump to top going on: an older page went in above and the reader was put on its first
-        // row. That is the jump, not a shift. A frame in which no page went in still counts.
-        let oldest = port.list?.oldestTurnShown
-        let wentToTop = (goesToTop || port.goesToTop()) && oldest != lastOldest
-        goesToTop = port.goesToTop()
-        lastOldest = oldest
-        if wentToTop {
-            stats.topFollowFrames += 1
             return
         }
         var byID: [String: VisibleRow] = [:]
@@ -1530,8 +1999,7 @@ final class ChatScrollBench: NSObject {
             "hitch": ["over20": stats.over20, "over33": stats.over33, "over100": stats.over100,
                       "worstMs": num(stats.worstFrameMs, 1)] as [String: Any],
             "shift": ["frames": stats.shifts, "totalPt": num(stats.shiftTotal, 1), "worstPt": num(stats.shiftWorst, 1),
-                      "checked": stats.anchorFrames, "lost": stats.anchorLost, "following": stats.followFrames,
-                      "toTop": stats.topFollowFrames] as [String: Any],
+                      "checked": stats.anchorFrames, "lost": stats.anchorLost, "following": stats.followFrames] as [String: Any],
             "resize": ["frames": stats.resizes, "worstPt": num(stats.resizeWorst, 1)] as [String: Any],
             "blank": ["frames": stats.blankFrames, "worst": num(stats.blankWorst), "at": stats.blankAt] as [String: Any],
             "overlap": ["frames": stats.overlapFrames, "worstPt": num(stats.overlapWorst, 0), "at": stats.overlapAt] as [String: Any],
@@ -1563,19 +2031,20 @@ final class ChatScrollBench: NSObject {
         var toTop: Bool?
         if case .jump(let top) = step.drive { toTop = top }
         if case .statusBar = step.drive { toTop = true }
+        if case .statusBarBurst = step.drive { toTop = true }
         if case .jumpTouched = step.drive { toTop = true }
         if let toTop {
             var jump: [String: Any] = ["landed": stats.landMs != nil, "reversals": stats.reversals, "turns": stats.turns,
                                        "moveFrames": stats.moveFrames, "movedPt": num(stats.movedPt, 0), "cuts": stats.cuts,
                                        "lastMoveMs": num(stats.lastMoveMs, 0)]
             if let ms = stats.landMs { jump["landMs"] = num(ms, 0) }
-            if toTop, let first = stats.landedOnFirstTurn { jump["firstTurn"] = first }
-            if toTop, let route = stats.topRoute { jump["firstPage"] = route }
+            if toTop, let oldest = stats.landedOnOldestHeld { jump["oldestHeld"] = oldest }
+            if toTop, let route = stats.topRoute { jump["oldestAt"] = route }
 
             if let end = stats.endFromTopPt { jump["endFromTopPt"] = num(end, 0) }
             if let following = stats.endFollowing { jump["endFollowing"] = following }
             if let route = stats.tapRoute { jump["route"] = route }
-            // What was still to come when the step ended (a jump that rests short of the chat's first turn).
+            // What was still to come when the step ended: turns on the Mac the jump left there, and pages on their way.
             jump["more"] = ["earlier": store.hasEarlierHistory, "loading": store.isLoadingEarlier, "waiting": list.steadyWaitingTurns] as [String: Any]
             line["jump"] = jump
         }
@@ -1597,6 +2066,26 @@ final class ChatScrollBench: NSObject {
         var counts: [String: Any] = [:]
         for (name, value) in stats.counts { counts[String(name.dropFirst(5))] = num(value, 1) }
         line["counts"] = counts
+        line["tallestRowPt"] = num(stats.tallestRowPt, 0)
+        line["tallestRow"] = stats.tallestRow
+        switch step.drive {
+        case .expandScan:
+            line["expand"] = ["taps": stats.expandTaps, "topDriftPt": num(stats.expandTopDrift, 1), "aboveDriftPt": num(stats.expandAboveDrift, 1),
+                              "driftFrames": stats.expandDriftFrames, "growPt": num(stats.expandGrowPt, 0),
+                              "resizeLagFrames": stats.expandResizeLagFrames, "belowLagFrames": stats.expandBelowLagFrames,
+                              "belowLagPt": num(stats.expandBelowLagPt, 1)] as [String: Any]
+        case .keyboard:
+            line["keyboard"] = ["driftPt": num(stats.keyboardDrift, 1), "driftFrames": stats.keyboardDriftFrames] as [String: Any]
+        case .reopen(let chat):
+            line["open"] = ["ms": stats.openMs.map { num($0, 0) } ?? NSNull(), "blankFrames": stats.openBlankFrames,
+                            "shiftPt": num(stats.openShift, 1), "shiftFrames": stats.openShiftFrames, "chat": chat,
+                            "memMB": num(stats.memMaxMB, 0),
+                            "shiftRow": stats.openShiftRow, "shiftFrom": num(stats.openShiftFrom, 1), "shiftTo": num(stats.openShiftTo, 1),
+                            "shiftAtMs": num(stats.openShiftAtMs, 0), "shiftContentDelta": num(stats.openShiftHeight, 1),
+                            "shiftOffsetDelta": num(stats.openShiftOffset, 1), "shiftRowsMoved": stats.openShiftRows] as [String: Any]
+        default:
+            break
+        }
         if !stats.seedMissKinds.isEmpty { line["seedMissKinds"] = stats.seedMissKinds }
         if !stats.worstFrames.isEmpty { line["worstFrames"] = stats.worstFrames }
         line["frameCpu"] = ["over8": stats.cpuOver8, "over12": stats.cpuOver12, "over16": stats.cpuOver16,
@@ -1628,7 +2117,7 @@ final class ChatScrollBench: NSObject {
         NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": false])
         var summary: [String: Any] = ["summary": true, "ok": error == nil, "memMaxMB": num(memMaxMB, 0)]
         // What a Jump to top showed that it must not, over the whole run, as a label a UI test reads
-        // (`ChatJumpTopLandsUITests`): frames rested short of the chat's first turn, rows put in above after.
+        // (`ChatJumpTopLandsUITests`): frames rested short of the oldest turn held, rows put in above after.
         func top(_ key: String) -> Int { results.reduce(0) { $0 + (($1["top"] as? [String: Any])?[key] as? Int ?? 0) } }
         if let window = port.scrollView?.window {
             let mark = UILabel(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -1637,6 +2126,23 @@ final class ChatScrollBench: NSObject {
             mark.accessibilityIdentifier = "chat-bench-top"
             mark.accessibilityLabel = "short \(top("shortFrames")) inserts \(top("insertsAbove")) holdMoves \(top("holdMoves")) ok \(error == nil ? 1 : 0)"
             window.addSubview(mark)
+            // Each burst of taps on the status bar (`jumprapid`), for `ChatJumpTopRapidUITests`: whether it landed
+            // on the oldest turn held, and its worst frame. One `phase landed oldestHeld worstMs` group a burst.
+            let bursts = results.compactMap { line -> String? in
+                guard let phase = line["phase"] as? String, phase.hasPrefix("burst"), let jump = line["jump"] as? [String: Any] else { return nil }
+                let worst = ((line["hitch"] as? [String: Any])?["worstMs"] as? NSNumber)?.doubleValue ?? -1
+                let landed = (jump["landed"] as? Bool) == true ? 1 : 0
+                let oldest = (jump["oldestHeld"] as? Bool) == true ? 1 : 0
+                return "\(phase) \(landed) \(oldest) \(Int(worst.rounded()))"
+            }
+            if !bursts.isEmpty {
+                let rapid = UILabel(frame: CGRect(x: 2, y: 0, width: 1, height: 1))
+                rapid.alpha = 0.01
+                rapid.isAccessibilityElement = true
+                rapid.accessibilityIdentifier = "chat-bench-rapid"
+                rapid.accessibilityLabel = bursts.joined(separator: "; ")
+                window.addSubview(rapid)
+            }
             if Self.watchesMoves {
                 // The recorded moves, for a UI test to attach (`CMUX_MOBILE_CHAT_BENCH_MOVES=1`).
                 let moves = UILabel(frame: CGRect(x: 1, y: 0, width: 1, height: 1))
@@ -1675,6 +2181,52 @@ final class ChatScrollBench: NSObject {
                 "jumpToTopMs": land("jumpToTop"), "jumpToBottomMs": land("jumpToBottom"),
                 "jumpToBottomMidFlingMs": land("jumpToBottomMidFling"),
             ]
+            func values(_ group: String, _ key: String) -> [Double] {
+                lines.compactMap { (($0[group] as? [String: Any])?[key] as? NSNumber)?.doubleValue }
+            }
+            totals["tallestRowPt"] = num(lines.reduce(0) { max($0, ($1["tallestRowPt"] as? NSNumber)?.doubleValue ?? 0) }, 0)
+            totals["worstCpuMs"] = num(most("frameCpu", "worstMs"), 1)
+            totals["cpuOver16"] = sum("frameCpu", "over16")
+            if name == "expand" {
+                totals["expandTaps"] = sum("expand", "taps")
+                totals["expandTopDriftPt"] = num(most("expand", "topDriftPt"), 1)
+                totals["expandAboveDriftPt"] = num(most("expand", "aboveDriftPt"), 1)
+                totals["expandGrowPt"] = num(most("expand", "growPt"), 0)
+                totals["expandResizeLagFrames"] = num(most("expand", "resizeLagFrames"), 0)
+                totals["expandBelowLagFrames"] = sum("expand", "belowLagFrames")
+                totals["expandBelowLagPt"] = num(most("expand", "belowLagPt"), 1)
+            }
+            if name == "keyboard" {
+                totals["keyboardDriftPt"] = num(most("keyboard", "driftPt"), 1)
+                totals["keyboardDriftFrames"] = sum("keyboard", "driftFrames")
+            }
+            if name == "open" {
+                let warm = lines.filter { ($0["phase"] as? String)?.hasPrefix("reopenWarm") == true }
+                let cold = lines.filter { ($0["phase"] as? String)?.hasPrefix("openCold") == true }
+                func ms(_ lines: [[String: Any]]) -> [Double] {
+                    lines.compactMap { (($0["open"] as? [String: Any])?["ms"] as? NSNumber)?.doubleValue }.sorted()
+                }
+                func median(_ v: [Double]) -> Any { v.isEmpty ? NSNull() : num(v[v.count / 2], 0) }
+                totals["openWarmMs"] = median(ms(warm))
+                totals["openWarmMaxMs"] = ms(warm).last.map { num($0, 0) } ?? NSNull()
+                totals["openColdMs"] = median(ms(cold))
+                totals["openColdMaxMs"] = ms(cold).last.map { num($0, 0) } ?? NSNull()
+                totals["openBlankFrames"] = sum("open", "blankFrames")
+                totals["openShiftPt"] = num(most("open", "shiftPt"), 1)
+                totals["openShiftFrames"] = sum("open", "shiftFrames")
+                totals["openOpened"] = values("open", "ms").count
+            }
+            if name == "jumprapid" {
+                // Each burst: whether it came to rest on the oldest turn held, how long it took, and its worst frame.
+                var bursts: [String: Any] = [:]
+                for line in lines {
+                    guard let phase = line["phase"] as? String, phase.hasPrefix("burst"), let jump = line["jump"] as? [String: Any] else { continue }
+                    let hitch = line["hitch"] as? [String: Any]
+                    bursts[phase] = ["landed": jump["landed"] ?? false, "landMs": jump["landMs"] ?? NSNull(), "oldestHeld": jump["oldestHeld"] ?? NSNull(),
+                                     "worstFrameMs": hitch?["worstMs"] ?? 0, "over100": hitch?["over100"] ?? 0]
+                }
+                totals["bursts"] = bursts
+            }
             if name == "toptap" {
                 // Each tap: whether it came to rest on the list's first row, and the times the rows turned back.
                 var taps: [String: Any] = [:]

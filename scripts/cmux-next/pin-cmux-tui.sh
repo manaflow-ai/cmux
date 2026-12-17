@@ -228,14 +228,22 @@ read_pin() {
 # walking 24 to 48 of them (nightly-next runs 44990363506, 44992267457,
 # 44993740115). A 4xx returns 22 at once (curl's --retry already retried 408
 # and 429); a transfer that failed with no status (000) or a 2xx is retried.
+# A slow link moves the 280 MB binary at about 0.2 MB/s, so one 600 s attempt never finishes it
+# and four restarts from zero (run 49869922728, scheme compile) failed the job after 40 min. A
+# retry inside one call resumes the partial file (curl -C -); the file is removed first, so a
+# stale one from an earlier call is never continued, and removed again when the server rejects
+# the range (curl 33 or HTTP 416). Published objects are immutable and every caller verifies a
+# checksum or parses the file, so a resumed download is checked as before.
 download() {
   local attempt=1 rc=0 code=""
+  rm -f "$2"
   while :; do
     rc=0
     # --retry-max-time with --max-time bounds each call (Retry-After overrides --retry-delay).
     code="$(curl -fsSL --proto '=https' --retry 4 --retry-delay 2 --connect-timeout 20 --max-time 600 --retry-max-time 300 \
-      -w '%{http_code}' -o "$2" "$1")" || rc=$?
-    if (( rc != 0 )) && [[ "$code" =~ ^4[0-9][0-9]$ ]]; then return 22; fi
+      -C - -w '%{http_code}' -o "$2" "$1")" || rc=$?
+    if (( rc == 33 )) || [[ "$code" == 416 ]]; then rm -f "$2"; rc=33; code=""; fi
+    if (( rc != 0 )) && [[ "$code" =~ ^4[0-9][0-9]$ ]]; then rm -f "$2"; return 22; fi
     (( rc == 0 || rc == 22 || attempt >= ${CMUX_TUI_DOWNLOAD_ATTEMPTS:-4} )) && return "$rc"
     echo "warning: download of $1 failed (curl exit $rc, attempt $attempt); retrying" >&2
     sleep "$(( attempt * ${CMUX_TUI_DOWNLOAD_BACKOFF_SECONDS:-2} ))"
@@ -1308,6 +1316,7 @@ local_build_matches() {
 # sha256, or `none` when that build published none, in <dir>/<file>.sha256.
 fetch_tree_companion() {
   local key="$1" dir="$2" artifact="$3" file="$4" state owner want temp asset
+  local manifest="${5:-}" manifest_owner="${6:-}"
   state="$dir/$file.sha256"
   asset="cmux-tui-$artifact-$TARGET"
   if [[ -f "$state" ]]; then
@@ -1322,9 +1331,15 @@ fetch_tree_companion() {
     return 0
   fi
   temp="$(mktemp -d "$dir/.$artifact.XXXXXX")"
-  download "$BASE/$owner/manifest.json" "$temp/manifest.json" || {
-    rm -rf "$temp"; echo "error: could not download $BASE/$owner/manifest.json" >&2; exit 1; }
-  want="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["binaries"].get(sys.argv[2]) or "none")' "$temp/manifest.json" "$asset")"
+  if [[ -n "$manifest" ]]; then
+    [[ "$manifest_owner" == "$owner" ]] || {
+      rm -rf "$temp"; echo "error: tree $key source changed during companion fetch" >&2; exit 1; }
+  else
+    manifest="$temp/manifest.json"
+    download "$BASE/$owner/manifest.json" "$manifest" || {
+      rm -rf "$temp"; echo "error: could not download $BASE/$owner/manifest.json" >&2; exit 1; }
+  fi
+  want="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["binaries"].get(sys.argv[2]) or "none")' "$manifest" "$asset")"
   if [[ "$want" == none ]]; then
     rm -rf "$temp"
     rm -f "$dir/$file"
@@ -1557,7 +1572,9 @@ fetch_tree_acpmux() {
     exit 1
   }
   mv -f "$temp_dir/source.json" "$source_file"
-  fetch_tree_companions "$key" "$dir" acpmux
+  # The manifest above already attests this tree. Use that same snapshot
+  # for the companion digest, avoiding another network request.
+  fetch_tree_companion "$key" "$dir" acpmux acpmux "$temp_dir/manifest.json" "$owner"
   [[ -x "$dir/acpmux" && -f "$dir/acpmux.sha256" && "$(cat "$dir/acpmux.sha256")" != none ]] || {
     echo "error: tree $key has no verified acpmux companion" >&2
     exit 1
@@ -1576,7 +1593,7 @@ fetch_tree_acpmux() {
     x86_dir="$(tree_dir "$key")"
     mkdir -p "$x86_dir"
     cp -f "$source_file" "$x86_dir/source.json"
-    fetch_tree_companion "$key" "$x86_dir" acpmux acpmux
+    fetch_tree_companion "$key" "$x86_dir" acpmux acpmux "$temp_dir/manifest.json" "$owner"
     TARGET="$GATE_TARGET"
     if [[ -x "$x86_dir/acpmux" && "$(cat "$x86_dir/acpmux.sha256")" != none ]]; then
       echo "using attested same-tree x86_64 acpmux companion: $x86_dir/acpmux"
@@ -1867,6 +1884,62 @@ resolve_tree_commit() {
   manifest_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["binaries"].get(sys.argv[2], ""))' "$temp_dir/manifest.json" "cmux-tui-$TARGET")"
   [[ "$manifest_sha" == "$published" ]] || {
     echo "error: commit $commit published cmux-tui-$TARGET $manifest_sha, not tree $key's $published" >&2; exit 1; }
+  if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" == 1 ]] && ! manifest_has_universal_darwin "$temp_dir/manifest.json"; then
+    local pub_sha wait_seconds poll check_every deadline next_check state misses=0
+    pub_sha="${CMUX_TUI_TREE_PUBLISHER_SHA:-$(git -C "$repo_root" rev-parse HEAD)}"
+    wait_seconds="${CMUX_TUI_TREE_WAIT_SECONDS:-2700}"
+    poll="${CMUX_TUI_TREE_POLL_SECONDS:-20}"
+    check_every="${CMUX_TUI_TREE_RUN_CHECK_SECONDS:-300}"
+    [[ "$wait_seconds" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_WAIT_SECONDS must be whole seconds" >&2; exit 2; }
+    [[ "$poll" =~ ^[1-9][0-9]*$ ]] || { echo "error: CMUX_TUI_TREE_POLL_SECONDS must be positive whole seconds" >&2; exit 2; }
+
+    resolve_exact_universal_ready() {
+      if [[ "$pub_sha" =~ ^[0-9a-f]{40}$ ]] && verify_commit_manifest_universal "$pub_sha" "$temp_dir"; then
+        commit="$pub_sha"
+        return 0
+      fi
+      if verify_published_key "$published_key" "$temp_dir" && [[ "$verified_commit" =~ ^[0-9a-f]{40}$ ]]; then
+        commit="$verified_commit"
+        return 0
+      fi
+      return 1
+    }
+
+    if ! resolve_exact_universal_ready; then
+      if (( wait_seconds == 0 )); then
+        echo "error: tree $published_key (commit $commit) has no universal (arm64 + x86_64) cmux-tui manifest and CMUX_TUI_TREE_WAIT_SECONDS=0" >&2
+        exit 1
+      fi
+      state="$(universal_artifacts_wait_state "$pub_sha")"
+      if [[ "$state" != active && "$state" != unknown && -z "$(active_publisher_for_key "$published_key")" ]]; then
+        echo "error: tree $published_key (commit $commit) has no universal (arm64 + x86_64) cmux-tui manifest and no cmux-tui artifacts run is publishing it ($state)" >&2
+        exit 1
+      fi
+      echo "waiting up to ${wait_seconds}s for universal (arm64 + x86_64) cmux-tui manifest of tree $published_key (commit ${pub_sha:0:12}, artifacts runs: $state)" >&2
+      deadline=$((SECONDS + wait_seconds))
+      next_check=$((SECONDS + check_every))
+      while ! resolve_exact_universal_ready; do
+        if (( SECONDS >= deadline )); then
+          echo "error: timed out after ${wait_seconds}s waiting for universal (arm64 + x86_64) cmux-tui manifest of tree $published_key" >&2
+          exit 1
+        fi
+        if (( SECONDS >= next_check )); then
+          state="$(universal_artifacts_wait_state "$pub_sha")"
+          if [[ "$state" != active && "$state" != unknown && -z "$(active_publisher_for_key "$published_key")" ]]; then
+            misses=$((misses + 1))
+            if (( misses >= 2 )); then
+              echo "error: cmux-tui artifacts run for tree $published_key ended without publishing a universal (arm64 + x86_64) manifest ($state)" >&2
+              exit 1
+            fi
+          else
+            misses=0
+          fi
+          next_check=$((SECONDS + check_every))
+        fi
+        sleep "$poll"
+      done
+    fi
+  fi
   echo "resolved cmux-tui tree $(tree_source_label "$published_key" "$key")" >&2
   echo "$commit"
 }

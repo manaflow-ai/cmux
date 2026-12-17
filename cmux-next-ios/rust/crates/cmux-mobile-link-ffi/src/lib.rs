@@ -20,10 +20,13 @@ mod chief_order;
 mod classic_leftovers;
 mod close_landing;
 mod link_side;
+mod personal_rows;
 mod repair_notes;
 mod send_outbox;
+mod sidebar_doc;
 mod terminal_chat;
 mod terminal_prediction;
+mod terminal_size_claim;
 mod vnc;
 mod workspaces_list;
 
@@ -31,13 +34,19 @@ pub use browser::{BrowserFrame, BrowserObserver, BrowserStats, BrowserStream};
 pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover};
 pub use close_landing::{ClosedTabPlace, close_landing_tab};
 pub use link_side::{LinkOpenSide, link_open_side};
+pub use personal_rows::{PersonalRowsFollower, PersonalRowsStep, personal_rows_follower};
 pub use send_outbox::{
     OutboxChange, OutboxPlan, OutboxRow, SendFailure, SendFailureKind, SendOutbox, WAIT_LIMIT_MS,
 };
+pub use sidebar_doc::{SidebarDocFollower, SidebarDocStep, sidebar_doc_follower};
 pub use terminal_chat::{
     TabFace, TerminalChatCandidate, TerminalChatFaces, TerminalChatFacts, TerminalChatSwap,
 };
 pub use terminal_prediction::{PredictedGlyph, PredictionLayout, TerminalPrediction};
+pub use terminal_size_claim::{
+    TerminalSizeClaimState, TerminalSizeClaimUpdate, terminal_size_claim_default_delay_ms,
+    terminal_size_claim_update,
+};
 pub use vnc::{VncJsonError, vnc_json};
 pub use workspaces_list::{
     ListDocReply, ListFrame, ListIndexPath, ListItemMove, ListMac, ListMacState, ListRow, ListRowInput,

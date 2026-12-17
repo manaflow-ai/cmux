@@ -25861,6 +25861,114 @@
           "isTargetDescription" : false,
           "isTargetName" : false,
           "kind" : "string",
+          "name" : "app",
+          "suggestions" : null,
+          "title" : "App"
+        },
+        {
+          "isAskedInPalette" : false,
+          "isRequired" : false,
+          "isSuppliedByTarget" : false,
+          "isTargetDescription" : false,
+          "isTargetName" : false,
+          "kind" : {
+            "int" : {
+              "max" : 4294967295,
+              "min" : 1
+            }
+          },
+          "name" : "window",
+          "suggestions" : null,
+          "title" : "Window ID"
+        },
+        {
+          "isAskedInPalette" : false,
+          "isRequired" : false,
+          "isSuppliedByTarget" : false,
+          "isTargetDescription" : false,
+          "isTargetName" : false,
+          "kind" : "string",
+          "name" : "device",
+          "suggestions" : null,
+          "title" : "Device"
+        }
+      ],
+      "category" : "tab",
+      "cliName" : "app-pane open",
+      "computed" : {
+        "canonical_action_id" : "appPane.open",
+        "cli" : true,
+        "default_aliases" : [
+
+        ],
+        "is_palette_visible" : true,
+        "palette_family" : null,
+        "palette_suggestion_rank" : null,
+        "palette_tier" : "standard"
+      },
+      "defaultChord" : null,
+      "defaultShortcut" : null,
+      "description" : "Shows one app window live in a new pane tab: its picture at the display's rate, and your keyboard and mouse go to that window's app in the background, so your pointer and front app stay yours. --app takes an app's name or bundle id (its frontmost window) or a window title; --window takes an id from `cmux app-pane list`. Without --device the window is this Mac's; --device names another of your Macs as `tab new-mac-screen` does, with --window.",
+      "focuses" : false,
+      "group" : "TabActionCatalog",
+      "hint" : null,
+      "id" : "appPane.open",
+      "isDebugOnly" : false,
+      "isDestructive" : false,
+      "isGlobalHotKey" : false,
+      "isPersonOnly" : false,
+      "keywords" : [
+        "app",
+        "app pane",
+        "window",
+        "embed",
+        "embed app",
+        "show app",
+        "this mac",
+        "application",
+        "doom",
+        "textedit"
+      ],
+      "mainMenu" : null,
+      "opensWorkspaceContent" : false,
+      "paletteTarget" : null,
+      "paletteTargetSource" : null,
+      "requires" : [
+
+      ],
+      "shortcutFamily" : null,
+      "shortcutLabel" : null,
+      "startsTerminal" : false,
+      "surfacePlan" : {
+        "cli" : "offered",
+        "contextMenuExemption" : null,
+        "contextMenus" : [
+
+        ],
+        "mcpExemption" : null,
+        "palette" : "offered"
+      },
+      "surfaces" : [
+        "palette"
+      ],
+      "symbol" : "macwindow",
+      "targets" : [
+        "pane"
+      ],
+      "title" : "Open App in Pane…",
+      "waitsForKeyedCreate" : false,
+      "waitsForPerson" : false,
+      "waitsForResult" : false
+    },
+    {
+      "arguments" : [
+        {
+          "isAskedInPalette" : false,
+          "isRequired" : false,
+          "isSuppliedByTarget" : false,
+          "isTargetDescription" : false,
+          "isTargetName" : false,
+          "kind" : "string",
           "name" : "device",
           "suggestions" : null,
           "title" : "Device"
@@ -79074,6 +79182,24 @@
           "name" : "signedInRole",
           "suggestions" : null,
           "title" : "Signed-in Guests"
+        },
+        {
+          "isAskedInPalette" : false,
+          "isRequired" : false,
+          "isSuppliedByTarget" : false,
+          "isTargetDescription" : false,
+          "isTargetName" : false,
+          "kind" : "string",
+          "name" : "team",
+          "suggestions" : {
+            "allowsMultiple" : false,
+            "otherTitle" : null,
+            "pinned" : [
+
+            ],
+            "source" : "cloudTeams"
+          },
+          "title" : "Team"
         }
       ],
       "category" : "agents",
@@ -79091,7 +79217,7 @@
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
-      "description" : "Makes a guest link to an agent chat (--target tab:<id>, --surface N, else the chat that runs the command, else the focused chat): the guest sees the chat as you do, including command output and the agent's reasoning, and each message they send waits for you. --ttl (seconds, or 30m, 24h, 7d; default 24h) and --uses (1 to 8; default 1). --role (view or talk) gives the link a role; a guest who opens it without signing in only watches either way. --signed-in-role (talk, the default, or view) says whether a guest signed in to cmux may also send. `cmux share chat --view-only` sends both as view: a link where nobody sends. Returns share_id, url (null when no share service is configured), expires_at (ms), uses_left, session and surface. Errors: share.needs_sign_in, share.room_unreachable (try again), share.room_refused, share.not_a_chat, share.limit.",
+      "description" : "Makes a guest link to an agent chat (--target tab:<id>, --surface N, else the chat that runs the command, else the focused chat): the guest sees the chat as you do, including command output and the agent's reasoning, and each message they send waits for you. --ttl (seconds, or 30m, 24h, 7d; default 24h) and --uses (1 to 8; default 1). --role (view or talk) gives the link a role; a guest who opens it without signing in only watches either way. --signed-in-role (talk, the default, or view) says whether a guest signed in to cmux may also send. `cmux share chat --view-only` sends both as view: a link where nobody sends. --team names a backend team from the Share dialog and always asks the owner to confirm its name and role before minting a scoped token. A team address requires sign-in and cannot combine with --uses or --signed-in-role. Returns share_id, team_id, url (null when no share service is configured), expires_at (ms), uses_left, session and surface. Errors: share.needs_sign_in, share.room_unreachable (try again), share.room_refused, share.not_a_chat, share.limit.",
       "focuses" : false,
       "group" : "AgentShareActionCatalog",
       "hint" : null,
@@ -119178,9 +119304,17 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : "options",
+            "group" : "view",
+            "label" : null,
+            "parent" : null,
+            "rank" : 102,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"

@@ -343,6 +343,81 @@ class NewTabPolicyPin(unittest.TestCase):
         self.assertEqual(green.returncode, 0, green.stdout + green.stderr)
 
 
+
+
+class FastAppFfiOpsScanEquivalence(unittest.TestCase):
+    """Incremental pin diff, batched git reads, and lazy detail parsing stay exact."""
+
+    def setUp(self):
+        self.fixture = PullRequestScope()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.tearDown)
+
+    def _write_ops_fixture(self, rust_body: str, swift_body: str):
+        self.fixture.write(
+            "cmux-tui/crates/cmux-app-ffi/src/lib.rs",
+            rust_body,
+        )
+        self.fixture.write(
+            "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Caller.swift",
+            swift_body,
+        )
+
+    def test_incremental_pin_scan_detects_missing_and_stale_ops(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("check_app_ffi_ops", ROOT / "scripts/cmux-next/check_app_ffi_ops.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        self._write_ops_fixture(
+            'pub fn dispatch(op: &[u8]) { match op { b"alpha_op" => { 1 } _ => 0 }; }\n',
+            'let _ = "alpha_op"\n',
+        )
+        pin_sha = self.fixture.commit("pin base")
+        self.fixture.pin(pin_sha)
+        self.fixture.commit("record pin")
+
+        # 1. Clean: identical to pin
+        rc, findings, meta = mod.check_repo(self.fixture.root, ROOT, check_modified=True)
+        self.assertEqual(rc, 0, findings)
+        self.assertEqual(meta["head_ops"], 1)
+        self.assertEqual(meta["pin_ops"], 1)
+        self.assertEqual(meta["swift_called"], 1)
+
+        # 2. Dirty working tree adds a new op called by Swift -> missing-in-pin detected
+        self._write_ops_fixture(
+            'pub fn dispatch(op: &[u8]) { match op { b"alpha_op" => { 1 } b"beta_op" => { 2 } _ => 0 }; }\n',
+            'let _ = "alpha_op"\nlet _ = "beta_op"\n',
+        )
+        rc, findings, meta = mod.check_repo(self.fixture.root, ROOT, check_modified=False)
+        self.assertEqual(rc, 1)
+        self.assertEqual(meta["head_ops"], 2)
+        self.assertEqual(meta["pin_ops"], 1)
+        self.assertEqual(meta["missing_in_pin"], 1)
+        self.assertTrue(any("beta_op" in f for f in findings), findings)
+
+        # 3. Modifying alpha_op's arm -> stale-in-pin detected with --check-modified
+        self._write_ops_fixture(
+            'pub fn dispatch(op: &[u8]) { match op { b"alpha_op" => { 42 } _ => 0 }; }\n',
+            'let _ = "alpha_op"\n',
+        )
+        rc, findings, meta = mod.check_repo(self.fixture.root, ROOT, check_modified=True)
+        self.assertEqual(rc, 1)
+        self.assertEqual(meta["stale_modified"], 1)
+        self.assertTrue(any("stale-in-pin op 'alpha_op'" in f for f in findings), findings)
+
+        # 4. Tree.read_many matches Tree.read for both working tree and git commit
+        wt_tree = mod.Tree(self.fixture.root, None)
+        git_tree = mod.Tree(self.fixture.root, pin_sha)
+        try:
+            paths = ["cmux-tui/crates/cmux-app-ffi/src/lib.rs", "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Caller.swift"]
+            self.assertEqual(wt_tree.read_many(paths), {k: wt_tree.read(k) for k in paths})
+            self.assertEqual(git_tree.read_many(paths), {k: git_tree.read(k) for k in paths})
+        finally:
+            wt_tree.close()
+            git_tree.close()
+
+
 if __name__ == "__main__":
     unittest.main()
 

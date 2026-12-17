@@ -243,8 +243,11 @@ extension WorkspaceTabsSource {
         closeNoticeClock?.cancel()
         closeNoticeClock = nil
         guard sceneActive, !leavingClosed, !closeNoticeYields, let notice = closeNotice, let lifetime = notice.lifetime else { return }
+        // The sources clock, not the wall: a test advances it, and an overloaded simulators real
+        // seconds would let a notice go before the test reads it (ClosedUnderYouTests, job 152758503617).
+        let clock = clock
         closeNoticeClock = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: lifetime) } catch { return }
+            do { try await clock.sleep(for: lifetime) } catch { return }
             guard let self, self.closeNotice?.id == notice.id else { return }
             withAnimation(CmuxMobileTheme.standard.motion.smooth.animation.unlessReduceMotion) { self.closeNotice = nil }
         }

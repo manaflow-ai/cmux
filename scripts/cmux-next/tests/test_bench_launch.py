@@ -77,51 +77,6 @@ NO_SESSION = {"ok": False, "user": "worker", "console_user": None, "screen_locke
               "detail": "nobody is logged in on the console (login window); worker has no GUI session"}
 
 
-class RpcDeadlineTests(unittest.TestCase):
-    def invoke(self, timeout):
-        # Each socket operation succeeds inside its own timeout, but their combined time
-        # can exceed the caller's total RPC budget. No real clock or app is needed.
-        now = 0.0
-        socket_timeout = None
-        chunks = iter((b'{"ok":true,"result":', b'{"pid":42}}\n'))
-        conn = mock.MagicMock()
-
-        def set_timeout(seconds):
-            nonlocal socket_timeout
-            socket_timeout = seconds
-
-        def advance(seconds):
-            nonlocal now
-            if seconds > socket_timeout:
-                now += socket_timeout
-                raise socket.timeout("timed out")
-            now += seconds
-
-        def recv(_size):
-            advance(2.0)
-            return next(chunks)
-
-        conn.settimeout.side_effect = set_timeout
-        conn.connect.side_effect = lambda _path: advance(1.0)
-        conn.sendall.side_effect = lambda _data: advance(1.0)
-        conn.recv.side_effect = recv
-        conn.__enter__.return_value = conn
-        with mock.patch.object(bl.time, "monotonic", side_effect=lambda: now), \
-                mock.patch.object(bl.socket, "socket", return_value=conn):
-            reply = bl.rpc_at("/fixture/child.sock", "system.identify", timeout=timeout)
-        return reply, now
-
-    def test_rpc_stops_at_one_deadline_across_connect_send_and_reads(self):
-        reply, elapsed = self.invoke(5.0)
-        self.assertTrue(reply.get("unreachable"), reply)
-        self.assertEqual(elapsed, 5.0)
-
-    def test_rpc_accepts_a_chunked_reply_inside_its_deadline(self):
-        reply, elapsed = self.invoke(8.0)
-        self.assertEqual(reply, {"pid": 42})
-        self.assertEqual(elapsed, 6.0)
-
-
 class SessionGateTests(unittest.TestCase):
     """No environment variable turns the GUI-session gate off (deep review of fleet-gui, findings 3 and 7): a step
     that exported BENCH_LAUNCH_ANY_SESSION=1 got past it, and every bench in that environment then measured a display

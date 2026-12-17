@@ -60,7 +60,7 @@ mod ranks;
 use ranks::LINGER;
 pub(crate) use ranks::STARVE_AFTER;
 pub use ranks::{ABSOLUTE_RANKS, GUARD_SHARE_ENV, GUARD_SHARE_PERCENT, STRICT_RANKS, UNRANKED};
-use ranks::{GUARD_MAX, GuardShare, Holders, VTIME_SCALE, rank_of, weight_of};
+use ranks::{GUARD_MAX, GuardShare, Holders, TransferShare, VTIME_SCALE, rank_of, weight_of};
 
 /// Pacing gain over the measured rate (the usual slow-start pacing ratio).
 const GAIN: f64 = 2.0;
@@ -628,6 +628,10 @@ pub(crate) struct Pacer {
     /// Ranks by TCP port, either end's ([`Pacer::set_port_rank`]). Empty: every connection
     /// is [`UNRANKED`], and nothing is held for rank.
     port_ranks: Vec<(u16, u8)>,
+    /// Whether the connection [`Self::pop_connection`] last took a packet from is ranked
+    /// after the unranked ones: a transfer's stream, which leaves as bulk even while it is
+    /// slow enough to go with the interactive ones ([`Self::pop_classified`]).
+    last_was_transfer: bool,
     /// The virtual time of the weighted connection that sent last: where one that had
     /// nothing to send starts from.
     vclock: u64,
@@ -635,6 +639,10 @@ pub(crate) struct Pacer {
     guard: u64,
     /// The share those bytes are banked at ([`GUARD_SHARE_PERCENT`]).
     guard_share: GuardShare,
+    /// Bytes banked for the weighted ranks the strict ranks hold.
+    transfers: u64,
+    /// The share those bytes are banked at ([`ranks::TRANSFER_SHARE_PERCENT`]).
+    transfer_share: TransferShare,
 }
 
 impl Pacer {
@@ -989,6 +997,12 @@ impl Pacer {
     /// stack emitted that are not TCP, interactive datagrams and connections
     /// are [`Priority::Interactive`], screen datagrams [`Priority::Screen`], paced bulk connections and bulk
     /// datagrams [`Priority::Bulk`].
+    ///
+    /// An interactive connection ranked after the unranked ones (a transfer's stream, by its
+    /// caller's word) leaves as [`Priority::Bulk`] too: it goes when the interactive ones go,
+    /// with bulk's repair. In the input class a slow upload's parity (four per four packets,
+    /// a group closed each pass) took the path it needed to grow out of this class: measured
+    /// on a 1.5 Mbit/s path, 30 to 36 KB/s with twice the bytes of the same upload unranked.
     pub(crate) fn pop_classified(
         &mut self,
         now: Instant,
@@ -1004,7 +1018,10 @@ impl Pacer {
             return Ok(Some((packet, Priority::Interactive)));
         }
         if let Some(packet) = self.pop_connection(now, true) {
-            return Ok(Some((packet, Priority::Interactive)));
+            // A transfer's stream that is slow enough to pass for interactive here still
+            // leaves as bulk ([`Pacer::last_was_transfer`]).
+            let class = if self.last_was_transfer { Priority::Bulk } else { Priority::Interactive };
+            return Ok(Some((packet, class)));
         }
         if let Some(packet) = self.pop_held_ack(now) {
             return Ok(Some((packet, Priority::Interactive)));
@@ -1118,24 +1135,36 @@ impl Pacer {
             .min_by_key(|(_, connection)| {
                 let tier = connection.rank.min(STRICT_RANKS.saturating_add(1));
                 let vtime = if connection.rank > STRICT_RANKS { connection.vtime } else { 0 };
-                let first = connection.held_by(holders) || connection.on_guard(holders);
+                let first = connection.held_by(holders)
+                    || connection.on_guard(holders)
+                    || connection.on_share(holders);
                 (!first, tier, vtime, connection.queue.len())
             })
             .map(|(flow, _)| *flow)?;
         let ranked = !self.port_ranks.is_empty();
         let connection = self.connections.get_mut(&flow)?;
+        self.last_was_transfer = connection.rank > UNRANKED;
         let on_guard = connection.on_guard(holders);
+        let on_share = connection.on_share(holders);
         let mut packet = connection.queue.pop_front()?;
         if on_guard {
             self.guard = self.guard.saturating_sub(packet.len() as u64);
+        } else if on_share {
+            self.transfers = self.transfers.saturating_sub(packet.len() as u64);
         } else if !interactive
             && holders.strict == Some(connection.rank)
             && connection.rank > ABSOLUTE_RANKS
         {
-            // What the holder sends banks the held strict ranks their part; with none
-            // waiting nothing is banked.
-            self.guard = if holders.strict_waits {
-                (self.guard + self.guard_share.banked(packet.len() as u64)).min(GUARD_MAX)
+            // What the holder sends banks the held strict ranks and the weighted ranks their
+            // parts, both out of its own; with none of a kind waiting nothing is banked for it.
+            let (guard, transfers) = ranks::banked(
+                packet.len() as u64,
+                holders.strict_waits.then_some(self.guard_share),
+                holders.weighted_waits.then_some(self.transfer_share),
+            );
+            self.guard = if holders.strict_waits { (self.guard + guard).min(GUARD_MAX) } else { 0 };
+            self.transfers = if holders.weighted_waits {
+                (self.transfers + transfers).min(GUARD_MAX)
             } else {
                 0
             };

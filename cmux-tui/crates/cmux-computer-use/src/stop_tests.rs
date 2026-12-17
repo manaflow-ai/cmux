@@ -199,14 +199,19 @@ fn session_grant_is_scoped_and_revocation_requires_fresh_approval() {
     assert!(!first.is_error, "{:?}", first.body);
     assert_eq!(d.events().len(), 1);
 
+    // s1 leaves the window (its lease ends), so s2 meets the approval gate,
+    // not the lease: the grant of s1 must not reach it.
+    assert!(e.leases().release("1", "s1"));
     let peer = e.call(&ctx("s2", "b"), "click", &args);
-    assert_eq!(peer.code.as_deref(), Some("approval_unavailable"));
+    assert_eq!(peer.code.as_deref(), Some("approval_unavailable"), "{:?}", peer.body);
     assert_eq!(d.events().len(), 1);
     assert!(!e.sessions().has_grant("s2", "com.apple.Safari"));
+    // A refused call keeps no lease: it never acted on the window.
+    assert!(e.leases().of_session("s2").is_empty());
 
     e.revoke_sessions();
     assert!(!e.sessions().has_grant("s1", "com.apple.Safari"));
     let revoked = e.call(&ctx("s1", "c"), "click", &args);
-    assert_eq!(revoked.code.as_deref(), Some("approval_unavailable"));
+    assert_eq!(revoked.code.as_deref(), Some("approval_unavailable"), "{:?}", revoked.body);
     assert_eq!(d.events().len(), 1);
 }
