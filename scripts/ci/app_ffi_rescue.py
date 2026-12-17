@@ -57,7 +57,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deadline_http  # noqa: E402
 
 BUILD_JOB = "build xcframework"
-RESCUE_MINUTES = 20.0  # coordinator (claude-sr2-coord), 2026-11-17: "If still unplaced after 20 min, it goes to Blacksmith"
+RESCUE_MINUTES = 20.0  # coordinator, 2026-11-17: "If still unplaced after 20 min, it goes to Blacksmith"
 WATCH_MINUTES = 100.0  # the build's own wait in its concurrency group plus RESCUE_MINUTES, bounded
 POLL_S = 120.0  # at most WATCH_MINUTES * 60 / POLL_S (50) reads of one jobs page per run
 # A watch that cannot read its jobs cannot rescue either: the dispatch and the cancel spend the same GITHUB_TOKEN
@@ -211,9 +211,6 @@ def watch(env: Mapping[str, str], api: Callable[..., Any] = _api, clock: Callabl
                 waited = (now - queued_since) / 60
                 stuck_on = list((build_job(jobs) or {}).get("labels") or [])
                 inputs = rescue_inputs(switch, stuck_on, env, tried_pools(env.get("RESCUE_TRIED")))
-                if inputs is not None and env.get("FFI_UNIVERSAL") == "true":
-                    # A stable release's universal run stays universal when rescued (app-ffi-release.yml ARM64 ONLY).
-                    inputs["universal"] = "true"
                 if inputs is None:
                     out(f"::warning::{BUILD_JOB} queued {waited:.0f} min with no runner on {', '.join(stuck_on)}; "
                         f"vars.CI_BLACKSMITH_MACOS is `{switch}` and no untried owned pool is set (named: "

@@ -7,7 +7,7 @@ invocation against the grammar of the Rust cmux CLI (cmux-tui):
 
 * `cmux browser <tab_…|page> VERB …` drives a browser tab of the app
   (cli/app/page.rs parse_page); VERB must be one of PAGE_VERBS.
-* `cmux browser right VERB …` drives the browser right of the Home chat
+* `cmux browser right VERB …` drives the browser right of the caller's own chat
   (cli/app/right.rs parse); VERB must be one of RIGHT_VERBS (PAGE_VERBS plus
   `release`).
 * `cmux browser <browser_…> VERB …` drives a daemon browser (cli/command.rs
@@ -73,7 +73,7 @@ UI_ACTIONS = frozenset(
         "delete-site-data", "import-cookies", "new-profile", "screenshot-page",
         "screenshot-section", "show-javascript-console", "split-down", "split-right",
         "toggle-design-mode", "toggle-developer-tools", "toggle-focus-mode",
-        "toggle-react-grab", "zoom-in", "zoom-out",
+        "zoom-in", "zoom-out",
     }
 )
 
@@ -543,6 +543,23 @@ def _metadata_errors(root: Path) -> list[str]:
     return errors
 
 
+def _skill_reference_errors(root: Path) -> list[str]:
+    """Check explicit named skill dependencies in the browser's active guidance."""
+    skill = root / "skills" / "cmux-browser"
+    pattern = re.compile(r"`(cmux-[a-z0-9]+(?:-[a-z0-9]+)*)`\s+skill\b")
+    errors: list[str] = []
+    for path in (skill / "SKILL.md", skill / "AGENTS.md", skill / "agents" / "openai.yaml"):
+        if not path.is_file():
+            continue  # _metadata_errors reports required files that are missing.
+        text = path.read_text(encoding="utf-8")
+        for match in pattern.finditer(text):
+            name = match.group(1)
+            if not (root / "skills" / name / "SKILL.md").is_file():
+                line = text.count("\n", 0, match.start()) + 1
+                errors.append(f"{path}:{line}: referenced skill {name!r} has no canonical SKILL.md")
+    return errors
+
+
 def _template_errors(root: Path) -> list[str]:
     template_root = root / "skills" / "cmux-browser" / "templates"
     errors: list[str] = []
@@ -560,6 +577,7 @@ def _template_errors(root: Path) -> list[str]:
 
 def validate_repository(root: Path) -> list[str]:
     errors = _metadata_errors(root) + _mirror_errors(root) + _template_errors(root)
+    errors.extend(_skill_reference_errors(root))
     files = _skill_files(root)
     commands, parse_errors = browser_commands(shell_examples(files))
     errors.extend(parse_errors)

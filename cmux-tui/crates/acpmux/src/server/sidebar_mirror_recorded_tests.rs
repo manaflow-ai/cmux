@@ -99,7 +99,7 @@ const V1_ROW_FIELDS: &[&str] = &[
 ];
 
 fn fixtures_dir() -> PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    std::path::Path::new(crate::manifest_dir())
         .join("../../../Packages/macOS/CmuxNext/Tests/Fixtures/AgentListStream")
 }
 

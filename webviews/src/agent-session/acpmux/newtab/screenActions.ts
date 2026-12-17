@@ -1,6 +1,7 @@
 // The new tab screen's actions as host requests (plans/cmux-next/new-tab.md section 5). An agent
 // row starts the chat in this page; everything else asks the host to replace the tab.
 import type { AllChatsPage } from "./allChatsListModel";
+import type { ComposerAttachment } from "../attachments";
 import type { NewTabOpenHow, NewTabScreenActions } from "./NewTabScreen";
 import { savedEnvironmentHost } from "../environments";
 import { cloudMachineForRegistry } from "../cloudMachines";
@@ -24,7 +25,7 @@ export function newTabScreenActions(deps: {
   /// the host named. Never the inherited folder: a fresh workspace's page sits at `~` (cx-nn3e).
   chatCwd?: string;
   /// The page leaves the new tab screen (it becomes a chat).
-  leave(): void;
+  leave(sent?: { text: string; attachments: ComposerAttachment[] }): void;
   selectSession(sessionId: string): void;
   showAllChats(): void;
   /// Runs a shell mode command in the chat the page becomes, in `cwd` (shell/shellRuns.ts).
@@ -44,8 +45,6 @@ export function newTabScreenActions(deps: {
   /// Captures the page/selection owning this attempt, before any asynchronous work.
   startScope?(allowReconnect: boolean): () => boolean;
   peerCloudRegistry?(peer: string): string | undefined;
-  clearError?(): void;
-  showError?(error: unknown): void;
 }): NewTabScreenActions {
   const { callNative, cwd } = deps;
   const ignore = (result: Promise<unknown>) => void result.catch(() => undefined);
@@ -95,7 +94,7 @@ export function newTabScreenActions(deps: {
           if (text && deps.holdsSend?.(text, !peer && deps.startsHere?.() !== false)) return reject(startCancelled());
           // In the folder the chat starts in, which the next New Tab there reads; a chat on another
           // machine names that machine's agents, so this Mac's new chats keep theirs.
-          if (!peer && deps.startsHere?.() !== false) remember(harness, model, folder);
+          if (!peer) remember(harness, model, folder);
           // The screen owns its draft and machine pick until the start succeeds. A rejected start
           // must not unmount it; its caller displays the refusal beside the unchanged field.
           const opened = callNative("chat.new", {
@@ -119,7 +118,7 @@ export function newTabScreenActions(deps: {
                   const accepted = () => {
                     if (taken || !current()) return;
                     taken = true;
-                    deps.leave();
+                    deps.leave({ text, attachments: attachments ?? [] });
                   };
                   // Until acpmux takes it, a failed send preflight still belongs to this field.
                   await callNative("chat.send", { ...message, expectedSessionId: started, accepted });
@@ -135,9 +134,9 @@ export function newTabScreenActions(deps: {
           // The switch's queue holds the prompt as the chat's first row, "Starting Claude Code…"
           // (harnessSwitch.ts), and hands it back to the chat's composer if the start fails. So the
           // page becomes that chat at once, never after the start: a busy daemon can take a minute
-          // and a half to give a harness session (Leo 2026-10-30: "I TSHOULDN'T FUCKING MATTER IF
-          // MY COMPUTER IS LOADED" / "I SHOULD BE ALWAYS ABLE TO SATRT NEW FUCKGN CHATS").
-          if (asks) deps.leave();
+          // and a half to give a harness session (Leo 2026-10-30: "I tshouldn't matter if
+          // my computer is loaded" / "I should be always able to satrt new chats").
+          if (asks) deps.leave({ text, attachments: attachments ?? [] });
           const accepted = opened.then((started) => {
             if (!current()) throw startCancelled();
             if (started) {
@@ -160,29 +159,6 @@ export function newTabScreenActions(deps: {
           else start(picked);
         } else start(deps.chatCwd);
       });
-    },
-    onFixFromLink: (url, selectedCwd, harness, model) => {
-      const current = deps.startScope?.(false) ?? (() => true);
-      deps.clearError?.();
-      return callNative("chat.fix_from_link", {
-        url,
-        ...(selectedCwd ? { cwd: selectedCwd } : {}),
-        ...(harness ? { harness } : {}),
-        ...(model ? { model } : {}),
-      })
-        .then((result) => {
-          if (!current()) throw startCancelled();
-          const sessionId =
-            result && typeof result === "object" && typeof (result as { sessionId?: unknown }).sessionId === "string"
-              ? (result as { sessionId: string }).sessionId
-              : undefined;
-          // l10n-allow: internal transport shape failure; the user sees the host error surface.
-          if (!sessionId) throw new Error("fix-from-link did not return a session");
-          deps.selectSession(sessionId);
-        })
-        .catch((error) => {
-          if (!isStartCancelled(error)) deps.showError?.(error);
-        });
     },
     savedEnvironments: savedEnvironmentHost(callNative),
     onOpen: (url, how) => {

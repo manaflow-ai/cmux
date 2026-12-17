@@ -67,6 +67,29 @@ import Testing
         #expect(!MarkdownDocument(parsing: "It costs $5 and $6 today").needsWebRenderer)
     }
 
+    /// An acpmux notice's command line (Aziz's phone, 2026-12-14): `W=$PWD; F=...; S=$(mktemp -d)` drew from
+    /// `PWD;` to `delay_u` as italic math, and sent the whole card to the web renderer.
+    @Test func shellLinesAreNotMath() {
+        let notice = "it runs as bash -o pipefail -c 'set -uo pipefail; W=$PWD; F=cmux-tui/crates/cmux-wg/src/delay_window.rs; "
+            + "S=$(mktemp -d); cp bench-variants/before.rs bench-variants/v2.rs $S/ || exit 5; cmp -s $S/v2.rs $S/before.rs && exit 7"
+        #expect(!MarkdownDocument(parsing: notice).needsWebRenderer)
+        #expect(!MarkdownDocument(parsing: "export PATH=$HOME/bin:$PATH and $HOME/x$ too").needsWebRenderer)
+        #expect(!MarkdownDocument(parsing: "run `echo $a$b` then `x=$y$`").needsWebRenderer)
+        #expect(!MarkdownDocument(parsing: "a $x && y$ b").needsWebRenderer)
+    }
+
+    @Test func formulasStillAreMath() {
+        #expect(MarkdownDocument(parsing: "where $n$ is the count").needsWebRenderer)
+        #expect(MarkdownDocument(parsing: "so $a_1 + a_2$ holds").needsWebRenderer)
+        #expect(MarkdownDocument(parsing: "and $\\frac{a}{b}$ too").needsWebRenderer)
+        #expect(MarkdownDocument(parsing: "the ratio $x/y$ stays").needsWebRenderer)
+        // A capital and a subscript, or two capitals, are a formula's (verifier 001, P5).
+        #expect(MarkdownDocument(parsing: "let $A_1$ be").needsWebRenderer)
+        #expect(MarkdownDocument(parsing: "the series $X_t$ grows").needsWebRenderer)
+        #expect(MarkdownDocument(parsing: "the segment $AB$ here").needsWebRenderer)
+        #expect(!MarkdownDocument(parsing: "cd $PWD$ now").needsWebRenderer)
+    }
+
     @Test func unclosedDisplayMathStaysSource() {
         let doc = MarkdownDocument(parsing: "$$\nT = \\frac{a")
         if case .code("tex", _, false) = doc.blocks.first?.kind {} else { Issue.record("expected tex source") }
@@ -116,9 +139,9 @@ import Testing
         )
         mock.chunkSize = 4000
         let store = AgentChatStore(source: mock)
-        await yieldUntil { !(store.turns.isEmpty) }
+        while store.turns.isEmpty { await Task.yield() }
         store.send(prompt: "go")
-        await yieldUntil { !(store.pendingPermission == nil) }
+        while store.pendingPermission == nil { await Task.yield() }
         let permission = try #require(store.pendingPermission)
         store.clientError = "Approve this on your Mac. A phone can only decline."
         store.respond(to: permission.request, option: permission.request.options.last)
@@ -138,20 +161,20 @@ import Testing
             return mock
         }
         let codex = AgentChatStore(source: session("codex"))
-        await yieldUntil { !(codex.turns.isEmpty) }
+        while codex.turns.isEmpty { await Task.yield() }
         // Everything replayed in one step: history done, the waiting turn up, its ask pending.
         #expect(codex.turns.dropLast().allSatisfy { $0.status == .completed })
         #expect(codex.turns.last?.prompt == "Resolve merge conflicts")
         let permission = try #require(codex.pendingPermission)
         codex.respond(to: permission.request, option: permission.request.options.first)
-        await yieldUntil { !(codex.isRunning) }
+        while codex.isRunning { await Task.yield() }
         #expect(codex.turns.last?.status == .completed)
 
         let claude = AgentChatStore(source: session("claude"))
-        await yieldUntil { !(claude.turns.isEmpty) }
+        while claude.turns.isEmpty { await Task.yield() }
         let question = try #require(claude.pendingQuestion)
         claude.answer(question, with: AgentQuestionAnswer(selections: ["default": .init(optionIDs: ["webrtc"])]))
-        await yieldUntil { !(claude.isRunning) }
+        while claude.isRunning { await Task.yield() }
         #expect(claude.turns.last?.status == .completed)
     }
 
@@ -162,22 +185,22 @@ import Testing
         )
         mock.chunkSize = 4000
         let store = AgentChatStore(source: mock)
-        await yieldUntil { !(store.turns.isEmpty) }
+        while store.turns.isEmpty { await Task.yield() }
         store.send(prompt: "go")
-        await yieldUntil { !(store.pendingPermission == nil) }
+        while store.pendingPermission == nil { await Task.yield() }
         let permission = try #require(store.pendingPermission)
         store.respond(to: permission.request, option: permission.request.options.first)
-        await yieldUntil { !(store.pendingQuestion == nil) }
+        while store.pendingQuestion == nil { await Task.yield() }
         let question = try #require(store.pendingQuestion)
         store.answer(question, with: AgentQuestionAnswer(selections: [
             "default": .init(optionIDs: ["wireguard"]), "surfaces": .init(optionIDs: ["connection"]),
         ]))
-        await yieldUntil { !(store.isRunning) }
+        while store.isRunning { await Task.yield() }
         let turn = try #require(store.turns.last)
         #expect(turn.status == .completed)
         #expect(turn.changeSet?.files.count == 3)
         #expect(turn.rows.contains { if case .toolGroup = $0 { return true }; return false })
-        #expect(turn.answerMarkdown.contains("WireGuard"))
+        #expect(turn.answerMarkdown.contains("**Built-in** is the default on cellular"))
     }
 
     @Test func groupSummaryWording() {

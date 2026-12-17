@@ -64,11 +64,11 @@ public nonisolated enum BrowserChromeMetric: String, CaseIterable, Sendable {
         switch self {
         case .rowHeight: "Tab pill and omnibar height. Helium: 28."
         case .rowGap: "Gap above the tabs, between tabs and omnibar, and under the omnibar. Helium: 3."
-        case .closeSize: "The tab x's square and icon. Helium: 14 at every density."
-        case .closeCorner: "Corner of the x's hover plate. Helium: 4."
-        case .closeInk: "Side of the x's ink. Helium: 7.83 (its 14 pt icon)."
-        case .closeTrailing: "The x's square to the pill's trailing edge. Helium: 6, or 8 on a tab 32 pt or taller."
-        case .closeHoverOpacity: "Hover fill, percent of black (light) or white (dark); pressed is 2 less, no fade. Helium: 16."
+        case .closeSize: "The tab x's hover square. Matches workspace row controls (2/3 of row height; 20 at Default)."
+        case .closeCorner: "Corner of the x's hover square. Matches workspace row controls (proportional button corner)."
+        case .closeInk: "Icon-pack glyph side of the tab x. Matches workspace row controls."
+        case .closeTrailing: "The x's square to the pill's trailing edge. Even padding inside the tab pill (5 at Default)."
+        case .closeHoverOpacity: "Hover fill % when a theme sets appearance.tabClose.* (pressed is 2 less)."
         case .chipLeading: "Bar edge to the page-info chip. Helium: 2."
         case .textOrigin: "Bar edge to the URL's text. Helium: 31."
         }

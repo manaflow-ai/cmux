@@ -101,10 +101,6 @@ impl Name {
         Ok(Self { workspace: workspace.to_string() })
     }
 
-    pub(crate) fn workspace(&self) -> &str {
-        &self.workspace
-    }
-
     /// `workspaces/<workspace>/git/`.
     pub(crate) fn prefix(&self) -> String {
         format!("workspaces/{}/git/", self.workspace)

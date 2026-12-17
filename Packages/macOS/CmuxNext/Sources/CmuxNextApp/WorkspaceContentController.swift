@@ -5,6 +5,7 @@ import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextHomeEngine
 import CmuxNextLayout
@@ -28,6 +29,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     /// Layout plus the bottom screen bar; what the window shows.
     private(set) lazy var contentView = WorkspaceContentView(layoutView: layoutView, bar: screenBar.view)
     private(set) var emptyView: EmptyWorkspaceView?
+    private lazy var dockEmptyView = DockEmptyView { [weak self] in self?.newFromEmptyState(terminal: $0) } // a dock's empty page
     /// The next stand-in pane's views (New Column, New Row, Cmd-D), made while this workspace shows and its layout is still, parked hidden in its layout.
     private(set) lazy var paneSpare = IdleSpare(owner: "PaneSpare", on: services.mainWork) { [weak self] in self.map { $0.layoutView.parkingSpare(PaneController.Spare(services: $0.services), view: \.view) } }
     private var paneSpareMotion: LayoutOverlaySyncObservation?
@@ -168,12 +170,10 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         _ = contentView
         let fallbackCreate = emptyWorkspaceRepair.create
         emptyWorkspaceRepair.createFirst = { [weak services, weak daemon] key in
-            guard let services, let daemon, let workspace = daemon.store.workspaces.first(where: { $0.key == key }) else { throw DaemonError.notConnected }
+            guard let services, let daemon, let workspace = daemon.store.workspace(key: key) else { throw DaemonError.notConnected }
             // Another machine's empty workspace gets a terminal: its chats start only when asked (cx-k21v).
-            if services.agentTabs.opensFirstPage(on: daemon) {
-                return try await services.agentTabs.openFirstPage(in: workspace, on: daemon, services: services)
-            }
-            return try await fallbackCreate(key)
+            guard services.agentTabs.opensFirstPage(on: daemon) else { return try await fallbackCreate(key) }
+            return try await services.agentTabs.openFirstPage(in: workspace, on: daemon, services: services)
         }
         themeScope.root(contentView); if let parentThemeScope { themeScope.setParent(parentThemeScope) }; services.themes.contentDidShow(self)
         contentView.backgroundMenu = { [weak services, weak self] in
@@ -302,31 +302,32 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         let wasApplying = isApplying
         isApplying = true
         defer { isApplying = wasApplying }
-        if layoutModel.acceptsEdgeDockDrops != appliedTree.edgeDocks { layoutModel.acceptsEdgeDockDrops = appliedTree.edgeDocks }
-        if layoutModel.acceptsRowOps != appliedTree.rows { layoutModel.acceptsRowOps = appliedTree.rows } // no row op without rows-v1 (rows.md step 4)
+        LayoutSizingCoordinator.syncCapabilities(on: layoutModel, daemon: daemon, edgeDocks: appliedTree.edgeDocks, rows: appliedTree.rows)
         layoutModel.apply(screens: result.screens)
         #if DEBUG
         DebugLayoutCounters.notePanes(layoutModel.screens.reduce(0) { $0 + $1.panes.count }, of: self)
         #endif
-        // The view mounts the panes in this turn: a workspace shown now
-        // draws its first frame with them, not one blank frame.
-        layoutView.syncWithModel()
-        updateEmptyState()
-        repairIfEmpty()
-        syncStaleStrips() // a moved tab is in its new pane only before the topology: focus follows it in this turn
-        // The one topology of this apply (mounts and pane snapshots inside it sent none).
-        isApplying = wasApplying
-        sendTopology()
-        isApplying = true
-        layoutView.syncWithModel() // focus the topology landed (a split's pane) rings in this frame
+        updateEmptyState(); repairIfEmpty(); syncStaleStrips()
+        // Coalesce layout sync + topology focus so optimistic creates commit once with the new focus landed.
+        let hasUnindexed = layoutModel.screens.flatMap(\.panes).contains {
+            panes[$0] == nil && handles.panes[$0].map { daemon.store.pane($0) == nil && workspace.pane($0) != nil } == true
+        }
+        if hasUnindexed {
+            layoutView.syncWithModel()
+            isApplying = wasApplying; sendTopology(); isApplying = true
+            layoutView.syncWithModel()
+        } else {
+            isApplying = wasApplying; sendTopology(); isApplying = true
+            let focused = layoutModel.focusedPane, wasMounted = focused.map { panes[$0] != nil } ?? true
+            layoutView.syncWithModel()
+            if !isParked, let focused, !wasMounted, panes[focused] != nil {
+                isApplying = wasApplying; focus.send(.contentPresented(pane: focused.rawValue)); isApplying = true
+            }
+        }
         if HomeDock.revealWhenDocked(workspace, reveal: services.launchReveal) { DebugTimings.markLaunch("home.saved_page_shown") }
     }
 
-    /// Takes the mapping's handles. A pane record a resync rebuilt under the same key keeps its
-    /// controller, which moves to the new record (the echo of an optimistic split updates the
-    /// provisional record in place, so it adopts nothing). True when the focus topology may have
-    /// changed: a controller adopted, or a pane with no controller got a new handle (the
-    /// topology reads its record through the handle). The adoptions send no topology themselves.
+    /// Adopts `next`'s handles, updating existing controllers in place; returns whether focus topology may have changed.
     private func adoptHandles(_ next: LayoutHandleMap) -> Bool {
         let wasApplying = isApplying
         isApplying = true
@@ -344,37 +345,36 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         return moved
     }
 
-    /// A workspace with no pane shows the blank empty page; Return creates the first tab and focuses it when the
-    /// daemon reports the surface. One that is settling (its first tab on the way, or closing) shows nothing, so
-    /// nothing flashes before the tab strip lands or the workspace closes.
+    /// Shows the blank empty page only when no pane exists and empty-workspace repair is not settling.
     private func updateEmptyState() {
         let isEmpty = layoutModel.screens.allSatisfy { $0.panes.isEmpty }
         let shows = isEmpty && !(workspace.key.map { emptyWorkspaceRepair.isSettling($0) } ?? false)
+        if shows, let window = services.windows.controller(for: state.id), window.holdsDock(workspace.id) {
+            dockEmptyView.hideShortcut = services.registry.effectiveShortcut(for: "window.toggleDockRight")?.displayString
+            let edge = window.dockState.pending[workspace.id]?.edge ?? state.docks.edge(of: workspace.id)
+            dockEmptyView.configureChief(title: edge == .right && daemon.isLocal ? HomeStrings.chiefName : nil,
+                conversation: { [weak services] in services.flatMap { TopHomePageView.chief($0.home) } },
+                open: { [weak self] in self?.newFromEmptyState(conversation: $0) })
+            return contentView.showEmpty(dockEmptyView)
+        }
         if shows, emptyView == nil { emptyView = EmptyWorkspaceView(onNew: { [weak self] in self?.newFromEmptyState() }) } // made the first time it shows
         emptyView?.failure = workspace.key.flatMap { emptyWorkspaceRepair.failure($0) }
         contentView.showEmpty(shows ? emptyView : nil)
     }
 
-    private func newFromEmptyState() {
-        guard let key = workspace.key else {
-            services.windows.newWorkspace(in: state)
-            return
-        }
-        emptyWorkspaceRepair.createFirstTab(key) { [weak self] surface in
-            guard let self else { return }
-            expectFocus(on: surface)
-            applyCurrent()
-        }
+    private func newFromEmptyState(terminal: Bool = false, conversation: String? = nil) {
+        guard let key = workspace.key else { services.windows.newWorkspace(in: state); return }
+        emptyWorkspaceRepair.createFirstTab(key, terminal: terminal, conversation: conversation, created: firstTabCreated)
+    }
+
+    private var firstTabCreated: @MainActor (SurfaceID) -> Void {
+        { [weak self] surface in self?.expectFocus(on: surface); self?.applyCurrent() }
     }
 
     /// A lost terminal gets one replacement, focused when it lands. A new empty workspace a window shows opens the New
     /// Tab composer on this Mac, what Return opens there; another machine's keeps the blank page (cx-k21v).
     private func repairIfEmpty() {
-        emptyWorkspaceRepair.check(workspace, opensFirstTab: contentView.window != nil && !contentView.isHiddenOrHasHiddenAncestor && services.agentTabs.opensFirstPage(on: daemon)) { [weak self] surface in
-            guard let self else { return }
-            self.expectFocus(on: surface)
-            self.applyCurrent()
-        }
+        emptyWorkspaceRepair.check(workspace, opensFirstTab: contentView.window != nil && !contentView.isHiddenOrHasHiddenAncestor && services.agentTabs.opensFirstPage(on: daemon), created: firstTabCreated)
     }
 
     /// The local daemon's repair, or the owning Cloud machine's.

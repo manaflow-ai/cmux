@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# cmux-next.yml fast-tier-fleet-mac: "Run the fast tier's Swift suites on the build fleet".
-# Runs on a Linux waiter with the fleet-client action's CMUX_CI_CLIENT (CI_FAST_TIER_FLEET_MAC_ON_LINUX=0: the gateway Mac).
+# cmux-next.yml fast-tier-mac-fleet: "Run the fast tier's Swift suites on the build fleet".
+# Runs on mac-gateway, which the controller places, with the fleet-client action's CMUX_CI_CLIENT.
 # Leo, 2026-11-29 (paraphrased): single-label runners must stop taking over entire Macs; follow CI v2 / RFD 0030.
 # Moved out of the workflow to keep cmux-next.yml under its size budget (tests/test_ci_workflow_file_size.py);
 # the step's env: still sets every input, and the step runs it with `bash -e` as GitHub's default `bash -e {0}`

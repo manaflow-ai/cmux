@@ -854,7 +854,7 @@ export class SeqTerminal {
     while (!this.stopped) {
       try {
         const r = answerOf(await this.dial.request({ protocol: "cmux.protocol/2", type: "request", operation: "terminal.output_read", params: { ...here, terminal: this.terminal, after: String(this.offset), recovery: this.recovery, max_bytes: 1_048_576 } }, 10_000));
-        const read: TerminalRead = { after: this.offset, start: Number(r.start_offset), next: Number(r.next_offset), complete: r.complete === true, snapshot: r.snapshot === true, text: String(r.text ?? "") };
+        const read: TerminalRead = { after: this.offset, start: Number(r.start_offset), next: Number(r.next_offset), ...(r.end_offset !== undefined ? { end: Number(r.end_offset) } : {}), complete: r.complete === true, ...(r.gap === true ? { gap: true } : {}), snapshot: r.snapshot === true, text: String(r.text ?? "") };
         this.reads.push(read);
         this.offset = read.next;
         this.recovery = typeof r.recovery === "string" ? r.recovery : "";
@@ -1285,6 +1285,22 @@ async function machineAtStall(ctx: ChaosContext): Promise<string> {
   return r.stdout.trim().split("\n").join(" | ").slice(0, 8000) || "nothing read";
 }
 
+/** Read the guest's terminal copy without deleting it when the control-plane read is transiently unavailable. */
+export async function readMachineSha256(exec: ChaosExec, guest: string, file: string, budgetMs = 30_000, pauseMs = 1_000): Promise<{ hash: string | null; detail: string; tries: number }> {
+  let tries = 0;
+  let detail = "";
+  for (const until = Date.now() + budgetMs; ;) {
+    tries++;
+    const r = await exec(`${guest}sha256sum ${shq(file)} 2>&1`, 30_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+    const hash = /^([0-9a-f]{64})\s/.exec(r.stdout)?.[1];
+    if (hash) return { hash, detail: "", tries };
+    detail = (r.stdout + r.stderr).trim().slice(-200);
+    if (Date.now() + pauseMs >= until) break;
+    await sleep(pauseMs);
+  }
+  return { hash: null, detail, tries };
+}
+
 async function terminalVerdict(ctx: ChaosContext, term: SeqTerminal | null, startError: string): Promise<LossVerdict> {
   if (!term) return { ok: false, text: `terminal: not started: ${startError}` };
   const count = async () => {
@@ -1294,10 +1310,11 @@ async function terminalVerdict(ctx: ChaosContext, term: SeqTerminal | null, star
   let machineLines = 0;
   for (const until = Date.now() + 90_000; Date.now() < until && machineLines < term.n; await sleep(2_000)) machineLines = await count();
   await term.finish(() => term.lines(), 30_000);
-  // Every line is read: the terminal may end now.
-  const r = await ctx.exec(`sha256sum ${shq(term.file)} 2>&1; ${SeqTerminal.releaseCommand(term.file)}; rm -f ${shq(term.file)} ${shq(`${term.file}.done`)}`, 30_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
-  const machineSha256 = /^([0-9a-f]{64})\s/.exec(r.stdout)?.[1];
-  if (!machineSha256) return { ok: false, text: `terminal: the machine copy could not be read: ${r.stdout.slice(-200)}` };
+  // Read the copy before releasing and deleting it. A transient exec refusal must not erase the evidence before a retry.
+  const machine = await readMachineSha256(ctx.exec, ctx.guest, term.file);
+  await ctx.exec(`${ctx.guest}${SeqTerminal.releaseCommand(term.file)}; rm -f ${shq(term.file)} ${shq(`${term.file}.done`)}`, 30_000).catch(() => undefined);
+  if (!machine.hash) return { ok: false, text: `terminal: the machine copy could not be read${machine.detail ? `: ${machine.detail}` : ""}` };
+  const machineSha256 = machine.hash;
   const v = judgeTerminal({ n: term.n, reads: term.reads, machineSha256, sha256: (t) => createHash("sha256").update(t).digest("hex") });
   return term.error && !v.ok ? { ok: false, text: `${v.text} (last read error: ${term.error})` } : v;
 }
@@ -1687,7 +1704,7 @@ export function judgeLoss(input: { n: number; journal: SeqEvent[]; client: SeqEv
 }
 
 /** One `terminal.output_read` answer: the offset asked for and what came back. */
-export type TerminalRead = { after: number; start: number; next: number; complete: boolean; snapshot?: boolean; text: string };
+export type TerminalRead = { after: number; start: number; next: number; end?: number; complete: boolean; gap?: boolean; snapshot?: boolean; text: string };
 
 /**
  * The terminal's text as the client holds it after `reads` (each asked from the last one's `next_offset`), and what was
@@ -1696,7 +1713,11 @@ export type TerminalRead = { after: number; start: number; next: number; complet
  * projection from offset 0 to the stream's end (terminal.output_read's documented contract, tested in cmux-tui's
  * terminal_host_recovery.rs): `start_offset` 0, below `after`, `complete`, `next_offset` at or past `after`. That one
  * replaces what the client held, as a client of the contract does; it is never appended. Any other start is a skip
- * (later) or a repeat (earlier), and an incomplete window is output past retention.
+ * (later) or a repeat (earlier): a cursor older than what the store keeps starts at the oldest kept byte, so output past
+ * retention is a skip. `complete: false` alone is not a loss: the server answers it whenever output arrived after the
+ * window was cut (`end_offset` past `next_offset`, terminal_exit_wait.rs), which a live terminal does often and more so
+ * as reads catch up after a carrier drop; the next read asks from `next_offset`, and contiguity is checked there. It is a
+ * loss only with `gap` (a reconnect gap: bytes before the window are missing), or on the last read (output never read).
  */
 export function assembleTerminal(reads: TerminalRead[]): { text: string; problems: string[]; snapshots: number } {
   const problems: string[] = [];
@@ -1706,7 +1727,8 @@ export function assembleTerminal(reads: TerminalRead[]): { text: string; problem
     const r = reads[i];
     const want = i === 0 ? 0 : reads[i - 1].next;
     if (r.after !== want) problems.push(`read ${i} asked from ${r.after}, not the last read's end ${want}`);
-    if (!r.complete) problems.push(`read ${i} from ${r.after} was not complete (output past retention)`);
+    if (r.gap === true) problems.push(`read ${i} from ${r.after} followed a reconnect gap (output before it is missing)`);
+    else if (!r.complete && i === reads.length - 1) problems.push(`read ${i} from ${r.after} was the last and not complete: output to ${r.end ?? `past ${r.next}`} was never read`);
     if (r.snapshot === true) {
       if (!r.complete || r.start !== 0 || r.next < 0) problems.push(`read ${i} returned an invalid snapshot projection`);
       else { snapshots += 1; text = r.text; }
@@ -1728,9 +1750,9 @@ export function assembleTerminal(reads: TerminalRead[]): { text: string; problem
  * Whether the client lost terminal output: the reads it made over the carrier (in order, each from the last one's
  * `next_offset`) against the copy the machine's own `tee` kept of the same `seq 1 n`.
  *
- * - every read is contiguous with the one before and complete, or is the ended terminal's snapshot (assembleTerminal):
- *   no byte skipped, none read twice, no retention cut (the terminal output paths have no ReplayGap marker; a skip
- *   shows as a later start or an incomplete window);
+ * - every read is contiguous with the one before, or is the ended terminal's snapshot (assembleTerminal): no byte
+ *   skipped, none read twice, no retention cut (a skip shows as a later start), no reconnect gap, and the last window
+ *   complete;
  * - the numbers the client holds are 1..n, each once, in order, and their sha256 is the machine copy's.
  */
 export function judgeTerminal(input: { n: number; reads: TerminalRead[]; machineSha256: string; sha256: (text: string) => string }): LossVerdict {

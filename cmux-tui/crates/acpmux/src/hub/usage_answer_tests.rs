@@ -147,6 +147,9 @@ fn row(n: usize, step: &str, how: &str, open: &Open, builds: Option<u64>) {
 /// a second open builds nothing and sends no stats, and a change is in the very next open.
 async fn usage_open_at(total: usize) {
     let (hub, peer) = seeded(total);
+    // The stats it sets are a pass's: a real pass, due by the wall clock on a slow host, read
+    // the seeded chats (unprompted, no transcript) as zeros over them. Only the first pass runs.
+    hub.fix_usage_pass_clock_for_test();
     // Warm the closed rows' cached bytes for both paths alike.
     let _ = call(&hub, "_acpmux/sessions", json!({"limit": 1})).await;
 

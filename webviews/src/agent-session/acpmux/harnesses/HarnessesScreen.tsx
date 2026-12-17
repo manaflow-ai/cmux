@@ -1,13 +1,15 @@
+import { loginTerminal } from "../loginTerminal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEscapeCloses } from "../../../ui/escapeDismiss";
 import { AgentMark } from "../../shared/AgentMark";
 import { WaitSpinner } from "../conversation/WaitSpinner";
-import { type HarnessHealth, needsLogin } from "../harnessHealthNoticeModel";
+import { confirmedLogin, discoverAfterInstall, type HarnessHealth } from "../harnessHealthNoticeModel";
 import { type StringKey, useT } from "../i18n";
 import { Icon } from "../icons/Icon";
+import { openModelSettings } from "../links";
 import type { AcpmuxSnapshot } from "../model";
 import type { PickerCatalog } from "../modelCatalogData";
-import { harnessRows, type HarnessRow, type HarnessStatus } from "./harnessRows";
+import { harnessRows, type HarnessRow, type HarnessStatus, setupHarnesses } from "./harnessRows";
 import { HostCommandFailed, runHostCommand } from "./hostCommand";
 import { installFailure, installProgress } from "./installRetry";
 import "./harnesses.css";
@@ -125,7 +127,7 @@ export function HarnessesScreen({
   const installed = useMemo(
     () =>
       catalog.harnesses
-        .filter((entry) => entry.installed && entry.pickable)
+        .filter((entry) => entry.installed && (entry.pickable || entry.unavailable))
         .map((entry) => entry.acpmuxHarness ?? entry.id)
         .join("\n"),
     [catalog],
@@ -163,6 +165,7 @@ export function HarnessesScreen({
     const ids = waiting.split("\n");
     const checked = (id: string) => needsOf[id] ?? id;
     const ends = Date.now() + SIGN_IN_WAIT_MS;
+    let live = true;
     let busy = false;
     const timer = setInterval(() => {
       if (busy) return;
@@ -175,18 +178,23 @@ export function HarnessesScreen({
         ids.map((id) =>
           callNative("harness.health", { id: checked(id), refresh: true })
             .then((reply) => {
-              if (!needsLogin(remember(checked(id), reply)?.auth)) mark(id, undefined);
+              const health = (reply as { health?: HarnessHealth } | null)?.health;
+              if (!live || !confirmedLogin(health, checked(id))) return;
+              remember(checked(id), reply);
+              mark(id, undefined);
             })
             .catch(() => {
-              remember(checked(id), { health: { id: checked(id), auth: "unknown" } });
-              mark(id, undefined);
+              // Keep the last signed-out evidence and retry within the same bounded wait.
             }),
         ),
       ).finally(() => {
         busy = false;
       });
     }, signInPollMs);
-    return () => clearInterval(timer);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
   }, [callNative, mark, needsOf, remember, waiting, signInPollMs]);
   useEscapeCloses(true, onClose);
   /// The harness a row's checks ask about: the one it needs, else its own.
@@ -206,10 +214,17 @@ export function HarnessesScreen({
     void callNative("tab.open", { kind: "browser", text: row.docsUrl, keep: true }).catch(() => undefined);
   /// acpmux looks for harnesses again (PATH and profiles, `rescan`), and the page reads its catalog.
   const rescan = useCallback(
-    async (row: HarnessRow) => {
+    async (row: HarnessRow, installedNow = false) => {
       const id = target(row);
       try {
-        remember(id, await callNative("harness.health", { id, refresh: true, rescan: true }));
+        const read = async () => {
+          const reply = await callNative("harness.health", { id, refresh: true, rescan: true }).catch(() => undefined);
+          const found = (reply as { health?: HarnessHealth } | undefined)?.health;
+          return found?.id === id ? found : undefined;
+        };
+        const result = installedNow ? await discoverAfterInstall(read, () => live.current) : await read();
+        if (!live.current) return;
+        remember(id, { health: result });
         await refreshCatalog?.();
       } catch {
         // The row shows what the catalog says.
@@ -234,7 +249,7 @@ export function HarnessesScreen({
           },
         });
         if (ended === "stopped" || !live.current) return;
-        await rescan(row);
+        await rescan(row, row.status === "notInstalled");
         mark(row.harness, { kind: "done" });
       } catch (error) {
         // The installer's last line becomes plain words (a dropped network, a terminal-only hint
@@ -314,13 +329,10 @@ export function HarnessesScreen({
   const retrySignIn = (row: HarnessRow, login: string) =>
     // Keep the original login command. A health refresh can make the row ready before this button
     // is clicked; routing through act(row) then starts a chat instead of retrying the login.
-    launch(
-      row,
-      "tab.open",
-      { kind: "terminal", text: login, ...inFolder, run: true, keep: true },
-      () => mark(row.harness, { kind: "waiting" }),
-      { retrySignIn: true, login },
-    );
+    launch(row, "tab.open", loginTerminal(login, cwd), () => mark(row.harness, { kind: "waiting" }), {
+      retrySignIn: true,
+      login,
+    });
   const act = (row: HarnessRow) => {
     if (row.status === "signIn" && row.login) {
       // `keep`: the page stays beside the new tab and checks again on return (a page with no chat
@@ -329,6 +341,8 @@ export function HarnessesScreen({
     } else if (row.status === "signIn") {
       // Signed-out evidence without a command must never fall through to Start Chat.
       fix(row).run();
+    } else if (row.status === "notInstalled" && row.harness === "vercel-ai-gateway") {
+      openModelSettings();
     } else if (row.status === "notInstalled" && row.install) {
       runInPlace(row, row.install);
     } else if (row.status === "notInstalled" && row.docsUrl) {
@@ -363,13 +377,17 @@ export function HarnessesScreen({
         ? t("harnesses.signIn")
         : row.status === "signIn"
           ? fix(row).label
-          : row.status === "notInstalled" && row.needs && (row.install || row.docsUrl)
-            ? t("harnesses.installAgent", { name: row.needs.name })
-            : row.status === "notInstalled" && (row.install || row.docsUrl)
-              ? t("harnesses.install")
-              : row.status === "unavailable"
-                ? fix(row).label
-                : undefined;
+          : row.status === "notInstalled" && row.harness === "vercel-ai-gateway"
+            ? t("permission.external.openSettings")
+            : row.status === "notInstalled" && row.needs && (row.install || row.docsUrl)
+              ? t("harnesses.installAgent", { name: row.needs.name })
+              : row.status === "notInstalled" && (row.install || row.docsUrl)
+                ? row.install
+                  ? t("harnesses.install")
+                  : t("harnesses.setupGuide")
+                : row.status === "unavailable"
+                  ? fix(row).label
+                  : undefined;
   return (
     <section className="acpmux-harnesses" aria-label={t("harnesses.title")}>
       <header className="acpmux-harnesses-head">
@@ -388,8 +406,17 @@ export function HarnessesScreen({
           const stuck = finished?.kind === "done" && (row.status === "notInstalled" || row.status === "unavailable");
           // Say what is missing (cmux cannot find it here yet) and offer the one-click fix, Check Again
           // (first-run findings row 3: "Finished, but cmux can't run it yet" had no next step).
+          // A harness acpmux found but cannot run (an update that finished on a CLI its vendor refuses,
+          // Leo, 2026-11-30, on Gemini CLI: "some other bulshit i have no idea") says acpmux's own
+          // reason, never that cmux cannot find a program it found.
           const doing: Progress | undefined = stuck
-            ? { kind: "failed", reason: t("harnesses.installedNotFound", { name: row.needs?.name ?? row.name }) }
+            ? {
+                kind: "failed",
+                reason:
+                  row.status === "unavailable" && row.detail
+                    ? row.detail.split("\n")[0]!
+                    : t("harnesses.installedNotFound", { name: row.needs?.name ?? row.name }),
+              }
             : finished?.kind === "done"
               ? undefined
               : finished;
@@ -414,7 +441,15 @@ export function HarnessesScreen({
                       ? { label: t("harnesses.checkAgain"), run: () => checkAgain(row) }
                       : otherFix
               : undefined;
-          const secondFix = doing?.kind === "failed" && doing.retryInstall ? otherFix : undefined;
+          const setup =
+            (!doing || stuck) &&
+            row.login &&
+            setupHarnesses.has(row.harness) &&
+            (row.status === "ready" || row.status === "unavailable") &&
+            health[row.harness]?.auth !== "signedIn"
+              ? { label: t("harnesses.signIn"), run: () => retrySignIn(row, row.login!) }
+              : undefined;
+          const secondFix = doing?.kind === "failed" && doing.retryInstall ? otherFix : setup;
           const label =
             doing?.kind === "installing" || doing?.kind === "waiting" ? undefined : (failedFix?.label ?? action(row));
           const spinning =

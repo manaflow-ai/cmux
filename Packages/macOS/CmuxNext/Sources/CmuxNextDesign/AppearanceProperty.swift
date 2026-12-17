@@ -22,7 +22,8 @@ public nonisolated enum AppearanceProperty: String, CaseIterable, Sendable {
     /// The levels a person (or agent) may set this property at.
     public var levels: Set<AppearanceLevel> {
         switch self {
-        case .theme: Set(AppearanceLevel.allCases)
+        // A tab has no theme of its own (Lawrence, 2026-12-07: only App Theme and Workspace Theme).
+        case .theme: Set(AppearanceLevel.allCases).subtracting([.tab])
         case .background: [.app, .window, .workspace, .rule, .pane]
         case .tint: [.window, .workspace, .rule, .pane, .tab]
         case .opacity: [.app, .window, .workspace, .pane]

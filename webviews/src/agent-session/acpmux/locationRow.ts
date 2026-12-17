@@ -20,21 +20,24 @@ export function chatHasFirstSend(state: LocationState): boolean {
   );
 }
 
-/// What the pane's host has said about the chat it shows: whether its handshake answered, and
-/// whether it named a new chat (`newSession`, a chat with no session yet).
-export type PaneChat = { handshaken: boolean; newSession: boolean };
+/// What the pane's host has said about the chat it shows: whether its handshake answered, whether
+/// it named a new chat (`newSession`, a chat with no session yet), and whether document-start
+/// context already proved this is a new chat (`injectedNewSession`) before handshake completes.
+export type PaneChat = { handshaken: boolean; newSession: boolean; injectedNewSession?: boolean };
 
 /// Whether the pane knows the chat it shows is one the location strip may be drawn for. A new
-/// chat is known by the handshake's `newSession`, a harness switch's chat by `switching`, and any
-/// other chat by its session arriving in the snapshot (`showsLocationRow` then reads its turns).
-/// Before that the pane may be an existing chat being restored or opened, its agent service still
-/// starting: its snapshot is empty and looks like a new chat's.
-/// Leo (2026-10-30): "WHEN I OPEN UP A FUCKING EXISTING TAB I SHOULDN'T FUCKING SEE CHOOSE PROJECT
-/// CHOOSE ENVIRONMENT AT THE TOP OF THE FFUCKING COMPOSER".
+/// chat is known by document-start `injectedNewSession` or the handshake's `newSession`, a harness
+/// switch's chat by `switching`, and any other chat by its session arriving in the snapshot
+/// (`showsLocationRow` then reads its turns). Before that the pane may be an existing chat being
+/// restored or opened, its agent service still starting: its snapshot is empty and looks like a
+/// new chat's.
+/// Leo (2026-10-30): "When I open up a existing tab I shouldn't see choose project
+/// choose environment at the top of the composer".
 export function paneKnowsNewChat(
   pane: PaneChat,
   state: Pick<AcpmuxSnapshot, "sessionId"> & Partial<Pick<AcpmuxSnapshot, "switching">>,
 ): boolean {
+  if (pane.injectedNewSession) return true;
   if (!pane.handshaken) return false;
   return pane.newSession || Boolean(state.sessionId) || Boolean(state.switching);
 }

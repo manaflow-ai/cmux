@@ -8,6 +8,9 @@ use cmux_json::JsonSet as _;
 /// How long `--no-wait` gives a target that takes the message at once (a session here) to say
 /// whether it steered in, before it prints the delivery id alone.
 const QUICK_WAIT_MS: u64 = 500;
+/// Allow transport overhead beyond the daemon's quick wait, without holding a valid receipt
+/// behind an unresponsive status RPC.
+const QUICK_STATUS_REPLY_MS: u64 = 1_000;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn queue(
@@ -22,19 +25,16 @@ pub(super) async fn queue(
 ) -> Result<()> {
     let mut delivery_id = None;
     let outcome = async {
-        match before_deadline(
-            deadline,
+        match queue_once(
+            client,
             session,
-            queue_once(
-                client,
-                session,
-                text,
-                steer,
-                prompt_id,
-                superseding,
-                json_out,
-                &mut delivery_id,
-            ),
+            text,
+            steer,
+            prompt_id,
+            superseding,
+            json_out,
+            &mut delivery_id,
+            deadline,
         )
         .await
         {
@@ -58,19 +58,16 @@ pub(super) async fn queue(
                         })
                     })
                     .await?;
-                    match before_deadline(
-                        deadline,
+                    match queue_once(
+                        &replacement,
                         session,
-                        queue_once(
-                            &replacement,
-                            session,
-                            text,
-                            steer,
-                            &retry,
-                            superseding,
-                            json_out,
-                            &mut delivery_id,
-                        ),
+                        text,
+                        steer,
+                        &retry,
+                        superseding,
+                        json_out,
+                        &mut delivery_id,
+                        deadline,
                     )
                     .await
                     {
@@ -89,7 +86,7 @@ pub(super) async fn queue(
         let Some(app) = error.downcast_ref::<errors::AppError>() else { return error };
         if app.code != errors::Code::Timeout { return error; }
         let recovery = match &delivery_id {
-            Some(delivery) => format!("Delivery {delivery} is recorded; check it with {} send --status {delivery}, or resend with --prompt-id {} to reuse the same delivery.", crate::cli::entry::program(), prompt_id.id),
+            Some(delivery) => format!("Delivery {delivery} is recorded; check it with {} send --status {delivery}, or resend with --prompt-id {} to reuse the same delivery.", crate::program_name::program(), prompt_id.id),
             None => format!("The prompt may have been accepted; resend with --prompt-id {} to recover its outcome without running it twice.", prompt_id.id),
         };
         let mut data = json!({"resend": true, "recovery": recovery});
@@ -108,13 +105,25 @@ async fn queue_once(
     superseding: bool,
     json_out: bool,
     delivery_id: &mut Option<String>,
+    deadline: Option<tokio::time::Instant>,
 ) -> Result<()> {
     let key = orchestrate::expand_session_key(session)?;
     let request = prompt_id.params(&key, text, steer, None);
-    let queued = match client.request(method::MUX_SEND_QUEUE, json!({"request": request})).await {
+    let queued = match before_deadline(
+        deadline,
+        session,
+        client.request(method::MUX_SEND_QUEUE, json!({"request": request})),
+    )
+    .await
+    {
         Ok(queued) => queued,
         Err(e) if method_not_found(&e) => {
-            return queue_direct(client, &key, text, steer, prompt_id, superseding, json_out).await;
+            return before_deadline(
+                deadline,
+                session,
+                queue_direct(client, &key, text, steer, prompt_id, superseding, json_out),
+            )
+            .await;
         }
         Err(e) if e.to_string().contains("no session") => {
             return Err(errors::AppError::no_session_from(&key, &e).into());
@@ -126,13 +135,15 @@ async fn queue_once(
     };
     let id = queued.get("deliveryId").and_then(Value::as_str).unwrap_or_default().to_owned();
     *delivery_id = (!id.is_empty()).then(|| id.clone());
-    let status = client
-        .request(
+    let status = quick_status(
+        &queued,
+        deadline,
+        client.request(
             method::MUX_SEND_STATUS,
             json!({"deliveryId": id, "waitMs": QUICK_WAIT_MS, "firstAttempt": true}),
-        )
-        .await
-        .unwrap_or_else(|_| queued.clone());
+        ),
+    )
+    .await;
     let handoff = handed_off(&key, &queued, &status)?;
     if json_out {
         print_json(&handoff_json(&handoff, &key, &id, &prompt_id.id, &status, superseding));
@@ -143,6 +154,26 @@ async fn queue_once(
         }
     }
     Ok(())
+}
+
+/// Once submission has answered, the queue receipt is valid even if confirmation stalls.
+/// Bound the optional read independently, inside the caller's remaining deadline.
+async fn quick_status(
+    queued: &Value,
+    deadline: Option<tokio::time::Instant>,
+    read: impl std::future::Future<Output = Result<Value>>,
+) -> Value {
+    let now = tokio::time::Instant::now();
+    let cap = now + std::time::Duration::from_millis(QUICK_STATUS_REPLY_MS);
+    let end = deadline.map_or(cap, |deadline| deadline.min(cap));
+    if now >= end {
+        return queued.clone();
+    }
+    tokio::time::timeout_at(end, read)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_else(|| queued.clone())
 }
 
 /// How far a send got once it left the sender: the word its first stdout line and `--json`'s
@@ -248,7 +279,7 @@ pub(crate) fn handoff_lines(
     superseding: bool,
 ) -> Vec<String> {
     let mut lines = vec![sent_line(handoff.state, id, key)];
-    let program = crate::cli::entry::program();
+    let program = crate::program_name::program();
     if handoff.status == "delivered" {
         let accepted = status.get("accepted").cloned().unwrap_or(Value::Null);
         let mut said = sent_lines_to(&accepted, superseding, key);
@@ -422,25 +453,36 @@ pub(crate) async fn list(
     Ok(())
 }
 
+/// What `--status` says for a delivery the receiver took into its inbox without starting or
+/// joining a turn: plain `delivered` read as "acted on" while the idle receiver had not seen it
+/// (a result-class send from a session that is not the receiver's parent stayed unread 25+ min).
+pub(crate) const INBOX_LABEL: &str = "inbox (receiver idle, not woken)";
+
 /// A delivery's state as `--status` prints it: `failed: no_session` for one whose target's
-/// machine has no such session, else its state.
+/// machine has no such session, [`INBOX_LABEL`] for one held in an idle receiver's inbox, else
+/// its state.
 fn state_label(d: &Value) -> String {
     let state = d.get("status").and_then(Value::as_str).unwrap_or_default();
+    let held = d.pointer(&format!("/accepted/{}", super::super::output::HELD_IN_INBOX))
+        == Some(&json!(true));
     match d.get("reason").and_then(Value::as_str) {
         Some(reason) if state == "failed" => format!("failed: {reason}"),
+        _ if state == "delivered" && held => INBOX_LABEL.to_owned(),
         _ => state.to_owned(),
     }
 }
 
 /// What [`list`] prints for a `send_status {list: true}` answer, as of `now` (ms).
 pub(crate) fn list_lines(v: &Value, now: u64) -> Vec<String> {
-    let deliveries = v.get("deliveries").and_then(Value::as_array).cloned().unwrap_or_default();
-    if deliveries.is_empty() {
+    let deliveries =
+        v.get("deliveries").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let pending = v.get("pending").and_then(Value::as_u64).unwrap_or(0);
+    if deliveries.is_empty() && pending == 0 {
         return vec!["no messages queued or sent in the last day".to_owned()];
     }
-    let pending = v.get("pending").and_then(Value::as_u64).unwrap_or(0);
-    let mut lines = vec![format!("{pending} waiting, {} in all", deliveries.len())];
-    for d in &deliveries {
+    // The server returns a bounded page, while pending counts the entire matching queue.
+    let mut lines = vec![format!("{pending} waiting, {} shown", deliveries.len())];
+    for d in deliveries {
         let field = |k: &str| d.get(k).and_then(Value::as_str).unwrap_or_default();
         let at = d.get("createdAt").and_then(Value::as_u64).unwrap_or(now);
         let age = now.saturating_sub(at) / 1000;

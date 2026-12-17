@@ -487,3 +487,51 @@ fn attaching_cancels_queued_expiry_and_preserves_shown_ids() {
     assert_eq!(answer["result"]["is_error"], false, "{answer}");
     assert_eq!(f.desktop.events().iter().filter(|e| matches!(e, Event::Click { .. })).count(), 1);
 }
+
+#[test]
+fn preview_outbox_coalesces_latest_state_in_first_seen_order() {
+    for count in [1usize, 2, 4, 8, 16, 32] {
+        let outbox = Outbox::default();
+        for index in 0..count {
+            let session = format!("fixture-{index}");
+            assert!(outbox.push(&json!({
+                "event": "preview", "session": session, "card": {"frame": "first"}
+            })));
+        }
+        // Update in reverse order: a close must replace a queued frame,
+        // without reordering the pending sessions or retaining older frames.
+        for index in (0..count).rev() {
+            let session = format!("fixture-{index}");
+            assert!(outbox.push(&json!({
+                "event": "preview", "session": session, "card": {"frame": "second"}
+            })));
+            assert!(outbox.push(&json!({"event": "preview", "session": session, "card": null})));
+        }
+        let expected: Vec<Value> = (0..count)
+            .map(|index| {
+                json!({
+                    "event": "preview", "session": format!("fixture-{index}"), "card": null
+                })
+            })
+            .collect();
+        assert_eq!(outbox.pending(), expected);
+        outbox.close();
+        assert!(!outbox.push(&json!({"event": "preview", "session": "late", "card": null})));
+        assert!(outbox.pending().is_empty(), "closing releases all queued payloads");
+    }
+}
+
+#[test]
+fn preview_outbox_rebuilds_its_index_after_drain() {
+    let outbox = Outbox::default();
+    let a = json!({"session": "a", "card": {"frame": "first"}});
+    let b = json!({"session": "b", "card": {"frame": "first"}});
+    let updated = json!({"session": "b", "card": null});
+    assert!(outbox.push(&a));
+    assert!(outbox.push(&b));
+    assert_eq!(lock(&outbox.state).take_lines(), vec![a.clone(), b.clone()]);
+    assert!(outbox.push(&b));
+    assert!(outbox.push(&a));
+    assert!(outbox.push(&updated));
+    assert_eq!(lock(&outbox.state).take_lines(), vec![updated, a]);
+}

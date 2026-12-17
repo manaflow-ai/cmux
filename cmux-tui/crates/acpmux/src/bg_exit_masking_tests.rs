@@ -1,4 +1,4 @@
-use super::check;
+use super::{check, check_end};
 
 fn warns(cmd: &str) -> String {
     check(cmd).unwrap_or_else(|| panic!("expected a warning for {cmd:?}"))
@@ -98,6 +98,19 @@ fn a_bash_c_payload_is_read_when_literal() {
     assert_eq!(warns("bash -c 'cargo test' || true"), "|| true hides a failure");
 }
 
+/// 2026-12-15: a wait backgrounded inside a background task ended the task
+/// at its `tail`, exit 0, with only the wait's first line, and the wait ran on unwatched.
+#[test]
+fn a_job_backgrounded_inside_the_task_warns() {
+    let cmd = "long-wait --timeout 2400 'wait pr R#1 --timeout 1800' > /tmp/l.log 2>&1 &\nsleep 20; tail -5 /tmp/l.log";
+    assert!(warns(cmd).starts_with("a job backgrounded with &"));
+    assert!(warns("cargo test > log 2>&1 & sleep 5; cat log").starts_with("a job backgrounded"));
+    quiet("cargo test > log 2>&1 & wait");
+    quiet("cargo test > log 2>&1 & P=$!; wait $P");
+    quiet("cd /tmp && cargo test");
+    quiet("cd /tmp & cargo test");
+}
+
 /// A heredoc's body is skipped: its `|` and `;` are text.
 #[test]
 fn heredoc_bodies_are_skipped() {
@@ -119,4 +132,22 @@ fn what_it_cannot_read_does_not_warn() {
     quiet("cargo test 'unbalanced");
     quiet("cargo test; echo done &");
     quiet("case x in a) echo;; esac");
+}
+
+/// A command that echoes its own `$?` (or redirects its last echo) wrote its status down: the end
+/// notice is quiet, the start still warns.
+#[test]
+fn an_end_that_records_its_status_is_quiet() {
+    let cmd = r#"cmux-ci test -- python3 x.py > /tmp/log 2>&1; echo "cmux-ci exit $?" >> /tmp/log"#;
+    assert_eq!(check_end(cmd), None);
+    assert_eq!(warns(cmd), "last stage is echo");
+    assert_eq!(check_end("make test; echo done >> log"), None);
+    assert_eq!(check_end("make test; echo \"rc $?\""), None);
+}
+
+#[test]
+fn an_end_that_hides_its_exit_still_warns() {
+    assert_eq!(check_end("make test; echo done").as_deref(), Some("last stage is echo"));
+    assert_eq!(check_end("make test; true").as_deref(), Some("last stage is true"));
+    assert_eq!(check_end("make test || true").as_deref(), Some("|| true hides a failure"));
 }

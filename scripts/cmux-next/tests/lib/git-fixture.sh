@@ -30,6 +30,12 @@
 
 _git_fixture_opt_out=(maintenance.auto=false gc.auto=0 receive.autogc=false core.fsync=none)
 
+# 4. No __pycache__ in a fixture: a script under test that imports a sibling module wrote
+#    scripts/ci/__pycache__/*.pyc into the scratch repository, a later `git add -A` committed it on one branch,
+#    and `git checkout` of another refused ("untracked working tree files would be overwritten":
+#    pin-cmux-tui-probe and request-nightly-next on the base, 2026-12-14).
+export PYTHONDONTWRITEBYTECODE=1
+
 # Variables that point git at another repository, index, object store or config file (GIT_DIR, GIT_INDEX_FILE,
 # GIT_CONFIG and so on): a test run from inside a git hook inherits them, and a fixture's `git -C "$tmp" commit`
 # then writes the hook's repository. Same rule as tests/git_fixture_env.py REPO_REDIRECTS: git's own list
@@ -40,7 +46,7 @@ if _git_fixture_names=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git re
   && [[ -n "$_git_fixture_names" ]]; then
   # Whitespace whatever the caller's IFS is: under IFS=: the list was one word and nothing was unset (the
   # differential sweep of the review of cmux#41810 / hq#9795).
-  IFS=$' \t\n' read -r -d '' -a _git_fixture_redirects <<<"$_git_fixture_names" || true
+  IFS=$' \t\n' read -r -d '' -a _git_fixture_redirects < <(printf '%s\n' "$_git_fixture_names") || true
 else
   _git_fixture_redirects=(GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE
     GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX

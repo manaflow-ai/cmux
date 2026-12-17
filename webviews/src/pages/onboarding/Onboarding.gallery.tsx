@@ -13,6 +13,7 @@ export default componentEntry<OnboardingGalleryProps>({
     "pages/onboarding/Onboarding.tsx",
     "pages/onboarding/AgentsStep.tsx",
     "pages/onboarding/ImportStep.tsx",
+    "pages/onboarding/BrowserImportView.tsx",
     "pages/onboarding/ComputerUseStep.tsx",
     "pages/onboarding/MakeItYoursStep.tsx",
     "pages/onboarding/galleryFixture.tsx",
@@ -30,6 +31,7 @@ export default componentEntry<OnboardingGalleryProps>({
     await import("../../ui/ui.css");
     await import("../shared/pageBase.css");
     await import("./styles.css");
+    await import("./browserImport.css");
     // The intro walk's arms only: the shipped page never loads this sheet.
     await import("./walkArms.css");
   },
@@ -270,6 +272,9 @@ export default componentEntry<OnboardingGalleryProps>({
     "import-none": { props: { step: "importData", importer: "noBrowsers" } },
     "import-importing": { props: { step: "importData", importer: "importing" } },
     "import-finished": { props: { step: "importData", importer: "finished" } },
+    "import-chrome-profiles": { props: { step: "importData", importer: "chromeProfiles" } },
+    "import-sign-ins-failed": { props: { step: "importData", importer: "signInsFailed" } },
+    "import-empty-result": { props: { step: "importData", importer: "emptyImport" } },
     "import-failed": { props: { step: "importData", importer: "failed" } },
     "import-access": { props: { step: "importData", importer: "access" } },
     "import-access-refused": { props: { step: "importData", importer: "accessRefused" } },

@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextCompat
 import CmuxNextDevices
 import CmuxScreenKit
 import Observation
@@ -171,11 +172,12 @@ final class MacScreenToolbarView: MacScreenThemedView {
 
     // MARK: State
 
+    private var tracking: CancellableTracking.Held? // the armed tracking below; ends with the view
     /// Shows the model's state; again on every change of a value read here.
     private func track() {
-        withObservationTracking { apply() } onChange: { [weak self] in
+        tracking = CancellableTracking.track { apply() } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.track() }
-        }
+        }.registration.held
         needsLayout = true
         let height = height(for: bounds.width)
         // A floating toolbar's width follows what it shows (the stats, the keyboard hint, Reconnect): the pane centres it again.
@@ -405,6 +407,13 @@ final class MacScreenToolbarView: MacScreenThemedView {
             displays.submenu = displayMenu()
             menu.addItem(displays)
         }
+        if !model.windows.isEmpty {
+            let apps = NSMenuItem(title: L.t("macScreen.toolbar.showApp", "Show App Window"), action: nil, keyEquivalent: "")
+            apps.submenu = appWindowMenu()
+            apps.isEnabled = model.isLive
+            apps.setAccessibilityIdentifier("macScreen.showAppWindow")
+            menu.addItem(apps)
+        }
         let keys = NSMenuItem(title: L.t("macScreen.toolbar.sendKeys", "Send Keys"), action: nil, keyEquivalent: "")
         keys.submenu = sendKeysMenu()
         keys.isEnabled = model.canSendKeys
@@ -446,6 +455,25 @@ final class MacScreenToolbarView: MacScreenThemedView {
         for (index, size) in model.displays.enumerated() {
             let title = String(format: L.t("macScreen.toolbar.display", "Display %d (%d × %d)"), index + 1, Int(size.width), Int(size.height))
             menu.addItem(NSMenuItem.macScreen(title, checked: model.currentDisplay == index) { [weak self] in self?.actions.selectDisplay(index) })
+        }
+        return menu
+    }
+
+    /// The app pane's picker: the whole display, then each window the Mac offers (shown alone, its app driven in the
+    /// background).
+    func appWindowMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(NSMenuItem.macScreen(L.t("macScreen.toolbar.wholeDisplay", "Whole Display"), checked: model.currentWindow == nil) { [weak self] in
+            self?.actions.selectWindow(nil)
+        })
+        menu.addItem(.separator())
+        for window in model.windows {
+            let item = NSMenuItem.macScreen(window.menuTitle, checked: model.currentWindow == window.id) { [weak self] in
+                self?.actions.selectWindow(window.id)
+            }
+            item.setAccessibilityIdentifier("macScreen.appWindow.\(window.id)")
+            menu.addItem(item)
         }
         return menu
     }

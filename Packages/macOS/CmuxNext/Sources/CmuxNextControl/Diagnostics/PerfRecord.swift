@@ -7,7 +7,7 @@ import Foundation
 /// itself, for `cmux app perf doctor --record 60s`.
 ///
 /// Leo, 2026-11-30: "we should be able to keep having opt in logs and whatever and have good tools (hell
-/// even have cmux doctor or some shit) output useful logs and timing measurements and be able to see
+/// even have cmux doctor or some stuff) output useful logs and timing measurements and be able to see
 /// where our frames and cpu/ram go". Finding the sidebar lag took an agent running `sample` on his app and
 /// a dSYM from a nightly run's artifacts; this reply names the sidebar rows pass's share directly.
 ///

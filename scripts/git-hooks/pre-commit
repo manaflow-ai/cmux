@@ -59,10 +59,13 @@ TOOL_RESOLVER='
 import hashlib
 import json
 import os
+import platform
+import re
 import shutil
 import stat
 import sys
 import tempfile
+import time
 import unicodedata
 
 # The names children of the hook may look up on PATH. Each gets a link in the
@@ -75,6 +78,10 @@ CHILD_TOOLS = (
     "mktemp", "tail", "sleep", "sh", "bash", "node", "npm", "npx", "bun", "bunx", "rustup", "rustfmt",
     "cargo", "python3", "dirname", "basename", "readlink", "realpath", "uname", "chmod", "ln", "cp",
     "tr", "xargs", "touch", "wc", "date", "id", "which", "tar", "gzip",
+    # git runs it for a lazy fetch of a missing blob in a partial clone whose
+    # promisor is the lane-gh broker (lanegh::OWNER/REPO); stubbed, the fetch failed
+    # with the not-listed stub for git-remote-lanegh (2026-12-06).
+    "git-remote-lanegh",
 )
 # The stubs for every other name, the second entry of the PATH children get.
 NOT_LISTED = ".not-listed"
@@ -86,6 +93,18 @@ def real(path):
 
 def within(path, directory):
     return path == directory or path.startswith(directory.rstrip(os.sep) + os.sep)
+
+
+def in_any(path, dir_set):
+    """The deepest directory in dir_set containing path (O(depth) lookups instead of O(len(dir_set)))."""
+    cur = path.rstrip(os.sep) or os.sep
+    while True:
+        if cur in dir_set:
+            return cur
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return ""
+        cur = parent
 
 
 def say(message):
@@ -102,11 +121,14 @@ def first_line(path):
 
 def checkout_dirs(start):
     """The real work tree, git directories and every worktree of the clone, without running git."""
-    found = []
+    found, seen = [], set()
 
     def add(path):
-        if path and real(path) not in found:
-            found.append(real(path))
+        if path:
+            resolved = real(path)
+            if resolved not in seen:
+                seen.add(resolved)
+                found.append(resolved)
 
     top = real(start)
     while not os.path.lexists(os.path.join(top, ".git")):
@@ -203,17 +225,18 @@ def check(candidate, root, mode, dirs):
     # wt checkouts project node_modules as a link to a shared install outside the
     # checkout: the link itself (exactly the install root) may sit in the
     # checkout when what it points at does not.
+    dir_set = dirs if isinstance(dirs, (set, frozenset)) else set(dirs)
     root_link = os.path.normpath(root) if root else ""
-    root_outside = bool(root_real) and not any(within(root_real, directory) for directory in dirs)
+    root_outside = bool(root_real) and not in_any(root_real, dir_set)
     for place in places:
         if mode == "checkout-install" and within(place, root_real):
             continue
         if mode == "checkout-install" and root_outside and place == root_link:
             continue
-        for directory in dirs:
-            if within(place, directory):
-                say(f"{candidate} passes through {place}, inside this checkout ({directory}); not running it.")
-                return False
+        directory = in_any(place, dir_set)
+        if directory:
+            say(f"{candidate} passes through {place}, inside this checkout ({directory}); not running it.")
+            return False
     return True
 
 
@@ -428,11 +451,282 @@ def link(target, shims, name):
     sys.exit(1)
 
 
+DIRS_SEP = "\x1f"
+WEB_CACHE_KEEP = 8
+WEB_CACHE_MIN_AGE_S = 86400
+WEB_CACHE_STAGING_AGE_S = 3600
+
+
 def plain(*fields):
-    if any("\t" in field or "\n" in field for field in fields):
-        say("a checkout or tool path holds a tab or newline; not running anything.")
+    if any("\t" in field or "\n" in field or DIRS_SEP in field for field in fields):
+        say("a checkout or tool path holds a tab, newline or separator; not running anything.")
         sys.exit(1)
     return "\t".join(fields)
+
+
+def unpack_dirs(items):
+    dirs = set()
+    for item in items:
+        for entry in item.split(DIRS_SEP):
+            if entry:
+                dirs.add(entry)
+    return dirs
+
+
+def bun_locked_version(lock_text, name):
+    pattern = r"^ *\"" + re.escape(name) + r"\": \[\"" + re.escape(name) + r"@([^\"]+)\""
+    match = re.search(pattern, lock_text, re.MULTILINE)
+    return match.group(1) if match else ""
+
+
+def web_dir_ready(pkg_dir, lock_text):
+    vp = os.path.join(pkg_dir, "node_modules", ".bin", "vp")
+    if not (os.path.isfile(vp) and os.access(vp, os.X_OK)):
+        return False
+    for name in ("vite-plus", "oxfmt"):
+        want = bun_locked_version(lock_text, name)
+        if not want:
+            continue
+        try:
+            with open(os.path.join(pkg_dir, "node_modules", name, "package.json"), encoding="utf-8") as handle:
+                have = json.load(handle).get("version", "")
+        except (OSError, ValueError, AttributeError):
+            return False
+        if have != want:
+            return False
+    return True
+
+
+def web_entry_ready(entry, lock_text):
+    if not owned_dir(entry):
+        return False
+    ready = os.path.join(entry, ".ready")
+    try:
+        st = os.lstat(ready)
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or (st.st_mode & 0o022) or st.st_nlink != 1:
+        return False
+    return web_dir_ready(entry, lock_text)
+
+
+def web_pkg_cacheable(pkg_bytes):
+    try:
+        data = json.loads(pkg_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return False
+    if not isinstance(data, dict) or "workspaces" in data:
+        return False
+    for section in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "overrides"):
+        mapping = data.get(section)
+        if isinstance(mapping, dict):
+            for val in mapping.values():
+                if isinstance(val, str) and val.startswith(("file:", "link:", "portal:", "workspace:")):
+                    return False
+    return True
+
+
+def web_cache_base(dir_set):
+    candidates = []
+    override = os.environ.get("CMUX_PRE_COMMIT_WEB_CACHE_DIR", "")
+    if override.startswith("/"):
+        candidates.append(override)
+    xdg = os.environ.get("XDG_CACHE_HOME", "")
+    if xdg.startswith("/"):
+        candidates.append(os.path.join(xdg, "cmux-pre-commit-web-deps"))
+    home = os.environ.get("HOME", "")
+    if home.startswith("/"):
+        candidates.append(os.path.join(home, ".cache", "cmux-pre-commit-web-deps"))
+    for base in shared_base():
+        candidates.append(os.path.join(base, "cmux-pre-commit-web-deps"))
+    for base in (tempfile.gettempdir(), "/tmp"):
+        if base.startswith("/"):
+            candidates.append(os.path.join(base, "cmux-pre-commit-web-deps.%d" % os.geteuid()))
+    for candidate in candidates:
+        parent = os.path.dirname(candidate)
+        if not parent.startswith("/"):
+            continue
+        if in_any(real(parent), dir_set):
+            continue
+        try:
+            os.makedirs(parent, exist_ok=True)
+            if not os.path.lexists(candidate):
+                try:
+                    os.mkdir(candidate, 0o700)
+                except FileExistsError:
+                    pass
+        except OSError:
+            continue
+        if not owned_dir(candidate):
+            continue
+        resolved = real(candidate)
+        if in_any(resolved, dir_set):
+            continue
+        return resolved
+    return ""
+
+
+def link_node_modules(pkg_dir, target_nm):
+    nm = os.path.join(pkg_dir, "node_modules")
+    if not os.path.lexists(nm):
+        try:
+            os.symlink(target_nm, nm)
+            return True
+        except FileExistsError:
+            pass
+        except OSError:
+            return False
+    if os.path.islink(nm):
+        tmp_link = os.path.join(pkg_dir, ".node_modules.link.%d" % os.getpid())
+        try:
+            try:
+                os.unlink(tmp_link)
+            except OSError:
+                pass
+            os.symlink(target_nm, tmp_link)
+            os.replace(tmp_link, nm)
+            return True
+        except OSError:
+            try:
+                os.unlink(tmp_link)
+            except OSError:
+                pass
+    return False
+
+
+def web_cache_lookup(pkg_dir, package, bun_pin, dir_set):
+    if os.environ.get("CMUX_PRE_COMMIT_WEB_CACHE") == "0":
+        return "skip", "", ""
+    try:
+        with open(os.path.join(pkg_dir, "package.json"), "rb") as handle:
+            pkg_bytes = handle.read()
+        with open(os.path.join(pkg_dir, "bun.lock"), "rb") as handle:
+            lock_bytes = handle.read()
+    except OSError:
+        return "skip", "", ""
+    if not web_pkg_cacheable(pkg_bytes):
+        return "skip", "", ""
+    cache_base = web_cache_base(dir_set)
+    if not cache_base:
+        return "skip", "", ""
+    nm = os.path.join(pkg_dir, "node_modules")
+    if os.path.lexists(nm):
+        if not os.path.islink(nm):
+            return "skip", "", ""
+        try:
+            target = os.readlink(nm)
+        except OSError:
+            return "skip", "", ""
+        if not within(os.path.normpath(target), cache_base):
+            return "skip", "", ""
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", package).strip("-") or "pkg"
+    digest = hashlib.sha256(b"\0".join([
+        b"v1",
+        package.encode("utf-8"),
+        platform.system().encode("utf-8"),
+        platform.machine().encode("utf-8"),
+        bun_pin.encode("utf-8"),
+        pkg_bytes,
+        lock_bytes,
+    ])).hexdigest()[:20]
+    key = f"{slug}-{digest}"
+    entry = os.path.join(cache_base, key)
+    lock_text = lock_bytes.decode("utf-8", "replace")
+    if web_entry_ready(entry, lock_text):
+        try:
+            os.utime(os.path.join(entry, ".ready"), None)
+        except OSError:
+            pass
+        if link_node_modules(pkg_dir, os.path.join(entry, "node_modules")):
+            return "hit", cache_base, key
+        return "skip", "", ""
+    return "miss", cache_base, key
+
+
+def web_cache_stage(cache_base, key, pkg_dir):
+    if not owned_dir(cache_base):
+        return ""
+    staging = real(tempfile.mkdtemp(prefix=f".staging-{key}.", dir=cache_base))
+    for name in ("package.json", "bun.lock", ".npmrc", "bunfig.toml"):
+        src = os.path.join(pkg_dir, name)
+        try:
+            st = os.lstat(src)
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode):
+            shutil.copyfile(src, os.path.join(staging, name))
+    return staging
+
+
+def prune_web_cache(cache_base, keep_key):
+    prefix = keep_key.rsplit("-", 1)[0] + "-"
+    now = time.time()
+    entries = []
+    try:
+        names = os.listdir(cache_base)
+    except OSError:
+        return
+    for name in names:
+        full = os.path.join(cache_base, name)
+        if name.startswith(".staging-"):
+            try:
+                if now - os.lstat(full).st_mtime > WEB_CACHE_STAGING_AGE_S:
+                    shutil.rmtree(full, ignore_errors=True)
+            except OSError:
+                pass
+            continue
+        if name == keep_key or not name.startswith(prefix) or name.endswith(".lock"):
+            continue
+        ready = os.path.join(full, ".ready")
+        try:
+            mtime = os.lstat(ready).st_mtime if os.path.exists(ready) else os.lstat(full).st_mtime
+        except OSError:
+            continue
+        entries.append((mtime, full))
+    entries.sort(reverse=True)
+    for idx, (mtime, full) in enumerate(entries):
+        if idx >= WEB_CACHE_KEEP - 1 and (now - mtime) >= WEB_CACHE_MIN_AGE_S:
+            shutil.rmtree(full, ignore_errors=True)
+
+
+def web_cache_commit(cache_base, key, staging, pkg_dir):
+    if not owned_dir(cache_base) or not owned_dir(staging) or not within(real(staging), real(cache_base)):
+        return False
+    try:
+        with open(os.path.join(staging, "bun.lock"), encoding="utf-8", errors="replace") as handle:
+            lock_text = handle.read()
+    except OSError:
+        shutil.rmtree(staging, ignore_errors=True)
+        return False
+    if not web_dir_ready(staging, lock_text):
+        shutil.rmtree(staging, ignore_errors=True)
+        return False
+    ready = os.path.join(staging, ".ready")
+    try:
+        fd = os.open(ready, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.close(fd)
+    except OSError:
+        shutil.rmtree(staging, ignore_errors=True)
+        return False
+    entry = os.path.join(cache_base, key)
+    try:
+        os.rename(staging, entry)
+    except OSError:
+        if web_entry_ready(entry, lock_text):
+            shutil.rmtree(staging, ignore_errors=True)
+        elif owned_dir(entry):
+            shutil.rmtree(entry, ignore_errors=True)
+            try:
+                os.rename(staging, entry)
+            except OSError:
+                shutil.rmtree(staging, ignore_errors=True)
+                return False
+        else:
+            shutil.rmtree(staging, ignore_errors=True)
+            return False
+    ok = link_node_modules(pkg_dir, os.path.join(entry, "node_modules"))
+    prune_web_cache(cache_base, key)
+    return ok
 
 
 # Run by python3 -c; tests load the functions above without running this.
@@ -444,13 +738,16 @@ if __name__ == "__main__":
         if not dirs:
             say("found no git directory for this checkout; not running its tools.")
             sys.exit(1)
-        if not check(sys.executable, "", "", dirs):
+        dir_set = set(dirs)
+        if not check(sys.executable, "", "", dir_set):
             sys.exit(1)
-        lines = [plain("dir", directory) for directory in dirs]
+        for directory in dirs:
+            plain(directory)
+        lines = ["dirs\t" + DIRS_SEP.join(dirs)]
         missing = []
         found = {}
         for name in names:
-            found[name] = find(name, search_path, dirs)
+            found[name] = find(name, search_path, dir_set)
             if found[name]:
                 lines.append(plain("tool", "TOOL_" + name.upper().replace("-", "_"), found[name]))
             else:
@@ -458,11 +755,12 @@ if __name__ == "__main__":
         if missing:
             say("no usable " + ", ".join(missing) + " on PATH outside this checkout; not committing.")
             sys.exit(1)
-        shims = child_path(search_path, dirs, found)
+        shims = child_path(search_path, dir_set, found)
         lines.append(plain("path", shims))
         print("\n".join(lines + ["ok"]))
     elif mode == "resolve":
-        wanted, root, kind, search_path, dirs = arguments[0], arguments[1], arguments[2], arguments[3], arguments[4:]
+        wanted, root, kind, search_path = arguments[0], arguments[1], arguments[2], arguments[3]
+        dirs = unpack_dirs(arguments[4:])
         if "/" in wanted:
             found = wanted if check(wanted, root, kind, dirs) else ""
         else:
@@ -470,11 +768,54 @@ if __name__ == "__main__":
         if not found:
             sys.exit(1)
         print(plain(found))
+    elif mode == "web-packages-stale":
+        pkg_dir = arguments[0]
+        lock_path = os.path.join(pkg_dir, "bun.lock")
+        if os.path.isfile(lock_path):
+            try:
+                with open(lock_path, encoding="utf-8", errors="replace") as handle:
+                    lock_text = handle.read()
+                sys.exit(0 if not web_dir_ready(pkg_dir, lock_text) else 1)
+            except OSError:
+                sys.exit(0)
+        pkg_lock = os.path.join(pkg_dir, "package-lock.json")
+        vp = os.path.join(pkg_dir, "node_modules", ".bin", "vp")
+        if not (os.path.isfile(vp) and os.access(vp, os.X_OK)):
+            sys.exit(0)
+        if os.path.isfile(pkg_lock):
+            try:
+                with open(pkg_lock, encoding="utf-8") as handle:
+                    pkgs = json.load(handle).get("packages", {})
+                for name in ("vite-plus", "oxfmt"):
+                    want = (pkgs.get("node_modules/" + name) or {}).get("version", "")
+                    if not want:
+                        continue
+                    with open(os.path.join(pkg_dir, "node_modules", name, "package.json"), encoding="utf-8") as h:
+                        have = json.load(h).get("version", "")
+                    if have != want:
+                        sys.exit(0)
+            except (OSError, ValueError, AttributeError):
+                sys.exit(0)
+        sys.exit(1)
+    elif mode == "web-cache-lookup":
+        pkg_dir, package, bun_pin = arguments[0], arguments[1], arguments[2]
+        dirs = unpack_dirs(arguments[3:])
+        status, cache_base, key = web_cache_lookup(pkg_dir, package, bun_pin, dirs)
+        print(plain(status, cache_base, key))
+    elif mode == "web-cache-stage":
+        cache_base, key, pkg_dir = arguments[0], arguments[1], arguments[2]
+        staged = web_cache_stage(cache_base, key, pkg_dir)
+        if not staged:
+            sys.exit(1)
+        print(plain(staged))
+    elif mode == "web-cache-commit":
+        cache_base, key, staging, pkg_dir = arguments[0], arguments[1], arguments[2], arguments[3]
+        sys.exit(0 if web_cache_commit(cache_base, key, staging, pkg_dir) else 1)
     else:
         sys.exit(2)
 '
 ORIGINAL_PATH="${PATH:-}"
-CHECKOUT_REAL_DIRS=()
+CHECKOUT_DIRS_PACKED=""
 CHILD_PATH_DIR=""
 BOOT_OK=0
 # The programs every commit may need, resolved in one interpreter start.
@@ -484,7 +825,7 @@ load_resolved_tools() {
     local kind name value
     while IFS=$'\t' read -r kind name value; do
         case "$kind" in
-            dir) CHECKOUT_REAL_DIRS+=("$name") ;;
+            dirs) CHECKOUT_DIRS_PACKED="$name" ;;
             path) CHILD_PATH_DIR="$name" ;;
             tool) [[ "$name" =~ ^TOOL_[A-Z0-9_]+$ ]] && printf -v "$name" '%s' "$value" ;;
             ok) BOOT_OK=1 ;;
@@ -508,7 +849,7 @@ export PATH="$CHILD_PATH_DIR:$CHILD_PATH_DIR/.not-listed"
 # The one checked resolver: a name (looked up on the caller's PATH) or an
 # absolute path, optionally within an install root. Prints the path or fails.
 resolve_tool() { # name-or-path [install-root] [checkout-install]
-    "$PYTHON3_BIN" -I -c "$TOOL_RESOLVER" resolve "$1" "${2:-}" "${3:-}" "$ORIGINAL_PATH" "${CHECKOUT_REAL_DIRS[@]}"
+    "$PYTHON3_BIN" -I -c "$TOOL_RESOLVER" resolve "$1" "${2:-}" "${3:-}" "$ORIGINAL_PATH" "$CHECKOUT_DIRS_PACKED"
 }
 
 REPO_ROOT="$("$TOOL_GIT" rev-parse --show-toplevel)"
@@ -522,6 +863,64 @@ cd "$REPO_ROOT"
 MERGE_HEAD_PATH="$("$TOOL_GIT" rev-parse --git-path MERGE_HEAD)"
 IN_MERGE=0
 [[ -f "$MERGE_HEAD_PATH" ]] && IN_MERGE=1
+
+# Read the staged index once and classify every path needed by the guards and
+# formatters below, avoiding repeated full-index `git diff --cached` walks.
+STAGED_HAS_TEST_OR_WORKFLOW=0
+STAGED_HAS_WORKFLOW=0
+STAGED_ADDED_TESTS=()
+STAGED_HAS_MODIFIED_XCSTRINGS=0
+STAGED_HAS_PBXPROJ=0
+STAGED_UNSTAGED_CHECK_PATHS=()
+STAGED_WEB_PATHS=()
+STAGED_RUST_PATHS=()
+STAGED_SWIFT_PATHS=()
+while IFS= read -r -d '' status && IFS= read -r -d '' path; do
+    case "$status" in
+        R*|C*)
+            IFS= read -r -d '' path || break
+            ;;
+    esac
+    case "$path" in
+        tests/test_*.py)
+            if [[ "$path" != tests/*/* ]]; then
+                STAGED_HAS_TEST_OR_WORKFLOW=1
+            fi
+            if [[ "$status" == A ]]; then
+                STAGED_ADDED_TESTS+=("$path")
+            fi
+            ;;
+        .github/workflows/*)
+            STAGED_HAS_TEST_OR_WORKFLOW=1
+            STAGED_HAS_WORKFLOW=1
+            ;;
+    esac
+    if [[ "$status" == M && "$path" == *.xcstrings ]]; then
+        STAGED_HAS_MODIFIED_XCSTRINGS=1
+    fi
+    if [[ "$path" == "$PBXPROJ" ]]; then
+        STAGED_HAS_PBXPROJ=1
+    fi
+    case "$path" in
+        webviews/*|cmux-tui/frontends/web/*)
+            STAGED_UNSTAGED_CHECK_PATHS+=("$path")
+            case "$path" in
+                */node_modules/*) ;;
+                *.js|*.jsx|*.ts|*.tsx|*.mjs|*.cjs|*.mts|*.cts|*.css|*.scss|*.html|*.json|*.md|*.mdx)
+                    STAGED_WEB_PATHS+=("$path")
+                    ;;
+            esac
+            ;;
+        *.rs)
+            STAGED_UNSTAGED_CHECK_PATHS+=("$path")
+            STAGED_RUST_PATHS+=("$path")
+            ;;
+        *.swift)
+            STAGED_UNSTAGED_CHECK_PATHS+=("$path")
+            STAGED_SWIFT_PATHS+=("$path")
+            ;;
+    esac
+done < <("$TOOL_GIT" diff --cached --name-status --diff-filter=ACMRT -z)
 
 # Register new Python tests that a workflow already runs, and move a test whose
 # step a commit removes off linux-guard, so adding or removing a test's
@@ -542,15 +941,18 @@ registry_unchanged() {
     (( ${#REGISTRY[@]} > 0 )) && "$TOOL_GIT" diff --quiet -- "${REGISTRY[@]}" \
         && [[ -z "$("$TOOL_GIT" ls-files --others --exclude-standard -- "${REGISTRY[@]}")" ]]
 }
-if (( ! IN_MERGE )) && "$TOOL_GIT" diff --cached --name-only --diff-filter=ACMRT | "$TOOL_GREP" -Eq '^(tests/test_[^/]+\.py|\.github/workflows/.+)$' \
-    && registry_unchanged; then
+if (( ! IN_MERGE && STAGED_HAS_TEST_OR_WORKFLOW )) && registry_unchanged; then
     OWN_TESTS=()
     while IFS= read -r test_path; do
         [[ -n "$test_path" ]] && OWN_TESTS+=(--only "$test_path")
     done < <(
         {
-            "$TOOL_GIT" diff --cached --name-only --diff-filter=A -- 'tests/test_*.py'
-            "$TOOL_GIT" diff --cached -U0 -- .github/workflows | "$TOOL_GREP" -E '^[+-]' | "$TOOL_GREP" -oE 'tests/test_[A-Za-z0-9_]+\.py' || true
+            if (( ${#STAGED_ADDED_TESTS[@]} > 0 )); then
+                printf '%s\n' "${STAGED_ADDED_TESTS[@]}"
+            fi
+            if (( STAGED_HAS_WORKFLOW )); then
+                "$TOOL_GIT" diff --cached -U0 -- .github/workflows | "$TOOL_GREP" -E '^[+-]' | "$TOOL_GREP" -oE 'tests/test_[A-Za-z0-9_]+\.py' || true
+            fi
         } | "$TOOL_SORT" -u
     )
     if (( ${#OWN_TESTS[@]} > 0 )); then
@@ -568,7 +970,7 @@ fi
 # `git commit` is judged against MERGE_HEAD's copy; a clean merge runs no pre-commit, and the pre-push gate judges it.
 # The checker is the installed checks copy's (it refreshes from feat-cmux-next); an install without it skips this.
 XCSTRINGS_CHECK="$HOOK_DIR/cmux-next-checks/check-xcstrings-diff.py"
-if "$TOOL_GIT" diff --cached --name-only --diff-filter=M -- '*.xcstrings' | "$TOOL_GREP" -q .; then
+if (( STAGED_HAS_MODIFIED_XCSTRINGS )); then
     if [[ -f "$XCSTRINGS_CHECK" ]]; then
         "$PYTHON3_BIN" -I "$XCSTRINGS_CHECK" staged || exit 1
     else
@@ -592,7 +994,7 @@ if [[ "${CMUX_SKIP_FORMAT_HOOKS:-0}" == 1 ]]; then
 fi
 
 # Only normalize when the pbxproj is part of this commit.
-if "$TOOL_GIT" diff --cached --name-only --diff-filter=ACMRT | "$TOOL_GREP" -Fxq "$PBXPROJ"; then
+if (( STAGED_HAS_PBXPROJ )); then
     # Refuse to normalize when the working-tree pbxproj has unstaged changes.
     # Otherwise the `git add` at the end would silently stage hunks the
     # user deliberately left out of this commit.
@@ -629,69 +1031,52 @@ formatter_missing() { # message
 # accidentally adding those edits to this commit.
 # Each vite-plus package formats with its own vp and config, like its CI check.
 WEB_PACKAGES=(webviews cmux-tui/frontends/web)
-STAGED_WEB_PATHS=()
-STAGED_RUST_PATHS=()
-STAGED_SWIFT_PATHS=()
-while IFS= read -r -d '' path; do
-    if (( ! SKIP_FORMATTERS )) && ! "$TOOL_GIT" diff --quiet -- "$path"; then
-        case "$path" in
-            webviews/*|cmux-tui/frontends/web/*|*.rs|*.swift)
-                echo "pre-commit: $path has unstaged changes; stage or stash them before formatting." >&2
-                exit 1
-                ;;
-        esac
+if (( ! SKIP_FORMATTERS && ${#STAGED_UNSTAGED_CHECK_PATHS[@]} > 0 )); then
+    dirty_path=""
+    IFS= read -r -d '' dirty_path < <("$TOOL_GIT" diff --name-only -z -- "${STAGED_UNSTAGED_CHECK_PATHS[@]}" || true) || true
+    if [[ -n "$dirty_path" ]]; then
+        echo "pre-commit: $dirty_path has unstaged changes; stage or stash them before formatting." >&2
+        exit 1
     fi
+fi
 
-    case "$path" in
-        webviews/*|cmux-tui/frontends/web/*)
-            case "$path" in
-                */node_modules/*) ;;
-                *.js|*.jsx|*.ts|*.tsx|*.mjs|*.cjs|*.mts|*.cts|*.css|*.scss|*.html|*.json|*.md|*.mdx)
-                    STAGED_WEB_PATHS+=("$path")
-                    ;;
-            esac
-            ;;
-        *.rs)
-            STAGED_RUST_PATHS+=("$path")
-            ;;
-        *.swift)
-            STAGED_SWIFT_PATHS+=("$path")
-            ;;
-    esac
-done < <("$TOOL_GIT" diff --cached --name-only --diff-filter=ACMRT -z)
-
-# The version a lockfile pins for a package, or nothing.
-locked_version() { # package-dir name
-    if [[ -f "$1/bun.lock" ]]; then
-        "$TOOL_SED" -nE "s/^ *\"$2\": \[\"$2@([^\"]+)\".*/\1/p" "$1/bun.lock" | "$TOOL_HEAD" -n 1
-    elif [[ -f "$1/package-lock.json" ]]; then
-        "$PYTHON3_BIN" -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["packages"].get("node_modules/"+sys.argv[2], {}).get("version", ""))' \
-            "$1/package-lock.json" "$2" 2>/dev/null || true
-    fi
-}
 # Temporary files and a held install lock go away however the hook ends.
 RUSTFMT_DEFAULTS=""
 RUSTFMT_OUT=""
 BOOTSTRAP_LOG=""
 BUN_PIN=""
 HELD_LOCK=""
+HELD_CACHE_LOCK=""
+CACHE_STAGING=""
 cleanup() {
     "$TOOL_RM" -f "${RUSTFMT_DEFAULTS:-}" "${RUSTFMT_OUT:-}" "${BOOTSTRAP_LOG:-}"
+    if [[ -n "$CACHE_STAGING" ]]; then
+        "$TOOL_RM" -rf "$CACHE_STAGING"
+        CACHE_STAGING=""
+    fi
+    release_cache_lock
     release_install_lock
 }
 # Removes the lock only while it is still ours: a hook that ran past the
 # takeover age must not remove the lock its successor took.
 # An empty PID file is ours too: the hook was stopped between mkdir and
 # writing its PID.
-release_install_lock() {
-    if [[ -n "$HELD_LOCK" ]]; then
-        local holder
-        holder="$("$TOOL_CAT" "$HELD_LOCK/pid" 2>/dev/null || true)"
+release_lock_dir() { # lock-dir
+    local lock_dir="$1" holder
+    if [[ -n "$lock_dir" ]]; then
+        holder="$("$TOOL_CAT" "$lock_dir/pid" 2>/dev/null || true)"
         if [[ "$holder" == "$$" || -z "$holder" ]]; then
-            "$TOOL_RM" -rf "$HELD_LOCK"
+            "$TOOL_RM" -rf "$lock_dir"
         fi
     fi
+}
+release_install_lock() {
+    release_lock_dir "$HELD_LOCK"
     HELD_LOCK=""
+}
+release_cache_lock() {
+    release_lock_dir "$HELD_CACHE_LOCK"
+    HELD_CACHE_LOCK=""
 }
 trap cleanup EXIT
 trap 'exit 143' TERM
@@ -709,7 +1094,7 @@ lock_is_stale() { # lock-dir
     { [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; } \
         || [[ -n "$("$TOOL_FIND" "$1" -maxdepth 0 -mmin +10 2>/dev/null || true)" ]]
 }
-take_install_lock() { # lock-dir
+acquire_lock_dir() { # lock-dir
     if ! "$TOOL_MKDIR" "$1" 2>/dev/null; then
         lock_is_stale "$1" || return 1
         "$TOOL_MV" "$1" "$1.stale.$$" 2>/dev/null || return 1
@@ -721,22 +1106,21 @@ take_install_lock() { # lock-dir
         "$TOOL_RM" -rf "$1.stale.$$"
         "$TOOL_MKDIR" "$1" 2>/dev/null || return 1
     fi
-    HELD_LOCK="$1"
     printf '%s\n' "$$" >"$1/pid"
+}
+take_install_lock() { # lock-dir
+    acquire_lock_dir "$1" || return 1
+    HELD_LOCK="$1"
+}
+take_cache_lock() { # lock-dir
+    acquire_lock_dir "$1" || return 1
+    HELD_CACHE_LOCK="$1"
 }
 
 # vp is missing, or vite-plus or oxfmt differ from the lockfile CI installs.
 web_packages_stale() { # package-dir
-    local name want have
     [[ -x "$1/node_modules/.bin/vp" ]] || return 0
-    for name in vite-plus oxfmt; do
-        want="$(locked_version "$1" "$name")"
-        [[ -n "$want" ]] || continue
-        have="$("$PYTHON3_BIN" -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version", ""))' \
-            "$1/node_modules/$name/package.json" 2>/dev/null || true)"
-        [[ "$want" == "$have" ]] || return 0
-    done
-    return 1
+    "$PYTHON3_BIN" -I -c "$TOOL_RESOLVER" web-packages-stale "$1"
 }
 
 # A checkout decides what it pins, never where the hook runs a binary from: a
@@ -851,6 +1235,12 @@ if (( ${#STAGED_WEB_PATHS[@]} > 0 && ! SKIP_FORMATTERS )); then
         # needs its packages), at the version its lockfile pins. Missing or stale
         # packages are installed first: bun's cache makes that about a second,
         # and lifecycle scripts never run.
+        # Git must track nothing under node_modules before we install, link, or run vp.
+        if [[ -n "$("$TOOL_GIT" ls-files -- "$package/node_modules" | "$TOOL_HEAD" -n 1)" ]]; then
+            echo "pre-commit: git tracks files under $package/node_modules; not running its vp." >&2
+            formatter_missing "vp is unavailable for $package (install its packages)"
+            continue
+        fi
         if web_packages_stale "$PACKAGE_DIR"; then
             # One install at a time into this worktree's node_modules: npm ci
             # deletes node_modules first. A held lock means someone else is
@@ -864,13 +1254,60 @@ if (( ${#STAGED_WEB_PATHS[@]} > 0 && ! SKIP_FORMATTERS )); then
                     "$TOOL_SLEEP" 1
                 done
             elif [[ -f "$PACKAGE_DIR/bun.lock" ]]; then
-                if BUN_PIN="$(pinned_bun_version)" && BUN_BIN="$(resolve_bun "$BUN_PIN")"; then
-                    echo "pre-commit: installing $package packages for vp ($BUN_BIN install --frozen-lockfile --ignore-scripts)" >&2
-                    bootstrap_run "$PACKAGE_DIR" "$BUN_BIN" install --frozen-lockfile --ignore-scripts || true
-                    if [[ "$package" == webviews ]]; then
-                        # --ignore-scripts skips the postinstall that writes the pages' strings tables (build
-                        # output since #21946); write them so a later typecheck in this checkout finds them.
-                        (cd "$PACKAGE_DIR" && tool_env "$BUN_BIN" scripts/pages/gen-strings.mjs --best-effort >/dev/null 2>&1) || true
+                if BUN_PIN="$(pinned_bun_version)"; then
+                    CACHE_STATUS=""
+                    CACHE_BASE=""
+                    CACHE_KEY=""
+                    IFS=$'\t' read -r CACHE_STATUS CACHE_BASE CACHE_KEY < <(
+                        "$PYTHON3_BIN" -I -c "$TOOL_RESOLVER" web-cache-lookup \
+                            "$PACKAGE_DIR" "$package" "$BUN_PIN" "$CHECKOUT_DIRS_PACKED" || true
+                    )
+                    if [[ "$CACHE_STATUS" == "hit" ]]; then
+                        : # Symlinked to the per-user lockfile-keyed cache.
+                    elif BUN_BIN="$(resolve_bun "$BUN_PIN")"; then
+                        if [[ "$CACHE_STATUS" == "miss" && -n "$CACHE_BASE" && -n "$CACHE_KEY" ]]; then
+                            CACHE_LOCK="$CACHE_BASE/$CACHE_KEY.lock"
+                            if ! take_cache_lock "$CACHE_LOCK"; then
+                                for ((wait_seconds = 0; wait_seconds < 120; wait_seconds++)); do
+                                    [[ ! -f "$CACHE_BASE/$CACHE_KEY/.ready" && -d "$CACHE_LOCK" ]] || break
+                                    "$TOOL_SLEEP" 1
+                                done
+                                IFS=$'\t' read -r CACHE_STATUS CACHE_BASE CACHE_KEY < <(
+                                    "$PYTHON3_BIN" -I -c "$TOOL_RESOLVER" web-cache-lookup \
+                                        "$PACKAGE_DIR" "$package" "$BUN_PIN" "$CHECKOUT_DIRS_PACKED" || true
+                                )
+                            fi
+                            if [[ "$CACHE_STATUS" != "hit" && "$HELD_CACHE_LOCK" == "$CACHE_LOCK" ]]; then
+                                # Double-check after acquiring the per-key lock.
+                                IFS=$'\t' read -r CACHE_STATUS CACHE_BASE CACHE_KEY < <(
+                                    "$PYTHON3_BIN" -I -c "$TOOL_RESOLVER" web-cache-lookup \
+                                        "$PACKAGE_DIR" "$package" "$BUN_PIN" "$CHECKOUT_DIRS_PACKED" || true
+                                )
+                                if [[ "$CACHE_STATUS" == "miss" ]]; then
+                                    CACHE_STAGING="$("$PYTHON3_BIN" -I -c "$TOOL_RESOLVER" web-cache-stage "$CACHE_BASE" "$CACHE_KEY" "$PACKAGE_DIR" || true)"
+                                    if [[ -n "$CACHE_STAGING" ]]; then
+                                        echo "pre-commit: caching $package packages for vp ($BUN_BIN install --frozen-lockfile --ignore-scripts)" >&2
+                                        if bootstrap_run "$CACHE_STAGING" "$BUN_BIN" install --frozen-lockfile --ignore-scripts; then
+                                            "$PYTHON3_BIN" -I -c "$TOOL_RESOLVER" web-cache-commit "$CACHE_BASE" "$CACHE_KEY" "$CACHE_STAGING" "$PACKAGE_DIR" || true
+                                        else
+                                            "$TOOL_RM" -rf "$CACHE_STAGING"
+                                        fi
+                                        CACHE_STAGING=""
+                                    fi
+                                fi
+                            fi
+                            [[ "$HELD_CACHE_LOCK" != "$CACHE_LOCK" ]] || release_cache_lock
+                        else
+                            echo "pre-commit: installing $package packages for vp ($BUN_BIN install --frozen-lockfile --ignore-scripts)" >&2
+                            bootstrap_run "$PACKAGE_DIR" "$BUN_BIN" install --frozen-lockfile --ignore-scripts || true
+                            if [[ "$package" == webviews ]]; then
+                                # --ignore-scripts skips the postinstall that writes the pages' strings tables (build
+                                # output since #21946); write them so a later typecheck in this checkout finds them.
+                                (cd "$PACKAGE_DIR" && tool_env "$BUN_BIN" scripts/pages/gen-strings.mjs --best-effort >/dev/null 2>&1) || true
+                            fi
+                        fi
+                    else
+                        skip_bun_install "$package"
                     fi
                 else
                     skip_bun_install "$package"
@@ -881,15 +1318,6 @@ if (( ${#STAGED_WEB_PATHS[@]} > 0 && ! SKIP_FORMATTERS )); then
                 bootstrap_run "$PACKAGE_DIR" "$NPM_BIN" ci --ignore-scripts --no-audit --no-fund || true
             fi
             [[ "$HELD_LOCK" != "$INSTALL_LOCK" ]] || release_install_lock
-        fi
-        # The package's own vp, the one tool the hook runs from inside the checkout:
-        # vp fmt evaluates the package's vite.config.ts anyway. It must resolve
-        # inside the package's node_modules, and git must track nothing there, so
-        # it came from the install above, never from a commit.
-        if [[ -n "$("$TOOL_GIT" ls-files -- "$package/node_modules" | "$TOOL_HEAD" -n 1)" ]]; then
-            echo "pre-commit: git tracks files under $package/node_modules; not running its vp." >&2
-            formatter_missing "vp is unavailable for $package (install its packages)"
-            continue
         fi
         if ! VP_BIN="$(resolve_tool "$PACKAGE_DIR/node_modules/.bin/vp" "$PACKAGE_DIR/node_modules" checkout-install)"; then
             formatter_missing "vp is unavailable for $package (install its packages)"
@@ -1001,7 +1429,7 @@ if (( ${#STAGED_RUST_PATHS[@]} > 0 && ! SKIP_FORMATTERS )); then
                 PACKAGE_PATHS=()
                 while IFS=$'\t' read -r root path; do
                     [[ "$root" == "$package_root" ]] && PACKAGE_PATHS+=("$REPO_ROOT/$path")
-                done <<<"$RUST_ENTRIES"
+                done < <(printf '%s\n' "$RUST_ENTRIES")
                 # The rustfmt of the toolchain CI's cargo fmt uses for this
                 # package. rustfmt keeps a stable style across versions, so
                 # without that toolchain the PATH rustfmt still formats.
@@ -1048,7 +1476,7 @@ if (( ${#STAGED_RUST_PATHS[@]} > 0 && ! SKIP_FORMATTERS )); then
                     "$TOOL_CAT" "$RUSTFMT_OUT" >"$path"
                     "$TOOL_GIT" add -- "$path"
                 done
-            done <<<"$RUST_ROOTS"
+            done < <(printf '%s\n' "$RUST_ROOTS")
         fi
     fi
 fi

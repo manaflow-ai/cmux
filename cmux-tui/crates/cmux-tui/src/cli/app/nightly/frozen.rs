@@ -311,10 +311,10 @@ pub(super) fn swap(
         return Err(put_back(error.to_string()));
     }
     // An earlier copy of this same build in the store gives way to the one that ran.
-    if kept_running.exists() {
-        if let Err(error) = std::fs::remove_dir_all(&kept_running) {
-            return Err(put_back(error.to_string()));
-        }
+    if kept_running.exists()
+        && let Err(error) = std::fs::remove_dir_all(&kept_running)
+    {
+        return Err(put_back(error.to_string()));
     }
     swap_in(current, &staged, &kept_running).map_err(put_back)?;
     let record = json!({ "build": running_build, "keptAt": now });
@@ -484,7 +484,7 @@ pub(super) fn sparkle_waits(running: &Running, home: &Path) -> bool {
 
 /// Ends `pids` (SIGTERM, then SIGKILL after [`TERM_GRACE`]); true when none is left.
 fn end(pids: &[i32]) -> bool {
-    let alive = |pid: i32| unsafe { libc::kill(pid, 0) } == 0;
+    let alive = |pid: i32| cmux_process::pid::running(pid);
     let wait = |deadline: Instant| {
         while pids.iter().any(|pid| alive(*pid)) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
