@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::placement::reach;
+use crate::surge_triage::field;
 use anyhow::Context;
 
 fn peer_add_params(name: &str, url: &str, token: Option<&str>) -> Value {
@@ -1072,9 +1073,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         v.get("pid").and_then(Value::as_u64).unwrap_or(0),
                         age(v.get("startedAt").and_then(Value::as_u64).unwrap_or(0))
                     );
-                    for stuck in
-                        v.get("stuckSessions").and_then(Value::as_array).into_iter().flatten()
-                    {
+                    for stuck in field(&v, "/stuckSessions").as_array().into_iter().flatten() {
                         println!(
                             "stuck: {} ({}) since {}: {}",
                             stuck["name"].as_str().unwrap_or(""),
@@ -1108,14 +1107,12 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     );
                     let url = v.get("webUrl").and_then(Value::as_str);
                     println!("web:      {}", web_line(url, show_token));
-                    if let Some(line) =
-                        host_pressure_line(v.get("host_pressure").unwrap_or(&Value::Null))
-                    {
+                    if let Some(line) = host_pressure_line(field(&v, "/host_pressure")) {
                         println!("host:     {line}");
                     }
-                    if let Some(line) = crate::gauges::carrier::status_line(
-                        v.get("gauges").and_then(|g| g.get("carrier")).unwrap_or(&Value::Null),
-                    ) {
+                    if let Some(line) =
+                        crate::gauges::carrier::status_line(field(&v, "/gauges/carrier"))
+                    {
                         println!("carrier:  {line}");
                     }
                     if let Some(fleet) = v.get("fleetHold").filter(|f| !f.is_null())
@@ -1129,12 +1126,12 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                             crate::cli::hold_line::fleet_hold_line(&hold, held)
                         );
                     }
-                    if let Some(line) = crate::session_budget::budget_line(
-                        v.get("sessionBudgets").unwrap_or(&Value::Null),
-                    ) {
+                    if let Some(line) =
+                        crate::session_budget::budget_line(field(&v, "/sessionBudgets"))
+                    {
                         println!("budget:   {line}");
                     }
-                    let login = match v.get("loginSession").unwrap_or(&Value::Null) {
+                    let login = match field(&v, "/loginSession") {
                         Value::Bool(here) => Some(Some(*here)),
                         Value::String(s) if s == "unknown" => Some(None),
                         _ => None,
