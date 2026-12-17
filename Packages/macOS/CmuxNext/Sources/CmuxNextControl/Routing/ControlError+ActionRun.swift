@@ -100,7 +100,7 @@ extension ControlError {
     /// in `data.reason` and a message that names it, so a script sees the onboarding walk is open, not
     /// a broken app.
     static func actionLocked(_ action: String, reason: String) -> ControlError {
-        let message = reason == ActionRegistry.onboardingOpenReason
+        let message = reason == ActionLock.onboardingOpen
             ? ControlStrings.format("control.error.actionBlockedOnboarding", "%@ is blocked while onboarding is open", action)
             : ControlStrings.format("control.error.actionDisabled", "%@ is disabled right now", action)
         return ControlError(code: "disabled", message: message, data: ["action": .string(action), "reason": .string(reason)])

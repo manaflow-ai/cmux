@@ -55,9 +55,9 @@ import Testing
         let log = Log()
         registry.onboardingActionAllowed = { _, _ in false }
         registry.onOnboardingActionRejected = { id, _ in log.rejected.append(id.rawValue) }
-        #expect(registry.actionLockReason(for: "splitRight", ActionInvocation()) == ActionRegistry.onboardingOpenReason)
+        #expect(ActionLock.reason(in: registry, for: "splitRight", ActionInvocation()) == ActionLock.onboardingOpen)
         #expect(log.rejected == ["splitRight"])
         registry.onboardingActionAllowed = nil
-        #expect(registry.actionLockReason(for: "splitRight", ActionInvocation()) == nil)
+        #expect(ActionLock.reason(in: registry, for: "splitRight", ActionInvocation()) == nil)
     }
 }

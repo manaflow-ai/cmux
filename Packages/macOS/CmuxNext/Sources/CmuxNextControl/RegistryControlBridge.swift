@@ -224,7 +224,7 @@ public final class RegistryControlBridge: ControlActionExecutor {
         }
         let invocation = Self.invocation(request)
         // The onboarding walk's lock, before the other checks: it is why the run cannot happen now.
-        if let reason = registry.actionLockReason(for: id, invocation) { return .locked(reason: reason) }
+        if let reason = ActionLock.reason(in: registry, for: id, invocation) { return .locked(reason: reason) }
         // Reported before the context check, so a context-gated action that
         // cannot exist yet says why instead of "not available here".
         if let reason = registry.unavailableReason(for: id) { return .refused(reason) }
