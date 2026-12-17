@@ -3,27 +3,28 @@ import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
 
-/// A team row (SPEC 3.3): 36 pt avatar, team name, and one dot for the team's current
-/// computer (Mac or Cloud VM), green when reachable, red when not, with its name: not a dot
-/// per computer nor a count of them (Leo, 2026-11-24: "red dot green dot when you switch
-/// between your computers' stuff ... i dont need to see the others"). 60 pt tall; the
-/// selected row gets a `fillSelected` rounded background.
+/// A team row (SPEC 3.3): 36 pt avatar, team name, and up to five Mac presence
+/// dots (green online, gray offline) followed by "+N". 60 pt tall; the selected
+/// row gets a `fillSelected` rounded background.
 public struct SidebarTeamRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let name: String
     let colorHex: String?
     let emoji: String?
     let transparent: Bool
-    /// The team's current computer: its name and whether it is reachable (`ComputerDots.team`). Nil: no computers.
-    let computer: (name: String, isUp: Bool)?
+    let dots: [Bool]
+    let overflow: Int
+    let onlineCount: Int
     let isSelected: Bool
 
-    public init(name: String, colorHex: String?, emoji: String?, transparent: Bool = false, computer: (name: String, isUp: Bool)?,
-                isSelected: Bool) {
+    public init(name: String, colorHex: String?, emoji: String?, transparent: Bool = false, dots: [Bool], overflow: Int, onlineCount: Int, isSelected: Bool) {
         self.name = name
         self.colorHex = colorHex
         self.emoji = emoji
         self.transparent = transparent
-        self.computer = computer
+        self.dots = dots
+        self.overflow = overflow
+        self.onlineCount = onlineCount
         self.isSelected = isSelected
     }
 
@@ -35,19 +36,21 @@ public struct SidebarTeamRow: View {
     }
 
     public var body: some View {
+        let expanded = CmuxMobileDevice.isPad && typeSize.isAccessibilitySize
         HStack(spacing: Self.avatarGap) {
             TeamAvatar(name: name, colorHex: colorHex, emoji: emoji, size: theme.metrics.teamAvatar, transparent: transparent)
             VStack(alignment: .leading, spacing: 5) {
                 Text(name)
                     .font(theme.type.rowTitle.weight(isSelected ? .semibold : .regular))
                     .foregroundStyle(theme.colors.label)
-                    .lineLimit(1)
-                ComputerDotLine(computer: computer)
+                    .lineLimit(expanded ? nil : 1)
+                MacPresenceDots(dots: dots, overflow: overflow)
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, theme.metrics.sideMargin - theme.metrics.selectedRowInset)
-        .frame(height: theme.metrics.teamRowHeight)
+        .padding(.vertical, expanded ? 8 : 0)
+        .frame(minHeight: theme.metrics.teamRowHeight, maxHeight: expanded ? nil : theme.metrics.teamRowHeight)
         .background {
             RoundedRectangle(cornerRadius: theme.metrics.selectedRowRadius, style: .continuous)
                 .fill(theme.colors.fillSelected)
@@ -56,40 +59,14 @@ public struct SidebarTeamRow: View {
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(name))
-        .accessibilityValue(Text(computer.map { "\($0.name), \($0.isUp ? "online" : "offline")" } ?? "No computers"))
+        .accessibilityValue(Text(dots.isEmpty ? "No Macs" : "\(onlineCount) of \(dots.count + overflow) Macs online"))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
 
-/// One computer's 7 pt dot (green reachable, red not) and its name; "No computers" when none.
-public struct ComputerDotLine: View {
-    let computer: (name: String, isUp: Bool)?
-
-    public init(computer: (name: String, isUp: Bool)?) {
-        self.computer = computer
-    }
-
-    public var body: some View {
-        HStack(spacing: theme.metrics.macDotSpacing + 2) {
-            if let computer {
-                Circle()
-                    .fill(computer.isUp ? theme.colors.success : theme.colors.danger)
-                    .frame(width: theme.metrics.macDot, height: theme.metrics.macDot)
-                    .animation(theme.motion.snap.animation.unlessReduceMotion, value: computer.isUp)
-                Text(verbatim: computer.name)
-                    .font(theme.type.meta)
-                    .foregroundStyle(theme.colors.label2)
-                    .lineLimit(1)
-            } else {
-                Text("No computers").font(theme.type.meta).foregroundStyle(theme.colors.label2)
-            }
-        }
-        .frame(height: 16)
-    }
-}
-
-/// Up to five 7 pt dots, 4 pt apart (green online, red offline), then "+N"; "No Macs" when empty.
+/// Up to five 7 pt dots, 4 pt apart, then "+N"; "No Macs" when empty.
 public struct MacPresenceDots: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let dots: [Bool]
     let overflow: Int
 
@@ -105,7 +82,7 @@ public struct MacPresenceDots: View {
             }
             ForEach(Array(dots.enumerated()), id: \.offset) { _, online in
                 Circle()
-                    .fill(online ? theme.colors.success : theme.colors.danger)
+                    .fill(online ? theme.colors.success : theme.colors.offline)
                     .frame(width: theme.metrics.macDot, height: theme.metrics.macDot)
                     .animation(theme.motion.snap.animation.unlessReduceMotion, value: online)
             }
@@ -116,7 +93,7 @@ public struct MacPresenceDots: View {
                     .padding(.leading, 2)
             }
         }
-        .frame(height: 16)
+        .frame(minHeight: 16, maxHeight: CmuxMobileDevice.isPad && typeSize.isAccessibilitySize ? nil : 16)
     }
 }
 #endif

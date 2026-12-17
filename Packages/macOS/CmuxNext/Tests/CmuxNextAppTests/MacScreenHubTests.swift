@@ -619,7 +619,8 @@ struct MacScreenHubViewerTests {
         #expect(viewer.phase == .waitingForApproval(sessionID: "s1", scope: .view))
         try await clock.waitForSleeper()
         clock.advance(by: viewer.approvalTimeout)
-        for _ in 0..<500 where viewer.phase != .ended(reason: "expired") { await Task.yield() }
+        // The /end goes out in its own task, after the phase moved: wait for both.
+        for _ in 0..<500 where viewer.phase != .ended(reason: "expired") || ends.items.isEmpty { await Task.yield() }
         #expect(viewer.phase == .ended(reason: "expired"))
         #expect(ends.items == ["s1 expired"])
     }
@@ -663,7 +664,8 @@ struct MacScreenHubViewerTests {
         viewer.requestAnswered(.success(HubSession(id: "s1", state: .approved, scope: .view)), scope: .view, hub: hub)
         try await clock.waitForSleeper()
         clock.advance(by: viewer.ticketWait)
-        for _ in 0..<500 where viewer.phase.isPending { await Task.yield() }
+        // The /end goes out in its own task, after the phase moved: wait for both.
+        for _ in 0..<500 where viewer.phase.isPending || ends.items.isEmpty { await Task.yield() }
         #expect(viewer.phase == .refused(.hostOffline, requested: .view))
         #expect(ends.items == ["s1 failed"])
     }
@@ -1605,5 +1607,26 @@ struct MacScreenRdEncodeProfileTests {
         #expect(try #require(MacScreenRdDocument(text: offer.text)).encodeProfile == nil)
         #expect(MacScreenPages.encodeProfile(ScreenSharingProfile.ultra) == "ultra")
         #expect(RemoteSettings().screenSharingProfile == .balanced, "Balanced stays the default")
+    }
+}
+
+/// The app pane: `a=cmux-rd-window:<CGWindowID>` in the offer asks the host for one window instead of a display
+/// (cmux-rd-proto rd_doc.rs, the same line); a display offer sends none, so an older host reads it as before.
+struct MacScreenRdWindowPickTests {
+    private let key = String(repeating: "ab", count: 32)
+
+    @Test func aWindowOfferRoundTripsItsWindow() throws {
+        var offer = MacScreenRdDocument(key: key)
+        offer.window = 4242
+        #expect(offer.text.contains("\r\na=cmux-rd-window:4242\r\n"))
+        let parsed = try #require(MacScreenRdDocument(text: offer.text))
+        #expect(parsed == offer)
+        #expect(parsed.window == 4242)
+    }
+
+    @Test func aDisplayOfferNamesNoWindowAndWindowZeroIsNone() throws {
+        let plain = MacScreenRdDocument(key: key).text
+        #expect(!plain.contains("cmux-rd-window"))
+        #expect(try #require(MacScreenRdDocument(text: plain + "a=cmux-rd-window:0\r\n")).window == nil)
     }
 }

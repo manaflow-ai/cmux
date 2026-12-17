@@ -10,6 +10,7 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { settleReact } from "./support/domTeardown";
+import { drawShippedList } from "./support/shippedList";
 setDefaultTimeout(120_000);
 
 // prettier-ignore
@@ -311,6 +312,11 @@ test("off by default; on, but not with Full Width or a column too wide for the r
 });
 
 test("a reply that starts streaming freezes the box where the view is: the first follow leaves it", async () => {
+  // The follow is played by hand here: a content height given to the scroller and an offset set at
+  // its end. The anchored list's engine writes the follow's offset itself, from its own layout in a
+  // DOM without one, so this stand-in is the shipped list's. The box reads only the scroller, on
+  // either list.
+  const shippedList = drawShippedList(dom.window);
   setChatDisplay({ "agentPane.display.vscodeMinimap": true });
   const pane = await mount();
   try {
@@ -334,6 +340,7 @@ test("a reply that starts streaming freezes the box where the view is: the first
     expect(pane.box().style.transform).not.toBe(frozen);
   } finally {
     await pane.done();
+    shippedList();
     setChatDisplay({});
   }
 });
@@ -456,6 +463,11 @@ test("unmounting cancels the view box's pending frame", async () => {
 });
 
 test("a press on the frozen box grabs it where it is drawn: the transcript does not jump", async () => {
+  // The follow is played by hand here: a content height given to the scroller and an offset set at
+  // its end. The anchored list's engine writes the follow's offset itself, from its own layout in a
+  // DOM without one, so this stand-in is the shipped list's. The box reads only the scroller, on
+  // either list.
+  const shippedList = drawShippedList(dom.window);
   setChatDisplay({ "agentPane.display.vscodeMinimap": true });
   const pane = await mount();
   try {
@@ -476,6 +488,7 @@ test("a press on the frozen box grabs it where it is drawn: the transcript does 
     expect(pane.scroller().scrollTop).toBe(at);
   } finally {
     await pane.done();
+    shippedList();
     setChatDisplay({});
   }
 });
@@ -535,6 +548,60 @@ test("with the setting off the minimap reads no row", async () => {
     // On, it reads them (so the count above can fail).
     await act(async () => setChatDisplay({ "agentPane.display.vscodeMinimap": true }));
     expect(reads.count).toBeGreaterThan(0);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    setChatDisplay({});
+  }
+});
+
+test("the enabled minimap reads rows only while it can be drawn", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const rows = chat("Done.");
+  let reads = 0;
+  const countRows = () =>
+    new Proxy(rows, {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^\d+$/.test(key)) reads += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+  const heights = Float64Array.from(rows, () => 60);
+  const layout = { tops: Float64Array.from(rows, (_, i) => i * 60), heights, totalHeight: rows.length * 60 };
+  const props = { layout, scroller: { current: null }, viewportHeight: 600, foot: 700, width: 1040, scrolls: true }; // prettier-ignore
+  const render = (overrides: Partial<typeof props> = {}) =>
+    act(async () => root.render(<ChatMinimap {...props} {...overrides} rows={countRows()} />));
+  const canvas = () => host.querySelector(".acpmux-chat-minimap canvas");
+  try {
+    setChatDisplay({ "agentPane.display.vscodeMinimap": true });
+    for (const overrides of [{ width: 100 }, { foot: 100 }, { scrolls: false }]) {
+      reads = 0;
+      await render(overrides);
+      expect(canvas()).toBeNull();
+      expect(reads).toBe(0);
+    }
+    await act(async () =>
+      setChatDisplay({ "agentPane.display.vscodeMinimap": true, "agentPane.display.fullWidth": true }),
+    );
+    reads = 0;
+    await render();
+    expect(canvas()).toBeNull();
+    expect(reads).toBe(0);
+
+    await act(async () => setChatDisplay({ "agentPane.display.vscodeMinimap": true }));
+    await render();
+    expect(canvas()).not.toBeNull();
+    expect(reads).toBeGreaterThan(0);
+
+    reads = 0;
+    await render({ scrolls: false });
+    expect(canvas()).toBeNull();
+    expect(reads).toBe(0);
+    await render();
+    expect(canvas()).not.toBeNull();
+    expect(reads).toBeGreaterThan(0);
   } finally {
     await act(async () => root.unmount());
     host.remove();

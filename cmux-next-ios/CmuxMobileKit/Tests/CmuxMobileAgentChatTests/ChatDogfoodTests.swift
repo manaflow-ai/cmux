@@ -43,9 +43,9 @@ import Testing
         )
         mock.chunkSize = 4000
         let store = AgentChatStore(source: mock)
-        await yieldUntil { !(store.turns.isEmpty) }
+        while store.turns.isEmpty { await Task.yield() }
         store.send(prompt: "go")
-        await yieldUntil { !(store.pendingPermission == nil) }
+        while store.pendingPermission == nil { await Task.yield() }
         let request = try #require(store.pendingPermission).request
         store.send(prompt: "Run only the dialer tests instead", denyingPermission: true)
         for _ in 0..<200 where store.pendingPermission != nil { await Task.yield() }
@@ -73,45 +73,13 @@ extension ReplyInsteadTests {
         )
         mock.chunkSize = 4000
         let store = AgentChatStore(source: mock)
-        await yieldUntil { !(store.turns.isEmpty) }
+        while store.turns.isEmpty { await Task.yield() }
         store.send(prompt: "go")
-        await yieldUntil { !(store.pendingPermission == nil) }
+        while store.pendingPermission == nil { await Task.yield() }
         store.send(prompt: "Also check the coupon")
         for _ in 0..<200 where store.queue.isEmpty { await Task.yield() }
         #expect(store.queue.map(\.text) == ["Also check the coupon"])
         #expect(store.pendingPermission != nil)
-    }
-}
-
-@Suite struct ComposerMentionTests {
-    @Test func findsTheMentionBeingTyped() {
-        #expect(ComposerMention(text: "look at @Link")?.query == "Link")
-        #expect(ComposerMention(text: "@")?.query == "")
-        #expect(ComposerMention(text: "mail me@host") == nil)
-        #expect(ComposerMention(text: "@done and more") == nil)
-        #expect(ComposerMention(text: "code `x @y") == nil)
-        // Only the last word is read: a long draft before it changes nothing.
-        #expect(ComposerMention(text: String(repeating: "word `x` ", count: 4_000) + "@dia")?.query == "dia")
-    }
-
-    @Test func insertsThePathLikeTheMacComposer() throws {
-        let mention = try #require(ComposerMention(text: "fix @dia"))
-        #expect(mention.inserting("Sources/LinkDialer.swift", into: "fix @dia") == "fix @Sources/LinkDialer.swift ")
-        #expect(ComposerMention.text(for: "My Docs/a.md") == "@\"My Docs/a.md\" ")
-    }
-
-    @Test func ranksNamePrefixFirstAndSkipsLinksAndAttachments() {
-        let artifacts = [
-            TerminalArtifact(reference: "Sources/Transport/LinkDialer.swift", kind: .code, order: 0),
-            TerminalArtifact(reference: "docs/dialer-notes.md", kind: .markdown, order: 1),
-            TerminalArtifact(reference: "dialer/README.md", kind: .markdown, order: 2),
-            TerminalArtifact(reference: "https://dialer.example.com", kind: .link, order: 3),
-            TerminalArtifact(reference: "Attachments/dialer.png", kind: .image, order: 4),
-        ]
-        #expect(ComposerMention.candidates("dial", in: artifacts).map(\.reference) == [
-            "docs/dialer-notes.md", "Sources/Transport/LinkDialer.swift", "dialer/README.md",
-        ])
-        #expect(ComposerMention.candidates("", in: artifacts).count == 3)
     }
 }
 
@@ -145,9 +113,9 @@ extension ReplyInsteadTests {
         )
         mock.chunkSize = 4000
         let store = AgentChatStore(source: mock)
-        await yieldUntil { !(store.turns.isEmpty) }
+        while store.turns.isEmpty { await Task.yield() }
         store.send(prompt: "go")
-        await yieldUntil { !(store.pendingPermission == nil) }
+        while store.pendingPermission == nil { await Task.yield() }
         store.cancel()
         for _ in 0..<500 where store.isRunning { await Task.yield() }
         #expect(!store.isRunning)
@@ -164,12 +132,12 @@ extension StopWhileWaitingTests {
         )
         mock.chunkSize = 4000
         let store = AgentChatStore(source: mock)
-        await yieldUntil { !(store.turns.isEmpty) }
+        while store.turns.isEmpty { await Task.yield() }
         store.send(prompt: "go")
-        await yieldUntil { !(store.pendingPermission == nil) }
+        while store.pendingPermission == nil { await Task.yield() }
         let permission = try #require(store.pendingPermission)
         store.respond(to: permission.request, option: permission.request.options.first)
-        await yieldUntil { !(store.pendingQuestion == nil) }
+        while store.pendingQuestion == nil { await Task.yield() }
         let id = try #require(store.pendingQuestion).id
         store.cancel()
         for _ in 0..<500 where store.isRunning { await Task.yield() }

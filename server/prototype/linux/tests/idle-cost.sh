@@ -73,7 +73,7 @@ for g in $groups; do
   i=$((i + 1))
   eval "d=\$((u1_$i - u0_$i))"
   mem=$(cat "$g/memory.current" 2>/dev/null || echo n/a)
-  awk -v d="$d" -v s="$secs" -v n="$(case "$g" in /sys/fs/cgroup/system.slice/*) echo "system:${g##*/}" ;; *) echo "${g##*/}" ;; esac)" -v m="$mem" -v p="$(pss_kb "$g")" \
+  awk -v d="$d" -v s="$secs" -v n="$(case "$g" in (/sys/fs/cgroup/system.slice/*) echo "system:${g##*/}" ;; (*) echo "${g##*/}" ;; esac)" -v m="$mem" -v p="$(pss_kb "$g")" \
     'BEGIN {printf "  %-28s cpu=%.4f CPU-s/min (%.3f%% of a core)  memory.current=%s  pss=%.1f MiB\n", n, d / 1e6 / s * 60, d / 1e4 / s, (m == "n/a" ? m : sprintf("%.1f MiB", m / 1048576)), p / 1024}'
 done
 for p in $pids; do

@@ -151,7 +151,7 @@ fn wedge_a_peer_lookup_never_waits_behind_a_notice_waiting_on_the_rows_writer() 
         std::thread::spawn(move || {
             // A purge: before, it took the registry, then waited on the rows writer.
             let purge = PeerNotice::SessionChanged {
-                session: json!({"sessionId": "s2"}),
+                session: std::sync::Arc::new(json!({"sessionId": "s2"})),
                 kind: "purged".into(),
                 seq: 1,
             };
@@ -232,7 +232,9 @@ async fn a_chat_that_closes_drops_the_oldest_closed_row_past_the_bound() {
         "vm",
         peer.generation,
         PeerNotice::SessionChanged {
-            session: json!({"sessionId": "live", "status": "closed", "updatedAt": 1_000}),
+            session: std::sync::Arc::new(
+                json!({"sessionId": "live", "status": "closed", "updatedAt": 1_000}),
+            ),
             kind: "status".into(),
             seq: 1,
         },
@@ -261,7 +263,7 @@ fn a_kept_closed_row_that_leaves_makes_the_next_link_read_the_whole_list() {
     let closed =
         |n: usize| json!({"sessionId": format!("c{n}"), "status": "closed", "updatedAt": 10 + n});
     let changed = |session: Value, kind: &str| PeerNotice::SessionChanged {
-        session,
+        session: std::sync::Arc::new(session),
         kind: kind.to_owned(),
         seq: 2,
     };
@@ -328,7 +330,11 @@ fn a_closed_row_the_bound_would_drop_is_neither_taken_nor_announced() {
         hub.apply_peer_notice(
             "vm",
             peer.generation,
-            PeerNotice::SessionChanged { session: closed(99, 1), kind: kind.into(), seq: 1 },
+            PeerNotice::SessionChanged {
+                session: std::sync::Arc::new(closed(99, 1)),
+                kind: kind.into(),
+                seq: 1,
+            },
         );
     }
     assert_eq!(listed_ids(&hub), kept, "the bound keeps the same rows");
@@ -344,7 +350,11 @@ fn a_closed_row_the_bound_would_drop_is_neither_taken_nor_announced() {
     hub.apply_peer_notice(
         "vm",
         peer.generation,
-        PeerNotice::SessionChanged { session: closed(98, 1_000), kind: "status".into(), seq: 2 },
+        PeerNotice::SessionChanged {
+            session: std::sync::Arc::new(closed(98, 1_000)),
+            kind: "status".into(),
+            seq: 2,
+        },
     );
     let ids = listed_ids(&hub);
     assert!(ids.contains(&"c98".to_owned()) && !ids.contains(&"c0".to_owned()), "{ids:?}");
@@ -373,7 +383,9 @@ fn under_the_bound_an_old_closed_row_still_comes_in() {
         "vm",
         peer.generation,
         PeerNotice::SessionChanged {
-            session: json!({"sessionId": "old", "status": "closed", "updatedAt": 1}),
+            session: std::sync::Arc::new(
+                json!({"sessionId": "old", "status": "closed", "updatedAt": 1}),
+            ),
             kind: "cold_archive".into(),
             seq: 1,
         },
@@ -381,4 +393,60 @@ fn under_the_bound_an_old_closed_row_still_comes_in() {
     let ids = listed_ids(&hub);
     assert_eq!(ids.len(), CLOSED_KEPT);
     assert!(ids.contains(&"old".to_owned()), "{ids:?}");
+}
+
+#[test]
+fn trim_closed_peer_rows_builds_nothing_under_the_writer_lock() {
+    use crate::hub::remote_table::under_writer;
+    use crate::peer::PeerNotice;
+    let (hub, peer) = hub_with_peer("vm");
+    let big_tools: Vec<Value> = (0..64)
+        .map(|i| json!({"id": format!("mcp:t{i}"), "description": "y".repeat(256)}))
+        .collect();
+    let mut rows: Vec<Value> = (0..CLOSED_KEPT)
+        .map(|n| {
+            json!({
+                "sessionId": format!("c{n}"),
+                "status": "closed",
+                "updatedAt": 10 + n,
+                "tools": big_tools,
+            })
+        })
+        .collect();
+    rows.push(json!({"sessionId": "live", "status": "running", "updatedAt": 5}));
+    hub.apply_peer_notice("vm", peer.generation, PeerNotice::sessions_from_values(rows));
+    // Insert one more closed row directly so trim_closed_peer_rows has work to evict.
+    {
+        let mut map = hub.remote_sessions.write();
+        let extra = Hub::remote_summary(
+            "vm",
+            json!({"sessionId": "c_new", "status": "closed", "updatedAt": 999}),
+        );
+        let receipt = crate::hub::peers::session_receipt(&extra).unwrap();
+        map.insert(
+            receipt.qualified_id(),
+            RemoteSession { peer: "vm".into(), summary: PeerRow::new(&extra), receipt },
+        );
+    }
+    let mut events = hub.events.subscribe();
+    under_writer::take();
+    let start = std::time::Instant::now();
+    hub.trim_closed_peer_rows("vm", peer.generation);
+    let took = start.elapsed();
+    let cost = under_writer::take();
+    assert_eq!(cost.holds, 1);
+    assert_eq!(cost.built, 0, "trim_closed_peer_rows must not parse/build JSON under lock");
+    let mut purged = Vec::new();
+    while let Ok(ev) = events.try_recv() {
+        if ev.record.kind == "purged" {
+            purged.push(ev.session_id.clone());
+        }
+    }
+    assert_eq!(purged, ["c0"]);
+    eprintln!(
+        "BENCH trim_closed_peer_rows holds={} built_under_lock={} took_us={}",
+        cost.holds,
+        cost.built,
+        took.as_micros()
+    );
 }

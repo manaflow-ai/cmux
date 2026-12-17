@@ -7,7 +7,7 @@ import Testing
 
 /// A ``PageWebView`` in Chromium mode, with a fake Chromium host: it sets the page up, loads the
 /// document there, takes the page's messages, and falls back to WebKit when Chromium fails.
-@MainActor @Suite(.closesItsWindows)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct PageWebViewChromiumTests {
     private let root: URL
     private let descriptor = PageDescriptor(id: "test.chromium-page", resource: "chromium-page", namespaces: [])
@@ -348,12 +348,64 @@ struct PageWebViewChromiumTests {
             view.onOpenExternal = { done($0) }
             page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
                 "name": PageChromiumDocumentScripts.navigateHandler,
-                "body": ["url": "https://example.com/a", "command": true],
+                "body": ["url": "https://example.com/a", "command": true, "shift": true],
             ])))
         }
         #expect(opened == URL(string: "https://example.com/a"))
-        #expect(view.externalLinkModifiers.contains(.command))
+        #expect(view.externalLinkModifiers.intersection(.deviceIndependentFlagsMask) == [.command, .shift])
         #expect(page.loaded.count == 1)
+        view.close()
+    }
+
+    @Test func aShiftMiddleClickDoesNotSynthesizeCommand() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hosting = FakeChromiumHosting()
+        let view = try makeView(hosting)
+        view.chromiumClock = PageTestClock.never
+        await view.chromiumStart?.value
+        let page = try #require(hosting.made.first)
+        let opened: URL? = await PageTestWait.value("open") { done in
+            view.onOpenExternal = { done($0) }
+            page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
+                "name": PageChromiumDocumentScripts.navigateHandler,
+                "body": ["url": "https://example.com/shift-middle", "command": false, "shift": true],
+            ])))
+        }
+        #expect(opened == URL(string: "https://example.com/shift-middle"))
+        #expect(view.externalLinkModifiers.intersection(.deviceIndependentFlagsMask) == [.shift])
+        view.close()
+    }
+
+    @Test func aShiftMiddleClickOnChromiumUsesTheSelectedBrowserInFront() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let router = LinkRouter.shared
+        let oldRouting = router.routing
+        let oldOpenInCmux = router.openInCmux
+        let oldSourceTab = router.sourceTab
+        defer {
+            router.routing = oldRouting
+            router.openInCmux = oldOpenInCmux
+            router.sourceTab = oldSourceTab
+        }
+        router.routing = { .fallback }
+        router.sourceTab = { _ in "source-tab" }
+        var opened: (URL, Bool, String?)?
+        router.openInCmux = { url, background, source in opened = (url, background, source) }
+
+        let hosting = FakeChromiumHosting()
+        let view = try makeView(hosting)
+        view.chromiumClock = PageTestClock.never
+        await view.chromiumStart?.value
+        let page = try #require(hosting.made.first)
+        page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
+            "name": PageChromiumDocumentScripts.navigateHandler,
+            "body": ["url": "https://example.com/shift-middle-router", "command": false, "shift": true],
+        ])))
+
+        #expect(opened?.0 == URL(string: "https://example.com/shift-middle-router"))
+        #expect(opened?.1 == false, "Shift-middle opens the new tab in front")
+        #expect(opened?.2 == "source-tab", "Chromium preserves the clicked page as the source tab")
+        #expect(view.externalLinkModifiers.intersection(.deviceIndependentFlagsMask) == [.shift])
         view.close()
     }
 

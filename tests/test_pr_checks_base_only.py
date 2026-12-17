@@ -54,7 +54,7 @@ SKIPPED_ON_BASE_ONLY = ("review-link", "swift-logic", "split-plan", "ui-review")
 ALWAYS = ("pr-size",)
 EVERY = ("review-link", "swift-logic", "pr-size", "ui-review", "split-plan")
 # The description lints (CI v2 step 6, second cut: pr-body-checks.yml's push runs): every push, whatever else holds.
-BODY = ("capture", "design-spec", "perf-section", "cloud-backend", "bench-relevance")
+BODY = ("capture", "design-spec", "perf-section", "cloud-backend", "bench-relevance", "swift-build-break-lint-pr")
 LINES = "".join(f"let a{i} = {i}\n" for i in range(60))
 SAME = "x\n" * 30  # identical lines: one replacement reads the same wherever it is
 
@@ -75,7 +75,8 @@ def edit(text: str, line: int, new: str) -> str:
     return "".join(rows)
 
 
-def run(status: str, conclusion: str | None, title: str = "synchronize: t", number: int = 1, pr: int = 7) -> dict:
+# A dispatched run's title (pr-checks.yml run-name): `#PR ACTION at HEAD_SHA`, then ` (held)` or ` (draft)`.
+def run(status: str, conclusion: str | None, title: str = "synchronize at @BEFORE@", number: int = 1, pr: int = 7) -> dict:
     return {"status": status, "conclusion": conclusion, "display_title": f"#{pr} {title}", "run_number": number}
 
 
@@ -132,6 +133,7 @@ class BaseOnlyStepTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def answer(self, runs: list[dict]) -> None:
+        runs = [{**r, "display_title": r["display_title"].replace("@BEFORE@", self.before)} for r in runs]
         self.runs.write_text(json.dumps({"workflow_runs": runs}))
 
     def push(self, sha: str) -> str:
@@ -172,7 +174,7 @@ class BaseOnlyStepTests(unittest.TestCase):
         answer, why = self.decide(self.merge_base())
         self.assertEqual(answer, "true", why)
         self.assertEqual(len(self.gh_calls()), 1)
-        self.assertIn(f"actions/workflows/pr-checks.yml/runs?head_sha={self.before}&event=pull_request", self.gh_calls()[0])
+        self.assertIn("actions/workflows/pr-checks.yml/runs?event=workflow_dispatch", self.gh_calls()[0])
 
     def test_a_merge_that_also_edits_runs_everything(self):
         answer, why = self.decide(self.merge_base(("app/new.swift", "let n = 2\n")))
@@ -193,15 +195,15 @@ class BaseOnlyStepTests(unittest.TestCase):
         after = self.merge_base()
         for runs in ([run("completed", "cancelled")], [run("in_progress", None)], [],
                      [run("completed", "success", number=1), run("completed", "cancelled", number=2)],
-                     [run("completed", "success", "synchronize (held): t")],
-                     [run("completed", "success", "edited: t")],
-                     [run("completed", "success", "opened (draft): t")]):
+                     [run("completed", "success", "synchronize at @BEFORE@ (held)")],
+                     [run("completed", "success", "edited at @BEFORE@")],
+                     [run("completed", "success", "opened at @BEFORE@ (draft)")]):
             with self.subTest(runs=runs):
                 self.answer(runs)
                 answer, why = self.decide(after)
                 self.assertEqual(answer, "false", why)
                 self.assertIn("previous head", why)
-        self.answer([run("completed", "success", "ready_for_review: t", 2), run("completed", "cancelled", "edited: t", 3)])
+        self.answer([run("completed", "success", "ready_for_review at @BEFORE@", 2), run("completed", "cancelled", "edited at @BEFORE@", 3)])
         self.assertEqual(self.decide(after)[0], "true")
 
     def test_another_pull_requests_run_at_the_same_head_does_not_count(self):
@@ -215,7 +217,7 @@ class BaseOnlyStepTests(unittest.TestCase):
         after = self.merge_base()
         # A git whose `rev-list ... --not` fails (a SIGPIPE, say): the shallow check is not skipped.
         # The git binary, never the first git on PATH: a wrapper there (a host's git guard) would exec this fake
-        # again, and the two spun forever in one process (cosmic-gray, 2026-11-10; tests/real_git.py).
+        # again, and the two spun forever in one process (a lead Mac, 2026-11-10; tests/real_git.py).
         real = real_git()
         (self.bin / "git").write_text('#!/usr/bin/env bash\nfor a; do [ "$a" = --not ] && exit 141; done\n'
                                       f'exec {real} "$@"\n')
@@ -283,6 +285,18 @@ class BaseOnlyStepTests(unittest.TestCase):
         self.assertEqual(self.gh_calls(), [])
 
 
+def pick_with(**extra: str) -> list[str]:
+    with tempfile.TemporaryDirectory() as tmp:
+        output = Path(tmp, "output")
+        env = {**os.environ, "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(Path(tmp, "summary")),
+               "ACTION": "synchronize", "DRAFT": "false", "HOLD": "", "FORK": "false", "BASE_ONLY": "",
+               "SIZE_EDIT": "false", "UI_EDIT": "false", **extra}
+        result = subprocess.run(["bash", "-c", PICK["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        assert result.returncode == 0, result.stdout + result.stderr
+        lines = [line for line in output.read_text().splitlines() if line.startswith("steps=")]
+        return lines[0].removeprefix("steps=").split()
+
+
 def pick(action: str = "synchronize", *, draft: bool = False, hold: str = "", fork: bool = False,
          base_only: str = "", size_edit: bool = False, ui_edit: bool = False) -> list[str]:
     """The "Pick the steps" step's answer, run as the workflow runs it."""
@@ -291,7 +305,7 @@ def pick(action: str = "synchronize", *, draft: bool = False, hold: str = "", fo
         env = {**os.environ, "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(Path(tmp, "summary")),
                "ACTION": action, "DRAFT": str(draft).lower(), "HOLD": hold, "FORK": str(fork).lower(),
                "BASE_ONLY": base_only, "SIZE_EDIT": str(size_edit).lower(), "UI_EDIT": str(ui_edit).lower()}
-        result = subprocess.run(["bash", "-c", PICK["run"]], env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", PICK["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         assert result.returncode == 0, result.stdout + result.stderr
         lines = [line for line in output.read_text().splitlines() if line.startswith("steps=")]
         assert len(lines) == 1, lines
@@ -340,48 +354,59 @@ class PickTests(unittest.TestCase):
         env = PICK["env"]
         self.assertEqual(env["BASE_ONLY"], "${{ steps.decide.outputs.base_only }}")
         self.assertEqual(env["HOLD"], "${{ vars.CI_QUOTA_HOLD }}")
-        self.assertEqual(env["DRAFT"], "${{ github.event.pull_request.draft }}")
-        self.assertEqual(env["FORK"], "${{ github.event.pull_request.head.repo.full_name != github.repository }}")
-        self.assertIn("contains(github.event.changes.body.from, 'Size:')", env["SIZE_EDIT"])
-        self.assertIn("contains(github.event.changes.body.from, 'Verdict:')", env["UI_EDIT"])
-        self.assertIn("contains(github.event.pull_request.body, 'UI review')", env["UI_EDIT"])
+        # The dispatched run reads the pull request (step ev) and the router's edit answers (its inputs).
+        self.assertEqual(env["DRAFT"], "${{ steps.ev.outputs.draft }}")
+        self.assertEqual(env["FORK"], "${{ steps.ev.outputs.head_repo != github.repository }}")
+        self.assertEqual(env["SIZE_EDIT"], "${{ inputs.size_edit }}")
+        self.assertEqual(env["UI_EDIT"], "${{ inputs.ui_edit }}")
+        self.assertEqual(env["STALE"], "${{ steps.ev.outputs.stale }}")
+        self.assertEqual(pick_with(STALE="true"), [], "a head that moved on picks nothing")
 
 
 class WorkflowShapeTests(unittest.TestCase):
     def test_the_answer_never_fails_the_run(self):
         self.assertTrue(STEP.get("continue-on-error"))
         self.assertEqual(JOB["permissions"], {"contents": "read", "pull-requests": "write"})
-        self.assertEqual(STEP["if"], "github.event.action == 'synchronize'")
+        self.assertEqual(STEP["if"], "steps.ev.outputs.action == 'synchronize' && steps.ev.outputs.stale != 'true'")
         for step in JOB["steps"]:
             if step.get("id") != "pick":
                 self.assertTrue(step.get("continue-on-error"), step.get("name"))
 
     def test_one_advisory_job_whose_steps_wait_on_the_answer(self):
-        self.assertEqual(set(JOBS), {"advisory"})
+        # ci-infra-overlay: the one job that fetches cmux-infra scripts/ci for the advisory job (RFD 0284).
+        self.assertEqual(set(JOBS), {"advisory", "ci-infra-overlay"})
         ids = [step.get("id") for step in JOB["steps"]]
         self.assertLess(ids.index("decide"), ids.index("pick"))
         self.assertNotIn("pull_request_target", WORKFLOW_PATH.read_text())
 
     def test_the_run_title_names_the_event_the_previous_run_check_reads(self):
         title = WORKFLOW["run-name"]
-        self.assertTrue(title.startswith("#${{ github.event.pull_request.number }} ${{ github.event.action }}"), title)
+        self.assertIn("format('#{0} {1} at {2}{3}{4}', inputs.pr, inputs.action, inputs.sha", title)
         self.assertIn("vars.CI_QUOTA_HOLD == '1' && ' (held)'", title)
-        self.assertIn("github.event.pull_request.draft && ' (draft)'", title)
+        self.assertIn("inputs.draft == 'true' && ' (draft)'", title)
         self.assertIn('startswith("#@PR@ ")', STEP["run"])
-        self.assertIn('test("^#[0-9]+ (opened|synchronize|reopened|ready_for_review):")', STEP["run"])
+        self.assertIn('test("^#[0-9]+ (opened|synchronize|reopened|ready_for_review) at @BEFORE@$")', STEP["run"])
 
     def test_a_description_edit_never_cancels_a_push_run(self):
         group = WORKFLOW["concurrency"]["group"]
-        self.assertIn("&& 'edited' || github.event.action == 'edited' && format('edit-{0}', github.run_id) || 'push'", group)
+        self.assertIn("inputs.action == 'edited' && 'edited' || 'push'", group)
+        self.assertIn("format('pr-checks-pr-{0}-{1}', github.event.pull_request.number, github.run_id)", group)
         self.assertTrue(WORKFLOW["concurrency"]["cancel-in-progress"])
         self.assertNotIn("concurrency", JOB)
 
     def test_every_push_group_event_starts_the_job(self):
         # A push-group run can cancel another, and a green one vouches for every answer.
+        # The job runs only as pr-router.yml's dispatch (tests/test_ci_advisory_off_head.py); that dispatch step's
+        # condition is where the events are named now.
+        self.assertEqual(str(JOB["if"]).replace(" ", ""), "${{github.event_name=='workflow_dispatch'}}")
+        router = yaml.safe_load((ROOT / ".github/workflows/pr-router.yml").read_text(encoding="utf-8"))
+        step = next(s for s in router["jobs"]["route"]["steps"] if s.get("name") == "Hand the advisory report to the base tip")
+        cond = str(step["if"])
         for event in ("opened", "synchronize", "reopened", "ready_for_review"):
-            self.assertIn(event, str(JOB["if"]))
-        self.assertNotIn("vars.CI_QUOTA_HOLD != '1' && !github.event.pull_request.draft }}",
-                         str(JOB["if"]).split("||")[0], "a held or draft push still runs split-plan")
+            self.assertIn(event, cond)
+        push_part = cond.split("|| github.event.action == 'edited'")[0]
+        self.assertNotIn("CI_QUOTA_HOLD", push_part, "a held push still runs split-plan")
+        self.assertNotIn("draft", push_part, "a draft push still runs split-plan")
 
     def test_the_check_name_reads_as_advisory(self):
         # Landing tools treat a job whose name ends "(advisory)" as never a pull request's own red.

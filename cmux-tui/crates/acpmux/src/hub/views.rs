@@ -6,6 +6,7 @@ use cmux_json::JsonSet as _;
 mod host_build;
 mod host_load;
 mod reserve_shadow;
+mod status_share;
 mod update_turns;
 
 pub(crate) use host_build::{
@@ -189,7 +190,7 @@ fn works_since_last_turn(summary: &Value) -> bool {
 
 pub fn status_indicator(summary: &Value) -> Option<&'static str> {
     let status = summary["status"].as_str().unwrap_or_default();
-    let last = summary["lastTurn"]["status"].as_str();
+    let last = super::stalled_turn::shown_last_status(summary);
     let answered = last == Some("completed");
     // A clean turn after it (a background or trigger turn, `background_turn.rs`) shows the chat
     // works again: its failure no longer reads `failed` or `lost`.
@@ -245,8 +246,7 @@ impl Hub {
     /// that never got the prompt). The session shows that turn failed (`lastTurn`, its lane),
     /// recorded before the record goes out, as every turn's end is.
     pub(super) fn append_unknown_outcome(&self, session: &Session, result: Value) {
-        self.record_last_turn(session, &result);
-        self.append(session, "mux", "turn_result", result);
+        self.append_stamped_turn_result(session, result);
     }
 }
 
@@ -500,8 +500,18 @@ impl Hub {
 
     /// `enforcement` with the daemon's default policy (unknown only while
     /// the configuration is being written).
-    pub(super) fn session_enforcement(&self, m: &SessionMeta) -> Value {
-        enforcement(m, self.config.try_read().ok().map(|c| c.permission_policy))
+    pub(crate) fn session_enforcement(&self, m: &SessionMeta) -> Value {
+        let mut report = enforcement(m, self.config.try_read().ok().map(|c| c.permission_policy));
+        // Build, Plan and custom OpenCode agents are independent of the chat's approvals.
+        // Older daemons do not speak these two synthetic permission modes.
+        if m.family.as_deref().unwrap_or(&m.harness) == "opencode"
+            && !m.remote_origin
+            && !m.restricted
+            && matches!(report.get("policy").and_then(Value::as_str), Some("ask" | "approve-all"))
+        {
+            report.set("openCodeAccess", Value::Bool(true));
+        }
+        report
     }
 
     /// The session whose agent started this one, as the chat lists fold it (`spawnedBy`): its
@@ -784,7 +794,7 @@ impl Hub {
 
     /// Whether `fork_through.rs` and `fork.rs` fork this chat through any completed turn: its
     /// profile cuts a conversation at a turn (`config::turn_cut`), by kind, not by family name (a
-    /// Claude Code profile named `claude-sr2` with that family is Claude Code too). None (unknown)
+    /// Claude Code profile under a family name of its own is Claude Code too). None (unknown)
     /// while the configuration is being written: a config write emits session events under its
     /// lock, and a summary built then must not say false, which would take Fork and Edit off a
     /// Claude or Codex chat.
@@ -806,7 +816,8 @@ impl Hub {
         };
         #[cfg(test)]
         self.summaries_built.fetch_add(1, Ordering::SeqCst);
-        let m = session.meta();
+        // Shared, not cloned: the clone was over a third of a row build (`meta_cell.rs`).
+        let m = session.meta_shared();
         let waiting = self.waiting_on(session);
         let turn = session.turn();
         // The running turn's prompt is acpmux's notice, not anyone's words (`prompt_line::is_notice`).
@@ -816,6 +827,9 @@ impl Hub {
         let heard_at = session.last_model_at.load(Ordering::Relaxed);
         // After `turn`: a retry's turn that started since is seen there (`retry_row`).
         let (retry, retry_deciding) = self.retry_row(session, m.last_turn.as_ref());
+        // The running turn's model answered (`TurnActivity::answered`; its harness's own API
+        // error is no answer): whatever cut the turn before it (capacity, a rate limit) is gone.
+        let answered = turn.as_ref().is_some_and(|t| t.doing.answered);
         let loop_episode = if m.status == SessionStatus::Closed
             || turn.as_ref().is_none_or(|current| {
                 session.stalled_counted.lock().unwrap_or_else(|e| e.into_inner()).as_deref()
@@ -838,7 +852,7 @@ impl Hub {
             name: m.name.clone(),
             handle: Some(m.spoken_handle().into_owned()),
             display_name: m.handle.clone().filter(|h| crate::session_handle::valid(h)),
-            icon: m.icon.clone(),
+            icon: m.icon.clone().or_else(|| cloud_v2_agent_icon(&m)),
             name_given: m.name_given,
             former_names: m.former_names.clone(),
             harness: m.harness.clone(),
@@ -901,7 +915,7 @@ impl Hub {
             approved_plan: m.approved_plan.clone(),
             queued: session.queued(),
             // The person's unsent text (`set_composer_draft`): an idle app update waits for it.
-            has_draft: m.composer_draft.as_deref().is_some_and(|d| !d.trim().is_empty()),
+            has_draft: has_draft(&m),
             pinned: m.pinned,
             // Background work no turn shows: an idle app update waits for it too.
             working_below: self.holds_work_below_read(session),
@@ -1025,7 +1039,7 @@ impl Hub {
                 .cloned()
                 .unwrap_or(Value::Null),
             model: current_model(&m),
-            effort: current_effort(&m).or_else(|| current_option(&m, "reasoning_effort")),
+            effort: current_effort(&m),
             pending_effort: super::start_defaults::pending_effort(session, &m),
             policy: m.permission_policy.clone(),
             enforcement: self.session_enforcement(&m),
@@ -1053,6 +1067,7 @@ impl Hub {
                 retry.as_ref(),
                 retry_deciding,
                 session.rate_hold.until(),
+                answered,
             ),
             // A retry of its failed last turn waits, or is being decided (`auto_resume.rs`).
             retry,
@@ -1091,6 +1106,16 @@ impl Hub {
         let mut extras: Vec<(&'static str, Value)> = Vec::with_capacity(24);
         extras.push(("qualifiedSessionId", Value::String(receipt.qualified_id())));
         extras.push(("sessionReceipt", receipt.to_value()));
+        // Peers need the placement to list terminal chats. Do not export any
+        // other session environment, or mistake a terminal ID for a tab ID.
+        if let Some(workspace) = m.session_env.get("CMUX_WORKSPACE_ID") {
+            extras.push(("workspaceId", json!(workspace)));
+        }
+        if let Some(tab) = m.session_env.get("CMUX_TAB_ID")
+            && let Some(link) = crate::workspace_roster::tab_link(tab)
+        {
+            extras.push(("tab_link", Value::String(link)));
+        }
         // Where its journal's own recovery at the end begins, while it ends the journal: the
         // owner restores a copy past it from there, however far `lastSeq` is (review of #37284
         // at 8b5f3063, F2: a recovery as long as the copy was past it hid the copy).
@@ -1100,16 +1125,15 @@ impl Hub {
         // The branch its folder has checked out now (`git_watch.rs`); null on
         // a detached HEAD or outside a repository.
         extras.push(("gitBranch", json!(self.git_branch_now(&m))));
+        // The account's plan usage limits as its harness last reported them (Claude Code's
+        // rate_limit_event, Codex's rateLimits; `{windows: [{id, usedPercent, resetsAt?}], plan?,
+        // credits?}`), null before one: the daemon's chat list and the extensions' usage meter
+        // read them from the list, without a detail read per chat. No credential or email.
+        extras.push(("usageLimits", m.usage_limits.clone().unwrap_or(Value::Null)));
         // A cold-archived chat's preview (`cold_archive.rs`): the list draws it without its log.
         if let Some(cold) = &m.cold {
             extras.push(("coldArchive", json!(cold)));
         }
-        // Auto mode (`auto_session/record.rs`): where the chat runs and what the person can do.
-        // On every row, so the pane tells Auto off from a daemon without Auto.
-        extras.push((
-            "autoSession",
-            crate::auto_session::record::AutoRecord::row_of(m.auto_session.as_ref()),
-        ));
         // Who closed it, why, and how its work ended (`close_why.rs`): a fleet tool lists the
         // unfinished closes from `ls --closed --json`.
         if m.status == SessionStatus::Closed
@@ -1194,18 +1218,20 @@ impl Hub {
         // Session Info/attach is the explicit opt-in for the journal-backed chart. It restores the
         // saved fold in the background, never reads the whole journal: this read answers without it.
         self.start_time_breakdown_seed(session);
-        let m = session.meta();
+        let m = session.meta_shared();
         let mut v = self.session_summary(session);
         // Its permission modes (`permission_modes.rs`): the phone's Mode picker reads them.
         v.set("modes", super::permission_modes::of_session(&m).unwrap_or(Value::Null));
-        v.set("configOptions", m.config_options.as_deref().cloned().unwrap_or(Value::Null));
+        let mut options = m.config_options.as_deref().cloned().unwrap_or(Value::Null);
+        super::meta_effort::synthetic_options(&m, &mut options);
+        v.set("configOptions", options);
         v.set("models", m.models.clone().unwrap_or(Value::Null));
         v.set("agentInfo", m.agent_info.clone().unwrap_or(Value::Null));
         v.set("agentCapabilities", m.agent_capabilities.clone().unwrap_or(Value::Null));
         v.set("usage", m.usage.clone().unwrap_or(Value::Null));
         v.set("goal", m.goal.as_ref().map(crate::goal::GoalState::to_value).unwrap_or(Value::Null));
         // What the context holds by category, as Claude Code's /context says after each turn.
-        v.set("contextBreakdown", m.context_breakdown.clone().unwrap_or(Value::Null));
+        v.set("contextBreakdown", m.context_breakdown.as_deref().cloned().unwrap_or(Value::Null));
         // The account's plan usage limits, as Claude Code's rate_limit_event last said them.
         v.set("usageLimits", m.usage_limits.clone().unwrap_or(Value::Null));
         // The `/status` card's machine, sign-in, route and settings (`session_status.rs`): this
@@ -1223,6 +1249,11 @@ impl Hub {
             if !facts.plan_limits && m.usage_limits.is_none() {
                 v.set("usageLimitsApply", json!(false));
             }
+        } else if let Some(label) = google_auth_source(m.family.as_deref().unwrap_or(&m.harness)) {
+            // Gemini CLI and Antigravity: the Google account the chat runs as, which the picker's
+            // Account row names (Leo, 2026-11-30: "i have a couple google accounts so idk which
+            // one this is supposed to be"). `signInName` shows the part before the parentheses.
+            v.set("authSource", json!(label));
         }
         // The newest command list: a client that has it needs no read of the log for it.
         if let Some(commands) = &m.available_commands {
@@ -1240,6 +1271,9 @@ impl Hub {
         v.set("gitHead", json!(m.git_head));
         // What the session's turns cost together (`turn_usage.rs`).
         v.set("totals", json!(m.totals));
+        // What this chat keeps in acpmux's store, as the last store pass measured it
+        // (`session_store.rs`): a quiet status for Session Info, never a notice in the chat.
+        v.set("store", crate::session_store::session_json(&session.id));
         // The sub-session limits in force and where each comes from (`subsessions.rs`).
         v.set("subsessionLimits", self.subsession_limits_value(&m));
         let mut pending = session.permissions.lock().unwrap().pending_records();
@@ -1278,7 +1312,13 @@ impl Hub {
         })
     }
 
+    /// `_acpmux/status`'s reply, shared by the callers that ask together and never older than
+    /// the request (`views/status_share.rs`).
     pub async fn status(&self) -> Value {
+        status_share::of(self).run(|| self.status_built()).await
+    }
+
+    async fn status_built(&self) -> Value {
         let loading = !self.store_loaded() || !self.startup_complete();
         let low = self
             .config
@@ -1318,8 +1358,10 @@ impl Hub {
             agents.map_or((Value::Null, Value::Null), |(l, o)| (json!(l), json!(o)));
         let stuck: Vec<Value> = sessions
             .iter()
+            // Read in place: a whole `SessionMeta` clone per live chat on every status was most
+            // of this scan, and nearly no chat is stuck.
             .filter_map(|s| {
-                let m = s.meta();
+                let m = s.meta_shared();
                 let (reason, since, error) = (m.status != SessionStatus::Closed)
                     .then(|| m.harness_failures.stuck())
                     .flatten()?;
@@ -1418,6 +1460,12 @@ impl Hub {
             // macOS: whether this daemon's agents can read the login keychain
             // (`daemon/login_session.rs`); absent elsewhere.
             "loginSession": daemon_login_session(),
+            // macOS: what the last health check after a failed turn found (`login_session::ended`):
+            // the ended login's sessions, `{ended: false}`, or null before any check. Never asked here.
+            "loginSessionEnded": daemon_login_session_ended(),
+            // macOS: the GUI login this daemon runs in (its audit session id), null for an ssh
+            // login. The app hands off a daemon whose GUI login is not the app's own.
+            "guiSession": daemon_gui_session(),
             "ownHome": crate::daemon::login_placement::own_home(
                 &crate::config::home(),
                 &crate::config::default_home()
@@ -1446,7 +1494,7 @@ impl Hub {
             // Startup phases, memory, list rebuilds and each connection's queued bytes
             // (`gauges.rs`, `server/queue_gauge.rs`): atomics and short locks no request holds.
             "gauges": ({
-                let mut gauges = crate::gauges::daemon_status();
+                let mut gauges = crate::server::queue_gauge::daemon_status();
                 gauges["v2SnapshotDamagedFrames"] = json!(self.events.damaged_snapshot_frames());
                 // The v2 list stream on peer links: frames dropped, held bytes (`link_v2.rs`).
                 if let Some(gauges) = gauges.as_object_mut() {
@@ -1574,14 +1622,14 @@ mod forks_any_turn_tests {
     #[test]
     fn a_claude_code_profile_under_any_family_forks_every_turn() {
         let mut config: crate::config::Config = serde_json::from_value(json!({"harnesses": {
-            "claude-sr2": {"argv": ["claude-sr2"], "kind": "claude-stdio", "family": "claude-sr2"},
+            "my-claude": {"argv": ["my-claude"], "kind": "claude-stdio", "family": "my-claude"},
             "codex": {"argv": ["codex-acp"]},
             "opencode": {"argv": ["opencode", "acp"], "family": "opencode"},
         }}))
         .unwrap();
         config.store.mode = crate::config::StoreMode::Memory;
         let hub = crate::hub::Hub::new(config, Box::new(crate::store::MemoryStore::default()));
-        assert_eq!(hub.forks_any_turn(&meta("claude-sr2")), Some(true));
+        assert_eq!(hub.forks_any_turn(&meta("my-claude")), Some(true));
         assert_eq!(hub.forks_any_turn(&meta("codex")), Some(true));
         assert_eq!(hub.forks_any_turn(&meta("opencode")), Some(false));
         assert_eq!(hub.forks_any_turn(&meta("gone")), Some(false));
@@ -1622,6 +1670,33 @@ fn daemon_login_session() -> Value {
     Value::Null
 }
 
+/// The audit session id of the GUI login this daemon runs in, current or ended; null for an ssh
+/// login, when it cannot be read, and off macOS. One `SessionGetInfo` call, no subprocess.
+fn daemon_gui_session() -> Value {
+    #[cfg(target_os = "macos")]
+    return crate::daemon::login_session::own_gui_session_id().map_or(Value::Null, |id| json!(id));
+    #[cfg(not(target_os = "macos"))]
+    Value::Null
+}
+
+/// `{"daemonSession", "loginSession", "checkedAtMs"}` when the last health check found this
+/// daemon's login ended, `{"ended": false, "checkedAtMs"}` when it found the login current,
+/// null before any check that could read both sessions, and off macOS.
+fn daemon_login_session_ended() -> Value {
+    #[cfg(target_os = "macos")]
+    return match crate::daemon::login_session::last_checked() {
+        Some(c) => match c.ended {
+            Some(e) => {
+                json!({"daemonSession": e.daemon, "loginSession": e.login, "checkedAtMs": c.at_ms})
+            }
+            None => json!({"ended": false, "checkedAtMs": c.at_ms}),
+        },
+        None => Value::Null,
+    };
+    #[cfg(not(target_os = "macos"))]
+    Value::Null
+}
+
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "views_time_breakdown_tests.rs"]
 mod time_breakdown_tests;
@@ -1634,3 +1709,61 @@ mod status_budget_tests;
 #[cfg(all(test, acpmux_tests_hub, unix))]
 #[path = "composer_status_cost_tests.rs"]
 mod composer_status_cost_tests;
+
+/// The `/status` sign-in line of a Gemini CLI or Antigravity chat: its Google account's email,
+/// with how many others this machine has signed in to; None for any other harness.
+fn google_auth_source(family: &str) -> Option<String> {
+    use crate::agent_login::{Agent, Cli, google_account};
+    let agent = match family {
+        "antigravity" => Agent::Antigravity,
+        "gemini" => Agent::Gemini,
+        _ => return None,
+    };
+    let cli = Cli::default();
+    google_account::auth_source(&cli, agent)
+}
+
+/// The icon of a Cloud v2 chat that set none: its agent's mark. Such a chat is a session of the
+/// `cloud-v2` bridge harness, whose model ids name the agent the machine runs
+/// (`claude/claude-opus-5-5`, `codex/default`), so the tab, the sidebar row and the chat lists draw
+/// Claude or Codex as they do for the current Cloud, never the bridge profile's own monogram. None
+/// for any other harness, and until the chat's model names a known agent.
+fn cloud_v2_agent_icon(m: &SessionMeta) -> Option<crate::session_icon::SessionIcon> {
+    if m.harness != crate::config::CLOUD_V2_PROFILE {
+        return None;
+    }
+    let model = crate::hub::model_options::current_model(m)?;
+    cloud_v2_agent_brand(&model).map(|brand| crate::session_icon::SessionIcon::Brand {
+        brand: brand.to_owned(),
+        source: "session".to_owned(),
+    })
+}
+
+/// The agent a Cloud v2 model id names (`<agent>/<model>`), when it is one Cloud v2 runs.
+fn cloud_v2_agent_brand(model: &str) -> Option<&'static str> {
+    let (agent, rest) = model.split_once('/')?;
+    if rest.is_empty() {
+        return None;
+    }
+    ["claude", "codex"].into_iter().find(|known| *known == agent)
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+mod cloud_v2_agent_icon_tests {
+    use super::cloud_v2_agent_brand;
+
+    #[test]
+    fn a_cloud_v2_model_id_names_its_agent() {
+        assert_eq!(cloud_v2_agent_brand("claude/claude-opus-5-5"), Some("claude"));
+        assert_eq!(cloud_v2_agent_brand("codex/default"), Some("codex"));
+        assert_eq!(cloud_v2_agent_brand("claude-opus-5-5"), None);
+        assert_eq!(cloud_v2_agent_brand("gemini/pro"), None);
+        assert_eq!(cloud_v2_agent_brand("claude/"), None);
+    }
+}
+
+/// The person's unsent text (`set_composer_draft`): the summary's `hasDraft`, which an idle app
+/// update waits for, and what a census's `activeOnly` keeps an idle chat for (`page_first.rs`).
+pub(super) fn has_draft(m: &SessionMeta) -> bool {
+    m.composer_draft.as_deref().is_some_and(|d| !d.trim().is_empty())
+}

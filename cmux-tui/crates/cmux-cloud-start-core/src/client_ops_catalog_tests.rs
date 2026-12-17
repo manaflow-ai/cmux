@@ -218,12 +218,12 @@ fn every_op_the_cloud_start_sends_is_served_by_the_cloud_app_manifest_source() {
 #[test]
 fn literal_op_reads_the_shapes_the_client_writes() {
     assert_eq!(
-        literal_op(r#"pub const PLACE_OP: &str = "cloud.machine.place";"#).as_deref(),
-        Some("cloud.machine.place")
+        literal_op(r#"pub const CREATE_OP: &str = "cloud.machine.create";"#).as_deref(),
+        Some("cloud.machine.create")
     );
     assert_eq!(
-        literal_op(r#"    const NAME: &'static str = "cloud.machine.place";"#).as_deref(),
-        Some("cloud.machine.place")
+        literal_op(r#"    const NAME: &'static str = "cloud.machine.create";"#).as_deref(),
+        Some("cloud.machine.create")
     );
     assert_eq!(literal_op(r#"pub const PLAN_REQUIRED_CODE: &str = "cloud.plan.required";"#), None);
     assert_eq!(literal_op(r#"pub const OP: &str = "cloud.x";"#), None);

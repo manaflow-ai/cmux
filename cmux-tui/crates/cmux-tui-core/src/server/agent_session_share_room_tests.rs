@@ -52,6 +52,8 @@ struct Shared {
     on_put: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Overrides the next successful `PUT`'s URL base (used to exercise bad room responses).
     url_base_once: Mutex<Option<String>>,
+    /// The room predates team shares and ignores the requested team.
+    omit_team_ack: AtomicBool,
     /// Holds every `DELETE` response until the test releases it.
     delete_gate: Mutex<Option<DeleteGate>>,
     /// Signals a test watcher as each `DELETE` enters the fake room.
@@ -221,7 +223,7 @@ fn serve(stream: TcpStream, shared: &Shared, seen: &Sender<Seen>, base: &str) {
             let _ = sender.send(());
         }
     }
-    let (status, reply) = match method.as_str() {
+    let (status, mut reply) = match method.as_str() {
         "PUT" => match shared.puts.lock().unwrap().pop_front() {
             None if shared.on_put.lock().unwrap().is_some() => {
                 shared.on_put.lock().unwrap().take().unwrap()();
@@ -250,6 +252,15 @@ fn serve(stream: TcpStream, shared: &Shared, seen: &Sender<Seen>, base: &str) {
         },
         _ => (shared.deletes.lock().unwrap().pop_front().unwrap_or(200), json!({})),
     };
+    // The real room echoes a requested team id. This lets daemon tests exercise the
+    // compatibility check that rejects an older room silently dropping team access.
+    if method == "PUT"
+        && !shared.omit_team_ack.load(Ordering::SeqCst)
+        && let Some(team) = body.get("team_id").cloned()
+        && let Some(object) = reply.as_object_mut()
+    {
+        object.insert("team_id".into(), team);
+    }
     let _ = seen.send(Seen::Request { method, path, bearer, body });
     if is_delete {
         if let Some(gate) = shared.delete_gate.lock().unwrap().clone() {
@@ -356,13 +367,17 @@ fn serve_host(stream: TcpStream, shared: &Shared, seen: &Sender<Seen>) {
     }
 }
 
+/// Short retries, and the product's heartbeat: a host socket is dropped only when its room
+/// stops answering, which only `a_host_socket_lost_without_a_close_is_opened_again` makes
+/// happen. A 200 ms heartbeat here dropped live sockets whenever the fake room's thread was
+/// not scheduled for 400 ms (a loaded test run), and the test then waited on the old socket.
 fn fast() -> Timing {
     Timing {
         request: Duration::from_secs(2),
         window: Duration::from_millis(400),
         backoff_min: Duration::from_millis(20),
         backoff_max: Duration::from_millis(100),
-        heartbeat: Duration::from_millis(200),
+        heartbeat: Timing::default().heartbeat,
     }
 }
 
@@ -915,6 +930,7 @@ fn restart_resumes_roomless_pending_deletes_at_expiry_and_frees_capacity() {
                 requests: Vec::new(),
                 role: None,
                 signed_in_role: None,
+                team_id: None,
             }));
             Ok(((), true))
         })
@@ -963,13 +979,7 @@ fn restart_resumes_roomless_pending_deletes_at_expiry_and_frees_capacity() {
                 Some(&directory),
                 SESSION.into(),
                 1,
-                ShareTerms {
-                    ttl_secs: 3600,
-                    uses: 1,
-                    create_id: None,
-                    role: None,
-                    signed_in_role: None
-                },
+                ShareTerms { ttl_secs: 3600, uses: 1, ..ShareTerms::default() },
                 false
             )
             .is_ok()
@@ -1048,7 +1058,7 @@ fn retry_exhaustion_keeps_owner_cleanup_when_revocation_cannot_be_written() {
             None,
             SESSION.into(),
             surface,
-            ShareTerms { ttl_secs: 60, uses: 1, create_id: None, role: None, signed_in_role: None },
+            ShareTerms { ttl_secs: 60, uses: 1, ..ShareTerms::default() },
             true,
         )
         .unwrap();
@@ -1089,7 +1099,7 @@ fn revoking_before_the_put_answer_persists_cleanup_across_restart() {
             Some(&directory),
             SESSION.into(),
             1,
-            ShareTerms { ttl_secs: 60, uses: 1, create_id: None, role: None, signed_in_role: None },
+            ShareTerms { ttl_secs: 60, uses: 1, ..ShareTerms::default() },
             true,
         )
         .unwrap();
@@ -1126,7 +1136,7 @@ fn a_revoked_inflight_provision_is_not_evicted_before_its_late_host_token() {
             None,
             SESSION.into(),
             surface,
-            ShareTerms { ttl_secs: 60, uses: 1, create_id: None, role: None, signed_in_role: None },
+            ShareTerms { ttl_secs: 60, uses: 1, ..ShareTerms::default() },
             true,
         )
         .unwrap();
@@ -1138,13 +1148,7 @@ fn a_revoked_inflight_provision_is_not_evicted_before_its_late_host_token() {
                 None,
                 SESSION.into(),
                 surface,
-                ShareTerms {
-                    ttl_secs: 60,
-                    uses: 1,
-                    create_id: None,
-                    role: None,
-                    signed_in_role: None,
-                },
+                ShareTerms { ttl_secs: 60, uses: 1, ..ShareTerms::default() },
                 false,
             )
             .unwrap();
@@ -1154,7 +1158,7 @@ fn a_revoked_inflight_provision_is_not_evicted_before_its_late_host_token() {
             None,
             SESSION.into(),
             surface,
-            ShareTerms { ttl_secs: 60, uses: 1, create_id: None, role: None, signed_in_role: None },
+            ShareTerms { ttl_secs: 60, uses: 1, ..ShareTerms::default() },
             false
         ),
         Err("share.limit")
@@ -1175,7 +1179,7 @@ fn a_late_host_token_for_an_inflight_tokenless_delete_still_reaches_the_room() {
             None,
             SESSION.into(),
             surface,
-            ShareTerms { ttl_secs: 60, uses: 1, create_id: None, role: None, signed_in_role: None },
+            ShareTerms { ttl_secs: 60, uses: 1, ..ShareTerms::default() },
             true,
         )
         .unwrap();
@@ -1314,6 +1318,7 @@ fn a_restart_reopens_the_host_socket_of_an_active_bridged_share() {
                 requests: Vec::new(),
                 role: None,
                 signed_in_role: None,
+                team_id: None,
             });
             Ok(((), true))
         })
@@ -1356,6 +1361,7 @@ fn a_kick_of_an_ended_share_holds_no_capacity_and_goes_with_its_delete() {
                 requests: Vec::new(),
                 role: None,
                 signed_in_role: None,
+                team_id: None,
             }));
             Ok(((), false))
         })
@@ -1366,13 +1372,7 @@ fn a_kick_of_an_ended_share_holds_no_capacity_and_goes_with_its_delete() {
                 None,
                 SESSION.into(),
                 surface,
-                ShareTerms {
-                    ttl_secs: 60,
-                    uses: 1,
-                    create_id: None,
-                    role: None,
-                    signed_in_role: None
-                },
+                ShareTerms { ttl_secs: 60, uses: 1, ..ShareTerms::default() },
                 false
             )
             .is_ok()
@@ -1535,7 +1535,9 @@ fn a_whole_chat_list_closes_the_shares_of_chats_it_left_out() {
 #[test]
 fn a_host_socket_lost_without_a_close_is_opened_again() {
     let room = FakeRoom::start(&[]);
-    let (_fake, _mux, surface, mut owner) = bridged("room-silent", &room);
+    let (_fake, mux, surface, mut owner) = bridged("room-silent", &room);
+    let heartbeat = Timing { heartbeat: Duration::from_millis(200), ..fast() };
+    assert!(shares(&mux).bridge.configure(Some(&room.url), heartbeat));
     create(&mut owner, surface);
     let (conn, _) = room.host();
     assert_eq!(room.frame(conn)["t"], "guests");
@@ -1973,6 +1975,40 @@ fn a_burst_of_prompts_stops_at_the_held_cap() {
         (refused["client_id"].clone(), refused["reason"].clone()),
         (json!("c16"), json!("share.too_many_held"))
     );
+}
+
+/// A burst while acpmux is slow to accept: the daemon listens for at most 8 calls of one
+/// attachment at once (`MAX_CALLS`), and refused the 9th prompt as `agent_session.limit`
+/// though the guest was under its 16-held cap. The relay keeps the rest in the guest's ledger
+/// and sends each as a call's answer frees a slot, so every one is accepted.
+#[test]
+fn a_burst_while_acpmux_is_slow_waits_for_a_call_slot_instead_of_being_refused() {
+    let room = FakeRoom::start(&[]);
+    let (gate, gate_rx) = channel::<()>();
+    let fixture =
+        Fixture { prompt_gate: Some(Arc::new(Mutex::new(gate_rx))), ..Fixture::default() };
+    let (fake, _mux, surface, mut owner) = bridged_with("relay-slow-burst", &room, fixture);
+    let (_share, [ann, _bob], conn) = two_guests(&room, &mut owner, surface);
+    room.send(json!({"v": 1, "t": "guest_joined", "guest_id": ann}));
+    assert_eq!(room.next(conn, "snapshot")["to"], json!(ann));
+    while fake.next_frame(Duration::from_millis(300)).is_some() {}
+    for n in 0..12 {
+        room.send(json!({"v": 1, "t": "guest_prompt", "guest_id": ann,
+            "client_id": format!("c{n}"), "text": "hello"}));
+    }
+    room.none("a prompt refused while acpmux has not accepted the first ones", |s| {
+        matches!(s, Seen::Frame { frame, .. }
+            if frame["t"] == "prompt_state" && frame["state"] == "refused")
+    });
+    for _ in 0..12 {
+        gate.send(()).unwrap();
+    }
+    let mut answered = std::collections::BTreeMap::new();
+    while answered.len() < 12 {
+        let state = room.next(conn, "prompt_state");
+        assert_ne!(state["state"], "refused", "{state}");
+        answered.insert(state["client_id"].as_str().unwrap().to_owned(), state["state"].clone());
+    }
 }
 
 /// A room whose `hello` gives no socket count: the guest's first `guest_left` ends its relay, so
@@ -2496,17 +2532,22 @@ fn a_talk_guests_fork_uploads_its_masked_bundle_and_a_view_guests_is_refused() {
     keys.sort_unstable();
     assert_eq!(keys, ["env", "format", "records", "source"], "no folder: no repo");
     assert_eq!(body["format"], "cmux.share-fork.v1");
+    // The fake's attach page opens with its own prompt (seq 1, `agent_session_attach_tests`), which
+    // the guest is relayed too: two prompts through seq 11.
     assert_eq!(
         (body["source"]["turn"].clone(), body["source"]["through_seq"].clone()),
-        (json!(1), json!(11)),
+        (json!(2), json!(11)),
         "{body}"
     );
     let seqs: Vec<u64> =
         body["records"].as_array().unwrap().iter().map(|r| r["seq"].as_u64().unwrap()).collect();
-    assert_eq!(seqs, [10, 11]);
+    assert_eq!(seqs, [1, 10, 11], "through 11: not the later record 12");
     assert!(!body.to_string().contains(&secret), "{body}");
     room.none(
         "a refusal of the uploaded fork",
         |s| matches!(s, Seen::Frame { frame, .. } if frame["t"] == "fork_refused"),
     );
 }
+
+#[path = "agent_session_share_room_team_tests.rs"]
+mod team;

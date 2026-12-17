@@ -6,7 +6,8 @@
 // into rows. The person's choices the page's sections kept in their own state (a fold, Show more, a
 // Reconnect under way) are kept here, since the App's rows have none.
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { OpenBackgroundTasks } from "../../backgroundTasks/openBackgroundTasks";
 import { usePaneLanguage, useT } from "../../i18n";
 import { useConnectionQuietKeys, useConnectionQuiet } from "../../../../ui/lasting";
 import type { AcpmuxRow } from "../../model";
@@ -58,14 +59,26 @@ import { tasksSection, useNativeWorkflowPhases } from "./tasks";
 import type { AgentSideRow } from "../agentSide";
 import { CloudRepositoryPicker } from "../CloudRepositoryPicker";
 import { chatMachine, type ChatPlace } from "../../chatMachine";
+import { cloudV2Machine, isCloudV2Chat } from "../../cloudV2";
 import { useCloudRepositories } from "./useCloudRepositories";
 import { cloudEnvironmentRequest, openCloudEnvironment, subscribeCloudEnvironment } from "../../cloudEnvironment";
 import { copyText } from "../../conversation/clipboard";
 import { useSubagentLimitController } from "../subagentLimitStepperModel";
 import { useIMessage } from "../imessage";
 import { orderSections } from "./nativeSessionInfoModel";
-import { useSessionInfoHiddenSections } from "../../chatDisplay";
+import { useAutoCloudLab, useSessionInfoHiddenSections } from "../../chatDisplay";
+import { useCloudV2Place } from "../../cloudV2Place";
 import { useLiveSummary } from "../../liveSummary";
+import { useMachineCard, useMachineName } from "../../useMachineCard";
+import { refreshCloudMachines, useCloudMachines } from "../../cloudMachines";
+import { useMachineRefresh } from "../../environmentPickerModel";
+import { SESSION_INFO_MACHINE_MOVES } from "../environmentSectionModel";
+import { useHeaderState } from "../../header/headerState";
+import { offloadReasonsOf } from "../../environments";
+import { machineChipActions } from "../../machine/machineChipActions";
+import { machineWhere } from "../../machine/machineChipModel";
+import { machineMenuEntries, offloadsOf, sessionMachineMoves } from "../../machine/sessionMachineMoves";
+import { releaseFlagOn } from "../../../../experiments/releaseFlags";
 
 const NO_SCHEDULED: readonly SummaryWakeup[] = [];
 
@@ -152,8 +165,10 @@ function usePostSessionInfo(info: NativeSessionInfoModel, actions: NativeInfoAct
   const posted = useRef(0);
   const reveal = useRef(info.reveal);
   const acknowledge = useRef(onRevealed);
-  reveal.current = info.reveal;
-  acknowledge.current = onRevealed;
+  useLayoutEffect(() => {
+    reveal.current = info.reveal;
+    acknowledge.current = onRevealed;
+  });
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -201,13 +216,17 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   // A subagent's retry waits out the shared bound before its line says so (retryState.ts ``retryWords``).
   const connectionQuiet = useConnectionQuietKeys();
   const language = usePaneLanguage();
+  const openBackgroundTask = useContext(OpenBackgroundTasks);
   const state = useSessionInfoState();
   const { shown, onShowUsage } = props;
   // A usage update reaches the panel without the pane (liveSummary.ts).
   const summary = useLiveSummary(props.summary);
+  // A Cloud v2 chat's machine has no screen route in the app: no View screen row (cloudV2.ts).
   const screenSharing = useScreenSharing(
     summary?.sessionId,
-    screenSharingKind(chatMachine(summary, props.machineName, props.peerKinds, props.place)),
+    isCloudV2Chat(summary)
+      ? undefined
+      : screenSharingKind(chatMachine(summary, props.machineName, props.peerKinds, props.place)),
   );
   const imessage = useIMessage(shown);
   const imessageStatus = imessage?.data.status;
@@ -249,8 +268,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const [localReveal, setLocalReveal] = useState<NativeSessionInfoModel["reveal"]>();
   // The person's choices inside the sections (the page's components keep these in their own state).
   const [openLists, setOpenLists] = useState<ReadonlySet<string>>(new Set());
-  const [reconnecting, setReconnecting] = useState<Readonly<Record<string, "reconnecting" | "failed">>>({});
-  const reconnectingServers = useRef(new Set<string>());
+
   // A connector still connecting says so only once that has lasted the shared bound (connectors.ts).
   const connectorsPendingShown = useConnectionQuiet(
     (props.summary?.mcpServers ?? []).some((server) => server.status === "pending"),
@@ -319,27 +337,78 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
         : undefined,
     [showsCalls, props.rows],
   );
-  const reconnect = useMemo(
-    () =>
-      onReconnectMcp &&
-      ((server: string) => {
-        if (reconnectingServers.current.has(server)) return Promise.resolve();
-        reconnectingServers.current.add(server);
-        setReconnecting((was) => ({ ...was, [server]: "reconnecting" }));
-        return Promise.resolve()
-          .then(() => onReconnectMcp(server))
-          .then(
-            () =>
-              setReconnecting((was) => {
-                const { [server]: _, ...rest } = was;
-                return rest;
-              }),
-            () => setReconnecting((was) => ({ ...was, [server]: "failed" })),
-          )
-          .finally(() => reconnectingServers.current.delete(server));
-      }),
-    [onReconnectMcp],
+  const { reconnecting, reconnect } = useMcpReconnect(onReconnectMcp);
+  // A Cloud chat's machine card, the composer chip's own (useMachineCard), drawn as native rows (environment.ts).
+  const machineNow = chatMachine(summary, props.machineName, props.peerKinds, props.place);
+  // A Cloud v2 chat's machine is the bridge's word (cloudV2.ts `cloudV2Machine`): its size and whether it is awake.
+  // The account's machine list names it ("machine-3") and says its own state: a thread idles while its machine pauses.
+  // Read again while the panel shows a v2 chat.
+  const listedMachines = useCloudMachines();
+  useMachineRefresh(shown && isCloudV2Chat(summary), refreshCloudMachines);
+  const v2Machine = useMemo(
+    () => cloudV2Machine(summary, t, machineNow.name ?? "", listedMachines),
+    [summary, t, machineNow.name, listedMachines],
   );
+  const cardComputer = useMemo(
+    () =>
+      machineNow.kind === "cloud" && machineNow.name
+        ? {
+            id: machineNow.name,
+            label: v2Machine?.name || machineNow.name,
+            kind: "cloud",
+            ...(v2Machine ? { cloudMachine: v2Machine, noReadings: true } : {}),
+          }
+        : undefined,
+    [machineNow.kind, machineNow.name, v2Machine],
+  );
+  const machineCard = useMachineCard(cardComputer, cardComputer !== undefined);
+  // The machine row's menu: the composer chip's (MachineChip.tsx), from the same `pane.tabState` state and actions.
+  const header = useHeaderState();
+  // Cloud v2 (cloudV2Place.ts): the row's place and move are the bridge's.
+  const v2Place = useCloudV2Place(
+    header.place,
+    summary?.sessionId,
+    useAutoCloudLab(),
+    isCloudV2Chat(summary) ? { onBridge: true, moved: summary?.cloudV2?.moved } : undefined,
+  );
+  const machineHookName = useMachineName(machineNow.kind, machineNow.name).name;
+  const machineTitle = v2Machine?.name || machineHookName;
+  const sessionForMenu = summary?.sessionId;
+  const machineMenu = useMemo(() => {
+    // The row offers no move for now (environmentSectionModel.ts `SESSION_INFO_MACHINE_MOVES`).
+    if (!sessionForMenu || !SESSION_INFO_MACHINE_MOVES) return undefined;
+    const place = v2Place && (!v2Place.move?.session || v2Place.move.session === sessionForMenu) ? v2Place : undefined;
+    const offloads = offloadsOf(header.moves);
+    const cloud = props.cloud;
+    // A refused move, Cancel or Retry is said in the pane, as the web row's (MachineRowMenu.tsx), never dropped.
+    const say = cloud?.say ? (text: string) => cloud.say?.(text) : undefined;
+    const moves = sessionMachineMoves(sessionForMenu, say);
+    const where = machineWhere(place, { kind: machineNow.kind, ...(machineNow.name ? { name: machineNow.name } : {}) });
+    return machineMenuEntries(
+      {
+        onCloud: where.kind === "cloud",
+        place,
+        offloads,
+        offloadReasons: offloadReasonsOf(offloads, header.moveReasons),
+        actions: machineChipActions(sessionForMenu, moves.move, moves.moveTo, say),
+        ...(props.machineName ? { localName: props.machineName } : {}),
+        ...(cloud?.modes?.length
+          ? { choices: { modes: cloud.modes, pin: cloud.view.pin, blocked: cloud.blocked, setPin: cloud.setPin } }
+          : {}),
+      },
+      t,
+    );
+  }, [
+    sessionForMenu,
+    v2Place,
+    header.moves,
+    header.moveReasons,
+    props.cloud,
+    machineNow.kind,
+    machineNow.name,
+    props.machineName,
+    t,
+  ]);
   const actions = new NativeInfoActions();
   const sections: (NativeInfoSection | undefined)[] = [];
   if (shown) {
@@ -355,9 +424,18 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           grants: props.grants,
           remoteControl: props.remoteControl,
           cloud: props.cloud,
-          cloudRepositoryAvailable: props.cloudRepositoryAvailable,
+          ...(machineMenu ? { machineMenu } : {}),
+          ...(machineTitle ? { machineTitle } : {}),
+          ...(v2Machine?.id ? { machineHelp: v2Machine.id } : {}),
+          ...(machineCard.model
+            ? { machineCard: { model: machineCard.model, ...(machineCard.wake ? { wake: machineCard.wake } : {}) } }
+            : {}),
+          // The Cloud chat's environment and repositories are cmux Cloud's: none while it is off by release flag.
+          cloudRepositoryAvailable: props.cloudRepositoryAvailable && releaseFlagOn("cloudRelease"),
           onAddCloudRepository: cloud.open,
-          onOpenCloudEnvironment: () => openCloudEnvironment({ section: "overview" }),
+          ...(releaseFlagOn("cloudRelease")
+            ? { onOpenCloudEnvironment: () => openCloudEnvironment({ section: "overview" }) }
+            : {}),
           attachedCloudRepos: cloud.attachedRepos,
           pendingCloudRepos: cloud.pendingRepos,
           onOpenFolder: props.onOpenFolder,
@@ -499,6 +577,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           local,
           calls,
           onShowCall: props.onShowCall,
+          onOpenBackgroundTask: openBackgroundTask,
           onStopProcess:
             props.onStopProcess &&
             ((id) => stops.run(`process:${id}`, () => props.onStopProcess!(id)) ?? Promise.resolve()),
@@ -583,4 +662,35 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
       onAttached={cloud.attached}
     />
   ) : null;
+}
+
+function omitRecordKey<T>(record: Readonly<Record<string, T>>, key: string): Record<string, T> {
+  const next: Record<string, T> = {};
+  for (const [entryKey, value] of Object.entries(record)) {
+    if (entryKey !== key) next[entryKey] = value;
+  }
+  return next;
+}
+
+function useMcpReconnect(onReconnectMcp: ((server: string) => Promise<unknown> | unknown) | undefined) {
+  const [reconnecting, setReconnecting] = useState<Readonly<Record<string, "reconnecting" | "failed">>>({});
+  const reconnectingServers = useRef(new Set<string>());
+  const reconnect = useMemo(
+    () =>
+      onReconnectMcp &&
+      ((server: string) => {
+        if (reconnectingServers.current.has(server)) return Promise.resolve();
+        reconnectingServers.current.add(server);
+        setReconnecting((was) => ({ ...was, [server]: "reconnecting" }));
+        return Promise.resolve()
+          .then(() => onReconnectMcp(server))
+          .then(
+            () => setReconnecting((was) => omitRecordKey(was, server)),
+            () => setReconnecting((was) => ({ ...was, [server]: "failed" })),
+          )
+          .finally(() => reconnectingServers.current.delete(server));
+      }),
+    [onReconnectMcp],
+  );
+  return { reconnecting, reconnect };
 }

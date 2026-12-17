@@ -26,8 +26,11 @@ cd "$root"
 # A fleet step checks out no submodules (only their empty gitlink directories), and every loop builds the app:
 # reload.sh needs Ghostty's headers and the ghostty-next tree, and GhosttyKit.xcframework (a prebuilt download).
 # 2026-11-21 step 8c4a9182f450ab59d9b0a93c: "ghostty/include/ghostty.h is missing. Run ./scripts/setup.sh".
+# protocol.file.allow: the step's git config may point a submodule at a local mirror (file transport), which git refuses
+# for submodules by default. 2026-12-01: 14 of 14 runs in 24 h failed "fatal: transport 'file' not allowed" on
+# ghostty-next (step 0c7707f64ff12e794526328d), each after holding a whole fleet Mac.
 for sub in ghostty ghostty-next; do
-  [ -e "$sub/.git" ] || git submodule update --init --depth 1 "$sub" || { echo "dev-loop-ceiling: submodule $sub failed" >&2; exit 1; }
+  [ -e "$sub/.git" ] || git -c protocol.file.allow=always submodule update --init --depth 1 "$sub" || { echo "dev-loop-ceiling: submodule $sub failed" >&2; exit 1; }
 done
 if [ ! -f GhosttyKit.xcframework/Info.plist ]; then
   rm -rf GhosttyKit.xcframework
@@ -36,13 +39,16 @@ if [ ! -f GhosttyKit.xcframework/Info.plist ]; then
   fi
   ./scripts/download-prebuilt-ghosttykit.sh || { echo "dev-loop-ceiling: GhosttyKit download failed" >&2; exit 1; }
 fi
-IFS=, read -ra list <<<"$loops"
+IFS=, read -ra list < <(printf '%s\n' "$loops")
 # Each loop runs in the background, in its own process group (set -m). Every DLC_HEARTBEAT_S the step prints the
 # loop's last log line, so the silence watchdog sees progress. A loop past DLC_LOOP_MAX_S is stopped and reported
 # UNMEASURED, so the others and bound.py still run. 2026-11-26 step 693ee00d07850816efffd5d2: startup_loop's
 # warm build printed nothing for 68 min, the controller stopped the step as hung, and no report.json came back.
 beat_s="${DLC_HEARTBEAT_S:-300}"
 loop_max_s="${DLC_LOOP_MAX_S:-7200}"
+# debug_link rebuilds the whole app once per arm (a setting change invalidates every module): 3 arms on an M4 Pro
+# are ~2 h of builds, so it gets 4 h.
+[[ -z "${DLC_LOOP_MAX_S:-}" && ",$loops," == *,debug_link,* ]] && loop_max_s=14400
 set -m
 for loop in "${list[@]}"; do
   script="$here/$loop.sh"
@@ -62,7 +68,7 @@ for loop in "${list[@]}"; do
     now=$(date +%s)
     if (( now - start >= loop_max_s )); then
       over=1
-      echo "dev-loop-ceiling: $loop ran over $loop_max_s s (DLC_LOOP_MAX_S); stopping it" >&2
+      ( trap '' PIPE; echo "dev-loop-ceiling: $loop ran over $loop_max_s s (DLC_LOOP_MAX_S); stopping it" >&2 ) || true
       kill -TERM -- "-$pid" 2>/dev/null
       sleep 15
       kill -KILL -- "-$pid" 2>/dev/null
@@ -86,5 +92,8 @@ for loop in "${list[@]}"; do
   else
     echo "dev-loop-ceiling: $loop done in $(( $(date +%s) - start )) s"
   fi
+  # The loop's own result lines ("<loop> ...") into the step log: they survive when the artifact does not come
+  # back (debug_link step e07450a3, 2026-12-08: cache 404).
+  grep -E "^$loop[: ]" "$out/$loop.log" | cut -c1-600 || true
 done
 python3 "$here/bound.py" "$out" --loops "$loops"

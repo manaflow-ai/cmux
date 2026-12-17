@@ -13,7 +13,9 @@ both globs, so a new dependency cannot fall out of the route.
 from __future__ import annotations
 
 import os
+import json
 import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -22,9 +24,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 import pr_router  # noqa: E402
+import ios_rust_route  # noqa: E402
 
 NAME = "ios-link-ffi-linux.yml"
-CRATE_DOC = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/pane_filter.rs"
+# Any source file of the FFI crate (pane_filter.rs itself went with the #56982 undo).
+CRATE_DOC = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/mac_reachability.rs"
 BINDING = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift"
 FFI = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi"
 # cmux#65536's changed files (merged 21862b8f): only the Rust one is a crate the FFI compiles.
@@ -43,8 +47,14 @@ def _workspace_deps(crate: Path) -> dict:
         manifest = parent / "Cargo.toml"
         if manifest.is_file():
             data = tomllib.loads(manifest.read_text(encoding="utf-8"))
-            if "workspace" in data:
-                return {"root": parent, "deps": data["workspace"].get("dependencies", {})}
+            workspace = data.get("workspace")
+            if isinstance(workspace, dict):
+                return {"root": parent, "deps": workspace.get("dependencies", {})}
+            if isinstance(workspace, str):
+                root = (parent / workspace).resolve()
+                root_data = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
+                if isinstance(root_data.get("workspace"), dict):
+                    return {"root": root, "deps": root_data["workspace"].get("dependencies", {})}
         if parent == ROOT:
             break
     return {"root": crate, "deps": {}}
@@ -114,13 +124,53 @@ class IosLinkFfiRoute(unittest.TestCase):
         self.assertTrue(starts, why)
 
 
+# cmux#53546's FFI-side changes (merged 7009bb59): a person's pull request that added MacReachabilityKind.tailscale.
+PR_53546 = [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacReachability.swift",
+    "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/mac_reachability.rs",
+    "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/lib.rs",
+]
+
+
+class PersonsPullRequestRoute(unittest.TestCase):
+    """A person's ready head runs the affected landing tier: nothing hands it to land.
+
+    cmux#53546 (a person's) added MacReachabilityKind.tailscale. Every router run on it said "not handed off to land
+    yet" and skipped ios-link-ffi-linux.yml, while cmux/land-tier was success at once for a person's pull request, so
+    it merged and the Linux FFI contract test stopped compiling on feat-cmux-next until cmux#70795."""
+
+    def route(self, login: str, ref: str, files: list[str]) -> tuple[bool, str]:
+        repo = {"full_name": "manaflow-ai/cmux"}
+        pr = {"draft": False, "user": {"login": login, "type": "User"}, "head": {"repo": repo, "ref": ref},
+              "base": {"ref": "feat-cmux-next", "repo": repo}, "labels": []}
+        event = {"action": "synchronize", "pull_request": pr}
+        tier = pr_router.head_tier.tier("pull_request", event, land_switch="1", land_full_switch="0")
+        self.assertEqual(tier[0], "cheap", tier)
+        self.assertTrue(tier[1].startswith(pr_router.NOT_HANDED_OFF), tier)
+        start, why = pr_router.route(event, pr_router.load_manifest(), files, decided=tier)
+        return NAME in start, why[NAME]
+
+    def test_cmux_53546_a_persons_head_touching_the_ffi_starts_it(self) -> None:
+        starts, why = self.route("azooz2003-bit", "feat-cnx-ios-tailscale-only", PR_53546)
+        self.assertTrue(starts, why)
+
+    def test_a_persons_head_touching_no_ffi_input_skips_it(self) -> None:
+        starts, why = self.route("azooz2003-bit", "feat-x", ["docs/readme.md"])
+        self.assertFalse(starts, why)
+
+    def test_an_agents_head_before_land_still_waits_for_the_handoff(self) -> None:
+        starts, why = self.route("someone", "lane/x", PR_53546)
+        self.assertFalse(starts, why)
+
+
 class FfiClosureCovered(unittest.TestCase):
     """Every crate cmux-mobile-link-ffi compiles is in both of the route's glob lists."""
 
     def test_every_path_dependency_of_the_ffi_routes_it(self) -> None:
         config = pr_router.load_manifest()[NAME]
         closure = ffi_closure()
-        self.assertIn("cmux-tui/crates/cmux-cloud-handlers", closure)
+        self.assertIn("cmux-tui/crates/cmux-wg", closure)
         missing = {}
         for crate in closure:
             probe = [f"{crate}/src/lib.rs"]
@@ -130,6 +180,22 @@ class FfiClosureCovered(unittest.TestCase):
                 missing[crate] = gaps
         self.assertEqual(missing, {}, "add `<crate>/**` to ios-link-ffi-linux.yml's paths and affects in "
                                       "scripts/ci/pr_router.json")
+
+    def test_generated_joined_workspace_route_is_current(self) -> None:
+        # cmux-infra owns the generated route manifest.  The cmux checkout keeps a
+        # compatible copy whose generated crate globs are laid over it in CI.  Test
+        # the generator against a temporary generated manifest so this remains
+        # meaningful before that overlay is present locally or on the fleet.
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "pr_router.json"
+            manifest.write_text(ios_rust_route.MANIFEST.read_text(encoding="utf-8"), encoding="utf-8")
+            ios_rust_route.write(manifest)
+            self.assertEqual(ios_rust_route.diff(manifest), {})
+            config = json.loads(manifest.read_text(encoding="utf-8"))["callees"][NAME]
+            for path in ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml"):
+                with self.subTest(path=path):
+                    self.assertTrue(pr_router.matches_filter(config, [path]))
+                    self.assertTrue(pr_router.affects(config, [path]))
 
 
 if __name__ == "__main__":

@@ -83,6 +83,8 @@ fn send_all(mux: &Mux, mut chats: Vec<String>, prompt_id: &str, title: &str, tex
             Handover::Failed(why) | Handover::Unsettled(why) => {
                 eprintln!("cmux-tui: projection away notice to {chat}: {why}");
             }
+            // Never: the notice names no phone.
+            Handover::PhoneRemoved | Handover::PhoneWaits(_) => {}
         }
     }
 }

@@ -22,8 +22,8 @@ suppress style, nits and speculative improvements unless requested.
    [landing](../../docs/ci/landing.md#review-and-merge)). Into `feat-cmux-next` the review
    runs beside CI and does not gate the merge; a BLOCK at the head holds it. Merge it
    yourself with a squash pinned to the head
-   (`gh pr merge N --squash --match-head-commit <full head sha>`). Into `main`, it needs
-   a SHIP at the head and merges with `gh-merge-green`.
+   (`gh pr merge N --squash --match-head-commit <full head sha>`). Into `main` no SHIP
+   gates it either (Leo, 2026-12-01: "we dont need revies"); it merges with `gh-merge-green`.
    Report findings with evidence, verification performed and coverage gaps.
 
 A SHIP counts from any reviewer and any model family, the PR's own agent included

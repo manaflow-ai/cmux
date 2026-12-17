@@ -189,8 +189,8 @@ the person's prompt. What the receiver gets depends on who you are to it:
 | --- | --- | --- | --- |
 | the session that started it or first gave it work | a prompt, its own turn | yes | `send --wait` prints it |
 | another session, with `--wait` | a question in its inbox | yes | `send --wait` prints that turn's reply |
-| another session, with `--no-wait` | an action in its inbox | no: it goes with its next turn | it answers with `inbox_reply` or the `send` tool |
-| another session, `--no-wait --class question` or `block` | a question in its inbox | yes | that turn's report comes back to you (to your subagent, if one asked); not to a session on another machine |
+| another session, with `--no-wait` | an action in its inbox | not at once: it goes with its next turn, or wakes it by its deadline (15 minutes for an action, 60 for an FYI; `--within 90s` sooner) | it answers with `inbox_reply` or the `send` tool |
+| another session, `--no-wait --class question` or `block` | a question in its inbox | yes | it answers with `inbox_reply` or the `send` tool; its turn's text stays in its own chat |
 | the person, in a plain terminal | the person's prompt | yes | streamed |
 
 - `--class question` or `block` always wakes the receiver; `result` (an
@@ -252,9 +252,18 @@ a terminal `claude`) takes a stable name from its own shell (a Codex thread gets
 one by being started with acpmux):
 
 ```bash
-cmux agent register desktop-zoe            # in its Bash tool; then run the --code line it receives
+cmux agent register                        # in its Bash tool: what this shell is, and a name to use
+cmux agent register desktop-zoe            # in its Bash tool: one step, no code to copy
 cmux agent send --no-wait desktop-zoe "…"  # from any machine that peers this one: queued, retried, --status
+cmux agent register --list                 # the registered chats here, and whether each answers
+cmux agent register --install-hook         # the person, once, in a terminal: names survive restarts
 ```
+
+A send that fails with `no session matches NAME` for such a chat means it is
+not registered now (never was, or it restarted without the renew hook), not
+that it cannot be messaged: the chat runs the first command again. Only a
+register that a script ran, not the chat itself, still sends a one-time code
+for the chat to run (`cmux agent register NAME --code CODE`).
 
 An `cmux agent send` from such a chat before it registers starts this itself
 (macOS): nothing can reply to it until it has a name, so the send also delivers
@@ -263,15 +272,23 @@ prints on stderr that the receiver cannot reply yet. Run the
 `cmux agent register NAME --code ...` line the message gives; replies then reach
 `HOST/NAME`, and your later sends carry that address. Send again what still
 needs an answer. The message itself is sent either way; no second code goes
-while one waits. A chat registered before (say `desktop-zoe`) that restarted
-gets its code under that name and keeps its address.
+while one waits. A chat registered before (say `desktop-zoe`) whose Claude Code
+restarted with `--resume` (the desktop app's restart, `claude --resume ID`) is
+taken over by its first send in one step, no code; any other restart gets its
+code under that name and keeps its address. A chat left `closed` by its old
+process reopens once its conversation runs again: at its registration, at a
+delivery into it, or when its transcript grows while a live process runs it.
 
 The daemon checks who runs the shell by the kernel's process tree, never by
 what you type. A Claude Code session's message opens with its own
 `CLAUDE_CODE_MESSAGING_TOKEN` (the inbox Claude Code documents for a script or
 hook) and arrives as another session's message, under its inbound rules. While
-the app is closed the message waits as `bridge.not_running`; register again
-after the session restarts. Which harness can send, receive, steer and wake:
+the app is closed the message waits as `bridge.not_running`, and a
+registration a restart left stale as `bridge.registration_stale`: a
+`send --no-wait` that meets either exits 1 with `NOT delivered`, the live
+process and the transcript, while the message stays queued (do not resend it).
+Register again after the session restarts, unless the renew hook is installed
+(`cmux-tui/crates/acpmux/docs/register.md`). Which harness can send, receive, steer and wake:
 `cmux-tui/crates/acpmux/docs/address-book.md`.
 
 Start an agent for a task (its own worktree and brief) with one command; running
@@ -427,6 +444,7 @@ person for a session id.
 ```bash
 cmux agent machine status                        # each machine: reachable, round trip, disk, load, build
 cmux agent machine pick                          # which machine new work would go to, and why
+cmux agent mac grants                            # folders on this Mac your other machines may read, and the asks waiting in the app; `mac revoke ID` stops one
 cmux agent run -m claude --machine MACHINE "…"       # start there; --cwd is a remote path
 cmux agent ensure NAME -m codex --machine MACHINE
 cmux agent send MACHINE/NAME "…"                     # wait, tail, history, cancel work the same
@@ -500,6 +518,8 @@ cmux agent chats roots                         # which folders the index reads, 
 cmux agent board                               # this machine's branches, read-only (`--json` for scripts)
 cmux agent resolve 'https://cmux.com/deeplink/agent?harness=claude&session=…'   # the session a link, id or name names
 cmux agent who-else src/lib.rs --topic "resize lag" # live and recent sessions here and on peers on these files or topic
+cmux agent who --workspace current               # every agent in this cmux workspace: harness, host, state, goal, agent and tab links
+cmux agent who --tab cmux-nightly://tab/tab_…      # the agent resident in a tab (any build's link), or "no agent in this tab"
 cmux agent history NAME                            # what a session did, one turn per line
 cmux agent ledger --since 30d --by pr          # what turns cost, per repo, pull request, day, model or account
 cmux agent bead ls cx-cus7j.230                # the sessions working on a tracker bead
@@ -521,9 +541,11 @@ surface, one line each in `cmux agent --help`: `race` and `compare` (one task on
 several models), `fork-run` (fork a Cloud machine N ways, keep one), `continue`
 (move a chat to another harness), `briefs` and `task` (tracked work), `watch`
 (wake me when others finish), `inbox` and `deliver` (durable messages, reports),
-`trigger` (wake a Cloud chat on a CI failure or PR comment), `forum`, `run-ask`
+`trigger` (wake a Cloud chat on a CI failure or PR comment), `hooks` (hook providers every
+chat gets on its own stream), `forum`, `run-ask`
 (run an accepted forum run ask here or through the scheduler), `bridge`,
-`desktop` and `register` (desktop apps), `group` (sidebar
+`desktop` and `register` (desktop apps), `mac` (the folders your other
+machines may read here), `group` (sidebar
 groups), `account` (sign the Codex, Claude and GitHub accounts in or out, add,
 switch, remove, list; `account readiness` says which still need installing or a
 sign-in), `harness`, `capabilities`,
@@ -537,7 +559,8 @@ teammate's agent address while its grant lets you), `memory` (the memory mount s
 (make a session the successor of ones that died or moved), `role` (claim `goal:SLUG`-style
 addresses), `exec-router` (where heavy commands like cargo ran and why: `acpmux exec-router trace`;
 `CMUX_EXEC_ROUTE=local|routed` forces a side; `acpmux exec-router conformance` runs a fixed
-corpus both ways and compares exit, output and file tree), `gh-read` (one GitHub read through this
+corpus both ways and compares exit, output and file tree), `vm-usage` (your AutoCloud RAM, machines
+and disk against your plan's caps, as JSON), `gh-read` (one GitHub read through this
 machine's one poller, kept answers and 304s cost no quota), `restore` (bring an archived chat
 back, its log fetched again when offloaded), `care` (keep this machine's disk under budget:
 `care status`, `care clean`), and `skill` (this guide).
@@ -571,3 +594,7 @@ turn was denied · 6 `session stop --if-idle` refused (`busy` or
   `cmux agent send NAME --no-wait "…" --attach /abs/shot.png`, or `attach` in the MCP
   `send` tool. It shows as a preview. Never pass a provider's own file id
   (ChatGPT's `libfile_…`, an upload id): nobody here can open one.
+
+## Cloud previews
+
+After starting a server on a cmux Cloud machine, run `cmux cloud preview url --port N` and give the person that plain address (they sign in when opening it). Keep `--bootstrap` / `--open` owner-token URLs out of chat. When they ask to share, run `cmux cloud preview share --port N --link` (or `--team` / `--user ID` for restricted access) and give them the returned URL. On the Mac, add `--target machine:ID`.

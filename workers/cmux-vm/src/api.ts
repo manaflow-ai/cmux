@@ -7,6 +7,7 @@
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity, OpenApi } from "@effect/platform";
 import { Schema } from "effect";
 import { CurrentPrincipal } from "./domain/principal.ts";
+import { hasReservedLabel } from "./domain/classic-import.ts";
 import {
   BadRequest,
   Conflict,
@@ -22,6 +23,7 @@ import {
 import { MeshId, SnapshotId, VmId } from "./lib/ids.ts";
 import { VmCreationsGroupDefinition } from "./api/creations.ts";
 import { SnapshotsGroupDefinition } from "./api/snapshots.ts";
+import { ClassicImportsGroupDefinition } from "./api/classic-imports.ts";
 import { TerminalsGroupDefinition } from "./api/terminals.ts";
 import { ApiKeysGroupDefinition } from "./api/api-keys.ts";
 import { AgentsGroupDefinition } from "./api/agents.ts";
@@ -77,6 +79,14 @@ export const Labels = Schema.Record({ key: Schema.String, value: LabelValue })
     description: `Up to ${MAX_LABELS} key/value labels for finding VMs (list filters by them). Keys: lowercase letters, digits and . _ / - (1-63 characters); values: letters, digits and . _ : / @ - (0-63 characters). Stored by cmux, not secret.`,
   });
 
+/** Labels a caller writes: the same rules, and the import-only `classic.` prefix is refused. */
+export const WritableLabels = Labels.pipe(
+  Schema.filter((labels) => !hasReservedLabel(labels), { message: () => "label keys under classic. are reserved for the classic import" }),
+).annotations({
+  identifier: "WritableLabels",
+  description: `Up to ${MAX_LABELS} key/value labels, as Labels. Keys under classic. are reserved for the classic import and refused (400).`,
+});
+
 export const VmResources = Schema.Struct({
   vcpus: Schema.Number,
   memoryMib: Schema.Number,
@@ -95,6 +105,9 @@ export class Vm extends Schema.Class<Vm>("Vm")({
   }),
   autoDeleteSeconds: Schema.NullOr(Schema.Number).annotations({
     description: "Deletes the VM once it has gone this long without running; each start resets the clock. Null: never.",
+  }),
+  ttlSeconds: Schema.NullOr(Schema.Number).annotations({
+    description: "Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never.",
   }),
   createdAt: Schema.String,
   updatedAt: Schema.String,
@@ -125,12 +138,28 @@ const IdleTimeoutSeconds = Schema.Int.pipe(Schema.between(-1, 7 * 24 * 60 * 60))
   description: `${IDLE_DEFINITION} Dev/test tenants: 1 to 300, default 300. Other tenants: default -1 (the cmux app pauses product machines itself).`,
 });
 const DisplayName = Schema.String.pipe(Schema.minLength(1), Schema.maxLength(100));
+
+export class SetIdleTimeoutRequest extends Schema.Class<SetIdleTimeoutRequest>("SetIdleTimeoutRequest")({
+  idleTimeoutSeconds: IdleTimeoutSeconds,
+}, {
+  parseOptions: { onExcessProperty: "error" },
+}) {}
+
+/** The idle timeout the provider confirmed for this VM; -1 is never. */
+export class VmIdleTimeout extends Schema.Class<VmIdleTimeout>("VmIdleTimeout")({
+  id: VmId,
+  idleTimeoutSeconds: Schema.Int,
+}) {}
 const MaxRunSeconds = Schema.Int.pipe(Schema.between(-1, 30 * 24 * 60 * 60)).annotations({
   description: "Pause the VM once a single run has lasted this many seconds, however busy it is; each start gives a fresh budget. -1 or omitted: no cap.",
 });
 const AutoDeleteSeconds = Schema.Int.pipe(Schema.between(-1, 365 * 24 * 60 * 60)).annotations({
   description:
     "Delete the VM once it has gone this many seconds without running; each start resets the clock, and a running VM is never deleted for this. 0 deletes it as soon as it stops. -1 or omitted: never.",
+});
+const TtlSeconds = Schema.Int.pipe(Schema.between(-1, 365 * 24 * 60 * 60)).annotations({
+  description:
+    "Delete the VM this many seconds after it is created, whether it is running, paused or stopped. A deadline, not an idle window: nothing resets it, not even a start. -1 or omitted: never.",
 });
 
 export const BASE_IMAGE_DESCRIPTION =
@@ -169,7 +198,8 @@ export class CreateVmRequest extends Schema.Class<CreateVmRequest>("CreateVmRequ
     idleTimeoutSeconds: Schema.optional(IdleTimeoutSeconds),
     maxRunSeconds: Schema.optional(MaxRunSeconds),
     autoDeleteSeconds: Schema.optional(AutoDeleteSeconds),
-    labels: Schema.optional(Labels),
+    ttlSeconds: Schema.optional(TtlSeconds),
+    labels: Schema.optional(WritableLabels),
     meshId: Schema.optional(MeshId.annotations({ description: "Create the VM on this mesh's private network, so it is on the network from its first boot. Needs the mesh:write scope and a mesh of the caller's team (404 otherwise). The VM is reachable only after PUT /v1/meshes/{meshId}/vms/{vmId}, which applies the mesh's access rules; that call is still required, and is faster for a VM created this way. Omit to create the VM on no network." })),
   },
   {
@@ -183,7 +213,8 @@ export class ForkVmRequest extends Schema.Class<ForkVmRequest>("ForkVmRequest")(
   idleTimeoutSeconds: Schema.optional(IdleTimeoutSeconds),
   maxRunSeconds: Schema.optional(MaxRunSeconds),
   autoDeleteSeconds: Schema.optional(AutoDeleteSeconds),
-  labels: Schema.optional(Labels.annotations({ description: "Labels for the new VM; the source's labels are not copied." })),
+  ttlSeconds: Schema.optional(TtlSeconds),
+  labels: Schema.optional(WritableLabels.annotations({ description: "Labels for the new VM; the source's labels are not copied. Keys under classic. are reserved and refused." })),
 }) {}
 
 /** `key=value`: keeps VMs whose label `key` equals `value`. */
@@ -387,6 +418,12 @@ export class VmsGroup extends HttpApiGroup.make("vms")
       .setPath(VmPath).setHeaders(TeamHeaders).addSuccess(RetiredVm)
       .addError(NotFound).addError(QuotaExceeded).addError(ServiceUnavailable)
       .annotateContext(describe("Retire a VM permanently", "vm:write", "Confirms a zero lifetime run budget and a paused or stopped VM. Later starts, inbound wakes, exec and file writes are refused. File reads and deletion remain available, subject to existing deletion deadlines. Syncs an already running guest first, best effort and bounded; never starts a paused guest. There is no unretire operation. Retrying is safe; 503 can mean the fence applied but its final state is unconfirmed. No active VM plan is required to retire an existing VM.")),
+  )
+  .add(
+    HttpApiEndpoint.post("setVmIdleTimeout", "/v1/vms/:vmId/idle-timeout")
+      .setPath(VmPath).setHeaders(TeamHeaders).setPayload(SetIdleTimeoutRequest).addSuccess(VmIdleTimeout)
+      .addError(BadRequest).addError(NotFound).addError(QuotaExceeded).addError(ServiceUnavailable)
+      .annotateContext(describe("Set an existing VM's idle timeout", "vm:write", "Sets the provider idle timeout of a VM that already exists, under the same rules as a create's idleTimeoutSeconds (dev/test tenants 1 to 300; -1 is never). Never starts, wakes or pauses the VM: a running VM keeps running until it has had no network traffic for that long. Retrying is safe; 503 can mean the change applied but was not confirmed.")),
   )
   .add(
     HttpApiEndpoint.post("resizeVm", "/v1/vms/:vmId/resize")
@@ -644,6 +681,8 @@ export class CmuxVmApi extends HttpApi.make("cmux-vm")
   .add(ExecGroup)
   .add(FilesGroup)
   .add(SnapshotsGroupDefinition.middleware(Authentication))
+  // Classic -> NEXT migration: service keys with import:classic only.
+  .add(ClassicImportsGroupDefinition.middleware(Authentication))
   .add(TerminalsGroupDefinition.middleware(Authentication))
   .add(ApiKeysGroupDefinition.middleware(Authentication))
   .add(AgentsGroupDefinition.middleware(Authentication))
