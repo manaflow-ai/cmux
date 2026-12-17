@@ -458,7 +458,7 @@ public final class SidebarDocStore {
     }
 
     /// A change refused at once: logged, and shown when the person made it (``refuse(_:origin:key:detail:)``).
-    private func showIfPerson(_ error: SidebarDocSendRefusal) {
+    func showIfPerson(_ error: SidebarDocSendRefusal) {
         let origin = changeOrigin
         Self.logger.error("sidebar change refused at once: \(error.code, privacy: .public) (\(origin.rawValue, privacy: .public))")
         if origin == .person { onRefused(error.message) }

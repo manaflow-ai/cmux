@@ -250,10 +250,10 @@ fn cloud_repo_tools_receive_complete_protected_caller_identity() {
     assert_eq!(env["ACPMUX_SESSION_ID"], "own-chat");
     assert_eq!(env[crate::cloud_repo_mcp::SESSION_ENV], "own-chat");
     assert_eq!(
-        env[crate::hub::person::CALLER_TOKEN_ENV],
-        crate::hub::person::caller_token("own-chat")
+        env[crate::person_tokens::CALLER_TOKEN_ENV],
+        crate::person_tokens::caller_token("own-chat")
     );
-    assert_eq!(env[crate::hub::person::CALLER_SOCKET_ENV], env["ACPMUX_SOCKET"]);
+    assert_eq!(env[crate::person_tokens::CALLER_SOCKET_ENV], env["ACPMUX_SOCKET"]);
     assert_eq!(env["CMUX_BIN"], "/bin/cmux");
 }
 
@@ -427,7 +427,7 @@ fn the_chief_engine_file_reaches_only_the_cmux_server() {
 
 #[cfg(acpmux_tests_rest)]
 #[test]
-fn the_claude_guidance_switch_also_leaves_the_chat_skill_out_of_the_plugin() {
+fn materialize_leaves_out_a_filtered_skill() {
     let state = tempfile::tempdir().unwrap();
     let on = super::materialize(state.path(), |_| true).unwrap();
     let off = super::materialize(state.path(), |skill| skill != "cmux-chat").unwrap();
@@ -951,7 +951,10 @@ fn the_cmux_server_goes_unless_the_person_turned_it_off() {
     for json in [Some(r#"{"agents": {"cmuxMcp": "off"}}"#), Some(r#"{"agents.cmuxMcp": "off"}"#)] {
         let names = names(json, &none);
         assert!(!names.contains(&"cmux".to_owned()), "{json:?}: {names:?}");
-        assert!(names.contains(&crate::acpmux_mcp::SERVER_NAME.to_owned()), "{json:?}: {names:?}");
+        assert!(
+            names.contains(&crate::acpmux_mcp_names::SERVER_NAME.to_owned()),
+            "{json:?}: {names:?}"
+        );
         let chief = std::collections::BTreeMap::from([(
             super::MCP_TOOLS_ENV.to_owned(),
             super::CHIEF_TURN_TOOLS.to_owned(),
@@ -1029,7 +1032,7 @@ fn a_codex_chat_beside_an_http_cmux_entry_gets_no_cmux_server() {
         env: vec![],
     };
     let tools = super::AgentTools {
-        servers: vec![server("cmux"), server(crate::acpmux_mcp::SERVER_NAME)],
+        servers: vec![server("cmux"), server(crate::acpmux_mcp_names::SERVER_NAME)],
         cmux_for_agents: true,
         ..Default::default()
     };
@@ -1120,7 +1123,7 @@ fn a_codex_session_start_or_fork_beside_an_http_cmux_entry_sends_no_cmux() {
         env: vec![],
     };
     let tools = super::AgentTools {
-        servers: vec![server("cmux"), server(crate::acpmux_mcp::SERVER_NAME)],
+        servers: vec![server("cmux"), server(crate::acpmux_mcp_names::SERVER_NAME)],
         cmux_for_agents: true,
         ..Default::default()
     };
@@ -1128,7 +1131,7 @@ fn a_codex_session_start_or_fork_beside_an_http_cmux_entry_sends_no_cmux() {
     let argv = vec![codex.to_string_lossy().into_owned(), "app-server".to_owned()];
     let names = |cwd: Option<&std::path::Path>| {
         let codex = cwd.map(|cwd| super::CodexLaunch { cwd, argv: &argv, answer: None });
-        super::acp_servers_with(tools.clone(), &env, "s-1", false, codex)
+        super::acp_servers_with(tools.clone(), &env, "s-1", false, codex, None)
             .as_array()
             .unwrap()
             .iter()
@@ -1374,7 +1377,7 @@ async fn one_start_asks_codex_once_off_the_runtime_for_everything_it_reads() {
     let launch = super::CodexLaunch { cwd: &work, argv: &argv, answer: Some(&answer) };
     let tools = super::AgentTools::default();
     let _ = tools.clone().without_cmux_beside_an_http_entry(launch, &env);
-    let servers = super::acp_servers_with(tools, &env, "s-1", false, Some(launch));
+    let servers = super::acp_servers_with(tools, &env, "s-1", false, Some(launch), None);
     assert!(super::person_entry_env(&servers, launch, &env, "s-1").is_some());
     let calls = std::fs::read_to_string(root.path().join("calls")).unwrap();
     assert_eq!(calls.lines().count(), 1, "{calls}");

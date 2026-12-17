@@ -13,6 +13,7 @@ import CmuxNextDesign
 import CmuxNextHome
 import CmuxNextHomeModel
 import CmuxNextHomeEngine
+import CmuxNextImportCards
 import CmuxNextHostedChief
 import CmuxNextLayout
 import CmuxNextOnboarding
@@ -46,7 +47,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     private var agentsWatch: Task<Void, Never>?
     private var chiefIntroWatch: Task<Void, Never>?
     private var chiefOnboardingWatch: Task<Void, Never>?
-    private var shortcutsWatch: Task<Void, Never>?
+    private var shortcutsWatch: Task<Void, Never>?, classicOfferWatch: Task<Void, Never>?
     private var spellCheckingWatch: Task<Void, Never>?
     private var firstPage: Task<Void, Never>?
     /// Which brain answers this conversation (this Mac's or a paired server's).
@@ -211,6 +212,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             let id: ActionID = switch action {
             case .openTerminal: Self.openTerminalAction
             case .startAgent: Self.startAgentAction
+            case .importClassic: "workspace.importClassic"
             }
             _ = registry.perform(id, invocation: ActionInvocation(origin: .user))
         }
@@ -247,7 +249,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             service.chiefWelcome.play(in: id, source: service.homeSource, connection: service.isCloudConversation(id) ? nil : service.chief.connection,
                                       intro: intro, text: ChiefWelcome.text(services.registry, anyAppOn: services.settings?.snapshot.startAgentGlobalHotKey ?? false))
         }
-        chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, registry: services.registry, chief: HomeChiefOnboardingChief(source: control.engineSource(), catalog: { [weak services] () async -> CmuxNextDaemon.JSONValue? in guard let services else { return nil }; do { return try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: JSONEncoder().encode(try await services.agentHarnesses.models())) } catch { return nil } }, rename: { [weak service] name in guard let service else { return .noConnection }; return await service.renameChief(conversation: id.rawValue, to: name) }))
+        chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, registry: services.registry, chief: HomeChiefOnboardingChief(source: control.engineSource(), catalog: { [weak services] () async -> CmuxNextDaemon.JSONValue? in guard let services, let models = try? await services.agentHarnesses.models() else { return nil }; return await HomeChiefCatalogJSON.daemonValue(models) }, rename: { [weak service] name in guard let service else { return .noConnection }; return await service.renameChief(conversation: id.rawValue, to: name) }, setup: services.onboarding.signInHarnesses))
         // The first-run rows' shortcuts and the Switching card follow rebinds
         // (Settings, cmux.json, keybindings.json) while the view lives.
         let switchKeys = services.homeSwitchKeys
@@ -265,6 +267,8 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                 self?.transcript.setFirstRunShortcuts(terminal: keys.terminal, agent: keys.agent, switching: keys.switching)
             }
         }
+        // task-owner: lives as long as this view; event-driven (Observation of the import scan): the Classic row
+        classicOfferWatch = Task { [weak self] in for await offers in ObservationStream({ ImportSuggestionsCenter.shared.offersClassicWorkspaces }) { self?.transcript.setFirstRunOffersClassic(offers) } }
         // The first-run panel waits for the first page, so a conversation
         // with history never flashes it (at once when the page is cached).
         transcript.holdsFirstRun = true
@@ -318,7 +322,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     // the app's claim registry and cancels its wake on the app's timer (both outlive this view). A guard that
     // returned off main skipped all of it.
     nonisolated deinit {
-        for task in [availability, engineWatch, avatarsWatch, hostWatch, agentsWatch, shortcutsWatch, spellCheckingWatch, headerPanelsWatch, needsYouWatch, setupCardWatch, firstPage, chiefIntroWatch, chiefOnboardingWatch] {
+        for task in [availability, engineWatch, avatarsWatch, hostWatch, agentsWatch, shortcutsWatch, classicOfferWatch, spellCheckingWatch, headerPanelsWatch, needsYouWatch, setupCardWatch, firstPage, chiefIntroWatch, chiefOnboardingWatch] {
             task?.cancel()
         }
         let card = card, transcript = transcript, setupCard = setupCard, computerPopup = computerPopup
@@ -398,13 +402,9 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             self?.card.close()
             try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/chief")
         }
-        // Settings > Chief's Backend menu: this Mac's acpmux harnesses, only the ones Settings > Models
-        // has a signed-in connection for, and Connect other models… opening Settings > Models.
+        // Settings > Chief's Backend menu: every acpmux harness on this Mac the model picker lists
+        // and a Chief can run on, and Connect other models… opening Settings > Models.
         settingsView.useHarnesses(services.agentHarnesses)
-        settingsView.setUpHarnesses = { [weak services] in
-            guard let connections = try? await services?.agentHarnesses.connections() else { return nil }
-            return HomeChiefBackendList.setUp(models: ["personal": ["connections": .array(SettingsModels.pageConnections(connections))]], harnesses: nil)
-        }
         settingsView.onConnectModels = { [weak self, weak services] in
             self?.card.close()
             try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/models")

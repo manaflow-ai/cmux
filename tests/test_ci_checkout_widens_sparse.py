@@ -20,6 +20,9 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import gh_expressions  # noqa: E402
+
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 # (workflow file, job, later checkout's step name): why the sparse step and this one never both run.
@@ -33,7 +36,7 @@ RESETS_GIT = re.compile(r"\brm\s+-[a-z]*r[a-z]*f?[a-z]*\s+[^\n;&|]*\.git\b|find 
 
 def condition(step):
     text = str(step.get("if") or "").strip()
-    m = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", text, re.S)
+    m = gh_expressions.STRIPPED.fullmatch(text)
     return re.sub(r"\s+", " ", m.group(1) if m else text).strip()
 
 

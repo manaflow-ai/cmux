@@ -366,12 +366,16 @@ fn a_browser_toolbar_button_row_toggles_it_in_the_choices_order() {
     let request =
         json!({"key": "browser.toolbarButtons", "current": ["media", "zoom", "downloads"]});
     let options = options(request);
-    let zoom = option_titled(&options, "Zoom Level");
-    assert_eq!(zoom["current"], true);
-    assert_eq!(zoom["value"], json!(["media", "downloads"]));
+    assert_eq!(
+        title_texts(&options),
+        ["Media Controls", "Bookmarks", "Downloads", "Developer Tools", "Browser Profile"]
+    );
+    assert_eq!(current(&options).len(), 2);
+    assert_eq!(option_titled(&options, "Media Controls")["current"], true);
+    assert_eq!(option_titled(&options, "Downloads")["current"], true);
     let bookmarks = option_titled(&options, "Bookmarks");
     assert_eq!(bookmarks["current"], false);
-    assert_eq!(bookmarks["value"], json!(["media", "zoom", "favorites", "downloads"]));
+    assert_eq!(bookmarks["value"], json!(["media", "favorites", "downloads"]));
 }
 
 #[test]
@@ -443,7 +447,11 @@ fn a_per_kind_order_starts_from_the_one_it_inherits() {
 fn a_list_row_summarises_its_value() {
     let picked =
         summary_texts(json!({"key": "browser.toolbarButtons", "current": ["media", "zoom"]}));
-    assert_eq!(picked, Some(vec!["Media Controls".to_owned(), "Zoom Level".to_owned()]));
+    assert_eq!(picked, Some(vec!["Media Controls".to_owned()]));
+    let retained = summary_texts(
+        json!({"key": "browser.toolbarButtons", "current": ["downloads", "profile"]}),
+    );
+    assert_eq!(retained, Some(vec!["Downloads".to_owned(), "Browser Profile".to_owned()]));
     let reply =
         op("schema.palette_options", json!({"key": "browser.toolbarButtons", "current": []}));
     assert_eq!(reply["summary"], json!([{"text": "None", "key": "settings.choice.none"}]));

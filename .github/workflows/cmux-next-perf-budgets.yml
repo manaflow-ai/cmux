@@ -119,8 +119,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   YIELD_MODE: ${{ inputs.yield_mode || vars.CMUX_NEXT_PERF_CRON_YIELD || 'queued' }}
 
 # A manual tip_sha+parts dispatch is a direct, warning-only Blacksmith macOS
@@ -136,6 +136,7 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.tip_sha }}
           fetch-depth: 1
@@ -146,6 +147,10 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # reload.sh builds the web bundles with Bun, and the fade proof runs Bun too: every part needs it
       # (the GUI parts failed at "need bun 1.4.4" without it, run 41142613858).
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
@@ -351,7 +356,7 @@ jobs:
       deployment: false
     name: perf cron plan
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && inputs.tip_sha == '' && inputs.linux_matrix == '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-secret' }} # protected control-plane slot keeps the tick off the saturated cmux-linux pool
     permissions:
       actions: read
       contents: read
@@ -391,6 +396,7 @@ jobs:
       # The branch tip with the trees of its recent commits (the cmux-tui tree key of each candidate)
       # and no blobs beyond the scripts.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: refs/heads/feat-cmux-next
           fetch-depth: 300
@@ -403,9 +409,36 @@ jobs:
       # 2026-11-27 12:20Z-13:27Z five ticks in a row read no state ("GitHub rate limit (the state was not read)")
       # while the cron needs about 16 calls a tick. The cmux-bot App (which the dispatcher already mints) has its own
       # limit; the run's token stays the fallback when it is not configured or does not mint.
+      - name: Take a CI pool token over the routing App (cmux-bot-token)
+        id: cmux-bot-token-pool
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # Leo, 2026-12-10: "we need that to be useing all our apps". Reads take a pool App token
+          # by headroom; none over POOL_FLOOR mints the App below as before. Writes keep their App.
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: &pool-pick |
+          set -u
+          # weight = calls left per second to the hour's reset; a weighted draw spreads jobs over the pool Apps
+          now=$(date +%s); toks=(); scores=(); total=0; best=""
+          for t in $POOL_TOKENS; do
+            rl=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null | tr -d ' \n')
+            left=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            reset=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"reset":\([0-9]*\).*/\1/p')
+            [ "${left:--1}" -gt "$POOL_FLOOR" ] || continue
+            win=$(( ${reset:-0} - now )); [ "$win" -gt 0 ] || win=3600; [ "$win" -ge 60 ] || win=60
+            s=$(( left * 1000 / win + 1 )); toks+=("$t"); scores+=("$s"); total=$(( total + s ))
+          done
+          if [ "$total" -gt 0 ]; then
+            r=$(( (RANDOM * 32768 + RANDOM) % total ))
+            for i in "${!toks[@]}"; do r=$(( r - scores[i] )); if [ "$r" -lt 0 ]; then best=${toks[i]}; break; fi; done
+          fi
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; fi
       - name: Mint the cmux-bot read token
-        id: cmux-bot-token
-        if: vars.CMUX_BOT_APP_ID != ''
+        id: cmux-bot-token-mint
+        if: ${{ (vars.CMUX_BOT_APP_ID != '') && steps.cmux-bot-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -414,6 +447,13 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: read
           permission-contents: read
+      - name: App token (cmux-bot-token)
+        id: cmux-bot-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        env:
+          POOL: ${{ steps.cmux-bot-token-pool.outputs.token }}
+          MINT: ${{ steps.cmux-bot-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Read the state and pick this tick's work
         id: plan
@@ -468,15 +508,18 @@ jobs:
     needs: plan
     # Its own gateway label only (see the top of this file); unset, this job is skipped.
     if: ${{ needs.plan.outputs.action == 'part' && needs.plan.outputs.part != '' && vars.CI_PERF_CRON_GATEWAY != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_PERF_CRON_GATEWAY (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     permissions:
       contents: read
     # The plan sizes both timeouts from the part's run_seconds (perf-cron.py part_minutes: fleet-check, the
     # queue, the run, the artifact and slack for the step; 5 more for the cleanup step that cancels a step
     # left running). A job GitHub kills writes no result, so a too-short timeout would re-run the part every tick.
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: ${{ fromJSON(needs.plan.outputs.job_minutes || '50') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           submodules: false
@@ -486,6 +529,28 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
+      # A packed cmux-ctl-linux-x64 slot runs these steps in a container with no ~/.local/bin/cmux-ci (the gateway
+      # Mac this job left in #78954 had one), so the job fetches the fleet client first. Its own folder, checked out
+      # last, so no later checkout cleans it away.
+      - name: Check out the fleet client action
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          path: .fleet-client
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          filter: blob:none
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/fleet-client/
+            /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/deadline_http.py
+          sparse-checkout-cone-mode: false
+      - name: Fetch the fleet client
+        uses: ./.fleet-client/.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - name: Run one part on its host when the fleet is idle
         id: part
         timeout-minutes: ${{ fromJSON(needs.plan.outputs.step_minutes || '45') }}
@@ -561,7 +626,9 @@ jobs:
     name: perf cron request ${{ needs.plan.outputs.sha }} ${{ needs.plan.outputs.part }}${{ needs.plan.outputs.worker != '' && format(' on {0}', needs.plan.outputs.worker) || '' }}
     needs: plan
     if: ${{ needs.plan.outputs.action == 'part' && needs.plan.outputs.part != '' && vars.CI_PERF_CRON_GATEWAY == '' && vars.CMUX_NEXT_PERF_CRON_CONTROLLER == '1' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # This job only emits the controller request line and has no secrets. Keep it off the owned CI pool so
+    # the controller webhook is not delayed behind build work.
+    runs-on: ubuntu-24.04
     permissions: {}
     timeout-minutes: 5
     steps:
@@ -589,7 +656,9 @@ jobs:
     name: perf cron request ${{ needs.plan.outputs.sha }} ${{ needs.plan.outputs.linux_request }}
     needs: plan
     if: ${{ needs.plan.outputs.action == 'part' && needs.plan.outputs.linux_request != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # This job only emits the controller request line and has no secrets. Keep it off the owned CI pool so
+    # the controller webhook is not delayed behind build work.
+    runs-on: ubuntu-24.04
     permissions: {}
     timeout-minutes: 5
     steps:
@@ -609,7 +678,9 @@ jobs:
     name: perf cron request ${{ needs.plan.outputs.side_sha }} ${{ needs.plan.outputs.side_request }}
     needs: plan
     if: ${{ needs.plan.outputs.side_request != '' && needs.plan.outputs.side_sha != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # This job only emits the controller request line and has no secrets. Keep it off the owned CI pool so
+    # the controller webhook is not delayed behind build work.
+    runs-on: ubuntu-24.04
     permissions: {}
     timeout-minutes: 5
     steps:
@@ -623,9 +694,9 @@ jobs:
             echo "the Mac pass in flight; its result starts a new run of this workflow."; } >> "$GITHUB_STEP_SUMMARY"
 
   linux:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: perf cron part (Linux) ${{ matrix.part }}
-    needs: plan
+    needs: [plan]
     # A tick's parts (the plan's linux_matrix), or the one long part of a run of its own (inputs.linux_matrix, with
     # linux_sha and linux_runner: the plan job is skipped there, hence !cancelled()).
     if: ${{ !cancelled() && ((inputs.linux_matrix != '' && inputs.linux_sha != '' && inputs.linux_runner != '' && inputs.tip_sha == '' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next') || (needs.plan.result == 'success' && needs.plan.outputs.action == 'part' && needs.plan.outputs.linux_matrix != '' && needs.plan.outputs.linux_matrix != '[]')) }}
@@ -645,6 +716,7 @@ jobs:
     timeout-minutes: ${{ matrix.minutes }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.linux_sha || needs.plan.outputs.sha }}
           persist-credentials: false
@@ -657,6 +729,10 @@ jobs:
         if: ${{ !startsWith(matrix.part, 'web-ui') }}
         run: ./scripts/install-rust-ci.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -682,18 +758,7 @@ jobs:
       - name: Install Playwright browsers
         if: ${{ startsWith(matrix.part, 'web-ui') }}
         working-directory: webviews
-        run: |
-          set -euo pipefail
-          # Perf runners keep the browser libraries in their image and do not grant sudo. Avoid
-          # --with-deps in that case: it needlessly enters apt and fails before the bench starts.
-          # The probe remains the source of truth for this decision.
-          missing="$($GITHUB_WORKSPACE/scripts/ci/playwright-apt-deps.sh missing webkit)"
-          if [[ -n "$missing" ]]; then
-            ./node_modules/.bin/playwright install --with-deps webkit
-          else
-            ./node_modules/.bin/playwright install webkit
-          fi
-          "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
+        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
 
       # The measured commit's own benches; the perf cron script from the branch tip judges them.
       - name: Fetch the perf cron script of the branch tip
@@ -740,7 +805,7 @@ jobs:
     name: perf cron report
     needs: [plan, measure, linux]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: cmux-need-secret # owned-only: writes state and issues with protected secrets; ephemeral runner avoids the busy cmux-linux pool
     permissions:
       actions: write  # read the state, start the frame-pacing bench, and start the next tick at once
       contents: read
@@ -754,6 +819,7 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             scripts/cmux-next/perf-cron.py
+            scripts/cmux-next/perf_changepoint.py
             scripts/cmux-next/perf-budgets.py
             scripts/cmux-next/state_wait.py
             scripts/cmux-next/perf-budgets.json
@@ -815,6 +881,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/perf-trend"
           results=()
           [ -z "$PART" ] || results+=(--result "$PART=$RUNNER_TEMP/perf-cron-part")
           # The controller's result, or a batch's results in the order they ran (perf-cron.py result_plan).
@@ -826,6 +893,7 @@ jobs:
           python3 -I scripts/cmux-next/perf-cron.py report --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/perf-cron" \
             ${results[@]+"${results[@]}"} --run-url "$RUN_URL" --linux-job "$LINUX_JOB" \
             --linux-download "$LINUX_DOWNLOAD" --linux-runner "$LINUX_RUNNER" --issues $FINISH \
+            --trend "$RUNNER_TEMP/perf-trend/perf-trend.json" \
             --output "$GITHUB_OUTPUT" | tee "$RUNNER_TEMP/report.log"
           { echo "### perf cron report"; echo; sed -n 's/^perf-cron report: //p' "$RUNNER_TEMP/report.log"
             # The budget of every producer (scripts/cmux-next/perf-budget-table.tsv): "Budget: N over, N not measured",
@@ -869,6 +937,19 @@ jobs:
           overwrite: true
           retention-days: 7  # retention-class: publish
           if-no-files-found: error
+
+      # Each row's points, noise band and change points (wins and regressions), schema perf-trend/v1
+      # (perf-cron.py row_trends): outside the state artifact, which every tick downloads.
+      - name: Upload the trend
+        if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: perf-trend
+          path: ${{ runner.temp }}/perf-trend/perf-trend.json
+          overwrite: true
+          retention-days: 3  # retention-class: report
+          if-no-files-found: warn
 
       # A part finished and the measurement has more: start the next tick now instead of at the dispatcher's next
       # 20-minute slot (its measure host is idle right now). The new tick queues behind this run (concurrency group)

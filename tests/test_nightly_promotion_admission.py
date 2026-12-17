@@ -42,6 +42,14 @@ ROOT = Path(__file__).resolve().parents[1]
 GUARD = ROOT / "scripts" / "ci" / "promote-nightly-next.mjs"
 SURFACE = (ROOT / ".github" / "release-surface.txt").read_text(encoding="utf-8")
 WORKFLOW = (ROOT / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8")
+# nightly.yml keeps its github-script bodies here and requires them by path (#80506).
+NIGHTLY_SCRIPTS = ROOT / ".github" / "scripts" / "nightly"
+
+
+def required_script(name: str) -> str:
+    """The text of .github/scripts/nightly/NAME, which nightly.yml must require."""
+    assert f"require('./.github/scripts/nightly/{name}')" in WORKFLOW, name
+    return (NIGHTLY_SCRIPTS / name).read_text(encoding="utf-8")
 
 CURRENT = "c" * 40
 MID = "d" * 40
@@ -886,29 +894,147 @@ def test_a_dry_run_request_is_not_recovered() -> None:
     assert out["decision"]["sha"] == SHA, out["decision"]
 
 
+PROMOTE_SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+def _expressions():
+    """scripts/ci/lint_base_cancel.py's GitHub expression evaluator, loaded by path (`python3 -I` adds no folder)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("lint_base_cancel_expressions", ROOT / "scripts/ci/lint_base_cancel.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def request_title_pattern():
+    """The REQUEST_TITLE regex guard.evictedPromotions() reads titles with, from the guard itself."""
+    import re
+
+    match = re.search(r"^const REQUEST_TITLE = /(.+)/;$", GUARD.read_text(encoding="utf-8"), re.M)
+    assert match, "promote-nightly-next.mjs has no REQUEST_TITLE"
+    return re.compile(match.group(1))
+
+
+def dispatch_inputs(**set_inputs) -> dict:
+    """nightly.yml's workflow_dispatch inputs at their defaults, with set_inputs over them."""
+    import yaml
+
+    document = yaml.safe_load(WORKFLOW)
+    declared = (document.get("on") or document.get(True))["workflow_dispatch"]["inputs"]
+    inputs = {name: spec.get("default", False if spec.get("type") == "boolean" else "")
+              for name, spec in declared.items()}
+    inputs = {name: "" if value is None else value for name, value in inputs.items()}
+    return {**inputs, **set_inputs}
+
+
+def render_title(run_name: str, event_name: str, inputs: dict, schedule: str = "") -> str:
+    context = {"github": {"event_name": event_name, "ref": "refs/heads/main", "repository_owner": "manaflow-ai",
+                          "event": {"schedule": schedule}},
+               "inputs": inputs}
+    return _expressions().interpolate(run_name, context)
+
+
+def promotion_title_failures(run_name: str) -> list[str]:
+    """What keeps guard.evictedPromotions() from reading a promotion's commit out of its title, read by rendering the
+    run-name for each dispatch, not by its clause order: a promotion dispatch (alone or debounced) must render
+    REQUEST_TITLE with its commit, and no other dispatch, schedule or push may."""
+    import yaml
+
+    pattern = request_title_pattern()
+    failures = []
+    for extra in ({}, {"promote_nightly_next_debounce": True}):
+        title = render_title(run_name, "workflow_dispatch", dispatch_inputs(promote_nightly_next_sha=PROMOTE_SHA, **extra))
+        match = pattern.fullmatch(title)
+        if not match or match.group(1) != PROMOTE_SHA:
+            failures.append(f"a promotion dispatch {extra or ''} is titled {title!r}")
+    document = yaml.safe_load(WORKFLOW)
+    declared = (document.get("on") or document.get(True))["workflow_dispatch"]["inputs"]
+    others = []
+    for name, spec in declared.items():
+        if name == "promote_nightly_next_sha":
+            continue
+        values = ([True] if spec.get("type") == "boolean" else
+                  [option for option in spec.get("options") or [] if option != spec.get("default")]
+                  if spec.get("type") == "choice" else ["intel" if name == "rc_dry" else "12345"])
+        others += [("workflow_dispatch", {name: value}) for value in values]
+    others += [("workflow_dispatch", {}), ("push", {}), ("schedule", {})]
+    for event, set_inputs in others:
+        title = render_title(run_name, event, dispatch_inputs(**set_inputs) if event == "workflow_dispatch" else {},
+                             schedule="0 7 * * *" if event == "schedule" else "")
+        if pattern.fullmatch(title):
+            failures.append(f"{event} {set_inputs or ''} is titled as a promotion: {title!r}")
+    schedule = render_title(run_name, "schedule", {}, schedule="0 7 * * *")
+    if "0 7 * * *" not in schedule:
+        failures.append(f"a scheduled run is titled {schedule!r}, without its schedule")
+    return failures
+
+
+def run_name_with(first_clause: str) -> str:
+    """nightly.yml's run-name with first_clause put ahead of its first clause."""
+    import yaml
+
+    run_name = yaml.safe_load(WORKFLOW)["run-name"]
+    assert run_name.startswith("${{ "), run_name
+    return "${{ " + first_clause + " || " + run_name[len("${{ "):]
+
+
+def test_the_request_title_rule_reads_the_run_name_not_its_text() -> None:
+    import yaml
+
+    assert promotion_title_failures(yaml.safe_load(WORKFLOW)["run-name"]) == []
+    # A clause a promotion dispatch never sets may come first (#80173 put rc_dry=intel there): no test edit.
+    assert promotion_title_failures(run_name_with("inputs.rc_dry == 'intel' && 'RC Intel dry run (rc_dry=intel)'")) == []
+    assert promotion_title_failures(run_name_with("inputs.nightly_next_loop_retry && format('Retry ({0})', "
+                                                  "inputs.nightly_next_loop_retry)")) == []
+
+
+def test_a_title_that_hides_the_promotion_fails() -> None:
+    # A clause a promotion dispatch also meets, ahead of the promotion clause.
+    assert promotion_title_failures(run_name_with("github.event_name == 'workflow_dispatch' && 'Manual nightly'")) != []
+    # A promotion title the guard cannot parse.
+    import yaml
+
+    run_name = yaml.safe_load(WORKFLOW)["run-name"].replace("'Promote nightly-next to {0}'", "'Promote {0}'")
+    assert promotion_title_failures(run_name) != []
+    # Another dispatch titled as a promotion: the guard would evict a promotion that never ran.
+    assert promotion_title_failures(run_name_with(
+        "inputs.nightly_next_loop_retry && format('Promote nightly-next to {0}', '" + PROMOTE_SHA + "')")) != []
+
+
 def test_the_request_title_names_its_commit() -> None:
     import yaml
 
     data = yaml.safe_load(WORKFLOW)
     # guard.evictedPromotions() parses this title (REQUEST_TITLE).
     run_name = data["run-name"]
-    assert run_name.startswith("${{ inputs.promote_nightly_next_sha && format('Promote nightly-next to {0}', inputs.promote_nightly_next_sha)")
-    assert "github.event_name == 'schedule'" in run_name
+    assert promotion_title_failures(run_name) == [], promotion_title_failures(run_name)
     assert data["jobs"]["promote-nightly-next"]["permissions"]["checks"] == "read"
 
 
 def test_workflow_runs_the_guard_from_main_and_gates_the_move() -> None:
+    decide_script = required_script("promote-decide.cjs")
     assert "environment: nightly-next-promote" in WORKFLOW
     assert "&& 'release-surface-ack' || ''" in WORKFLOW
-    assert "requested.startsWith('dry-run:')" in WORKFLOW
+    assert "requested.startsWith('dry-run:')" in decide_script
     assert "ref: ${{ github.sha }}" in WORKFLOW
-    # promote-nightly-next moves a "needs-ack" decision like a "promote" one (scripts/ci/promote-nightly-next.mjs, #25995).
-    assert ("if: (steps.decide.outputs.action == 'promote' || steps.decide.outputs.action == 'needs-ack') && "
-            "steps.decide.outputs.dry_run != 'true'") in WORKFLOW
+    # promote-nightly-next moves a "needs-ack" decision like a "promote" one (scripts/ci/promote-nightly-next.mjs, #25995):
+    # the release App mint and the move both run on it, and never on a dry run. Read parsed, so a YAML anchor
+    # on the condition (&promote-or-ack-if) does not hide it.
+    import yaml
+
+    promote_steps = yaml.safe_load(WORKFLOW)["jobs"]["promote-nightly-next"]["steps"]
+    promote_or_ack = ("(steps.decide.outputs.action == 'promote' || steps.decide.outputs.action == 'needs-ack') && "
+                      "steps.decide.outputs.dry_run != 'true'")
+    mint = [step for step in promote_steps if step.get("id") == "app-token"]
+    move = [step for step in promote_steps if "promote-move.cjs" in str((step.get("with") or {}).get("script", ""))]
+    assert len(mint) == 1 and len(move) == 1, (mint, move)
+    assert mint[0]["if"] == promote_or_ack and move[0]["if"] == promote_or_ack, (mint[0].get("if"), move[0].get("if"))
+    required_script("promote-move.cjs")
     # The acked mover is retired (`if: false`): the first job moves a needs-ack decision itself (#25995).
     assert "promote-nightly-next-acked:" in WORKFLOW and "\n    if: false\n" in WORKFLOW
     assert "group: nightly-next-promote-ack-${{ github.run_id }}" in WORKFLOW
-    assert "guard.decideNewest({" in WORKFLOW
+    assert "guard.decideNewest({" in decide_script
 
 
 # Main's copy also pins the Linux runner labels of the nightly jobs here
@@ -935,7 +1061,7 @@ def test_only_the_wait_for_the_approval_is_cancellable() -> None:
     assert decide_job["concurrency"] == {"group": "nightly-next-promote", "cancel-in-progress": False}
     assert move["needs"] == ["promote-nightly-next", "await-release-surface-ack"]
     assert move["environment"] == "nightly-next-promote"
-    assert "requireNonLander: policy.require_non_lander_approver" in WORKFLOW
+    assert "requireNonLander: policy.require_non_lander_approver" in required_script("promote-ack.cjs")
 
 
 # ------------------------------------------------------------ train commits (G1'/G2')
@@ -1048,15 +1174,20 @@ console.log(JSON.stringify({ ok, bad, crashed }));
 def test_both_promote_decisions_pass_the_train_verifier() -> None:
     import yaml
 
-    assert WORKFLOW.count("verifyTrain: guard.trainVerifier(") == 2
-    # Each job that verifies the train checks out the verifier. Read the parsed workflow: the two
-    # jobs share their checkout step through a YAML anchor (#30471), so its text appears once.
+    # Each decision's script (one per job, required from nightly.yml) passes the train verifier.
+    names = ("promote-decide.cjs", "promote-ack.cjs")
+    for name in names:
+        assert required_script(name).count("verifyTrain: guard.trainVerifier(") == 1, name
+    # Each job that verifies the train checks out the verifier and the script. Read the parsed workflow: the
+    # two jobs share their checkout step through a YAML anchor (#30471), so its text appears once.
     jobs = yaml.safe_load(WORKFLOW)["jobs"]
-    verifying = [job for job in jobs.values() if "verifyTrain: guard.trainVerifier(" in yaml.safe_dump(job)]
+    verifying = [job for job in jobs.values()
+                 if any(f"require('./.github/scripts/nightly/{name}')" in yaml.safe_dump(job, width=10**9) for name in names)]
     assert len(verifying) == 2
     for job in verifying:
         sparse = [str((step.get("with") or {}).get("sparse-checkout", "")) for step in job["steps"]]
-        assert any("scripts/ci/nightly_next_train.py\n" in paths for paths in sparse), job["steps"][0]
+        assert any("scripts/ci/nightly_next_train.py\n" in paths and "/.github/scripts/nightly/\n" in paths
+                   for paths in sparse), job["steps"][0]
 
 
 def test_by_default_a_tip_without_a_release_compile_is_promoted_itself() -> None:
@@ -1086,6 +1217,8 @@ def test_by_default_a_newer_evicted_request_without_a_compile_is_decided() -> No
 
 def test_the_workflow_leaves_g2_off() -> None:
     assert "requireReleaseCompile" not in WORKFLOW
+    for name in ("promote-decide.cjs", "promote-ack.cjs"):
+        assert "requireReleaseCompile" not in required_script(name), name
 
 
 

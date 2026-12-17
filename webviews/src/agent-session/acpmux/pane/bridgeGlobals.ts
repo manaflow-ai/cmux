@@ -9,6 +9,8 @@ import type { TogglePlace } from "../conversation/togglePlace";
 
 declare global {
   interface Window {
+    /** Pre-mount reveal queued when host `revealTurn` arrives before `pane.js` installs `cmuxAcpmuxBridge`. */
+    __cmuxPendingRevealTurn?: { turn: string; tone?: number; session?: string };
     cmuxAcpmuxBridge?: {
       receive(snapshot: AcpmuxSnapshot): void;
       /** Sets or toggles the inspector and returns its next visibility. */
@@ -77,7 +79,7 @@ declare global {
       applyLinkPlacesChanged?(places: unknown): void;
       /// Scrolls to a turn a `cmux://session/<id>#turn-<turnId>` link names (links.ts), once its row
       /// renders; gives up quietly after a few seconds.
-      revealTurn?(turnId: string): void;
+      revealTurn?(turnId: string, subagentTone?: number, sessionId?: string): void;
       /// Toggle Terminal and Chat (togglePlace.ts): the chat's prompts and the one whose turn is in
       /// view, and the placement at prompt `at`'s turn (null: the latest message) before it shows,
       /// skipped past `until` (ms since 1970): the swap showed the chat without it, so it would jump.

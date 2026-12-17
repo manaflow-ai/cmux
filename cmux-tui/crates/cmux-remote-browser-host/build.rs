@@ -18,6 +18,7 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=csrc/rb_shim.mm");
     println!("cargo:rerun-if-changed=csrc/rb_shim.h");
     println!("cargo:rerun-if-changed=csrc/command_line_apply.h");

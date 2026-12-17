@@ -181,6 +181,16 @@ pub(crate) struct Mux {
     /// The dialer's: the far machine said it is pausing ([`PAUSING_NOTE`]) and nothing came from
     /// it since. No keepalive goes out, and a close does not reopen the circuit.
     far_pausing: AtomicBool,
+    /// The far machine closed the circuit (its end of the link ended cleanly: its acpmux
+    /// stopped or restarted, or it closed the circuit itself), as against a link that failed
+    /// (silence, a timeout, a relay drop). A close that reached this machine says the path
+    /// carried it, so a punched circuit that ended so is no sign the punch did not last
+    /// (`punch::Punches::far_closed`).
+    far_closed: AtomicBool,
+    /// The dialer's: the circuit rode a fallback relay ([`super::DialStages::fell_back`]), and
+    /// when to try moving it back onto the first in its dial order, with the wait after that
+    /// (`hub_carrier_kept_fallback.rs`). `None`: it rides the first, nothing to move.
+    rehome: Mutex<Option<(Instant, Duration)>>,
 }
 
 /// The most early bytes a stream open carries behind its OPEN ([`Mux::open`]): well inside a
@@ -219,7 +229,35 @@ impl Mux {
             reopen: AtomicBool::new(role == Role::Dialer),
             held: AtomicBool::new(false),
             far_pausing: AtomicBool::new(false),
+            far_closed: AtomicBool::new(false),
+            rehome: Mutex::new(None),
         })
+    }
+
+    /// The circuit rides a fallback relay: try moving it back after `first`.
+    pub(crate) fn fell_back(&self, first: Duration) {
+        *self.rehome.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((Instant::now() + first, first));
+    }
+
+    /// The circuit rides a fallback relay and its next try at moving back is due.
+    pub(crate) fn rehome_due(&self) -> bool {
+        !self.is_closed()
+            && self
+                .rehome
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some_and(|(at, _)| Instant::now() >= at)
+    }
+
+    /// A try at moving back found the first relay still not carrying: the next try waits twice
+    /// as long, up to `most`.
+    pub(crate) fn rehome_later(&self, most: Duration) {
+        let mut rehome = self.rehome.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, wait)) = rehome.as_mut() {
+            *wait = (*wait * 2).clamp(Duration::from_millis(1), most);
+            *at = Instant::now() + *wait;
+        }
     }
 
     pub(crate) fn is_closed(&self) -> bool {
@@ -252,6 +290,11 @@ impl Mux {
             return Duration::ZERO;
         }
         self.quiet_since.lock().unwrap_or_else(|e| e.into_inner()).elapsed()
+    }
+
+    /// Whether the far machine closed the circuit ([`Mux::far_closed`]'s field).
+    pub(crate) fn far_closed(&self) -> bool {
+        self.far_closed.load(Ordering::SeqCst)
     }
 
     /// Why the circuit ended before its `mux` hello was answered, if it did.
@@ -347,6 +390,7 @@ impl Mux {
             let record = match self.link.receive().await {
                 Ok(Some(record)) => record,
                 Ok(None) => {
+                    self.far_closed.store(true, Ordering::SeqCst);
                     self.end_before_hello("the machine closed the circuit before answering");
                     break;
                 }
@@ -506,6 +550,14 @@ impl Mux {
             },
             Ok(CircuitService::Echo) => {
                 self.carry_admitted(id, super::echo_stream(), events, credit).await
+            }
+            Ok(CircuitService::LaneGhBrokerResume { .. }) => {
+                match resume::open_broker(incoming.carrier.lane_gh_broker_gate(), from).await {
+                    Ok((local, serving)) => {
+                        tokio::join!(serving, self.carry_admitted(id, local, events, credit));
+                    }
+                    Err(refusal) => refuse(refusal).await,
+                }
             }
             Ok(CircuitService::LaneGhBroker) => {
                 match broker::open(incoming.carrier.lane_gh_broker_gate(), from).await {
@@ -697,8 +749,24 @@ impl Mux {
         early: &[u8],
         answer_wait: Duration,
     ) -> Result<Result<HubStream, ServiceRefusal>, OpenFailed> {
-        let unsent = |why: String| OpenFailed { why, early_out: false };
         let id = self.next.fetch_add(2, Ordering::SeqCst);
+        // A dial that stops waiting (a hedge that took a fresh circuit, a caller's timeout)
+        // gives its stream back: no entry stays behind on a circuit that lives on.
+        let mut abandon = Abandon(Some((Arc::downgrade(self), id)));
+        let opened = self.open_as(id, hello, early, answer_wait).await;
+        abandon.0 = None;
+        opened
+    }
+
+    /// [`Mux::open`] as stream `id`.
+    async fn open_as(
+        self: &Arc<Self>,
+        id: u32,
+        hello: Bytes,
+        early: &[u8],
+        answer_wait: Duration,
+    ) -> Result<Result<HubStream, ServiceRefusal>, OpenFailed> {
+        let unsent = |why: String| OpenFailed { why, early_out: false };
         let (answered, answer) = oneshot::channel();
         let (events, credit) = self
             .register(id, Some(answered))
@@ -836,8 +904,61 @@ impl Mux {
         }
     }
 
+    /// Take the circuit out of use without cutting what rides it: a hedge put a fresh circuit in
+    /// its slot because one dial heard nothing on it for `KEPT_HEDGE`, but its other streams may
+    /// be working, only slow; closing it failed them as "closed before the stream was answered".
+    /// Closed now when no stream rides it, else once its last one ends. One that died meanwhile
+    /// still closes on its keepalive (`keep`), and its waiting opens give up at [`ANSWER_SUSPECT`].
+    pub(crate) fn retire(self: &Arc<Self>) {
+        self.reopen.store(false, Ordering::SeqCst);
+        let mux = self.clone();
+        scope().spawn_named("hub carrier retired kept circuit", async move {
+            loop {
+                let next = mux.closing.notified();
+                if mux.is_closed() {
+                    return;
+                }
+                if mux.streams() == 0 {
+                    tracing::info!(
+                        "hub carrier: closing a retired kept circuit: its last stream ended"
+                    );
+                    mux.close().await;
+                    return;
+                }
+                tokio::select! {
+                    () = tokio::time::sleep(RETIRED_CHECK) => {}
+                    () = next => {}
+                }
+            }
+        });
+    }
+
     fn quiet_since(&self) -> Instant {
         *self.quiet_since.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// How often a retired circuit ([`Mux::retire`]) looks whether its last stream ended.
+const RETIRED_CHECK: Duration = Duration::from_millis(250);
+
+/// A stream open still waiting on its answer: dropped mid-wait, it takes its stream off the
+/// circuit and tells the far machine (RESET), so the circuit carries no stream nobody reads.
+struct Abandon(Option<(std::sync::Weak<Mux>, u32)>);
+
+impl Drop for Abandon {
+    fn drop(&mut self) {
+        let Some((mux, id)) = self.0.take() else {
+            return;
+        };
+        let Some(mux) = mux.upgrade() else {
+            return;
+        };
+        mux.remove(id);
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                let _ = mux.send(RESET, id, &[]).await;
+            });
+        }
     }
 }
 
@@ -996,6 +1117,20 @@ impl KeptCircuits {
         before - by_machine.len()
     }
 
+    /// Every machine's slot whose live kept circuit rides a fallback relay and is due a try at
+    /// moving back ([`Mux::rehome_due`]).
+    pub(crate) fn to_rehome(&self) -> Vec<(String, Lane, Arc<tokio::sync::Mutex<Kept>>)> {
+        let by_machine = self.by_machine.lock().unwrap_or_else(|e| e.into_inner());
+        by_machine
+            .iter()
+            .filter(|(_, slot)| {
+                slot.try_lock()
+                    .is_ok_and(|kept| kept.live.as_ref().is_some_and(|mux| mux.rehome_due()))
+            })
+            .map(|((daemon, lane), slot)| (daemon.clone(), *lane, slot.clone()))
+            .collect()
+    }
+
     /// Every machine's slot whose kept circuit ended under it and wants opening again.
     pub(crate) fn to_reopen(&self) -> Vec<(String, Lane, Arc<tokio::sync::Mutex<Kept>>)> {
         let by_machine = self.by_machine.lock().unwrap_or_else(|e| e.into_inner());
@@ -1014,6 +1149,26 @@ impl KeptCircuits {
     /// any stream, no keepalive PONG.
     pub(crate) fn silent_for(&self, daemon: &str, silent: Duration) -> Vec<Arc<Mux>> {
         self.live(daemon).into_iter().filter(|mux| mux.heard().elapsed() >= silent).collect()
+    }
+
+    /// Take the kept circuit to `daemon` on `lane` out of its slot when it ended because the far
+    /// machine closed it ([`Mux::far_closed`]): true then. A slot a dial holds now is left.
+    pub(crate) fn take_far_closed(&self, daemon: &str, lane: Lane) -> bool {
+        let Some(slot) = self
+            .by_machine
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&(daemon.to_owned(), lane))
+            .cloned()
+        else {
+            return false;
+        };
+        let Ok(mut kept) = slot.try_lock() else { return false };
+        if kept.live.as_ref().is_some_and(|mux| mux.is_closed() && mux.far_closed()) {
+            kept.live = None;
+            return true;
+        }
+        false
     }
 
     /// The live kept circuit to `daemon` on `lane`, when one is open now.
@@ -1072,3 +1227,7 @@ mod idle_keepalive_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_far_pausing_tests.rs"]
 mod far_pausing_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "hub_carrier_far_closed_tests.rs"]
+mod far_closed_tests;

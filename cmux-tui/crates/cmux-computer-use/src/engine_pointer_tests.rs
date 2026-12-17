@@ -22,6 +22,7 @@ fn ctx() -> CallContext {
         call_id: None,
         origin: OriginKind::Local,
         tag: None,
+        scope: None,
     }
 }
 
@@ -88,10 +89,11 @@ fn an_element_id_reaches_the_desktop_as_the_element() {
 #[test]
 fn a_display_point_is_hit_tested_to_its_window_and_denied_apps_stay_denied() {
     let (d, e, _) = rig(PolicyConfig::default());
-    e.call(&ctx(), "screenshot", &json!({}));
-    // Display is 1000x800 pt at 2x -> 1456 px wide: (150, 150) pt is Safari.
-    let k = 1456.0 / 1000.0;
-    let out = e.call(&ctx(), "move_pointer", &json!({"x": 150.0 * k, "y": 150.0 * k}));
+    let shot = e.call(&ctx(), "screenshot", &json!({}));
+    // Display is 1000x800 pt at 2x. The two resized dimensions round separately.
+    let kx = shot.body["width"].as_f64().unwrap() / 1000.0;
+    let ky = shot.body["height"].as_f64().unwrap() / 800.0;
+    let out = e.call(&ctx(), "move_pointer", &json!({"x": 150.0 * kx, "y": 150.0 * ky}));
     assert!(!out.is_error, "{}", out.body);
     let moved = moves(&d);
     let [Event::Move { window, point: Some(p), .. }] = moved.as_slice() else {
@@ -100,7 +102,7 @@ fn a_display_point_is_hit_tested_to_its_window_and_denied_apps_stay_denied() {
     assert_eq!(window, "1");
     assert!((p.x - 150.0).abs() < 1e-6 && (p.y - 150.0).abs() < 1e-6);
     // (250, 250) pt is 1Password, on top: denied, and nothing moves.
-    let out = e.call(&ctx(), "move_pointer", &json!({"x": 250.0 * k, "y": 250.0 * k}));
+    let out = e.call(&ctx(), "move_pointer", &json!({"x": 250.0 * kx, "y": 250.0 * ky}));
     assert_eq!(out.code.as_deref(), Some("app_denied"));
     assert_eq!(moves(&d).len(), 1);
 }
@@ -237,4 +239,22 @@ fn get_ui_tree_type_text_press_key_and_screenshot_pin_resolved_window_id_before_
         let idx = log.iter().position(|e| *e == Entry::Event("look")).expect("display look event");
         assert_eq!(log[idx - 1], Entry::Target(None), "{log:?}");
     }
+}
+
+#[test]
+fn launch_app_accepts_app_alias_for_app_id_and_enforces_policy() {
+    let mut cfg = PolicyConfig::default();
+    cfg.denied_apps.push("com.example.Secret".into());
+    let (_d, engine, _rec) = rig(cfg);
+
+    let ok = engine.call(&ctx(), "launch_app", &json!({"app": "com.example.Notes"}));
+    assert!(!ok.is_error, "expected `app` alias to work: {}", ok.body);
+
+    let denied = engine.call(&ctx(), "launch_app", &json!({"app": "com.example.Secret"}));
+    assert!(denied.is_error, "expected denied app via `app` alias to be refused");
+    assert_eq!(denied.body.get("code"), Some(&json!("app_denied")));
+
+    let missing = engine.call(&ctx(), "launch_app", &json!({}));
+    assert!(missing.is_error);
+    assert_eq!(missing.body.get("code"), Some(&json!("invalid_arguments")));
 }

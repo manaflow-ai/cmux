@@ -35,6 +35,9 @@ public final class AgentPaneModel {
     public internal(set) var paintedSettled = false
     /// The first reveal came from the page's after-render report, rather than the watchdog.
     @ObservationIgnored var pageReportedPaint = false
+    /// A New Tab page reported a frame before its lazy screen drew (`newTabDrawn == false`). The 10 s
+    /// "not loaded" line says so: a page stuck at `connected` with this set is waiting on its New Tab chunk.
+    @ObservationIgnored var newTabPaintHeld = false
     @ObservationIgnored var paintWaiters: [() -> Void] = []; @ObservationIgnored var bootPaint = AgentPaneBootPaint()
     /// Told each paint report of a page reloading under its picture (``AgentPaneView/reloadUnderCover(_:)``),
     /// with whether that frame drew the chat as it stands (a kept tail or the settled view).
@@ -169,8 +172,8 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onOpenChatInTerminal: ((String) -> Void)? // `chats.openInTerminal`: a row's right-click menu
     @ObservationIgnored public var onWatchChat: ((String) -> Void)? // `chats.watch`: View Only from a row's right-click menu
     @ObservationIgnored public var onChatsPage: ((AgentPaneChatsQuery) async -> AgentPaneChatsPage?)? // `chats.page` (cx-n0i9)
-    /// The chat's own right-click menu on empty space: detached items the App renders from its placements.
-    @ObservationIgnored public var chatMenuItems: (@MainActor () -> [NSMenuItem])?
+    /// The chat's own right-click menu on empty space: detached items the App renders from its placements; `chatMoveItems`: its move rows the App does not hide (Move to Cloud, Bring Back Local), which #76346 left out of it and the place picker offers (`pane.tabState` `moves`, ``offeredMoves()``; nil: read `chatMenuItems`).
+    @ObservationIgnored public var chatMenuItems: (@MainActor () -> [NSMenuItem])?; @ObservationIgnored public var chatMoveItems: (@MainActor () -> [NSMenuItem])?
     /// The right-click rows of another chat the transcript names (a link, a name, a sender: a
     /// `session` part), after Open on Right and Go to Chat: that chat's sidebar row menu, detached
     /// items the App renders from the catalog's placements. Leo, 2026-11-05: "right clicking on a
@@ -201,6 +204,7 @@ public final class AgentPaneModel {
     public private(set) var tabRowTools: [PaneTabRowTool] = []
     @ObservationIgnored public var onTabRowToolInvoked: ((String, String?) -> Void)?
     @ObservationIgnored public var onTabRowToolMenuRequested: ((String, String?) -> Void)?
+    @ObservationIgnored public let tabRowPopups = AgentPaneTabRowPopups()
     /// Pops the app's Customizations menu at a point of the page (AgentPaneView); false when there is none.
     @ObservationIgnored public var onCustomizationsMenuRequested: ((CGPoint) -> Bool)?
     /// Supplies host data for opening native New Tab omnibar menus (Extensions, Browser Profile, More).
@@ -555,7 +559,9 @@ public final class AgentPaneModel {
         newTab = nil
         // The spare's start folder was no tab's; the chat's folder comes with its session.
         handshakeCwd = nil
-        (hasPainted, paintedFromKeptTail, paintedSettled, pageReportedPaint) = (false, false, false, false); bootPaint.reset()
+        (hasPainted, paintedFromKeptTail, paintedSettled, pageReportedPaint) = (false, false, false, false)
+        newTabPaintHeld = false
+        bootPaint.reset()
         // The chat's open starts here: the page's own load and connection ran before any tab asked.
         openWaits = AgentPaneOpenWaits()
         return true
@@ -574,7 +580,7 @@ public final class AgentPaneModel {
         // Boot traffic, and a request the host refused (it changed nothing), leave it untouched.
         case .ready, .reconnect, .uiPointerReport, .framePacing, .renderRate, .checkpointAvailability, .commandAvailability, .composerFilled, .newTabViewShown, .painted, .renderFailed, .launchSettle, .inputEchoed, .clientReady, .newTabInputReady, .newTabContext, .newTabCloudPick, .newTabWarm, .unsupported,
              .transportOpen, .transportSend, .transportClose, .transportAck, .transportGesture, .transportGestureRelease, .chatsPage, .quickFloatingState, .quickContext,
-             .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .projectIcon, .completeFolder, .agentAvatar, .chiefFace, .harnessSymbol, .attachmentSourceIcon, .environment(.list), .cloudMachine(.list), .cloudMachine(.freshList),
+             .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .tabRowToolsPopupClosed, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .projectIcon, .completeFolder, .agentAvatar, .chiefFace, .harnessSymbol, .attachmentSourceIcon, .environment(.list), .cloudMachine(.list), .cloudMachine(.freshList),
              .sandboxState, .subagentShown, .dictationSources: break
         // The composer reports whether its harness takes audio on every mount (dictation.ts), and the
         // header, project notice, git folder badge and New Tab project list read their state on mount: boot traffic too (HQ#5914).
@@ -595,9 +601,8 @@ public final class AgentPaneModel {
         case .cloudFolderEnv: break
         case .imessage(let action) where action.isPassive: break
         default:
-            let name = String(String(describing: request).prefix { $0 != "(" })
-            if touchedBy?.split(separator: ",").contains(Substring(name)) != true, (touchedBy?.count ?? 0) < 200 {
-                touchedBy = touchedBy.map { $0 + "," + name } ?? name
+            if let updated = AgentPaneRequest.appendTouchCase(request.touchCaseName, to: touchedBy) {
+                touchedBy = updated
             }
             if !pageTouched { AgentPaneNewTabFrame.shared.pageReportedTouch(self) } // a picture taken from this page may hold input the host did not see
             pageTouched = true
@@ -647,7 +652,11 @@ public final class AgentPaneModel {
             if newTab == nil { AgentPaneLaunchTimings.shared.inputEchoed(at: echoedAt) }
             return AgentPaneReply.success()
         case .painted(let fromKeptTail, let settled, let copy, let live, let newTabDrawn, let boot):
-            if newTab != nil ? newTabDrawn == false : seedAdoptionPaint.ignores(newTabDrawn: newTabDrawn) { return AgentPaneReply.success() }
+            if newTab != nil, newTabDrawn == false {
+                newTabPaintHeld = true
+                return AgentPaneReply.success()
+            }
+            if newTab == nil, seedAdoptionPaint.ignores(newTabDrawn: newTabDrawn) { return AgentPaneReply.success() }
             if boot { if let newTab, newTab.parked != true { AgentPaneLaunchTimings.shared.mark("agent_pane.newtab_boot_painted"); bootPaint.mark() }; return AgentPaneReply.success() }
             AgentPaneLaunchTimings.shared.mark(newTab != nil ? "agent_pane.newtab_painted" : "agent_pane.painted")
             if newTab == nil { pageStamps.mark("first_frame") }
@@ -784,10 +793,10 @@ public final class AgentPaneModel {
             // Each folder's repository, so the pickers fold worktrees under their repository.
             let projects = await onListProjects(query)
             return AgentPaneReply.success(["projects": projects, "repos": await AgentPaneProjectRepoReader.replies(for: projects)])
-        case .openChat(let key): if let onOpenChat { onOpenChat(key); return AgentPaneReply.success() } else { return Self.unsupported("chats.open") }
+        case .openChat(let key): if allowsLocalChatIndexActions, let onOpenChat { onOpenChat(key); return AgentPaneReply.success() } else { return Self.unsupported("chats.open") }
         case .resumeChat(let ref): return AgentPaneReply.success(["status": await resumeChat(ref).rawValue])
-        case .openChatInTerminal(let key): if let onOpenChatInTerminal { onOpenChatInTerminal(key); return AgentPaneReply.success() } else { return Self.unsupported("chats.openInTerminal") }
-        case .watchChat(let key): if let onWatchChat { onWatchChat(key); return AgentPaneReply.success() } else { return Self.unsupported("chats.watch") }
+        case .openChatInTerminal(let key): if allowsLocalChatIndexActions, let onOpenChatInTerminal { onOpenChatInTerminal(key); return AgentPaneReply.success() } else { return Self.unsupported("chats.openInTerminal") }
+        case .watchChat(let key): if allowsLocalChatIndexActions, let onWatchChat { onWatchChat(key); return AgentPaneReply.success() } else { return Self.unsupported("chats.watch") }
         case .chatsPage(let query): return await respondToChatsPage(query)
         case .environment(let request): return await request.reply(store: startFolders.environments, newTabPage: newTab != nil && sessionId == nil)
         case .sandboxRun(let task, let agent, let key): return await runSandbox(task: task, agent: agent, key: key)
@@ -812,6 +821,7 @@ public final class AgentPaneModel {
         case .sandboxState(let wait):
             return await sandboxRuns.state(wait: wait)
         case .cloudMachine(let request): return await request.reply(cloudMachines, gestures: transport.gestures)
+        case .cloudHybridKeepCount(let request): return request.reply()
         case .cloudRepository(let request):
             return await request.reply(remoteChat: remoteChat, sessionID: sessionId,
                                        request: transport.cloudRepository ?? { [host] method, params, timeout in
@@ -859,7 +869,7 @@ public final class AgentPaneModel {
             } catch {
                 return AgentPaneReply.failure(code: "btw_failed", message: "Inline side question failed")
             }
-        case .paneAction, .moveToMachine, .diffTurn, .diffPatch, .preview, .setQuickActions, .tabState, .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .customizationsMenu, .newTabToolbarMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .copyText, .sideChat, .subagentBack, .subagentPane, .subagentShown, .processTerminal, .chatTab, .offerOpen, .asksOpen, .asksAnswer, .newChatHere: return await respondToHeader(request)
+        case .paneAction, .moveToMachine, .diffTurn, .diffPatch, .preview, .setQuickActions, .tabState, .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .tabRowToolsPopupClosed, .customizationsMenu, .newTabToolbarMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .copyText, .sideChat, .subagentBack, .subagentPane, .subagentShown, .processTerminal, .chatTab, .offerOpen, .asksOpen, .asksAnswer, .newChatHere: return await respondToHeader(request)
         case .appAction(let id):
             // A row the page lists, never a person-only action (``AgentPaneOmnibar/Action/pageMayRun(_:)``): checked again here.
             guard AgentPaneOmnibar.Action.pageMayRun(id), let shown = newTab?.omnibar.actions.first(where: { $0.id == id }), let onAppAction else { return Self.unsupported("app.action") }
@@ -965,6 +975,7 @@ public final class AgentPaneModel {
     func adoptSession(_ id: String) {
         guard id != sessionId else { return }
         if sessionId != nil { droppedPaths.clearForSessionChange() }
+        bootPaint.reset()
         sessionId = id
         newTab = nil
         onQuestionKeySessionChange?()

@@ -67,6 +67,7 @@ import {
   type FocusEvent,
   memo,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
   type ReactNode,
@@ -84,6 +85,7 @@ import { watchPress } from "../../../ui/pressRelease";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
+import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { foldMotion, useFold } from "../conversation/fold";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { type PaneLanguage, usePaneLanguage, useT, type Translate } from "../i18n";
@@ -119,6 +121,8 @@ import { canResume } from "./resumeState";
 import { useResume } from "./useResume";
 import { SubagentHarnessContext, ticking } from "./subagentGroupModel";
 import { Elapsed } from "./Elapsed";
+import { ElapsedUnits } from "./elapsedUnits";
+import { useCrownFit } from "./crownFit";
 import { commandStatus, itemStart, trayItemKey, type TrayItem, SILENT_TURN_ICON } from "./runningTray";
 import type { SilentTurn } from "../conversation/silentTurns";
 import { backgroundTurnLabel } from "../conversation/backgroundTurns";
@@ -138,7 +142,14 @@ import { hatFaces } from "./hatFacesModel";
 import { type TrayFoldHeadArm, trayFoldHeadLook } from "./trayFoldHead.experiment";
 import { trayOpenLook } from "./trayOpen.experiment";
 import { trayHeadKindsLook } from "./trayHeadKinds.experiment";
-import { trayHead, trayHeadGroups, trayHeadLine, trayHeadParts, type TrayHeadPart } from "./trayHeadKinds";
+import {
+  trayHead,
+  trayHeadGroups,
+  trayHeadLine,
+  trayHeadLineSplit,
+  trayHeadParts,
+  type TrayHeadPart,
+} from "./trayHeadKinds";
 import { HeadSummary } from "./HeadSummary";
 import { trayHeadHeightLook } from "./trayHeadHeight.experiment";
 import { COMMAND_KIND_ICON, commandKind } from "./trayCommandKinds";
@@ -156,7 +167,7 @@ import { HatHeadDeck } from "./HatHeadDeck";
 import "./hatHeader.css";
 import { DoneMark, DoneCheck } from "./DoneMark";
 import { Spinner } from "../conversation/icons";
-import { crownGroups, formatCrownBadge } from "./crownModel";
+import { crownBadgeAgents, crownGroups, crownHeadStatus, formatCrownBadge, subagentWordsClick } from "./crownModel";
 import "./crownHat.css";
 import { Tick } from "./trayMotion";
 import { GlideRow, useGlide } from "./trayGlide";
@@ -579,12 +590,20 @@ export const SubagentTray = memo(function SubagentTray({
   const crownHead = foldHead === "crown";
   const crown = useMemo(() => (crownHead ? crownGroups(ordered) : undefined), [crownHead, ordered]);
   const crownSingle = crownHead && Boolean(crown?.isSingle);
+  // The crown's bar gives things up in one order as it narrows, never drawing one over another (crownFit.ts).
+  const [crownBar, setCrownBar] = useState<HTMLDivElement | null>(null);
+  useCrownFit(crownBar);
   // The crown's header says the same sentence for more than one item, on its opaque backing (Leo,
   // 2026-11-27: "i want this / new semantic text, but just bring back the opaque hat. like before").
   // A lone item keeps its own name.
   const lineText = useMemo(
     () => (lineHead || crownHead ? trayHeadLine(t, { items, finished, waiting }) : ""),
     [lineHead, crownHead, t, items, finished, waiting],
+  );
+  // The crown's sentence cut around its subagent words, which open their subagent (`onCrownHead`).
+  const crownWords = useMemo(
+    () => (crownHead ? trayHeadLineSplit(t, { items, finished, waiting }) : undefined),
+    [crownHead, t, items, finished, waiting],
   );
   // One icon per subagent in the kinds header, each naming its own (HatFaces.tsx).
   const faces = useMemo(
@@ -1365,32 +1384,58 @@ export const SubagentTray = memo(function SubagentTray({
     return (
       <span className="acpmux-crown__tools">
         <span className="acpmux-crown__vdiv" aria-hidden="true" />
-        {showHide && (
-          <Tooltip label={t("tray.tuck")}>
-            <Button
-              bare
-              type="button"
-              className="acpmux-crown__tool acpmux-running-tray__tuck"
-              aria-label={t("tray.tuck")}
-              onClick={onTuck}
-            >
-              <Icon name="action.hide" size={12} />
-            </Button>
-          </Tooltip>
-        )}
-        {showPanel && (
-          <Tooltip label={t("backgroundTasks.open")}>
-            <Button
-              bare
-              type="button"
-              className="acpmux-crown__tool acpmux-running-tray__open"
-              aria-label={t("backgroundTasks.open")}
-              onClick={onOpenPanel}
-            >
-              <Icon name="panel.right" size={12} />
-            </Button>
-          </Tooltip>
-        )}
+        {/* Where the bar has no room for both, Hide and Panel fold into one More menu (crownFit.ts `tools`). */}
+        <span className="acpmux-crown__tool-set">
+          {showHide && (
+            <Tooltip label={t("tray.tuck")}>
+              <Button
+                bare
+                type="button"
+                className="acpmux-crown__tool acpmux-running-tray__tuck"
+                aria-label={t("tray.tuck")}
+                onClick={onTuck}
+              >
+                <Icon name="action.hide" size={12} />
+              </Button>
+            </Tooltip>
+          )}
+          {showPanel && (
+            <Tooltip label={t("backgroundTasks.open")}>
+              <Button
+                bare
+                type="button"
+                className="acpmux-crown__tool acpmux-running-tray__open"
+                aria-label={t("backgroundTasks.open")}
+                onClick={onOpenPanel}
+              >
+                <Icon name="panel.right" size={12} />
+              </Button>
+            </Tooltip>
+          )}
+        </span>
+        <Menu>
+          <MenuButton
+            className="acpmux-crown__tool acpmux-crown__more"
+            data-menu="crown-more"
+            label={t("tray.more")}
+            title={t("tray.more")}
+            aria-haspopup="menu"
+          >
+            <Icon name="action.more" size={12} />
+          </MenuButton>
+          <MenuPopup side="top" align="end" className="acpmux-quick-menu" label={t("tray.more")}>
+            {showHide && onTuck && (
+              <MenuItem className="acpmux-quick-item" onSelect={onTuck}>
+                {t("tray.tuck")}
+              </MenuItem>
+            )}
+            {showPanel && (
+              <MenuItem className="acpmux-quick-item" onSelect={onOpenPanel}>
+                {t("backgroundTasks.open")}
+              </MenuItem>
+            )}
+          </MenuPopup>
+        </Menu>
       </span>
     );
   }
@@ -1411,6 +1456,7 @@ export const SubagentTray = memo(function SubagentTray({
           : t(STATUS_LABEL[status]);
       return menu(
         <div
+          ref={setCrownBar}
           className="acpmux-crown__bar"
           data-single=""
           data-status={status}
@@ -1440,7 +1486,11 @@ export const SubagentTray = memo(function SubagentTray({
               {/* The spinner is aria-hidden: a running or idle one says its state to a screen reader here. */}
               {isActive && <span className="acpmux-agent-line__sr">{stateWord}</span>}
             </span>
-            {time !== undefined && <span className="acpmux-crown__time">{time}</span>}
+            {time !== undefined && (
+              <span className="acpmux-crown__time">
+                <ElapsedUnits value={true}>{time}</ElapsedUnits>
+              </span>
+            )}
           </Button>
           {crownStateGlyph(status, stopControl)}
           {renderCrownTools()}
@@ -1451,18 +1501,38 @@ export const SubagentTray = memo(function SubagentTray({
 
     const leadItem = crown.lead.item;
     const leadTime = crownItemTime(leadItem);
+    const wordsClick = crownWords ? subagentWordsClick(crownWords.agents) : undefined;
+    const crownWordsOpen = wordsClick?.kind === "open";
+    const crownWordsName = wordsClick?.kind === "open" ? itemName(t, wordsClick.item) : undefined;
+    // The bar's click: on its subagent words or badge it goes to the subagents (crownModel.ts
+    // `subagentWordsClick`; Leo, 2026-12-14: "still cant see subagent transcripts"): naming one, it opens
+    // it; naming several, the list shows, each row opening its own. Anywhere else (the commands' badge and
+    // words, the clock), and from the keyboard (Enter or Space, no pointer target), it expands or folds the
+    // list as before, whose rows each open their subagent or command.
+    const onCrownHead = (event: ReactMouseEvent<HTMLButtonElement>) => {
+      const target = event.detail > 0 && event.target instanceof Element ? event.target : null;
+      const part = target?.closest("[data-crown-part]")?.getAttribute("data-crown-part");
+      const named = part === "words" ? crownWords?.agents : part === "agents" ? crownBadgeAgents(crown) : undefined;
+      const click = named ? subagentWordsClick(named) : undefined;
+      const go = click?.kind === "open" ? openCrownItem(click.item) : undefined;
+      if (go) {
+        go();
+        return;
+      }
+      if (click?.kind === "list" && open) return;
+      toggle(event);
+    };
     const statuses = crown.flatList.map((card) => crownItemStatus(card.item));
-    const headStatus: SubagentStatus = statuses.includes("waiting")
-      ? "waiting"
-      : crown.anyRunning
-        ? "running"
-        : statuses.includes("failed")
-          ? "failed"
-          : statuses.every((s) => s === "stopped")
-            ? "stopped"
-            : "done";
+    // While the chat's own turn runs, the bar is never done, even when every item ended (cmux#85070).
+    const headStatus = crownHeadStatus(statuses, crown.anyRunning, working);
     const agentBadge = crown.leadAgent ? (
-      <span className="acpmux-crown__icon-badge" data-has-badge="" data-badge-kind="agents" aria-hidden="true">
+      <span
+        className="acpmux-crown__icon-badge"
+        data-has-badge=""
+        data-badge-kind="agents"
+        data-crown-part="agents"
+        aria-hidden="true"
+      >
         {crownItemIcon(crown.leadAgent.item)}
         <span className="acpmux-crown__sub-badge" data-done={crown.agentsRunning === 0 || undefined}>
           {formatCrownBadge(crown.agentsRunning > 0 ? crown.agentsRunning : crown.agents.length)}
@@ -1481,7 +1551,12 @@ export const SubagentTray = memo(function SubagentTray({
     ) : null;
 
     return menu(
-      <div className="acpmux-crown__bar" data-status={headStatus} data-done={!crown.anyRunning || undefined}>
+      <div
+        ref={setCrownBar}
+        className="acpmux-crown__bar"
+        data-status={headStatus}
+        data-done={(!crown.anyRunning && !working) || undefined}
+      >
         <Button
           bare
           type="button"
@@ -1489,7 +1564,7 @@ export const SubagentTray = memo(function SubagentTray({
           className="acpmux-crown__head-btn acpmux-running-tray__head"
           aria-expanded={opensPanel === "header" ? undefined : open}
           aria-controls={open && opensPanel !== "header" ? listId : undefined}
-          onClick={toggle}
+          onClick={onCrownHead}
         >
           <span className="acpmux-crown__lead-group">
             {agentBadge}
@@ -1497,19 +1572,38 @@ export const SubagentTray = memo(function SubagentTray({
           </span>
           <span className="acpmux-crown__body">
             <span className="acpmux-crown__name acpmux-running-tray__title" data-line={lineText ? "" : undefined}>
-              {lineText || crownItemTitle(leadItem)}
+              {lineText && crownWords?.words ? (
+                <>
+                  {crownWords.before}
+                  <Tooltip
+                    label={crownWordsName ? t("subagents.open", { name: crownWordsName }) : ""}
+                    disabled={!crownWordsName}
+                  >
+                    <span
+                      className="acpmux-crown__words"
+                      data-crown-part="words"
+                      data-opens={crownWordsOpen ? "" : undefined}
+                    >
+                      {crownWords.words}
+                    </span>
+                  </Tooltip>
+                  {crownWords.after}
+                </>
+              ) : (
+                lineText || crownItemTitle(leadItem)
+              )}
             </span>
             {!lineText && headCounts.text && <span className="acpmux-agent-line__sr">{headCounts.text}</span>}
           </span>
-          {leadTime !== undefined && <span className="acpmux-crown__time">{leadTime}</span>}
+          {leadTime !== undefined && (
+            <span className="acpmux-crown__time">
+              <ElapsedUnits value={true}>{leadTime}</ElapsedUnits>
+            </span>
+          )}
         </Button>
-        {crownStateGlyph(headStatus, undefined)}
+        {/* Each finished row already renders its own DoneCheck; omit the redundant lone header checkmark next to the toolbar divider. */}
+        {headStatus !== "done" && crownStateGlyph(headStatus, undefined)}
         {renderCrownTools()}
-        {opensPanel !== "header" && (
-          <span className="acpmux-crown__chev" data-open={open || undefined} aria-hidden="true">
-            <Icon name="disclosure.expanded" size={12} />
-          </span>
-        )}
       </div>,
       undefined,
     );

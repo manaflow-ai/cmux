@@ -27,9 +27,9 @@ impl Brain {
             ));
         }
         let seconds = call.timeout_seconds.unwrap_or(WATCH_DEFAULT_SECONDS);
-        // Every GitHub wait goes through glaeda-gh's daemon, never a 15 s re-poll of
+        // Every GitHub wait goes through cmux-gh's daemon, never a 15 s re-poll of
         // gh; file and pid checks too (watch_route.rs).
-        let (command, until) = if crate::watch::glaeda_available() {
+        let (command, until) = if crate::watch::cmux_gh_available() {
             match crate::watch::route(&command, call.until.as_deref(), seconds) {
                 crate::watch::Route::Keep => (command, call.until),
                 crate::watch::Route::Rewrite { command, until } => (command, until),

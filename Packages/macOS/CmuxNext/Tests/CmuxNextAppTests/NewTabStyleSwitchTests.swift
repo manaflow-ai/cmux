@@ -40,20 +40,18 @@ struct NewTabStyleSwitchTests {
         var saves: [Task<Void, Never>] = []
         model.onEditNewTab = { edit in if case .template(let template) = edit { saves.append(Task { await settings.saveNewTabTemplate(template) }) } }
 
-        let reply = await Self.pick(model, "classic")
-        #expect(reply["ok"] as? Bool == true)
-        #expect(saves.count == 1)
-        for save in saves { await save.value }
-        #expect(settings.snapshot.newTabTemplate == .classic)
-        let saved = try String(contentsOf: directory.appending(path: "cmux.json"), encoding: .utf8)
-        #expect(saved.contains("\"classic\""))
-
-        // Terminal and unknown values are not page styles: the setting stays. A stale pick of a
-        // retired page (Composer, Threads: templates a person builds now) is normalized to Minimal
-        // before it reaches the saved config. Minimal is the default, so that write removes the key
-        // (#38119): the snapshot reads unset, which shows Minimal.
+        // Terminal and unknown values are not page styles: the setting stays.
         _ = await Self.pick(model, "terminal")
         _ = await Self.pick(model, "sparkles")
+        #expect(saves.count == 2)
+        for save in saves { await save.value }
+        #expect(settings.snapshot.newTabTemplate == .terminal)
+
+        // A stale pick of a retired page (Classic, Lucas 2026-12-16; Composer, Threads: templates a
+        // person builds now) is normalized to Minimal before it reaches the saved config. Minimal is
+        // the default, so that write removes the key (#38119): the snapshot reads unset, which shows Minimal.
+        let reply = await Self.pick(model, "classic")
+        #expect(reply["ok"] as? Bool == true)
         _ = await Self.pick(model, "threads")
         _ = await Self.pick(model, "composer")
         #expect(saves.count == 5)

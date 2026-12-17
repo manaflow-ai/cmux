@@ -67,27 +67,9 @@ pub struct Prices {
 pub struct Models(HashMap<String, (Option<Prices>, Option<u64>)>);
 
 impl Models {
-    /// The catalog's prices and windows by model id; Anthropic's and OpenAI's own
-    /// entries first, so a reseller's copy of a model never sets its price.
+    /// The catalog's prices and windows by model id; first-party entries first.
     pub fn from_catalog(catalog: &crate::catalog::Catalog) -> Self {
-        let mut models = Models::default();
-        let resold = |key: &&String| !(key.starts_with("anthropic/") || key.starts_with("openai/"));
-        let mut keys: Vec<&String> = catalog.models.keys().collect();
-        keys.sort_by_key(resold);
-        for key in keys {
-            let Some(info) = catalog.models.get(key.as_str()) else { continue };
-            let Some((_, id)) = key.split_once('/') else { continue };
-            let prices = info.cost.as_ref().and_then(|c| {
-                Some(Prices {
-                    input: c.input?,
-                    output: c.output?,
-                    cache_read: c.cache_read.or(c.input)?,
-                    cache_write: c.cache_write.or(c.input)?,
-                })
-            });
-            models.add(id, prices, info.context_window);
-        }
-        models
+        antigravity::models_from_catalog(catalog)
     }
 
     /// Adds `id` (a catalog key's model part); the first entry of an id wins.
@@ -96,9 +78,7 @@ impl Models {
     }
 
     fn get(&self, model: &str) -> Option<&(Option<Prices>, Option<u64>)> {
-        // `claude-opus-5-5[1m]` is the same model's long-context name.
-        let id = model.split('[').next().unwrap_or(model).trim().to_ascii_lowercase();
-        self.0.get(&id)
+        antigravity::model_lookup(&self.0, model)
     }
 
     fn prices(&self, model: &str) -> Option<Prices> {
@@ -113,7 +93,7 @@ impl Models {
 /// What the hub knows of one chat: enough to find its harness's records.
 #[derive(Debug, Clone, Default)]
 pub struct Source {
-    /// `claude` or `codex`; any other family has no records read here.
+    /// `claude`, `codex`, or `antigravity`; any other family has no records read here.
     pub family: String,
     pub agent_session_id: String,
     pub cwd: PathBuf,
@@ -197,6 +177,13 @@ impl Tail {
     /// None before a read. A window that starts at or after it is known in full.
     fn covered_since(&self) -> Option<u64> {
         self.covered_from.map(|from| from.max(self.lost_at.unwrap_or(0)))
+    }
+
+    /// Drops the message ids kept to tell repeats: a finished subagent is never read again, so
+    /// they only weigh on every save. A coordinator chat with hundreds of finished subagents kept
+    /// 64 ids each, half of its 770 KB tracker, rewritten whole once a minute while it ran.
+    fn forget_ids(&mut self) {
+        self.recent = VecDeque::new();
     }
 
     /// A record that should have counted could not be read: `at` is its time, else now.
@@ -359,22 +346,27 @@ impl Tracker {
                 }
             }
         }
-        let codex = source.family == "codex";
+        let family = source.family.as_str();
         let limits = self.limits.unwrap_or((FIRST_READ_BYTES, READ_STEP_BYTES));
         if let Some(mut tail) = self.main.take() {
-            let read = read_new(&mut tail, limits, now, |line, tail| {
-                if codex {
-                    self.codex_line(line, tail, now, models);
-                } else {
-                    self.claude_line(line, tail, now, true, models);
+            if family == "antigravity" {
+                self.refresh_antigravity(&mut tail, source, limits, now, models);
+            } else {
+                let codex = family == "codex";
+                let read = read_new(&mut tail, limits, now, |line, tail| {
+                    if codex {
+                        self.codex_line(line, tail, now, models);
+                    } else {
+                        self.claude_line(line, tail, now, true, models);
+                    }
+                });
+                self.covered_since = tail.covered_since().filter(|_| read);
+                if !codex {
+                    self.settle_context(&mut tail, now, models);
+                    let subagents =
+                        self.claude_subagents(&tail.path, &source.agent_session_id, now, models);
+                    self.covered_since = later(self.covered_since, subagents);
                 }
-            });
-            self.covered_since = tail.covered_since().filter(|_| read);
-            if !codex {
-                self.settle_context(&mut tail, now, models);
-                let subagents =
-                    self.claude_subagents(&tail.path, &source.agent_session_id, now, models);
-                self.covered_since = later(self.covered_since, subagents);
             }
             self.main = Some(tail);
         }
@@ -495,7 +487,7 @@ impl Tracker {
         }
         let (autocompact, autocompact_cap) = autocompact(source, window);
         // Codex's children are not in its rollout: the hub fills them in (`hub/usage_view.rs`).
-        let live = (source.family == "claude" && complete)
+        let live = (matches!(source.family.as_str(), "claude" | "antigravity") && complete)
             .then(|| self.subagents.values().filter(|s| s.live).count() as u64);
         UsageStats {
             launcher: source.argv.as_deref().and_then(launcher),
@@ -673,6 +665,8 @@ impl Tracker {
             }
             let mut agent = self.subagents.remove(&path).unwrap_or_default();
             if agent.done {
+                // A save from before this kept a finished subagent's ids: drop them here too.
+                agent.tail.forget_ids();
                 self.subagents.insert(path, agent);
                 continue;
             }
@@ -710,6 +704,9 @@ impl Tracker {
             agent.tail = tail;
             agent.live = !finished && modified.saturating_add(LIVE_QUIET_MS) > now;
             agent.done = finished && read;
+            if agent.done {
+                agent.tail.forget_ids();
+            }
             self.subagents.insert(path, agent);
         }
         covered
@@ -1020,9 +1017,8 @@ fn settled_end(tail: &mut Tail, rest: &[u8], now: u64) -> bool {
     if written.saturating_add(LIVE_QUIET_MS) > now {
         return false;
     }
-    const COUNTED: [&[u8]; 4] = [b"assistant", b"compact", b"token_count", b"spawn_agent"];
-    if COUNTED.iter().any(|kind| contains(rest, kind)) {
-        tail.lose(quick_timestamp(rest).unwrap_or(written));
+    if let Some(lost) = antigravity::settled_lost_at(rest, written) {
+        tail.lose(lost);
     }
     true
 }
@@ -1041,6 +1037,9 @@ fn locate(source: &Source, ext: &str, now: u64) -> Option<PathBuf> {
     let sid = source.agent_session_id.as_str();
     if sid.is_empty() || sid.contains(['/', '\\']) {
         return None;
+    }
+    if source.family == "antigravity" {
+        return antigravity::locate(source, ext);
     }
     let home = source.home()?;
     match source.family.as_str() {
@@ -1366,7 +1365,11 @@ fn escaped_kind(harness: Harness, line: &[u8], tail: &mut Tail, now: u64) {
 }
 
 fn timestamp(record: &Value) -> Option<u64> {
-    record.get("timestamp").and_then(Value::as_str).and_then(crate::clock_text::rfc3339_ms)
+    record
+        .get("timestamp")
+        .or_else(|| record.get("created_at"))
+        .and_then(Value::as_str)
+        .and_then(crate::clock_text::rfc3339_ms)
 }
 
 fn modified_ms(path: &Path) -> Option<u64> {
@@ -1384,6 +1387,9 @@ pub(crate) fn civil_from_days(days: u64) -> (i64, u32, u32) {
     // A day of a unix-ms time (at most ~2.1e11) always fits an i64.
     crate::clock_text::civil_from_days(i64::try_from(days).unwrap_or(i64::MAX))
 }
+
+#[path = "usage_stats_antigravity.rs"]
+mod antigravity;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "usage_stats_tests.rs"]

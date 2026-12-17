@@ -5,8 +5,7 @@ private let theme = CmuxMobileTheme.standard
 
 /// ``CodeBoxes`` on their own (DEBUG), for `CodePasteUITests` and
 /// screenshots: `-cmux-mobile-code-boxes pairing` is the Mac pairing layout
-/// (4 + 4 boxes, 42 x 52, SPEC 5.6), `email` the six email boxes; each with the
-/// ``CodePasteButton`` under them. `-cmux-mobile-gallery-appearance light|dark`
+/// (4 + 4 boxes, 42 x 52, SPEC 5.6), `email` the six email boxes. `-cmux-mobile-gallery-appearance light|dark`
 /// picks the look. The app has no pairing code screen today; this keeps the
 /// layout's typing and paste covered.
 public struct CodeBoxesLabRoot: View {
@@ -45,9 +44,6 @@ public struct CodeBoxesLabRoot: View {
                               boxSize: isPairing ? CGSize(width: 34, height: 46) : theme.metrics.codeBoxSize)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 24)
-                    CodePasteButton(text: $code, groups: groups, characters: .alphanumeric)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 16)
                     // What the boxes hold, for the tests to read.
                     Text(verbatim: code.isEmpty ? "-" : code)
                         .font(theme.type.meta)

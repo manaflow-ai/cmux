@@ -156,7 +156,12 @@ final class FakeDaemon: @unchecked Sendable {
     ]]
     private(set) var ops: [[String: Any]] = []
 
-    init(chiefStarted: Bool = true) {
+    /// The owner's `check_parts`: a sent attachment part must name its hash's record as kept
+    /// (type, size, a claimed poster), else `attachment_mismatch`.
+    private let checksParts: Bool
+
+    init(chiefStarted: Bool = true, checksParts: Bool = false) {
+        self.checksParts = checksParts
         if !chiefStarted { conversations = [] }
     }
     private var messages: [[String: Any]] = []
@@ -179,6 +184,8 @@ final class FakeDaemon: @unchecked Sendable {
     /// Every `begin`, and every read as (hash, variant), in order.
     private(set) var begins: [[String: Any]] = []
     private(set) var reads: [(hash: String, variant: String)] = []
+    /// The offset each `conversation-attachment-read` asked from, in order.
+    private(set) var readOffsets: [Int] = []
     /// Chunks received, as (piece, byte count).
     private(set) var chunks: [(piece: String, bytes: Int)] = []
 
@@ -201,9 +208,8 @@ final class FakeDaemon: @unchecked Sendable {
     }
 
     /// A photo Chief sent earlier, stored by the owner (not by this client).
-    func seedChiefPhoto(_ bytes: Data) -> String {
+    func seedChiefPhoto(_ bytes: Data, hash: String = "chiefphoto") -> String {
         lock.withLock {
-            let hash = "chiefphoto"
             stored[hash] = bytes
             messages.append(message(author: "agent_mux", text: "", client: "seed-photo", parts: [[
                 "type": "attachment", "hash": hash, "name": "chart.png", "mime_type": "image/png",
@@ -211,6 +217,37 @@ final class FakeDaemon: @unchecked Sendable {
             ]]))
             return hash
         }
+    }
+
+    /// A message as the owner holds it, with the next seq and id: its parts as given, and any
+    /// other field a test names (`reply_to`, `edited_at`, `reactions`, `created_at`).
+    @discardableResult
+    func seed(author: String = "agent_mux", parts: [[String: Any]], fields: [String: Any] = [:]) -> String {
+        lock.withLock {
+            var posted = message(author: author, text: "", client: "seed-\(messages.count + 1)", parts: parts)
+            for (key, value) in fields { posted[key] = value }
+            messages.append(posted)
+            return posted["id"] as! String
+        }
+    }
+
+    /// The owner holds these bytes under `hash` (an attachment a seeded message names), and a
+    /// video's poster under the video's hash.
+    func hold(_ bytes: Data, hash: String, poster: Data? = nil) {
+        lock.withLock {
+            stored[hash] = bytes
+            if let poster { storedPosters[hash] = poster }
+        }
+    }
+
+    /// `participant` has read up to `seq` (the summary's `read_cursors`).
+    func setRead(_ seq: Int, by participant: String = "agent_mux") {
+        lock.withLock { conversations[0]["read_cursors"] = [participant: seq] }
+    }
+
+    /// How many times `command` was asked.
+    func count(of command: String) -> Int {
+        lock.withLock { commands.count { $0 == command } }
     }
 
     /// A video Chief sent earlier (a screen recording), stored by the owner with its poster.
@@ -316,7 +353,9 @@ final class FakeDaemon: @unchecked Sendable {
                 return [ok(["conversation": summary(), "messages": Array(messages.suffix(tail))])]
             case "conversation-history":
                 let before = object["before_seq"] as! Int
-                return [ok(["messages": messages.filter { ($0["seq"] as! Int) < before }])]
+                // The newest `limit` below `before`, as the owner answers.
+                let limit = object["limit"] as? Int ?? Int.max
+                return [ok(["messages": Array(messages.filter { ($0["seq"] as! Int) < before }.suffix(limit))])]
             case "conversation-typing":
                 return [ok([:])]
             case "conversation-attachment-upload":
@@ -362,6 +401,7 @@ final class FakeDaemon: @unchecked Sendable {
                 reads.append((hash, variant))
                 let bytes = (variant == "poster" ? storedPosters[hash] : stored[hash]) ?? Data()
                 let offset = object["offset"] as? Int ?? 0
+                readOffsets.append(offset)
                 let length = object["length"] as? Int ?? bytes.count
                 let piece = bytes.subdata(in: min(offset, bytes.count)..<min(bytes.count, offset + length))
                 return [ok(["hash": hash, "mime_type": variant == "poster" ? "image/jpeg" : "image/png", "byte_count": bytes.count,
@@ -372,6 +412,20 @@ final class FakeDaemon: @unchecked Sendable {
                 switch op["kind"] as! String {
                 case "message.send":
                     let parts = op["parts"] as! [[String: Any]]
+                    if checksParts {
+                        for part in parts where part["type"] as? String == "attachment" {
+                            guard let record = records[part["hash"] as? String ?? ""] else {
+                                return [line(["id": id, "ok": false, "error": ["error_code": "conversation_rejected", "message": "unknown_attachment"]])]
+                            }
+                            let claimedPoster = part["poster"] as? [String: Any]
+                            let posterMatches = claimedPoster == nil
+                                || NSDictionary(dictionary: claimedPoster!).isEqual(to: record["poster"] as? [String: Any] ?? [:])
+                            guard part["mime_type"] as? String == record["mime_type"] as? String,
+                                  part["byte_count"] as? Int == record["byte_count"] as? Int, posterMatches else {
+                                return [line(["id": id, "ok": false, "error": ["error_code": "conversation_rejected", "message": "attachment_mismatch"]])]
+                            }
+                        }
+                    }
                     sentParts.append(parts)
                     let text = parts.compactMap { $0["text"] as? String }.joined()
                     let mine = message(author: "user_local", text: text, client: op["client_msg_id"] as! String, parts: parts)
@@ -773,7 +827,7 @@ private final class StalledSendBackend: ConversationBackend, @unchecked Sendable
 }
 
 /// A 4 x 3 PNG.
-private let tinyPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAE0lEQVR4nGPkqjjBAANMcBY6BwAvkAFQPo8GTQAAAABJRU5ErkJggg==")!
+let tinyPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAE0lEQVR4nGPkqjjBAANMcBY6BwAvkAFQPo8GTQAAAABJRU5ErkJggg==")!
 
 @Suite struct ChiefAttachmentTests {
     /// User feedback: a photo sent to Chief came back "Not Delivered".
@@ -829,7 +883,14 @@ private let tinyPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAA
         let page = try await backend.history(beforeSeq: nil, limit: 50)
         let incoming = try #require(page.messages.first { $0.senderID == "agent_mux" && !$0.attachments.isEmpty })
         #expect(incoming.attachments.first?.id == "att:\(photo)")
-        #expect(incoming.attachments.first?.localData == tinyPNG)
+        // The message shows at once; its bytes are read behind it and it is drawn again with them.
+        var drawn: ConversationMessage?
+        while drawn == nil, let event = await events.next() {
+            if case .message(let message, _) = event, message.id == incoming.id, message.attachments.first?.localData != nil {
+                drawn = message
+            }
+        }
+        #expect(drawn?.attachments.first?.localData == tinyPNG)
         #expect(daemon.commands.contains("conversation-attachment-read"))
         backend.close()
     }

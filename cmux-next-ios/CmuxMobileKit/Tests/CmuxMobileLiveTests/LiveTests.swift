@@ -240,9 +240,96 @@ import Testing
         var offline = mac
         offline.isOnline = false
         _ = machine.handle(.target(offline))
-        #expect(machine.handle(.probeFailed(generation: 1, reason: "timeout")) == [.close])
+        #expect(machine.handle(.linkDropped(generation: 1, reason: "closed")) == [.close])
         #expect(machine.phase == .macOffline)
         #expect(machine.handle(.target(mac)) == [.dial(generation: 3, macID: "m1", transport: .webRTC)])
+    }
+
+    /// 2026-12-10 07:43:54Z: the Mac's signaling socket reset for 1.0 s, presence said
+    /// offline, the 1.5 s probe missed on a relay at 1.5 to 3.8 s RTT, and the phone closed a
+    /// link the Mac was still serving. A probe that goes unanswered while presence says offline
+    /// keeps the link: nothing closes, nothing is dialed, and when the link answers it is the
+    /// link again.
+    @Test func anUnansweredProbeUnderOfflinePresenceKeepsTheLink() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .turnTLS))
+        var offline = mac
+        offline.isOnline = false
+        #expect(machine.handle(.target(offline)) == [.quickProbe(generation: 1)])
+        #expect(machine.handle(.probeFailed(generation: 1, reason: "timeout")) == [.keepStandby])
+        #expect(machine.phase == .macOffline)
+        #expect(machine.standby == 1)
+        // Presence repeats itself: the kept link stays.
+        #expect(machine.handle(.target(offline)) == [])
+        #expect(machine.standby == 1)
+        // The link answers (a slow path, not a dead one): connected again, nothing re-attached.
+        #expect(machine.handle(.standbyAlive(generation: 1, path: .turnTLS, rttMillis: 2100)) == [.promoteStandby(generation: 3)])
+        #expect(machine.phase == .connected(.wireGuard, .turnTLS, rttMillis: 2100))
+        #expect(machine.standby == nil)
+    }
+
+    /// The same, and the Mac's signaling socket is back before the kept link answers: the dial
+    /// runs beside the kept link, and whichever is up first is the link.
+    @Test func aMacBackInPresenceDialsBesideTheKeptLink() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .turnTLS))
+        var offline = mac
+        offline.isOnline = false
+        _ = machine.handle(.target(offline))
+        _ = machine.handle(.probeFailed(generation: 1, reason: "timeout"))
+        #expect(machine.handle(.target(mac)) == [.dial(generation: 3, macID: "m1", transport: .wireGuard)])
+        #expect(machine.standby == 1)
+        #expect(machine.handle(.standbyAlive(generation: 1, path: .turnTLS, rttMillis: 900)) == [.promoteStandby(generation: 4)])
+        #expect(machine.phase == .connected(.wireGuard, .turnTLS, rttMillis: 900))
+    }
+
+    /// A kept link that is really dead ends without a redial loop, and one whose Mac leaves the
+    /// list closes: nothing is left open behind `.macOffline`.
+    @Test func aKeptLinkUnderOfflinePresenceStillCloses() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .direct))
+        var offline = mac
+        offline.isOnline = false
+        _ = machine.handle(.target(offline))
+        _ = machine.handle(.probeFailed(generation: 1, reason: "timeout"))
+        #expect(machine.handle(.standbyLost(generation: 1)) == [.closeStandby])
+        #expect(machine.phase == .macOffline)
+        #expect(machine.standby == nil)
+
+        var other = LinkMachine(transport: .wireGuard)
+        _ = other.handle(.target(mac))
+        _ = other.handle(.dialSucceeded(generation: 1, path: .direct))
+        _ = other.handle(.target(offline))
+        _ = other.handle(.probeFailed(generation: 1, reason: "timeout"))
+        #expect(other.handle(.target(nil)) == [.closeStandby])
+        #expect(other.phase == .idle)
+        #expect(other.standby == nil)
+    }
+
+    /// The probe after a presence change waits three round trips of a slow link, never less
+    /// than 1.5 s and never more than 6 s.
+    @Test func thePresenceProbeWaitsLongerOnASlowLink() {
+        #expect(LinkController.presenceProbeDeadline(rttMillis: nil) == .milliseconds(1500))
+        #expect(LinkController.presenceProbeDeadline(rttMillis: 33) == .milliseconds(1500))
+        #expect(LinkController.presenceProbeDeadline(rttMillis: 349) == .milliseconds(1500))
+        #expect(LinkController.presenceProbeDeadline(rttMillis: 1531) == .milliseconds(4593))
+        #expect(LinkController.presenceProbeDeadline(rttMillis: 3804) == .seconds(6))
+    }
+
+    /// In the background the old rule stands (iOS may suspend the process under a kept link).
+    @Test func inTheBackgroundAnUnansweredProbeUnderOfflinePresenceCloses() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .direct))
+        _ = machine.handle(.background)
+        var offline = mac
+        offline.isOnline = false
+        _ = machine.handle(.target(offline))
+        #expect(machine.handle(.probeFailed(generation: 1, reason: "timeout")) == [.close])
+        #expect(machine.phase == .macOffline)
     }
 
     /// A Mac that comes back online while the phone waits out a backoff is
@@ -382,7 +469,7 @@ struct MockDialer: MacLinkDialer {
         var handed: (any MacLink)?
         controller.onLink = { handed = $0 }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
-        for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
+        try await waitUntil("the link") { controller.phase.isConnected }
         #expect(controller.phase.isConnected)
         #expect(handed != nil)
     }
@@ -393,9 +480,9 @@ struct MockDialer: MacLinkDialer {
         let controller = LinkController(transport: .webRTC, relayOnly: true, dialer: dialer, accessToken: { _ in "t" })
         controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
-        for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
+        try await waitUntil("the link") { controller.phase.isConnected }
         controller.send(.relayOnly(false))
-        for _ in 0..<200 where !(controller.phase.isConnected && seen.values.count == 2) { await Task.yield() }
+        try await waitUntil("the relay-only redial") { controller.phase.isConnected && seen.values.count == 2 }
         #expect(seen.values == [true, false])
     }
 
@@ -408,7 +495,7 @@ struct MockDialer: MacLinkDialer {
         let controller = LinkController(transport: .wireGuard, dialer: dialer, accessToken: { _ in "t" })
         controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
-        for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
+        try await waitUntil("the link") { controller.phase.isConnected }
         let url = URL(string: "https://x")!
         controller.networkChanged(baseURL: url, teamID: "t", deviceID: "d")
         controller.networkChanged(baseURL: url, teamID: "t", deviceID: "d")
@@ -423,7 +510,7 @@ struct MockDialer: MacLinkDialer {
         let controller = LinkController(transport: .webRTC, dialer: MockDialer(fail: true), accessToken: { _ in "t" })
         controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
-        for _ in 0..<200 { if case .waiting = controller.phase { break }; await Task.yield() }
+        try await waitUntil("the dial to wait") { if case .waiting = controller.phase { true } else { false } }
         guard case .waiting(.webRTC, 2, let reason, _) = controller.phase else {
             Issue.record("expected waiting, got \(controller.phase)")
             return
@@ -631,7 +718,7 @@ struct MockDialer: MacLinkDialer {
         var titles: [String] = []
         sync.onTree = { titles.append($0.workspaces.first?.title ?? "") }
         await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac", owner: MockMacLink())
-        for _ in 0..<500 where titles.last != "second" { await Task.yield() }
+        try await waitUntil("the relist") { titles.last == "second" }
         #expect(titles.first == "first")
         #expect(titles.last == "second")
         #expect(sync.identity != nil || true)
@@ -755,7 +842,7 @@ private struct LinkOf: MacLinkDialer {
             if let link { preparedAtHandover = controller.takePrepared(for: link) }
         }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
-        for _ in 0..<5000 where preparedAtHandover == nil { await Task.yield() }
+        try await waitUntil("the handover") { preparedAtHandover != nil }
         #expect(calls.count == 1)
         #expect(preparedAtHandover as? String == "ready-m")
         #expect(controller.takePrepared(for: mock) == nil)
@@ -769,7 +856,7 @@ private struct LinkOf: MacLinkDialer {
         var phaseAtHandover: LinkMachine.Phase?
         controller.onLink = { if $0 != nil { phaseAtHandover = controller.phase } }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
-        for _ in 0..<5000 where phaseAtHandover == nil { await Task.yield() }
+        try await waitUntil("the handover") { phaseAtHandover != nil }
         #expect(phaseAtHandover?.isConnected == true)
     }
 }
@@ -818,7 +905,7 @@ private struct LinkOf: MacLinkDialer {
         let controller = LinkController(transport: .wireGuard, dialer: MockDialer(fail: false), accessToken: { _ in "t" })
         controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
-        for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
+        try await waitUntil("the link") { controller.phase.isConnected }
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         sync.onTree = { store.replaceWorkspaces(macID: "m", with: $0.workspaces) }
         await sync.bind(try await Self.daemon(refuse: refuse, seen: log).openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
@@ -927,7 +1014,7 @@ final class Counter: @unchecked Sendable {
         guard case .userMessage(let text, "p", "t", _, _)? = records.map(user).first else { Issue.record("no user message"); return }
         #expect(text == "go")
         let result = json(#"{"seq":9,"dir":"mux","kind":"turn_result","msg":{"status":"failed","turnId":"t","errorText":"boom"}}"#)
-        guard case .turnResult("t", .failed, "boom", _)? = records.map(result).first else { Issue.record("no result"); return }
+        guard case .turnResult("t", .failed, "boom", _, _)? = records.map(result).first else { Issue.record("no result"); return }
         let decision = json(#"{"seq":10,"dir":"mux","kind":"permission_decision","msg":{"permissionId":"perm","outcome":{"outcome":"cancelled"}}}"#)
         #expect(records.map(decision) == [.permissionDecision(permissionId: "perm", optionId: nil)])
     }
@@ -1004,7 +1091,7 @@ final class Counter: @unchecked Sendable {
         #expect(hub.sessions["s1"]?.harness == "fake")
         let summary = AgentSessionSummary(id: "s7", name: "Fix", harness: "fake", agentName: "Fake", cwd: "/tmp/w", workspaceTitle: "w", macName: "mini")
         let store = AgentChatStore(source: hub.source(sessionID: "s1", summary: summary))
-        for _ in 0..<500 where store.turns.first?.answerMarkdown != "live" { await Task.yield() }
+        try await waitUntil("the live answer") { store.turns.first?.answerMarkdown == "live" }
         #expect(store.turns.count == 1)
         #expect(store.turns.first?.prompt == "ask: rm")
         #expect(store.pendingPermission?.request.id == "perm")
@@ -1013,13 +1100,13 @@ final class Counter: @unchecked Sendable {
         // An allow is refused for a remote connection: the chat shows why, the ask stays open.
         let request = try #require(store.pendingPermission?.request)
         store.respond(to: request, option: request.options[0])
-        for _ in 0..<500 where store.clientError == nil { await Task.yield() }
+        try await waitUntil("the Mac's refusal") { store.clientError != nil }
         #expect(store.clientError?.contains("approve on the Mac") == true)
         #expect(store.pendingPermission != nil)
 
         // A deny reaches the Mac; the decision record resolves the card.
         store.respond(to: request, option: request.options[1])
-        for _ in 0..<500 where store.pendingPermission != nil { await Task.yield() }
+        try await waitUntil("the ask to close") { store.pendingPermission == nil }
         #expect(store.pendingPermission == nil)
     }
 
@@ -1040,11 +1127,12 @@ final class Counter: @unchecked Sendable {
         #expect(item.needsYou)
         guard case .permission(let permission) = item.kind else { Issue.record("not a permission"); return }
         feedStore.respond(item.id, option: permission.options[0])
-        for _ in 0..<500 where feedStore.items.first?.error == nil { await Task.yield() }
+        try await waitUntil("the Mac's refusal") { feedStore.items.first?.error != nil }
         #expect(feedStore.items.first?.needsYou == true)
         #expect(feedStore.items.first?.error?.contains("approve on the Mac") == true)
+        // Sent once the Allow is settled (the Mac's refusal above): a Deny while the Allow is
+        // still sending is dropped (`FeedStore.respond`), and a Deny shows at once.
         feedStore.respond(item.id, option: permission.options[1])
-        for _ in 0..<100 { await Task.yield() }
         #expect(feedStore.items.first?.resolution == "Denied")
         #expect(feedStore.items.first?.error == nil)
     }
@@ -1070,13 +1158,13 @@ final class Counter: @unchecked Sendable {
         #expect(feed.waitingFor == ["s1": .question])
         let first = try #require(question.items.first?.options.first)
         feedStore.answer(item.id, answer: AgentQuestionAnswer(selections: [question.items[0].id: .init(optionIDs: [first.id])]))
-        for _ in 0..<500 where feedStore.items.first?.error == nil { await Task.yield() }
+        try await waitUntil("the Mac's refusal") { feedStore.items.first?.error != nil }
         #expect(feedStore.items.first?.needsYou == true)
 
         feedStore.decline(item.id)
         #expect(feedStore.items.first?.resolution == "Declined")
         #expect(feedStore.items.first?.needsYou == false)
-        for _ in 0..<500 where !log.contains("respond:reject_once") { await Task.yield() }
+        try await waitUntil("the reject to reach the Mac") { log.contains("respond:reject_once") }
         #expect(log.contains("respond:reject_once"))
         #expect(feedStore.items.first?.error == nil)
     }
@@ -1108,7 +1196,7 @@ final class ScriptedSource: AgentSessionSource {
             question,
             .permissionDecision(permissionId: "p2", optionId: "reject_once"),
         ]))
-        for _ in 0..<200 where store.turns.first?.items.count != 1 || store.pendingQuestion != nil { await Task.yield() }
+        try await waitUntil("the question to resolve") { store.turns.first?.items.count == 1 && store.pendingQuestion == nil }
         guard case .question(let resolved)? = store.turns.first?.items.first else { Issue.record("no question"); return }
         #expect(resolved.state == .cancelled)
     }
@@ -1254,6 +1342,54 @@ final class Seen: @unchecked Sendable {
         #expect(LinkMachine.target(in: [stale, e2e], remembered: "stale", current: "e2e")?.id == "stale")
         #expect(LinkMachine.target(in: [stale, e2e], remembered: nil, current: nil)?.id == "stale")
         #expect(LinkMachine.target(in: [], remembered: nil, current: nil) == nil)
+    }
+
+    /// Presence calls the focused Mac offline for a moment (its signaling socket reconnecting)
+    /// while this phone's link to it is up: the focus stays, though another Mac is online. Without
+    /// a link it moves, as before.
+    @Test func aLinkedMacKeepsTheFocusThroughAPresenceBlip() {
+        var other = stale
+        other.isOnline = true
+        #expect(LinkMachine.target(in: [other, e2e], remembered: "e2e", current: "e2e", linked: ["e2e"])?.id == "e2e")
+        #expect(LinkMachine.target(in: [other, e2e], remembered: nil, current: "e2e", linked: ["e2e"])?.id == "e2e")
+        #expect(LinkMachine.target(in: [other, e2e], remembered: "e2e", current: "e2e")?.id == "stale")
+        // A link to another Mac does not take the focus from the picked one that is online.
+        var picked = e2e
+        picked.isOnline = true
+        #expect(LinkMachine.target(in: [stale, picked], remembered: "e2e", current: "e2e", linked: ["stale"])?.id == "e2e")
+    }
+
+    /// The Mac that kept the focus through "offline" then loses its link (it really quit): the
+    /// focus is chosen again and goes to the online Mac. While the link is up, or the Mac is
+    /// online, nothing is chosen again.
+    @Test func theFocusMovesOnceTheKeptMacsLinkIsGone() {
+        var other = stale
+        other.isOnline = true
+        #expect(!LinkMachine.focusFollowsPresenceAgain(e2e, linkConnected: true, standby: false))
+        // Kept as standby and probed: not given up yet, the focus waits.
+        #expect(!LinkMachine.focusFollowsPresenceAgain(e2e, linkConnected: false, standby: true))
+        #expect(LinkMachine.focusFollowsPresenceAgain(e2e, linkConnected: false, standby: false))
+        #expect(LinkMachine.target(in: [other, e2e], remembered: "e2e", current: "e2e", linked: [])?.id == "stale")
+        var online = e2e
+        online.isOnline = true
+        #expect(!LinkMachine.focusFollowsPresenceAgain(online, linkConnected: false, standby: false))
+        #expect(!LinkMachine.focusFollowsPresenceAgain(nil, linkConnected: false, standby: false))
+    }
+
+    /// A Mac that said why it went (it quit, it sleeps) loses the focus at once, though its link
+    /// has not closed yet (two Macs on the rig, 2026-12-11: Chief reached the other Mac 30 s
+    /// after the focused one quit, when its link's keepalive timed out).
+    @Test func aLinkedMacThatSaidItQuitLosesTheFocusAtOnce() {
+        var other = stale
+        other.isOnline = true
+        var quit = e2e
+        quit.offlineReason = .quit
+        #expect(LinkMachine.target(in: [other, quit], remembered: "e2e", current: "e2e", linked: ["e2e"])?.id == "stale")
+        var asleep = e2e
+        asleep.offlineReason = .sleep
+        #expect(LinkMachine.target(in: [other, asleep], remembered: "e2e", current: "e2e", linked: ["e2e"])?.id == "stale")
+        // With no other Mac there, the picked one keeps the focus (its status says why).
+        #expect(LinkMachine.target(in: [stale, quit], remembered: "e2e", current: "e2e", linked: ["e2e"])?.id == "e2e")
     }
 }
 

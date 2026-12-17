@@ -32,7 +32,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     var onResize: (() -> Void)?
     var onPaneHeaderHeightChange: (() -> Void)?
     private var contentCornerRadius: CGFloat = 0
-    var barPosition: TabBarPosition = .top { didSet { if barPosition != oldValue { updateBand() } } }
+    var barPosition: TabBarPosition = .top { didSet { if barPosition != oldValue { updateBand(); toolbar?.refresh() } } }
     private var placementObservation: OwnedTask?
     var toolbar: PaneToolbar? { didSet { installToolbar(replacing: oldValue) } }
     var swapDrag: PaneSwapDrag?
@@ -40,8 +40,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     var terminalHistoryButton: TerminalHistoryButton?
     var zoomIndicator: PaneZoomIndicatorView?
     private var agentTagObservation: OwnedTask?
-    var hidesStrip = false { didSet { guard hidesStrip != oldValue else { return }; refreshBandHeight(); needsLayout = true } }
-    var verticalTabs: PaneVerticalTabs? { didSet { if verticalTabs != oldValue { applyVerticalTabs() } } }
+    var hidesStrip = false { didSet { guard hidesStrip != oldValue else { return }; refreshBandHeight(); needsLayout = true; toolbar?.refresh() } }
+    var verticalTabs: PaneVerticalTabs? { didSet { if verticalTabs != oldValue { applyVerticalTabs(); toolbar?.refresh() } } }
     var verticalList: VerticalTabListView?
     var barOrder: TabBarOrder = .aboveToolbar { didSet { if barOrder != oldValue { updateBand() } } }
     var toolbarPosition: ToolbarPosition = .top {
@@ -81,10 +81,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         agentTagObservation = observeAgentTag(stripModel).owned()
         themeDidChange()
         tokenObservation = Task { [weak self] in
-            for await _ in ObservationStream({ (PaneChromeMetrics.current, ChromeTunables.nativeRowTools.value, CornerFlush.isShellActive, stripModel.hidesLoneTab, OmnibarPlacement.current) }) {
-                self?.needsLayout = true
-                self?.refreshBandHeight()
-            }
+            for await _ in ObservationStream({ (PaneChromeMetrics.current, ChromeTunables.nativeRowTools.value, CornerFlush.isShellActive, DesignSettings.shared.chromeStyle, stripModel.hidesLoneTab, OmnibarPlacement.current) }) { self?.needsLayout = true; self?.refreshBandHeight(); self?.toolbar?.refresh() }
         }.owned()
         paneBackgroundsObservation = Task { [weak self] in
             for await _ in ObservationStream({ (DesignSettings.shared.paneBackgrounds, DesignSettings.shared.flourishes.paneArt) }) { self?.paintPaneBackdrop() }
@@ -169,7 +166,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         }
         if !contentHost.isHolding { layoutParked() }
         layoutAgentTag()
-        if !held, hostsContent, let sharing = content as? PaneTabRowSharing { sharing.offerTabRow(height: rowContent == nil ? 0 : shown, trailingInset: toolbarWidth(shown: shown, sharing: true), tabs: !stripView.isHidden, toolbar: toolbar?.view, accessoryRoom: accessoryRoom, in: self) } else if !held { toolbar?.view.paintTabRowHole(nil) }
+        if !held, hostsContent, let sharing = content as? PaneTabRowSharing { sharing.offerTabRow(height: rowContent != nil || (onTop && !isBandActive && !hidesStrip && shown > 0 && verticalTabs == nil && (sharing as? AgentPaneView)?.model.tabRow.nativeToolsEnabled == true) ? shown : 0, trailingInset: toolbarWidth(shown: shown, sharing: true), tabs: !stripView.isHidden, toolbar: toolbar?.view, accessoryRoom: accessoryRoom, in: self) } else if !held { toolbar?.view.paintTabRowHole(nil) }
         if contentHost.takeEndedHold() || hostChanged && !contentHost.isHolding { onResize?() }
         if visibleContent !== placedFor, OmnibarPlacement.current != .separate { layout() } // a hold ended in this layout (a page laid out above answered from its own `layout()`): the tab row was placed for the view it kept, and AppKit runs no layout asked for from inside this one
     }
@@ -393,9 +390,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     /// `content` is installed in this pane (another pane may have taken it).
     var hostsContent: Bool { content?.superview === contentHost }
 
-    func setChromeEmphasis(_ emphasis: ChromeEmphasis, animated: Bool) {
-        stripScope.setEmphasis(emphasis, animated: animated)
-    }
+    func setChromeEmphasis(_ emphasis: ChromeEmphasis, animated: Bool) { stripScope.setEmphasis(emphasis, animated: animated) }
 
     /// The strip's scope follows the pane's (a workspace theme).
     override func viewDidMoveToWindow() {
@@ -427,7 +422,9 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
 // A terminal or page edge inside the titlebar band never moves the window; the strip, hit before this view, answers for its own empty space and the row's.
 extension PaneContentView: TitlebarPressDeciding {
     func titlebarPress(atWindowPoint windowPoint: CGPoint) -> TitlebarPress { TabRowSpace(strip: stripView, pane: self).press(atWindowPoint: windowPoint) }
-    override func menu(for event: NSEvent) -> NSMenu? { TabRowSpace(strip: stripView, pane: self).menu(for: event) ?? super.menu(for: event) }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        NSMenu.withoutSystemItems(TabRowSpace(strip: stripView, pane: self).menu(for: event) ?? super.menu(for: event))
+    }
 }
 
 /// Tab switch timeline marks (cx-asb1): wall-clock ms, so a bench can line
@@ -444,6 +441,15 @@ extension PaneSwapDrag {
         self.init(strip: pane.view.stripView, pane: pane.layoutPaneID, layout: { [weak pane] in pane?.workspace?.layoutView },
                   dragKey: { [weak pane] in pane?.pane.tabs.first?.id },
                   move: { [weak pane] target in if let pane { TabMoves.movePane(pane, to: target) } },
+                  emptyDock: { [weak pane] point in
+                      guard let pane, let window = pane.view.window?.delegate as? WindowController,
+                            let target = window.emptyDockTarget(atScreen: point) else { return nil }
+                      let id = target.workspaceID, services = pane.services
+                      guard let source = pane.workspace?.workspace.id, source != id,
+                            services.machines.daemon(forWorkspace: id) === pane.daemon,
+                            !services.windows.crossesIncognito(from: source, to: id) else { return (target.page, nil) }
+                      return (target.page, { _ = TabMoves.pane(pane.pane, toWorkspace: id, services: services) })
+                  },
                   swap: { [weak pane] _, to in
                       guard let pane, let other = pane.workspace?.panes[to] else { return }
                       let swap = ActionInvocation(target: ActionTargetRef(kind: .pane, id: pane.paneKey), arguments: ["pane": .target(ActionTargetRef(kind: .pane, id: other.paneKey))])
