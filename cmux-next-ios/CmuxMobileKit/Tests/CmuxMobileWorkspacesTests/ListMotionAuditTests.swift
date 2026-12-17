@@ -12,8 +12,9 @@ import Testing
         tops.map { Row(id: $0.0, top: $0.1, height: height) }
     }
 
-    private func frame(_ rows: [Row], leaving: Set<String> = [], judged: Bool = true) -> ListMotionAudit.Frame {
-        ListMotionAudit.Frame(rows: rows, visibleTop: 100, visibleBottom: 800, leaving: leaving, judged: judged)
+    private func frame(_ rows: [Row], leaving: Set<String> = [], judged: Bool = true,
+                       ghosts: [ListMotionAudit.Ghost] = []) -> ListMotionAudit.Frame {
+        ListMotionAudit.Frame(rows: rows, visibleTop: 100, visibleBottom: 800, leaving: leaving, judged: judged, ghosts: ghosts)
     }
 
     @Test func aScrollMovesEveryRowAndIsNoSnap() {
@@ -69,7 +70,9 @@ import Testing
         let sliding = ["d", "e", "f", "g", "h"]
         for (i, shift) in [CGFloat(0), 2, 8, 21.8, 35.6, 46, 53, 58, 60, 61.3].enumerated() {
             let moving = sliding.enumerated().map { Row(id: $1, top: 380 + CGFloat($0) * 60 + shift, height: 60, movesAnimated: true) }
-            let found = audit.add(frame(still + moving))
+            // The row that came above them fades in where they slide away from.
+            let came = i == 0 ? [] : [Row(id: "n", top: 380, height: 61.3, opacity: 0.1, fadesAnimated: true)]
+            let found = audit.add(frame(still + came + moving))
             #expect(found.isEmpty, "frame \(i): \(found)")
         }
     }
@@ -77,11 +80,11 @@ import Testing
     @Test func aRowThatAppearsMidScreenWithNoFadePops() {
         var audit = ListMotionAudit()
         _ = audit.add(frame(rows([("a", 200), ("b", 260), ("c", 320)])))
-        let found = audit.add(frame(rows([("a", 200), ("n", 400), ("b", 260), ("c", 320)])))
+        let found = audit.add(frame(rows([("a", 200), ("n", 380), ("b", 260), ("c", 320)])))
         #expect(found == [ListMotionAudit.Finding(kind: .pop, id: "n", points: 0)])
         var fading = ListMotionAudit()
         _ = fading.add(frame(rows([("a", 200), ("b", 260), ("c", 320)])))
-        let faded = fading.add(frame(rows([("a", 200), ("b", 260), ("c", 320)]) + [Row(id: "n", top: 400, height: 60, opacity: 0.1, fadesAnimated: true)]))
+        let faded = fading.add(frame(rows([("a", 200), ("b", 260), ("c", 320)]) + [Row(id: "n", top: 380, height: 60, opacity: 0.1, fadesAnimated: true)]))
         #expect(faded.isEmpty)
     }
 
@@ -99,7 +102,59 @@ import Testing
         #expect(audit.add(frame(rows([("a", 200), ("c", 320)]))).contains { $0.kind == .vanish && $0.id == "b" })
         var copied = ListMotionAudit()
         _ = copied.add(frame(rows([("a", 200), ("b", 260), ("c", 320)])))
-        #expect(copied.add(frame(rows([("a", 200), ("c", 320)]), leaving: ["b"])).isEmpty)
+        #expect(copied.add(frame(rows([("a", 200), ("c", 320)]), leaving: ["b"], ghosts: [Ghost(id: "b", top: 260, height: 60)])).isEmpty)
+    }
+
+    // MARK: Copies of leaving rows, gaps
+
+    typealias Ghost = ListMotionAudit.Ghost
+
+    /// A removed row's copy fades where the row was while the rows under it slide up over it.
+    @Test func aCopyThatFadesInPlaceUnderRowsThatSlideIsClean() {
+        var audit = ListMotionAudit()
+        _ = audit.add(frame(rows([("a", 200), ("b", 260), ("c", 320), ("d", 380)])))
+        for (i, shift) in [CGFloat(0), 2, 8, 21, 35, 46, 53, 58, 60].enumerated() {
+            let sliding = [Row(id: "c", top: 320 - shift, height: 60, movesAnimated: true),
+                           Row(id: "d", top: 380 - shift, height: 60, movesAnimated: true)]
+            let ghost = Ghost(id: "b", top: 260, height: 60, opacity: Float(1 - shift / 60))
+            let found = audit.add(frame(rows([("a", 200)]) + sliding, leaving: i == 0 ? ["b"] : [], ghosts: [ghost]))
+            #expect(found.isEmpty, "frame \(i): \(found)")
+        }
+    }
+
+    /// The copy jumps a header's height up, onto the row above it, and leaves its place empty
+    /// (burst-40, 2026-12-17: a later change moved the list's offset and not the copy).
+    @Test func aCopyThatJumpsSnapsOverlapsAndLeavesAGap() {
+        var audit = ListMotionAudit()
+        _ = audit.add(frame(rows([("a", 200), ("b", 260), ("c", 320), ("d", 380)])))
+        _ = audit.add(frame(rows([("a", 200), ("c", 320), ("d", 380)]), leaving: ["b"], ghosts: [Ghost(id: "b", top: 260, height: 60)]))
+        let found = audit.add(frame(rows([("a", 200), ("c", 320), ("d", 380)]), ghosts: [Ghost(id: "b", top: 218, height: 60, opacity: 0.9)]))
+        #expect(found.contains { $0.kind == .ghostSnap && $0.id == "b" && $0.points == -42 })
+        #expect(found.contains { $0.kind == .overlap && $0.id == "b" })
+        #expect(found.contains { $0.kind == .gap && $0.points == 42 })
+        // Counted once, not once a frame.
+        let next = audit.add(frame(rows([("a", 200), ("c", 320), ("d", 380)]), ghosts: [Ghost(id: "b", top: 218, height: 60, opacity: 0.8)]))
+        #expect(next.isEmpty, "\(next)")
+    }
+
+    /// A copy moves with the list under a scroll: no snap.
+    @Test func aCopyThatScrollsWithTheListIsClean() {
+        var audit = ListMotionAudit()
+        for step in 0..<8 {
+            let offset = CGFloat(step * step) * 5
+            let found = audit.add(frame(rows([("a", 200 - offset), ("c", 320 - offset), ("d", 380 - offset)]),
+                                        ghosts: [Ghost(id: "b", top: 260 - offset, height: 60, opacity: 0.7)]))
+            #expect(found.isEmpty, "step \(step): \(found)")
+        }
+    }
+
+    /// Rows that move apart with nothing drawn between them: a gap, once.
+    @Test func rowsThatPartWithNothingBetweenThemLeaveAGap() {
+        var audit = ListMotionAudit()
+        _ = audit.add(frame(rows([("a", 200), ("b", 260), ("c", 320)])))
+        let moved = [Row(id: "c", top: 330, height: 60, movesAnimated: true)]
+        let found = audit.add(frame(rows([("a", 200), ("b", 260)]) + moved))
+        #expect(found == [ListMotionAudit.Finding(kind: .gap, id: "c", points: 10)])
     }
 
     @Test func anUnjudgedFrameFindsNothingAndTheNextStartsAfresh() {
@@ -130,14 +185,15 @@ import Testing
         let slide = Curve.Slide(property: .place, from: 800, begin: nil, duration: 0.3)
         _ = audit.add(at(still + [curved("m", model: 900, drawn: 900)], time: 10))
         var t: CFTimeInterval = 10.016
-        var found = audit.add(at(still + [curved("m", model: 100, slides: [slide], drawn: 900)], time: t))
+        // (The row slides in over an empty part of the screen: the gap it leaves there is not this test's.)
+        var found = audit.add(at(still + [curved("m", model: 100, slides: [slide], drawn: 900)], time: t)).filter { $0.kind != .gap }
         #expect(found.isEmpty, "\(found)")
         var begun = slide
         begun.begin = t
         for gap in [0.028, 0.019, 0.033, 0.016, 0.040, 0.017, 0.025, 0.050, 0.016, 0.070] {
             t += gap
             let drawn = Curve(model: 100, slides: [begun]).top(at: t, frameTime: t)
-            found = audit.add(at(still + [curved("m", model: 100, slides: [begun], drawn: drawn)], time: t))
+            found = audit.add(at(still + [curved("m", model: 100, slides: [begun], drawn: drawn)], time: t)).filter { $0.kind != .gap }
             #expect(found.isEmpty, "at \(t): \(found)")
         }
     }

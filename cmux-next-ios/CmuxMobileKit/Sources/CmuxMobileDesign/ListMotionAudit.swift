@@ -17,6 +17,12 @@ import Foundation
 ///   from) fully opaque, with no fade.
 /// - **vanish**: a row inside the screen was gone the next frame, with no copy of it fading or
 ///   sliding out and no animated apply drawing it out.
+/// - **ghostSnap**: the copy that draws a leaving row out (`Ghost`) jumped on screen against the
+///   rows around it. A copy fades where its row was, or slides out with the rows beside it.
+/// - **overlap**: a copy still drawn lies over or under a row that is at rest: two rows' text in
+///   one place. A row sliding over a copy, or fading in where one fades out, is the animation.
+/// - **gap**: a band of the screen between two rows that no row and no copy draws, where the
+///   frame before had none: rows moved apart with nothing shown between them.
 ///
 /// Whole-list motion (a scroll, the row being read put back in place) moves every row by the
 /// same amount: the frame's median motion is taken out first, so only rows that move against
@@ -137,6 +143,22 @@ public struct ListMotionAudit {
         }
     }
 
+    /// The copy that draws a leaving row out, as drawn this frame: its top in the list's visible
+    /// bounds, its height and its opacity.
+    public struct Ghost: Equatable {
+        public var id: String
+        public var top: CGFloat
+        public var height: CGFloat
+        public var opacity: Float
+
+        public init(id: String, top: CGFloat, height: CGFloat, opacity: Float = 1) {
+            self.id = id
+            self.top = top
+            self.height = height
+            self.opacity = opacity
+        }
+    }
+
     /// One frame: the rows drawn, the band of the screen rows are read in (between the bars), and
     /// whether the frame can be judged (not after a hitch, a jump the rig made, or an inset change).
     public struct Frame {
@@ -150,9 +172,17 @@ public struct ListMotionAudit {
         public var judged: Bool
         /// The media time the frame is drawn at (rows' `Curve`s are read at it).
         public var time: CFTimeInterval
+        /// The copies of leaving rows drawn this frame.
+        public var ghosts: [Ghost]
+        /// Every cell the list draws this frame that is not one of `rows` (a cell UIKit still
+        /// shows for a row it no longer lists as visible): top and height. For the gap check only.
+        public var otherCover: [(top: CGFloat, height: CGFloat)]
 
         public init(rows: [Row], visibleTop: CGFloat, visibleBottom: CGFloat, leaving: Set<String> = [],
-                    systemAnimation: Bool = false, judged: Bool = true, time: CFTimeInterval = 0) {
+                    systemAnimation: Bool = false, judged: Bool = true, time: CFTimeInterval = 0,
+                    ghosts: [Ghost] = [], otherCover: [(top: CGFloat, height: CGFloat)] = []) {
+            self.ghosts = ghosts
+            self.otherCover = otherCover
             self.rows = rows
             self.visibleTop = visibleTop
             self.visibleBottom = visibleBottom
@@ -164,7 +194,7 @@ public struct ListMotionAudit {
     }
 
     public enum Kind: String, CaseIterable {
-        case snap, resize, pop, vanish
+        case snap, resize, pop, vanish, ghostSnap, overlap, gap
     }
 
     /// One finding: what, which row, by how much (points; 0 for pops and vanishes).
@@ -195,10 +225,22 @@ public struct ListMotionAudit {
     public static let resizeBar: CGFloat = 2
     /// A row this close to the band's edges (beyond the list's own motion) came in or went past them.
     public static let edgeSlack: CGFloat = 2
+    /// A copy and a row at rest share more than this height: their text is one over the other.
+    public static let overlapBar: CGFloat = 4
+    /// A copy fainter than this no longer reads over a row.
+    public static let ghostFaint: Float = 0.15
+    /// A band this tall between two rows with nothing drawn in it is a gap.
+    public static let gapBar: CGFloat = 3
 
     private var last: [String: Row] = [:]
     private var lastRelative: [String: CGFloat] = [:]
     private var lastBand: (top: CGFloat, bottom: CGFloat)?
+    private var lastGhosts: [String: Ghost] = [:]
+    private var lastGhostRelative: [String: CGFloat] = [:]
+    /// Copies already counted as over a row at rest: one finding a copy, not one a frame.
+    private var overlapped: Set<String> = []
+    /// Whether the last judged frame had a gap: one finding a gap, not one a frame.
+    private var hadGap = false
 
     public init() {}
 
@@ -211,9 +253,15 @@ public struct ListMotionAudit {
                 return (row.id, row)
             }, uniquingKeysWith: { first, _ in first })
             lastBand = (frame.visibleTop, frame.visibleBottom)
+            lastGhosts = Dictionary(frame.ghosts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            overlapped.formIntersection(lastGhosts.keys)
         }
+        let widest = Self.widestGap(frame)
         guard frame.judged, !last.isEmpty, let band = lastBand else {
             lastRelative = [:]
+            lastGhostRelative = [:]
+            // A gap already there when judging starts (or over a frame not judged) is not counted.
+            hadGap = widest != nil
             return []
         }
         var findings: [Finding] = []
@@ -271,6 +319,29 @@ public struct ListMotionAudit {
             guard inside(row, top: band.top, bottom: band.bottom), !frame.leaving.contains(id), !frame.systemAnimation else { continue }
             findings.append(Finding(kind: .vanish, id: id, points: 0, note: row.note))
         }
+        // Copies: each moves with the list (the median) or slides on an ease curve from rest.
+        var ghostRelative: [String: CGFloat] = [:]
+        for ghost in frame.ghosts {
+            if let before = lastGhosts[ghost.id] {
+                let rel = (ghost.top - before.top) - median
+                ghostRelative[ghost.id] = rel
+                if abs(rel) > Self.animatedSnapBar, abs(rel - (lastGhostRelative[ghost.id] ?? 0)) > Self.animatedSnapBar {
+                    findings.append(Finding(kind: .ghostSnap, id: ghost.id, points: rel))
+                }
+            }
+            guard ghost.opacity > Self.ghostFaint, !overlapped.contains(ghost.id) else { continue }
+            for row in common where !row.movesAnimated && !row.fadesAnimated && !row.resizesAnimated && row.id != ghost.id {
+                let shared = min(row.top + row.height, ghost.top + ghost.height) - max(row.top, ghost.top)
+                if shared > Self.overlapBar {
+                    overlapped.insert(ghost.id)
+                    findings.append(Finding(kind: .overlap, id: ghost.id, points: shared, note: "over \(row.id)"))
+                    break
+                }
+            }
+        }
+        lastGhostRelative = ghostRelative
+        if let widest, !hadGap { findings.append(Finding(kind: .gap, id: widest.id, points: widest.points)) }
+        hadGap = widest != nil
         return findings
     }
 
@@ -279,6 +350,30 @@ public struct ListMotionAudit {
         last = [:]
         lastRelative = [:]
         lastBand = nil
+        lastGhosts = [:]
+        lastGhostRelative = [:]
+        overlapped = []
+        hadGap = false
+    }
+
+    /// The tallest band inside the frame's reading band, between two things drawn (rows, other
+    /// cells, copies), that nothing draws, when taller than `gapBar`; and what is drawn under it.
+    static func widestGap(_ frame: Frame) -> (points: CGFloat, id: String)? {
+        var cover = frame.rows.map { (top: $0.top, bottom: $0.top + $0.height, id: $0.id) }
+        cover += frame.ghosts.map { (top: $0.top, bottom: $0.top + $0.height, id: $0.id) }
+        cover += frame.otherCover.map { (top: $0.top, bottom: $0.top + $0.height, id: "") }
+        cover.sort { $0.top < $1.top }
+        var widest: (points: CGFloat, id: String)?
+        guard var reached = cover.first?.bottom else { return nil }
+        for piece in cover.dropFirst() {
+            let open = piece.top - reached
+            if open > gapBar, reached >= frame.visibleTop + edgeSlack, piece.top <= frame.visibleBottom - edgeSlack,
+               open > (widest?.points ?? 0) {
+                widest = (open, piece.id)
+            }
+            reached = max(reached, piece.bottom)
+        }
+        return widest
     }
 
     static func median(_ values: [CGFloat]) -> CGFloat? {

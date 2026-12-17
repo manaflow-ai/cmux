@@ -893,8 +893,15 @@ final class WorkspacesVolatilityRig: NSObject {
             // time is still 0): the render server begins it at this commit's time, from its first
             // value, so the row is drawn there; the presentation copy draws it at its model place.
             var unbegun: CGFloat = 0
+            // The same for a row opening or closing to its new height: drawn at its old height,
+            // about its centre, until the resize begins.
+            var unbegunHeight: CGFloat = 0
             var ages: [Double] = []
             for key in keys {
+                if let size = cell.layer.animation(forKey: key) as? CABasicAnimation, size.keyPath == "bounds.size.height",
+                   size.isAdditive, size.beginTime == 0, let from = size.fromValue as? CGFloat {
+                    unbegunHeight += from
+                }
                 guard let move = cell.layer.animation(forKey: key) as? CABasicAnimation, move.keyPath == "position.y",
                       move.isAdditive, let from = move.fromValue as? CGFloat else { continue }
                 if move.beginTime == 0 {
@@ -950,10 +957,38 @@ final class WorkspacesVolatilityRig: NSObject {
                                          lag: (list.layoutAttributesForItem(at: path)?.frame.minY).map { cell.layer.frame.minY - $0 } ?? .nan,
                                          applies: appliesSinceFrame, keys: keys, ages: ages)
             rows.append(ListMotionAudit.Row(
-                id: id, top: layer.frame.minY + unbegun - listLayer.bounds.minY, height: layer.bounds.height, opacity: layer.opacity,
+                id: id, top: layer.frame.minY + unbegun - unbegunHeight / 2 - listLayer.bounds.minY,
+                height: layer.bounds.height + unbegunHeight, opacity: layer.opacity,
                 movesAnimated: paths.contains { $0.hasPrefix("position") || $0.hasPrefix("transform") || $0 == "frame" },
                 resizesAnimated: paths.contains { $0.hasPrefix("bounds") },
                 fadesAnimated: paths.contains("opacity"), curve: curve))
+        }
+        // The copies that draw leaving rows out (their layers are named `live.copy.<row id>`), and
+        // every other cell the list still draws: what fills the screen besides the rows above.
+        var ghosts: [ListMotionAudit.Ghost] = []
+        var otherCover: [(top: CGFloat, height: CGFloat)] = []
+        let listed = Set(rows.map(\.id))
+        for view in list.subviews where !view.isHidden {
+            let layer = view.layer.presentation() ?? view.layer
+            if let name = view.layer.name, name.hasPrefix("live.copy.") {
+                // A slide or fade committed this pass and not begun: drawn at its first value.
+                var unbegun: CGFloat = 0
+                var opacity = layer.opacity
+                for key in view.layer.animationKeys() ?? [] {
+                    guard let basic = view.layer.animation(forKey: key) as? CABasicAnimation, basic.beginTime == 0 else { continue }
+                    if basic.keyPath == "position", basic.isAdditive, let from = basic.fromValue as? CGPoint {
+                        unbegun += from.y
+                    } else if basic.keyPath == "opacity", let from = basic.fromValue as? Float {
+                        opacity = basic.isAdditive ? opacity + from : from
+                    }
+                }
+                ghosts.append(ListMotionAudit.Ghost(id: String(name.dropFirst("live.copy.".count)),
+                                                    top: layer.frame.minY + unbegun - listLayer.bounds.minY, height: layer.bounds.height,
+                                                    opacity: opacity))
+            } else if let cell = view as? UICollectionViewCell {
+                if let path = list.indexPath(for: cell), let id = source.itemIdentifier(for: path), listed.contains(id) { continue }
+                otherCover.append((layer.frame.minY - listLayer.bounds.minY, layer.bounds.height))
+            }
         }
         let appliesThisFrame = appliesSinceFrame
         appliesSinceFrame = 0
@@ -966,7 +1001,7 @@ final class WorkspacesVolatilityRig: NSObject {
         let frame = ListMotionAudit.Frame(
             rows: rows, visibleTop: list.adjustedContentInset.top,
             visibleBottom: list.bounds.height - list.adjustedContentInset.bottom, leaving: leavingSinceFrame,
-            systemAnimation: now - lastSystemAnimation < 0.4, judged: judged, time: now)
+            systemAnimation: now - lastSystemAnimation < 0.4, judged: judged, time: now, ghosts: ghosts, otherCover: otherCover)
         leavingSinceFrame = []
         var findings = audit.add(frame)
         defer { ListApplyProbe.shared.applyPaths["workspaces"] = nil }
@@ -974,7 +1009,15 @@ final class WorkspacesVolatilityRig: NSObject {
         for index in findings.indices {
             let id = findings[index].id
             let before = lastMotionNotes[id]?.text ?? "-"
-            findings[index].note = findings[index].kind == .vanish ? before : "\(before) > \(motionNotes[id]?.text ?? "-")"
+            switch findings[index].kind {
+            case .vanish: findings[index].note = before
+            case .ghostSnap, .overlap, .gap:
+                // What the list held that frame: the applies since the last one, and the copies.
+                findings[index].note += " a\(appliesThisFrame) copies " + ghosts.map {
+                    String(format: "%@@%.1f+%.1f o%.2f", $0.id, Double($0.top), Double($0.height), Double($0.opacity))
+                }.joined(separator: ",")
+            default: findings[index].note = "\(before) > \(motionNotes[id]?.text ?? "-")"
+            }
         }
         // A vanish says where its row went: gone from the list, or laid out where (its top on
         // screen) with its cell in what state, and the applies since the last frame.
@@ -1418,6 +1461,9 @@ final class WorkspacesVolatilityRig: NSObject {
             row("rows resized with no animation", "0", t.motion["resize", default: 0], t.motion["resize", default: 0] == 0),
             row("rows popped in with no fade", "0", t.motion["pop", default: 0], t.motion["pop", default: 0] == 0),
             row("rows vanished with no fade", "0", t.motion["vanish", default: 0], t.motion["vanish", default: 0] == 0),
+            row("copies of leaving rows that jumped on screen", "0", t.motion["ghostSnap", default: 0], t.motion["ghostSnap", default: 0] == 0),
+            row("copies of leaving rows drawn over a row at rest", "0", t.motion["overlap", default: 0], t.motion["overlap", default: 0] == 0),
+            row("gaps opened between rows with nothing drawn", "0", t.motion["gap", default: 0], t.motion["gap", default: 0] == 0),
             row("main ms per apply p99", "< one frame (\(round1(frameMs)) ms)", round2(apply.p99), apply.n > 0 ? apply.p99 < frameMs : nil),
             row("memory growth over the run %", "<= 15", round1(growth * 100), growth <= 0.15),
             row("memory footprint max MB", "report", round1(t.memoryMax), nil),
@@ -1451,6 +1497,8 @@ final class WorkspacesVolatilityRig: NSObject {
             "values": ["redrawn": l.valueRedraws, "animated": l.valueAnimated, "cellAnimationFrames": l.cellAnimationFrames],
             "motion": ["frames": l.motionFrames, "unmeasured": l.motionUnmeasured, "unbegun": l.motionUnbegunRows, "crossfades": l.crossfades, "snap": l.motion["snap", default: 0], "resize": l.motion["resize", default: 0],
                        "pop": l.motion["pop", default: 0], "vanish": l.motion["vanish", default: 0],
+                       "ghostSnap": l.motion["ghostSnap", default: 0], "overlap": l.motion["overlap", default: 0],
+                       "gap": l.motion["gap", default: 0],
                        "maxPt": l.motionMax.mapValues(round1), "examples": l.motionExamples],
             "droppedFrames": stats?.droppedFrames ?? 0,
             "stepMsPerS": l.stepMs.mapValues { round2($0 / wall) }, "stepMaxMs": l.stepMaxMs.mapValues(round2),

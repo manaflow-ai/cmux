@@ -457,6 +457,36 @@ import UIKit
         #expect(vanished == 0, "a removed row was drawn by nothing in \(vanished) frames")
     }
 
+    /// A removed row's copy stays where it is on screen when a later change above the screen moves
+    /// the list's offset to keep the rows on screen in place. Left where it was in the content, the
+    /// copy jumped on screen by what came above: on the busiest bench a row's copy went a header's
+    /// height up, over the row above it, and the place it had been fading in was empty (2026-12-17).
+    @Test func aLeavingRowsCopyStaysOnScreenWhenALaterChangeMovesTheOffset() throws {
+        let host = host(live: true, compensation: .screenSpace)
+        defer { host.window.isHidden = true }
+        var ids = (0..<Self.count).map { "w\($0)" }
+        try show(ids, in: host, anchor: "w300", below: 120)
+        #expect(Self.top(host, "w303") != nil, "the row to remove is not on screen")
+        ids.removeAll { $0 == "w303" }
+        host.list.update(model: Self.model(ids, version: 2), actions: host.actions, animated: false, membershipKey: 0)
+        pump()
+        pump()
+        let copy = try #require(host.list.leavingCopyFrames.first, "the removed row has no copy")
+        let onScreen = copy.minY - host.view.contentOffset.y
+        let offset = host.view.contentOffset.y
+        // Two rows come far above the screen: the offset moves by their height.
+        ids.insert(contentsOf: ["n0", "n1"], at: 10)
+        host.list.update(model: Self.model(ids, version: 3), actions: host.actions, animated: false, membershipKey: 0)
+        pump()
+        let moved = host.view.contentOffset.y - offset
+        let after = try #require(host.list.leavingCopyFrames.first, "the copy went before its fade ended")
+        let drift = (after.minY - host.view.contentOffset.y) - onScreen
+        print(String(format: "P1B-LIVE scene=copyKeepsPlace comp=screenSpace live=on offsetMoved=%.1f copyDrift=%.1f moved=%ld",
+                     Double(moved), Double(drift), host.list.leavingCopiesMoved))
+        #expect(abs(moved) > 1, "the change above the screen did not move the offset: the test measures nothing")
+        #expect(abs(drift) < 0.5, "the removed row's copy jumped \(drift) pt on screen")
+    }
+
     /// A second change while the rows below a new row still slide: they go on from where they are
     /// drawn to their newer place (each slide adds to the one running), never jumping.
     @Test func aSecondChangeMidSlideGoesOnFromWhereTheRowsAreDrawn() throws {

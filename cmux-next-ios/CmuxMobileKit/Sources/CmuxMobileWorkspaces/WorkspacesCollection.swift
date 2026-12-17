@@ -542,10 +542,16 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// Of `settledCells`, the ones a layout pass after the apply found (`WorkspacesCollectionView.didLayout`).
     private(set) var settledInLayout = 0
     private(set) var firstSettledCell = ""
+    /// A leaving row's copy's layer is named this and the row's id (the bench reads where each is drawn).
+    static let leavingCopyName = "live.copy."
     /// Copies of leaving rows still in the list, and when each one's animation ends (each goes then).
     private var leavingCopies: [(view: UIView, ends: CFTimeInterval)] = []
     /// Copies of leaving rows still in the list (tests).
     var leavingCopiesShown: Int { leavingCopies.count }
+    /// Where each copy still in the list is laid out, in the list's content (tests).
+    var leavingCopyFrames: [CGRect] { leavingCopies.map(\.view.frame) }
+    /// Times a copy was moved with the offset that keeps the row being read in place (tests).
+    private(set) var leavingCopiesMoved = 0
     /// Keys of the `screenSpace` animations: each one its own key, so one that starts while another
     /// runs adds to it (it retargets from where the row is drawn) instead of replacing it.
     private var liveAnimationSerial = 0
@@ -736,11 +742,14 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // invalidate the layout around it, once for every row a busy Mac redraws. The cell says
         // which it has: two backgrounds of the theme's color never compare equal (the color is
         // made anew, a dynamic one, each time it is read).
-        if cell.hasRowBackground != item.isRow {
+        // Every item draws the page's color under it, a header too: a header that slides to the
+        // place of a row that went covers that row's fading copy, as a row does. Drawn clear, its
+        // title showed over the copy's text for the length of the slide.
+        if cell.hasRowBackground != true {
             var background = UIBackgroundConfiguration.clear()
-            if item.isRow { background.backgroundColor = theme.colors.bg.uiColor }
+            background.backgroundColor = theme.colors.bg.uiColor
             cell.backgroundConfiguration = background
-            cell.hasRowBackground = item.isRow
+            cell.hasRowBackground = true
         }
         // Rows draw the separator under them from the text column; titles, group
         // headers, Mac lines and placeholders draw none (as the SwiftUI list did).
@@ -1558,6 +1567,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         for (id, copy) in copies where !still.contains(id) {
             // Where it was on screen: the same place in the content, moved with the offset.
             copy.frame.origin.y += offsetAfter - offsetBefore
+            copy.layer.name = Self.leavingCopyName + id
             collectionView.insertSubview(copy, at: 0)
             let gone = snapshot.indexOfItem(id) == nil || travelled.contains(id)
             var target = copy.frame
@@ -1677,6 +1687,21 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         #else
         body()
         #endif
+    }
+
+    /// Keeps each leaving row's copy where it is on screen when the list's offset moves by `delta`
+    /// to keep the row being read in place (`restore`). A copy sits in the list's content, as the
+    /// cells do, but no layout pass moves it: the cells move with the offset, and a copy left
+    /// where it was jumped on screen by what came or went above the screen. On the busiest bench
+    /// a removed row's copy jumped a header's height up, over the row above it and over the
+    /// header's own copy, and left the place it had been fading in empty (2026-12-17).
+    private func moveLeavingCopies(by delta: CGFloat) {
+        guard abs(delta) > 0.01, !leavingCopies.isEmpty else { return }
+        // The model place only: a copy's slide is additive, so it goes on from where it is drawn.
+        UIView.performWithoutAnimation {
+            for copy in leavingCopies { copy.view.center.y += delta }
+        }
+        leavingCopiesMoved += leavingCopies.count
     }
 
     /// Takes a leaving row's copy out of the list once its animation ended.
@@ -3134,6 +3159,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         guard let kept = anchor.ids.first(where: { !moved.contains($0.id) && dataSource.indexPath(for: $0.id) != nil })
         else { return }
         let (id, delta) = (kept.id, kept.delta)
+        let offsetBefore = collectionView.contentOffset.y
+        defer { moveLeavingCopies(by: collectionView.contentOffset.y - offsetBefore) }
         // Where the offset must be for the row to sit `delta` below it, within the list's scroll range.
         func target() -> CGFloat? {
             guard let indexPath = dataSource.indexPath(for: id),
