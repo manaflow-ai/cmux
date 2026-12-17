@@ -252,8 +252,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
                 watchExit(of: pid) { _ in }
                 throw error
             }
-            // SECURITY: the socket admits this pid at the level of the code the kernel runs in it, set before it runs;
-            // the daemon learns the process while it is still stopped.
+            // SECURITY: the socket, then the daemon, hold this pid to the level of the code the kernel runs in it, before it runs.
             let allowed = standing(RemoteLayerCode.process(pid), launched: true)
             running.set(allowed.helper, for: pid)
             if allowed.helper != nil, allowed.helper == expected.helper { _ = await handOver(allowed, pid: pid) }
