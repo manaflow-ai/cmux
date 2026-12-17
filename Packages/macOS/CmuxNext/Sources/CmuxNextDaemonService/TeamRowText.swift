@@ -18,16 +18,9 @@ import CmuxNextCompat
         subtitle = row.plan.map { "\(who) · \(CloudStrings.teamPlan(Self.planName($0)))" } ?? who
     }
 
-    /// A plan id as its product name ("pro" is "Pro"): the id the server wrote, capitalized; cmux NEXT's own plans by
-    /// their names ("next_pro" is "NEXT Pro").
-    static func planName(_ id: String) -> String {
-        switch id {
-        case "next_plus": "NEXT Plus"
-        case "next_pro": "NEXT Pro"
-        case "next_max": "NEXT Max"
-        default: id.prefix(1).uppercased() + id.dropFirst()
-        }
-    }
+    /// A plan id as its tier name (``CloudPlanName/tier(_:)``): "pro" is "Pro", classic "go" is "Plus", "next_pro" is
+    /// "NEXT Pro".
+    static func planName(_ id: String) -> String { CloudPlanName.tier(id) }
 
     /// The account's teams as the values of Switch Active Team's `team` argument.
     public static func suggestions(_ auth: CloudAuth) -> [ActionEnumCase] {

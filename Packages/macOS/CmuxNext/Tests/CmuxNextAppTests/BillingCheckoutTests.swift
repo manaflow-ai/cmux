@@ -99,4 +99,10 @@ import CmuxNextAccounts
         #expect(plus["plan"] as? String == "go")
         #expect(BillingStrings.planName("go") == "cmux Plus")
     }
+
+    /// The billing card names every classic plan as itself: a Founders or Team subscriber is never shown "cmux Pro".
+    @Test func classicPlansKeepTheirNamesOnTheBillingCard() {
+        #expect(["go", "pro", "max", "team", "founders"].map(BillingStrings.planName)
+            == ["cmux Plus", "cmux Pro", "cmux Max", "cmux Team", "cmux Founders"])
+    }
 }

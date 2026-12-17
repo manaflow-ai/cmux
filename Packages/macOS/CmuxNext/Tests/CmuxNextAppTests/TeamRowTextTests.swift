@@ -22,4 +22,14 @@ struct TeamRowTextTests {
         let bare = TeamRowText(ActiveTeam.Row(id: "t", title: "cmux", kind: .team, active: false), email: nil)
         #expect(bare.subtitle == "Team")
     }
+
+    /// A classic subscriber reads their own plan: web billing's `go` is sold as Plus, never "Go".
+    @Test func classicPlansReadByTheirTier() {
+        let names = ["go", "pro", "max", "team", "founders", "next_plus", "next_pro", "next_max", "company_max"]
+            .map(CloudPlanName.tier)
+        #expect(names == ["Plus", "Pro", "Max", "Team", "Founders", "NEXT Plus", "NEXT Pro", "NEXT Max", "Company Max"])
+        let plus = TeamRowText(ActiveTeam.Row(id: "t", title: "cmux", kind: .team, active: true, plan: "go"), email: nil)
+        #expect(plus.subtitle == "Team · Plus plan")
+        #expect(CloudPlanName.product("founders") == "cmux Founders")
+    }
 }
