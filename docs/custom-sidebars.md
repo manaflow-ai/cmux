@@ -237,7 +237,8 @@ Rules of the runtime:
   and when `text` is set one line of text in that box (`size`, `weight`,
   `color`, `mono`, `align`: `leading`, `center` or `trailing`), cut to fit with
   an ellipsis. `targets` are boxes `{ key, x, y, w, h }` that react to the
-  pointer; the last one listed under it wins. A target with `tip` (lines of
+  pointer; the last one listed under it wins, and VoiceOver reads it by its
+  `label` (else its card's first line). A target with `tip` (lines of
   `{ text, size, weight, color, lines, top }`) shows that card above itself
   while hovered, in `tipFill` with `tipBorder`; `cursor: "pointer"` shows a
   pointing hand; `menu: [{ action, title }]` is its right-click menu. A click

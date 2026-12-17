@@ -74,6 +74,27 @@ struct SceneCanvasTests {
         #expect(cache.content(for: nil) == .empty)
     }
 
+    @Test func omittedListsAreEmptyNotAFailedDecode() {
+        let drawing = SceneCanvasCache().content(for: #"{"items":[{"x":0,"y":0,"w":100,"h":16,"fill":"red"}]}"#)
+        #expect(drawing.items.count == 1)
+        #expect(drawing.targets.isEmpty)
+        let targetsOnly = SceneCanvasCache().content(for: #"{"targets":[{"key":"k","x":0,"y":0,"w":1,"h":1}],"items":null}"#)
+        #expect(targetsOnly.targets.map(\.key) == ["k"])
+        #expect(targetsOnly.items.isEmpty)
+        #expect(SceneCanvasCache().content(for: #"{"items":[{"x":0}],"targets":[]}"#) == .empty)
+    }
+
+    @Test func voiceOverReadsTheLabelThenTheCardThenTheKey() {
+        let content = SceneCanvasCache().content(for: """
+        {"targets":[
+          {"key":"a","x":0,"y":0,"w":1,"h":1,"label":"Build 42","tip":[{"text":"ignored"}]},
+          {"key":"b","x":0,"y":0,"w":1,"h":1,"tip":[{"text":"Build 43"}]},
+          {"key":"c","x":0,"y":0,"w":1,"h":1}
+        ]}
+        """)
+        #expect(content.targets.map(\.spokenLabel) == ["Build 42", "Build 43", "c"])
+    }
+
     @Test func contentIsBounded() throws {
         let item = #"{"x":0,"y":0,"w":1,"h":1}"#
         let target = #"{"key":"k","x":0,"y":0,"w":1,"h":1}"#
