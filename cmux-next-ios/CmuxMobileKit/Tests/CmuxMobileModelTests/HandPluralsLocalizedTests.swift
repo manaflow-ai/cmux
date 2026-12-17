@@ -23,9 +23,10 @@ import Testing
         #expect(String.localizedStringWithFormat(terminals, 1) == "1 Terminal")
         #expect(String.localizedStringWithFormat(terminals, 2) == "2 Terminals")
         #expect(de.localizedString(forKey: "mobile.tabGroup.noTabs", value: "-", table: nil) == "Keine Tabs")
-        // Arabic's dual: "two terminals" is its own word, never "2" plus the plural.
+        // Arabic's dual: "two terminals" is its own word, never "2" plus the plural. The plural form is picked by the
+        // locale the format is given (`localizedStringWithFormat` uses the test process's English, whose 2 is "other").
         let arabic = ar.localizedString(forKey: "mobile.tabGroup.terminals", value: "-", table: nil)
-        #expect(String.localizedStringWithFormat(arabic, 2) == "طرفيتان")
+        #expect(String(format: arabic, locale: Locale(identifier: "ar"), 2) == "طرفيتان")
     }
 }
 #endif
