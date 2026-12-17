@@ -119,7 +119,7 @@ class VirtualTimeBoundaries(unittest.TestCase):
         from itertools import product
         import sim
 
-        workflow = {"jobs": {"nightly-next-one": {"runs-on": "cmux-linux"}}}
+        workflow = {"jobs": {"nightly-next-one-publish": {"runs-on": "cmux-linux"}}}
         for arrival, duration, horizon in product(
                 (0, 3, 10), (0, 1, 5, 20), (0, 1, 5, 10, 20)):
             with self.subTest(arrival=arrival, duration=duration, horizon=horizon):
@@ -127,7 +127,7 @@ class VirtualTimeBoundaries(unittest.TestCase):
                     "name": "virtual-boundary",
                     "runs": [{"id": "release", "event": "push",
                               "sha": "a" * 40, "at": arrival}],
-                    "jobs": {"nightly-next-one": {
+                    "jobs": {"nightly-next-one-publish": {
                         "result": "success", "duration": duration,
                         "outputs": {"feed_written": "true"}}},
                 }
@@ -188,7 +188,7 @@ class JobPreemptionInterleavings(unittest.TestCase):
             with self.subTest(cancel=cancel, slots=slots, arrival=arrival, duration=duration):
                 workflow = {
                     "jobs": {
-                        "nightly-next-one": {
+                        "nightly-next-one-publish": {
                             "runs-on": "mac-sign",
                             "concurrency": {
                                 "group": "release",
@@ -204,15 +204,15 @@ class JobPreemptionInterleavings(unittest.TestCase):
                     "runs": [
                         {"id": "old", "event": "push", "sha": "a" * 40},
                         {"id": "new", "event": "push", "sha": "b" * 40, "at": arrival,
-                         "jobs": {"nightly-next-one": {"duration": 2}}},
+                         "jobs": {"nightly-next-one-publish": {"duration": 2}}},
                     ],
-                    "jobs": {"nightly-next-one": {"result": "success",
+                    "jobs": {"nightly-next-one-publish": {"result": "success",
                              "duration": duration, "outputs": {"feed_written": "true"}}},
                     "runners": {"hosts": [{"served_labels": ["mac-sign"], "slots": slots}]},
                 }
                 replay = sim.Sim(workflow, scenario, HERE.parents[1])
                 replay.simulate()
-                old, new = [r.jobs["nightly-next-one"] for r in replay.runs]
+                old, new = [r.jobs["nightly-next-one-publish"] for r in replay.runs]
                 preempted = cancel and arrival < duration
                 self.assertEqual(old.result, "cancelled" if preempted else "success")
                 self.assertEqual(old.end, arrival if preempted else duration)
@@ -273,7 +273,7 @@ class JobDeadlineInterleavings(unittest.TestCase):
             with self.subTest(ready=ready, duration=duration, limit=limit,
                               expression=use_expression):
                 workflow = {
-                    "jobs": {"nightly-next-one": {
+                    "jobs": {"nightly-next-one-publish": {
                         "runs-on": "mac-sign",
                         "timeout-minutes": "${{ fromJSON(vars.LIMIT) }}" if use_expression else limit,
                     }},
@@ -285,9 +285,9 @@ class JobDeadlineInterleavings(unittest.TestCase):
                     "runs": [
                         {"id": "old", "event": "push", "sha": "a" * 40},
                         {"id": "new", "event": "push", "sha": "b" * 40,
-                         "at": ready + 1, "jobs": {"nightly-next-one": {"duration": 1}}},
+                         "at": ready + 1, "jobs": {"nightly-next-one-publish": {"duration": 1}}},
                     ],
-                    "jobs": {"nightly-next-one": {"result": "success",
+                    "jobs": {"nightly-next-one-publish": {"result": "success",
                              "duration": duration, "outputs": {"feed_written": "true"}}},
                     "runners": {"hosts": [
                         {"served_labels": ["mac-sign"], "slots": 1, "available_at": ready},
@@ -295,7 +295,7 @@ class JobDeadlineInterleavings(unittest.TestCase):
                 }
                 replay = sim.Sim(workflow, scenario, HERE.parents[1])
                 replay.simulate()
-                old, new = [r.jobs["nightly-next-one"] for r in replay.runs]
+                old, new = [r.jobs["nightly-next-one-publish"] for r in replay.runs]
                 finish = ready + min(duration, limit)
                 timed_out = duration > limit
                 self.assertEqual((old.start, old.end), (ready, finish))
