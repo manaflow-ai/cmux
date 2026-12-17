@@ -1890,19 +1890,20 @@ test("a harness this Mac does not have leads its list with its note and Install 
 
 // Add account on a one-login harness stays inline inside the model picker (no modal, no Settings jump).
 test("Add account on a one-login harness renders inline in the picker and runs terminal login on submit", async () => {
-  const antigravity: QuickFamily = {
-    id: "agy",
-    name: "Antigravity",
-    accountFamily: "antigravity",
-    models: [model("agy", "Hydrogen", { efforts: [] })],
+  // Grok's CLI keeps one login; Antigravity takes a second account in its own folder (#85410).
+  const grok: QuickFamily = {
+    id: "grok",
+    name: "Grok",
+    accountFamily: "grok",
+    models: [model("grok", "Hydrogen", { efforts: [] })],
     more: [],
   };
-  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+  const calls = await openMenu([grok, claude], "medium", undefined, {
     family: "claude",
-    current: "agy-Hydrogen",
+    current: "grok-Hydrogen",
     terminalLogIn: true,
   });
-  await click(tab("Antigravity"));
+  await click(tab("Grok"));
   await click(profileFooter()!);
   const add = accountsPanel()!.querySelector<HTMLElement>(".acpmux-cols-add")!;
   const opened = watchLinks();
@@ -1912,7 +1913,7 @@ test("Add account on a one-login harness renders inline in the picker and runs t
   expect(opened).toEqual([]);
   expect(document.querySelector('[role="dialog"].acpmux-add-account')).toBeNull();
   await click(inlineAdd!.querySelector<HTMLButtonElement>('button[type="submit"]')!);
-  expect(calls.terminalLogins).toEqual(["antigravity"]);
+  expect(calls.terminalLogins).toEqual(["grok"]);
   expect(calls.added).toEqual([]);
 });
 

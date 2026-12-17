@@ -424,6 +424,7 @@ const isSr2Route = (route: QuickFamily): boolean => SR2_ROUTE.test(route.id) || 
 /// (hiding internal protocol transports such as `(acp)` and `(app-server)` and non-SR2 sibling
 /// harnesses so the accounts view stays focused on accounts). A named launch entry whose probe
 /// failed stays: it keeps its one-click launch (review of #27692), only its stale rows are hidden.
+/// A signed-out sibling stays too, with its note, and a pick offers its sign-in (#73316).
 export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | undefined): QuickFamily[] {
   if (!tab || tab.routes.length <= 1) return [];
   const owner = tab.routes.find((route) => route.id === ownerId);
@@ -438,7 +439,6 @@ export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | unde
       !route.notInstalled &&
       !route.setUp &&
       (!route.unavailable || route.launch) &&
-      !route.logIn &&
       !(hasWorkingAntigravity && route.id === "gemini") &&
       !isInternalTransportRoute(route),
   );
