@@ -1,7 +1,7 @@
 import CmuxNextCompat
 import Foundation
 
-struct SubscriptionState: Sendable {
+nonisolated struct SubscriptionState: Sendable {
     var owner: UUID?
     var channel: RemoteDeviceChannel?
 
