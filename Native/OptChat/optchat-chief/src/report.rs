@@ -558,7 +558,9 @@ pub fn stats(events: &[Value]) -> Value {
                 t.insert("ms".into(), e["ms"].clone());
                 t.insert("status".into(), e["status"].clone());
                 t.insert("harness".into(), e["harness"].clone());
-                t.insert("model".into(), e["model"].clone());
+                // What answered (the harness's report), else what was asked for (an older trace).
+                let model = if e["served_model"].is_string() { &e["served_model"] } else { &e["model"] };
+                t.insert("model".into(), model.clone());
                 t.insert("requests".into(), e["requests"].clone());
                 t.insert("usage".into(), e["usage"].clone());
                 t.insert("usage_scope".into(), e["usage_scope"].clone());

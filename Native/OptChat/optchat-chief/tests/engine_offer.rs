@@ -1113,3 +1113,69 @@ fn the_engine_answer_offers_the_skills_slash_lists() {
     assert_eq!(named("triage").len(), 1, "{answer:#}");
     assert_eq!(named("triage")[0]["source"], "chief");
 }
+
+/// Santiago, cmux 2.0.0 (117): the Chief's Settings popover said Opus 5.5 while the Chief ran
+/// Sonnet 5.5. No model was chosen, so the card named acpmux's guess of the default (the
+/// `default` row's `resolvedModel`, Opus); Claude Code answered on Sonnet. The answer names the
+/// model the last turn on this engine ran, in every field a card, the phone or the CLI reads.
+#[test]
+fn the_engine_answer_names_the_model_the_turns_ran_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let traces = dir.path().join("traces");
+    std::fs::create_dir_all(&traces).unwrap();
+    // Two default turns on claude-sr (the newest on Sonnet, dated as the API names it), and
+    // a newer turn on another engine, which says nothing of this one.
+    let end = |ts: u64, harness: &str, served: &str| {
+        json!({"ev": "turn.end", "ts": ts, "turn": format!("t{ts}"), "status": "ok",
+               "harness": harness, "model": null, "effort": "medium", "served_model": served})
+        .to_string()
+    };
+    std::fs::write(
+        traces.join("2026-12-16.jsonl"),
+        [
+            end(1, "claude-sr", "claude-opus-5-5"),
+            end(2, "claude-sr", "claude-sonnet-5-5-20261101"),
+            end(3, "codex", "gpt-6-sol"),
+        ]
+        .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    let mut brain = brain(dir.path(), &[]);
+    let answer = engine(&mut brain, EngineRequest::Show);
+
+    assert_eq!(answer["engine"]["harness"], "claude-sr", "{answer:#}");
+    assert_eq!(answer["engine"]["model"], "claude-sonnet-5-5-20261101", "{answer:#}");
+    assert_eq!(answer["engine"]["served_model"], "claude-sonnet-5-5-20261101");
+    assert_eq!(answer["engine"]["model_is_default"], true);
+    let default = answer["offered"]["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "default")
+        .unwrap_or_else(|| panic!("no default row: {answer:#}"));
+    assert_eq!(default["resolvedModel"], "claude-sonnet-5-5-20261101", "{answer:#}");
+    assert_eq!(default["resolves_to"], "claude-sonnet-5-5-20261101");
+    // The recent turns name what answered too (the card's "Last turn", the phone's list).
+    assert_eq!(answer["recent"][1]["model"], "claude-sonnet-5-5-20261101", "{answer:#}");
+    assert_eq!(answer["recent"][2]["model"], "claude-opus-5-5");
+
+    // A pick that has not run yet names no served model: the card shows the pick.
+    let set = engine(
+        &mut brain,
+        EngineRequest::Set {
+            turn_routing: None,
+            harness: None,
+            model: Some("opus".to_owned()),
+            effort: None,
+            speed: None,
+            compactor_speed: None,
+            compactor_harness: None,
+            compactor_model: None,
+            reactions: Default::default(),
+        },
+    );
+    assert_eq!(set["engine"]["model"], "opus", "{set:#}");
+    assert_eq!(set["engine"]["model_is_default"], false);
+    assert_eq!(set["engine"].get("served_model"), Some(&Value::Null));
+}

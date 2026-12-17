@@ -220,6 +220,16 @@ impl Brain {
                 Vec::new()
             });
         with_default_row(&mut models, || self.agents.default_model(&engine.harness));
+        // What the turns on this engine actually run: the model that answered the newest turn
+        // asked for this same harness and model (Claude Code's own default for the account can be
+        // Sonnet while acpmux's catalog guesses Opus). A pick since then names no served model
+        // until a turn runs on it.
+        let served_model = served_model(&ends, &engine.harness, engine.model.as_deref(), &models);
+        if choice.model.is_none()
+            && let Some(served) = served_model.as_deref()
+        {
+            follow_served_default(&mut models, served);
+        }
         // The speeds the turns' harness runs (Fast only on codex), as a set checks.
         let family = self.family_of(&engine.harness);
         let speeds: Vec<&str> = crate::engine::SPEEDS
@@ -249,7 +259,12 @@ impl Brain {
         json!({
             "engine": {
                 "harness": engine.harness,
-                "model": engine.model,
+                // What the turns run: the model that answered the last turn on this engine,
+                // else the one asked for (none: the harness's default, the `default` row's).
+                "model": served_model.clone().or(engine.model.clone()),
+                "served_model": served_model,
+                // The phone's flag: `model` is what the default runs (no model chosen).
+                "model_is_default": choice.model.is_none() && served_model.is_some(),
                 "effort": engine.effort,
                 "compactor_harness": choice.compactor_harness,
                 "compactor_model": choice.compactor_model,
@@ -354,7 +369,10 @@ fn turn_summary(end: &Value) -> Value {
         "status": end["status"],
         "harness": end["harness"],
         "harness_profile": end["harness_profile"],
-        "model": end["model"],
+        // What answered (the harness's own report), else what was asked for (an older trace):
+        // every panel that reads `recent` names the model that ran.
+        "model": if end["served_model"].is_string() { &end["served_model"] } else { &end["model"] },
+        "requested_model": end["model"],
         "effort": end["effort"],
         "ms": end["ms"],
         "tools": end["tools"],
@@ -364,6 +382,47 @@ fn turn_summary(end: &Value) -> Value {
         "reply": end["reply"]["prefix"],
         "error": end["error"]["prefix"],
     })
+}
+
+/// The model that answered the newest of `ends` (oldest first) that ran on `harness` asked for
+/// `model` (None: the harness's own default), as the offered row it is (`models`), else as the
+/// harness named it; None when no such turn said what answered.
+fn served_model(ends: &[Value], harness: &str, model: Option<&str>, models: &[Value]) -> Option<String> {
+    let served = ends.iter().rev().find_map(|end| {
+        let same = end["harness"].as_str() == Some(harness) && end["model"].as_str() == model;
+        same.then(|| end["served_model"].as_str().filter(|id| !id.is_empty()))
+            .flatten()
+    })?;
+    Some(offered_row(served, models).unwrap_or(served).to_owned())
+}
+
+/// The offered row for a model id the API named: the row with that id or alias, else the row of
+/// the id without its snapshot date (`claude-sonnet-5-5-20261101` is `claude-sonnet-5-5`).
+fn offered_row<'a>(id: &str, models: &'a [Value]) -> Option<&'a str> {
+    let row = |id: &str| {
+        models.iter().find_map(|m| {
+            let own = m["id"].as_str()?;
+            let alias = m["aliases"].as_array().is_some_and(|a| a.iter().any(|x| x == id));
+            (own != "default" && (own == id || alias)).then_some(own)
+        })
+    };
+    row(id).or_else(|| {
+        let (base, date) = id.rsplit_once('-')?;
+        (date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit())).then(|| row(base)).flatten()
+    })
+}
+
+/// Makes the `default` row (what runs while no model is chosen) name `served`, the model that
+/// answered the last turn on the default, over acpmux's guess of it (`resolvedModel`, from
+/// Claude Code's probe or the catalog): the Chief card, the phone and `cmux chief engine` read
+/// the row. `resolves_to` is the phone's name for it.
+fn follow_served_default(models: &mut Vec<Value>, served: &str) {
+    if let Some(row) = models.iter_mut().find(|m| m["id"] == "default") {
+        row["resolvedModel"] = json!(served);
+        row["resolves_to"] = json!(served);
+    } else if !models.is_empty() {
+        models.push(json!({"id": "default", "name": "default", "resolvedModel": served, "resolves_to": served}));
+    }
 }
 
 /// Adds the `default` row the Chief card reads as what runs while no model is
@@ -379,6 +438,83 @@ fn with_default_row(models: &mut Vec<Value>, default: impl FnOnce() -> Option<St
     let Some(id) = default() else { return };
     if models.iter().any(|m| m["id"] == id.as_str()) {
         models.push(json!({"id": "default", "name": "default", "resolvedModel": id}));
+    }
+}
+
+#[cfg(test)]
+mod served_model_tests {
+    use serde_json::json;
+
+    use super::served_model;
+
+    fn catalog() -> Vec<serde_json::Value> {
+        vec![
+            json!({"id": "default", "resolvedModel": "claude-opus-5-5"}),
+            json!({"id": "claude-opus-5-5", "aliases": ["opus"]}),
+            json!({"id": "claude-sonnet-5-5", "aliases": ["sonnet"]}),
+        ]
+    }
+
+    #[test]
+    fn the_newest_turn_on_this_engine_names_what_runs() {
+        // Santiago, build 117: no model chosen, acpmux's default row says Opus, Claude Code ran Sonnet.
+        let ends = vec![
+            json!({"harness": "claude", "model": null, "served_model": "claude-opus-5-5"}),
+            json!({"harness": "claude", "model": null, "served_model": "claude-sonnet-5-5-20261101"}),
+        ];
+        assert_eq!(served_model(&ends, "claude", None, &catalog()).as_deref(), Some("claude-sonnet-5-5"));
+    }
+
+    #[test]
+    fn a_turn_on_another_engine_or_without_a_report_names_nothing() {
+        let ends = vec![
+            json!({"harness": "claude", "model": null, "served_model": "claude-sonnet-5-5"}),
+            // A newer pick (Opus) has not run yet, and a codex turn is another engine.
+            json!({"harness": "codex", "model": null, "served_model": "gpt-6.2-sol"}),
+        ];
+        assert_eq!(served_model(&ends, "claude", Some("claude-opus-5-5"), &catalog()), None);
+        assert_eq!(served_model(&ends, "claude", None, &catalog()).as_deref(), Some("claude-sonnet-5-5"));
+        // An older brain's trace names no served model.
+        let old = vec![json!({"harness": "claude", "model": null})];
+        assert_eq!(served_model(&old, "claude", None, &catalog()), None);
+        // A model the catalog lacks keeps the harness's own id.
+        let unlisted = vec![json!({"harness": "claude", "model": null, "served_model": "claude-mythos-6"})];
+        assert_eq!(served_model(&unlisted, "claude", None, &catalog()).as_deref(), Some("claude-mythos-6"));
+    }
+}
+
+#[cfg(test)]
+mod served_default_tests {
+    use serde_json::json;
+
+    use super::{follow_served_default, turn_summary};
+
+    #[test]
+    fn the_default_row_names_the_model_that_answered() {
+        let mut models = vec![
+            json!({"id": "default", "name": "default", "resolvedModel": "claude-opus-5-5"}),
+            json!({"id": "claude-opus-5-5"}),
+            json!({"id": "claude-sonnet-5-5"}),
+        ];
+        follow_served_default(&mut models, "claude-sonnet-5-5");
+        assert_eq!(models[0]["resolvedModel"], "claude-sonnet-5-5");
+        assert_eq!(models[0]["resolves_to"], "claude-sonnet-5-5");
+        // A list without a default row gets one; an empty list (acpmux did not answer) stays empty.
+        let mut bare = vec![json!({"id": "claude-opus-5-5"}), json!({"id": "claude-sonnet-5-5"})];
+        follow_served_default(&mut bare, "claude-sonnet-5-5");
+        assert_eq!(bare.last().unwrap()["resolvedModel"], "claude-sonnet-5-5");
+        let mut empty = Vec::new();
+        follow_served_default(&mut empty, "claude-sonnet-5-5");
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn a_recent_turn_names_the_model_that_answered() {
+        let end = json!({"ev": "turn.end", "harness": "claude", "model": null, "served_model": "claude-sonnet-5-5"});
+        assert_eq!(turn_summary(&end)["model"], "claude-sonnet-5-5");
+        assert_eq!(turn_summary(&end)["requested_model"], json!(null));
+        let old = json!({"ev": "turn.end", "harness": "claude", "model": "claude-opus-5-5"});
+        assert_eq!(turn_summary(&old)["model"], "claude-opus-5-5");
     }
 }
 
