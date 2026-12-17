@@ -303,11 +303,12 @@ struct RemoteLayerSidebarHelperTests {
         #expect(await code { try await RemoteLayerControlMethods.setSidebar(rig.panes, helper: signed, sample: false, appBundle: bundle, asker: nil) } == "declined")
         #expect(declining.shown.count == 1)
         #expect(rig.setting.written.isEmpty)
-        // Their Add on the card adds it and makes it the sidebar.
-        let adding = RemoteLayerControlMethodsTests.Card(rig.panes, answer: .added)
-        #expect(await code { try await RemoteLayerControlMethods.setSidebar(rig.panes, helper: signed, sample: false, appBundle: bundle, asker: nil) } == nil)
+        // Their Add on the card adds it and makes it the sidebar (another app's panes: a decline is remembered 2 minutes).
+        let other = Rig(panes: RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory())), standIn: false)
+        let adding = RemoteLayerControlMethodsTests.Card(other.panes, answer: .added)
+        #expect(await code { try await RemoteLayerControlMethods.setSidebar(other.panes, helper: signed, sample: false, appBundle: bundle, asker: nil) } == nil)
         #expect(adding.shown.count == 1)
-        #expect(rig.setting.written == ["helper:" + signed])
+        #expect(other.setting.written == ["helper:" + signed])
     }
 
     @Test func settingRefusesWhatItCannotShowAndWritesNothing() async throws {

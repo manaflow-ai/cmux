@@ -32,7 +32,7 @@ final class SidebarRegionSwap {
     static func trayRoom(trayHeight: CGFloat) -> CGFloat { trayHeight > 0 ? trayHeight + 2 * Metrics.space2 : 0 }
 
     /// Called from the sidebar's layout, after the bands and before the tray: compares before it touches
-    /// AppKit, and with no helper chosen and none mounted does nothing.
+    /// AppKit, and with no helper chosen and none mounted it compares a few references and touches no view.
     /// - Returns: Whether the helper draws the region (cmux's own band and list are then hidden).
     @discardableResult
     func apply(_ replacement: (any SidebarRegionReplacement)?, in sidebar: SidebarView, listFrame: NSRect) -> Bool {
