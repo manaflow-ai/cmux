@@ -24,9 +24,11 @@ import CmuxNextDesign
 
     /// Takes back the Glass an earlier build wrote on an update's first launch
     /// (``WindowBackgroundSetting/updateRepairEdits(in:)``): unset is the Ghostty config's window, opaque
-    /// unless the person made it translucent there. A managed key, an Opacity or another material stays.
+    /// unless the person made it translucent there. A managed key, an Opacity or another material stays, and so
+    /// does Glass beside a Ghostty blur: that write was never made then, so the person chose it.
     static func restoreUpdated(_ settings: SettingsController) async throws {
-        guard settings.managedKeys[WindowBackgroundSetting.materialPath.joined(separator: ".")] == nil else { return }
+        guard settings.managedKeys[WindowBackgroundSetting.materialPath.joined(separator: ".")] == nil,
+              settings.ghosttyWindowMaterial == .unblurred else { return }
         var root = JSONValue.object([:])
         for path in [WindowBackgroundSetting.opacityPath, WindowBackgroundSetting.materialPath] {
             if let stored = try await settings.file.value(at: path) { root = SettingsController.replacing(path, with: stored, in: root) }

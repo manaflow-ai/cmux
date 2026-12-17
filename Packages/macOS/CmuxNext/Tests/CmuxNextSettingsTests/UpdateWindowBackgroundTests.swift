@@ -9,7 +9,7 @@ import Testing
 /// its settings in its own folder, so the first launch after the update made `cmux-next.json` from nothing,
 /// the launch took that for a new install and wrote Material Glass. The launch now starts only a new install
 /// on Glass (`LaunchFile.isNewInstall`, ``EarlierCmuxInstall``), and an update's next launch takes back the
-/// Glass an earlier build wrote, once (`CmuxConfigFile.updateRepairKey`).
+/// Glass an earlier build wrote, once (`CmuxConfigFile.updateRepairMarker`).
 @MainActor @Suite(.serialized) struct UpdateWindowBackgroundTests {
     static let material = WindowBackgroundSetting.materialPath
 
@@ -35,23 +35,16 @@ import Testing
                         applicationSupport: home.appending(path: "Library/Application Support"), caches: home.appending(path: "Library/Caches"))
     }
 
-    static func prepare(_ home: URL, repairs: UserDefaults? = defaults()) throws -> CmuxConfigFile.LaunchFile {
-        try CmuxConfigFile.prepareLaunchFile(home: home, environment: [:], classic: paths(home), repairs: repairs)
-    }
-
-    static func defaults() -> UserDefaults {
-        let name = "cn-update-glass-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
-        return defaults
+    static func prepare(_ home: URL) throws -> CmuxConfigFile.LaunchFile {
+        try CmuxConfigFile.prepareLaunchFile(home: home, environment: [:], classic: paths(home), repairs: true)
     }
 
     /// Launches settings over `file` as the app does (`readAtLaunch`, `start`) and waits for its launch write.
-    static func launch(_ file: CmuxConfigFile.LaunchFile) async throws -> JSONValue {
+    static func launch(_ file: CmuxConfigFile.LaunchFile, ghosttyBlur: Int = 0) async throws -> JSONValue {
         let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(),
                                           fileURL: file.url, managedReader: FixedManagedPreferenceReader(ManagedPreferences()),
                                           managedWatchFiles: [], launch: SettingsController.readAtLaunch(file: file))
-        settings.ghosttyBackgroundBlur = { 0 }
+        settings.ghosttyBackgroundBlur = { ghosttyBlur }
         settings.start()
         defer { settings.stop() }
         await settings.launchWindowBackgroundWrite?.value
@@ -104,17 +97,16 @@ import Testing
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let glass = #"{ "appearance": { "backgroundBlur": "glass", "density": "cozy" } }"#
         try Data(glass.utf8).write(to: url)
-        let repairs = Self.defaults()
 
-        let first = try Self.prepare(home, repairs: repairs)
+        let first = try Self.prepare(home)
         #expect(first.repairsUpdatedWindowBackground)
         let repaired = try await Self.launch(first)
         #expect(repaired.value(at: Self.material) == nil, "the update's Glass stayed: \(repaired)")
         #expect(repaired.value(at: ["appearance", "density"]) == .string("cozy"))
 
-        // Glass the person picks after the repair stays.
+        // Glass the person picks after the repair stays, in every channel: the marker is beside the shared file.
         try Data(glass.utf8).write(to: url)
-        let next = try Self.prepare(home, repairs: repairs)
+        let next = try Self.prepare(home)
         #expect(!next.repairsUpdatedWindowBackground)
         #expect(try await Self.launch(next).value(at: Self.material) == .string("glass"))
     }
@@ -137,9 +129,20 @@ import Testing
         for trace in [nil, "Library/Application Support/cmux/session-com.cmuxterm.app.json"] {
             let home = try Self.home(classic: trace)
             defer { try? FileManager.default.removeItem(at: home) }
-            let repairs = Self.defaults()
-            _ = try Self.prepare(home, repairs: repairs)
-            #expect(try !Self.prepare(home, repairs: repairs).repairsUpdatedWindowBackground)
+                _ = try Self.prepare(home)
+            #expect(try !Self.prepare(home).repairsUpdatedWindowBackground)
         }
+    }
+
+    /// Glass beside a Ghostty blur was the person's own (build 117 never wrote it then): it stays.
+    @Test func theRepairKeepsGlassBesideAGhosttyBlur() async throws {
+        let home = try Self.home(classic: "Library/Application Support/cmux/session-com.cmuxterm.app.json")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let url = CmuxConfigFile.defaultURL(home: home, environment: [:])
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{ "appearance": { "backgroundBlur": "glass" } }"#.utf8).write(to: url)
+        let file = try Self.prepare(home)
+        #expect(file.repairsUpdatedWindowBackground)
+        #expect(try await Self.launch(file, ghosttyBlur: 20).value(at: Self.material) == .string("glass"))
     }
 }
