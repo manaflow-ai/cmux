@@ -7,6 +7,7 @@
 // common folder, which every worktree of the repository shares, by HEAD's sha. A second tour at the
 // same commit, in any worktree, prints the saved one instead of reading the repository again.
 import { TOUR_ASK, TOUR_FENCE } from "./tourPrompt";
+import { isAgentHome } from "../sessionList";
 
 export { TOUR_ASK, TOUR_FENCE, TOUR_PROMPT } from "./tourPrompt";
 
@@ -77,6 +78,71 @@ export function parseTour(lang: string, code: string): Tour | undefined {
   });
   const head = text(raw.head);
   return { ...(head && /^[0-9a-f]{7,64}$/i.test(head) ? { head } : {}), summary, modules, run, tasks };
+}
+
+const trimmed = (folder: string) => folder.replace(/(.)\/+$/, "$1");
+
+export function offersTour({
+  cwd,
+  local,
+  listed,
+  sessions,
+  sessionId,
+  dismissed,
+}: {
+  cwd: string | undefined;
+  local: boolean;
+  listed: boolean;
+  sessions: readonly { sessionId: string; cwd?: unknown; peer?: string; hostKind?: string }[];
+  sessionId?: string;
+  dismissed: (folder: string) => boolean;
+}): boolean {
+  if (!local || !listed || !cwd?.startsWith("/") || isAgentHome(cwd)) return false;
+  const folder = trimmed(cwd);
+  if (/^\/(?:(?:Users|home)(?:\/[^/]+)?)?$/.test(folder)) return false;
+  if (dismissed(folder)) return false;
+  return !sessions.some(
+    (session) =>
+      session.sessionId !== sessionId &&
+      !session.peer &&
+      session.hostKind !== "cloud" &&
+      typeof session.cwd === "string" &&
+      trimmed(session.cwd) === folder,
+  );
+}
+
+const DISMISSED_KEY = "cmux.acpmux.repoTour.dismissed.v1";
+const DISMISSED_MAX = 200;
+
+function storage(): Storage | undefined {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function readDismissed(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(storage()?.getItem(DISMISSED_KEY) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function isTourDismissed(folder: string): boolean {
+  return readDismissed().includes(trimmed(folder));
+}
+
+export function dismissTour(folder: string): void {
+  const kept = readDismissed().filter((entry) => entry !== trimmed(folder));
+  kept.push(trimmed(folder));
+  try {
+    storage()?.setItem(DISMISSED_KEY, JSON.stringify(kept.slice(-DISMISSED_MAX)));
+  } catch {
+    // A page with no storage keeps showing the offer; a send ends it.
+  }
 }
 
 /// A sent tour prompt's bubble shows its first line only: the rest is instructions to the agent.
