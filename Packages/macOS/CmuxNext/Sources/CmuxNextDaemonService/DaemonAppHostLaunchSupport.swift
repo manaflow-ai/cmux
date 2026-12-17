@@ -3,12 +3,13 @@ import CmuxNextDaemon
 
 /// Launch-boundary checks for the daemon's sibling app host.
 public enum DaemonAppHostLaunchSupport {
-    public static func available(beside binary: URL) -> Bool {
-        FileManager.checked.fileExists(
-            atPath: binary.deletingLastPathComponent().appendingPathComponent("cmux-app-host").path)
+    /// Checks the sibling app host without making the launch actor perform a blocking filesystem call.
+    @concurrent public nonisolated static func available(beside binary: URL) async -> Bool {
+        let appHost = binary.deletingLastPathComponent().appending(path: "cmux-app-host", directoryHint: .notDirectory)
+        return FileManager.checked.fileExists(atPath: appHost.path)
     }
 
-    public static func decision(running identity: DaemonIdentity, bundled: DaemonBuildStamp?, appHostExpected: Bool) -> DaemonVersionDecision {
+    public nonisolated static func decision(running identity: DaemonIdentity, bundled: DaemonBuildStamp?, appHostExpected: Bool) -> DaemonVersionDecision {
         guard let bundled else { return .keep("bundled build unknown") }
         let decision = DaemonLauncher.launchDecision(running: identity, bundled: bundled)
         guard appHostExpected, case .keep = decision, !identity.supports("apps-v1") else { return decision }
