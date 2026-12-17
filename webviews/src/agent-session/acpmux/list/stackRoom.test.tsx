@@ -180,6 +180,11 @@ const liveLine = () => row("live", "thinking", { text: "Thinking", below: true }
 // fixed-wait: the quiet window itself (HELD_ROOM_QUIET_MS) is the input under test.
 const quiet = () => act(async () => new Promise((resolve) => setTimeout(resolve, HELD_ROOM_QUIET_MS + 150)));
 const nextFrame = () => new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve()));
+/// The growth scheduler crosses the next frame and then a task so the transcript work runs after paint.
+const nextGrowthFrame = async () => {
+  await nextFrame();
+  await new Promise<void>((resolve) => dom.window.setTimeout(resolve, 0));
+};
 const REST = restRoom();
 /// How far `gap` is from `want`. A list writes its offset in whole px, so a gap named from the rest gap
 /// is under a px off it (the rows' heights do not sum to a whole px).
@@ -414,7 +419,7 @@ describe("growth that needs the room rendered", () => {
         fieldGrows(chat.stack.field, 62);
         chat.motion.resized();
         expect(chat.measured).toEqual([]);
-        await nextFrame();
+        await nextGrowthFrame();
         expect(chat.measured).toEqual([22]);
       } finally {
         chat.stop();
@@ -429,7 +434,7 @@ describe("growth that needs the room rendered", () => {
       fieldGrows(chat.stack.field, 84);
       fieldGrows(chat.stack.field, 106);
       expect(chat.measured).toEqual([]);
-      await nextFrame();
+      await nextGrowthFrame();
       expect(chat.measured).toEqual([66]);
     } finally {
       chat.stop();
@@ -443,7 +448,7 @@ describe("growth that needs the room rendered", () => {
       fieldGrows(chat.stack.field, 62);
       chat.motion.resized();
       expect(chat.measured).toEqual([]);
-      await nextFrame();
+      await nextGrowthFrame();
       expect(chat.measured).toEqual([]);
       expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 0px", "0 -22px"]]);
     } finally {
@@ -470,11 +475,11 @@ describe("growth that needs the room rendered", () => {
       try {
         fieldGrows(chat.stack.field, 62);
         chat.motion.resized();
-        if (!beforeFrame) await nextFrame();
+        if (!beforeFrame) await nextGrowthFrame();
         const expected = beforeFrame ? [] : [22];
         expect(chat.measured).toEqual(expected);
         chat.motion.stop();
-        await nextFrame();
+        await nextGrowthFrame();
         await nextFrame();
         expect(chat.measured).toEqual(expected);
       } finally {
