@@ -1182,7 +1182,7 @@ jobs:
     continue-on-error: ${{ !inputs.verify_xcode_27_2 }}
     runs-on: *nightly-control-runner
     environment: *routing-env
-    timeout-minutes: ${{ 16 }}
+    timeout-minutes: ${{ 22 }}
     permissions:
       actions: read
       contents: read
@@ -1212,7 +1212,7 @@ jobs:
       - name: Checkout the runner picker at the workflow commit
         if: (github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')) && steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
-        timeout-minutes: 20
+        timeout-minutes: 3
         with: &publish-tooling-scripts-ci
           persist-credentials: false
           ref: ${{ github.sha }}
