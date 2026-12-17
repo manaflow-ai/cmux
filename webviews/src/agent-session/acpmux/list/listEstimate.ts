@@ -101,7 +101,19 @@ export class ListEstimator {
   /// instead of synchronous Markdown lexing so initial chat open only lexes rows near the viewport.
   estimate(rows: readonly AcpmuxRow[], width: number, source: EstimateSource, roughAbove?: number): ConversationLayout {
     const before = this.source;
-    if (
+    const adoptedSession =
+      before !== undefined &&
+      before.sessionId === undefined &&
+      source.sessionId !== undefined &&
+      before.registry === source.registry &&
+      before.look === source.look &&
+      before.attachments === source.attachments &&
+      before.view === source.view &&
+      this.last !== undefined &&
+      this.last.rows.length > 0;
+    if (adoptedSession) {
+      this.source = source;
+    } else if (
       !before ||
       before.registry !== source.registry ||
       before.sessionId !== source.sessionId ||
