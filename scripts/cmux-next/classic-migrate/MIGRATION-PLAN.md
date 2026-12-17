@@ -76,7 +76,10 @@ refusal classes. Each is a decision before customer migration:
 4. **Owner needs a decision** (team missing from the mirror, no members, sole member not the creator, sole member
    with a team subscription): an operator decides personal or team, then re-plans.
 
-Until 1-3 are decided, `batch` reports those copies as refused and sends the rest.
+**Decision (2026-12-17, default chosen for this work; the product owner can override):** refuse all four until each
+has a written rule. The code already does this: `batch` reports the copies in gaps 1-3 as refused, the plan marks
+gap 4 as needs-decision, and nothing is sent for them. Each gap opens only with its own rule, a change to
+`admission.ts` (and to the platform's admission for 1-3), and a test.
 
 ## 5. Cutover per account (production runbook, not run)
 
