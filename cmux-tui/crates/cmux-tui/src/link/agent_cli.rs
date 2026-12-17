@@ -167,6 +167,7 @@ enum Way {
 
 /// What acpmux's refusal of a bundle file a guarded move does not take says.
 const UNTAKEN_FILE: &str = "is not a file a guarded move takes";
+const RULE_REFUSALS: [&str; 2] = ["transfer.harness:", "transfer.schema:"];
 
 /// A move that failed, as its JSON line reports it.
 struct Failed {
@@ -231,6 +232,22 @@ impl Failed {
             super::machine_gate::OUTDATED,
             format!(
                 "the machine runs an older cmux-tui that refused a file of this chat ({message}); update the machine"
+            ),
+        );
+        failed.side = Some("target");
+        failed
+    }
+
+    fn judged_by_age(self, older: impl FnOnce() -> bool) -> Self {
+        let ruled = RULE_REFUSALS.iter().any(|code| self.error.contains(code));
+        if self.code == super::machine_gate::OUTDATED || !ruled || !older() {
+            return self;
+        }
+        let mut failed = Self::new(
+            super::machine_gate::OUTDATED,
+            format!(
+                "the machine runs an older cmux-tui that refused this chat ({}); update it",
+                self.error
             ),
         );
         failed.side = Some("target");
@@ -1306,7 +1323,8 @@ fn up_to_finish(
     }
     let received = target.call("agent-transfer-receive", params, CALL_TIMEOUT);
     clock.lap("receive");
-    let received = received.map_err(target_failed)?;
+    let received = received
+        .map_err(|e| target_failed(e).judged_by_age(|| super::machine_gate::older(&args.to)))?;
     let receive_id =
         received["receive_id"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| {
             Failed::bad_answer("the machine's receive named no receive").with_step("receive")
