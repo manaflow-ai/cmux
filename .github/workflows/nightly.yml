@@ -6970,16 +6970,27 @@ jobs:
       left_pending: ${{ needs.nightly-next-one.outputs.left_pending }}
       # Why: attempt-github-run-attempt.md
       attempt: ${{ github.run_attempt }}
-    env: *one-env
+    env:
+      CHANNEL: ${{ needs.decide.outputs.channel }}
+      TRACK: *same-decide-track-4
+      NIGHTLY_TRACK: *same-decide-track-4
+      NIGHTLY_VARIANT: arm64
+      NIGHTLY_LEGACY_VARIANT: universal
+      NIGHTLY_FEEDS: appcast-arm64.xml
+      CHANNEL_BUNDLE_ID: ${{ needs.decide.outputs.bundle_id }}
+      CHANNEL_URL_SCHEME: ${{ needs.decide.outputs.url_scheme }}
+      CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
+      CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
+      CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
+      PUBLISH_TOOLING: *pub-tooling
+      NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
+      LEFT_SLOT: ${{ needs.nightly-next-one.outputs.source == '' && '1' || '' }}
     steps:
       - name: Stop when nightly-next-one did not finish
+        if: needs.nightly-next-one.result != 'success'
         env:
           RESULT: ${{ needs.nightly-next-one.result }}
-          SOURCE: ${{ needs.nightly-next-one.outputs.source }}
-        run: |
-          [ "$RESULT" = success ] || { echo "::error::nightly-next-one ended $RESULT; nothing to publish"; exit 1; }
-          # The signer left its slot or selected no build: nothing to publish (the steps below skip on LEFT_SLOT as before).
-          [ -n "$SOURCE" ] || echo LEFT_SLOT=1 >> "$GITHUB_ENV"
+        run: echo "::error::nightly-next-one ended $RESULT; nothing to publish" && exit 1
       - *clean-owned-workdir
       - *github-token-for-git
       - name: Checkout the workflow's scripts
