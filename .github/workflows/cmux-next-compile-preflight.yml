@@ -470,7 +470,7 @@ jobs:
         run: python3 -I scripts/ci/compile_preflight.py web-artifact write "$RUNNER_TEMP/web-bundles-out" "$KEY"
 
       # Run-scoped artifacts never write the trusted base-branch cache. Forks without an Actions identity
-      # use GitHub; a failed R2 upload with an identity is an error, not a silent second transport.
+      # use GitHub; an exhausted R2 store outage falls back to GitHub, while artifact errors remain fatal.
       - name: Select the run artifact transport
         id: artifact-transport
         if: steps.touched.outputs.web == 'true' && inputs.publish
@@ -485,7 +485,9 @@ jobs:
         if: steps.touched.outputs.web == 'true' && inputs.publish
         run: echo "name=${{ inputs.artifact_prefix || 'pr-web-bundles' }}-${{ steps.web-bundle-key.outputs.key }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - name: Publish this run's web bundles to R2
+        id: r2-upload
         if: steps.artifact-transport.outputs.transport == 'r2'
+        continue-on-error: true
         uses: ./.github/actions/r2-artifact/upload
         with:
           name: ${{ steps.artifact-name.outputs.name }}
@@ -493,8 +495,13 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 3  # retention-class: report
+      - name: Fail on a non-infrastructure R2 upload error
+        if: steps.r2-upload.outcome == 'failure' && steps.r2-upload.outputs.failure_kind != 'infrastructure'
+        run: |
+          echo "::error::the R2 artifact upload failed for a reason other than a store outage"
+          exit 1
       - name: Publish this run's web bundles without a fleet identity
-        if: steps.artifact-transport.outputs.transport == 'github'
+        if: steps.artifact-transport.outputs.transport == 'github' || steps.r2-upload.outputs.failure_kind == 'infrastructure'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ steps.artifact-name.outputs.name }}
