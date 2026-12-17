@@ -734,6 +734,14 @@ class PlanTest(unittest.TestCase):
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CMUXCommit": commit, "CFBundleVersion": "1"}))
         return app
 
+    def fake_web_app(self, commit: str) -> Path:
+        """A fake app that declares the fixture's web ABI, so a web-only change plans no build."""
+        app = self.fake_app(commit)
+        abi = app / hv.hot().APP_ABI
+        abi.parent.mkdir(parents=True, exist_ok=True)
+        abi.write_text('{"abi": 3}\n')
+        return app
+
     def test_run_on_uncarried_app_change_exits_3_with_its_plan_and_makes_no_copy(self):
         """A resource or manifest change still needs a complete build and makes no copy."""
         head = self.fx.change({"Packages/macOS/CmuxNext/Resources/Info.plist": "plist\n"})
@@ -748,6 +756,66 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(any("Swift" in why for why in result["plan"]["build"]), result["plan"]["build"])
         self.assertEqual((result["side"], result["copy"]), ("try-test", None))
         self.assertEqual(made, [])
+
+    def test_failed_run_plan_preserves_the_existing_copy(self):
+        app = self.fake_app(self.fx.base)
+        with unittest.mock.patch.object(hv, "plan", side_effect=hv.LookError("plan unavailable")), \
+                unittest.mock.patch.object(hv.Side, "exists", return_value=True), \
+                unittest.mock.patch.object(hv.Side, "stop", return_value=[]) as stop:
+            code, text = self.cli("run", "--source", f"sha:{self.fx.base}", "--app", str(app),
+                                  "--repo", str(self.fx.repo), "--side", "try-test")
+        self.assertEqual(code, hv.EXIT_FAILED)
+        self.assertIn("plan unavailable", text)
+        stop.assert_not_called()
+
+    def test_failed_copy_inspection_preserves_the_existing_copy(self):
+        app = self.fake_web_app(self.fx.base)
+        head = self.fx.change({"webviews/src/app.tsx": "export const title = 'new'\n"})
+        with unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo), \
+                unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
+                unittest.mock.patch.object(hv.Side, "exists", return_value=True), \
+                unittest.mock.patch.object(hv.Side, "state", side_effect=OSError("state unavailable")), \
+                unittest.mock.patch.object(hv.Side, "stop", return_value=[]) as stop, \
+                unittest.mock.patch.object(hv.sys, "platform", "darwin"):
+            code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
+                                  "--repo", str(self.fx.repo), "--side", "try-test")
+        self.assertEqual(code, hv.EXIT_FAILED)
+        self.assertIn("state unavailable", text)
+        stop.assert_not_called()
+
+    def test_failed_existing_copy_stop_aborts_replacement(self):
+        app = self.fake_web_app(self.fx.base)
+        head = self.fx.change({"webviews/src/app.tsx": "export const title = 'new'\n"})
+        for remake in (None, "another golden app"):
+            for raises in (False, True):
+                with self.subTest(remake=remake, raises=raises):
+                    side = unittest.mock.Mock()
+                    side.name = "try-test"
+                    side.exists.return_value = True
+                    side.state.return_value = {}
+                    side.running_pid.return_value = None
+                    side.run.return_value = "try-test: pid 123"
+                    side.app.return_value = app
+                    side.socket.return_value = "/tmp/try-test.sock"
+                    if raises:
+                        side.stop.side_effect = [OSError("stop failed"), []]
+                    else:
+                        side.stop.return_value = ["stop failed"]
+                    with unittest.mock.patch.object(hv, "Side", return_value=side), \
+                            unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo), \
+                            unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
+                            unittest.mock.patch.object(hv, "reusable_copy", return_value=remake), \
+                            unittest.mock.patch.object(hv, "copy_socket", return_value="/tmp/try-test.sock"), \
+                            unittest.mock.patch.object(hv, "apply_web", return_value={}) as apply_web, \
+                            unittest.mock.patch.object(hv.sys, "platform", "darwin"):
+                        code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
+                                              "--repo", str(self.fx.repo), "--side", "try-test")
+                    self.assertEqual(code, hv.EXIT_FAILED)
+                    self.assertIn("stop failed", text)
+                    side.stop.assert_called_once()
+                    side.run.assert_not_called()
+                    side.remember.assert_not_called()
+                    apply_web.assert_not_called()
 
     def test_swift_app_fallback_is_only_for_the_carried_swift_layer(self):
         self.assertTrue(hv.can_build_swift_app({"needs_build": True, "build": {"Swift": ["App.swift"]}}))
@@ -1151,6 +1219,7 @@ class PlanTest(unittest.TestCase):
         app = self.fake_app(self.fx.base)
         head = self.fx.change({"cmux-tui/crates/cmux-tui/src/lib.rs": "pub fn broken() {}\n"})
         launched = []
+        stopped = []
         tmp = self.tmp.name
 
         class FakeSide:
@@ -1172,6 +1241,7 @@ class PlanTest(unittest.TestCase):
                 return Path(tmp) / "try-test.app"
 
             def stop(self, keep_dev_server_of=None):
+                stopped.append(self.name)
                 return []
 
         with unittest.mock.patch.object(hv, "Side", FakeSide), \
@@ -1183,6 +1253,7 @@ class PlanTest(unittest.TestCase):
                                   "--repo", str(self.fx.repo), "--side", "try-test")
         self.assertEqual(code, hv.EXIT_FAILED)
         self.assertEqual(launched, [])
+        self.assertEqual(stopped, ["try-test"])
         self.assertIn("no published daemon", text)
 
     def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False, nothing=False,
@@ -3666,6 +3737,31 @@ class IsolatedHarnessTest(unittest.TestCase):
             state.write_text(json.dumps({"fakeHarness": True, "steps": [{"shot": "chat"}]}))
             with self.assertRaisesRegex(hv.Usage, "fakeHarness.*kit"):
                 hv.load_steps(str(state), None)
+
+
+    def test_a_look_flows_fake_harness_reaches_the_kit_without_a_steps_file(self):
+        # cmux#74932: a flow-picked look has no --state, so a flow's fakeHarness must come from the flow.
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            side = SimpleNamespace(dir=lambda: root, app=lambda: root / "copy.app",
+                                   env=lambda: {"CMUX_NEXT_CONFIG_FILE": str(root / "config.json")})
+            asked = []
+            fake = SimpleNamespace(normalize=lambda value: asked.append(value) or (dict(value) if value else None),
+                                   AGENT_PATH="tests/fake_agent.py", SIBLINGS=())
+            prepared = SimpleNamespace(notes={"fake_harness": {"id": "claude"}}, finish=unittest.mock.Mock())
+            def prepare(env, bundle, capture, **kw):
+                config = capture / "settings.json"
+                config.write_text("{}")
+                env["CMUX_NEXT_CONFIG_FILE"] = str(config)
+                return prepared
+            kit = SimpleNamespace(__file__=str(root / "kit/nightly_steps.py"), _load=lambda *a: fake,
+                                  prepare_home=prepare, acpmux_home=lambda env, app: (env["HOME"] + "/.acpmux", False),
+                                  acpmux_socket=lambda env, app: env["ACPMUX_HOME"] + "/socket")
+            with unittest.mock.patch.object(hv, "git", return_value="agent at head"):
+                hv.prepare_kit_home(kit, None, root, "head", side, "webkit", flow_fake={"id": "claude"})
+            self.assertEqual(asked, [{"id": "claude"}])
+            self.assertEqual(json.loads((root / "capture/kit/fake_harness.json").read_text()), {"id": "claude"})
 
 
     def test_preparation_keeps_profiles_and_trust_inside_the_copy(self):

@@ -231,7 +231,7 @@ install_remote() { # <app> [installer options]
   REMOTE_INSTALL_SEQ=$((REMOTE_INSTALL_SEQ + 1))
   PATH="$FAKEBIN:$PATH" CMUX_TUI_CLIENT_CACHE="$TEST_DIR/cache-$REMOTE_INSTALL_SEQ" \
     CMUX_TUI_ATTESTATION_CACHE="${ATTEST_CACHE:-$TEST_DIR/attest-cache-$REMOTE_INSTALL_SEQ}" \
-    CMUX_TUI_CLIENT_DOWNLOAD_MAX_SECONDS="$DOWNLOAD_BUDGET" /bin/bash \
+    CMUX_TUI_CLIENT_DOWNLOAD_MAX_SECONDS="$DOWNLOAD_BUDGET" "${CMUX_TEST_INSTALLER_BASH:-/bin/bash}" \
     "$ROOT_DIR/scripts/install-cmux-tui-client.sh" "$app" \
     --manifest-url "https://files.example.test/cmux-tui/$COMMIT/manifest.json" "$@"
 }
@@ -280,12 +280,28 @@ tree=57966ccfbcb0f8bae25e16679a094e51ccbbea50
 release_app="$TEST_DIR/Release.app"
 stamp="$release_app/Contents/Resources/bin/cmux-tui.version"
 release_install() {
+  local status=0
   FAKE_SSH_MACOS_FROM_CLIENT=1 install_remote "$release_app" \
     --manifest-url "https://files.example.test/cmux-tui/$release_commit/$1" \
     --expected-commit "$release_commit" --release-tree-key "$tree" --arch "$2" \
-    --require-acpmux --require-capability wireguard-hub > "$TEST_DIR/release.log" 2>&1
+    --require-acpmux --require-capability wireguard-hub > "$TEST_DIR/release.log" 2>&1 || status=$?
+  # Bash 3.2 can unwind locals before the EXIT trap sees $work, even
+  # masking a verifier error that the caller already expects to fail.
+  if grep -Fq 'work: unbound variable' "$TEST_DIR/release.log" ||
+      compgen -G "$TEST_DIR/cache-$REMOTE_INSTALL_SEQ/release-slice.*" >/dev/null; then
+    cat "$TEST_DIR/release.log" >&2
+    echo "FAIL: release slice cleanup ($1 $2)" >&2
+    exit 1
+  fi
+  if grep -Eq '^(codesign|xcodebuild) ' "$EVENTS"; then
+    cat "$EVENTS" >&2
+    exit 1
+  fi
+  return "$status"
 }
 (
+  printf '%s\n' '#!/bin/sh' 'echo "xcodebuild $*" >> "$EVENTS"' 'exit 1' > "$FAKEBIN/xcodebuild"
+  chmod +x "$FAKEBIN/xcodebuild"
   export TEST_PUBLISHER="$publisher" TEST_TREE="$tree"
   # Only the tree lookup is simulated. The real installer, version writer,
   # SHA checks, and per-commit gh verification calls run against fixtures.
@@ -309,7 +325,7 @@ PY
   grep -Fx "adopted_from=$publisher" "$stamp"
   ! grep -q '/manifest.json$' "$EVENTS" || exit 1
   release_install manifest.json arm64 && exit 1
-  grep -Fq "No matching attested producer digest" "$TEST_DIR/release.log"
+  grep -F "No matching attested producer digest for tree $tree" "$TEST_DIR/release.log"
   printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s"}}\n' \
     "$publisher" "$ARM_SHA" > "$SERVE/producer.json"
   TEST_TREE="$release_commit" release_install manifest.json arm64 && exit 1
@@ -335,12 +351,16 @@ PY
   sed 's/"binaries"/"adoptedFrom":{"commit":"'"$publisher"'","treeKey":"'"$tree"'"},"binaries"/' \
     "$SERVE/manifest.json" > "$SERVE/manifest-universal.json"
   release_install manifest-universal.json universal && exit 1
-  grep -Fq "cmux-tui-x86_64-apple-darwin reports 1111111111111111111111111111111111111111" "$TEST_DIR/release.log"
+  grep -F "cmux-tui-x86_64-apple-darwin reports 1111111111111111111111111111111111111111 but the verified manifest adopts $publisher" "$TEST_DIR/release.log"
   mv "$TEST_DIR/original-intel" "$SERVE/cmux-tui-x86_64-apple-darwin"
   mv "$TEST_DIR/primary.json" "$SERVE/manifest.json"
-  rm -f "$SERVE/manifest-universal.json" "$SERVE/producer.json" "$FAKEBIN/python3"
+  rm -f "$FAKEBIN/xcodebuild" "$SERVE/manifest-universal.json" "$SERVE/producer.json" "$FAKEBIN/python3"
 )
 echo "PASS: release reuse requires per-slice producer proof or explicit verified adoption"
+
+if [[ "${1:-}" == --release-only ]]; then
+  exit 0
+fi
 
 # A rejected range must delete the stale partial before the final retry. The
 # fake server checks both the resume flag and that the second attempt starts
