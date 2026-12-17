@@ -109,7 +109,7 @@ extension AppOnboardingServices {
             return outcome
         }
 
-        switch await confirmation(ClassicImportPreview(reply: probe)) {
+        switch mode == .automatic && probe.inPlace ? ClassicImportAnswer.accepted : (await confirmation(ClassicImportPreview(reply: probe))) { // updated in place: no question
         case .accepted:
             break
         case .declined:

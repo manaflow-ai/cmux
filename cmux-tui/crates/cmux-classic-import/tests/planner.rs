@@ -500,6 +500,45 @@ fn a_declined_preview_is_not_asked_again() {
     );
 }
 
+/// Updated in place (cmux 2.0 under classic stable's bundle id), the save is
+/// the person's own: the No 2.0.0 recorded on its launch question does not
+/// stand and the run merges, unless classic still runs. Not in place, the No
+/// stands as before, and every other decision is the same either way.
+#[test]
+fn in_place_a_recorded_no_does_not_hold_the_save_back() {
+    let mut ledger = Ledger::new(State::Completed);
+    ledger.source = Some(source(1.0));
+    ledger.declined_at = Some(10.0);
+    let load = Load::Ledger(ledger.clone());
+    for save in [source(1.0), source(2.0)] {
+        assert_eq!(plan::decision_for(&load, Some(&save), false, true), Decision::Merge);
+        assert_eq!(
+            plan::decision_for(&load, Some(&save), true, true),
+            Decision::Skip(SkipReason::ClassicRunning)
+        );
+        assert_eq!(
+            plan::decision_for(&load, Some(&save), false, false),
+            Decision::Skip(SkipReason::Declined)
+        );
+    }
+    ledger.declined_at = None;
+    let done = Load::Ledger(ledger);
+    for in_place in [false, true] {
+        assert_eq!(
+            plan::decision_for(&done, Some(&source(1.0)), false, in_place),
+            Decision::Skip(SkipReason::Unchanged)
+        );
+        assert_eq!(
+            plan::decision_for(&Load::None, Some(&source(1.0)), false, in_place),
+            Decision::FirstRun
+        );
+        assert_eq!(
+            plan::decision_for(&Load::None, None, false, in_place),
+            Decision::Skip(SkipReason::NoClassicSession)
+        );
+    }
+}
+
 /// An older ledger has no `declinedAt`; one with it round-trips in the same schema.
 #[test]
 fn declined_at_is_optional_in_the_ledger() {

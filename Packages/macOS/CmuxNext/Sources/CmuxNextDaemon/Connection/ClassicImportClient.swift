@@ -137,9 +137,13 @@ public struct ClassicImportReply: Decodable, Sendable {
     public var preview: Preview?
     /// Whether the classic app that saved `source` is open now and may still save.
     public var classicRunning: Bool
+    /// This app is the classic app whose save is read, updated in place (cmux 2.0 under `com.cmuxterm.app` after
+    /// Sparkle replaced classic stable): the save is the person's own data from before the update, so the launch's
+    /// run migrates it, settings included, without asking (`Finder::in_place`, `plan::decision_for`).
+    public var inPlace: Bool
 
     enum CodingKeys: String, CodingKey {
-        case ledger, available, alreadyImported = "already_imported", observed, settingsOnly = "settings_only", decision, source, backups, error, plan, preview, classicRunning = "classic_running"
+        case ledger, available, alreadyImported = "already_imported", observed, settingsOnly = "settings_only", decision, source, backups, error, plan, preview, classicRunning = "classic_running", inPlace = "in_place"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -156,6 +160,7 @@ public struct ClassicImportReply: Decodable, Sendable {
         plan = try container.decodeIfPresent(ClassicMigrationPlan.self, forKey: .plan)
         preview = try container.decodeIfPresent(Preview.self, forKey: .preview)
         classicRunning = try container.decodeIfPresent(Bool.self, forKey: .classicRunning) ?? false
+        inPlace = try container.decodeIfPresent(Bool.self, forKey: .inPlace) ?? false
     }
 
     /// The classic bundle id that saved `source`.

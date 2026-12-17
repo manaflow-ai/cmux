@@ -17,7 +17,8 @@ use cmux_classic_import::plan::Mode;
 
 const BUNDLE: &str = "com.cmuxterm.app";
 
-struct Home(PathBuf);
+/// A test home, and the classic session file name its save is in.
+struct Home(PathBuf, &'static str);
 
 impl Drop for Home {
     fn drop(&mut self) {
@@ -31,7 +32,7 @@ impl Home {
     }
 
     fn session(&self) -> PathBuf {
-        self.0.join("Library/Application Support/cmux/session-com.cmuxterm.app.json")
+        self.0.join("Library/Application Support/cmux").join(self.1)
     }
 
     fn ledger(&self) -> PathBuf {
@@ -46,14 +47,26 @@ impl Home {
 }
 
 /// A home whose classic stable saved the fixture session (two windows, two
-/// groups, a duplicate key and a Cloud VM workspace).
+/// groups, a duplicate key and a Cloud VM workspace): this app's own channel,
+/// so the app is that classic, updated in place.
 fn home(with_session: bool) -> Home {
+    home_saved_as("session-com.cmuxterm.app.json", with_session)
+}
+
+/// A home whose classic nightly saved the fixture session: another app's save
+/// than this one (`com.cmuxterm.app`), so it is not an update in place and the
+/// launch asks first.
+fn home_beside(with_session: bool) -> Home {
+    home_saved_as("session-com.cmuxterm.app.nightly.json", with_session)
+}
+
+fn home_saved_as(session: &'static str, with_session: bool) -> Home {
     let mut bytes = [0u8; 8];
     getrandom::fill(&mut bytes).unwrap();
     let suffix = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let dir = std::env::temp_dir().join(format!("cmux-classic-import-{suffix}"));
     std::fs::create_dir_all(&dir).unwrap();
-    let home = Home(dir.canonicalize().unwrap());
+    let home = Home(dir.canonicalize().unwrap(), session);
     if with_session {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../tests/fixtures/classic-to-next/session-groups.json");
@@ -290,7 +303,7 @@ fn a_first_launch_plans_records_and_a_relaunch_makes_nothing() {
 #[test]
 fn first_contact_while_cmux_next_was_in_use_records_classic_as_seen() {
     let mux = Mux::new_for_test("classic-import-baseline", SurfaceOptions::default());
-    let home = home(true);
+    let home = home_beside(true);
     let probe =
         || checked_ok(&mux, &home, "classic_import.plan", json!({"mode": "automatic"}), None);
     let offer = probe();
@@ -567,7 +580,7 @@ fn a_damaged_ledger_stops_every_automatic_run_until_a_manual_import() {
 #[test]
 fn a_launchs_no_stands_until_a_manual_run() {
     let mux = Mux::new_for_test("classic-import-decline", SurfaceOptions::default());
-    let home = home(true);
+    let home = home_beside(true);
     let first = plan(&mux, &home, Mode::Automatic);
     assert_eq!(first["decision"], json!({"decision": "first_run"}));
     // First contact: the No is recorded with the save the preview showed.
@@ -604,6 +617,65 @@ fn a_launchs_no_stands_until_a_manual_run() {
     );
     record(&mux, &home, json!({"event": "finish"}), "empty-finish");
     assert!(home.ledger_json().get("declinedAt").is_none());
+}
+
+/// The 2.0.0 update (cmux 2.0 replacing classic stable under `com.cmuxterm.app`,
+/// reported by people who thought it wiped their sessions and settings): this
+/// app's own classic save migrates with no question. The probe says `in_place`,
+/// and neither the No 2.0.0 recorded on its "Not Now" nor the baseline it
+/// recorded when its tree already had a workspace holds the save back: both
+/// read `merge`, and the plan brings every workspace. A save of another classic
+/// app than this one still asks, and its No stands.
+#[test]
+fn an_update_in_place_migrates_without_asking_even_after_a_no() {
+    let mux = Mux::new_for_test("classic-import-in-place", SurfaceOptions::default());
+    let home = home(true);
+    let probe =
+        || checked_ok(&mux, &home, "classic_import.plan", json!({"mode": "automatic"}), None);
+    let offer = probe();
+    assert_eq!(offer["in_place"], true, "{offer}");
+    assert_eq!(offer["decision"], json!({"decision": "first_run"}));
+    let first = plan(&mux, &home, Mode::Automatic);
+    assert_eq!(first["in_place"], true);
+    assert_eq!(keys(&first).len(), 4, "{first}");
+
+    // 2.0.0 asked after onboarding; its Not Now recorded a No.
+    record(&mux, &home, json!({"event": "decline", "source": first["source"]}), "no");
+    assert!(home.ledger_json()["declinedAt"].is_f64());
+    assert_eq!(probe()["decision"], json!({"decision": "merge"}));
+    let after_no = plan(&mux, &home, Mode::Automatic);
+    assert_eq!(after_no["decision"], json!({"decision": "merge"}));
+    assert_eq!(keys(&after_no).len(), 4, "{after_no}");
+    run(&mux, &home, &after_no, "in-place");
+    assert!(home.ledger_json().get("declinedAt").is_none());
+    // Done once: a relaunch makes nothing again.
+    assert_eq!(
+        plan(&mux, &home, Mode::Automatic)["decision"],
+        json!({"decision": "skip", "reason": "unchanged"})
+    );
+
+    // 2.0.0's baseline (a tree that already had a workspace) left the save as seen, not brought.
+    let baseline = home_saved_as("session-com.cmuxterm.app.json", true);
+    let offer =
+        checked_ok(&mux, &baseline, "classic_import.plan", json!({"mode": "automatic"}), None);
+    record(&mux, &baseline, json!({"event": "baseline", "observed": offer["observed"]}), "base");
+    let again =
+        checked_ok(&mux, &baseline, "classic_import.plan", json!({"mode": "automatic"}), None);
+    assert_eq!(again["decision"], json!({"decision": "merge"}), "{again}");
+    assert_eq!(keys(&plan(&mux, &baseline, Mode::Automatic)).len(), 4);
+
+    // Classic nightly's save is another app's: not in place, and its No stands.
+    let beside = home_beside(true);
+    let offer =
+        checked_ok(&mux, &beside, "classic_import.plan", json!({"mode": "automatic"}), None);
+    assert_eq!(offer["in_place"], false, "{offer}");
+    let first = plan(&mux, &beside, Mode::Automatic);
+    assert_eq!(first["in_place"], false);
+    record(&mux, &beside, json!({"event": "decline", "source": first["source"]}), "beside-no");
+    assert_eq!(
+        plan(&mux, &beside, Mode::Automatic)["decision"],
+        json!({"decision": "skip", "reason": "declined"})
+    );
 }
 
 /// Every plan says whether the classic app that saved it is open now: its
@@ -852,7 +924,9 @@ fn classic_import_replies_match_the_embedded_catalog() {
     );
     assert_eq!(empty["classic_running"], false, "{empty}");
 
-    let home = home(true);
+    // Another channel's save: the launch asks, and its decline is recorded (in place: see
+    // `an_update_in_place_migrates_without_asking_even_after_a_no`).
+    let home = home_beside(true);
     let probe = checked_ok(&mux, &home, "classic_import.plan", json!({"mode": "automatic"}), None);
     assert_eq!(probe["available"], true);
     assert!(probe["plan"].is_null() && probe["preview"].is_null() && probe["source"].is_null());

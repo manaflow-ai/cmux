@@ -60,6 +60,29 @@ pub enum Decision {
     Skip(SkipReason),
 }
 
+/// [`decision`] for a build that may be the classic app it reads, updated in
+/// place ([`crate::source::Finder::in_place`]). Its save is the person's own
+/// data from before the update, so it migrates without a question: a No a
+/// build recorded when it still asked (2.0.0's "Not Now") does not stand,
+/// and the run brings what that No left behind.
+pub fn decision_for(
+    load: &Load,
+    source: Option<&Source>,
+    classic_running: bool,
+    in_place: bool,
+) -> Decision {
+    match decision(load, source, classic_running) {
+        Decision::Skip(SkipReason::Declined) if in_place => {
+            if classic_running {
+                Decision::Skip(SkipReason::ClassicRunning)
+            } else {
+                Decision::Merge
+            }
+        }
+        decided => decided,
+    }
+}
+
 /// Whether an automatic run starts, from what the ledger file held, the save
 /// that would be read (none when classic has none) and whether classic runs.
 pub fn decision(load: &Load, source: Option<&Source>, classic_running: bool) -> Decision {

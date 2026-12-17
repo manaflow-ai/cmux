@@ -97,6 +97,18 @@ impl Finder {
         self.channels_by_recency().into_iter().next()
     }
 
+    /// Whether this build is the classic app it reads, updated in place: its
+    /// bundle id is exactly a classic channel (cmux 2.0 under `com.cmuxterm.app`
+    /// after Sparkle replaced classic stable, NIGHTLY under
+    /// `com.cmuxterm.app.nightly`), and that channel saved last. The save is
+    /// then this app's own data, from before the update. A cmux NEXT installed
+    /// beside classic (`com.cmuxterm.app.nightly.cmux-next`) or a build reading
+    /// another channel's save is not. File metadata only: nothing is opened.
+    pub fn in_place(&self) -> bool {
+        let Some(own) = self.own_bundle_id.as_deref() else { return false };
+        CHANNELS.contains(&own) && self.channel() == Some(own)
+    }
+
     /// Every channel classic saved, the newest save first; equal times put
     /// this build's own channel first, then stable before nightly, rc and
     /// staging. A channel whose session file is gone still counts by its
