@@ -9,6 +9,7 @@ import Testing
 /// pairing seal for two launches after a nightly update (`errSecMissingEntitlement`, then the login
 /// Keychain's `errSecAuthFailed`), each read as "the list was tampered with", so every phone had to be
 /// allowed again; and any session that ended by itself ran the sign-out path that forgets every phone.
+/// Since 2026-12-17 (Aziz) the person's own sign-out keeps the account's phones too.
 @Suite(.timeLimit(.minutes(1))) struct PairedPhonesStayTrustedTests {
     nonisolated static let phone = MobileHostPairRequest(phoneDeviceID: "phone-a", name: "iPhone",
                                              identityKey: "04" + String(repeating: "aa", count: 64),
@@ -165,7 +166,7 @@ import Testing
         let store = await Self.launch(directory, seal: seal)
         try await store.change(for: "u") { $0.approve(Self.phone, at: Date(timeIntervalSince1970: 5)) }
 
-        store.forgetForSignOut()
+        store.revokeForSignOut()
         #expect(store.current == nil && !store.trusts(Self.phone), "nothing is trusted or asked about while the sign-out runs")
         store.select(userID: nil)
         #expect(store.current == nil && !store.trusts(Self.phone), "signed out, no phone is trusted")
@@ -176,7 +177,7 @@ import Testing
         #expect(relaunched.current?.decision(for: Self.phone) == .trusted, "a relaunch after the sign-out asked about the phone again")
 
         // Another account never sees the first account's phones, in this run or after a relaunch.
-        store.forgetForSignOut()
+        store.revokeForSignOut()
         store.select(userID: nil)
         store.select(userID: "other")
         await store.reload()
@@ -192,7 +193,7 @@ import Testing
         #expect(store.trusts(Self.phone))
         store.forget(id: Self.phone.phoneDeviceID, transport: Self.phone.transport)
         #expect(!store.trusts(Self.phone))
-        store.forgetForSignOut()
+        store.revokeForSignOut()
         store.select(userID: nil)
         store.select(userID: "u")
         await store.reload()
@@ -305,20 +306,26 @@ import Testing
         #expect(next.current?.decision(for: Self.newPhone) != .denied, "the phone allowed while the Keychain refused is refused silently")
     }
 
-    /// Review of #36157: nothing read or removed while the person's sign-out runs brings the list back.
+    /// Review of #36157: nothing read or removed while the person's sign-out runs brings the list back
+    /// early; the next sign-in of the same account reads it again, the removal made meanwhile kept.
     @Test func noListComesBackWhileTheSignOutRuns() async throws {
         let directory = Self.directory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let seal = MobileHostMemoryPairingSeal()
         let store = await Self.launch(directory, seal: seal)
         try await store.change(for: "u") { $0.approve(Self.phone, at: Date(timeIntervalSince1970: 5)) }
-        store.forgetForSignOut()
+        store.revokeForSignOut()
         store.forget(id: Self.newPhone.phoneDeviceID)
         await store.reload()
         #expect(store.current == nil)
         await #expect(throws: (any Error).self) {
             try await store.change(for: "u") { $0.approve(Self.newPhone, at: Date()) }
         }
+        #expect(!store.trusts(Self.phone))
+        store.select(userID: nil)
+        store.select(userID: "u")
+        await store.reload()
+        #expect(store.trusts(Self.phone) && !store.trusts(Self.newPhone), "the same account's list did not come back at its sign-in")
     }
 
     /// Two dev builds on one Cloud backend keep their state under one storage namespace folder
