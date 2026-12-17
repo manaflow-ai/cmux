@@ -312,17 +312,25 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
     /// panel where the hand has it.
     public func place(_ panel: ChiefPanel, in bounds: CGRect, gap: CGFloat) -> CGRect {
         let size = bounds.size
-        var (rect, stage) = panel.split(CGRect(origin: .zero, size: size))
+        let stage = Self.stageArea(beside: panel, in: size, gap: gap)
+        let rect = panel.dockedEdge == nil ? panel.floatingFrame.rect(in: size, minimum: leastFloating) : panel.split(CGRect(origin: .zero, size: size)).panel
+        guard press == nil, !inLauncher else { return stage } // in its own window, the window places it
+        expanded = CGRect(x: rect.minX, y: size.height - rect.maxY, width: rect.width, height: rect.height).integral
+        applyShape()
+        return stage
+    }
+
+    /// The stage's area beside `panel` in `size` (y down), `gap` from a docked one; all of it under a floating one.
+    /// Pure: `place(_:in:gap:)` answers this, and the window reads it before it shows a workspace.
+    public static func stageArea(beside panel: ChiefPanel, in size: CGSize, gap: CGFloat) -> CGRect {
+        var stage = panel.split(CGRect(origin: .zero, size: size)).stage
         switch panel.dockedEdge {
         case .left?: stage = CGRect(x: stage.minX + gap, y: stage.minY, width: max(0, stage.width - gap), height: stage.height)
         case .right?: stage.size.width = max(0, stage.width - gap)
         case .top?: stage = CGRect(x: stage.minX, y: stage.minY + gap, width: stage.width, height: max(0, stage.height - gap))
         case .bottom?: stage.size.height = max(0, stage.height - gap)
-        case nil: rect = panel.floatingFrame.rect(in: size, minimum: leastFloating)
+        case nil: break
         }
-        guard press == nil, !inLauncher else { return stage } // in its own window, the window places it
-        expanded = CGRect(x: rect.minX, y: size.height - rect.maxY, width: rect.width, height: rect.height).integral
-        applyShape()
         return stage
     }
 

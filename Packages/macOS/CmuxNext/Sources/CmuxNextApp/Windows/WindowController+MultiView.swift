@@ -52,16 +52,12 @@ extension WindowController {
             return setOnScreen([])
         }
         dockState.revealIfSelectionChanged(shown, in: &docks)
-        let stage = docks.isEmpty ? shown : docks.stage(focused: shown, previous: state.stageWorkspaceID,
-                                                         recency: state.workspaceRecency, listed: members)
+        let (stage, set) = stageAndSet(shown: shown, docks: docks, members: members, multi: multi, alive: alive)
         if docking, state.docks != docks || state.stageWorkspaceID != (docks.isEmpty ? nil : stage) {
             state.docks = docks
             state.stageWorkspaceID = docks.isEmpty ? nil : stage
             services.windows.recordSaver.stateDidChange(state)
         }
-        let set = multi ? state.viewSet.flatMap { stage.map($0.contains) == true ? $0 : nil }?
-            .pruned { $0 == stage || alive($0) }
-            .flatMap { $0.ids.count > 1 ? $0 : nil } : nil
         if state.viewSet != set {
             state.viewSet = set
             services.windows.recordSaver.stateDidChange(state)
@@ -115,6 +111,45 @@ extension WindowController {
             }
         }
         setOnScreen(Set(views.keys))
+    }
+
+    /// The stage's workspace and the `sidebar.multiView` set sharing the stage, for `shown` focused among `docks`
+    /// (W5): `arrangeOnScreen` and `arrangedFrame(of:)` read the same answer.
+    private func stageAndSet(shown: String, docks: WindowDocks, members: [String], multi: Bool,
+                             alive: (String) -> Bool) -> (stage: String?, set: WorkspaceViewSet?) {
+        let stage = docks.isEmpty ? shown : docks.stage(focused: shown, previous: state.stageWorkspaceID,
+                                                         recency: state.workspaceRecency, listed: members)
+        let set = multi ? state.viewSet.flatMap { stage.map($0.contains) == true ? $0 : nil }?
+            .pruned { $0 == stage || alive($0) }
+            .flatMap { $0.ids.count > 1 ? $0 : nil } : nil
+        return (stage, set)
+    }
+
+    /// The frame (content host coordinates) the arrangement gives the shown workspace's `view` once it shows: its
+    /// dock's, its share of the stage, or the stage beside the docks and the Chief panel; nil when it fills the host.
+    /// The root sizes the incoming workspace with it before its reveal (`WindowRootView.show`), so a switch with a
+    /// Dock open never lays the workspace out, nor draws a frame of it, at the full width first (`arrangeOnScreen`
+    /// runs after the root's swap). Reads the state the arrangement reads and changes none of it.
+    func arrangedFrame(of view: NSView) -> CGRect? {
+        guard let content, view === content.contentView else { return nil }
+        let shown = content.workspace.id
+        let multi = SidebarTunables.multiViewOn, docking = LayoutTunables.dockedWorkspaces.value
+        let panel = chiefPanelBelongsOnScreen ? state.chiefPanel : nil
+        guard multi || docking || panel != nil else { return nil }
+        let members = services.windows.registry.members(of: state.id)
+        let listed = Set(members)
+        let alive = { (id: String) in id == shown || (listed.contains(id) && self.services.machines.workspace(id: id) != nil) }
+        var docks = docking ? state.docks : WindowDocks()
+        let home = frameHome
+        docks.prune { alive($0) && $0 != home }
+        if shown != dockState.lastArrangedShownID { _ = docks.reveal(shown) } // `revealIfSelectionChanged`, unrecorded
+        let (stage, set) = stageAndSet(shown: shown, docks: docks, members: members, multi: multi, alive: alive)
+        guard set != nil || !docks.visible.isEmpty || panel != nil else { return nil }
+        let bounds = root.contentHost.bounds, gap = Self.multiViewGap
+        let area = panel.map { ChiefPanelView.stageArea(beside: $0, in: bounds.size, gap: gap) } ?? CGRect(origin: .zero, size: bounds.size)
+        let placement = root.rightDockMotion.placement(docks, geometry: WindowFrameGeometry(gap: gap), in: area)
+        return placement.viewFrames(stageID: stage, stageFrames: set?.frames(in: placement.stage, gap: gap), hostHeight: bounds.height)
+            .first { $0.id == shown }?.frame
     }
 
     /// A sidebar workspace dropped on `edge` of a pane of a shown workspace (`WorkspaceDropTarget.beside`), the one
