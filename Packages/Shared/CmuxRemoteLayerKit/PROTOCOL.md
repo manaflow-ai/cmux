@@ -622,9 +622,11 @@ is gone.
 
 A helper may ask for more while it runs. It sends `accessRequest` with an `id` of its own and the level it wants.
 cmux shows the person its card and answers with an `access` message: `request` is that `id`, and `answer` is
-`granted`, `declined`, `timed_out` (no one answered), or `refused` (cmux did not ask). The message's `access` is the
-level in effect after the answer. A later cmux answers it: this one may skip the message, so do not wait on the
-answer forever. Narrowing is never asked for this way.
+`granted`, `declined`, `timed_out` (no one answered), or `refused`. The message's `access` is the level in effect at
+that moment. A request for a level the helper already has is answered `granted`, with no card. cmux refuses, with no
+card, a helper the person has not added, one in Preview, one reached by its socket, one whose `Info.plist` does not
+state the level, and one whose code is not sealed. An older cmux skips the message, so do not wait on the answer
+forever. Narrowing is never asked for this way.
 
 ```json
 {"t":"hello","version":1,"geometry":{},"appearance":{},"focused":true,"active":true,"cmux":{"api":1,"access":"none"}}
@@ -686,7 +688,7 @@ for try await event in helper.cmux.events(["workspace"]) {
 `requestAccess` returns at once when the helper already has that much, when no pane is connected, and with an older
 cmux. Otherwise it waits for cmux's answer and returns the level in effect then: a declined request returns the level
 as it was. It also returns when the pane closes, when cmux gives that much another way, and after about three minutes
-without an answer (a cmux that does not answer the message yet). It never changes the level itself.
+without an answer (an older cmux, which skips the message). It never changes the level itself.
 
 `call` and `run` never block the main thread. Both pass through to this cmux's control methods and command line, and
 are exactly as stable as those are: the SDK versions how a helper reaches cmux, not the commands. Revoking takes
