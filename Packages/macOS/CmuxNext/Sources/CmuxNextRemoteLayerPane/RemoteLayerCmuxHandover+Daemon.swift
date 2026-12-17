@@ -1,6 +1,6 @@
 public import CmuxNextControl
 public import CmuxNextDaemon
-import Foundation
+public import Foundation
 
 nonisolated extension RemoteLayerCmuxHandover {
     /// The handover a running app uses. `link`: the app's connection to its local terminal daemon, which is told each
