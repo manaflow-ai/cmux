@@ -135,6 +135,55 @@ test("a pull request chip in a reply opens the same card", async () => {
   host.done();
 });
 
+test("a rendered pull request chip primes cached header data before hover", async () => {
+  const { act } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { UiProvider } = await import("../src/ui/UiProvider");
+  const { UrlChip } = await import("../src/agent-session/acpmux/chips/LinkChips");
+  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const { pullRequestAnswer, resetPullRequestStore } =
+    await import("../src/agent-session/acpmux/chips/pullRequestStore");
+  const { resetLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
+  const cached = {
+    ...answer,
+    pullRequest: { ...answer.pullRequest, title: "cached header", state: "merged" },
+    fetchedAt: 1,
+    reading: false,
+  };
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  resetPullRequestStore();
+  resetLinkStore();
+  setChipHost(async (method, params) => {
+    calls.push({ method, params });
+    return method === "pr.inspect" && params.cached ? cached : undefined;
+  });
+  const element = dom.window.document.getElementById("root")!;
+  const root = createRoot(element);
+  const started = performance.now();
+  await act(async () =>
+    root.render(
+      <UiProvider container={element}>
+        <UrlChip href={URL}>manaflow-ai/leo-workspace#634</UrlChip>
+      </UiProvider>,
+    ),
+  );
+  await act(async () => new Promise((resolve) => setImmediate(resolve)));
+  const headerAt = performance.now();
+  expect(calls.some((call) => call.method === "pr.inspect" && call.params.cached === true)).toBe(true);
+  expect(pullRequestAnswer(URL)?.pullRequest?.title).toBe("cached header");
+  expect(headerAt - started).toBeLessThan(300);
+
+  await act(async () => element.querySelector<HTMLElement>("a.cv-chip")!.focus());
+  await act(async () => new Promise((resolve) => setImmediate(resolve)));
+  const card = element.querySelector<HTMLElement>(".cv-link-preview.acpmux-pr-card")!;
+  expect(card.querySelector(".cv-link-preview__site")?.textContent).toBe("cached header");
+  expect(card.querySelector('.acpmux-pr-card__glyph[data-state="merged"]')).not.toBeNull();
+  expect(card.querySelectorAll("[data-placeholder]")).toHaveLength(0);
+  console.info(`pr-hover-card timing: cached header ${Math.round(headerAt - started)}ms`);
+  await act(async () => root.unmount());
+  setChipHost(undefined);
+});
+
 test("an inline link opens the same card: favicon, page title, host, the address with its secrets masked", async () => {
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
