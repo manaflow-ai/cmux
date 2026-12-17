@@ -1247,7 +1247,7 @@ public struct WorkspacesList: View {
     func menuHeader(_ ws: Workspace, macName: String, offline: Bool, reason: MacOfflineReason? = nil) -> String {
         var parts = [macName]
         if !ws.place.isEmpty { parts.append(ws.place) }
-        if offline { parts.append(reason?.detail ?? "Offline") }
+        if offline { parts.append(reason?.detail ?? WorkspaceMenuText.offline) }
         return parts.joined(separator: " · ")
     }
 

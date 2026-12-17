@@ -15,7 +15,7 @@ public struct ChiefMessageAbout: Identifiable, Hashable, Sendable {
 
     /// The menus' title for it: it opens Chief with the link in its message box (Aziz,
     /// 2026-12-06: say that it goes to Chief and references the tab there; was "Send Message…").
-    public static let menuTitle = "Mention in Chief…"
+    public static var menuTitle: String { String(localized: "mobile.workspaces.menu.mentionInChief", defaultValue: "Mention in Chief…", bundle: .module) }
 
     public init(title: String, link: String, macID: String) {
         self.title = title
