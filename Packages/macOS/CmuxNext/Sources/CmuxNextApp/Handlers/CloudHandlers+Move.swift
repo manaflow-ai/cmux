@@ -43,7 +43,7 @@ extension CloudHandlers {
     /// supplies the scoped tab and destination and reports the CLI's structured answer to action callers.
     static func bindCloudMove(into registry: ActionRegistry, context: AppActionContext) {
         let services = context.services
-        let call = CloudCLICall(cli: services.bundledCLI)
+        let move = CloudMoveCLI(cli: services.bundledCLI)
 
         registry.bindEffect("cloudMove") { invocation in
             guard let (tab, _) = context.daemonTab(invocation) else { return .done }
@@ -59,8 +59,9 @@ extension CloudHandlers {
             guard let acpmux = QuitAgents.environment(services) else { return .refused(SSHChatMoveStrings.failed) }
             let environment = CloudMachineIO.childEnvironment().merging(acpmux.childEnvironment) { _, value in value }
             let key = services.agentTabs.tabKey(of: tab)
+            // action-wait-allow: the Rust move owns the transfer and readback in another process; no local tab state can show its result before the CLI answers
             return .waiting(.externalProcess) {
-                await Self.runCloudMove(call: call, arguments: ["cloud", "move", "--target", "tab:\(key.key)", "--machine", "machine:\(machine)"],
+                await Self.runCloudMove(move: move, arguments: ["cloud", "move", "--target", "tab:\(key.key)", "--machine", "machine:\(machine)"],
                                         environment: environment, label: "cloud move")
             }
         }
@@ -73,40 +74,26 @@ extension CloudHandlers {
             guard let acpmux = QuitAgents.environment(services) else { return .refused(SSHChatMoveStrings.failed) }
             let environment = CloudMachineIO.childEnvironment().merging(acpmux.childEnvironment) { _, value in value }
             let key = services.agentTabs.tabKey(of: tab)
+            // action-wait-allow: the Rust bring-back owns the transfer and readback in another process; no local tab state can show its result before the CLI answers
             return .waiting(.externalProcess) {
-                await Self.runCloudMove(call: call, arguments: ["cloud", "bring-back", "--target", "tab:\(key.key)"],
+                await Self.runCloudMove(move: move, arguments: ["cloud", "bring-back", "--target", "tab:\(key.key)"],
                                         environment: environment, label: "cloud bring-back")
             }
         }
     }
 
-    private static func runCloudMove(_ call: CloudCLICall, arguments: [String], environment: [String: String]?, label: String) async -> ActionWorkFailure? {
+    private static func runCloudMove(move: CloudMoveCLI, arguments: [String], environment: [String: String]?, label: String) async -> ActionWorkFailure? {
         do {
-            let answer = try await call.run(arguments, stdin: Data(), timeout: .seconds(1_560), environment: environment)
-            return cloudFailure(answer, label: label)
-        } catch let failure as ActionWorkFailure {
-            return failure
+            try await move.run(arguments, environment: environment, label: label)
+            return nil
+        } catch let failure as CloudMoveCLI.Failure {
+            var result = ActionWorkFailure(failure.reason, mayHaveApplied: failure.mayHaveApplied)
+            result.code = failure.code
+            result.details = failure.details
+            return result
         } catch {
             return ActionWorkFailure("\(label) failed: \(error)", mayHaveApplied: true)
         }
-    }
-
-    private static func cloudFailure(_ data: Data, label: String) -> ActionWorkFailure? {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return ActionWorkFailure("\(label) returned invalid JSON", mayHaveApplied: true)
-        }
-        if root["ok"] as? Bool == true { return nil }
-        let error = root["error"] as? [String: Any] ?? root
-        let code = (error["code"] as? String) ?? (root["code"] as? String)
-        let message = (error["message"] as? String)
-            ?? (root["message"] as? String)
-            ?? (root["error"] as? String)
-        guard code != nil || message != nil || root["ok"] as? Bool == false else { return nil }
-        let detailsObject = (error["details"] as? [String: Any]) ?? (root["details"] as? [String: Any]) ?? [:]
-        let details = detailsObject.reduce(into: [String: String]()) { result, item in
-            if !(item.value is NSNull) { result[item.key] = String(describing: item.value) }
-        }
-        return ActionWorkFailure(code: code ?? "cloud_move_failed", reason: message ?? "\(label) failed", details: details)
     }
 
     /// Move to SSH Machine (`agent.moveToMachine`): a started chat to a machine added over SSH, between
