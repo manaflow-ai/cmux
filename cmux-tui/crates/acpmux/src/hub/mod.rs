@@ -51,11 +51,11 @@ pub(crate) mod audit_log;
 // A foreground shell still running after five minutes goes to the background (Claude Code).
 mod auto_background;
 // Idle chats leave this machine on their own while it stays over budget (`autoEvacuate`).
-pub(crate) mod auto_evacuate;
-pub(crate) mod auto_resume;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "abi_hello_tests.rs"]
 mod abi_hello_tests;
+pub(crate) mod auto_evacuate;
+pub(crate) mod auto_resume;
 // Chats settle alone: a merged or closed PR, idle days
 pub(crate) mod auto_settle;
 mod away_recap;

@@ -130,7 +130,8 @@ fn every_in_tree_hello_carries_the_abi() {
 
 #[test]
 fn meta_reads_as_this_build() {
-    let hello = json!({"clientInfo": {"name": "acpmux-watchdog"}, "_meta": crate::abi_hello::meta()});
+    let hello =
+        json!({"clientInfo": {"name": "acpmux-watchdog"}, "_meta": crate::abi_hello::meta()});
     let read = crate::abi_hello::read(&hello);
     assert_eq!(read.abi, Some(crate::protocol::ABI));
     assert_eq!(read.build.as_deref(), Some(crate::hub::build()));
