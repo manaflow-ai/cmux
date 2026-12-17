@@ -9,7 +9,7 @@ public import Foundation
 ///   straight back into NEXT.
 /// - `next`: classic's Try cmux NEXT wrote it. Classic then reads NEXT's feed for its channel
 ///   (``UpdateFeedResolver/Channel/nextEditionFeedURL(architecture:)``, stable only) and updates into NEXT; a check that finds no NEXT
-///   update drops the choice again (``UpdateDriver/settleEditionChoice()``). NEXT does not offer to go back
+///   update drops the choice again (``UpdateDriver/settleEditionChoice(checkFailed:)``). NEXT does not offer to go back
 ///   on its first launch.
 /// - absent: the person never chose; classic follows its own feed (which may offer NEXT).
 ///
@@ -29,14 +29,28 @@ public struct EditionPreference {
         self.defaults = defaults
     }
 
+    /// Failed checks in a row a `next` choice survives before classic goes back to its own feed.
+    public static let failedChecksAllowed = 3
+    static let failedChecksKey = "cmux.edition.nextFailedChecks"
+
     /// The person's choice, or nil when they made none.
     public var current: String? {
         defaults.string(forKey: Self.key)
     }
 
-    /// Records `value` as the person's choice, or clears it with nil.
+    /// Records `value` as the person's choice, or clears it with nil; either starts the failed-check count over.
     public func set(_ value: String?) {
         if let value { defaults.set(value, forKey: Self.key) } else { defaults.removeObject(forKey: Self.key) }
+        defaults.removeObject(forKey: Self.failedChecksKey)
+    }
+
+    /// Update checks in a row that failed while the choice was `next`.
+    var failedChecks: Int {
+        defaults.integer(forKey: Self.failedChecksKey)
+    }
+
+    func recordFailedChecks(_ count: Int) {
+        defaults.set(count, forKey: Self.failedChecksKey)
     }
 
     /// A classic release: its version is 0.x (every cmux NEXT release is 1.0 or later).
