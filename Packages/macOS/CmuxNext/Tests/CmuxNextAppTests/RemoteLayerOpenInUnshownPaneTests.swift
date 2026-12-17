@@ -17,7 +17,7 @@ struct RemoteLayerOpenInUnshownPaneTests {
             let shown = window.state.workspaceID
             let workspaceKey = WorkspaceKey.generate()
             _ = try await WorkspaceCreation.create(workspaceKey, name: "unshown", on: connection, repair: services.emptyWorkspaces) { workspace in
-                try await connection.createTerminal(in: workspace, cwd: nil)
+                try await WorkspaceCreation.firstTerminal(in: workspace, cwd: nil, on: connection)
             }
             let pane = try #require(await services.daemon.store.firstPane(mirroring: workspaceKey))
             #expect(services.paneController(for: pane) == nil, "no window shows the new workspace")
