@@ -140,6 +140,29 @@ export function cloudMachineRows(
     destructive: true,
     onSelect: run("cloudMachine.delete"),
   };
+  // A cmux Cloud classic VM has no Pause or Delete here (the Cloud page keeps it read-only): Resume while paused,
+  // Open terminal while it runs. Its Move to cmux Cloud is the machine list's (classicCloud.ts).
+  if (machine.classic) {
+    if (machine.stage === "paused")
+      return [
+        {
+          key: "resumeMachine",
+          label: t("chatMenu.resumeMachine"),
+          icon: "action.resume",
+          onSelect: run("cloudMachine.resume"),
+        },
+      ];
+    if (machine.stage === "ready")
+      return [
+        {
+          key: "openClassicTerminal",
+          label: t("computer.openTerminal"),
+          icon: "tab.terminal",
+          onSelect: run("cloudMachine.open"),
+        },
+      ];
+    return [];
+  }
   if (machine.stage === "ready") {
     return [
       {

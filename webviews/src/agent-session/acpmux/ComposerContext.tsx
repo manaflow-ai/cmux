@@ -43,7 +43,9 @@ import {
   freshCloudMachine,
   useCloudLastSeenAt,
   cloudMachineRowId,
+  useClassicMove,
 } from "./cloudMachines";
+import { classicPrimaryAction, classicRowActions, runClassicAction, type ClassicActionKind } from "./classicCloud";
 import {
   environmentReady,
   environmentPickable,
@@ -372,6 +374,10 @@ export function ComposerContext({
   const pageGitHub = useGitHubPicker();
   const github = githubSeam ?? pageGitHub;
   const shownMachines = cloudMachines ?? accountMachines;
+  // The account's move of its cmux Cloud classic VMs (classicCloud.ts): their rows' Move to cmux Cloud follows it.
+  const classicMove = useClassicMove();
+  // A classic row's action, as this render would run it (set below, once runMode and Cloud v2 are known).
+  const classicRun = useRef<(kind: ClassicActionKind, machine: CloudMachine) => void>(() => undefined);
   // The kept list's age (cloudMachines.ts lastSeenAt): only the app's list has one, not a seam's.
   const cloudOn = useReleaseFlag("cloudRelease");
   const accountLastSeenAt = useCloudLastSeenAt();
@@ -403,8 +409,21 @@ export function ComposerContext({
       return listed.filter((row) => row.kind !== "cloud" || (!newChat && row.id === computerId(summaryPlace)));
     if (!newChat) return listed;
     const detail = t(CONTEXT_LABELS.cloud);
+    // A cmux Cloud classic VM runs no chat: its row lists its own actions (Move to cmux Cloud, Open terminal, Resume).
     return withCloudMachines(listed, shownMachines, peers, computerId(summaryPlace)).map((row) =>
-      isCloudMachineRow(row) ? { ...row, detail } : row,
+      isCloudMachineRow(row)
+        ? {
+            ...row,
+            detail,
+            ...(row.cloudMachine.classic
+              ? {
+                  actions: classicRowActions(row.cloudMachine, classicMove, t, (kind, machine) =>
+                    classicRun.current(kind, machine),
+                  ),
+                }
+              : {}),
+          }
+        : row,
     );
   }, [
     summaryPlace,
@@ -421,6 +440,7 @@ export function ComposerContext({
     shownMachines,
     t,
     cloudOn,
+    classicMove,
   ]);
   // On open, and every few seconds while open: re-read acpmux's peers and, for a new chat, the app's Cloud
   // machines. A menu with connect rows also reads the Cloud account, so Sign in goes away once signed in
@@ -811,8 +831,25 @@ export function ComposerContext({
     : undefined;
   // An account Cloud machine acpmux does not list runs its machine action (resume or open); the chat cannot start until acpmux links it.
   // The pick waits (`waiting`): the control shows the machine as starting and the chat moves once its row is ready: one pick, not three.
+  // A classic row's action: a move that ends with one new cmux Cloud machine Cloud v2 lists makes it this new chat's
+  // machine (Cloud picked), as a pick of its row would; several leave the list for the person.
+  classicRun.current = (kind, machine) => {
+    if (readOnly) return;
+    void runClassicAction(kind, machine, (pick) => {
+      if (!cloudV2) return;
+      setCloudV2MachinePick(pick);
+      runMode?.onMode("cloud");
+    });
+  };
   const pickCloudMachine = (id: string, folder?: string, home = false) => {
     const machine = computers.find((computer) => computer.id === id)?.cloudMachine;
+    // A cmux Cloud classic VM is never a chat's machine: its pick runs the row's first action (Move to cmux Cloud,
+    // else Resume or Open terminal), and the chat's machine stays as it was.
+    if (machine?.classic) {
+      const kind = classicPrimaryAction(machine, classicMove);
+      if (kind) classicRun.current(kind, machine);
+      return true;
+    }
     // A Cloud v2 machine is no acpmux peer to wait for: the pick is the next Cloud start's machine (the bridge
     // starts the chat there and wakes it if it sleeps), and Cloud is what is picked. A paused one starts waking now.
     if (machine && !readOnly && cloudV2 && isCloudV2Machine(machine.id)) {

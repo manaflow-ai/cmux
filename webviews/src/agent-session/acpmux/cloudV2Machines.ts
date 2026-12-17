@@ -276,7 +276,8 @@ export function cloudV2MachinesCall(
         // Cloud v2 decides the sizes of a v2 start: its own word replaces the current Cloud's plan.
         ...(plan ? { plan } : {}),
         loaded: true,
-        machines: rows,
+        // The app's own cmux Cloud classic VMs follow (never `known`: no v2 chat runs on one); `classicMove` rides `own`.
+        machines: [...rows, ...classicMachines(own)],
         lastSeenAt: undefined,
       };
     }
@@ -294,6 +295,15 @@ export function cloudV2MachinesCall(
       return {};
     return host(method, params);
   };
+}
+
+/// The app's own `cloudMachine.list` rows that are cmux Cloud classic VMs (`classic: true`), as it sent them. Their ids
+/// are never a v2 machine's, so their Resume, Open and Move go to the app (`host`).
+function classicMachines(own: unknown): unknown[] {
+  const machines = (own as { machines?: unknown } | null | undefined)?.machines;
+  return Array.isArray(machines)
+    ? machines.filter((machine) => (machine as { classic?: unknown } | null)?.classic === true)
+    : [];
 }
 
 /// Tests start from nothing read and nothing picked.
