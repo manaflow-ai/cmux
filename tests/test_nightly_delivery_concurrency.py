@@ -32,6 +32,9 @@ ALLOWED_SHARED: dict[tuple[str, str], str] = {
         "the scheduled 'feed' tick canaries the feed's newest build when it starts; a dispatch for one "
         "build and a pull request run have their own groups"),
     ("nightly-next-feed-watch.yml", ""): "a schedule-only watch that reads the feed when it starts",
+    ("nightly-next-update-e2e.yml", ""): (
+        "a schedule or dispatch run has a group of its own run id; only a pull request's runs share one, "
+        "per pull request, and such a run delivers nothing (it installs and updates the published Nightly)"),
     ("nightly-next-launch-smoke.yml", ""): (
         "a schedule or dispatch run has a group of its own run id; only a pull request's runs share one, "
         "per pull request, and such a run delivers nothing (it never rolls back or files)"),
@@ -45,9 +48,19 @@ ALLOWED_SHARED: dict[tuple[str, str], str] = {
         "only plain drives share it: each plans from the durable verdict to the branch tip when it starts; "
         "a fix-forward or a given tip has a group per run"),
     ("nightly.yml", ""): (
-        "every push run and promotion request is keyed by its run id; the shared lanes are the scheduled "
+        "every push run, 15-minute main tick and promotion request is keyed by its run id (decide caps main "
+        "app builds in flight); the shared lanes are the scheduled "
         "cache seed and manual fast/full dispatches, which build the branch tip when they start "
         "(test_nightly_push_runs_never_share_a_build_group)"),
+    ("nightly.yml", "decide"): (
+        "only main's app ticks (15-minute and 08:05 backstop) share it, so they decide one at a time and "
+        "each sees the build the previous one started (the 3-in-flight cap); each decides main HEAD when "
+        "it starts, so the newest waiting tick does the work of one it replaced; nothing running is "
+        "cancelled, and every other run's decide is keyed by its run id"),
+    ("nightly.yml", "decide-main"): (
+        "main's first-attempt decide with the route App read token; it shares decide's tick slot for the "
+        "same reason (one tick decides at a time, each decides main HEAD when it starts); every other "
+        "run's decide-main is keyed by its run id"),
     ("nightly.yml", "promote-nightly-next"): (
         "a promotion request builds nothing; decideNewest() also decides the newest request GitHub "
         "evicted from this queue"),
@@ -58,9 +71,8 @@ ALLOWED_SHARED: dict[tuple[str, str], str] = {
         "Moving this job under that lease changes nightly.yml, which is sequenced separately"),
 }
 
-# Workflows whose listed jobs take no concurrency group at all, top-level or
-# job-level, not even a non-cancelling one: GitHub keeps one pending run per
-# group and cancels the older pending one, so any group evicts waiting work.
+# Jobs that must never use a job-level concurrency group. GitHub keeps one
+# pending run per group and cancels the older pending one.
 NO_CONCURRENCY_GROUP: dict[str, tuple[str, ...]] = {
     # #25398: main's groups cancelled publish and tip after sign and verify had
     # passed (runs 40370485774, 40371402817, 40373347803, 40378401600). The
@@ -247,9 +259,17 @@ def test_the_check_reads_triggers_and_inputs_per_event() -> None:
 
 def test_newest_wins_jobs_take_no_concurrency_group() -> None:
     for name, jobs in NO_CONCURRENCY_GROUP.items():
-        document = load(WORKFLOWS / name)
-        assert "concurrency" not in document, (
-            f"{name} has a top-level concurrency group: it would replace a pending run of {', '.join(jobs)}")
+        path = WORKFLOWS / name
+        document = load(path)
+        if name == "cmux-next-dev-daily.yml":
+            # A required source run ID can group duplicate handoffs without
+            # letting a different source evict them. The tip feed test checks
+            # that candidates keep their own per-run key.
+            problems = findings(path, {})
+            assert not problems, "\n".join(problems)
+        else:
+            assert "concurrency" not in document, (
+                f"{name} has a top-level concurrency group: it would replace a pending run of {', '.join(jobs)}")
         for job in jobs:
             assert job in document["jobs"], f"{name} has no {job} job: update NO_CONCURRENCY_GROUP"
             assert "concurrency" not in document["jobs"][job], (
@@ -293,7 +313,12 @@ def test_the_tick_is_the_only_promoter_and_the_rolling_rule_gates_its_events() -
     rolling = by_name["Apply the rolling rule"]
     request = by_name["Request nightly-next promotion on main"]
     assert steps.index("Apply the rolling rule") < steps.index("Request nightly-next promotion on main")
-    assert "inputs.sha == ''" in rolling["if"], "a dispatch for one commit skips the rule"
+    # A dispatch for one commit gets the rule's hold alone (2026-11-29: one that skipped the rule superseded
+    # 98fdc253's push run); its spare read token is minted for it too.
+    assert "inputs.sha" not in rolling["if"], "a dispatch for one commit is held by a running build too"
+    assert "--hold-only" in rolling["env"]["HOLD_ONLY"] and "inputs.sha != ''" in rolling["env"]["HOLD_ONLY"]
+    assert rolling["run"].rstrip().endswith("$HOLD_ONLY")
+    assert "inputs.sha" not in by_name["Mint the rolling rule's spare read token"]["if"]
     assert rolling.get("continue-on-error") is True, "a failed rule never holds the promotion"
     assert "nightly_next_rolling.py" in rolling["run"]
     # One build per signer Mac (design manaflow-ai/cmuxterm-hq#17011): the cap is a variable, 1 when unset.
@@ -341,7 +366,7 @@ def test_a_landing_request_never_enters_the_promote_queue() -> None:
     job = load(WORKFLOWS / "nightly.yml")["jobs"]["promote-nightly-next"]
     assert job["concurrency"]["group"] == "nightly-next-promote"
     assert job["if"].endswith(
-        "&& (contains(inputs.promote_nightly_next_sha, 'tick:') || github.triggering_actor != 'github-actions[bot]')"
+        "&& (contains(inputs.promote_nightly_next_sha, 'tick:') || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor))"
     ), job["if"]
 
 

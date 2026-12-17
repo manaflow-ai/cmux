@@ -1,0 +1,23 @@
+[
+  {
+    "filename": ".github/workflows/ci-macos.yml",
+    "status": "modified",
+    "additions": 2,
+    "deletions": 2,
+    "patch": "@@ -1140,7 +1140,7 @@ jobs:\n           name: app-host-products-v1-${{ steps.product-key.outputs.key }}-${{ github.run_attempt }}\n           path: ${{ runner.temp }}/app-host-products.tar.gz\n           if-no-files-found: error\n-          retention-days: 1  # retention-class: handoff\n+          retention-days: 3  # retention-class: report\n           compression-level: 0\n \n       - name: Record compile admission metrics\n@@ -2724,7 +2724,7 @@ jobs:\n           name: release-products-v1-${{ steps.release-product-key.outputs.key }}-${{ github.run_attempt }}\n           path: ${{ runner.temp }}/cmux-release-product.tar.gz\n           if-no-files-found: error\n-          retention-days: 1  # retention-class: handoff\n+          retention-days: 3  # retention-class: report\n           compression-level: 0\n \n       - name: Emit Release product reuse receipt"
+  },
+  {
+    "filename": "Packages/Shared/CmuxAuthRuntime/Tests/CmuxAuthRuntimeTests/HostBrowserSignInFlowHandoffTests.swift",
+    "status": "modified",
+    "additions": 4,
+    "deletions": 1,
+    "patch": "@@ -43,11 +43,14 @@ import Testing\n         #expect(harness.flow.signInIsSlow)\n         #expect(harness.factory.sessions.count == 1)\n \n+        // A second Sign In reuses the handed-off attempt and shows its page again (#68064): no new\n+        // session, the same state, so the late callback below still completes the first attempt.\n         harness.flow.beginSignIn()\n         await Task.yield()\n \n         #expect(harness.factory.sessions.count == 1)\n-        #expect(harness.openedURLs.count == 1)\n+        #expect(harness.openedURLs.count == 2)\n+        #expect(harness.openedURLs.last == harness.openedURLs.first)\n \n         let callbackResult = await harness.flow.handleCallbackURL(harness.callbackURL(state: callbackState))\n "
+  },
+  {
+    "filename": "Packages/iOS/CmuxTabsKit/Tests/CmuxTabsKitTests/ControlsAtTopTests.swift",
+    "status": "modified",
+    "additions": 2,
+    "deletions": 1,
+    "patch": "@@ -23,7 +23,8 @@ struct OverviewControlsAtTopTests {\n         let r = g.topTrailingRect\n         #expect(r.maxX == size.width - 20)\n         #expect(r.width == 2 * 48 + 8 && r.height == 48)\n-        #expect(r.minY == 62 + 4)\n+        // CGFloat on both sides: as a bare `62 + 4`, #expect types the right side Int and compares false.\n+        #expect(r.minY == CGFloat(62 + 4))\n         #expect(r.maxY < g.card(0).minY)\n         #expect(g.controlsRect == r)\n         #expect(grid(top: false).controlsRect == grid(top: false).barRect)"
+  }
+]

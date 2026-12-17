@@ -536,6 +536,24 @@ function restoreEnv(name: string, value: string | undefined): void {
   }
 }
 
+/**
+ * A PostHog failure no longer blocks the account deletion (App Store 5.1.1(v); staging, 2026-12-03):
+ * the Stack user and cmux data are deleted, and the tombstone keeps the user id in
+ * `analytics_delete_pending` for the resume cron's PostHog retry.
+ */
+async function expectAccountDeletedWithAnalyticsDeferred(response: Response): Promise<void> {
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ ok: true, destroyedVms: 2 });
+  expect(deleteStackUser).toHaveBeenCalledTimes(1);
+  expect(routeEvents).toContain("stack-delete");
+  const last = tombstoneUpdates.at(-1) as { readonly status?: unknown; readonly userId?: unknown; readonly completedAt?: unknown };
+  expect(last.status).toBe("analytics_delete_pending");
+  expect(last.userId).toBeUndefined();
+  expect(last.completedAt).toBeInstanceOf(Date);
+  expect(tombstoneUpdates.some((update) => (update as { readonly status?: unknown }).status === "completed")).toBe(false);
+  expect(consoleError).toHaveBeenCalledWith("account.delete.analytics_deferred", expect.stringContaining(""));
+}
+
 function expectPostHogAccountDeleteRequest(): void {
   expect(postHogDeleteRequests).toHaveLength(1);
   const [url, init] = postHogDeleteRequests[0]!;
@@ -976,27 +994,11 @@ describe("account deletion route", () => {
     });
     expect(getUser).toHaveBeenCalledTimes(1);
     expect(deleteStackUser).toHaveBeenCalledTimes(1);
-    expect(hostedTenantDeleteRequests).toHaveLength(1);
-    const [tenantDeleteUrl, tenantDeleteInit] = hostedTenantDeleteRequests[0]!;
-    expect(String(tenantDeleteUrl)).toBe(
-      "https://sr.example.test/_subrouter/auth/stack/tenant",
-    );
-    expect(new Headers(tenantDeleteInit?.headers).get("authorization")).toBe(
-      "Bearer access-token",
-    );
-    expect(
-      new Headers(tenantDeleteInit?.headers).get(
-        "x-subrouter-tenant-delete-token",
-      ),
-    ).toBe("0123456789abcdef0123456789abcdef-test");
-    expect(JSON.parse(String(tenantDeleteInit?.body))).toEqual({
-      teamId: "account-user-1",
-    });
+    expect(hostedTenantDeleteRequests).toHaveLength(0);
     expect(deletedTables.map((table) => getTableName(table as never))).toContain(
       "subrouter_tenants",
     );
     expect(accountLifecycleEvents).toEqual([
-      "subrouter-delete:account-user-1",
       "stack-delete",
     ]);
     const completedTombstone = tombstoneUpdates.find((update) =>
@@ -1130,158 +1132,11 @@ describe("account deletion route", () => {
     expect(deleteStackUser).not.toHaveBeenCalled();
   });
 
-  test("blocks Stack deletion when PostHog account analytics deletion fails", async () => {
+  test("deletes the account and defers analytics deletion when PostHog fails", async () => {
     postHogDeleteStatus = 500;
 
-    const response = await DELETE(accountDeletionRequest());
-
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({
-      error: "account_delete_retryable",
-      retryable: true,
-      destroyedVms: 0,
-    });
+    await expectAccountDeletedWithAnalyticsDeferred(await DELETE(accountDeletionRequest()));
     expectPostHogAccountDeleteRequest();
-    expect(deleteStackUser).not.toHaveBeenCalled();
-    expect(routeEvents).toContain("posthog-delete");
-    expect(routeEvents).not.toContain("stack-delete");
-    expect(routeEvents).not.toContain("metadata-update");
-    expect(routeEvents).not.toContain("stripe-cancel");
-    expect(routeEvents).not.toContain("revoke-identities");
-    expect(routeEvents).not.toContain("destroy-vm");
-    expect(routeEvents).not.toContain("vault-delete");
-    expect(tombstoneUpdates.some((values) =>
-      (values as { readonly status?: unknown; readonly errorMessage?: unknown }).status === "failed" &&
-      (values as { readonly errorMessage?: unknown }).errorMessage === "Error: PostHog account deletion failed with status 500"
-    )).toBe(true);
-  });
-
-  test("keeps Stack identity retryable while hosted tenant requests drain", async () => {
-    hostedTenantDeleteStatus = 202;
-    hostedTenantDeleteResponse = { ok: false, deletionPending: true };
-
-    const response = await DELETE(accountDeletionRequest());
-
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({
-      error: "account_delete_retryable",
-      retryable: true,
-      destroyedVms: 2,
-    });
-    expect(hostedTenantDeleteRequests).toHaveLength(1);
-    expect(deleteStackUser).not.toHaveBeenCalled();
-    expect(accountLifecycleEvents).toEqual([
-      "subrouter-delete:account-user-1",
-    ]);
-  });
-
-  test("keeps Stack identity when hosted tenant deletion is unconfirmed", async () => {
-    hostedTenantDeleteResponse = { ok: true };
-
-    const response = await DELETE(accountDeletionRequest());
-
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({
-      error: "account_delete_retryable",
-      retryable: true,
-      destroyedVms: 2,
-    });
-    expect(hostedTenantDeleteRequests).toHaveLength(1);
-    expect(deleteStackUser).not.toHaveBeenCalled();
-    expect(accountLifecycleEvents).toEqual([
-      "subrouter-delete:account-user-1",
-    ]);
-  });
-
-  test("keeps the active deletion lease while hosted deletion is in flight", async () => {
-    let signalHostedDeleteStarted!: () => void;
-    let releaseHostedDelete!: () => void;
-    const hostedDeleteStarted = new Promise<void>((resolve) => {
-      signalHostedDeleteStarted = resolve;
-    });
-    const hostedDeleteReleased = new Promise<void>((resolve) => {
-      releaseHostedDelete = resolve;
-    });
-    beforeHostedTenantDeleteResponse = async () => {
-      signalHostedDeleteStarted();
-      await hostedDeleteReleased;
-    };
-
-    const deletion = DELETE(accountDeletionRequest());
-    try {
-      await hostedDeleteStarted;
-      expect(tombstoneUpdates.some((values) =>
-        (values as { readonly status?: unknown }).status === "hosted_delete_pending"
-      )).toBe(false);
-    } finally {
-      releaseHostedDelete();
-    }
-
-    const response = await deletion;
-    expect(response.status).toBe(200);
-    expect(deleteStackUser).toHaveBeenCalledTimes(1);
-  });
-
-  test("checkpoints bounded hosted tenant deletion and resumes with fresh auth", async () => {
-    stackUserTeams = [
-      stackTeam("team-personal-1", [ACCOUNT_USER_ID]),
-      stackTeam("team-personal-2", [ACCOUNT_USER_ID]),
-      stackTeam("team-personal-3", [ACCOUNT_USER_ID]),
-    ];
-    authoritativeAccessToken = "first-access";
-
-    const pending = await DELETE(accountDeletionRequest());
-
-    expect(pending.status).toBe(503);
-    expect(await pending.json()).toEqual({
-      error: "account_delete_retryable",
-      retryable: true,
-      destroyedVms: 2,
-    });
-    expect(hostedTenantDeleteRequests.map(([, init]) => ({
-      authorization: new Headers(init?.headers).get("authorization"),
-      teamId: (JSON.parse(String(init?.body)) as { readonly teamId: string }).teamId,
-    }))).toEqual([
-      { authorization: "Bearer first-access", teamId: ACCOUNT_USER_ID },
-      { authorization: "Bearer first-access", teamId: "team-personal-1" },
-    ]);
-    expect(deleteStackUser).not.toHaveBeenCalled();
-    expect(hostedTenantDeleteRequests.every(([, init]) =>
-      init?.signal instanceof AbortSignal
-    )).toBe(true);
-
-    transactionTombstoneSelectResults = [[{
-      userIdHash: "existing-hash",
-      status: "hosted_delete_pending",
-      updatedAt: new Date(),
-      hostedSubrouterDeletedTeamIds: [ACCOUNT_USER_ID, "team-personal-1"],
-    }]];
-    authoritativeAccessToken = "refreshed-access";
-
-    const completed = await DELETE(accountDeletionRequest());
-
-    expect(completed.status).toBe(200);
-    expect(await completed.json()).toEqual({ ok: true, destroyedVms: 2 });
-    expect(hostedTenantDeleteRequests.slice(2).map(([, init]) => ({
-      authorization: new Headers(init?.headers).get("authorization"),
-      teamId: (JSON.parse(String(init?.body)) as { readonly teamId: string }).teamId,
-    }))).toEqual([
-      { authorization: "Bearer refreshed-access", teamId: "team-personal-2" },
-      { authorization: "Bearer refreshed-access", teamId: "team-personal-3" },
-    ]);
-    expect(deleteStackUser).toHaveBeenCalledTimes(1);
-  });
-
-  test("uses the refreshed Stack token for hosted tenant deletion", async () => {
-    authoritativeAccessToken = "refreshed-access";
-
-    const response = await DELETE(accountDeletionRequest());
-
-    expect(response.status).toBe(200);
-    expect(hostedTenantDeleteRequests).toHaveLength(1);
-    expect(new Headers(hostedTenantDeleteRequests[0]?.[1]?.headers).get("authorization")).toBe(
-      "Bearer refreshed-access",
-    );
   });
 
   test("deletes an account with mapped legacy tenants without calling the retired legacy Subrouter", async () => {
@@ -1293,9 +1148,7 @@ describe("account deletion route", () => {
 
     expect(response.status).toBe(200);
     expect(legacySubrouterRevokeRequests).toHaveLength(0);
-    expect(hostedTenantDeleteRequests).toHaveLength(1);
-    expect(accountLifecycleEvents.indexOf("subrouter-delete:account-user-1"))
-      .toBeLessThan(accountLifecycleEvents.indexOf("stack-delete"));
+    expect(hostedTenantDeleteRequests).toHaveLength(0);
     expect(deleteStackUser).toHaveBeenCalledTimes(1);
   });
 
@@ -1308,7 +1161,7 @@ describe("account deletion route", () => {
 
     expect(response.status).toBe(200);
     expect(legacySubrouterRevokeRequests).toHaveLength(0);
-    expect(hostedTenantDeleteRequests).toHaveLength(1);
+    expect(hostedTenantDeleteRequests).toHaveLength(0);
     expect(deleteStackUser).toHaveBeenCalledTimes(1);
   });
 
@@ -1329,7 +1182,7 @@ describe("account deletion route", () => {
     expect(deleteStackUser).toHaveBeenCalledTimes(1);
   });
 
-  test("fails before mutation when hosted tenant deletion is missing in a managed deployment", async () => {
+  test("deletes a managed deployment's account without the retired hosted tenant delete token", async () => {
     const originalVercel = process.env.VERCEL;
     const originalVercelEnv = process.env.VERCEL_ENV;
     try {
@@ -1339,12 +1192,10 @@ describe("account deletion route", () => {
 
       const response = await DELETE(accountDeletionRequest());
 
-      expect(response.status).toBe(500);
-      expect(await response.json()).toEqual({ error: "account_delete_failed" });
-      expect(postHogDeleteRequests).toHaveLength(0);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true, destroyedVms: 2 });
       expect(hostedTenantDeleteRequests).toHaveLength(0);
-      expect(updateStackUser).not.toHaveBeenCalled();
-      expect(deleteStackUser).not.toHaveBeenCalled();
+      expect(deleteStackUser).toHaveBeenCalledTimes(1);
     } finally {
       restoreEnv("VERCEL", originalVercel);
       restoreEnv("VERCEL_ENV", originalVercelEnv);
@@ -1422,7 +1273,7 @@ describe("account deletion route", () => {
     }
   });
 
-  test("blocks Stack deletion when PostHog reports partial deletion errors", async () => {
+  test("deletes the account and defers analytics deletion when PostHog reports partial deletion errors", async () => {
     postHogDeleteResponse = {
       persons_found: 1,
       persons_deleted: 0,
@@ -1431,22 +1282,11 @@ describe("account deletion route", () => {
       deletion_errors: [{ distinct_id: ACCOUNT_USER_ID, error: "person delete failed" }],
     };
 
-    const response = await DELETE(accountDeletionRequest());
-
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({
-      error: "account_delete_retryable",
-      retryable: true,
-      destroyedVms: 0,
-    });
+    await expectAccountDeletedWithAnalyticsDeferred(await DELETE(accountDeletionRequest()));
     expectPostHogAccountDeleteRequest();
-    expect(deleteStackUser).not.toHaveBeenCalled();
-    expect(routeEvents).not.toContain("stack-delete");
-    expect(routeEvents).not.toContain("metadata-update");
-    expect(routeEvents).not.toContain("destroy-vm");
   });
 
-  test("blocks Stack deletion until PostHog queues event and recording deletion", async () => {
+  test("defers analytics deletion until PostHog queues event and recording deletion", async () => {
     postHogDeleteResponse = {
       persons_found: 1,
       persons_deleted: 1,
@@ -1455,13 +1295,7 @@ describe("account deletion route", () => {
       deletion_errors: [],
     };
 
-    const response = await DELETE(accountDeletionRequest());
-
-    expect(response.status).toBe(500);
-    expect(deleteStackUser).not.toHaveBeenCalled();
-    expect(tombstoneUpdates.some((values) =>
-      (values as { readonly analyticsDeletedAt?: unknown }).analyticsDeletedAt instanceof Date
-    )).toBe(false);
+    await expectAccountDeletedWithAnalyticsDeferred(await DELETE(accountDeletionRequest()));
   });
 
   test("accepts a complete PostHog deletion response when optional deletion errors are omitted", async () => {
@@ -1499,25 +1333,40 @@ describe("account deletion route", () => {
     )).toBe(true);
   });
 
-  test("parks a fresh deletion at hosted_delete_pending when the configured hosted host is unreachable", async () => {
-    // Production shape since 2026-09-30: SUBROUTER_HOSTED_URL and the tenant
-    // delete token are set, and the host no longer answers.
+  // Production shape since 2026-09-30: SUBROUTER_HOSTED_URL and the tenant
+  // delete token are still set and the retired host no longer answers. Every
+  // production deletion parked at hosted_delete_pending (26 by 2026-12-05)
+  // and App Review rejected cmux iOS 1.0.0 under Guideline 5.1.1(v).
+  test("deletes the account without calling the retired hosted host production still names", async () => {
     hostedTenantDeleteError = new TypeError("fetch failed");
 
     const response = await DELETE(accountDeletionRequest());
 
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({
-      error: "account_delete_retryable",
-      retryable: true,
-      destroyedVms: 2,
-    });
-    expect(hostedTenantDeleteRequests).toHaveLength(1);
-    expect(deleteStackUser).not.toHaveBeenCalled();
-    expect(tombstoneUpdates.at(-1)).toMatchObject({ status: "hosted_delete_pending" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, destroyedVms: 2 });
+    expect(hostedTenantDeleteRequests).toHaveLength(0);
+    expect(deleteStackUser).toHaveBeenCalledTimes(1);
+    expect(tombstoneUpdates.at(-1)).toMatchObject({ status: "completed", userId: null });
     expect(tombstoneUpdates.some((values) =>
-      (values as { readonly status?: unknown }).status === "failed"
+      (values as { readonly status?: unknown }).status === "hosted_delete_pending"
     )).toBe(false);
+  });
+
+  test("finishes a parked hosted_delete_pending deletion the user requests again while production names the hosted host", async () => {
+    hostedTenantDeleteError = new TypeError("fetch failed");
+    transactionTombstoneSelectResults = [[{
+      userIdHash: "existing-hash",
+      status: "hosted_delete_pending",
+      updatedAt: new Date(),
+      hostedSubrouterDeletedTeamIds: [],
+    }]];
+
+    const response = await DELETE(accountDeletionRequest());
+
+    expect(response.status).toBe(200);
+    expect(hostedTenantDeleteRequests).toHaveLength(0);
+    expect(deleteStackUser).toHaveBeenCalledTimes(1);
+    expect(tombstoneUpdates.at(-1)).toMatchObject({ status: "completed", userId: null });
   });
 
   test("completes deletion when PostHog queues the person deletion in the background", async () => {
@@ -1563,7 +1412,7 @@ describe("account deletion route", () => {
     expect(deleteStackUser).toHaveBeenCalledTimes(1);
   });
 
-  test("still blocks deletion when PostHog queues fewer persons than it found", async () => {
+  test("deletes the account and defers analytics deletion when PostHog queues fewer persons than it found", async () => {
     postHogDeleteResponse = {
       persons_found: 2,
       persons_deleted: 0,
@@ -1573,25 +1422,22 @@ describe("account deletion route", () => {
       deletion_errors: [],
     };
 
-    const response = await DELETE(accountDeletionRequest());
-
-    expect(response.status).toBe(500);
-    expect(deleteStackUser).not.toHaveBeenCalled();
+    await expectAccountDeletedWithAnalyticsDeferred(await DELETE(accountDeletionRequest()));
   });
 
-  test("reports a failed deletion to Sentry with its stage and no user identifiers", async () => {
+  test("reports a deferred analytics deletion to Sentry with its stage and no user identifiers", async () => {
     postHogDeleteStatus = 500;
 
     const response = await DELETE(accountDeletionRequest());
 
-    expect(response.status).toBe(500);
+    expect(response.status).toBe(200);
     expect(reportError).toHaveBeenCalledTimes(1);
     const [error, context, options] = reportError.mock.calls[0]!;
     expect(context).toMatchObject({
       operation: "account_deletion",
       stage: "posthog",
       retryable: true,
-      tombstone_status: "failed",
+      tombstone_status: "analytics_delete_pending",
     });
     expect(options?.fingerprint).toEqual(["account-deletion-failed", "posthog"]);
     const serialized = JSON.stringify({ message: (error as Error).message, context });
@@ -1628,7 +1474,7 @@ describe("account deletion route", () => {
     expect(event.contexts?.cmux).toMatchObject({
       operation: "account_deletion",
       stage: "posthog",
-      tombstone_status: "failed",
+      tombstone_status: "analytics_delete_pending",
     });
   });
 
@@ -1637,7 +1483,7 @@ describe("account deletion route", () => {
     ["a missing step", [{ person_uuid: "p1" }]],
     ["a non-object entry", ["log_activity"]],
   ] as const) {
-    test(`blocks deletion when matching counts carry a deletion error with ${label}`, async () => {
+    test(`deletes the account and defers analytics deletion when matching counts carry a deletion error with ${label}`, async () => {
       postHogDeleteResponse = {
         persons_found: 1,
         persons_deleted: 1,
@@ -1647,10 +1493,7 @@ describe("account deletion route", () => {
         deletion_errors: deletionErrors,
       };
 
-      const response = await DELETE(accountDeletionRequest());
-
-      expect(response.status).toBe(500);
-      expect(deleteStackUser).not.toHaveBeenCalled();
+      await expectAccountDeletedWithAnalyticsDeferred(await DELETE(accountDeletionRequest()));
     });
   }
 
@@ -1659,7 +1502,7 @@ describe("account deletion route", () => {
     ["negative", -1],
     ["null", null],
   ] as const) {
-    test(`blocks deletion when persons_queued_for_deletion is ${label}`, async () => {
+    test(`deletes the account and defers analytics deletion when persons_queued_for_deletion is ${label}`, async () => {
       postHogDeleteResponse = {
         persons_found: 1,
         persons_deleted: 0,
@@ -1669,15 +1512,12 @@ describe("account deletion route", () => {
         deletion_errors: [],
       };
 
-      const response = await DELETE(accountDeletionRequest());
-
-      expect(response.status).toBe(500);
-      expect(deleteStackUser).not.toHaveBeenCalled();
+      await expectAccountDeletedWithAnalyticsDeferred(await DELETE(accountDeletionRequest()));
     });
   }
 
   for (const flag of ["events_queued_for_deletion", "recordings_queued_for_deletion"] as const) {
-    test(`blocks a queued deletion whose ${flag} is false, since that data is retained`, async () => {
+    test(`deletes the account and defers a queued analytics deletion whose ${flag} is false, since that data would be retained`, async () => {
       postHogDeleteResponse = {
         persons_found: 1,
         persons_deleted: 0,
@@ -1688,43 +1528,15 @@ describe("account deletion route", () => {
         [flag]: false,
       };
 
-      const response = await DELETE(accountDeletionRequest());
-
-      expect(response.status).toBe(500);
-      expect(deleteStackUser).not.toHaveBeenCalled();
+      await expectAccountDeletedWithAnalyticsDeferred(await DELETE(accountDeletionRequest()));
     });
   }
 
-  test("reports a hosted-step failure to Sentry at the hosted stage", async () => {
-    hostedTenantDeleteError = new TypeError("fetch failed");
-
-    await DELETE(accountDeletionRequest());
-
-    expect(reportError).toHaveBeenCalledTimes(1);
-    const [, context, options] = reportError.mock.calls[0]!;
-    expect(context).toMatchObject({
-      operation: "account_deletion",
-      stage: "hosted_subrouter",
-      tombstone_status: "hosted_delete_pending",
-    });
-    expect(options?.fingerprint).toEqual(["account-deletion-failed", "hosted_subrouter"]);
-  });
-
-  test("fails closed before PostHog deletion while an analytics forward lease is active", async () => {
+  test("deletes the account and defers PostHog deletion while an analytics forward lease is active", async () => {
     transactionAnalyticsLeaseSelectResults = [[{ id: "active-forward-lease" }]];
 
-    const response = await DELETE(accountDeletionRequest());
-
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({
-      error: "account_delete_retryable",
-      retryable: true,
-      destroyedVms: 0,
-    });
-    expect(postHogDeleteFetch).not.toHaveBeenCalled();
-    expect(deleteStackUser).not.toHaveBeenCalled();
-    expect(updateStackUser).not.toHaveBeenCalled();
-    expect(destroyVm).not.toHaveBeenCalled();
+    await expectAccountDeletedWithAnalyticsDeferred(await DELETE(accountDeletionRequest()));
+    expect(postHogDeleteRequests).toHaveLength(0);
   });
 
   test("cleans stale analytics leases and retries PostHog deletion", async () => {
@@ -1738,27 +1550,12 @@ describe("account deletion route", () => {
     expect(deleteStackUser).toHaveBeenCalledTimes(1);
   });
 
-  test("fails closed before PostHog deletion when no explicit environment is configured", async () => {
+  test("deletes the account and defers PostHog deletion when no explicit environment is configured", async () => {
     delete process.env.POSTHOG_ENVIRONMENT_ID;
     delete process.env.POSTHOG_PROJECT_ID;
 
-    const response = await DELETE(accountDeletionRequest());
-
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: "account_delete_failed" });
-    expect(postHogDeleteFetch).not.toHaveBeenCalled();
-    expect(deleteStackUser).not.toHaveBeenCalled();
-    expect(updateStackUser).not.toHaveBeenCalled();
-    expect(cancelSubscription).not.toHaveBeenCalled();
-    expect(removeTester).not.toHaveBeenCalled();
-    expect(revokeUserIdentityLeasesForAccountDeletion).not.toHaveBeenCalled();
-    expect(listUserVms).not.toHaveBeenCalled();
-    expect(destroyVm).not.toHaveBeenCalled();
-    expect(deleteObject).not.toHaveBeenCalled();
-    expect(consoleError).toHaveBeenCalledWith(
-      "account.delete.failed",
-      "Error: POSTHOG_ENVIRONMENT_ID is required for account deletion",
-    );
+    await expectAccountDeletedWithAnalyticsDeferred(await DELETE(accountDeletionRequest()));
+    expect(postHogDeleteRequests).toHaveLength(0);
   });
 
   test("destroys every distinct personal VM and dedupes repeated rows", async () => {
@@ -1832,12 +1629,7 @@ describe("account deletion route", () => {
     expect(conditionColumnNames(grantDelete?.condition)).toContain("billing_customer_id");
     const baseDelete = deletedWhere.find((entry) => entry.table === cloudVmBases);
     expect(conditionColumnNames(baseDelete?.condition)).toContain("scope_id");
-    expect(hostedTenantDeleteRequests.map(([, init]) =>
-      JSON.parse(String(init?.body))
-    )).toEqual([
-      { teamId: "account-user-1" },
-      { teamId: "team-personal" },
-    ]);
+    expect(hostedTenantDeleteRequests).toHaveLength(0);
   });
 
   test("deletes account-owned team VM rows created by another user", async () => {
@@ -3219,6 +3011,53 @@ describe("account deletion resume cron", () => {
     )).toBe(true);
   });
 
+  // 2026-12-03: a failing PostHog no longer blocks the account deletion; the cron finishes the
+  // analytics deletion afterwards from the tombstone's kept user id.
+  test("retries a deferred analytics deletion and completes the tombstone", async () => {
+    selectResults = [[resumeRow("analytics_delete_pending")], ...selectResults];
+
+    const response = await GET(cronRequest());
+
+    expect(await response.json()).toEqual({ ok: true, resumed: 1, completed: 1, retryable: 0 });
+    expectPostHogAccountDeleteRequest();
+    expect(getUser).not.toHaveBeenCalled();
+    expect(deleteStackUser).not.toHaveBeenCalled();
+    expect(tombstoneUpdates.some((values) =>
+      (values as { readonly analyticsDeletedAt?: unknown }).analyticsDeletedAt instanceof Date
+    )).toBe(true);
+    expect(tombstoneUpdates.at(-1)).toMatchObject({ status: "completed", userId: null });
+  });
+
+  test("keeps a deferred analytics deletion pending below the attempt cap", async () => {
+    selectResults = [[resumeRow("analytics_delete_pending")], [{ attemptCount: 2 }], ...selectResults];
+    postHogDeleteStatus = 500;
+
+    const response = await GET(cronRequest());
+
+    expect(await response.json()).toEqual({ ok: true, resumed: 1, completed: 0, retryable: 1 });
+    const last = tombstoneUpdates.at(-1) as Record<string, unknown>;
+    expect(last.attemptCount).toBe(3);
+    expect(last.status).toBeUndefined();
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
+  test("fails and reports a deferred analytics deletion at the attempt cap", async () => {
+    selectResults = [[resumeRow("analytics_delete_pending")], [{ attemptCount: 15 }], ...selectResults];
+    postHogDeleteStatus = 500;
+
+    const response = await GET(cronRequest());
+
+    expect(await response.json()).toEqual({ ok: true, resumed: 1, completed: 0, retryable: 1 });
+    expect(tombstoneUpdates.at(-1)).toMatchObject({
+      status: "failed",
+      attemptCount: 16,
+      errorMessage: "analytics deletion attempts exhausted",
+    });
+    expect(reportError).toHaveBeenCalledTimes(1);
+    expect(reportError.mock.calls[0]![2]?.fingerprint).toEqual(["account-deletion-analytics-exhausted"]);
+    expect(JSON.stringify(reportError.mock.calls[0]![1])).not.toContain(ACCOUNT_USER_ID);
+  });
+
   test("skips an in_progress tombstone whose lease is still live", async () => {
     selectResults = [[resumeRow("in_progress")], ...selectResults];
 
@@ -3312,7 +3151,7 @@ describe("account deletion resume cron", () => {
       }],
       [{ status: "failed", attemptCount: 3 }],
     ];
-    postHogDeleteError = new Error("PostHog timed out");
+    revokeIdentityLeasesError = new Error("identity lookup timed out");
 
     const response = await GET(cronRequest());
 
@@ -3335,7 +3174,7 @@ describe("account deletion resume cron", () => {
       hostedPendingTombstone(),
       [{ status: "hosted_delete_pending", attemptCount: 9 }],
     ];
-    postHogDeleteError = new Error("Stack returned 429");
+    revokeIdentityLeasesError = new Error("Stack returned 429");
 
     const response = await GET(cronRequest());
 
@@ -3354,7 +3193,7 @@ describe("account deletion resume cron", () => {
       hostedPendingTombstone(),
       [{ status: "hosted_delete_pending", attemptCount: 16 }],
     ];
-    postHogDeleteError = new Error("PostHog unavailable");
+    revokeIdentityLeasesError = new Error("identity lookup unavailable");
 
     const response = await GET(cronRequest());
 
@@ -3428,7 +3267,7 @@ describe("account deletion resume cron", () => {
   test("leaves a failed cleanup retryable for the next run", async () => {
     selectResults = [[resumeRow("hosted_delete_pending")], ...selectResults];
     transactionTombstoneSelectResults = [hostedPendingTombstone()];
-    postHogDeleteError = new Error("PostHog unavailable");
+    revokeIdentityLeasesError = new Error("identity lookup unavailable");
 
     const response = await GET(cronRequest());
 
@@ -3443,7 +3282,7 @@ describe("account deletion resume cron", () => {
     expect(tombstoneUpdates.at(-1)).toMatchObject({ status: "hosted_delete_pending" });
   });
 
-  test("does nothing while hosted Subrouter is still configured", async () => {
+  test("leaves parked deletions alone while SUBROUTER_HOSTED_URL is still set", async () => {
     process.env.SUBROUTER_HOSTED_URL = "https://sr.example.test";
     selectResults = [[resumeRow("hosted_delete_pending")], ...selectResults];
 
@@ -3458,5 +3297,17 @@ describe("account deletion resume cron", () => {
     });
     expect(getUser).not.toHaveBeenCalled();
     expect(deleteStackUser).not.toHaveBeenCalled();
+  });
+
+  test("retries deferred analytics deletions while SUBROUTER_HOSTED_URL is still set", async () => {
+    process.env.SUBROUTER_HOSTED_URL = "https://sr.example.test";
+    selectResults = [[resumeRow("analytics_delete_pending")], ...selectResults];
+
+    const response = await GET(cronRequest());
+
+    expect(await response.json()).toEqual({ ok: true, resumed: 1, completed: 1, retryable: 0 });
+    expectPostHogAccountDeleteRequest();
+    expect(getUser).not.toHaveBeenCalled();
+    expect(tombstoneUpdates.at(-1)).toMatchObject({ status: "completed", userId: null });
   });
 });

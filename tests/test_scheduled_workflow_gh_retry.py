@@ -35,7 +35,9 @@ GH_CALL = re.compile(
     r"(?:(?:[A-Za-z_]\w*=(?:\"[^\"]*\"|'[^']*'|[^\s;]+)|env|command)\s+)*"
     r"gh(?:\s|$)"
 )
-INSTALL = re.compile(r"^bash\s+(?:(\S+)/)?scripts/ci/gh_budget_wait\.sh\s+--install$")
+# GitHub expressions in checkout paths can expand to values containing spaces
+# (for example, a matrix label). Match the path up to the wrapper's fixed suffix.
+INSTALL = re.compile(r"^bash\s+(?:(.+?)/)?scripts/ci/gh_budget_wait\.sh\s+--install$")
 JS_INSTALL = "if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core })"
 # The same install with more options after `github, core` (gh_budget_wait.cjs `spare`: a second client a
 # rate-limited read tries once before the wait; it stays unwrapped, so a dry spare falls back at once).
@@ -192,6 +194,12 @@ class ScheduledWorkflowGhRetryTests(unittest.TestCase):
             }
         self.assertEqual(job_problems("j", job(15)), [])
         self.assertTrue(job_problems("j", job(10)))
+
+        matrix_job = job(15)
+        matrix_path = ".gh-budget-tooling-${{ matrix.agent }}"
+        matrix_job["steps"][0]["with"]["path"] = matrix_path
+        matrix_job["steps"][1]["run"] = f"bash {matrix_path}/scripts/ci/gh_budget_wait.sh --install"
+        self.assertEqual(job_problems("matrix", matrix_job), [])
 
         writer_job = job(15)
         script_step = writer_job["steps"][-1]["with"]

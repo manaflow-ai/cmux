@@ -61,20 +61,73 @@ MAX_MACHINE_RETRIES = 2
 # Statuses GitHub reports before a run has a conclusion. Anything else,
 # including a missing status, is not treated as occupying a runner.
 UNFINISHED = frozenset({"queued", "in_progress", "waiting", "requested", "pending"})
-RUNNERS = (
-    "auto",
-    "blacksmith-6vcpu-macos-15",
-    "blacksmith-6vcpu-macos-26",
-    "blacksmith-12vcpu-macos-26",
-    "blacksmith-6vcpu-macos-latest",
-    "glaeda-std-xcode-26.6",
-)
-# An unpinned run takes whichever macOS 26 pool pull request CI would, by
-# preference and queue depth. The rule lives in e2e_runner_pool.py, which
+
+
+def workflow_runner_choices(path: Path) -> tuple[str, ...]:
+    """The `runner` choices test-e2e.yml's workflow_dispatch offers, read from the workflow itself.
+
+    One source of truth: `gh workflow run` refuses a runner the workflow does not offer, and the workflow's list is
+    what the fleet's owned Macs are relabeled through. A copy here went stale when the owned Macs moved from
+    glaeda-std-xcode-26.6 to glaeda-std-xcode-27.2 (cmux main 9a19fc6, 2026-12-07): `--runner
+    glaeda-std-xcode-27.2` was refused by argparse and the copy offered a label no Mac carries. A plain reader,
+    not PyYAML: agents run this script on hosts without it. tests/test_run_e2e.py checks it against yaml.safe_load.
+    """
+    try:
+        lines = path.read_text().splitlines()
+    except OSError as error:
+        raise SystemExit(f"dispatch-focused-test: cannot read the runner choices from {path}: {error}")
+
+    def key(text: str) -> str:
+        return text.split(" #", 1)[0].strip()
+
+    def item(text: str) -> str:
+        return text.split(" #", 1)[0].strip().strip("'\"")
+
+    choices: list[str] = []
+    in_dispatch = in_runner = in_options = False
+    dispatch_indent = runner_indent = options_indent = -1
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        text = line.strip()
+        if in_options:
+            # A block list may sit at the key's own indent or deeper.
+            if indent >= options_indent and text.startswith("- "):
+                choices.append(item(text[2:]))
+                continue
+            break
+        if in_runner:
+            if indent <= runner_indent:
+                break
+            name, _, rest = key(text).partition(":")
+            if name.strip() == "options":
+                rest = rest.strip()
+                if rest.startswith("[") and rest.endswith("]"):
+                    choices = [item(part) for part in rest[1:-1].split(",") if part.strip()]
+                    break
+                in_options, options_indent = True, indent
+            continue
+        if in_dispatch:
+            if indent <= dispatch_indent:
+                break
+            if key(text) == "runner:":
+                in_runner, runner_indent = True, indent
+            continue
+        if key(text) == "workflow_dispatch:":
+            in_dispatch, dispatch_indent = True, indent
+    if not choices:
+        raise SystemExit(f"dispatch-focused-test: {path} offers no workflow_dispatch runner options")
+    return tuple(choices)
+
+
+RUNNERS = workflow_runner_choices(ROOT / ".github/workflows" / WORKFLOW)
+# An unpinned run takes 6vcpu or an owned Mac, as pull request CI's rule picks
+# among them (never 12vcpu). The rule lives in e2e_runner_pool.py, which
 # test-e2e.yml runs too. Because the choice depends on the queue at dispatch
-# time, not on the commit, the in-flight guards below look on both pools.
+# time, not on the commit, the in-flight guards below look on all of them.
 OVERFLOW_POOLS = pool.E2E_POOLS + tuple(
-    label for label in RUNNERS if pool.pr_runner_pool.persistent(label))
+    label for label in RUNNERS if pool.pr_runner_pool.persistent(label) or label == "mac-std")
 # GitHub rejects a concurrency group longer than this as a workflow file
 # issue: the run is created with no jobs and no message saying why.
 MAX_CONCURRENCY_GROUP = 400
@@ -412,7 +465,7 @@ def candidate_runners(runner: str | None, pinned: bool) -> tuple[str, ...]:
     """Every pool a dispatch with this runner could land on.
 
     A pinned runner is exact. An unpinned dispatch on the 6vcpu default may
-    overflow to the 12vcpu pool or an owned Mac, so a run on any of them
+    overflow to an owned Mac (never 12vcpu: E2E_POOLS), so a run on any of them
     already answers it.
     Empty means the default could not be established.
     """
@@ -785,12 +838,18 @@ def same_product_inputs(first: str, second: str) -> bool:
 # runs 36212302297 and 36213457297), so the owned choice test-e2e.yml offers
 # serves every class.
 FAMILY_RUNNERS = {"blacksmith": "blacksmith-6vcpu-macos-26"}
-OWNED_LABEL = re.compile(r"glaeda-(?:aws-)?(?:root-)?(xl|std|light)-xcode-([0-9.]+)")
+OWNED_LABEL = re.compile(
+    r"(?:glaeda-(?:aws-)?(?:root-)?(xl|std|light)-xcode-([0-9.]+)|mac-(?:root-)?(xl|std|light))"
+)
 
 
 def owned_class(label: str | None) -> tuple[str, str] | None:
     match = OWNED_LABEL.fullmatch(label or "")
-    return match.groups() if match else None
+    if not match:
+        return None
+    if match.group(1):
+        return (match.group(1), match.group(2))
+    return (match.group(3), "")
 
 
 def adopts_on(runner: str | None, family: str | None) -> bool:
@@ -819,8 +878,11 @@ def product_family(source: dict) -> str | None:
             # Only while UI runs may take an owned Mac at all (e2e_runner_pool).
             if (repository_variable(pool.OWNED_UI_VARIABLE, OWNED_UI_ENV) or "").strip() != "1":
                 return None
-            # test-e2e.yml's runner input offers one owned choice per Xcode.
-            dispatchable = f"glaeda-std-xcode-{owned_class(owned[0])[1]}"
+            # test-e2e.yml's runner input offers mac-std (Xcode 27.2 fleet standard) or a legacy versioned choice.
+            xcode = owned_class(owned[0])[1]
+            if "mac-std" in RUNNERS and xcode in ("", "27.2"):
+                return "mac-std"
+            dispatchable = f"glaeda-std-xcode-{xcode}" if xcode else ""
             return dispatchable if dispatchable in RUNNERS else None
         blacksmith = [label for label in labels if re.fullmatch(r"blacksmith-[0-9]+vcpu-macos-26", label)]
         if blacksmith:
