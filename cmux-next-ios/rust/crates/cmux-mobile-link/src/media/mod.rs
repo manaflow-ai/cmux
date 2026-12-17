@@ -371,16 +371,31 @@ async fn route_watch(
     loop {
         let Some(out) = inner.upgrade() else { return };
         let now = std::time::Instant::now();
-        let (shown, retry, ask, stalled) = {
+        let (shown, retry, ask, stalled, late) = {
             let mut table = out.table();
+            let wait = table.stall_wait();
             let stalled = table.check_stall(now);
             let shown = table.shown(now).and_then(|id| table.route(id)).map(|r| r.state.clone());
-            (shown, table.next_retry(now), table.switch_keyframe(now), stalled.then(|| table.current_kind()))
+            (
+                shown,
+                table.next_retry(now),
+                table.switch_keyframe(now),
+                stalled.then(|| (table.current_kind(), wait)),
+                table.take_answered_late(),
+            )
         };
-        if let Some(Some(kind)) = stalled {
+        if let Some((Some(kind), wait)) = stalled {
             tracing::info!(
                 carrier = kind.name(),
+                after_ms = wait.as_millis() as u64,
                 "media route stalled (no feedback); video moves to the next route"
+            );
+        }
+        if let Some((kind, late)) = late {
+            tracing::info!(
+                carrier = kind.name(),
+                late_ms = late.as_millis() as u64,
+                "media route answered late (a slow path, not a stall); it is usable again"
             );
         }
         if ask {
