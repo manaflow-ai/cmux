@@ -60,9 +60,9 @@ enum TerminalLinkOpenControl {
                     reply["rule"] = .number(Double(rule))
                     reply["rule_text"] = .string(setting.rules[rule].text)
                 }
+                if let agent = BrowserAgentSignedOut(call) { return try agent.openLink(url, call: call, terminal: terminal, terminalSource: terminalSource, background: background, browserEnabled: LinkRouter.shared.routing().browserEnabled, router: router, reply: reply) }
                 switch decision.target {
                 case .cmux:
-                    if let agent = BrowserAgentSignedOut(call), LinkRouter.shared.opensInCmux(url, explicit: explicit) { return try agent.openLink(url, call: call, terminal: terminal, terminalSource: terminalSource, background: background, router: router, reply: reply) }
                     guard let opened = LinkRouter.shared.openTerminalLink(url, terminal: terminal, source: try call.linkSourceTab(terminal: terminal, tab: terminalSource), explicit: explicit, background: background) else {
                         throw ControlError(code: "not_found", message: "params.terminal_id names no open terminal; nothing was opened")
                     }

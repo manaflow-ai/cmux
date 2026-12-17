@@ -24,7 +24,7 @@ struct ControlCaller: Sendable, Equatable {
     /// `caller.agent`: the agent program the CLI says it runs under (`claude`, `codex`), from its
     /// environment (`CLAUDECODE`, `CODEX_THREAD_ID`, ...) or its parent processes. Like every caller
     /// field it is the caller's own claim: it never grants anything, it only makes the app treat the
-    /// request as an agent's (``ControlAgentCaller``, `browser.agents.openSignedOut`).
+    /// request as an agent's (``BrowserAgentSignedOut``, `browser.agents.openSignedOut`).
     var agent: String?
 
     init(agentSession: String? = nil, terminalID: String? = nil, homeChat: Bool = false, workspaceKey: String? = nil) {

@@ -122,24 +122,36 @@ public struct BrowserAgentSignedOut: Sendable, Equatable {
     }
 
     /// `browser.open_link` for this agent (the `open`, `xdg-open` and `BROWSER` shims of its shell, `cmux open --link`):
-    /// the link opens in the Agents profile, never as the person's click in their signed-in profile:: `openBrowser` with
-    /// `profile: agent`, through `action.run`, placed where the link would go. An agent chat's (its caller names
-    /// its session or a Chief turn, and no terminal) opens beside its chat; a terminal's beside that terminal, as
-    /// a Cmd-click there would; one that names neither, from the focused pane. A named terminal that no tab
-    /// shows opens nothing (`not_found`), as for every cmux link (#29224).
+    /// the link opens in the Agents profile, never as the person's click in their signed-in profile, nor in the
+    /// system browser or an app (where the person is signed in too), whatever `terminal.linkOpener`, the link
+    /// rules or a `target` say. `openBrowser` with `profile: agent`, through `action.run`, placed where the link
+    /// would go: an agent chat's (its caller names its session or a Chief turn, and no terminal) beside its chat;
+    /// a terminal's beside that terminal, as a Cmd-click there would; one that names neither, from the focused pane.
+    ///
+    /// Every failure (the cmux browser off, a named terminal no tab shows, the run refused) carries
+    /// ``noFallbackData``: the shims then exit with it instead of handing the link to the system browser.
+    /// The run does not wait for the page (`wait: false`), so the answer comes inside `browser.open_link`'s
+    /// deadline even on a cold browser start.
     ///
     /// `terminal` and `terminalSource` are ``ControlCall/terminalTab(_:)``'s; `reply` the answer so far, which gets
-    /// `opened_in: cmux` and `profile: agent`. The App's `TerminalLinkOpenControl` calls it for a cmux target.
+    /// `opened_in: cmux` and `profile: agent`. The App's `TerminalLinkOpenControl` calls it for every target.
     public func openLink(_ url: URL, call: ControlCall, terminal: String?, terminalSource: String?, background: Bool,
-                         router: ControlRouter?, reply: [String: JSONValue]) throws -> ControlReply {
+                         browserEnabled: Bool, router: ControlRouter?, reply: [String: JSONValue]) throws -> ControlReply {
+        guard browserEnabled else {
+            throw refusal(ControlStrings.text(
+                "control.error.agentSignedOutBrowserOff",
+                "browser.agents.openSignedOut is on and the cmux browser is off: an agent's link opens only in the cmux browser's Agents profile; nothing was opened"))
+        }
         let source = try call.linkSourceTab(terminal: terminal, tab: terminalSource)
         if terminal != nil, source == nil {
-            throw ControlError(code: "not_found", message: "params.terminal_id names no open terminal; nothing was opened")
+            throw withoutFallback(ControlError(code: "not_found", message: "params.terminal_id names no open terminal; nothing was opened"))
         }
-        guard let router else { throw ControlError(code: "unavailable", message: "browser.open_link: the control router is gone") }
+        guard let router else {
+            throw withoutFallback(ControlError(code: "unavailable", message: "browser.open_link: the control router is gone"))
+        }
         var params: [String: JSONValue] = [
             "action": "openBrowser", "args": .object(try agentTabArguments(["url": .string(url.absoluteString)])),
-            "wait": true, "focus": false, "background": .bool(background),
+            "wait": false, "focus": false, "background": .bool(background),
             "origin": .string(call.params["origin"]?.stringValue ?? "script"),
         ]
         if let terminal, let source {
@@ -153,13 +165,27 @@ public struct BrowserAgentSignedOut: Sendable, Equatable {
         var reply = reply
         reply["opened_in"] = "cmux"
         reply["profile"] = .string(Self.profileName)
-        let request = ControlRequest(id: call.request.id, method: "action.run", params: params)
-        return .followUp { [reply] in
+        let request = ControlRequest(id: call.request.id, method: "action.run", params: params, callerApp: call.request.callerApp)
+        return .followUp { [reply, self] in
             switch await router.handle(request, connection: call.connection) {
             case .success: return .object(reply)
-            case .failure(let error): throw error
+            case .failure(let error): throw withoutFallback(error)
             }
         }
+    }
+
+    /// The `data` member every failure of an agent's ``openLink(_:call:terminal:terminalSource:background:browserEnabled:router:reply:)``
+    /// carries: `cmux open --link` exits 4 on it and the `open` shims do not fall back to the system browser.
+    public static let noFallbackData: (key: String, value: String) = ("setting", "browser.agents.openSignedOut")
+
+    /// `error` with ``noFallbackData`` and this agent's name in its `data`.
+    func withoutFallback(_ error: ControlError) -> ControlError {
+        var error = error
+        var data = error.data?.objectValue ?? [:]
+        data[Self.noFallbackData.key] = .string(Self.noFallbackData.value)
+        data["agent"] = .string(agent)
+        error.data = .object(data)
+        return error
     }
 
     /// `method` refusing an agent's page call on a tab of a person's profile while the setting is on. The tab

@@ -31,6 +31,8 @@ import Testing
             action("openBrowser", ["url", "profile"]), action("tab.focus"),
             action("browser.reload", category: "browser", requires: ["browserFocused"]),
             action("browser.link.openInNewTab", category: "browser", ["url"]),
+            action("browserProfile.moveTab", category: "browser", ["browserProfile"]),
+            action("browserProfile.newTab", category: "browser", ["browserProfile", "url"]),
         ], targetKinds: ["tab", "pane", "workspace"], debugActionsAvailable: false)
         var topology = ControlTopology()
         topology.isLoaded = true
@@ -165,5 +167,21 @@ import Testing
         _ = try await call(router, "action.run", ["action": "browser.reload", "target": .string("tab:" + Self.agentTab),
                                                   "caller": ["terminal_id": "term-claude"], "wait": false]).get()
         #expect(executor.all.map(\.actionID) == ["browser.reload"])
+    }
+
+    /// A profile verb moves the agent's own tab into the person's signed-in profile only by refusal; naming the
+    /// Agents profile passes. An agent's action with no target acts on the focused tab, which is checked too.
+    @Test func profileMovesAndUntargetedActionsStayOutOfThePersonsProfile() async throws {
+        let (router, executor) = install()
+        let move = await call(router, "action.run", ["action": "browserProfile.moveTab", "args": ["browserProfile": "default"],
+                                                     "target": .string("tab:" + Self.agentTab), "origin": "mcp", "wait": false])
+        #expect(move.failure?.code == "agent_signed_out")
+        _ = try await call(router, "action.run", ["action": "browserProfile.newTab", "args": ["browserProfile": "agent", "url": "https://example.com/"],
+                                                  "origin": "mcp", "wait": false]).get()
+        #expect(executor.all.map(\.actionID) == ["browserProfile.newTab"])
+        router.snapshots.publish { $0.topology.focus.tabID = Self.personTab }
+        let untargeted = await call(router, "action.run", ["action": "browser.reload", "origin": "mcp", "wait": false])
+        #expect(untargeted.failure?.code == "agent_signed_out", "the focused tab is the person's")
+        #expect(executor.all.count == 1)
     }
 }

@@ -13177,6 +13177,66 @@
         }
       }
     },
+    "control.error.agentSignedOutBrowserOff": {
+      "comment": "Control error: an agent's link was refused because the cmux browser is off while browser.agents.openSignedOut is on. Keep the setting key in English.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut is on and the cmux browser is off: an agent's link opens only in the cmux browser's Agents profile; nothing was opened"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الإعداد browser.agents.openSignedOut مفعّل ومتصفح cmux متوقف: يُفتح رابط الوكيل في ملف Agents الشخصي في متصفح cmux فقط؛ لم يُفتح شيء"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut ist an und der cmux-Browser ist aus: Der Link eines Agenten öffnet sich nur im Profil „Agents“ des cmux-Browsers; nichts wurde geöffnet"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut está activado y el navegador de cmux está desactivado: el enlace de un agente solo se abre en el perfil Agents del navegador de cmux; no se abrió nada"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut est activé et le navigateur cmux est désactivé : le lien d'un agent s'ouvre uniquement dans le profil Agents du navigateur cmux ; rien n'a été ouvert"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut がオンで、cmux ブラウザがオフです: エージェントのリンクは cmux ブラウザの Agents プロファイルでのみ開きます。何も開かれませんでした"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut이 켜져 있고 cmux 브라우저가 꺼져 있습니다: 에이전트의 링크는 cmux 브라우저의 Agents 프로필에서만 열립니다. 아무것도 열리지 않았습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut 已开启，但 cmux 浏览器已关闭：代理的链接只能在 cmux 浏览器的 Agents 配置文件中打开；未打开任何内容"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut 已開啟，但 cmux 瀏覽器已關閉：代理的連結只能在 cmux 瀏覽器的 Agents 設定檔中開啟；未開啟任何內容"
+          }
+        }
+      }
+    },
     "control.error.agentSignedOutProfile": {
       "comment": "An agent asked to open its browser tab in a named profile while the setting browser.agents.openSignedOut is on; only the Agents profile is allowed. Keep the setting key and the word profile (a parameter name) literal.",
       "extractionState": "manual",

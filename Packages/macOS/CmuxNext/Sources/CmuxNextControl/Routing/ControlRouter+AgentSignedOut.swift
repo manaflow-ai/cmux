@@ -5,11 +5,14 @@ import Foundation
 /// refused before it runs.
 extension ControlRouter {
     /// The actions that open a browser tab in a profile the agent does not choose: the profile of the tab or
-    /// pane they start from (a link's Open in New Tab, a split's browser), or the one they name. Refused for an
-    /// agent while the setting is on, except a profile action that names the Agents profile.
+    /// pane they start from (a link's Open in New Tab, a split's browser, a bookmark), or the one they name
+    /// (the `browserProfile.*` tab and window verbs, including moving or duplicating a tab into a profile, which reloads the
+    /// agent's page with that profile's session). Refused for an agent while the setting is on, except a
+    /// profile action that names the Agents profile.
     static func opensPersonBrowser(_ id: String) -> Bool {
         ["new.browser", "splitBrowser", "browser.link.openIn", "browser.image.openInNewTab", "browserProfile.newTab",
-         "browserProfile.openLink", "reopenClosedBrowser"].contains { id.hasPrefix($0) }
+         "browserProfile.newWindow", "browserProfile.newWorkspace", "browserProfile.openLink", "browserProfile.moveTab",
+         "browserProfile.duplicateTab", "reopenClosedBrowser", "newBrowserWorkspace", "bookmark.open"].contains { id.hasPrefix($0) }
     }
 
     /// The actions that act on an existing browser tab (what ``aimBrowserActionAtCaller(_:action:topology:)`` aims).
@@ -31,15 +34,28 @@ extension ControlRouter {
             return
         }
         if opensPersonBrowser(action.id) {
-            if action.id.hasPrefix("browserProfile."), case .string(let profile)? = request.arguments["browserProfile"],
+            if action.id.hasPrefix("browserProfile."), let profile = Self.namedProfile(request.arguments["browserProfile"]),
                BrowserAgentSignedOut.isAgentsProfile(profile) { return }
             throw standing.refusal(ControlStrings.format(
                 "control.error.agentSignedOutAction",
                 "browser.agents.openSignedOut is on: %@ would open a tab in your signed-in profile; an agent opens its own with `cmux browser open <url>` (it opens in the Agents profile)",
                 action.id))
         }
-        guard actsOnBrowser(action), let tab = browserTab(request.target, in: call.snapshot.topology) else { return }
+        // No target: the action runs on the focused tab (an MCP run is never aimed at its caller).
+        let topology = call.snapshot.topology
+        let target = request.target ?? topology.focus.tabID.map { ControlTargetRef(kind: "tab", id: $0) }
+        guard actsOnBrowser(action), let tab = browserTab(target, in: topology) else { return }
         try standing.check(profile: tab.browserProfileID, tab: tab.id)
+    }
+
+    /// The profile a `browserProfile` argument names: a `browser-profile` target's id (how the catalog
+    /// validates it) or a plain string.
+    static func namedProfile(_ value: ControlValue?) -> String? {
+        switch value {
+        case .target(let ref)?: ref.id
+        case .string(let text)?: text
+        default: nil
+        }
     }
 
     /// The browser tab `target` names: the tab, or the tab a pane shows.
