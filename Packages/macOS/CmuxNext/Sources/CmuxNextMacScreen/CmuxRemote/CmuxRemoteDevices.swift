@@ -207,50 +207,6 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
     }
 }
 
-private struct SubscriptionState: Sendable {
-    var owner: UUID?
-    var channel: RemoteDeviceChannel?
-
-    init(owner: UUID? = nil, channel: RemoteDeviceChannel? = nil) {
-        self.owner = owner
-        self.channel = channel
-    }
-}
-
-private final class RemoteSubscriptionLock: @unchecked Sendable {
-    private struct State {
-        var held = false
-        var waiters: [CheckedContinuation<Void, Never>] = []
-    }
-
-    private let state = Mutex(State())
-
-    func acquire() async {
-        await withCheckedContinuation { continuation in
-            let ready = state.withLock { state -> Bool in
-                guard !state.held else {
-                    state.waiters.append(continuation)
-                    return false
-                }
-                state.held = true
-                return true
-            }
-            if ready { continuation.resume() }
-        }
-    }
-
-    func release() {
-        let next = state.withLock { state -> CheckedContinuation<Void, Never>? in
-            guard !state.waiters.isEmpty else {
-                state.held = false
-                return nil
-            }
-            return state.waiters.removeFirst()
-        }
-        next?.resume()
-    }
-}
-
 /// The worker's keys, used through its channel.
 nonisolated struct RemoteDeviceKeys: DeviceKeyMaterial {
     let signing: P256.Signing.PublicKey
