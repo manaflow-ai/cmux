@@ -11,7 +11,7 @@ import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
-import { useStore } from "../context";
+import { useCardMemory, useStore } from "../context";
 import { Switch } from "../editors/ToggleEditor";
 import type { AgentSkillRow, AgentSkillsRun, AgentSkillsState } from "../ops";
 import { t } from "../strings";
@@ -243,27 +243,27 @@ function SkillRow({
 
 export function AgentSkillsCard() {
   const store = useStore();
-  const [state, setState] = useState<AgentSkillsState | null>(null);
+  const [state, setState] = useCardMemory<AgentSkillsState>("agentSkills");
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("");
   const refresh = useCallback(async () => {
     setState(await store.runAgentSkills({ action: "refresh" }));
-  }, [store]);
+  }, [store, setState]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
   const write = useCallback(
-    async (gesture: AgentSkillsRun): Promise<Shown | null> => {
+    (gesture: AgentSkillsRun): Promise<Shown | null> => {
       setBusy(true);
-      try {
-        const next = await store.runAgentSkills(gesture);
-        if (next) setState(next);
-        return next && next.enabled ? next : null;
-      } finally {
-        setBusy(false);
-      }
+      return store
+        .runAgentSkills(gesture)
+        .then((next) => {
+          if (next) setState(next);
+          return next && next.enabled ? next : null;
+        })
+        .finally(() => setBusy(false));
     },
-    [store],
+    [store, setState],
   );
   const run = useCallback(
     (gesture: AgentSkillsRun) => {

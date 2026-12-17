@@ -20,7 +20,7 @@ final class DeepLinkUITests: XCTestCase {
     func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"]
         app.launch()
         app.passFirstRunSetup()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "shell\n\(app.debugDescription)")
@@ -52,11 +52,14 @@ final class DeepLinkUITests: XCTestCase {
         // An agent link: the Claude tab of ws-cmux (workspace 1) runs harness session mock-t-claude.
         app.open(URL(string: "cmux://agent/claude/mock-t-claude?host=mac-studio")!)
         expectWorkspace(app, "ws-cmux", showing: "Refactor transport layer", "04-agent-link")
-        // A Home conversation link opens Chief.
-        app.open(URL(string: "cmux://conversation/home/message/m1")!)
-        // The Chief conversation is pushed on Home and hides the tab bar.
-        let tabBarGone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.tabBars.firstMatch)
-        wait(for: [tabBarGone], timeout: 15)
+        // A link to the main Chief's conversation (the mock Chief's, `conv_chief_local`), from a workspace:
+        // the Chief tab, whose root is that conversation, with the tab bar shown as on every tab's root.
+        app.open(URL(string: "cmux://conversation/conv_chief_local")!)
+        let chiefTab = app.tabBars.buttons["Chief"]
+        let selected = expectation(for: NSPredicate(format: "selected == true"), evaluatedWith: chiefTab)
+        wait(for: [selected], timeout: 15)
+        XCTAssertTrue(app.textViews["conversation.composer.text"].waitForExistence(timeout: 10),
+                      "the Chief tab's root is the conversation\n\(app.debugDescription)")
         attach(app, "05-conversation-link")
         // A link to nothing the phone lists says so and stays put.
         app.open(URL(string: "cmux://tab/\(Self.id("tab_", 0xffff))")!)
@@ -118,8 +121,20 @@ final class DeepLinkUITests: XCTestCase {
         let app = launch()
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         app.tabBars.buttons["Settings"].tap()
+        // Terms of Use and Privacy Policy sit on Settings → About; Help on the root.
+        let about = app.buttons["settings.about"]
+        for _ in 0..<8 where !about.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(about.waitForExistence(timeout: 10), "About row\n\(app.debugDescription)")
+        about.tap()
+        XCTAssertTrue(app.navigationBars["About"].waitForExistence(timeout: 10), "About page\n\(app.debugDescription)")
         for (row, heading, step) in [("Terms of Use", "Terms of Service", "12-terms"), ("Privacy Policy", "Privacy Policy", "13-privacy"),
                                      ("Help", "docs", "14-help")] {
+            if row == "Help", app.navigationBars["About"].exists {
+                app.navigationBars["About"].buttons.firstMatch.tap()
+                XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10), "back to Settings")
+            }
             let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", row)).firstMatch
             for _ in 0..<8 where !button.isHittable {
                 app.swipeUp()

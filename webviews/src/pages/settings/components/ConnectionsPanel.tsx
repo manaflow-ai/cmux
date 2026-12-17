@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { useSettingsState, useStore, useRowState } from "../context";
+import { useCardMemory, useRowState, useSettingsSelector, useStore } from "../context";
 import type { ConnectionEntry, ConnectionsRun, ConnectionsState } from "../ops";
 import { t } from "../strings";
 import { ConnectCard } from "../../../agent-session/acpmux/ConnectCard";
@@ -255,9 +255,9 @@ function Tile({
 export function ConnectionsPanel({ refreshSignal = 0 }: { refreshSignal?: number }) {
   const store = useStore();
   const ownerId = useId();
-  const teams = useSettingsState().accounts?.teams ?? null;
+  const teams = useSettingsSelector((state) => state.accounts?.teams ?? null);
   const team = teams?.options.find((option) => option.active) ?? null;
-  const [state, setState] = useState<ConnectionsState | null>(null);
+  const [state, setState] = useCardMemory<ConnectionsState>("connections");
   const [busy, setBusy] = useState(false);
   const [owner, setOwner] = useState<"me" | "team">("me");
   const pollUntil = useRef(0);

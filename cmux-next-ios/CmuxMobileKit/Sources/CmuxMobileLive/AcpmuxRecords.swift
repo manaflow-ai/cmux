@@ -98,7 +98,7 @@ struct AcpmuxRecords {
     }
 
     /// A background command's end that acpmux sends its chat (hub/bg_notify.rs `PROMPT_PREFIX`).
-    static let backgroundEndPrefix = "bg-done-"
+    static let backgroundEndPrefix = AgentBackgroundEnd.promptPrefix
 
     /// Whether `promptID` is a background command's end, never a prompt of the person's.
     static func isBackgroundEnd(_ promptID: String) -> Bool { promptID.hasPrefix(backgroundEndPrefix) }
@@ -160,8 +160,14 @@ struct AcpmuxRecords {
             }
             events.append(.userMessage(text: AgentVideo.withoutFrameText(msg["text"]?.stringValue ?? "", imageNames: imageNames), promptId: msg["promptId"]?.stringValue ?? turnID,
                                  turnId: turnID, attachments: images + videos, at: at))
-            if let incoming = AgentIncoming.parse(text: msg["text"]?.stringValue ?? "", provenance: msg["_meta"]?["provenance"],
-                                                  client: msg["client"]?.stringValue, fromHarness: msg["fromHarness"]?.stringValue) {
+            // A background command's end that acpmux brought the agent runs as the agent's own turn:
+            // the Mac's one line, "Background task finished: <task>", not acpmux's notice as a card
+            // (direct.ts `bgDoneNotice`; Aziz, 2026-12-06). A message steered in is never one.
+            if msg["steer"] != .bool(true),
+               let end = AgentBackgroundEnd.parse(promptID: msg["promptId"]?.stringValue, provenance: msg["_meta"]?["provenance"]) {
+                events.append(.backgroundEnd(turnId: turnID, end: end))
+            } else if let incoming = AgentIncoming.parse(text: msg["text"]?.stringValue ?? "", provenance: msg["_meta"]?["provenance"],
+                                                         client: msg["client"]?.stringValue, fromHarness: msg["fromHarness"]?.stringValue) {
                 events.append(.promptFrom(turnId: turnID, incoming: incoming))
             }
             return events
@@ -235,7 +241,8 @@ struct AcpmuxRecords {
             case "failed": .failed
             default: .completed
             }
-            return [.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at)]
+            return [.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at,
+                                stopCause: msg["stopCause"]?.stringValue ?? (msg["detail"]?.stringValue == "stalled" ? "stalled" : nil))]
         case "permission_request":
             guard let permissionID = msg["permissionId"]?.stringValue, let request = msg["request"] else { return [] }
             return permission(permissionID, request: request).map { [$0] } ?? []
@@ -316,7 +323,7 @@ struct AcpmuxRecords {
 }
 
 /// acpmux `SessionSummary` fields the app reads.
-public struct AcpmuxSession: Hashable, Sendable {
+public struct AcpmuxSession: Hashable, Sendable, Codable {
     public var id: String
     public var name: String
     /// `title`: the chat's generated title, else its first prompt.
@@ -349,6 +356,9 @@ public struct AcpmuxSession: Hashable, Sendable {
     public var watching = false
     /// Archived on the Mac (its `archived` tag), read as the Chats list's page reads it.
     public var archived = false
+    /// A chat list shows it (`LiveWorkspaceCreationBackend.listing`): one of this Mac's own chats
+    /// with an agent, not a side chat, and not one another chat's agent started.
+    public var listed = true
 
     /// The name a person gave the chat, or nil when it is an id the system made: the Chief's own
     /// sessions (optchat-chief names them `optchat-<home>-<n>`, `optchat-sub-<home>-a<n>`,
@@ -416,6 +426,8 @@ public struct AcpmuxSession: Hashable, Sendable {
         watching = value["watching"]?.stringValue.map { !$0.isEmpty } ?? false
         updatedAt = value["updatedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) }
         archived = value["tags"]?["archived"] != nil || value["archived"] == .bool(true)
+        listed = !id.isEmpty && value["harness"]?.stringValue?.isEmpty == false && peer == nil && value["tags"]?["side"] == nil
+            && !["spawnedBy", "startedBy"].contains { value[$0]?.stringValue?.isEmpty == false }
     }
 
     public var summaryStatus: AgentSessionSummary.Status {

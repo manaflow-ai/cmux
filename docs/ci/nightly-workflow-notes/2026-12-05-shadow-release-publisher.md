@@ -1,20 +1,19 @@
-# shadow-release-publisher (2026-12-05)
+# Shadow release publisher
 
-RFD 0217 (the simplest CI and release pipeline that could work), part 6: the release publisher as a
-merge-event consumer, run first as a shadow.
+After either publication path reports a feed write, the shadow job passes that writer's
+build number and source commit to `scripts/ci/shadow_release_publisher.py`. Sampling the
+newest feed entry at comparison time can measure a later run. A skipped publication
+has no build to compare and produces no comparison row.
 
-Per run on nightly-next (one per landing), after nightly-next-one ends or is skipped, the job walks the
-newest 40 first-parent commits, computes each one's app-input digest (`scripts/ci/app_input_digest.py`)
-and picks the newest commit whose digest has a build manifest
-(`nightly-next/builds/app/<digest>/manifest.json`, written by `app_build_manifest.py` after a notarized
-publish, cmux#56726 and #64429). It writes:
+The pick remains independent. Starting at the workflow commit, the script walks the
+first-parent history and picks the newest app input digest with a build manifest.
+The signed feed supplies a copy of the exact item when available. The shadow feed
+lives at `nightly-next/shadow/appcast.xml` and no app reads it.
 
-- `nightly-next/shadow/appcast.xml`: the pick's item. No app reads this prefix.
-- `nightly-next/shadow/compare/<run_id>.json` and `nightly-next/shadow/latest.json`: the pick
-  (commit, digest, bundle SHA-256) beside the real feed's newest item (build, source commit, digest,
-  bundle SHA-256 from that digest's manifest) and `match` (true, false, or null when a side has no
-  manifest).
+The script writes `nightly-next/shadow/compare/<run_id>.json` and
+`nightly-next/shadow/latest.json`. Check `comparison_target` before pooling results.
+A publication comparison uses bundle hashes when the manifest identifies the
+published build, then falls back to build numbers. A missing pick is inconclusive.
 
-It reads only git and the R2 store (no GitHub API), runs on the Linux pool, has a 5 min bound, is
-`continue-on-error`, and its script exits 0 on every error, so it cannot hold or change a publish.
-The switch (the real feed written by this consumer) waits until the comparison rows match.
+The job runs after publication, has a fifteen-minute timeout and tolerates failure.
+It cannot change the live feed.

@@ -97,6 +97,18 @@ impl Config {
         }
         if matches!(
             key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
+            "lane_gh_fallback" | "lanegh_fallback" | "laneghfallback"
+        ) {
+            self.lane_gh_fallback = match value.trim().to_ascii_lowercase().as_str() {
+                "true" | "on" | "1" => Some(true),
+                "false" | "off" | "0" => Some(false),
+                "" | "none" | "unset" => None,
+                _ => anyhow::bail!("lane_gh_fallback must be true, false or none"),
+            };
+            return Ok(());
+        }
+        if matches!(
+            key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
             "iroh_direct" | "irohdirect"
         ) {
             self.iroh_direct = match value.trim().to_ascii_lowercase().as_str() {
@@ -374,19 +386,17 @@ impl Config {
     /// `load_from` with explicit profile file sources.
     pub fn load_from_with(path: &Path, sources: &ProfileSources) -> Result<Self> {
         let path = path.to_owned();
-        let mut cfg = match std::fs::symlink_metadata(&path) {
-            Ok(_) => {
-                let mut text = String::new();
-                private_state_file(&path)?
-                    .read_to_string(&mut text)
-                    .with_context(|| format!("read {}", path.display()))?;
-                serde_json::from_str::<Config>(&text)
-                    .with_context(|| format!("parse {}", path.display()))?
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        let mut cfg = match crate::state_read_cache::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<Config>(&bytes)
+                .with_context(|| format!("parse {}", path.display()))?,
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
                 Config { file_missing: true, ..Config::default() }
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
         };
         cfg.join_profiles(profiles::load(sources));
         // A capture fixture (`harness_fixture.rs`) stands in for PATH,
@@ -460,9 +470,20 @@ impl Config {
     /// always win) and sets the automatic Claude fallbacks and preference.
     pub fn join_discovered(&mut self, discovered: BTreeMap<String, HarnessProfile>) {
         let cfg = self;
+        // The built-in cmux models harness (`add_cmux_models`) stands aside for a person's own
+        // cmux models endpoint under any id (Settings' add names it `cmux-models`): one cmux entry.
+        let own_cmux_models = cfg.harnesses.values().any(|profile| {
+            profile
+                .env
+                .get("ANTHROPIC_BASE_URL")
+                .is_some_and(|base| crate::byo_endpoint::is_cmux_models_url(base))
+        });
         // Harnesses found on PATH join the configured ones, so installing an
         // adapter such as pi-acp is enough; configured entries always win.
         for (name, profile) in discovered {
+            if name == super::CMUX_MODELS_PROFILE && own_cmux_models {
+                continue;
+            }
             if !cfg.harnesses.contains_key(&name) {
                 cfg.discovered.insert(name.clone());
                 cfg.harnesses.insert(name, profile);

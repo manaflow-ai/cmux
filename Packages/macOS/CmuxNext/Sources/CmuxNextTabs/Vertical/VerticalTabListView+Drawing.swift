@@ -11,10 +11,8 @@ extension VerticalTabListView {
         performWithTheme {
             if isHoverExpanded {
                 // Widened over the content: an opaque panel, as the strip's own background.
-                Palette.windowBackground.setFill()
-                bounds.fill()
-                Palette.separator.setFill()
-                CGRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
+                Palette.windowBackground.setFill(); bounds.fill()
+                Palette.separator.setFill(); CGRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
             }
             let visible = CGRect(x: 0, y: scrollOffset, width: bounds.width, height: bounds.height)
             // A group with no color: one neutral pane behind its header and tabs, with a hairline rim and no hue
@@ -32,18 +30,17 @@ extension VerticalTabListView {
                 let rim = FloatingGlassStyle.group.look(isDark: themeTokens.isDark).rimTop
                 let inset = 0.5 / scale, radius = metrics.cornerRadius - inset
                 let path = NSBezierPath(roundedRect: rect.insetBy(dx: inset, dy: inset), xRadius: radius, yRadius: radius)
-                rim.nsColor.setStroke()
-                path.lineWidth = 1 / scale
-                path.stroke()
+                rim.nsColor.setStroke(); path.lineWidth = 1 / scale; path.stroke()
             }
             for line in listLayout.groupLines where line.frame.intersects(visible) {
                 guard let group = model.group(line.group) else { continue }
                 group.tint.headerFill.setFill()
                 NSBezierPath(roundedRect: viewRect(line.frame), xRadius: line.frame.width / 2, yRadius: line.frame.width / 2).fill()
             }
-            for row in listLayout.rows where row.frame.insetBy(dx: 0, dy: -1).intersects(visible) {
-                drawRow(row)
-            }
+            let rows = listLayout.rows
+            var low = 0, high = rows.count
+            while low < high { let mid = (low + high) >> 1; if rows[mid].frame.maxY + 1 < visible.minY { low = mid + 1 } else { high = mid } }
+            for row in rows[low...] { if row.frame.minY - 1 > visible.maxY { break }; if row.frame.insetBy(dx: 0, dy: -1).intersects(visible) { drawRow(row) } }
             if let drag, drag.isActive, let slot = drag.slot {
                 Palette.accent.setFill()
                 let mark = viewRect(slot.indicator)
@@ -161,44 +158,42 @@ extension VerticalTabListView {
         var box = frame
         if item.isDormant {
             Palette.textTertiary.setStroke()
-            let ring = NSBezierPath(ovalIn: frame.insetBy(dx: 0.5, dy: 0.5))
-            ring.lineWidth = 1
-            ring.stroke()
+            let ring = NSBezierPath(ovalIn: frame.insetBy(dx: 0.5, dy: 0.5)); ring.lineWidth = 1; ring.stroke()
             box = frame.insetBy(dx: frame.width * 0.2, dy: frame.height * 0.2)
         }
         if let image { draw(image, in: box, alpha: alpha) }
     }
 
+    private static let truncatingTailStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle(); style.lineBreakMode = .byTruncatingTail; return style
+    }()
+
     func draw(_ image: CGImage, in rect: CGRect, alpha: CGFloat = 1) {
-        NSImage(cgImage: image, size: rect.size).draw(in: rect, from: .zero, operation: .sourceOver, fraction: alpha, respectFlipped: true, hints: nil)
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.saveGState(); if alpha < 1 { ctx.setAlpha(alpha) }
+        ctx.translateBy(x: rect.minX, y: rect.maxY); ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(image, in: CGRect(origin: .zero, size: rect.size)); ctx.restoreGState()
     }
 
     private func drawTitle(_ title: String, font: NSFont, color: NSColor, in rect: CGRect) {
         guard rect.width > 4 else { return }
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingTail
-        let text = NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
         let height = ceil(font.ascender - font.descender + font.leading)
-        text.draw(with: CGRect(x: rect.minX, y: pixel(rect.midY - height / 2), width: rect.width, height: height),
-                  options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        (title as NSString).draw(with: CGRect(x: rect.minX, y: pixel(rect.midY - height / 2), width: rect.width, height: height),
+                                 options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                 attributes: [.font: font, .foregroundColor: color, .paragraphStyle: Self.truncatingTailStyle])
     }
 
     private func drawClose(in rect: CGRect, hovered: Bool, pressed: Bool) {
         if hovered || pressed, let fill = ChromeHover.fillColor(.init(hovering: hovered, pressed: pressed)) {
             fill.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
+            let radius = min(Metrics.buttonCornerRadius(proportionalTo: rect.width), rect.height / 2)
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
         }
-        let side = TabTunables.closeGlyphSize.value
-        let glyph = CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side)
-        let path = NSBezierPath()
-        path.move(to: CGPoint(x: glyph.minX, y: glyph.minY))
-        path.line(to: CGPoint(x: glyph.maxX, y: glyph.maxY))
-        path.move(to: CGPoint(x: glyph.maxX, y: glyph.minY))
-        path.line(to: CGPoint(x: glyph.minX, y: glyph.maxY))
-        path.lineWidth = 1.25
-        path.lineCapStyle = .round
-        (hovered ? Palette.textPrimary : Palette.textSecondary).setStroke()
-        path.stroke()
+        let side = min(TabTunables.closeGlyphSize.value, rect.width)
+        let tint = hovered || pressed ? Palette.textPrimary : Palette.textSecondary
+        if let image = TabPackIconCache.shared.image(name: .actionClose, tint: tint, size: side, scale: scale) {
+            draw(image, in: CGRect(x: pixel(rect.midX - side / 2), y: pixel(rect.midY - side / 2), width: side, height: side))
+        }
     }
 
     // MARK: Groups and New Tab
@@ -255,7 +250,8 @@ extension VerticalTabListView {
     /// Paints a group header's pill (glass with its rim, or the solid fill) and returns the ink for its name and icon.
     /// The row's own hover fill sits behind the pill, so the glass takes no hover step of its own.
     private func drawGroupPill(_ group: TabGroupItem, in pill: CGRect) -> NSColor {
-        let radius = pill.height / 2
+        let isUnnamedSquare = group.name.isEmpty && group.icon == nil
+        let radius = isUnnamedSquare ? TabStripMetrics.groupSquareCornerRadius(side: pill.height) : pill.height / 2
         let tokens = themeTokens
         let opaque = ReduceTransparency.shared.isEnabled
         guard let paint = GroupChipGlass.current.paint(tint: group.tint, tokens: tokens, opaque: opaque) else {
@@ -323,14 +319,14 @@ extension VerticalTabListView {
     func closeFrame(_ row: Row) -> CGRect? {
         guard showsTitles, case .tab(let id) = row.kind, let item = model.tab(id), item.isClosable,
               hovered == row.kind || id == model.selectedID else { return nil }
-        let side = TabTunables.closeButtonSize.value
+        let side = min(TabTunables.closeButtonSize.value, row.frame.height)
         return CGRect(x: row.frame.maxX - Metrics.space1 - side, y: row.frame.midY - side / 2, width: side, height: side)
     }
 
     /// A tab row's speaker button (content coordinates) while the tab plays sound or is muted.
     func audioFrame(_ row: Row) -> CGRect? {
         guard showsTitles, case .tab(let id) = row.kind, model.tab(id)?.audio != nil else { return nil }
-        let side = TabTunables.closeButtonSize.value
+        let side = min(TabTunables.closeButtonSize.value, row.frame.height)
         let end = closeFrame(row)?.minX ?? row.frame.maxX - Metrics.space1
         return CGRect(x: end - side, y: row.frame.midY - side / 2, width: side, height: side)
     }

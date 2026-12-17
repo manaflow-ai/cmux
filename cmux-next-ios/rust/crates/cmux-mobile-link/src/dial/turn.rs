@@ -147,13 +147,7 @@ fn parse_url(url: &str, username: &str, credential: &str) -> Option<TurnServer> 
 /// The TURN servers of `servers` to try: the first one over UDP, and the
 /// best one over a stream (TLS on 443, else any TLS, else plain TCP).
 pub fn turn_servers(servers: &[IceServer]) -> (Option<TurnServer>, Option<TurnServer>) {
-    let all: Vec<TurnServer> = servers
-        .iter()
-        .filter_map(|server| Some((server, server.username.as_deref()?, server.credential.as_deref()?)))
-        .flat_map(|(server, username, credential)| {
-            server.urls.iter().filter_map(move |url| parse_url(url, username, credential))
-        })
-        .collect();
+    let all = servers_in_order(servers);
     let udp = all.iter().find(|server| server.transport == TurnTransport::Udp).cloned();
     let rank = |server: &TurnServer| match server.transport {
         TurnTransport::Tls if server.address.ends_with(":443") => 0,
@@ -370,6 +364,8 @@ impl<S: AsyncRead + AsyncWrite + Send + Sync + 'static> Conn for StreamConn<S> {
 /// plain UDP to `relayed`, and this side sends through the TURN server to
 /// the peer's public endpoints.
 pub struct TurnCarrier {
+    /// Targets whose TURN permission should be requested before data arrives.
+    permits: mpsc::UnboundedSender<Vec<SocketAddr>>,
     pub relayed: SocketAddr,
     pub transport: TurnTransport,
     queue: Arc<ClassQueue>,
@@ -608,22 +604,36 @@ impl TurnCarrier {
         let relayed = relay.local_addr().map_err(|e| e.to_string())?;
         let queue = Arc::new(ClassQueue::default());
         let (inbound_tx, inbound) = mpsc::channel(INBOUND_QUEUE);
+        let (permits, mut permit_requests) = mpsc::unbounded_channel();
         let sender = {
             let (relay, queue) = (Arc::clone(&relay), Arc::clone(&queue));
             tokio::spawn(async move {
                 let mut failed: std::collections::HashMap<SocketAddr, tokio::time::Instant> =
                     std::collections::HashMap::new();
-                while let Some(Queued { datagram, to }) = queue.next().await {
-                    if failed.get(&to).is_some_and(|at| at.elapsed() < FAILED_TARGET_WAIT) {
-                        continue;
-                    }
-                    match relay.send_to(&datagram, to).await {
-                        Ok(_) => {
-                            failed.remove(&to);
+                loop {
+                    tokio::select! {
+                        biased;
+                        Some(targets) = permit_requests.recv() => {
+                            for target in targets {
+                                if let Err(error) = relay.send_to(&[], target).await {
+                                    tracing::debug!(%error, %target, "TURN early permission request failed");
+                                }
+                            }
                         }
-                        Err(error) => {
-                            tracing::debug!(%error, %to, "TURN send failed; skipping this peer address for a while");
-                            failed.insert(to, tokio::time::Instant::now());
+                        queued = queue.next() => {
+                            let Some(Queued { datagram, to }) = queued else { break };
+                            if failed.get(&to).is_some_and(|at| at.elapsed() < FAILED_TARGET_WAIT) {
+                                continue;
+                            }
+                            match relay.send_to(&datagram, to).await {
+                                Ok(_) => {
+                                    failed.remove(&to);
+                                }
+                                Err(error) => {
+                                    tracing::debug!(%error, %to, "TURN send failed; skipping this peer address for a while");
+                                    failed.insert(to, tokio::time::Instant::now());
+                                }
+                            }
                         }
                     }
                 }
@@ -658,7 +668,28 @@ impl TurnCarrier {
             None => watch::channel(false).1,
         };
         tracing::info!(%relayed, server = server.address, transport = ?server.transport, "TURN allocation for WireGuard");
-        Ok(Self { relayed, transport: server.transport, queue, inbound, tasks, relay, client, conn, dead })
+        Ok(Self {
+            permits,
+            relayed,
+            transport: server.transport,
+            queue,
+            inbound,
+            tasks,
+            relay,
+            client,
+            conn,
+            dead,
+        })
+    }
+
+    /// Ask the TURN client to establish permission for `targets` before the
+    /// first real WireGuard datagram reaches the relay. The client owns the
+    /// nonce and realm from allocation, so an empty send lets it issue the
+    /// authenticated CreatePermission through its normal path.
+    pub fn permit(&self, targets: &[SocketAddr]) {
+        if !targets.is_empty() {
+            let _ = self.permits.send(targets.to_vec());
+        }
     }
 
     /// Queue one datagram to `to` through the TURN server, in `class`
@@ -725,6 +756,59 @@ impl Drop for TurnCarrier {
             });
         }
     }
+}
+
+/// One timed TURN allocation (measurement support: cmux-mobile-path-probe).
+#[derive(Debug, Clone)]
+pub struct TimedAllocation {
+    /// The server allocated on (`host:port`).
+    pub server: String,
+    pub transport: TurnTransport,
+    /// Connect plus allocate: from the first byte sent (the TCP SYN on a
+    /// stream) until the server granted the allocation.
+    pub elapsed: Duration,
+    /// The relayed address the server granted.
+    pub relayed: SocketAddr,
+}
+
+/// Allocate once on the first TURN server of `servers` reached over
+/// `transport` (TLS: on 443 first, as [`turn_servers`] ranks them), time it,
+/// and release it at once. This is the allocation a WireGuard dial makes,
+/// alone: no STUN beside it, no stagger.
+#[doc(hidden)]
+pub async fn timed_allocation(
+    servers: &[IceServer],
+    transport: TurnTransport,
+    options: &DialOptions,
+) -> Result<TimedAllocation, String> {
+    let mut candidates: Vec<TurnServer> =
+        servers_in_order(servers).into_iter().filter(|server| server.transport == transport).collect();
+    // UDP: the first listed, as a dial takes it. A stream: 443 first (stable).
+    if transport.is_stream() {
+        candidates.sort_by_key(|server| !server.address.ends_with(":443"));
+    }
+    let server = candidates.into_iter().next().ok_or_else(|| format!("no TURN server over {transport:?}"))?;
+    let address = server.address.clone();
+    let started = tokio::time::Instant::now();
+    let carrier = tokio::time::timeout(CONNECT_WAIT + STREAM_WAIT, TurnCarrier::allocate_on(server, options))
+        .await
+        .map_err(|_| "TURN allocation timed out".to_owned())?
+        .map_err(|failure| failure.to_string())?;
+    let elapsed = started.elapsed();
+    let relayed = carrier.relayed;
+    drop(carrier);
+    Ok(TimedAllocation { server: address, transport, elapsed, relayed })
+}
+
+/// Every TURN server of `servers`, in the order listed.
+fn servers_in_order(servers: &[IceServer]) -> Vec<TurnServer> {
+    servers
+        .iter()
+        .filter_map(|server| Some((server, server.username.as_deref()?, server.credential.as_deref()?)))
+        .flat_map(|(server, username, credential)| {
+            server.urls.iter().filter_map(move |url| parse_url(url, username, credential))
+        })
+        .collect()
 }
 
 #[cfg(test)]

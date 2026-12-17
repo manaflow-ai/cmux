@@ -54,8 +54,14 @@ pub use super::turn::missing_turn;
 #[path = "wireguard_roam.rs"]
 mod roam;
 use roam::{Control, Session};
+#[path = "lane_wait.rs"]
+mod lane_wait;
 #[path = "wireguard_paths.rs"]
 mod paths;
+#[path = "wireguard_repair.rs"]
+mod repair;
+pub(crate) use repair::repair_of;
+pub use repair::{RepairFeed, RepairNote};
 pub use roam::{network_changed, rehome, roam_timeline};
 #[doc(hidden)]
 pub use roam::{
@@ -65,6 +71,56 @@ pub use roam::{
 
 /// The link's TCP port inside the tunnel (PROTOCOL.md).
 pub const LINK_PORT: u16 = 7420;
+/// Overlay TCP port of the open chat's stream (PROTOCOL.md "Lanes", `chat`).
+pub const CHAT_PORT: u16 = 7430;
+/// Overlay TCP port of the stream for large bodies (PROTOCOL.md "Lanes", `body`).
+pub const BODY_PORT: u16 = 7431;
+/// The overlay TCP port of the Workspaces list's stream (PROTOCOL.md "Lanes", `list`).
+pub const LIST_PORT: u16 = 7432;
+
+// Every stream of a link is a link connection to the tunnel: one that got the tunnel's
+// 60 s timeout instead ended a minute into a phone's suspension and closed the whole link,
+// though the main stream waits 10 minutes. A port added above goes here too.
+const _: () = assert!(
+    cmux_wg::is_link_port(LINK_PORT)
+        && cmux_wg::is_link_port(CHAT_PORT)
+        && cmux_wg::is_link_port(BODY_PORT)
+        && cmux_wg::is_link_port(LIST_PORT),
+    "a link stream's port is missing from cmux_wg::LINK_PORTS"
+);
+
+/// The tunnel's ranks between this link's TCP streams when more than one has a backlog
+/// (`cmux_wg::WgNet::set_port_rank`; lower first): input ([`INPUT_RANK`]), the tab on screen
+/// (the open chats' stream), the Workspaces list's pages (a full read of the list), the main
+/// stream (everything else: the other chats, the list's deltas, [`cmux_wg::UNRANKED`]), then
+/// large bodies. The first three are strict. With no tab on screen nothing but input is ahead
+/// of the list; under a tab that keeps sending the list still gets
+/// `cmux_wg::GUARD_SHARE_PERCENT` of the bytes, so it is slowed and never stopped. A stream
+/// with a few packets queued is not held by any rank, so a key or a word never waits; a held
+/// stream still sends one packet each 250 ms, so none is starved. Both ends set the same
+/// ranks; each ranks what it sends.
+pub const STREAM_RANKS: [(u16, u8); 3] = [(CHAT_PORT, 40), (LIST_PORT, 50), (BODY_PORT, 200)];
+/// The input stream's rank. It shares [`LINK_PORT`] with the main stream, so each end ranks
+/// it by the phone's port of that connection once it is open.
+pub const INPUT_RANK: u8 = 25;
+
+/// `CMUX_LINK_STREAM_RANKS=off` leaves the streams unranked (to compare), read once.
+fn stream_ranks_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("CMUX_LINK_STREAM_RANKS").map_or(true, |value| value != "off" && value != "0")
+    })
+}
+
+/// The overlay TCP port of a lane that is told apart by its port.
+fn side_port(lane: crate::link::Lane) -> Option<u16> {
+    match lane {
+        crate::link::Lane::Chat => Some(CHAT_PORT),
+        crate::link::Lane::Body => Some(BODY_PORT),
+        crate::link::Lane::List => Some(LIST_PORT),
+        crate::link::Lane::Bulk | crate::link::Lane::Input => None,
+    }
+}
 /// How long the input lane's second connection may take before input stays
 /// on the main stream.
 const LANE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -586,6 +642,49 @@ fn turn_reachable(addr: &SocketAddr, options: &DialOptions) -> bool {
     }
 }
 
+/// How many Macs' last answers [`PEER_HINTS`] keeps.
+const PEER_HINT_MACS: usize = 16;
+
+/// The TURN targets of each Mac's last answer in this process, newest last.
+static PEER_HINTS: Mutex<Vec<(String, Vec<SocketAddr>)>> = Mutex::new(Vec::new());
+
+/// Keep `mac`'s answered TURN targets for its next dial.
+fn remember_peer_hints(mac: &str, targets: Vec<SocketAddr>) {
+    if targets.is_empty() {
+        return;
+    }
+    let mut hints = PEER_HINTS.lock().unwrap_or_else(PoisonError::into_inner);
+    hints.retain(|(known, _)| known != mac);
+    if hints.len() >= PEER_HINT_MACS {
+        hints.remove(0);
+    }
+    hints.push((mac.to_owned(), targets));
+}
+
+/// What the allocation permits before `mac` answers: the caller's hints,
+/// then `mac`'s last answer here, one address per IP (a TURN permission
+/// covers an IP, every port).
+fn peer_hints(mac: &str, options: &DialOptions) -> Vec<SocketAddr> {
+    let remembered = PEER_HINTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(known, _)| known == mac)
+        .map(|(_, targets)| targets.clone())
+        .unwrap_or_default();
+    let mut ips = HashSet::new();
+    options
+        .peer_addr_hints
+        .iter()
+        .copied()
+        .chain(remembered)
+        .filter(|addr| {
+            !(options.exclude_cgnat && super::is_cgnat(addr.ip())) && turn_reachable(addr, options)
+        })
+        .filter(|addr| ips.insert(addr.ip()))
+        .collect()
+}
+
 /// The peer endpoints this side sends to through its TURN allocation. Relay
 /// only keeps these: like WebRTC's `relay` policy, only this side's
 /// candidates are restricted to relayed ones.
@@ -937,13 +1036,24 @@ struct HybridUnderlay {
     learned: Vec<SocketAddr>,
     /// The selector's quiet route was replayed through the relays.
     suspect_replayed: bool,
-    /// The route moved, went quiet (datagrams now go on every route) or was
-    /// lost since the tunnel last asked ([`Underlay::take_path_change`]): its
+    /// The tunnel was told that the suspect route is silent
+    /// ([`Self::note_suspect_silence`]): it is then told when that ends too.
+    suspect_told: bool,
+    /// The route moved, fell silent (nothing arrives on it, and datagrams
+    /// now go on every route) or was lost since the tunnel last asked ([`Underlay::take_path_change`]): its
     /// TCP then resends what was in flight at once instead of waiting out a
     /// retransmit timer that backed off while the old route lost it. Without
     /// it, typing stalled about five seconds after Wi-Fi dropped mid-stream
     /// although the relayed route carried datagrams within milliseconds.
     path_changed: bool,
+    /// The change owed to the tunnel put datagrams on another route (the
+    /// route went silent and they go on every route, the route moved, a
+    /// network changed), and `told_moved`: so did the one it was last told.
+    /// A silence that ended on the same route and a relay that joined are
+    /// changes too (the tunnel resends), but the route is the one its TCP
+    /// already knows ([`Underlay::moved_to_new_route`]).
+    route_moved: bool,
+    told_moved: bool,
     /// Test support (`DialOptions::impair_inbound`): received datagrams
     /// held until their delivery time, and the timer for the first.
     delayed: std::collections::VecDeque<(Instant, Vec<u8>, Origin)>,
@@ -1031,7 +1141,10 @@ impl HybridUnderlay {
             last_turn_source: None,
             learned: Vec::new(),
             suspect_replayed: false,
+            suspect_told: false,
             path_changed: false,
+            route_moved: false,
+            told_moved: false,
             delayed: std::collections::VecDeque::new(),
             delay_timer: None,
         };
@@ -1167,6 +1280,7 @@ impl HybridUnderlay {
                 self.reflexive = Some(reflexive);
                 self.roam = Some(timeline);
                 self.publish_path();
+                self.route_moved = true;
                 self.replay_recent(true);
                 self.wake_receiver();
             }
@@ -1188,6 +1302,11 @@ impl HybridUnderlay {
             }
             Control::PeerEndpoints { endpoints, relayed, relayed_tls } => {
                 tracing::debug!(?endpoints, ?relayed, ?relayed_tls, "WireGuard peer announced new endpoints");
+                // The route in use, when the peer still lists its address:
+                // the second announcement of one roam (sent once the peer's
+                // other addresses are gathered, when datagrams already take
+                // the new route) or a TURN allocation it took again.
+                let listed = self.direct.filter(|route| endpoints.contains(&route.addr.to_string()));
                 // An empty list says only that the peer's network changed.
                 if !endpoints.is_empty() {
                     // A route a `reach` chose to an address the peer no longer
@@ -1228,7 +1347,10 @@ impl HybridUnderlay {
                 self.spray_until = Some(now + ROAM_SPRAY);
                 self.next_spray = None;
                 self.last_marker = None;
-                // What we sent toward its old network may be lost.
+                // What we sent toward its old network may be lost. The route
+                // moved unless it is still the listed one: then the tunnel
+                // resends and keeps what this route taught it.
+                self.route_moved |= listed.is_none() || self.direct != listed;
                 self.replay_recent(true);
             }
             Control::Reached { from, via_turn } => self.reached(from, via_turn),
@@ -1385,6 +1507,7 @@ impl HybridUnderlay {
                 self.pinned_until = Some(now + REACH_PIN);
                 self.confirmed = true;
                 self.last_fit = Some(now);
+                self.route_moved = true;
                 self.replay_recent(false);
             }
         }
@@ -1791,15 +1914,45 @@ impl HybridUnderlay {
         Some(Received { len, origin })
     }
 
+    /// The suspect route is silent: datagrams that went into it are lost, a
+    /// path change for the tunnel's TCP, as `cmux-wg`'s own multipath carrier
+    /// reports it. Told once per suspect episode, and only while nothing
+    /// arrives on the route. A route turns suspect on one probe answered
+    /// late, and behind an upload's queue on a relayed route that is every
+    /// routine probe: the route still delivers, nothing in flight is lost,
+    /// and a report then restarts the upload's send window every few
+    /// seconds for nothing. If such a route does fall silent before its
+    /// probe is answered, the tunnel is told then (it asks on every pass).
+    fn note_suspect_silence(&mut self, now: Instant) {
+        if self.suspect_silence_due(now).is_some_and(|at| now >= at) {
+            self.suspect_told = true;
+            self.path_changed = true;
+            self.route_moved = true;
+        }
+    }
+
+    /// When the suspect route's silence is to be reported, while that
+    /// report is still owed: the moment its silence window ends, or `now`
+    /// for a route nothing ever arrived on.
+    fn suspect_silence_due(&self, now: Instant) -> Option<Instant> {
+        if !self.suspect_replayed || self.suspect_told {
+            return None;
+        }
+        Some(self.paths.chosen_silent_at().unwrap_or(now))
+    }
+
     /// The route that went quiet answers again, or the selector left it: the
-    /// spray is over. That is a change for the tunnel too. Its resend at the
-    /// start of the spray may have gone into the same cut (a blip with no
-    /// relayed route to carry it), and the next would wait out a whole
-    /// retransmit timer although the route is back.
+    /// spray is over. If the tunnel was told the route fell silent, that is a
+    /// change for it too. Its resend at the start of the silence may have
+    /// gone into the same cut (a blip with no relayed route to carry it),
+    /// and the next would wait out a whole retransmit timer although the
+    /// route is back.
     fn note_suspect_end(&mut self) {
         if self.suspect_replayed && !self.paths.suspect() {
             self.suspect_replayed = false;
-            self.path_changed = true;
+            if std::mem::take(&mut self.suspect_told) {
+                self.path_changed = true;
+            }
         }
     }
 
@@ -1813,6 +1966,7 @@ impl HybridUnderlay {
         if held && !self.selector_held {
             // Every path died: the route it held may be dead too.
             self.path_changed = true;
+            self.route_moved = true;
             self.demote("the path selector lost every route");
         }
         self.note_suspect_end();
@@ -1827,6 +1981,7 @@ impl HybridUnderlay {
                 self.last_fit = Some(now);
                 // What went into the old route (and was lost if it went
                 // quiet) goes again on the new one, at most every REPLAY_GAP.
+                self.route_moved = true;
                 self.replay_recent(false);
             }
             if !self.confirmed {
@@ -1850,12 +2005,9 @@ impl HybridUnderlay {
             // another one takes over.
             if !self.suspect_replayed {
                 self.suspect_replayed = true;
-                // Datagrams leave the quiet route for every route from here:
-                // a path change for the tunnel's TCP, as `cmux-wg`'s own
-                // multipath carrier reports it.
-                self.path_changed = true;
                 self.replay_on_relays();
             }
+            self.note_suspect_silence(now);
             self.paths.sent_everywhere(now);
             self.spray(datagram, None);
             self.send_turn_targets(datagram, class);
@@ -1967,7 +2119,14 @@ impl Underlay for HybridUnderlay {
 
     fn poll_probes(&mut self, now: Instant) -> DueProbes {
         self.drain_control();
-        self.paths.poll(now)
+        let mut due = self.paths.poll(now);
+        // A suspect route that still delivered a moment ago: the tunnel
+        // passes again when its silence window ends, so a cut is reported
+        // then and not at the tunnel's next send or timer.
+        if let Some(at) = self.suspect_silence_due(now) {
+            due.next = Some(due.next.map_or(at, |next| next.min(at)));
+        }
+        due
     }
 
     fn on_pong(&mut self, path: PathId, id: u64, now: Instant) {
@@ -2156,12 +2315,14 @@ impl Underlay for HybridUnderlay {
                 self.route_since = now;
                 self.last_on_route = Some(now);
                 let forced = self.replay_pending;
+                self.route_moved = true;
                 self.replay_recent(forced);
             } else {
                 self.direct = Some(route);
                 self.route_since = now;
                 self.last_on_route = Some(now);
                 if self.replay_pending {
+                    self.route_moved = true;
                     self.replay_recent(true);
                 }
             }
@@ -2200,11 +2361,32 @@ impl Underlay for HybridUnderlay {
         // Asked on every pass of the tunnel, so the end of a spray is seen
         // with the datagram that ended it, not at the next send.
         self.note_suspect_end();
+        self.note_suspect_silence(Instant::now());
         let changed = std::mem::take(&mut self.path_changed);
+        let moved = std::mem::take(&mut self.route_moved);
         if changed {
-            tracing::debug!(route = ?self.direct, "WireGuard tells the tunnel its route changed");
+            self.told_moved = moved;
+            tracing::debug!(route = ?self.direct, moved, "WireGuard tells the tunnel its route changed");
         }
         changed
+    }
+
+    /// This link's routes are unlike one another (a LAN, a TURN allocation,
+    /// cmux's relay), so when a change put datagrams on another route the
+    /// tunnel's TCP starts over there instead of keeping the old route's
+    /// round trip and window. A change that did not (the quiet route answers
+    /// again, a relay joined) keeps them: starting over twice for one blip,
+    /// the second time on the route TCP already knew, cost a second's
+    /// timeout and the window for nothing.
+    fn moved_to_new_route(&self) -> bool {
+        self.told_moved
+    }
+
+    /// Small datagrams overtake queued large ones on the relayed routes
+    /// (their send classes) and when a datagram is sent on every route, so
+    /// Auto repair does not read each gap that fills late as a loss.
+    fn reorders(&self) -> bool {
+        true
     }
 
     fn has_peer(&self) -> bool {
@@ -2338,7 +2520,13 @@ fn start_tunnel(
     };
     let peer = underlay.peer.subscribe();
     let route = underlay.route_kinds.subscribe();
-    let net = WgNet::start_with_underlay(config, underlay).map_err(transport_error)?;
+    let net = repair::log(WgNet::start_with_underlay(config, underlay)).map_err(transport_error)?;
+    if stream_ranks_on() {
+        // Not fatal: without ranks the streams share a slow path evenly, as before.
+        for (port, rank) in STREAM_RANKS {
+            let _ = net.set_port_rank(port, rank);
+        }
+    }
     let session = Session::register(roam::SessionParts {
         session_id: spec.session_id.to_owned(),
         peer: spec.peer_device.to_owned(),
@@ -2412,6 +2600,17 @@ impl Dialer for WireGuardDialer {
                 return Err(error);
             }
             let turn = allocated.carrier;
+            // The Mac's answer comes from addresses it answered from before, most
+            // likely: permit them now, so its first datagram to our relayed
+            // address is not dropped while our permission is still a round trip
+            // away (the answer's own addresses get theirs in `start_tunnel`).
+            if let Some(turn) = &turn {
+                let early = peer_hints(mac, options);
+                if !early.is_empty() {
+                    turn.permit(&early);
+                    options.timeline.mark("turn_early_permit");
+                }
+            }
             if no_plain_udp(options) && turn.is_none() && options.relay.is_none() {
                 return Err(DialError::Transport("no TURN allocation, and plain UDP is off".into()));
             }
@@ -2444,7 +2643,12 @@ impl Dialer for WireGuardDialer {
                         public_key: b64(&public_key),
                         endpoints,
                         overlay_ip: DIALER_OVERLAY.to_string(),
-                        lanes: super::offered_lanes(options, options.video_lane, options.webrtc_media),
+                        lanes: {
+                            let mut lanes =
+                                super::offered_lanes(options, options.video_lane, options.webrtc_media);
+                            lanes.extend(super::offered_side_lanes(options));
+                            lanes
+                        },
                         relayed,
                         relayed_tls,
                         version: WG_VERSION,
@@ -2454,6 +2658,7 @@ impl Dialer for WireGuardDialer {
                 .map_err(|e| DialError::Signaling(e.to_string()))?;
             options.timeline.mark("wg_init_sent");
             let agreed;
+            let side_agreed;
             let video_agreed;
             let webrtc_media_agreed;
             // This side's relay ticket comes stamped on the Mac's answer (`relayTicket`).
@@ -2476,6 +2681,7 @@ impl Dialer for WireGuardDialer {
                                 .parse()
                                 .map_err(|_| DialError::Unexpected("wg-resp overlayIP is not IPv4".into()))?;
                             agreed = super::input_lane_agreed(options, &lanes);
+                            side_agreed = super::side_lanes_agreed(options, &lanes);
                             video_agreed = options.video_lane && super::video_lane_listed(&lanes);
                             webrtc_media_agreed =
                                 video_agreed && options.webrtc_media && super::webrtc_media_listed(&lanes);
@@ -2504,6 +2710,7 @@ impl Dialer for WireGuardDialer {
             if peer_ip == DIALER_OVERLAY {
                 return Err(DialError::Unexpected("peer overlay address collides".into()));
             }
+            remember_peer_hints(mac, turn_targets(&peer_endpoints, options));
             let relay = relay_plan(options, own_relay_now, peer_relay.as_deref(), relay_ticket);
             if relay.is_none() && no_plain_udp(options) && turn.is_none() {
                 // The relay was this side's only way, and the Mac has none.
@@ -2569,19 +2776,54 @@ impl Dialer for WireGuardDialer {
             // after the main one so the Mac tells them apart by order. Its
             // own socket buffers keep keystrokes out of the main stream's
             // 256 KiB send buffer.
-            let lane = agreed.then(|| {
+            // The chat and body lanes: a stream each, to a port of its own,
+            // so the Mac tells them apart whatever order they arrive in.
+            let (input_tx, lane) = if agreed {
                 let (tx, rx) = oneshot::channel();
+                (Some(tx), Some(rx))
+            } else {
+                (None, None)
+            };
+            let mut side_txs = Vec::new();
+            let mut side_lanes = Vec::new();
+            for lane in side_agreed {
+                if let Some(port) = side_port(lane) {
+                    let (tx, rx) = oneshot::channel();
+                    side_txs.push((lane, SocketAddr::new(IpAddr::V4(peer_ip), port), tx));
+                    side_lanes.push((lane, rx));
+                }
+            }
+            if input_tx.is_some() || !side_txs.is_empty() {
                 tokio::spawn(async move {
-                    match tokio::time::timeout(LANE_TIMEOUT, net.connect(link_addr)).await {
-                        Ok(Ok(stream)) => {
-                            let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
+                    let open =
+                        |name: String, addr: SocketAddr, tx: oneshot::Sender<Box<dyn super::LinkStream>>| {
+                            let net = &net;
+                            async move {
+                                match tokio::time::timeout(LANE_TIMEOUT, net.connect(addr)).await {
+                                    Ok(Ok(stream)) => {
+                                        if name == "input" && stream_ranks_on() {
+                                            let _ = net.set_port_rank(stream.local_addr().port(), INPUT_RANK);
+                                        }
+                                        let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
+                                    }
+                                    Ok(Err(error)) => {
+                                        tracing::info!(%error, lane = %name, "lane did not connect");
+                                    }
+                                    Err(_) => tracing::info!(lane = %name, "lane did not connect in time"),
+                                }
+                            }
+                        };
+                    let input = async {
+                        if let Some(tx) = input_tx {
+                            open("input".to_owned(), link_addr, tx).await;
                         }
-                        Ok(Err(error)) => tracing::info!(%error, "input lane did not connect"),
-                        Err(_) => tracing::info!("input lane did not connect in time"),
-                    }
+                    };
+                    let sides = futures_util::future::join_all(
+                        side_txs.into_iter().map(|(lane, addr, tx)| open(format!("{lane:?}"), addr, tx)),
+                    );
+                    tokio::join!(input, sides);
                 });
-                rx
-            });
+            }
             // A media session needs the tunnel's lane as its floor.
             let webrtc_media = webrtc_media_agreed && media.is_some();
             Ok(Dialed {
@@ -2592,6 +2834,7 @@ impl Dialer for WireGuardDialer {
                 route: tunnel.route,
                 guard: Box::new(guard),
                 lane,
+                side_lanes,
                 media,
                 webrtc_media,
             })
@@ -2624,6 +2867,7 @@ impl Dialer for WireGuardDialer {
                 return Err(DialError::Unexpected("expected wg-init".into()));
             };
             let agreed = super::input_lane_agreed(options, &lanes);
+            let side_wanted = super::side_lanes_agreed(options, &lanes);
             let video_wanted = options.video_lane && super::video_lane_listed(&lanes);
             let webrtc_media_wanted =
                 video_wanted && options.webrtc_media && super::webrtc_media_listed(&lanes);
@@ -2696,6 +2940,16 @@ impl Dialer for WireGuardDialer {
                 tunnel.session.retry_missing_turn();
             }
             let mut listener = net.listen(LINK_PORT).await.map_err(transport_error)?;
+            // The chat and body lanes: each listed back only once its port is
+            // bound, as the media lane is.
+            let mut side_listeners = Vec::new();
+            for lane in side_wanted {
+                let Some(port) = side_port(lane) else { continue };
+                match net.listen(port).await {
+                    Ok(listener) => side_listeners.push((lane, listener)),
+                    Err(error) => tracing::info!(%error, ?lane, "lane port did not bind; lane left out"),
+                }
+            }
             // The media lane: listed back only once its port is bound, so a
             // phone never expects a lane this side cannot serve.
             let media = if video_wanted {
@@ -2723,6 +2977,10 @@ impl Dialer for WireGuardDialer {
             } else {
                 None
             };
+            // Weak: the tunnel ends when the session lets its net go (the phone's `bye`, a dial it
+            // gave up), and the accept below ends with it. A strong handle here kept the tunnel,
+            // and this answer, alive after the phone had gone.
+            let rank_net = stream_ranks_on().then(|| Arc::downgrade(&net));
             drop(net);
             signaling
                 .send_signal(
@@ -2732,7 +2990,17 @@ impl Dialer for WireGuardDialer {
                         public_key: b64(&own_public),
                         endpoints,
                         overlay_ip: own_ip.to_string(),
-                        lanes: super::offered_lanes(options, media.is_some(), webrtc_media_wanted),
+                        lanes: {
+                            let mut lanes =
+                                super::offered_lanes(options, media.is_some(), webrtc_media_wanted);
+                            lanes.extend(
+                                side_listeners
+                                    .iter()
+                                    .filter_map(|(lane, _)| lane.signal_name())
+                                    .map(str::to_owned),
+                            );
+                            lanes
+                        },
                         relayed: own_relayed,
                         relayed_tls: own_relayed_tls,
                         version: WG_VERSION,
@@ -2746,14 +3014,34 @@ impl Dialer for WireGuardDialer {
             let lane = agreed.then(|| {
                 let (tx, rx) = oneshot::channel();
                 tokio::spawn(async move {
-                    if let Ok(Some(stream)) = tokio::time::timeout(LANE_TIMEOUT, listener.accept()).await {
-                        let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
-                    } else {
+                    let ranked = |stream: cmux_wg::WgStream| {
+                        if let Some(net) = rank_net.and_then(|net| net.upgrade()) {
+                            let _ = net.set_port_rank(stream.peer_addr().port(), INPUT_RANK);
+                        }
+                        Box::new(stream) as Box<dyn super::LinkStream>
+                    };
+                    let handed = lane_wait::hand_over(listener.accept(), LANE_TIMEOUT, tx, ranked).await;
+                    if handed == Err(lane_wait::Missed::NotOpened) {
                         tracing::info!("input lane was not opened in time");
                     }
                 });
                 rx
             });
+            let side_lanes = side_listeners
+                .into_iter()
+                .map(|(lane, mut listener)| {
+                    let (tx, rx) = oneshot::channel();
+                    tokio::spawn(async move {
+                        let boxed =
+                            |stream: cmux_wg::WgStream| Box::new(stream) as Box<dyn super::LinkStream>;
+                        let handed = lane_wait::hand_over(listener.accept(), LANE_TIMEOUT, tx, boxed).await;
+                        if handed == Err(lane_wait::Missed::NotOpened) {
+                            tracing::info!(?lane, "lane was not opened in time");
+                        }
+                    });
+                    (lane, rx)
+                })
+                .collect();
             let webrtc_media = webrtc_media_wanted && media.is_some();
             Ok(Dialed {
                 tunnel_keys: Some(tunnel_keys),
@@ -2763,6 +3051,7 @@ impl Dialer for WireGuardDialer {
                 route: tunnel.route,
                 guard: Box::new(guard),
                 lane,
+                side_lanes,
                 webrtc_media,
                 media: media.map(|carrier| {
                     options.timeline.mark("video_lane");
@@ -2776,6 +3065,30 @@ impl Dialer for WireGuardDialer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The next dial to a Mac permits its last answer's addresses (one per
+    /// IP, the caller's hints first) before it answers; private ones never
+    /// (a TURN server refuses them), and another Mac's never.
+    #[test]
+    fn a_macs_last_answer_is_permitted_ahead_of_its_next_one() {
+        let mac = "mac-peer-hints-test";
+        let public: SocketAddr = "203.0.113.9:41000".parse().unwrap();
+        let same_ip: SocketAddr = "203.0.113.9:41001".parse().unwrap();
+        let relayed: SocketAddr = "198.51.100.4:50000".parse().unwrap();
+        let kept: SocketAddr = "192.0.2.1:9".parse().unwrap();
+        let options = DialOptions::default();
+        assert!(peer_hints(mac, &options).is_empty(), "nothing before a first answer");
+        let endpoints: Vec<String> =
+            ["192.168.1.20:41000", &public.to_string(), &same_ip.to_string(), &relayed.to_string()]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+        remember_peer_hints(mac, turn_targets(&endpoints, &options));
+        assert_eq!(peer_hints(mac, &options), vec![public, relayed]);
+        assert!(peer_hints("another-mac-peer-hints-test", &options).is_empty());
+        let with_kept = DialOptions { peer_addr_hints: vec![kept, public], ..DialOptions::default() };
+        assert_eq!(peer_hints(mac, &with_kept), vec![kept, public, relayed]);
+    }
 
     /// Ultra Mode is Auto by default, metered by the cellular flag.
     #[test]
@@ -2990,6 +3303,8 @@ mod tests {
     /// seconds behind on a relay that carried datagrams within milliseconds.
     #[tokio::test]
     async fn the_tunnel_is_told_when_the_route_goes_quiet_and_when_it_moves() {
+        // "Heard lately" reads the clock: it follows the test's steps.
+        tokio::time::pause();
         let relay_peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let relayed = relay_peer.local_addr().unwrap();
         let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -3029,6 +3344,7 @@ mod tests {
         underlay.paths.sent(direct, start);
         let mut at = start;
         while !underlay.paths.suspect() && at < start + Duration::from_secs(2) {
+            tokio::time::advance(Duration::from_millis(20)).await;
             at += Duration::from_millis(20);
             let _ = underlay.poll_probes(at);
         }
@@ -3040,6 +3356,7 @@ mod tests {
         // Only the relayed route answers its probes: the selector moves there.
         let moved = at + Duration::from_secs(30);
         while underlay.paths.current() != Some(relay) && at < moved {
+            tokio::time::advance(Duration::from_millis(20)).await;
             at += Duration::from_millis(20);
             for (path, probe) in underlay.poll_probes(at).pings {
                 if underlay.paths.route_of(path) == Some(relay) {
@@ -3051,6 +3368,7 @@ mod tests {
         underlay.transmit(b"on the relay", SendClass::Bulk);
         assert_eq!(underlay.direct, Some(relay));
         assert!(underlay.take_path_change(), "the route moved");
+        assert!(underlay.moved_to_new_route(), "and the tunnel starts over on it");
         assert!(!underlay.take_path_change(), "told once per change");
     }
 
@@ -3061,6 +3379,7 @@ mod tests {
     /// timer later.
     #[tokio::test]
     async fn the_tunnel_is_told_when_a_quiet_route_answers_again() {
+        tokio::time::pause();
         let relayed: SocketAddr = "203.0.113.7:50000".parse().unwrap();
         let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let mapped = peer.local_addr().unwrap();
@@ -3094,6 +3413,7 @@ mod tests {
         underlay.paths.sent(direct, start);
         let mut at = start;
         while !underlay.paths.suspect() && at < start + Duration::from_secs(2) {
+            tokio::time::advance(Duration::from_millis(20)).await;
             at += Duration::from_millis(20);
             let _ = underlay.poll_probes(at);
         }
@@ -3103,6 +3423,7 @@ mod tests {
         // The route answers its next probe: alive again, the same route.
         let back = at + Duration::from_secs(2);
         while underlay.paths.suspect() && at < back {
+            tokio::time::advance(Duration::from_millis(20)).await;
             at += Duration::from_millis(20);
             for (path, probe) in underlay.poll_probes(at).pings {
                 if underlay.paths.route_of(path) == Some(direct) {
@@ -3112,6 +3433,218 @@ mod tests {
         }
         assert_eq!(underlay.paths.current(), Some(direct), "the route is back");
         assert!(underlay.take_path_change(), "the quiet route answers again");
+        assert!(!underlay.take_path_change(), "told once per change");
+    }
+
+    /// An underlay whose peer offered one relayed address, for the tests of
+    /// what the tunnel is told. The channel ends come back so they stay open.
+    async fn told_underlay(
+        relayed: SocketAddr,
+    ) -> (HybridUnderlay, mpsc::UnboundedReceiver<(SocketAddr, Carrier)>, mpsc::UnboundedSender<Control>)
+    {
+        let (reach_out, reaches) = mpsc::unbounded_channel();
+        let (control_tx, control) = mpsc::unbounded_channel();
+        let underlay = HybridUnderlay::new(
+            UnderlaySpec {
+                socket: UdpSocket::bind("127.0.0.1:0").await.unwrap(),
+                peer_endpoints: &[relayed.to_string()],
+                peer_relayed: &[relayed.to_string()],
+                peer_relayed_tls: &[],
+                peer_version: WG_VERSION,
+                turn: None,
+                reach_out,
+                path: watch::channel(LinkPath::NoPath).0,
+                control,
+                relay_shared: Default::default(),
+            },
+            &DialOptions::default(),
+        );
+        (underlay, reaches, control_tx)
+    }
+
+    /// Step 20 ms at a time until the chosen route is suspect, with the
+    /// session's datagrams still arriving on it at every step and no probe
+    /// answered: a probe stuck behind an upload's queue. Returns the probe
+    /// that is out on the route.
+    async fn suspect_while_delivering(underlay: &mut HybridUnderlay, route: Route) -> (PathId, u64) {
+        let origin = Origin { path: UDP_PATH, addr: Some(route.addr) };
+        let mut out = None;
+        let end = Instant::now() + Duration::from_secs(60);
+        while !underlay.paths.suspect() && Instant::now() < end {
+            tokio::time::advance(Duration::from_millis(20)).await;
+            underlay.authenticated(origin);
+            for (path, probe) in underlay.poll_probes(Instant::now()).pings {
+                if underlay.paths.route_of(path) == Some(route) {
+                    out = Some((path, probe));
+                }
+            }
+        }
+        assert!(underlay.paths.suspect(), "a probe out for a silence window makes the route suspect");
+        out.expect("a probe went out on the route")
+    }
+
+    /// A route turns suspect when one probe's answer takes longer than its
+    /// silence window, also while the session's datagrams keep arriving on
+    /// it: a probe queued behind an upload at the bottleneck. That is no
+    /// route change, and nothing in flight was lost. A report makes the
+    /// tunnel's TCP resend what is in flight and start its window over, and
+    /// the route was reported twice per late probe (when it turned suspect
+    /// and when the answer came), one probe every five seconds.
+    #[tokio::test]
+    async fn a_late_probe_on_a_route_that_still_delivers_is_no_route_change() {
+        tokio::time::pause();
+        let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mapped = peer.local_addr().unwrap();
+        let (mut underlay, _reaches, _control) = told_underlay("203.0.113.7:50000".parse().unwrap()).await;
+        let start = Instant::now();
+        underlay.authenticated(Origin { path: UDP_PATH, addr: Some(mapped) });
+        for (path, probe) in underlay.poll_probes(start).pings {
+            underlay.on_pong(path, probe, start + Duration::from_millis(1));
+        }
+        let route = Route { carrier: Carrier::Udp, addr: mapped };
+        assert_eq!(underlay.paths.current(), Some(route));
+        underlay.socket.writable().await.unwrap();
+        underlay.transmit(b"first", SendClass::Bulk);
+        let _ = underlay.take_path_change();
+
+        // The probe's answer is late; the upload's own datagrams are not.
+        let (path, probe) = suspect_while_delivering(&mut underlay, route).await;
+        underlay.transmit(b"sprayed", SendClass::Bulk);
+        assert!(!underlay.take_path_change(), "the suspect route still delivers: no change");
+        underlay.on_pong(path, probe, Instant::now());
+        assert_eq!(underlay.paths.current(), Some(route), "the late answer came");
+        underlay.transmit(b"on the route again", SendClass::Bulk);
+        assert!(!underlay.take_path_change(), "the tunnel was told nothing, so nothing ended");
+
+        // The next late probe is a real cut: the route delivers while it
+        // turns suspect, then nothing more arrives. The tunnel is told once
+        // the route has been silent for its window, with no send of its own.
+        let (path, probe) = suspect_while_delivering(&mut underlay, route).await;
+        underlay.transmit(b"sprayed", SendClass::Bulk);
+        assert!(!underlay.take_path_change(), "still delivering");
+        // The tunnel is woken when the route's silence window ends (four
+        // round trips, at least 100 ms), not at its next send or timer.
+        let wake = underlay.poll_probes(Instant::now()).next.expect("a wake is asked for");
+        let wait = wake - Instant::now();
+        assert!(
+            wait >= Duration::from_millis(100) && wait <= Duration::from_millis(200),
+            "woken in {wait:?}"
+        );
+        tokio::time::advance(wait - Duration::from_millis(1)).await;
+        assert!(!underlay.take_path_change(), "a millisecond short of the window is not silence yet");
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(underlay.take_path_change(), "the suspect route fell silent");
+        assert!(underlay.moved_to_new_route(), "datagrams now go on every route");
+        assert!(!underlay.take_path_change(), "told once per change");
+        underlay.on_pong(path, probe, Instant::now());
+        assert_eq!(underlay.paths.current(), Some(route), "the route is back");
+        assert!(underlay.take_path_change(), "told of the silence, so told of its end");
+        assert!(!underlay.moved_to_new_route(), "the same route answers again: resend, keep the rest");
+        assert!(!underlay.take_path_change(), "told once per change");
+    }
+
+    /// What only this link's carrier asks of the shared tunnel: repair that
+    /// does not read every gap as a loss (small datagrams overtake large
+    /// ones on its relayed routes), and, change by change, the restart on
+    /// another route. The tunnel's own tests pin that a carrier that does
+    /// not ask gets neither.
+    #[tokio::test]
+    async fn this_carrier_asks_the_tunnel_for_the_reorder_hold_and_names_real_moves() {
+        let (mut underlay, _reaches, _control) = told_underlay("127.0.0.1:9".parse().unwrap()).await;
+        assert!(underlay.reorders());
+        let _ = underlay.take_path_change();
+        // The peer's network changed: its datagrams come another way.
+        underlay.apply(Control::PeerEndpoints {
+            endpoints: Vec::new(),
+            relayed: Vec::new(),
+            relayed_tls: Vec::new(),
+        });
+        assert!(underlay.take_path_change());
+        assert!(underlay.moved_to_new_route());
+        // A report with no move leaves the next answer false.
+        underlay.path_changed = true;
+        assert!(underlay.take_path_change());
+        assert!(!underlay.moved_to_new_route());
+    }
+
+    /// A roaming peer announces twice: its host addresses at once, then all
+    /// of them once the rest are gathered, by when datagrams already take
+    /// the new route. The second lists the route in use, so it is no move
+    /// (the tunnel resends and keeps the round trip and window it has just
+    /// measured there); an announcement that drops the route's address is.
+    #[tokio::test]
+    async fn an_announcement_that_still_lists_the_route_in_use_is_no_move() {
+        let here: SocketAddr = "192.168.1.20:41000".parse().unwrap();
+        let (mut underlay, _reaches, _control) = told_underlay(here).await;
+        underlay.authenticated(Origin { path: UDP_PATH, addr: Some(here) });
+        assert_eq!(underlay.direct, Some(Route { carrier: Carrier::Udp, addr: here }));
+        let _ = underlay.take_path_change();
+        let announce = |underlay: &mut HybridUnderlay, endpoints: Vec<String>| {
+            underlay.apply(Control::PeerEndpoints {
+                endpoints,
+                relayed: Vec::new(),
+                relayed_tls: Vec::new(),
+            });
+        };
+        announce(&mut underlay, vec![here.to_string(), "203.0.113.9:50002".to_owned()]);
+        assert!(underlay.take_path_change(), "what was sent lately goes again");
+        assert!(!underlay.moved_to_new_route(), "the route in use is still the peer's");
+        announce(&mut underlay, vec!["198.51.100.4:40000".to_owned()]);
+        assert!(underlay.take_path_change());
+        assert!(underlay.moved_to_new_route(), "the peer left the route's address");
+    }
+
+    /// The selector leaves a relayed route that works for a direct one that
+    /// answers faster. No route was ever silent, and the tunnel is still
+    /// told: datagrams now take another road, and what is in flight on the
+    /// old one may arrive after what follows it.
+    #[tokio::test]
+    async fn the_tunnel_is_told_when_the_route_moves_with_no_silence() {
+        tokio::time::pause();
+        let relay_peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let relayed = relay_peer.local_addr().unwrap();
+        let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mapped = peer.local_addr().unwrap();
+        let (mut underlay, _reaches, _control) = told_underlay(relayed).await;
+        let relay = Route { carrier: Carrier::Udp, addr: relayed };
+        let direct = Route { carrier: Carrier::Udp, addr: mapped };
+        // Only the relayed route answers at first.
+        let start = Instant::now();
+        underlay.authenticated(Origin { path: UDP_PATH, addr: Some(relayed) });
+        for (path, probe) in underlay.poll_probes(start).pings {
+            if underlay.paths.route_of(path) == Some(relay) {
+                underlay.on_pong(path, probe, start + Duration::from_millis(40));
+            }
+        }
+        assert_eq!(underlay.paths.current(), Some(relay));
+        underlay.socket.writable().await.unwrap();
+        underlay.transmit(b"first", SendClass::Bulk);
+        let _ = underlay.take_path_change();
+        underlay.transmit(b"on the relay", SendClass::Bulk);
+        assert!(!underlay.take_path_change(), "a send on a live route is no change");
+        // The peer reaches us directly, and from here both routes answer.
+        underlay.authenticated(Origin { path: UDP_PATH, addr: Some(mapped) });
+        let end = start + Duration::from_secs(120);
+        while underlay.paths.current() != Some(direct) && Instant::now() < end {
+            tokio::time::advance(Duration::from_millis(20)).await;
+            let now = Instant::now();
+            underlay.authenticated(Origin { path: UDP_PATH, addr: Some(relayed) });
+            for (path, probe) in underlay.poll_probes(now).pings {
+                let rtt = match underlay.paths.route_of(path) {
+                    Some(route) if route == direct => Duration::from_millis(1),
+                    Some(route) if route == relay => Duration::from_millis(40),
+                    _ => continue,
+                };
+                underlay.on_pong(path, probe, now + rtt);
+            }
+            assert!(!underlay.paths.suspect(), "no route goes quiet in this test");
+        }
+        assert_eq!(underlay.paths.current(), Some(direct), "the selector moves to the direct route");
+        assert!(!underlay.take_path_change(), "nothing changed before a datagram took the new route");
+        underlay.transmit(b"on the direct route", SendClass::Bulk);
+        assert_eq!(underlay.direct, Some(direct));
+        assert!(underlay.take_path_change(), "the route moved");
+        assert!(underlay.moved_to_new_route(), "and the tunnel starts over on it");
         assert!(!underlay.take_path_change(), "told once per change");
     }
 

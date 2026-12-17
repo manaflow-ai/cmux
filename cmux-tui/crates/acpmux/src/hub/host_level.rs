@@ -273,7 +273,11 @@ impl Hub {
             if self.pool_pressure_sleeps(session) {
                 super::pool_pressure::SHED_IDLE.min(idle)
             } else {
-                super::idle_governor::period_for(self.next_event(session), idle)
+                let base = super::idle_governor::period_for(self.next_event(session), idle);
+                // An overloaded host pauses background idle chats sooner (`LOAD_IDLE`), but keeps
+                // chats currently shown to the person on screen at their normal idle period so a
+                // chat they just waited to wake does not hibernate again 15 s later.
+                load_idle_period(base, idle_on_load() && host_overloaded(), self.shown(session))
             }
         } else if session.respawn_when_quiet.load(Ordering::Relaxed) {
             super::idle::quiet_respawn().min(idle)
@@ -291,10 +295,38 @@ impl Hub {
     }
 }
 
+/// The idle period while the host is overloaded (`gauges::host_overloaded`): an idle chat's
+/// harness and MCP servers exit after this long instead of the full idle period.
+pub(super) const LOAD_IDLE: std::time::Duration = std::time::Duration::from_secs(15);
+
+pub(super) fn load_idle_period(
+    base: std::time::Duration,
+    overloaded: bool,
+    shown: bool,
+) -> std::time::Duration {
+    if overloaded && !shown { base.min(LOAD_IDLE) } else { base }
+}
+
+/// This host overloaded, for the idle period: `gauges::host_overloaded` in the daemon. A test
+/// build reads no live load, so the runner's CPU never chooses a chat's idle period: the
+/// recorded sidebar stream (`sidebar_mirror_recorded_tests.rs`) said `idleSecs` 15 when
+/// recorded on a busy machine and 120 on a quiet one, and failed on whichever it was not.
+fn host_overloaded() -> bool {
+    #[cfg(test)]
+    return false;
+    #[cfg(not(test))]
+    crate::gauges::host_overloaded()
+}
+
+/// On by default; `ACPMUX_IDLE_ON_LOAD=off` (or `0`) restores the one fixed period.
+fn idle_on_load() -> bool {
+    !std::env::var("ACPMUX_IDLE_ON_LOAD").is_ok_and(|v| v == "off" || v == "0")
+}
+
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "creation_priority_tests.rs"]
 mod creation_priority_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "host_level_tests.rs"]
 mod tests;

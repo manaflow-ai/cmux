@@ -43,9 +43,11 @@ extension WorkspaceTabsSource {
     public func mirrorFromMac(_ id: TabsKitTab.ID) {
         guard let tab = workspaceTab(id), tab.kind == .browser, canMirror(tab),
               let mirror = streamed.model(tab: tab.id, url: tab.url, macID: workspace?.macID) else { return }
-        // Already there (the person came back to where the Mac is): no reload of the Mac's page.
-        if let carried = native.close(tab: tab.id, macID: workspace?.macID), carried != mirror.url {
-            mirror.navigate(to: carried.absoluteString)
+        // Already there (the person came back to where the Mac is, or the phone could not show
+        // the Mac's own page): no reload of the Mac's page.
+        if let carried = native.close(tab: tab.id, macID: workspace?.macID), carried != (mirror.url ?? tab.url) {
+            // The phone's address as it is, not re-read as typed text.
+            mirror.navigate(to: carried)
         }
         refreshTab(tab.id)
     }
@@ -60,7 +62,7 @@ extension WorkspaceTabsSource {
         guard let decision else { return }
         placementLog.info("browser placement \(tab.id, privacy: .public): \(decision.target.rawValue, privacy: .public) (\(decision.reason.rawValue, privacy: .public))")
         refreshTab(tab.id)
-        if announce, let notice = decision.notice(macName: macName) { show(notice) }
+        if announce, let notice = decision.notice(macName: macName) { show(notice, symbol: ToastSymbol.info) }
     }
 
     /// Whether the tab's mirrored page can load in this iPhone's own web view (linked to its Mac):

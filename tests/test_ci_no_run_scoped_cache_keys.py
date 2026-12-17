@@ -189,12 +189,14 @@ class NoRunScopedCacheKeys(unittest.TestCase):
 # workflow's triggers), or be a rust-cache with a `save-if` that is. PER_REF_BASELINE lists the
 # saves that predate this rule. Shrink it; a new save never joins it.
 
+# nightly-next is a base ref here too: BASE_BRANCHES below says why (one long-lived ref, read by its own next push).
 BASE_REF = re.compile(
-    r"refs/heads/(feat-cmux-next|main)\b|ref_name\s*==\s*'(feat-cmux-next|main)'|default_branch"
+    r"refs/heads/(feat-cmux-next|main|nightly-next)\b|ref_name\s*==\s*'(feat-cmux-next|main|nightly-next)'|default_branch"
 )
 PR_REF = re.compile(r"github\.(base_ref|head_ref)\s*==")
 PER_REF_SAVERS = SAVES + ("Swatinem/rust-cache@",)
 PER_REF_BASELINE_FILE = ROOT / "tests" / "ci_per_ref_cache_saves_baseline.txt"
+PR_RED_CHECKS_SOURCE_KEY = "pr-red-checks-src-${{ github.event.pull_request.base.sha }}"
 UNRESTRICTED_EVENTS = {
     "pull_request", "pull_request_target", "workflow_call", "workflow_dispatch", "merge_group",
     "workflow_run", "repository_dispatch",
@@ -264,6 +266,12 @@ def per_ref_saves() -> list[str]:
                 if not uses.startswith(PER_REF_SAVERS):
                     continue
                 inputs = step.get("with") or {}
+                # The comment workflow has three callers on one pull request. Its base-SHA source cache is reused by
+                # those callers in that pull request, so it avoids repeating the 30 MB checkout while never
+                # pretending that one PR's cache is a shared branch cache.
+                if (path.name == "pr-red-checks-comment.yml" and step.get("name") == "Save the base comment source"
+                        and str(inputs.get("key", "")) == PR_RED_CHECKS_SOURCE_KEY):
+                    continue
                 condition = f"{step.get('if', '')} {job_if}"
                 if uses.startswith("Swatinem/rust-cache@"):
                     save_if = str(inputs.get("save-if", ""))
@@ -273,11 +281,12 @@ def per_ref_saves() -> list[str]:
                 # A same-tree receipt (scripts/ci/same_tree_reuse.py) is one JSON file of a few hundred bytes,
                 # keyed by the tree it vouches for: it cannot crowd the 10 GB store, and the same pull request's
                 # re-runs and re-pushes of that tree are what read it. A react shard's receipt
-                # (scripts/ci/react_shard_receipt.py, a green shard's result map and summaries, a few kB) is the same.
+                # (scripts/ci/react_shard_receipt.py, a green shard's result map and summaries, a few kB) is the same,
+                # and so are head_tier.py's settled previous-head facts (ci.yml#changes, 9 kB median per head).
                 if str(inputs.get("path", "")).startswith(".same-tree/"):
                     continue
                 # The iOS verify park marker (cmux-next-ios-verify-auto.yml, #65950/#67026) is an empty file whose key
-                # names the parked pull request head; cmux-next-ios-verify-requeue.yml lists the keys and never restores
+                # names the parked pull request head; cmux-next-ios-verify-auto.yml#requeue lists the keys and never restores
                 # the contents, so a per-pull-request copy holds no bytes in the 10 GB store.
                 if str(inputs.get("path", "")) == "${{ runner.temp }}/ios-verify-parked":
                     continue
@@ -323,6 +332,8 @@ class NoPerRefCacheSaves(unittest.TestCase):
 
     def test_detector_sees_both_shapes(self) -> None:
         self.assertTrue(BASE_REF.search("github.ref == 'refs/heads/feat-cmux-next'"))
+        self.assertTrue(BASE_REF.search("github.ref == 'refs/heads/nightly-next'"))
+        self.assertFalse(BASE_REF.search("github.ref == 'refs/heads/lane/x'"))
         self.assertFalse(BASE_REF.search("github.event_name == 'push'"))
         self.assertTrue(_workflow_base_only({"on": {"push": {"branches": ["feat-cmux-next"]}, "schedule": []}}))
         self.assertFalse(_workflow_base_only({"on": {"push": {"branches": ["**"]}}}))
@@ -340,8 +351,8 @@ class NoPerRefCacheSaves(unittest.TestCase):
 # A UTC day bucket (`steps.rust-day.outputs.day`, from `date -u +%Y%m%d`) moves the key too, at most once a day:
 # cmux-tui/Cargo.lock changed 24 times in the 24 h to 2026-11-28 02:30Z, and each change saved another 1.75 GB
 # headless-debug entry into the 10 GB GitHub cache, evicting pull requests' web-bundle entries within ~25 min.
-# The two iOS ones get theirs in #55162; cloud-journey-prod runs main's copy on its schedule and needs a main twin PR. Drop the entries once they land.
-LOCK_KEY_PENDING = {"first-user-journey-ios.yml", "ios-reliability-matrix.yml", "cloud-journey-prod.yml"}
+# The two iOS ones get theirs in #55162. Drop the entries once they land.
+LOCK_KEY_PENDING = {"first-user-journey-ios.yml", "ios-reliability-matrix.yml"}
 
 
 def rust_cache_keys_without_lockfile() -> list[str]:

@@ -1,54 +1,208 @@
 // The Harnesses page's rows (cx-uj5g8): every harness the model catalog names and every one acpmux
 // found on this Mac, each with its state here. The installed ones first, then the rest, each in
 // the catalog's order: a sign-in check that answers later changes a row's state, never its place.
-import { type HarnessHealth, needsLogin } from "../harnessHealthNoticeModel";
+import { type HarnessHealth, type HarnessVerdict, needsLogin } from "../harnessHealthNoticeModel";
+import { loginFor } from "../localAccountSignIn";
 import type { AcpmuxSnapshot } from "../model";
 import type { PickerCatalog } from "../modelCatalogData";
 import { withNetworkRetry } from "./installRetry";
 
 export type HarnessStatus = "ready" | "signIn" | "unavailable" | "notInstalled" | "checking";
 
-/// npm where this machine has it (an npm setup keeps its channel), else the vendor's own installer,
-/// which needs no Node. Bash ships with macOS; pipefail (``withNetworkRetry``) preserves a failed
-/// download's exit status even when the installer reading the empty pipe exits successfully. The
-/// explicit shell also works when the user's login shell is fish. A network that drops during the
-/// install is waited for, and the install runs again by itself (first-run finding 6); `probe` is
-/// the server whose answer means the network is back.
-const npmOrNative = (npmPackage: string, native: string, probe: string) =>
+/// Keep the script private to this attempt. A pipe can run a partial script before curl
+/// reports a dropped connection, then run those steps again on retry. Only fixed commands
+/// from INSTALL_COMMANDS reach this helper.
+function vendorScript(url: string, interpreter: string): string {
+  // l10n-allow: shell command, never displayed
+  return [
+    "(",
+    `file=$(mktemp "\${TMPDIR:-/tmp}/cmux-installer.XXXXXX") || exit 1`,
+    `cleanup() { rm -f "$file"; }`,
+    "trap cleanup EXIT",
+    `curl -fsSL ${url} > "$file" && ${interpreter} < "$file"`,
+    ")",
+  ].join("\n");
+}
+
+/// Probe the executable in the prefix npm just wrote. A different copy on PATH
+/// can mask a failed postinstall. These package and program names are fixed below.
+function npmInstall(packages: string, program: string): string {
+  // l10n-allow: fixed shell command
+  return `npm install -g ${packages} && prefix=$(npm prefix -g) && [[ "$prefix" = /* ]] && "$prefix/bin/${program}" --version`;
+}
+
+/// Keep an existing npm setup on its channel, otherwise use the native installer.
+/// The probe tells withNetworkRetry when the installer's server is reachable again.
+const npmOrNative = (program: string, npmPackage: string, native: string, probe: string) =>
   withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
-    `if command -v npm >/dev/null 2>&1; then npm install -g ${npmPackage}; else ${native}; fi`,
+    `if command -v npm >/dev/null 2>&1; then ${npmInstall(npmPackage, program)}; else ${native}; fi`,
     { probeUrl: probe },
   );
+
+const nativeAgent = (url: string, shell: string) =>
+  withNetworkRetry(vendorScript(url, shell), { probeUrl: new URL(url).origin });
+
+/// Node for a Mac with no npm, from nodejs.org itself (install sweep 2026-12-13: `brew install node`
+/// fails on a Mac without Homebrew, and installing Homebrew needs an admin prompt Install cannot
+/// show). The current LTS for this Mac's CPU, its archive checked against the release's
+/// SHASUMS256.txt, unpacked into ~/.local/share/cmux-node (`current` links the version in use).
+/// It leaves `node_bin` set to Node's bin folder, first on PATH for the rest of the install.
+const NODE_HOME = "$HOME/.local/share/cmux-node";
+// l10n-allow: a shell command Install runs, never shown as text
+const nodeBootstrap = [
+  // cmux's own Node: fetched once, then reused; leaves `node_bin` first on PATH.
+  "cmux_node() {",
+  `  node_bin="${NODE_HOME}/current/bin"`,
+  `  if [ ! -x "$node_bin/npm" ]; then`,
+  `    case "$(uname -m)" in arm64|aarch64) node_arch=arm64 ;; x86_64) node_arch=x64 ;; *) echo "cmux-install: no Node build for this CPU" >&2; exit 1 ;; esac`,
+  `    node_tmp=$(mktemp -d "\${TMPDIR:-/tmp}/cmux-node.XXXXXX") || exit 1`,
+  `    curl -fsSL https://nodejs.org/dist/index.tab -o "$node_tmp/index.tab" || exit $?`,
+  // The first release whose `lts` column (10th) names a line: the current LTS.
+  `    node_version=$(cut -f1,10 "$node_tmp/index.tab" | sed 1d | grep -v -e "-$" | sed -n 1p | cut -f1)`,
+  `    case "$node_version" in v[0-9]*) ;; *) echo "cmux-install: nodejs.org named no LTS release" >&2; exit 1 ;; esac`,
+  `    node_name="node-$node_version-darwin-$node_arch"`,
+  `    curl -fsSL "https://nodejs.org/dist/$node_version/$node_name.tar.gz" -o "$node_tmp/$node_name.tar.gz" || exit $?`,
+  `    curl -fsSL "https://nodejs.org/dist/$node_version/SHASUMS256.txt" -o "$node_tmp/SHASUMS256.txt" || exit $?`,
+  `    node_want=$(grep -e "  $node_name.tar.gz$" "$node_tmp/SHASUMS256.txt" | cut -d " " -f1)`,
+  `    node_got=$(shasum -a 256 "$node_tmp/$node_name.tar.gz" | cut -d " " -f1)`,
+  `    if [ -z "$node_want" ] || [ "$node_want" != "$node_got" ]; then echo "cmux-install: the Node archive did not match its checksum" >&2; exit 1; fi`,
+  `    mkdir -p "${NODE_HOME}" && tar -xzf "$node_tmp/$node_name.tar.gz" -C "${NODE_HOME}" || exit $?`,
+  `    ln -sfn "${NODE_HOME}/$node_name" "${NODE_HOME}/current" || exit $?`,
+  `    rm -rf "$node_tmp"`,
+  "  fi",
+  `  export PATH="$node_bin:$PATH"`,
+  "}",
+  "node_bin=",
+  "command -v npm >/dev/null 2>&1 || cmux_node",
+].join("\n");
+
+/// When `spec`'s `engines.node` is a range this Mac's Node misses (dsh 0.3.0-rc.2 needs
+/// `^24.22.3 || >=26.13.1`; the person's Homebrew Node was 26.9.0, 2026-12-14), the install uses
+/// cmux's own Node instead, checked with the semver npm itself ships.
+function nodeFor(spec: string): string {
+  // l10n-allow: a shell command Install runs, never shown as text
+  return [
+    `node_range=$(npm view ${spec} engines.node 2>/dev/null | tail -n 1)`,
+    `node_fits() { [ -z "$node_range" ] || node -e "try { process.exit(require(process.argv[1]).satisfies(process.version, process.argv[2], { includePrerelease: true }) ? 0 : 1) } catch { process.exit(1) }\" "$(npm root -g)/npm/node_modules/semver" "$node_range"; }`,
+    `if ! node_fits; then [ -n "$node_bin" ] || cmux_node; node_fits || { echo "cmux-install: Node $(node --version) does not meet $node_range, which ${spec} needs" >&2; exit 1; }; fi`,
+  ].join("\n");
+}
+
+/// After an install that used cmux's own Node, puts launchers for `programs` in ~/.local/bin, which
+/// acpmux and the login shell search. Each starts its program with that Node first on PATH: an npm
+/// program starts with `env node`, and another Node earlier on PATH may not meet its range. Node
+/// itself is never linked there: it would shadow the person's own Node in their shell.
+function linkFromNode(programs: readonly string[]): string {
+  const names = programs.join(" ");
+  // l10n-allow: a shell command Install runs, never shown as text
+  return ` && { [ -z "$node_bin" ] || { mkdir -p "$HOME/.local/bin" && for p in ${names}; do { echo "#!/bin/sh"; echo "PATH=\\"$node_bin:\\$PATH\\" exec \\"$prefix/bin/$p\\" \\"\\$@\\""; } > "$HOME/.local/bin/$p" && chmod 755 "$HOME/.local/bin/$p" || exit $?; done; }; }`;
+}
+
+/// An npm-installed harness: npm wherever it is, else Node from nodejs.org first (nodeBootstrap).
+/// `engines`: the package spec whose `engines.node` the Node must meet (nodeFor).
+function nodeAgent(
+  packages: string,
+  program: string,
+  { strict = true, also = [] as string[], engines = undefined as string | undefined } = {},
+) {
+  const install = npmInstall((strict ? "--engine-strict " : "") + packages, program);
+  const adapter = also.map((bin) => ` && test -x "$prefix/bin/${bin}"`).join("");
+  const node = engines ? `${nodeBootstrap}\n${nodeFor(engines)}` : nodeBootstrap;
+  return withNetworkRetry(`${node}\n${install}${adapter}${linkFromNode([program, ...also])}`, {
+    probeUrl: "https://registry.npmjs.org",
+  });
+}
+
+const copilotInstall = nodeAgent("@github/copilot", "copilot");
+const openCodeInstall = npmOrNative(
+  "opencode",
+  "opencode-ai",
+  vendorScript("https://opencode.ai/install", "bash"),
+  "https://opencode.ai",
+);
 
 /// The command that installs a harness's CLI, run in place by Install (the rest open their setup
 /// page). Keyed by the acpmux harness id.
 export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   claude: npmOrNative(
+    "claude",
     "@anthropic-ai/claude-code",
-    "curl -fsSL https://claude.ai/install.sh | bash",
+    vendorScript("https://claude.ai/install.sh", "bash"),
     "https://claude.ai",
   ),
   // No tty here: never ask to start Codex or to remove another install.
   codex: npmOrNative(
+    "codex",
     "@openai/codex",
-    "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
+    vendorScript("https://chatgpt.com/codex/install.sh", "CODEX_NON_INTERACTIVE=1 sh"),
     "https://chatgpt.com",
   ),
-  opencode: npmOrNative("opencode-ai", "curl -fsSL https://opencode.ai/install | bash", "https://opencode.ai"),
-  gemini: npmOrNative("@google/gemini-cli", "brew install gemini-cli", "https://registry.npmjs.org"),
+  muse: nativeAgent("https://dev.meta.ai/install.sh", "bash"),
+  "muse-code": nativeAgent("https://dev.meta.ai/install.sh", "bash"),
+  opencode: openCodeInstall,
+  "github-copilot": openCodeInstall,
+  openrouter: openCodeInstall,
+  // Use the same pinned launch profiles as Settings. In particular, installing the
+  // global "kimi" executable alone would identify it as Kimi CLI (Legacy).
+  "kimi-code": "cmux harness add kimi-code --registry",
+  "qwen-code": "cmux harness add qwen-code --registry",
+  // Factory signs in through its terminal UI, so it needs droid on PATH.
+  "factory-droid": nodeAgent("droid", "droid"),
+  "github-copilot-cli": copilotInstall,
+  copilot: copilotInstall,
+  // Google ships Gemini CLI through npm (and Homebrew): Node from nodejs.org when npm is missing.
+  gemini: nodeAgent("@google/gemini-cli", "gemini", { strict: false }),
+  // Every dsh release is a prerelease, so only its dist-tag names one (npm's `*` matches none).
+  deepseek: nodeAgent("@deepseek-ai/dsh@latest", "dsh", { engines: "@deepseek-ai/dsh@latest" }),
+  prime: nativeAgent("https://app.primeintellect.ai/prime-agent/install.sh", "sh"),
+  omp: nativeAgent("https://omp.sh/install", "sh"),
+  hermes: nativeAgent(
+    "https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh",
+    // The browser (Chromium, 191 MB) and computer use (cua-driver) are optional: `hermes pm
+    // install` adds them later.
+    "bash -s -- --non-interactive --skip-browser --skip-computer-use",
+  ),
+  pi: nodeAgent("@earendil-works/pi-coding-agent pi-acp", "pi", { also: ["pi-acp"] }),
   // Google's own Antigravity CLI installer: puts `agy` in ~/.local/bin (acpmux harness_install.rs).
   antigravity: withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
-    "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    vendorScript("https://antigravity.google/cli/install.sh", "bash"),
     { probeUrl: "https://antigravity.google" },
   ),
-  openclaw: npmOrNative(
-    "openclaw",
-    "curl -fsSL https://openclaw.ai/install.sh | bash -s -- --runtime bun",
-    "https://openclaw.ai",
+  // OpenClaw's own installer needs Homebrew (and installs it, behind an admin prompt): npm instead,
+  // with Node from nodejs.org when it is missing. `openclaw onboard` then starts its Gateway.
+  openclaw: nodeAgent("openclaw", "openclaw", { strict: false, engines: "openclaw@latest" }),
+  cursor: withNetworkRetry(vendorScript("https://cursor.com/install", "bash"), { probeUrl: "https://cursor.com" }),
+  grok: withNetworkRetry(
+    // l10n-allow: a shell command Install runs, never shown as text
+    vendorScript("https://x.ai/cli/unified/install.sh", "bash"),
+    { probeUrl: "https://x.ai" },
+  ),
+  kiro: withNetworkRetry(
+    // l10n-allow: a shell command Install runs, never shown as text
+    vendorScript("https://cli.kiro.dev/install", "bash -s -- --force"),
+    { probeUrl: "https://cli.kiro.dev" },
   ),
 };
+
+export const setupHarnesses = new Set([
+  "muse",
+  "muse-code",
+  "grok",
+  "prime",
+  "pi",
+  "deepseek",
+  "kiro",
+  "openclaw",
+  "cursor",
+  "hermes",
+  "omp",
+  "github-copilot",
+  "openrouter",
+  "copilot",
+  "github-copilot-cli",
+]);
 
 export type HarnessRow = {
   /** The id acpmux runs it under (`chat.new`'s harness, `harness.health`'s id). */
@@ -96,6 +250,19 @@ function chiefRow(chief: HarnessRow, agent: HarnessRow): HarnessRow {
   };
 }
 
+/// A row's state from acpmux's one verdict (harness_health/verdict.rs), as the picker and Settings read it.
+function verdictStatus(verdict: HarnessVerdict, unavailable: string | undefined): HarnessStatus {
+  if (verdict === "missing") return "notInstalled";
+  if (verdict === "installed-signed-out") return "signIn";
+  return unavailable ? "unavailable" : "ready";
+}
+
+/// A failed launch can leave an installed, unpickable catalog row even after
+/// discovery reports the binary missing. Only known installers can repair it.
+export function missingInstaller(id: string, health: HarnessHealth | undefined): boolean {
+  return health?.verdict === "missing" && Object.hasOwn(INSTALL_COMMANDS, id);
+}
+
 export function harnessRows(
   catalog: PickerCatalog,
   acpmux: AcpmuxSnapshot["catalog"],
@@ -105,27 +272,32 @@ export function harnessRows(
 ): HarnessRow[] {
   const rows = catalog.harnesses
     // A routing entry (a terminal harness) is not something to connect.
-    .filter((entry) => entry.pickable || !entry.installed)
+    .filter((entry) => {
+      const id = entry.acpmuxHarness ?? entry.id;
+      return entry.pickable || !entry.installed || missingInstaller(id, health[id]);
+    })
     .map((entry): HarnessRow => {
       const harness = entry.acpmuxHarness ?? entry.id;
       const checked = health[harness];
       // Health carries the account-home-qualified command; catalog auth.login
       // is the unqualified fallback while health has not answered.
-      const login =
-        checked?.login?.trim() || acpmux.find((candidate) => candidate.id === harness)?.auth?.login || undefined;
-      const status: HarnessStatus = !entry.installed
-        ? checking
-          ? "checking"
-          : "notInstalled"
-        : !checked
-          ? "checking"
-          : needsLogin(checked.auth)
-            ? "signIn"
-            : // Ready only on evidence of a sign-in: an answer without one (no `auth`, unknown, or a
-              // state this page does not know) is not ready, and the row offers its fix instead.
-              checked.auth !== "signedIn" || entry.unavailable
-              ? "unavailable"
-              : "ready";
+      const login = checked?.login?.trim() || loginFor([], acpmux, harness);
+      const verdict = checked?.verdict;
+      const status: HarnessStatus = verdict
+        ? verdictStatus(verdict, entry.unavailable)
+        : !entry.installed
+          ? checking
+            ? "checking"
+            : "notInstalled"
+          : !checked
+            ? "checking"
+            : needsLogin(checked.auth)
+              ? "signIn"
+              : // Ready only on evidence of a sign-in: an answer without one (no `auth`, unknown, or a
+                // state this page does not know) is not ready, and the row offers its fix instead.
+                checked.auth !== "signedIn" || entry.unavailable
+                ? "unavailable"
+                : "ready";
       return {
         harness,
         name: entry.name,

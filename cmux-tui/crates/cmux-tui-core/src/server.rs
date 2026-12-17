@@ -377,6 +377,10 @@ const MAX_JSON_LINE_BYTES: usize = crate::REMOTE_CLIENT_MESSAGE_MAX_BYTES;
 const WORKSPACE_REGISTRY_CAPABILITY: &str = "workspace-registry-v1";
 pub const GUARDED_BROWSER_POINTER_CAPABILITY: &str = "browser-pointer-frame-guard-v1";
 pub const DAEMON_HANDOFF_FORCE_CAPABILITY: &str = "daemon-handoff-force-v1";
+/// `--take-over-from PID:GENERATION`: a new owner takes this owner's
+/// listener and session warm (`server/takeover.rs`, RFD 0082 path 4).
+#[cfg(unix)]
+pub const DAEMON_TAKEOVER_CAPABILITY: &str = "daemon-takeover-v1";
 pub const VIEWPORT_SPLITS_CAPABILITY: &str = "viewport-splits-v1";
 pub const VIEWPORT_COLUMN_RESIZE_CAPABILITY: &str = "viewport-column-resize-v1";
 /// `set-layout-sizes`: a resize gesture's divider values as one change (R-DAEMON-STATE DESIGN 2.10.1).
@@ -648,7 +652,9 @@ pub use frontend_browser_history::{
 /// `move-tab-to-column`, `move-tab-to-new-workspace`, layout undo for
 /// same-screen drags, and a client `transaction` id echoed in `tab-changed`.
 pub const TAB_DRAG_CAPABILITY: &str = "tab-drag-v1";
-pub use split_respawn::{TAB_SPLIT_KEEP_FOCUS_CAPABILITY, TAB_SPLIT_RESPAWN_CAPABILITY};
+pub use split_respawn::{
+    TAB_SPLIT_CLIENT_PANE_CAPABILITY, TAB_SPLIT_KEEP_FOCUS_CAPABILITY, TAB_SPLIT_RESPAWN_CAPABILITY,
+};
 pub use tab_column::{TAB_COLUMN_CLIENT_PANE_CAPABILITY, TAB_COLUMN_RESPAWN_CAPABILITY};
 /// Optional `name` on `move-tab-to-new-workspace`: the new workspace takes
 /// it in the same commit (else the default `workspace-N`).
@@ -760,17 +766,8 @@ pub use crate::protocol_key::ProtocolKeyInput;
 
 mod wire_values;
 use wire_values::{default_renderer_capability_ttl_ms, json_line_payload_len, machine_usage_json};
-
-#[derive(Deserialize)]
-struct Request {
-    id: Option<Value>,
-    #[serde(flatten)]
-    cmd: Command,
-    /// A remote device's line, judged again at dispatch
-    /// (`incognito_remote::recheck`, #31210).
-    #[serde(skip)]
-    remote_line: Option<String>,
-}
+mod request;
+use request::Request;
 
 #[derive(Deserialize)]
 struct CreateSurfaceWithReceiptRequest {
@@ -1060,8 +1057,20 @@ enum Command {
         /// Checked under the handoff reservation, which refuses new clients.
         #[serde(default)]
         if_idle: bool,
+        /// A replacement owner's private side socket, next to the session
+        /// socket: once the handoff commits, the listening socket goes there
+        /// instead of closing, so the socket file never goes missing
+        /// (`server/takeover.rs`, RFD 0082 path 4). Older owners ignore it.
+        #[serde(default)]
+        hand_listener_to: Option<PathBuf>,
     },
     Ping,
+    DescribeApi,
+    ApiDescribe {
+        method: String,
+    },
+    ApiList,
+    ApiLlms,
     SetClientInfo {
         #[serde(default)]
         name: Option<String>,
@@ -1209,13 +1218,16 @@ enum Command {
         title: String,
     },
     ClearWindowTitle,
-    /// `known`, `limit` and `after`: server/list_workspaces_page.rs; `since`:
-    /// server/list_workspaces_delta.rs.
+    /// In server/: `known`, `limit`, `after`: list_workspaces_page.rs; `since`:
+    /// list_workspaces_delta.rs; `snapshot`: list_workspaces_snapshot.rs; `have`: list_workspaces_have.rs.
     ListWorkspaces {
         known: Option<cmd_workspaces::KnownTree>,
         limit: Option<usize>,
         after: Option<usize>,
         since: Option<list_workspaces_delta::DeltaCursor>,
+        /// With `limit`: `true` takes a snapshot for this page and the later ones, an id names it.
+        snapshot: Option<list_workspaces_snapshot::SnapshotParam>,
+        have: Option<list_workspaces_delta::have::Have>,
     },
     GetFrontendProjection {
         frontend: String,
@@ -1398,13 +1410,26 @@ enum Command {
     },
     /// Resolve a process-stable hosted terminal UUID to this daemon
     /// generation's local surface handle without creating anything.
+    ///
+    /// With `tab` (a `tab_resource_id`) in place of `terminal_id` (`terminal-by-tab-v1`): where
+    /// that tab is now and the terminal it shows. `surface` is the tab's own, whether its
+    /// terminal runs, is parked or has ended, and `tabs` names every tab showing the terminal.
     ResolveTerminal {
-        terminal_id: String,
+        #[serde(default)]
+        terminal_id: Option<String>,
+        #[serde(default)]
+        tab: Option<String>,
     },
     /// Close a hosted terminal by stable identity. This is safe across daemon
     /// generations; the incarnation guard prevents a stale close request.
+    ///
+    /// With `tab` (a `tab_resource_id`) in place of `terminal_id` (`terminal-by-tab-v1`): the
+    /// terminal that tab shows now.
     CloseTerminal {
-        terminal_id: String,
+        #[serde(default)]
+        terminal_id: Option<String>,
+        #[serde(default)]
+        tab: Option<String>,
         #[serde(default)]
         terminal_incarnation: Option<String>,
         #[serde(flatten)]
@@ -2054,22 +2079,7 @@ enum Command {
         transaction: Option<String>,
     },
     /// Drop a tab on a pane edge: a new split beside `pane` holding the tab.
-    MoveTabToSplit {
-        surface: SurfaceId,
-        pane: PaneId,
-        edge: String,
-        #[serde(default)]
-        ratio: Option<f32>,
-        #[serde(default)]
-        sizing: Option<crate::SplitSizingPolicy>,
-        #[serde(default)]
-        respawn: Option<SplitRespawnRequest>,
-        /// `tab-split-keep-focus-v1`: the focused pane stays focused.
-        #[serde(default)]
-        keep_focus: bool,
-        #[serde(default)]
-        transaction: Option<String>,
-    },
+    MoveTabToSplit(split_respawn::MoveTabToSplitParams),
     /// Drop a tab between strip columns: a new column holding the tab.
     MoveTabToColumn(tab_column::MoveTabToColumnParams),
     NewRow(rows::NewRowParams),
@@ -2125,8 +2135,8 @@ enum Command {
         #[serde(flatten)]
         mutation: MutationRequest,
     },
-    /// Every personal record of the home session (`profiles-v1`).
-    ListPersonal,
+    /// Every personal record of the home session (`profiles-v1`); `unchanged` for the `known` one.
+    ListPersonal(personal::ListPersonalParams),
     /// Browser profile records (`browser-profiles-v1`, server/browser_profiles.rs).
     CreateBrowserProfile(browser_profiles::CreateParams),
     UpdateBrowserProfile(browser_profiles::UpdateParams),
@@ -3077,12 +3087,19 @@ use client_registry::{
 mod client_registry_views;
 
 mod listen;
+#[cfg(unix)]
+pub use listen::take_over_session_socket;
 pub use listen::{
     BoundSocket, PendingServer, START_LOCK_DEADLINE, SocketStartLock, bind_session_socket,
     connect_session_socket, prepare_socket_parent, remove_socket_start_lock, serve, serve_bound,
     serve_paused, socket_start_lock_path, verify_session_socket_directory,
 };
+pub(crate) mod listener_handed;
 mod restoring;
+#[cfg(unix)]
+mod takeover;
+#[cfg(unix)]
+pub use takeover::TakeOver;
 mod terminal_admission;
 #[cfg(all(test, unix))]
 use listen::still_at_path;
@@ -3209,9 +3226,9 @@ fn get_surface(mux: &Mux, id: SurfaceId) -> anyhow::Result<Arc<crate::Surface>> 
 
 /// [`get_surface`] that never starts a parked tab (closing one).
 fn get_surface_without_start(mux: &Mux, id: SurfaceId) -> anyhow::Result<Arc<crate::Surface>> {
-    mux.surface(id)
-        .filter(|surface| !surface.is_dead())
-        .ok_or_else(|| anyhow::anyhow!("unknown surface {id}"))
+    mux.surface(id).filter(|surface| !surface.is_dead()).ok_or_else(|| {
+        responses::unknown_surface(id, mux.with_state(|state| state.pane_of(id).is_some()))
+    })
 }
 
 fn require_pty(surface: &crate::Surface) -> anyhow::Result<()> {
@@ -3268,6 +3285,12 @@ use command_dispatch::handle_command_with_cancellation;
 
 /// Remove the socket file (call on clean shutdown).
 pub fn cleanup(path: &Path) {
+    // Handed to a replacement owner (`takeover.rs`): the file is its; tell
+    // it the session is free instead.
+    #[cfg(unix)]
+    if takeover::release(path) {
+        return;
+    }
     let _ = std::fs::remove_file(path);
 }
 
@@ -3397,6 +3420,4 @@ mod tests;
 mod cloud_api;
 #[cfg(unix)]
 mod cloud_repos;
-#[cfg(unix)]
-mod cloud_runs;
 mod language_packs_op;

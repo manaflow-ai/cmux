@@ -1,6 +1,6 @@
 # 2026-11-27-published-build-1
 
-Above `runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || 'cmux-linux' }}` (job `published-build`) in `.github/workflows/nightly.yml`.
+Above `runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || 'cmux-linux' }}` (job `published-build`) in `.github/workflows/nightly.yml`.
 
 A refused publication (the final gate, a superseded recheck, a refused feed write) is a green publish job that
 moved no feed: run 45607031207's gate refused on a red App Store shelf, yet this job, the dispatch and the

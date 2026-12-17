@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly",
+  "step": "Upload nightly appcasts to R2",
+  "nightly_only": "uploads appcasts to R2 (secret)"
+}

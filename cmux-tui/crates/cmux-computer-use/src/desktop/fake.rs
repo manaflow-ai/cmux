@@ -101,6 +101,9 @@ pub struct FakeDesktop {
     pub captures: Mutex<u32>,
     /// Full window lists read so far.
     pub window_lists: Mutex<u32>,
+    /// Calls to the window-overlap snapshot used for outcome comparison.
+    #[cfg(test)]
+    pub(crate) overlap_reads: Mutex<u32>,
     /// Where the person's pointer is.
     pub pointer: Mutex<Option<Point>>,
     /// From capture number `.0` on, the pixels are `.1` (an app that
@@ -150,6 +153,15 @@ pub struct FakeDesktop {
     pub shows: Mutex<Option<String>>,
     /// Set: a watch listens and reports these signals ([`Desktop::watch`]).
     pub signals: std::sync::Arc<Mutex<Option<Signals>>>,
+    /// Count observer registrations, including failed registrations.
+    #[cfg(test)]
+    pub(crate) watch_starts: Mutex<u32>,
+    /// An effect delivered during observer registration, before its first signal.
+    #[cfg(test)]
+    pub(crate) tree_on_watch: Mutex<Option<Element>>,
+    /// A deterministic blocking watch for engine tests; consumed by the next watch.
+    #[cfg(test)]
+    pub(crate) watch_override: Mutex<Option<Box<dyn Watch>>>,
     /// The pasteboard's change count ([`Desktop::world`]).
     pub pasteboard: Mutex<i64>,
     /// The next input writes to the pasteboard.
@@ -160,6 +172,8 @@ pub struct FakeDesktop {
     pub already: Mutex<bool>,
     /// Whether the app answers ([`Desktop::responsive`]).
     pub responsive: Mutex<Option<bool>>,
+    /// Number of explicit app responsiveness probes.
+    pub responsive_reads: Mutex<u32>,
     /// What a confirmed result reads back after the settle.
     pub confirms_on_reread: Mutex<Option<bool>>,
     /// The read-backs state no change (their wanted state held before).
@@ -246,6 +260,8 @@ impl FakeDesktop {
             paint: Mutex::new(200),
             captures: Mutex::new(0),
             window_lists: Mutex::new(0),
+            #[cfg(test)]
+            overlap_reads: Mutex::new(0),
             pointer: Mutex::new(None),
             repaint_from: Mutex::new(None),
             opens_on_input: Mutex::new(None),
@@ -270,11 +286,18 @@ impl FakeDesktop {
             locked: Mutex::new(false),
             shows: Mutex::new(None),
             signals: std::sync::Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            watch_starts: Mutex::new(0),
+            #[cfg(test)]
+            tree_on_watch: Mutex::new(None),
+            #[cfg(test)]
+            watch_override: Mutex::new(None),
             pasteboard: Mutex::new(0),
             copies_on_input: Mutex::new(false),
             reads_back: Mutex::new(None),
             already: Mutex::new(false),
             responsive: Mutex::new(Some(true)),
+            responsive_reads: Mutex::new(0),
             confirms_on_reread: Mutex::new(Some(true)),
             unchanged: Mutex::new(false),
             reads_back_expect: Mutex::new(false),
@@ -556,6 +579,17 @@ impl Desktop for FakeDesktop {
             .ok_or_else(|| DesktopError::TargetNotFound(format!("window {window_id}")))
     }
     fn watch(&self, _window_id: &str) -> Option<Box<dyn Watch>> {
+        #[cfg(test)]
+        {
+            *lock(&self.watch_starts) += 1;
+            if let Some(tree) = lock(&self.tree_on_watch).take() {
+                *lock(&self.tree) = Some(tree);
+            }
+        }
+        #[cfg(test)]
+        if let Some(watch) = lock(&self.watch_override).take() {
+            return Some(watch);
+        }
         Some(Box::new(FakeWatch(self.signals.clone())))
     }
     fn read_back(&self, expect: &Expect) -> Option<bool> {
@@ -571,6 +605,7 @@ impl Desktop for FakeDesktop {
         self.read_back(expect)
     }
     fn responsive(&self, _window_id: &str) -> Option<bool> {
+        *lock(&self.responsive_reads) += 1;
         *lock(&self.responsive)
     }
     fn world(&self) -> Option<World> {
@@ -586,6 +621,10 @@ impl Desktop for FakeDesktop {
         Some(World { windows, pasteboard: Some(*lock(&self.pasteboard)), front_pid: None })
     }
     fn window_ids_over(&self, frame: &Rect) -> DResult<Vec<String>> {
+        #[cfg(test)]
+        {
+            *lock(&self.overlap_reads) += 1;
+        }
         let opened = self.opened.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut ids: Vec<String> = self
             .windows
@@ -639,11 +678,7 @@ impl Desktop for FakeDesktop {
     fn capture(&self, target: &CaptureTarget) -> DResult<RawFrame> {
         let (frame, origin) = match target {
             CaptureTarget::Window(id) => {
-                let w = self
-                    .windows
-                    .iter()
-                    .find(|w| w.id == *id)
-                    .ok_or_else(|| DesktopError::TargetNotFound(id.clone()))?;
+                let w = self.window(id)?.ok_or_else(|| DesktopError::TargetNotFound(id.clone()))?;
                 (w.frame, Point { x: w.frame.x, y: w.frame.y })
             }
             CaptureTarget::Display(_) => {

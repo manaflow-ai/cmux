@@ -137,6 +137,7 @@ fn a_sign_in_failure_is_typed_and_a_transport_error_is_not() {
     for (message, dead, want) in [
         ("Not logged in · Please run /login", false, Some(kind::AUTH_SIGNED_OUT)),
         ("Invalid API key · Fix external API key", false, Some(kind::AUTH_SIGNED_OUT)),
+        ("log in to Muse before opening a session", false, Some(kind::AUTH_SIGNED_OUT)),
         (
             "agent process closed (claude): Not logged in · Please run /login",
             true,
@@ -338,10 +339,11 @@ fn only_a_retyped_error_reads_as_an_ended_login() {
     assert!(!is_login_session_ended(&e), "no other typing claims it");
     login_session_ended(&mut e, 100024, Some(103876));
     assert!(is_login_session_ended(&e));
-    // The fix it names starts a new process: a restart execs in place, still in the ended login.
+    // The fix it names starts a new daemon in the login at the screen and ends no agent for good:
+    // a restart from an ended login exits instead of exec'ing in place (`restart_leaves_login`).
     let recovery = login_session_ended_recovery();
-    assert!(recovery.contains("daemon shutdown --end-agents"), "{recovery}");
-    assert!(!recovery.contains("daemon restart"), "{recovery}");
+    assert!(recovery.contains("daemon restart"), "{recovery}");
+    assert!(!recovery.contains("--end-agents"), "{recovery}");
 }
 
 /// A start refused for a sign-in was typed `agent.sign_in_required`, which shows Sign in: the
@@ -363,18 +365,15 @@ fn an_ended_login_drops_a_starts_sign_in_reason() {
 fn the_shutdown_command_names_a_builds_own_home_and_binary() {
     let default = Path::new("/Users/me/.acpmux");
     let exe = Path::new("/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux");
-    assert_eq!(
-        shutdown_command(default, default, Some(exe)),
-        "acpmux daemon shutdown --end-agents"
-    );
+    assert_eq!(shutdown_command(default, default, Some(exe)), "acpmux daemon restart");
     assert_eq!(
         shutdown_command(Path::new("/Users/me/.acpmux/builds/nightly"), default, Some(exe)),
         "ACPMUX_HOME=/Users/me/.acpmux/builds/nightly \
-         '/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux' daemon shutdown --end-agents"
+         '/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux' daemon restart"
     );
     assert_eq!(
         shutdown_command(Path::new("/tmp/it's"), default, None),
-        "acpmux daemon shutdown --end-agents",
+        "acpmux daemon restart",
         "no binary to name: the plain command"
     );
     assert_eq!(shell_quote("/tmp/it's"), "'/tmp/it'\\''s'");
@@ -413,4 +412,52 @@ fn a_retyped_cause_leads_the_turns_card_fields() {
     assert_eq!(fields["errorCode"], kind::LOGIN_SESSION_ENDED);
     assert_eq!(fields["errorSource"], "acpmux");
     assert_eq!(fields["errorChunkSeqs"], json!([7, 8]), "its streamed chunks stay hidden");
+}
+
+/// Each agent's own `session/new` refusal with no sign-in, as its ACP server answered it from a
+/// scratch HOME (2026-12-14): Grok 2.0.15 and Antigravity 1.5.30 "Authentication required", Pi's
+/// adapter (pi-acp 0.0.36) "Configure an API key or log in with an OAuth provider", Muse 1.4.28
+/// "log in to Muse before opening a session". Each is the agent's own sign-in, which its login
+/// clears: never a transient failure the probe retries (the picker's "Checking" with nothing to
+/// press, the person's Nightly 2026-12-14), and the picker offers its Sign In.
+#[test]
+fn each_agents_signed_out_refusal_is_its_own_sign_in() {
+    for (agent, message) in [
+        ("grok", "Authentication required (code -32000)"),
+        ("antigravity", "Authentication required (code -32000)"),
+        (
+            "pi",
+            "Authentication required: Configure an API key or log in with an OAuth provider. \
+             (code -32000)",
+        ),
+        ("muse", "log in to Muse before opening a session (code -32000)"),
+        (
+            "github-copilot",
+            "Authentication required: GitHub Copilot is not signed in. Run `opencode auth login --provider github-copilot`.",
+        ),
+        (
+            "github-copilot-cli",
+            "Authentication required: GitHub Copilot CLI is not signed in. Run `copilot login`.",
+        ),
+    ] {
+        assert!(probe_needs_person(message), "{agent} is retried as Checking: {message}");
+        assert!(probe_wants_sign_in(message), "{agent} offers no Sign In: {message}");
+    }
+    assert!(probe_needs_person("Connect OpenRouter in Models"));
+    assert!(!probe_wants_sign_in("Connect OpenRouter in Models"));
+}
+
+#[test]
+fn gemini_no_browser_and_code_assist_refusals_stop_probe_retries() {
+    let manual = "Manual authorization is required but the current session is non-interactive. Please run the Gemini CLI in an interactive terminal to log in, provide a GEMINI_API_KEY, or ensure Application Default Credentials are configured.";
+    assert_eq!(auth_kind(manual), Some(kind::AUTH_SIGNED_OUT));
+    assert!(probe_needs_person(manual));
+
+    let user_code = "Failed to authenticate with user code.";
+    assert_eq!(auth_kind(user_code), Some(kind::AUTH_SIGNED_OUT));
+    assert!(probe_needs_person(user_code));
+
+    let unsupported = "This client is no longer supported for Gemini Code Assist for individuals. To continue using Gemini, please migrate to the Antigravity suite of products: https://antigravity.google";
+    assert!(probe_needs_person(unsupported));
+    assert!(!probe_wants_sign_in(unsupported));
 }

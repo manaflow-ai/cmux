@@ -24,7 +24,7 @@ use crate::mux_codec::{
     MAX_MUX_DOWNLOAD_LINE_BYTES, MAX_MUX_LINE_BYTES, MuxLineAssembler, encode_line,
     mux_line_payload_len,
 };
-use crate::mux_lanes::classify_client_line;
+use crate::mux_lanes::prepare_client_line;
 use crate::service::{ServiceMultiplexer, ServiceStream, StreamBudget, StreamChunk};
 
 pub struct MuxLineClient {
@@ -92,8 +92,8 @@ impl MuxLineClient {
         if message == u64::MAX {
             return Err(BridgeError::MuxMessageIdsExhausted);
         }
-        let lane = classify_client_line(&line);
-        for packet in encode_line(message, &line)? {
+        let (sanitized, lane) = prepare_client_line(&line);
+        for packet in encode_line(message, &sanitized)? {
             self.stream.send_on(lane, packet).await?;
         }
         loop {

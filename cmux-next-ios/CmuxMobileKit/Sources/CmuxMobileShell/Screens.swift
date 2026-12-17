@@ -5,6 +5,7 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileWorkspaces
 import CmuxMobileTerminal
+import CmuxTelemetryUplink
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -16,8 +17,8 @@ struct SidebarToolbarItem: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Button("Teams", systemImage: "line.3.horizontal") { sidebar.open() }
-                .accessibilityLabel("Teams")
+            Button(MobileNavigationText.teams, systemImage: "line.3.horizontal") { sidebar.open() }
+                .accessibilityLabel(MobileNavigationText.teams)
         }
     }
 }
@@ -33,42 +34,28 @@ struct ScreenTitle: ToolbarContent {
     }
 }
 
-struct HomeScreen: View {
+/// The first tab: the conversation with the main Chief, the tab's root (``ChiefHome``).
+struct ChiefScreen: View {
+    /// The tab's glyph. The tab bar draws its fill, the Mac's Chief panel's `bubble.left.fill`.
+    static let tabSymbol = "bubble.left"
     let shell: ShellModel
 
     var body: some View {
         @Bindable var shell = shell
-        NavigationStack(path: $shell.homePath) {
-            ConversationsHome(store: shell.store, macFilter: shell.macFilter,
-                              reconnect: shell.live.map { live in { macID in await live.reconnectFeed(macID: macID) } },
-                              selectMac: shell.live.map { live in { live.select(macID: $0) } },
-                              inviteToTeam: { email in
-                                  guard let team = shell.store.activeTeam else { return }
-                                  shell.sendInvite(email: email, to: team)
-                              }, open: { route in
-                if let chief = route.chiefRoute {
-                    shell.homePath.append(chief)
-                } else if case let .agent(destination) = route {
-                    shell.homePath.append(destination)
-                } else if case let .mac(conversation) = route {
-                    shell.homePath.append(conversation)
-                } else if case let .cloud(conversation) = route, CloudGate.enabled {
-                    shell.homePath.append(conversation)
-                }
-            }) {
-                SidebarToolbarItem(sidebar: shell.sidebar)
-                // Cloud chats: none on the iPhone for now (CloudGate).
-                if CloudGate.enabled {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Cloud chats", systemImage: "cloud") {
-                            shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil)
-                        }
-                    }
-                }
-            }
-            .agentChatDestinations()
-            // Home's own bar, back after a page that hides it (Chief's conversation), however it opened.
-            .navigationBarOwned(.visible)
+        NavigationStack(path: $shell.chiefPath) {
+            ChiefHome(store: shell.store, macFilter: shell.macFilter,
+                      reconnect: shell.live.map { live in { macID in await live.reconnectFeed(macID: macID) } },
+                      selectMac: shell.live.map { live in { live.select(macID: $0) } },
+                      inviteToTeam: { email in
+                          guard let team = shell.store.activeTeam else { return }
+                          shell.sendInvite(email: email, to: team)
+                      },
+                      // The app's connection toast, as Workspaces shows it ("Reconnecting…", "Offline", pairing).
+                      linkNotice: { shell.banner.map { PageNotice($0, action: shell.bannerHasAction ? { shell.bannerAction() } : nil) } },
+                      openTeams: { shell.sidebar.open() },
+                      openSetUp: { shell.navigate([.tab(.workspaces), .workspaces([], rebuild: false)]) },
+                      open: { shell.openInChief($0) })
+                .agentChatDestinations()
         }
     }
 }
@@ -78,8 +65,8 @@ struct HomeScreen: View {
 /// - `phone` layout (every iPhone screen, iPhone Duo's cover display, a half of its inner display
 ///   in Split View): the list is the root of a stack and a workspace is pushed over it, full
 ///   screen, the tab bar hidden.
-/// - `wide` layout (regular width and height: iPhone Duo's inner display): a split view, the list
-///   in a sidebar beside the open workspace as on the Mac. The tab bar (Home with Chief,
+/// - `wide` layout (regular width and height on iPad or iPhone Duo’s inner display): a split view, the list
+///   in a sidebar beside the open workspace as on the Mac. The tab bar (Chief,
 ///   Workspaces, Settings) stays, in the display's side bar; the page's Back is the sidebar
 ///   toggle (``WorkspaceSplitDetail``). A split view, not a custom pair of columns: the system
 ///   evens its columns when the device folds, so nothing sits on the hinge, and in portrait
@@ -99,15 +86,85 @@ struct WorkspacesScreen: View {
     /// The list's refresh over its rows has run the quiet bound: "Updating…" in the top toast,
     /// when no connection banner applies (``WorkspacesList/updatingNotice``).
     @State private var listUpdating = false
+    @Environment(\.scenePhase) private var scenePhase
+
+    private struct CloseNoticeClock: Equatable {
+        var id: UUID?
+        /// Not in the background: a glance at Control Center (inactive) does not start it over.
+        var readable: Bool
+    }
 
     var body: some View {
+        #if DEBUG
+        let _ = ListApplyProbe.shared.count("ws.screen.body")
+        #endif
+        container
+            // The close notice's time counts from when it can be read (a close in the background waits).
+            .task(id: CloseNoticeClock(id: closeNotice?.id, readable: scenePhase != .background)) {
+                guard scenePhase != .background, let notice = closeNotice, let lifetime = notice.lifetime else { return }
+                try? await Task.sleep(for: lifetime)
+                guard !Task.isCancelled else { return }
+                clearCloseNotice(notice)
+            }
+            // The list is the screen again: no workspace page is up (one left under a page pushed
+            // over it, then popped to the list with it, never said so itself). A closed workspace's
+            // held row goes once the pop has shown the list (`releaseHeldClosedRows`).
+            .onChange(of: shell.workspacesPath.isEmpty) { _, isEmpty in
+                guard isEmpty else { return }
+                shell.store.workspaceOnScreen = nil
+                guard !shell.store.heldClosedRows.isEmpty else { return }
+                let store = shell.store
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(450))
+                    guard shell.workspacesPath.isEmpty else { return }
+                    withAnimation(CmuxMobileTheme.standard.motion.smooth.animation.unlessReduceMotion) { store.releaseHeldClosedRows() }
+                }
+            }
+    }
+
+    @ViewBuilder private var container: some View {
         if layoutClass == .wide {
-            split
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                // Keep the list beside the detail in portrait as well as landscape.
+                split.navigationSplitViewStyle(.balanced)
+            } else {
+                split
+            }
         } else {
             stack
-                .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.workspacesPath.isEmpty,
-                               started: { shell.startedTask($0) })
         }
+    }
+
+    /// What closed under the person while they were in a workspace (its page went back here):
+    /// shown in the list's top toast while no workspace page is open.
+    private var closeNotice: CloseNotice? {
+        guard shell.workspacesPath.isEmpty, let notice = shell.store.closeNotice else { return nil }
+        // While the Mac it closed on is not linked, the connection's line comes first (the notice
+        // waits under it): a notice never hides that the Mac went away.
+        if shell.banner != nil, let mac = notice.macID, shell.store.macConnection[mac] != .connected { return nil }
+        return notice
+    }
+
+    private func clearCloseNotice(_ notice: CloseNotice) {
+        guard shell.store.closeNotice?.id == notice.id else { return }
+        withAnimation(CmuxMobileTheme.standard.motion.smooth.animation.unlessReduceMotion) { shell.store.closeNotice = nil }
+    }
+
+    /// The top toast's button: the close notice's Copy Text, else the connection banner's.
+    private var bannerAction: (() -> Void)? {
+        if let notice = closeNotice {
+            guard notice.draft != nil else { return nil }
+            return {
+                notice.copyDraft()
+                clearCloseNotice(notice)
+            }
+        }
+        return shell.bannerHasAction ? { shell.bannerAction() } : nil
+    }
+
+    private var closeNoticeDismiss: (() -> Void)? {
+        guard let notice = closeNotice else { return nil }
+        return { clearCloseNotice(notice) }
     }
 
     private var stack: some View {
@@ -129,7 +186,8 @@ struct WorkspacesScreen: View {
                     // WorkspacesList owns the title and the Mac chip row.
                     SidebarToolbarItem(sidebar: shell.sidebar)
                 }
-                .cmuxMobileBanner(banner, retry: shell.bannerHasAction ? { shell.bannerAction() } : nil)
+                .cmuxMobileBanner(banner, retry: bannerAction, onDismiss: closeNoticeDismiss)
+                .onChange(of: banner?.kindCode, initial: true) { _, kind in Self.bannerOnTimeline(kind) }
         }
     }
 
@@ -146,10 +204,8 @@ struct WorkspacesScreen: View {
                 // it stays as the list shows and hides; the split's own toggle in the list's bar was
                 // a second one beside it.
                 .toolbar(removing: .sidebarToggle)
-                .cmuxMobileBanner(banner, retry: shell.bannerHasAction ? { shell.bannerAction() } : nil)
-                // The list is always the split's root: New Task stays with it.
-                .newTaskButton(creator: shell.creator, store: shell.store, atRoot: true,
-                               started: { shell.startedTask($0) })
+                .cmuxMobileBanner(banner, retry: bannerAction, onDismiss: closeNoticeDismiss)
+                .onChange(of: banner?.kindCode, initial: true) { _, kind in Self.bannerOnTimeline(kind) }
         } detail: {
             if let open {
                 NavigationStack {
@@ -161,6 +217,12 @@ struct WorkspacesScreen: View {
                 // Another workspace is a new page (its own source), as a push is; so is the same one
                 // shown again by code (`navigate`, `.workspaces`).
                 .id("\(open.id)#\(page)")
+            } else if UIDevice.current.userInterfaceIdiom == .pad && !shell.store.hasActiveWorkspaces {
+                // The list owns connection, loading and retry. Wait for a selectable
+                // row before asking someone to choose a workspace.
+                EmptyState(symbol: "square.stack.3d.up", title: "Workspaces",
+                           message: "Workspace tabs will appear here.")
+                    .background(theme.colors.bg.color.ignoresSafeArea())
             } else {
                 EmptyState(symbol: "square.stack.3d.up", title: "No Workspace Selected",
                            message: "Choose a workspace in the list.")
@@ -174,16 +236,28 @@ struct WorkspacesScreen: View {
         // the fold ended on the list (about 1 fold in 10). The collapse also left the list's bar
         // buttons, empty, in the cover display's floating bar. Kept regular, it never collapses.
         .environment(\.horizontalSizeClass, .regular)
-        // A workspace that closes leaves no page, and so no toggle: the list shows.
-        .onChange(of: open == nil) { _, empty in
+        // A workspace can also close in a narrow iPad stack while this split is unmounted.
+        .onChange(of: open == nil, initial: UIDevice.current.userInterfaceIdiom == .pad) { _, empty in
             if empty, columns == .detailOnly { columns = .all }
+        }
+        // The bar's Search tab opens the list's search: a hidden list shows for it.
+        .onChange(of: shell.workspacesSearchRequest) { _, _ in
+            if columns == .detailOnly { columns = .all }
         }
     }
 
-    /// One toast over the list, in both containers: a connection banner ("Reconnecting…", "Offline",
-    /// pairing) wins over "Updating…", which says only that the rows are being read again.
+    /// One toast over the list, in both containers: what closed under the person (the workspace
+    /// they were in, T50) is said once, first; then a connection banner ("Reconnecting…",
+    /// "Offline", pairing), which wins over "Updating…", which says only that the rows are being
+    /// read again.
     private var banner: ConnectionBannerState? {
-        shell.banner ?? (listUpdating ? ConnectionBannerState.updating(id: "workspaces.updating") : nil)
+        closeNotice?.bannerState ?? shell.banner ?? (listUpdating ? ConnectionBannerState.updating(id: "workspaces.updating") : nil)
+    }
+
+    /// The Workspaces toast on the session timeline: `banner_shown` with which one (a fixed word, never its
+    /// text) and why, `banner_hidden` with how long it was up.
+    static func bannerOnTimeline(_ kind: String?) {
+        SessionTimeline.shared.setShown("banner", state: kind.map(TimelineWord.id))
     }
 
     /// The list, as both containers show it; `selected` is the workspace open beside it.
@@ -205,6 +279,7 @@ struct WorkspacesScreen: View {
             filter: shell.macFilter,
             selectedWorkspaceID: selected,
             updating: $listUpdating,
+            searchRequest: shell.workspacesSearchRequest,
             open: open
         )
             .background(theme.colors.bg.color.ignoresSafeArea())

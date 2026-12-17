@@ -43,20 +43,26 @@ import Testing
         rig.dialer.startsDaemon = true
         rig.dialer.closeDaemonChannels()
         try await base.nextTry(rig, in: .milliseconds(250), "its first try")
-        try await base.eventually("the Mac to say it is starting") { rig.store.macStartingNow("m1") != nil }
-        #expect(rig.store.macStartingNow("m1") == MacStarting(step: .restoring, waitedMs: 5_000))
+        try await base.eventually("the Mac to say it is starting") { rig.store.macStartingNow(base.macID) != nil }
+        #expect(rig.store.macStartingNow(base.macID) == MacStarting(step: .restoring, waitedMs: 5_000))
         let channel = try #require(rig.dialer.channels(on: link).last)
+        // Moved before the Mac's word armed its deadline (`armWorkspacesDeadline`, a task of its own), the
+        // clock would pass the list's 10 s with nothing sleeping, and the checks below would test nothing.
+        let deadline = rig.clock.now.advanced(by: LiveCoordinator.macStartingDeadline)
+        try await base.eventually("the list's deadline to wait \(LiveCoordinator.macStartingDeadline) from the Mac's word") {
+            rig.clock.isSleeping(until: deadline)
+        }
 
         rig.clock.advance(by: WorkspacesChannelLostTests.deadline + .seconds(5))
         try await base.letWokenTasksRun()
         #expect(!channel.closedByPhone, "the phone gave up on a Mac that said it was starting")
         #expect(rig.session.workspacesRebind?.attempt?.isCancelled == false)
         #expect(!rig.saidNotAnswering)
-        #expect(rig.store.macStartingNow("m1") != nil)
+        #expect(rig.store.macStartingNow(base.macID) != nil)
 
         try await channel.finishStarting()
         try await base.eventually("the list to go live") { rig.phase == .live }
-        #expect(rig.store.macStarting["m1"] == nil)
+        #expect(rig.store.macStarting[base.macID] == nil)
     }
 
     /// A Mac that said it starts and then says nothing more is failed at the host's stall bound and a margin,
@@ -69,11 +75,18 @@ import Testing
         rig.dialer.startsDaemon = true
         rig.dialer.closeDaemonChannels()
         try await base.nextTry(rig, in: .milliseconds(250), "its first try")
-        try await base.eventually("the Mac to say it is starting") { rig.store.macStartingNow("m1") != nil }
+        try await base.eventually("the Mac to say it is starting") { rig.store.macStartingNow(base.macID) != nil }
         let channel = try #require(rig.dialer.channels(on: link).last)
+        // The Mac's word arms the list's deadline in a task of its own (`armWorkspacesDeadline`): the clock
+        // moves once that task sleeps on it. Moved before, the task slept from the moved time and never woke
+        // ("timed out waiting for the try to end" in a whole-kit run, where that task started late).
+        let deadline = rig.clock.now.advanced(by: LiveCoordinator.macStartingDeadline)
+        try await base.eventually("the list's deadline to wait \(LiveCoordinator.macStartingDeadline) from the Mac's word") {
+            rig.clock.isSleeping(until: deadline)
+        }
         rig.clock.advance(by: LiveCoordinator.macStartingDeadline)
         try await base.eventually("the try to end") { channel.closedByPhone }
-        #expect(rig.store.macStarting["m1"] == nil)
+        #expect(rig.store.macStarting[base.macID] == nil)
     }
 }
 #endif

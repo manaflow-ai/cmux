@@ -7,8 +7,7 @@ import QuartzCore
 extension SidebarSpacePaging {
     // MARK: Create cue
 
-    /// The "+" past the last space for a pull of `pull` pages (0 hides it). Full at `createPull`, with a tick
-    /// of the trackpad when it fills.
+    /// The "+" past the last space for a pull of `pull` pages (0 hides it). Full at `createPull`.
     func showCreateCue(pull: CGFloat) {
         guard pull > 0 else { return hideCreateCue() }
         let cue = createCue ?? SpaceCreateCue()
@@ -23,9 +22,10 @@ extension SidebarSpacePaging {
                                 cutout: Palette.sidebarBackground.withAlphaComponent(1).cgColor, glow: Palette.textPrimary.cgColor)
         }
         cue.place(list: page.frame, flipped: container.isFlipped, edge: container.convert(page.frame, to: host), look: look)
-        // A tick each way over the threshold, so the fingers feel the fill and the unfill (Lucas 2026-12-04).
+        // The "+" filling to a full circle, and a pull back that empties it, each tap the trackpad (Lucas 2026-12-08):
+        // the fingers feel the point where a release makes a space.
         if cue.show(fill: min(pull / Self.createPull, 1)) != nil {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         }
     }
 

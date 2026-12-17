@@ -50,10 +50,20 @@ extension BrowserTab {
     /// Gives each pick's marker the agent chat's number for it (`selector: number`), so the page's
     /// markers and the chat's annotations chip count alike.
     public func setDesignModePinNumbers(_ numbers: [String: Int]) async {
-        // main-actor-ok: one number per pick on one page, bounded by the runtime (500).
-        let data = (try? JSONSerialization.data(withJSONObject: numbers, options: [.sortedKeys])) ?? Data("{}".utf8)
-        _ = try? await evaluate("globalThis.__cmuxDesignMode?.setPinNumbers(\(String(decoding: data, as: UTF8.self))); true",
+        let json = DesignModeJSON.text(numbers, sorted: true, fallback: "{}")
+        _ = try? await evaluate("globalThis.__cmuxDesignMode?.setPinNumbers(\(json)); true",
                                 world: .isolated, gesture: .cmux)
+    }
+
+    /// Gives the dock's Send its targets (`{targets: [{id, name, detail, kind}], default}`, JSON).
+    public func setDesignModeSendTargets(_ json: String) async {
+        _ = try? await evaluate("globalThis.__cmuxDesignMode?.setSendTargets(\(json)); true", world: .isolated, gesture: .cmux)
+    }
+
+    /// Tells the page its `send_all` was delivered (`ok`): the picks at `selectors` (the ones sent) leave it.
+    public func finishDesignModeSend(_ ok: Bool, selectors: [String]) async {
+        let list = DesignModeJSON.text(selectors, fallback: "[]")
+        _ = try? await evaluate("globalThis.__cmuxDesignMode?.sendFinished(\(ok), \(list)); true", world: .isolated, gesture: .cmux)
     }
 
     /// Offers Command-Return (send the pick to the agent as a comment thread) in the comment bubble,
@@ -67,9 +77,7 @@ extension BrowserTab {
     /// thread card away.
     public func setDesignModeThread(_ selector: String, state: String?, reply: String?) async {
         let value: [String: Any] = state.map { ["state": $0, "reply": reply ?? ""] } ?? [:]
-        // main-actor-ok: one thread's state and one agent reply, bounded by the runtime.
-        let data = (try? JSONSerialization.data(withJSONObject: value)) ?? Data("{}".utf8)
-        let json = state == nil ? "null" : String(decoding: data, as: UTF8.self)
+        let json = state == nil ? "null" : DesignModeJSON.text(value, fallback: "{}")
         _ = try? await evaluate("globalThis.__cmuxDesignMode?.setThread(\(jsString(selector)), \(json)); true",
                                 world: .isolated, gesture: .cmux)
     }
@@ -80,10 +88,8 @@ extension BrowserTab {
     /// - Returns: False when no element has that selector now, or design mode is off.
     public func restoreDesignModeThread(_ selector: String, comment: String, state: String, reply: String?) async -> Bool {
         let value: [String: Any] = ["state": state, "reply": reply ?? ""]
-        // main-actor-ok: one thread's state and one agent reply, bounded by the runtime.
-        let data = (try? JSONSerialization.data(withJSONObject: value)) ?? Data("{}".utf8)
         let script = "globalThis.__cmuxDesignMode?.restoreThread(\(jsString(selector)), \(jsString(comment)), "
-            + String(decoding: data, as: UTF8.self) + ") === true"
+            + DesignModeJSON.text(value, fallback: "{}") + ") === true"
         return (try? await evaluate(script, world: .isolated, gesture: .cmux)) == .bool(true)
     }
 
@@ -99,8 +105,15 @@ extension BrowserTab {
 }
 
 /// `text` as a JavaScript string literal (JSON's quoting, which JavaScript reads the same way).
-private func jsString(_ text: String) -> String {
-    // main-actor-ok: one design-mode comment draft the person typed into the bubble, a line or two.
-    let data = (try? JSONSerialization.data(withJSONObject: [text])) ?? Data("[\"\"]".utf8)
-    return String(decoding: data.dropFirst().dropLast(), as: UTF8.self)
+private nonisolated func jsString(_ text: String) -> String {
+    String(DesignModeJSON.text([text], fallback: "[\"\"]").dropFirst().dropLast())
+}
+
+/// The JSON design mode hands the page (a pick's numbers, a thread's state, a selector list), kept out of
+/// main-actor code.
+private nonisolated enum DesignModeJSON {
+    static func text(_ object: Any, sorted: Bool = false, fallback: String) -> String {
+        (try? JSONSerialization.data(withJSONObject: object, options: sorted ? [.sortedKeys] : []))
+            .map { String(decoding: $0, as: UTF8.self) } ?? fallback
+    }
 }

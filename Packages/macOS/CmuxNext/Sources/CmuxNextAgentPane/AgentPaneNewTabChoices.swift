@@ -26,7 +26,15 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
     /// Browser: the person asked for a new tab (Option-Return or a modified row click, as in Chrome's
     /// omnibox), so the address opens where links go and the page stays. Without it a browser pick is a
     /// navigation: it takes the page's tab (``navigatesInPlace``).
+    /// Terminal: a setup command explicitly requested alongside its source.
     public var beside: Bool
+
+    public var splitsForSetup: Bool { kind == .terminal && keep && run && beside && cloudTerminal == nil }
+
+    static func opensBeside(_ kind: AgentPaneTabKind, params: [String: Any]?) -> Bool {
+        guard params?["beside"] as? Bool == true else { return false }
+        return kind == .browser || (kind == .terminal && params?["keep"] as? Bool == true && params?["run"] as? Bool == true)
+    }
     /// Typed in the page's own field (its Terminal or Browser pick), not one of its setup actions (Sign In, Install, Log
     /// In): only these follow a Cloud chat the page was opened from to its machine (cmux#57249).
     public var picked: Bool
@@ -41,15 +49,6 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
     /// line shows on the screen or as the tab's name, and the tab ends with the machine's shell. Nil when the page
     /// names none (an older bridge): `text` is typed, as before.
     public var cloudProgram: [String]?
-    /// Split surface pill id (`"files"`, `"diff"`, `"history"`, `"bookmarks"`, `"tasks"`) that replaces this New Tab in place.
-    public var surface: String?
-
-    /// Validates an optional `tab.open` `surface` param; `.some(nil)` means absent, `nil` means invalid.
-    static func decodeSurface(_ raw: Any?) -> String?? {
-        guard let raw else { return .some(nil) }
-        guard let value = raw as? String, ["files", "diff", "history", "bookmarks", "tasks"].contains(value) else { return nil }
-        return .some(value)
-    }
 
     public init(kind: AgentPaneTabKind, text: String, cwd: String? = nil, search: Bool = false, run: Bool = true, keep: Bool = false,
                 profile: AgentPaneOpenTabProfile? = nil, inPlace: Bool = false, picked: Bool = false, beside: Bool = false) {

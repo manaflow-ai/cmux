@@ -1005,6 +1005,11 @@ in the available area (above the composer when one exists): symbol 28 pt `label`
   (no local replay).
 - Toasts (`CmuxMobileToast`): glass capsule at the top under the toolbar, `footnote` text, optional
   leading symbol, 3 s, swipe up to dismiss; one at a time, newest replaces.
+- Toast symbols (T64): a toast, banner or page notice that says something went wrong or can't be
+  done leads with the outline `exclamationmark.triangle` (`ToastSymbol.warning`, read "Warning" by
+  VoiceOver): a failed send or request, a tab or workspace closed on the Mac, a Mac that can't be
+  reached. A state keeps its own symbol (`wifi.slash`, the Mac's offline reason, `stop.circle` for
+  an ended shell), and so do a success (`checkmark`) and a pointer to a next step (`desktopcomputer`).
 
 ---
 
@@ -1099,8 +1104,32 @@ permission requests, errors, PR events.
 ## 9. Settings (`CmuxMobileSettings`)
 
 Tab root, `NavigationStack`, toolbar: leading drawer circle, principal "Settings". `List`
-`.insetGrouped` on `bgGrouped`. Section headers use the system iOS 26 style (sentence case,
-`label2`). Sub-pages push with the system edge swipe back (ChatGPT/Claude both support it).
+`.insetGrouped` on `bgGrouped`. Sub-pages push with the system edge swipe back (ChatGPT/Claude both support it).
+
+**Root: one push per section (2026-12-15, Aziz; reference: Rex's settings, iOS Settings).** The root is a short
+list of grouped rows with no section headers. Each row is a 30 pt rounded tile (white SF Symbol on a soft
+two-stop gradient, `SettingsTint`, growing with Dynamic Type to 44 pt), the title, a trailing value or count
+badge, and the chevron; every section's controls live on the page the row pushes. Groups, top to bottom:
+account card; plan; team; Devices (Macs as a count badge), Connection (transport), Screen Sharing; Cloud rows
+(gated); General, Appearance (mode), Terminal (font size), Browser (open default), Composer (follow-up), Chief
+Calls (gated); Notifications (permission), Privacy & Security ("Face ID" while on); Developer (DEBUG, or a
+granted session timeline), Internal (cmux INTERNAL); Help, About (version); Sign out and the version footer.
+
+| Page | Rows |
+| --- | --- |
+| General | Workspaces: Compact workspace list, registered `.general` feature rows (Horizontal tabs). Touch: Haptic feedback, Long-Press Menus (gated). |
+| Appearance | The Light / Dark / System cards; Match Mac theme (gated), Accent color. |
+| Privacy & Security | Require Face ID (footer), Folders on Macs, Share diagnostics where the person has the choice. |
+| Developer | The DEBUG developer rows (Mock, Demo at next launch, Switches, Performance, Session Timeline, Service); elsewhere the Session Timeline only. |
+| About | The cmux mark, name and version; Community (Discord, X, GitHub); Legal (Terms, Privacy Policy, Acknowledgements). |
+
+**Search Settings** (`.searchable`, in the navigation bar inside the tab, since the tab bar owns the bottom):
+`SettingsSearchIndex` lists every page and setting this launch can show (gated rows never appear), matched by
+word prefix over title, page and keywords, case and accent folded; a title that starts with the query ranks
+first. A result is a tile row with its page under the title; tapping it pushes the whole path (Accent color
+pushes Appearance, then Accent color, so Back lands on Appearance). No match shows the system search empty state.
+
+The page contents below predate the push layout; the rows themselves are unchanged.
 
 | Section | Rows |
 | --- | --- |

@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextDesign
 @testable import CmuxNextLayout
 import CmuxNextSettings
+import CmuxNextDesignTestSupport
 import Testing
 
 extension MainPaneGutterSuites {
@@ -107,9 +108,8 @@ extension MainPaneGutterSuites {
             }
         }
 
-        @Test func aChosenStyleOrSeparationStillHidesThem() {
+        @Test func aChosenSeparationStillHidesThem() {
             let looks: [[String: JSONValue]] = [
-                ["appearance": .object(["chromeStyle": .string("flat-sidebar-line")])],
                 ["layout": .object(["paneSeparation": .string("none")])],
             ]
             for look in looks {

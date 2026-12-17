@@ -1,9 +1,9 @@
 // Annotations in the diff viewer (Lucas, 2026-12-03: every surface behaves and looks as a reply's
-// annotations do): select code, "Add to chat", comment. The annotation joins the draft of the chat
-// that owns the diff tab (the host's `cmux.diff.annotate`), and every chat's annotations made in the
-// tab's repository come back on the `cmux.diff.annotations` stream, so the page's markers are the
-// chats'. The shared overlay (annotations/AnnotationOverlay.tsx) draws it all; this file only finds
-// code in the diff's rows, which Pierre draws in open shadow roots.
+// annotations do): select code, "Add to chat", comment. The page keeps them until they are sent, as the
+// markdown viewer does (Lucas, 2026-12-06: "diff viewer should follow the same heuristic"): the send
+// dock, which spawns under the first one, or one annotation's Send hands them to a pane as one message.
+// The shared overlay (annotations/AnnotationOverlay.tsx) draws it all; this file only finds code in the
+// diff's rows, which Pierre draws in open shadow roots.
 import { useEffect, useState } from "react";
 import { AnnotationOverlay, type AnnotationLabels, type AnnotationSurface } from "../annotations/AnnotationOverlay";
 import { annotationOffset, annotationTextNodes, unionOf, visibleRects } from "../annotations/annotationAnchor";
@@ -13,10 +13,19 @@ import {
   type ViewerAnnotationChange,
 } from "../annotations/viewerAnnotationStore";
 import { fileName, type DiffItem } from "../diff-stream";
-import { DIFF_PAGE_ANNOTATIONS_STREAM } from "../diff/page";
 import type { PageClient } from "../pages/shared/pageClient";
-import type { DiffViewerLabelResolver } from "../labels";
-import { diffAnnotations, type DiffAnnotation, type DiffSide } from "./diffAnnotationStore";
+import type { DiffViewerLabelKey, DiffViewerLabelResolver } from "../labels";
+import { diffViewerLanguage } from "../labels";
+import {
+  diffAnnotations,
+  diffSendTargets,
+  sendDiffAnnotations,
+  showDiffAnnotations,
+  type DiffAnnotation,
+  type DiffSide,
+} from "./diffAnnotationStore";
+import { ViewerSendDock } from "../annotations/ViewerSendDock";
+import { useViewerSend } from "../annotations/useViewerSend";
 import "../annotations/viewerAnnotations.css";
 import { followSolidAnnotationFills } from "./solidAnnotationFills";
 
@@ -188,25 +197,8 @@ function diffSurface(host: DiffAnnotationHost): AnnotationSurface<DiffAnnotation
     },
     watched: () => ({ root: host.scroller() }),
     keeps: (target) => Boolean(host.scroller()?.contains(target)),
+    scroller: () => host.scroller(),
   };
-}
-
-/** Follows the host's stream of the chats' annotations for repository `root`. */
-function useDiffAnnotationStream(page: PageClient | null, root: string | null) {
-  useEffect(() => {
-    diffAnnotations.receive({ annotations: [] }, root ?? undefined);
-    if (!page || !root) return;
-    let live = true;
-    const stop = page
-      .subscribe(DIFF_PAGE_ANNOTATIONS_STREAM, (value) => {
-        if (live) diffAnnotations.receive(value, root);
-      })
-      .catch(() => () => undefined);
-    return () => {
-      live = false;
-      void stop.then((end) => end());
-    };
-  }, [page, root]);
 }
 
 export function DiffChatAnnotations({
@@ -221,7 +213,7 @@ export function DiffChatAnnotations({
   host: DiffAnnotationHost;
   label: DiffViewerLabelResolver;
 }) {
-  useDiffAnnotationStream(page, root);
+  useEffect(() => showDiffAnnotations(root), [root]);
   // The selection and the wash as one even fill over Pierre's changed-word tint.
   useEffect(() => followSolidAnnotationFills(document), []);
   // One surface for the page's life: the overlay places markers again when it changes.
@@ -260,5 +252,28 @@ export function DiffChatAnnotations({
     cancel: label("annotationCancel"),
     save: label("annotationSave"),
   };
-  return <AnnotationOverlay enabled={root != null} surface={surface} store={store} labels={labels} />;
+  const { overlayStore, dock } = useViewerSend({
+    store,
+    surface,
+    scroller: host.scroller,
+    sendAll: (target, items) => sendDiffAnnotations(page, target, items),
+  });
+  const rules = new Intl.PluralRules(diffViewerLanguage());
+  return (
+    <>
+      <AnnotationOverlay enabled={root != null} surface={surface} store={overlayStore} labels={labels} />
+      <ViewerSendDock
+        {...dock}
+        labels={{
+          send: label("annotationSend"),
+          sendTo: label("annotationSendTo"),
+          count: (count) =>
+            label(`annotationCount#${rules.select(count)}` as DiffViewerLabelKey).replace("%lld", String(count)),
+          move: label("annotationMove"),
+          failed: label("annotationSendFailed"),
+        }}
+        loadTargets={() => diffSendTargets(page)}
+      />
+    </>
+  );
 }

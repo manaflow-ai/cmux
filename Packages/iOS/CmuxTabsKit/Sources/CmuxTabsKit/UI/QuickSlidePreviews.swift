@@ -29,6 +29,8 @@ import SwiftUI
     /// What every still depends on: the page and card sizes, the scale and the appearance.
     struct Layout: Equatable {
         var page: CGSize
+        /// The still's size: the whole page at the dock card's scale (`QuickSlideGeometry.dockStillSize`;
+        /// wider than the card where the card shows the page's band, iPhone Duo's inner display).
         var card: CGSize
         var scale: CGFloat
         var dark: Bool
@@ -40,6 +42,8 @@ import SwiftUI
 
     /// Each tab's card, watched for what it shows (made with the still, kept with it).
     @ObservationIgnored private var watches: [TabsKitTab.ID: TabsKitStillWatch] = [:]
+    /// How many watches each tab has had: a watch that fired lets go of itself, not of a later one.
+    @ObservationIgnored private var watchCount: [TabsKitTab.ID: Int] = [:]
     @ObservationIgnored private var tabs: [TabsKitTab.ID: TabsKitTab] = [:]
     /// The pane's tabs, nearest the active one first: the order stale stills are drawn in.
     @ObservationIgnored private var order: [TabsKitTab.ID] = []
@@ -87,6 +91,53 @@ import SwiftUI
     @ObservationIgnored private(set) var blankDraws = 0
     static let blankTries = 4
 
+    /// No still is drawn before this time: from a page appearing or changing size, or a tab being
+    /// left, for `openHold`, so the push or the slide that showed the page draws nothing else in its
+    /// frames. A still of a long chat is 100 to 190 ms of the main thread: drawn as the chat opened it
+    /// was the open's two frames over 100 ms (the chat bench, 2026-12-15; the same finding as #81704,
+    /// whose switch was off by default and was removed).
+    @ObservationIgnored private var notBefore: CFTimeInterval = 0
+    nonisolated static let openHold: CFTimeInterval = 0.9
+    /// The least time between two stills, so the page answers a touch between them.
+    nonisolated static let spacing: CFTimeInterval = 0.15
+    @ObservationIgnored private var lastDraw: CFTimeInterval = 0
+    /// A keyboard is up: nothing is drawn until it is down again and `openHold` has passed (a still
+    /// under its rise, or between two letters typed, is a stall the person feels).
+    @ObservationIgnored private var keyboardUp = false
+    @ObservationIgnored private var keyboardWatch: [any NSObjectProtocol] = []
+    private let notifications: NotificationCenter
+
+    /// `notifications` is the keyboard's center; a test passes its own, so another test's keyboard
+    /// shown on the shared center (a terminal's, with no hide after it) holds none of these stills.
+    init(notifications center: NotificationCenter = .default) {
+        notifications = center
+        keyboardWatch = [
+            center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.keyboardUp = true }
+            },
+        ]
+        // Down as soon as it starts to go (`openHold` covers its fall), or once it is gone: a hide missed
+        // would leave every still undrawn.
+        for name in [UIResponder.keyboardWillHideNotification, UIResponder.keyboardDidHideNotification] {
+            keyboardWatch.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.keyboardUp else { return }
+                    self.keyboardUp = false
+                    self.holdOff(Self.openHold)
+                    self.wake()
+                }
+            })
+        }
+    }
+
+    isolated deinit {
+        for token in keyboardWatch { notifications.removeObserver(token) }
+    }
+
+    private func holdOff(_ time: CFTimeInterval) {
+        notBefore = max(notBefore, CACurrentMediaTime() + time)
+    }
+
     /// A quick slide, a swipe or a zoom runs: no still is drawn in their frames.
     @ObservationIgnored var held = false {
         didSet { if held { stopLink() } else { wake() } }
@@ -97,6 +148,11 @@ import SwiftUI
     /// environment; the still scales it into the dock's card (`Layout.card`).
     func sync(_ list: [TabsKitTab], active: TabsKitTab.ID?, layout: Layout,
               capturable: (@MainActor (TabsKitTab.ID) -> Bool)? = nil, make: @escaping @MainActor (TabsKitTab) -> AnyView) {
+        // The page appeared, changed size or look, or another tab is on screen: the frames of that
+        // change draw no still. A tab retitled (a streaming chat's, every turn) holds nothing.
+        if layout != self.layout || active != self.active || list.contains(where: { tabs[$0.id] == nil }) {
+            holdOff(Self.openHold)
+        }
         self.make = make
         self.active = active
         self.capturable = capturable
@@ -111,9 +167,19 @@ import SwiftUI
         for id in Array(tabs.keys) where !ids.contains(id) { drop(id) }
         for tab in list where tabs[tab.id] != tab {
             // New, or its title, kind or page changed: its card is built again.
+            let known = tabs[tab.id] != nil
             tabs[tab.id] = tab
             watches[tab.id] = nil
-            intervals[tab.id] = nil
+            // A change like its card's own (`draw`'s watch): a tab that keeps changing waits longer
+            // each time. Letting the wait go here drew a streaming chat's still every 0.5 s for as
+            // long as it streamed in a tab beside the one on screen, its title changing with each
+            // turn: 13% of a core and 25 stalls over 250 ms in 79 s (Time Profiler, 2026-12-08).
+            // A tab that is left is still drawn at once (`refresh`).
+            if TabsKitDevSwitch.pausesHiddenPages, known, let drawn = drawnAt[tab.id] {
+                intervals[tab.id] = Self.interval(after: CACurrentMediaTime() - drawn, current: intervals[tab.id] ?? Self.minInterval)
+            } else {
+                intervals[tab.id] = nil
+            }
             stale.insert(tab.id)
         }
         let center = list.firstIndex { $0.id == active } ?? 0
@@ -129,12 +195,16 @@ import SwiftUI
         let captured = intervals[id] == Self.afterCapture && CACurrentMediaTime() - (drawnAt[id] ?? 0) < Self.afterCapture
         if !captured { intervals[id] = nil }
         stale.insert(id)
+        // Drawn once the slide to the next tab is over.
+        holdOff(Self.openHold)
         wake()
     }
 
     /// Whether `id`'s still waits for the dock or for the tab to be left, not for its card's changes.
     private func followsScreen(_ id: TabsKitTab.ID) -> Bool {
-        id == active && stills[id] != nil && capturable?(id) == true
+        // Not even its first still: the dock copies the screen when it opens over it (`captureActive`),
+        // and a first still drawn as the chat opened stalled the open.
+        id == active && capturable?(id) == true
     }
 
     /// The dock opens over the tab on screen: where its page can be copied, its still becomes a
@@ -142,6 +212,9 @@ import SwiftUI
     /// it), scaled into the card. A copy of what is already drawn: no layout, no second page.
     /// Nothing happens (the still stays) for another kind of tab or when the copy fails.
     func captureActive() {
+        #if DEBUG
+        reportStillAges()
+        #endif
         guard let id = active, tabs[id] != nil, capturable?(id) == true, let layout, let screen, let window = screen.window,
               layout.page.width >= 1, layout.card.width >= 1, layout.card.height >= 1 else { return }
         let start = CACurrentMediaTime()
@@ -166,6 +239,35 @@ import SwiftUI
         stale.remove(id)
         drawnAt[id] = end
         intervals[id] = Self.afterCapture
+    }
+
+    /// The most tabs `warmForDock` draws, and the youngest still it draws again.
+    nonisolated static let warmLimit = 2
+    nonisolated static let warmAge: CFTimeInterval = 0.5
+
+    /// A hold on the strip that opens the dock is part-way, the screen still under the finger: the
+    /// stills of the tabs beside the one on screen whose card changed since they were drawn are drawn
+    /// now, nearest the active tab first, so the dock opens on them as they are and not as they were
+    /// up to `maxInterval` ago. With the developer switch `tabs.hiddenPause` on only: a streaming
+    /// chat's still keeps its wait while its tab is beside the page (`sync`), and this is the one
+    /// drawing the dock takes (about 100 ms of the held, still screen) in place of one every 0.5 s.
+    func warmForDock() {
+        guard TabsKitDevSwitch.pausesHiddenPages, !held, make != nil else { return }
+        let now = CACurrentMediaTime()
+        var left = Self.warmLimit
+        for id in order where left > 0 && id != active && stale.contains(id) && now - (drawnAt[id] ?? 0) > Self.warmAge {
+            draw(id)
+            left -= 1
+        }
+        #if DEBUG
+        let drawn = Self.warmLimit - left
+        if drawn > 0 {
+            let center = NotificationCenter.default
+            center.post(name: Notification.Name("cmux.perf.count"), object: nil, userInfo: ["name": "dock.warmDraws", "by": Double(drawn)])
+            center.post(name: Notification.Name("cmux.perf.count"), object: nil,
+                        userInfo: ["name": "dock.warmMs", "by": (CACurrentMediaTime() - now) * 1000])
+        }
+        #endif
     }
 
     /// The memory the stills take, in bytes.
@@ -210,13 +312,47 @@ import SwiftUI
         target = nil
     }
 
+    #if DEBUG
+    /// Measurement only (the developer performance dashboard): as the dock opens, how old each
+    /// other tab's still is (seconds since it was drawn) and whether its card changed since
+    /// (`stale`). The longest age is the gauge `dock.stillAgeMax`; the event `dock.stills` lists
+    /// each as `age/stale`.
+    private func reportStillAges() {
+        let now = CACurrentMediaTime()
+        let seen = tabs.keys.filter { $0 != active && stills[$0] != nil }
+            .map { (age: now - (drawnAt[$0] ?? now), stale: stale.contains($0)) }
+        guard let oldest = seen.map(\.age).max() else { return }
+        let center = NotificationCenter.default
+        center.post(name: Notification.Name("cmux.perf.gauge"), object: nil, userInfo: ["name": "dock.stillAgeMax", "value": oldest])
+        let detail = seen.map { String(format: "%.2f/%@", $0.age, $0.stale ? "stale" : "current") }.joined(separator: " ")
+        center.post(name: Notification.Name("cmux.perf.event"), object: nil, userInfo: ["name": "dock.stills", "detail": detail])
+    }
+    #endif
+
     /// Draws the next stale still that is due; false when none is (a later one waits for its turn).
     private func step() -> Bool {
         let now = CACurrentMediaTime()
-        let due = { (id: TabsKitTab.ID) in now - (self.drawnAt[id] ?? 0) >= (self.intervals[id] ?? Self.minInterval) }
+        // The tab on screen whose page the dock copies waits, stale, until it is left (`sync` wakes
+        // the link then): whatever made it stale (its card, or its title or loading state with each
+        // turn of a streaming chat), a drawing now is 70 to 90 ms of the frames the reader scrolls
+        // (8 in a 200 s bench run), for a picture the dock replaces when it opens.
+        let due = { (id: TabsKitTab.ID) in
+            !self.followsScreen(id) && now - (self.drawnAt[id] ?? 0) >= (self.intervals[id] ?? Self.minInterval)
+        }
+        // A keyboard up: nothing until it is down (its hide wakes the link).
+        if keyboardUp {
+            stopLink()
+            return false
+        }
+        // This frame is left to the page: the push, the slide, or the last still.
+        if now < notBefore || now - lastDraw < Self.spacing {
+            stopLink()
+            wakeLater()
+            return false
+        }
         guard !held, let next = order.first(where: { stale.contains($0) && due($0) }) else {
             stopLink()
-            if !held, !stale.isEmpty { wakeLater() }
+            if !held, stale.contains(where: { !followsScreen($0) }) { wakeLater() }
             return false
         }
         draw(next)
@@ -228,7 +364,9 @@ import SwiftUI
         retry?.cancel()
         // A redraw cadence for still pictures, not synchronization.
         let now = CACurrentMediaTime()
-        let soonest = stale.map { (drawnAt[$0] ?? 0) + (intervals[$0] ?? Self.minInterval) - now }.min() ?? Self.minInterval
+        let due = stale.filter { !followsScreen($0) }
+            .map { (drawnAt[$0] ?? 0) + (intervals[$0] ?? Self.minInterval) - now }.min() ?? Self.minInterval
+        let soonest = max(due, notBefore - now, lastDraw + Self.spacing - now)
         retry = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(Int(max(soonest, 0.05) * 1000)))
             guard !Task.isCancelled else { return }
@@ -241,22 +379,39 @@ import SwiftUI
         guard let tab = tabs[id], let make, let layout else { return }
         let start = CACurrentMediaTime()
         let card = make(tab)
-        let watch = watches[id] ?? TabsKitStillWatch(card, layout: layout.page) { [weak self] in
-            // What the card shows changed (its page's snapshot, the Mac's screen, a chat's last
-            // turn): drawn again on a later frame.
-            // Not the tab on screen whose page the dock copies: its card changes with every token
-            // of a streaming answer, and each drawing would stall the page the reader scrolls.
-            guard let self, self.tabs[id] != nil, !self.followsScreen(id) else { return }
-            let sinceDrawn = CACurrentMediaTime() - (self.drawnAt[id] ?? 0)
-            self.intervals[id] = Self.interval(after: sinceDrawn, current: self.intervals[id] ?? Self.minInterval)
-            self.stale.insert(id)
-            self.wake()
+        let watch: TabsKitStillWatch
+        if let kept = watches[id] {
+            watch = kept
+        } else {
+            let made = (watchCount[id] ?? 0) &+ 1
+            watchCount[id] = made
+            watch = TabsKitStillWatch(card, layout: layout.page) { [weak self] in
+                // What the card shows changed (its page's snapshot, the Mac's screen, a chat's last
+                // turn): drawn again on a later frame.
+                guard let self, self.tabs[id] != nil else { return }
+                // The watch has said what it is for, and is let go until the next drawing makes
+                // another: its graph laid the whole card out again on every later change too (a
+                // streaming chat's page of transcript with each token, 2.8 s of the main thread in
+                // a 200 s bench run, in the run loop's observers beside the reader's scroll).
+                Task { @MainActor [weak self] in
+                    guard let self, self.watchCount[id] == made else { return }
+                    self.watches[id] = nil
+                }
+                // Not the tab on screen whose page the dock copies: its card changes with every token
+                // of a streaming answer, and each drawing would stall the page the reader scrolls.
+                guard !self.followsScreen(id) else { return }
+                let sinceDrawn = CACurrentMediaTime() - (self.drawnAt[id] ?? 0)
+                self.intervals[id] = Self.interval(after: sinceDrawn, current: self.intervals[id] ?? Self.minInterval)
+                self.stale.insert(id)
+                self.wake()
+            }
         }
         watches[id] = watch
         watch.arm()
         let image = TabsKitStill.image(card, layout: layout.page, output: layout.card, scale: layout.scale,
                                        style: layout.dark ? .dark : .light)
         let end = CACurrentMediaTime()
+        lastDraw = end
         renders += 1
         drawnAt[id] = end
         slowestDraw = max(slowestDraw, end - start)

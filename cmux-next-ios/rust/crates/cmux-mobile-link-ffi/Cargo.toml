@@ -22,11 +22,15 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+# The Mac's close-focus rule for a tab closed under the phone (src/close_landing.rs).
+cmux-focus-core.workspace = true
 cmux-mobile-link.workspace = true
 # The Workspaces list's store (src/workspaces_list.rs).
 cmux-mobile-workspaces-list.workspace = true
 cmux-rd-ffi.workspace = true
 cmux-rd-proto.workspace = true
+# The iOS page's terminal size claim reducer (src/terminal_size_claim.rs).
+cmux-terminal-sizing.workspace = true
 cmux-terminal-prediction.workspace = true
 # The VNC client's rules for CmuxVNC (src/vnc.rs: `vnc_json`).
 cmux-vnc.workspace = true

@@ -10,6 +10,7 @@ import type { AcpmuxRow } from "../model";
 import { nextStepAsk } from "./nextStepAsk";
 import { foldMotion } from "./fold";
 import { PendingAsks, useLeavingAsks, withLeaving } from "./PendingAsks";
+import { NextStepCard } from "./NextStepCard";
 import {
   answeredAsks,
   askKey,
@@ -17,6 +18,7 @@ import {
   dismissAsk,
   dismissedAsks,
   resetAnswerClaims,
+  setAnswerState,
   shownAsks,
   withAnswered,
   subscribeAnswers,
@@ -25,6 +27,7 @@ import { NextStepRow } from "../rows/NextStepRow";
 import { TurnActionsContext } from "./turnActions";
 import { NEXT_STEP, turnView, turnViewFrom, waitingAsks } from "./turns";
 import { settleReact } from "../../../../test/support/domTeardown";
+import { translate } from "../i18n";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -429,4 +432,67 @@ test("typing in Type your answer moves the selected state off row 1 and routes â
   await setDraft("why is this happening");
   await act(async () => fireKey?.());
   expect(sent).toEqual(["> Claude Code: Which look should ship?\n\nwhy is this happening"]);
+});
+
+test("Type your answer's send arrow keeps its own look on ui/Button: off the tab order, disabled until text is typed", async () => {
+  const sent: string[] = [];
+  const container = await render(
+    <PendingAsks
+      asks={[asked]}
+      onAnswer={(text) => (sent.push(text), Promise.resolve())}
+      onDismiss={() => undefined}
+      asker="Claude Code"
+    />,
+  );
+  const send = () => container.querySelector<HTMLButtonElement>(".acpmux-next-step__other .acpmux-next-step__send")!;
+  const field = () => container.querySelector<HTMLInputElement>(".acpmux-next-step__other input")!;
+  const window = dom!.window;
+  // Its own class alone (NextStepCard.css), never ui/Button's classes or data attributes.
+  expect(send().tagName).toBe("BUTTON");
+  expect(send().type).toBe("button");
+  expect(send().className).toBe("acpmux-next-step__send");
+  for (const look of ["data-variant", "data-size", "data-icon", "data-danger"])
+    expect(send().hasAttribute(look), look).toBe(false);
+  expect(send().tabIndex).toBe(-1);
+  expect(send().getAttribute("aria-label")).toBe(translate("composer.send"));
+  expect(send().querySelector(".acpmux-next-step__arrow")).not.toBeNull();
+  // Nothing typed: disabled (natively, so NextStepCard.css's :disabled applies), and a press sends nothing.
+  expect(send().disabled).toBe(true);
+  await act(async () => send().click());
+  expect(sent).toEqual([]);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(field(), "the box");
+    field().dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  expect(send().disabled).toBe(false);
+  await act(async () => send().click());
+  expect(sent).toEqual(["> Claude Code: Which look should ship?\n\nthe box"]);
+});
+
+test("a reused question card follows its new answer key and keeps keyless answers local", async () => {
+  const sent: string[] = [];
+  const onAnswer = (text: string) => (sent.push(text), Promise.resolve());
+  const view = (answerKey?: string) => (
+    <NextStepCard ask={asked.nextStep!.ask} answerKey={answerKey} onAnswer={onAnswer} />
+  );
+  const container = await render(view("first"));
+  const options = () => container.querySelectorAll(".acpmux-next-step__answer");
+  expect(options()).toHaveLength(2);
+  await act(async () => setAnswerState("first", { sent: "Box" }));
+  expect(options()).toHaveLength(0);
+
+  await act(async () => root!.render(view("second")));
+  expect(options()).toHaveLength(2);
+  await act(async () => setAnswerState("first", { failed: true }));
+  expect(options()).toHaveLength(2);
+  await act(async () => setAnswerState("second", { sending: "Inline" }));
+  expect(options()).toHaveLength(0);
+
+  await act(async () => root!.render(view()));
+  expect(options()).toHaveLength(2);
+  await act(async () => setAnswerState("second", {}));
+  expect(options()).toHaveLength(2);
+  await act(async () => named(container, "Inline").click());
+  expect(sent).toEqual(["> Which look should ship?\n\nInline"]);
+  expect(options()).toHaveLength(0);
 });

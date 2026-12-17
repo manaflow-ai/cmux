@@ -312,98 +312,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarBackground",
-            "folder" : null,
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 990,
-            "style" : "item"
-          },
-          {
-            "context" : "sidebarFooter",
-            "folder" : null,
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 990,
-            "style" : "item"
-          },
-          {
-            "context" : "sidebarSection",
-            "folder" : null,
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 990,
-            "style" : "item"
-          },
-          {
-            "context" : "machineSection",
-            "folder" : null,
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 990,
-            "style" : "item"
-          },
-          {
-            "context" : "workspaceRow",
-            "folder" : null,
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 990,
-            "style" : "item"
-          },
-          {
-            "context" : "tabStrip",
-            "folder" : null,
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 990,
-            "style" : "item"
-          },
-          {
-            "context" : "tab",
-            "folder" : null,
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 990,
-            "style" : "item"
-          },
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 990,
-            "style" : "item"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 990,
-            "style" : "item"
-          },
-          {
-            "context" : "nowPlayingCard",
-            "folder" : null,
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 990,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -6409,17 +6320,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceGroup",
-            "folder" : "options",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 103,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -7156,17 +7059,9 @@
         "cli" : {
           "exempt" : "clipboard"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceRow",
-            "folder" : "copy",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 406,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -7465,17 +7360,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceGroup",
-            "folder" : "options",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 109,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -7707,7 +7594,7 @@
         "contextMenus" : [
           {
             "context" : "workspaceGroup",
-            "folder" : "options",
+            "folder" : null,
             "group" : "identity",
             "label" : null,
             "parent" : null,
@@ -7779,7 +7666,7 @@
         "contextMenus" : [
           {
             "context" : "workspaceGroup",
-            "folder" : "options",
+            "folder" : null,
             "group" : "identity",
             "label" : null,
             "parent" : null,
@@ -7847,17 +7734,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceGroup",
-            "folder" : "options",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 111,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -7919,17 +7798,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceGroup",
-            "folder" : "options",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 112,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -8147,17 +8018,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceGroup",
-            "folder" : "options",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 130,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -8807,17 +8670,9 @@
       "startsTerminal" : true,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceRow",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 1,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -10243,7 +10098,7 @@
         "contextMenus" : [
           {
             "context" : "sidebarBackground",
-            "folder" : null,
+            "folder" : "sort",
             "group" : "move",
             "label" : null,
             "parent" : null,
@@ -10317,7 +10172,7 @@
         "contextMenus" : [
           {
             "context" : "sidebarBackground",
-            "folder" : null,
+            "folder" : "sort",
             "group" : "move",
             "label" : null,
             "parent" : null,
@@ -10393,7 +10248,7 @@
         "contextMenus" : [
           {
             "context" : "sidebarBackground",
-            "folder" : null,
+            "folder" : "sort",
             "group" : "move",
             "label" : null,
             "parent" : null,
@@ -10466,21 +10321,12 @@
         "contextMenuExemption" : null,
         "contextMenus" : [
           {
-            "context" : "workspaceGroup",
-            "folder" : "options",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 120,
-            "style" : "item"
-          },
-          {
             "context" : "sidebarBackground",
-            "folder" : null,
+            "folder" : "group",
             "group" : "organize",
             "label" : null,
             "parent" : null,
-            "rank" : 103,
+            "rank" : 200,
             "style" : "item"
           }
         ],
@@ -10549,21 +10395,12 @@
         "contextMenuExemption" : null,
         "contextMenus" : [
           {
-            "context" : "workspaceGroup",
-            "folder" : "options",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 121,
-            "style" : "item"
-          },
-          {
             "context" : "sidebarBackground",
-            "folder" : null,
+            "folder" : "group",
             "group" : "organize",
             "label" : null,
             "parent" : null,
-            "rank" : 104,
+            "rank" : 201,
             "style" : "item"
           }
         ],
@@ -10787,15 +10624,6 @@
         "contextMenuExemption" : null,
         "contextMenus" : [
           {
-            "context" : "pane",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 300,
-            "style" : "item"
-          },
-          {
             "context" : "tabStrip",
             "folder" : null,
             "group" : "create",
@@ -10947,17 +10775,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 305,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -11705,17 +11525,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceGroup",
-            "folder" : "options",
-            "group" : "identity",
-            "label" : "Set Icon…",
-            "parent" : null,
-            "rank" : 100,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -11778,17 +11590,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceGroup",
-            "folder" : "options",
-            "group" : "identity",
-            "label" : "Remove Icon",
-            "parent" : null,
-            "rank" : 101,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -11852,17 +11656,9 @@
         "cli" : {
           "exempt" : "clipboard"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceGroup",
-            "folder" : "options",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 140,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -11939,17 +11735,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceGroup",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 313,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -12400,17 +12188,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceGroup",
-            "folder" : "options",
-            "group" : "identity",
-            "label" : "Collapse Others",
-            "parent" : null,
-            "rank" : 122,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -12985,17 +12765,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceGroup",
-            "folder" : null,
-            "group" : "close",
-            "label" : null,
-            "parent" : null,
-            "rank" : 502,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -13059,17 +12831,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceGroup",
-            "folder" : "options",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 131,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -17329,7 +17093,7 @@
         "is_palette_visible" : true,
         "palette_family" : null,
         "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
+        "palette_tier" : "daily"
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
@@ -17594,7 +17358,7 @@
         "is_palette_visible" : true,
         "palette_family" : null,
         "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
+        "palette_tier" : "daily"
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
@@ -17626,17 +17390,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "identity",
-            "label" : "Theme",
-            "parent" : null,
-            "rank" : 1,
-            "style" : "choices"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -17734,255 +17490,6 @@
       "arguments" : [
         {
           "isAskedInPalette" : false,
-          "isRequired" : true,
-          "isSuppliedByTarget" : false,
-          "isTargetDescription" : false,
-          "isTargetName" : false,
-          "kind" : "string",
-          "name" : "theme",
-          "suggestions" : {
-            "allowsMultiple" : false,
-            "otherTitle" : "Light and Dark Pair…",
-            "pinned" : [
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Use Ghostty Config",
-                "value" : "config"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Rose Pine",
-                "value" : "Rose Pine"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Rose Pine Moon",
-                "value" : "Rose Pine Moon"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Catppuccin Mocha",
-                "value" : "Catppuccin Mocha"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "TokyoNight",
-                "value" : "TokyoNight"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Gruvbox Dark",
-                "value" : "Gruvbox Dark"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Nord",
-                "value" : "Nord"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Vesper",
-                "value" : "Vesper"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Soft Blue",
-                "value" : "Soft Blue"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Clay Orange",
-                "value" : "Clay Orange"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Olive Grey",
-                "value" : "Olive Grey"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Rose Pine Dawn",
-                "value" : "Rose Pine Dawn"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Catppuccin Latte",
-                "value" : "Catppuccin Latte"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "GitHub Light Default",
-                "value" : "GitHub Light Default"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Soft Blue Light",
-                "value" : "Soft Blue Light"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Clay Orange Light",
-                "value" : "Clay Orange Light"
-              }
-            ],
-            "source" : "ghosttyThemes"
-          },
-          "title" : "Theme"
-        }
-      ],
-      "category" : "terminal",
-      "cliName" : "terminal set-theme",
-      "computed" : {
-        "canonical_action_id" : "terminal.setTheme",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "daily"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "ThemeActionCatalog",
-      "hint" : null,
-      "id" : "terminal.setTheme",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "terminal",
-        "tab",
-        "theme",
-        "colors",
-        "ghostty",
-        "palette"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "pointerMenuTrim",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette",
-        "keyboard",
-        "contextMenu"
-      ],
-      "symbol" : "paintbrush",
-      "targets" : [
-        "tab"
-      ],
-      "title" : "Set Terminal Theme…",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "terminal",
-      "cliName" : "terminal clear-theme",
-      "computed" : {
-        "canonical_action_id" : "terminal.clearTheme",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "ThemeActionCatalog",
-      "hint" : null,
-      "id" : "terminal.clearTheme",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "terminal",
-        "tab",
-        "theme",
-        "reset",
-        "ghostty"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "pointerMenuTrim",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette",
-        "keyboard",
-        "contextMenu"
-      ],
-      "symbol" : "eraser",
-      "targets" : [
-        "tab"
-      ],
-      "title" : "Reset Terminal Theme",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-        {
-          "isAskedInPalette" : false,
           "isRequired" : false,
           "isSuppliedByTarget" : false,
           "isTargetDescription" : false,
@@ -18062,7 +17569,7 @@
           },
           {
             "context" : "terminalSelection",
-            "folder" : "split",
+            "folder" : null,
             "group" : "create",
             "label" : null,
             "parent" : null,
@@ -18584,7 +18091,7 @@
           },
           {
             "context" : "terminalSelection",
-            "folder" : "split",
+            "folder" : null,
             "group" : "create",
             "label" : null,
             "parent" : null,
@@ -18747,15 +18254,6 @@
             "parent" : null,
             "rank" : 100,
             "style" : "item"
-          },
-          {
-            "context" : "terminalSelection",
-            "folder" : "layout",
-            "group" : "layout",
-            "label" : null,
-            "parent" : null,
-            "rank" : 104,
-            "style" : "item"
           }
         ],
         "mcpExemption" : null,
@@ -18863,7 +18361,18 @@
         "canonical_action_id" : "equalizeSplits",
         "cli" : true,
         "default_aliases" : [
-
+          {
+            "keys" : [
+              {
+                "key" : "=",
+                "modifiers" : [
+                  "ctrl",
+                  "cmd"
+                ]
+              }
+            ],
+            "when" : null
+          }
         ],
         "is_palette_visible" : true,
         "palette_family" : null,
@@ -18875,6 +18384,7 @@
         "key" : "=",
         "modifiers" : [
           "ctrl",
+          "shift",
           "cmd"
         ]
       },
@@ -22378,17 +21888,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : "new",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : -190,
-            "style" : "submenu"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -22453,17 +21955,9 @@
       "startsTerminal" : true,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to the Right",
-            "parent" : "new.terminal",
-            "rank" : 200,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -22529,17 +22023,9 @@
       "startsTerminal" : true,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to the Left",
-            "parent" : "new.terminal",
-            "rank" : 201,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -22606,17 +22092,9 @@
       "startsTerminal" : true,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "Above",
-            "parent" : "new.terminal",
-            "rank" : 202,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -22683,17 +22161,9 @@
       "startsTerminal" : true,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "Below",
-            "parent" : "new.terminal",
-            "rank" : 203,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -22759,17 +22229,9 @@
       "startsTerminal" : true,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Column Right",
-            "parent" : "new.terminal",
-            "rank" : 300,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -22835,17 +22297,9 @@
       "startsTerminal" : true,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Column Left",
-            "parent" : "new.terminal",
-            "rank" : 301,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -22911,17 +22365,9 @@
       "startsTerminal" : true,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Row",
-            "parent" : "new.terminal",
-            "rank" : 302,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -22986,17 +22432,9 @@
       "startsTerminal" : true,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Tab",
-            "parent" : "new.terminal",
-            "rank" : 400,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -23061,17 +22499,9 @@
       "startsTerminal" : true,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Workspace",
-            "parent" : "new.terminal",
-            "rank" : 401,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -23136,17 +22566,9 @@
       "startsTerminal" : true,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Window",
-            "parent" : "new.terminal",
-            "rank" : 402,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -23211,17 +22633,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : "new",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : -180,
-            "style" : "submenu"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -23286,17 +22700,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to the Right",
-            "parent" : "new.browser",
-            "rank" : 200,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -23362,17 +22768,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to the Left",
-            "parent" : "new.browser",
-            "rank" : 201,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -23439,17 +22837,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "Above",
-            "parent" : "new.browser",
-            "rank" : 202,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -23516,17 +22906,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "Below",
-            "parent" : "new.browser",
-            "rank" : 203,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -23592,17 +22974,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Column Right",
-            "parent" : "new.browser",
-            "rank" : 300,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -23668,17 +23042,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Column Left",
-            "parent" : "new.browser",
-            "rank" : 301,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -23744,17 +23110,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Row",
-            "parent" : "new.browser",
-            "rank" : 302,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -23819,17 +23177,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Tab",
-            "parent" : "new.browser",
-            "rank" : 400,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -23894,17 +23244,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Workspace",
-            "parent" : "new.browser",
-            "rank" : 401,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -23969,17 +23311,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Window",
-            "parent" : "new.browser",
-            "rank" : 402,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -24044,17 +23378,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : "new",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : -170,
-            "style" : "submenu"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -24119,17 +23445,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to the Right",
-            "parent" : "new.agentChat",
-            "rank" : 200,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -24195,17 +23513,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to the Left",
-            "parent" : "new.agentChat",
-            "rank" : 201,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -24272,17 +23582,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "Above",
-            "parent" : "new.agentChat",
-            "rank" : 202,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -24349,17 +23651,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "Below",
-            "parent" : "new.agentChat",
-            "rank" : 203,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -24425,17 +23719,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Column Right",
-            "parent" : "new.agentChat",
-            "rank" : 300,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -24501,17 +23787,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Column Left",
-            "parent" : "new.agentChat",
-            "rank" : 301,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -24577,17 +23855,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Row",
-            "parent" : "new.agentChat",
-            "rank" : 302,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -24652,17 +23922,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Tab",
-            "parent" : "new.agentChat",
-            "rank" : 400,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -24727,17 +23989,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Workspace",
-            "parent" : "new.agentChat",
-            "rank" : 401,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -24802,17 +24056,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Window",
-            "parent" : "new.agentChat",
-            "rank" : 402,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -24877,17 +24123,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : "new",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : -160,
-            "style" : "submenu"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -24952,17 +24190,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to the Right",
-            "parent" : "new.newTabPage",
-            "rank" : 200,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -25028,17 +24258,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to the Left",
-            "parent" : "new.newTabPage",
-            "rank" : 201,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -25105,17 +24327,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "Above",
-            "parent" : "new.newTabPage",
-            "rank" : 202,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -25182,17 +24396,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "Below",
-            "parent" : "new.newTabPage",
-            "rank" : 203,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -25258,17 +24464,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Column Right",
-            "parent" : "new.newTabPage",
-            "rank" : 300,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -25334,17 +24532,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Column Left",
-            "parent" : "new.newTabPage",
-            "rank" : 301,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -25410,17 +24600,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Row",
-            "parent" : "new.newTabPage",
-            "rank" : 302,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -25485,17 +24667,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Tab",
-            "parent" : "new.newTabPage",
-            "rank" : 400,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -25560,17 +24734,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Workspace",
-            "parent" : "new.newTabPage",
-            "rank" : 401,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -25635,17 +24801,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : null,
-            "group" : "create",
-            "label" : "to New Window",
-            "parent" : "new.newTabPage",
-            "rank" : 402,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -25683,7 +24841,18 @@
         "canonical_action_id" : "newTab.default",
         "cli" : true,
         "default_aliases" : [
-
+          {
+            "keys" : [
+              {
+                "key" : "l",
+                "modifiers" : [
+                  "shift",
+                  "cmd"
+                ]
+              }
+            ],
+            "when" : null
+          }
         ],
         "is_palette_visible" : true,
         "palette_family" : null,
@@ -26635,13 +25804,7 @@
         "palette_tier" : "daily"
       },
       "defaultChord" : null,
-      "defaultShortcut" : {
-        "key" : "l",
-        "modifiers" : [
-          "shift",
-          "cmd"
-        ]
-      },
+      "defaultShortcut" : null,
       "description" : null,
       "focuses" : false,
       "group" : "TabActionCatalog",
@@ -27234,15 +26397,6 @@
         "cli" : "offered",
         "contextMenuExemption" : null,
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "new",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 2,
-            "style" : "item"
-          },
           {
             "context" : "newTab",
             "folder" : null,
@@ -28248,6 +27402,17 @@
               {
                 "key" : "]",
                 "modifiers" : [
+                  "cmd"
+                ]
+              }
+            ],
+            "when" : "focus == content && !browserFocused"
+          },
+          {
+            "keys" : [
+              {
+                "key" : "]",
+                "modifiers" : [
                   "shift",
                   "cmd"
                 ]
@@ -28327,6 +27492,17 @@
         "canonical_action_id" : "prevSurface",
         "cli" : false,
         "default_aliases" : [
+          {
+            "keys" : [
+              {
+                "key" : "[",
+                "modifiers" : [
+                  "cmd"
+                ]
+              }
+            ],
+            "when" : "focus == content && !browserFocused"
+          },
           {
             "keys" : [
               {
@@ -28595,17 +27771,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 411,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -28675,17 +27843,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 412,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -28758,17 +27918,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 400,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -28842,17 +27994,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 401,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -28928,17 +28072,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 402,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -29014,17 +28150,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 403,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -29260,17 +28388,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 406,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -30031,26 +29151,9 @@
         "cli" : {
           "exempt" : "clipboard"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "copy",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 504,
-            "style" : "item"
-          },
-          {
-            "context" : "terminalSelection",
-            "folder" : "tools",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 500,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -30190,26 +29293,9 @@
         "cli" : {
           "exempt" : "clipboard"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : "copy",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 501,
-            "style" : "item"
-          },
-          {
-            "context" : "tab",
-            "folder" : "copy",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 503,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -30285,12 +29371,12 @@
             "style" : "item"
           },
           {
-            "context" : "tab",
-            "folder" : "copy",
+            "context" : "tabStrip",
+            "folder" : null,
             "group" : "inspect",
             "label" : null,
             "parent" : null,
-            "rank" : 502,
+            "rank" : 0,
             "style" : "item"
           }
         ],
@@ -30356,17 +29442,9 @@
         "cli" : {
           "exempt" : "clipboard"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "copy",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 501,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -30439,15 +29517,6 @@
             "label" : null,
             "parent" : null,
             "rank" : 500,
-            "style" : "item"
-          },
-          {
-            "context" : "terminalSelection",
-            "folder" : "tools",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 501,
             "style" : "item"
           }
         ],
@@ -32902,236 +31971,6 @@
 
       ],
       "title" : "Disable Channels",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "window",
-      "cliName" : "action home-toggle-chief-pet",
-      "computed" : {
-        "canonical_action_id" : "home.toggleChiefPet",
-        "cli" : false,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "HomeActionCatalog",
-      "hint" : null,
-      "id" : "home.toggleChiefPet",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : true,
-      "keywords" : [
-        "chief",
-        "pet",
-        "mascot",
-        "floating",
-        "companion",
-        "show",
-        "hide",
-        "toggle",
-        "buddy",
-        "notifications"
-      ],
-      "mainMenu" : "view",
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : {
-          "exempt" : "guiOnly"
-        },
-        "contextMenuExemption" : "noObject",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette",
-        "menu"
-      ],
-      "symbol" : "pawprint",
-      "targets" : [
-
-      ],
-      "title" : "Show Chief Pet",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "window",
-      "cliName" : "action home-message-chief-pet",
-      "computed" : {
-        "canonical_action_id" : "home.messageChiefPet",
-        "cli" : false,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "HomeActionCatalog",
-      "hint" : null,
-      "id" : "home.messageChiefPet",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : true,
-      "keywords" : [
-        "chief",
-        "pet",
-        "message",
-        "reply",
-        "ask",
-        "chat",
-        "mini",
-        "floating",
-        "summon",
-        "quick"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : {
-          "exempt" : "guiOnly"
-        },
-        "contextMenuExemption" : "noObject",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette",
-        "keyboard"
-      ],
-      "symbol" : "bubble.left",
-      "targets" : [
-
-      ],
-      "title" : "Message the Chief",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "window",
-      "cliName" : "action home-message-chief-from-any-app",
-      "computed" : {
-        "canonical_action_id" : "home.messageChiefFromAnyApp",
-        "cli" : false,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : false,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : {
-        "key" : "c",
-        "modifiers" : [
-          "ctrl",
-          "opt",
-          "cmd"
-        ]
-      },
-      "description" : null,
-      "focuses" : false,
-      "group" : "HomeActionCatalog",
-      "hint" : null,
-      "id" : "home.messageChiefFromAnyApp",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : true,
-      "isPersonOnly" : true,
-      "keywords" : [
-        "chief",
-        "pet",
-        "message",
-        "reply",
-        "ask",
-        "chat",
-        "global",
-        "hotkey",
-        "hot key",
-        "summon"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : {
-          "exempt" : "familyMember"
-        },
-        "contextMenuExemption" : "noObject",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : {
-          "exempt" : "familyMember"
-        }
-      },
-      "surfaces" : [
-        "keyboard"
-      ],
-      "symbol" : "bubble.left",
-      "targets" : [
-
-      ],
-      "title" : "Message the Chief from Any App",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -37481,35 +36320,9 @@
         "cli" : {
           "exempt" : "familyMember"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceRow",
-            "folder" : null,
-            "group" : "navigate",
-            "label" : null,
-            "parent" : null,
-            "rank" : 50,
-            "style" : "item"
-          },
-          {
-            "context" : "tab",
-            "folder" : null,
-            "group" : "navigate",
-            "label" : null,
-            "parent" : null,
-            "rank" : 50,
-            "style" : "item"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "navigate",
-            "label" : null,
-            "parent" : null,
-            "rank" : 50,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : {
@@ -37612,15 +36425,6 @@
         },
         "contextMenuExemption" : null,
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "edit",
-            "label" : null,
-            "parent" : null,
-            "rank" : 11,
-            "style" : "item"
-          },
           {
             "context" : "browserSelection",
             "folder" : null,
@@ -46261,17 +45065,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : "options",
-            "group" : "reset",
-            "label" : null,
-            "parent" : null,
-            "rank" : 300,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -46815,17 +45611,9 @@
         "cli" : {
           "exempt" : "liveInput"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "edit",
-            "label" : null,
-            "parent" : null,
-            "rank" : 3,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -47042,17 +45830,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : "options",
-            "group" : "reset",
-            "label" : null,
-            "parent" : null,
-            "rank" : 301,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -47397,17 +46177,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : "tools",
-            "group" : "edit",
-            "label" : null,
-            "parent" : null,
-            "rank" : 5,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -47479,7 +46251,7 @@
         "contextMenus" : [
           {
             "context" : "terminalSelection",
-            "folder" : "tools",
+            "folder" : null,
             "group" : "edit",
             "label" : null,
             "parent" : null,
@@ -47552,17 +46324,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : "tools",
-            "group" : "edit",
-            "label" : null,
-            "parent" : null,
-            "rank" : 8,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -47634,7 +46398,7 @@
         "contextMenus" : [
           {
             "context" : "terminalSelection",
-            "folder" : "tools",
+            "folder" : null,
             "group" : "edit",
             "label" : null,
             "parent" : null,
@@ -47747,7 +46511,7 @@
         "contextMenus" : [
           {
             "context" : "terminalSelection",
-            "folder" : "tools",
+            "folder" : null,
             "group" : "inspect",
             "label" : null,
             "parent" : null,
@@ -48153,10 +46917,10 @@
           {
             "context" : "browserPage",
             "folder" : null,
-            "group" : "navigate",
+            "group" : "inspect",
             "label" : null,
             "parent" : null,
-            "rank" : 3,
+            "rank" : 200,
             "style" : "item"
           }
         ],
@@ -48955,17 +47719,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 201,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -49209,11 +47965,11 @@
         "contextMenus" : [
           {
             "context" : "browserPage",
-            "folder" : "options",
-            "group" : "view",
+            "folder" : null,
+            "group" : "inspect",
             "label" : null,
             "parent" : null,
-            "rank" : 0,
+            "rank" : 210,
             "style" : "item"
           }
         ],
@@ -49292,11 +48048,11 @@
         "contextMenus" : [
           {
             "context" : "browserPage",
-            "folder" : "options",
-            "group" : "view",
+            "folder" : null,
+            "group" : "inspect",
             "label" : null,
             "parent" : null,
-            "rank" : 1,
+            "rank" : 211,
             "style" : "item"
           }
         ],
@@ -50671,10 +49427,10 @@
           {
             "context" : "browserPage",
             "folder" : null,
-            "group" : "inspect",
+            "group" : "view",
             "label" : null,
             "parent" : null,
-            "rank" : 99,
+            "rank" : 1,
             "style" : "item"
           }
         ],
@@ -51196,17 +49952,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : "appearance",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 0,
-            "style" : "choices"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -57936,17 +56684,9 @@
         "cli" : {
           "exempt" : "clipboard"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "navigate",
-            "label" : null,
-            "parent" : null,
-            "rank" : 4,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -58016,17 +56756,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "navigate",
-            "label" : null,
-            "parent" : null,
-            "rank" : 5,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -58109,6 +56841,108 @@
         "tab"
       ],
       "title" : "Open on Machine",
+      "waitsForKeyedCreate" : false,
+      "waitsForPerson" : false,
+      "waitsForResult" : false
+    },
+    {
+      "arguments" : [
+        {
+          "isAskedInPalette" : false,
+          "isRequired" : true,
+          "isSuppliedByTarget" : false,
+          "isTargetDescription" : false,
+          "isTargetName" : false,
+          "kind" : {
+            "enumeration" : [
+              {
+                "subtitle" : null,
+                "symbol" : null,
+                "title" : "Automatic",
+                "value" : "automatic"
+              },
+              {
+                "subtitle" : null,
+                "symbol" : null,
+                "title" : "Every Site from the Machine",
+                "value" : "cloud"
+              },
+              {
+                "subtitle" : null,
+                "symbol" : null,
+                "title" : "Every Site from This Mac",
+                "value" : "local"
+              }
+            ]
+          },
+          "name" : "choice",
+          "suggestions" : null,
+          "title" : "Load Sites From"
+        }
+      ],
+      "category" : "browser",
+      "cliName" : "action browser-cloud-egress",
+      "computed" : {
+        "canonical_action_id" : "browser.cloudEgress",
+        "cli" : false,
+        "default_aliases" : [
+
+        ],
+        "is_palette_visible" : true,
+        "palette_family" : null,
+        "palette_suggestion_rank" : null,
+        "palette_tier" : "standard"
+      },
+      "defaultChord" : null,
+      "defaultShortcut" : null,
+      "description" : "Where a Cloud browser tab's sites load from, for every tab of its machine. The choice is automatic (localhost from the machine, every other site from this Mac), cloud (every site from the machine) or local (every site from this Mac, localhost too). Only in the app: the omnibar's egress switch and its menu run it.",
+      "focuses" : false,
+      "group" : "BrowserChromeActionCatalog",
+      "hint" : null,
+      "id" : "browser.cloudEgress",
+      "isDebugOnly" : false,
+      "isDestructive" : false,
+      "isGlobalHotKey" : false,
+      "isPersonOnly" : false,
+      "keywords" : [
+        "browser",
+        "cloud",
+        "machine",
+        "egress",
+        "proxy",
+        "localhost",
+        "network",
+        "route"
+      ],
+      "mainMenu" : null,
+      "opensWorkspaceContent" : false,
+      "paletteTarget" : null,
+      "paletteTargetSource" : null,
+      "requires" : [
+        "browserFocused"
+      ],
+      "shortcutFamily" : null,
+      "shortcutLabel" : null,
+      "startsTerminal" : false,
+      "surfacePlan" : {
+        "cli" : {
+          "exempt" : "guiOnly"
+        },
+        "contextMenuExemption" : "noTargetSurface",
+        "contextMenus" : [
+
+        ],
+        "mcpExemption" : null,
+        "palette" : "offered"
+      },
+      "surfaces" : [
+        "palette"
+      ],
+      "symbol" : "cloud",
+      "targets" : [
+        "tab"
+      ],
+      "title" : "Load Sites From…",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -60702,26 +59536,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : "tools",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 200,
-            "style" : "submenu"
-          },
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "inspect",
-            "label" : null,
-            "parent" : "browser.pageInfo",
-            "rank" : 0,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -60789,17 +59606,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "inspect",
-            "label" : null,
-            "parent" : "browser.pageInfo",
-            "rank" : 1,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -60867,17 +59676,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "inspect",
-            "label" : null,
-            "parent" : "browser.pageInfo",
-            "rank" : 2,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -60947,17 +59748,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "inspect",
-            "label" : null,
-            "parent" : "browser.pageInfo",
-            "rank" : 3,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -61024,17 +59817,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "inspect",
-            "label" : null,
-            "parent" : "browser.pageInfo",
-            "rank" : 200,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -61102,17 +59887,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "inspect",
-            "label" : null,
-            "parent" : "browser.pageInfo",
-            "rank" : 201,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -61199,17 +59976,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "inspect",
-            "label" : null,
-            "parent" : "browser.pageInfo",
-            "rank" : 202,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -61462,17 +60231,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "inspect",
-            "label" : null,
-            "parent" : "browser.pageInfo",
-            "rank" : 100,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -61536,17 +60297,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "inspect",
-            "label" : null,
-            "parent" : "browser.pageInfo",
-            "rank" : 101,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -61612,17 +60365,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "inspect",
-            "label" : null,
-            "parent" : "browser.pageInfo",
-            "rank" : 300,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -61688,17 +60433,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "inspect",
-            "label" : null,
-            "parent" : "browser.pageInfo",
-            "rank" : 301,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -61913,17 +60650,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : "tools",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 300,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -62007,17 +60736,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : "tools",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 301,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -62102,17 +60823,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : "tools",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 302,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -62193,17 +60906,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : "tools",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 303,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -66166,6 +64871,15 @@
             "label" : null,
             "parent" : null,
             "rank" : 103,
+            "style" : "item"
+          },
+          {
+            "context" : "sidebarSection",
+            "folder" : null,
+            "group" : "view",
+            "label" : null,
+            "parent" : null,
+            "rank" : 330,
             "style" : "item"
           }
         ],
@@ -70829,17 +69543,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceGroup",
-            "folder" : "options",
-            "group" : "identity",
-            "label" : "Notification Sound",
-            "parent" : null,
-            "rank" : 110,
-            "style" : "choices"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -71697,15 +70403,6 @@
             "parent" : null,
             "rank" : 510,
             "style" : "item"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "layout",
-            "label" : "Zoom In",
-            "parent" : null,
-            "rank" : 0,
-            "style" : "item"
           }
         ],
         "mcpExemption" : "systemChange",
@@ -71787,15 +70484,6 @@
             "parent" : null,
             "rank" : 511,
             "style" : "item"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "layout",
-            "label" : "Zoom Out",
-            "parent" : null,
-            "rank" : 1,
-            "style" : "item"
           }
         ],
         "mcpExemption" : "systemChange",
@@ -71876,15 +70564,6 @@
             "label" : "Chat Actual Size",
             "parent" : null,
             "rank" : 512,
-            "style" : "item"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "layout",
-            "label" : "Actual Size",
-            "parent" : null,
-            "rank" : 2,
             "style" : "item"
           }
         ],
@@ -73189,17 +71868,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "agentChat",
-            "folder" : "tools",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 0,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -73342,15 +72013,6 @@
         "cli" : "offered",
         "contextMenuExemption" : null,
         "contextMenus" : [
-          {
-            "context" : "agentChat",
-            "folder" : "tools",
-            "group" : "inspect",
-            "label" : "Point at Element…",
-            "parent" : null,
-            "rank" : 1,
-            "style" : "item"
-          },
           {
             "context" : "tab",
             "folder" : null,
@@ -74940,77 +73602,6 @@
 
       ],
       "category" : "agents",
-      "cliName" : "action agent-pane-show-in-mini",
-      "computed" : {
-        "canonical_action_id" : "agentPane.showInMini",
-        "cli" : false,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "AgentActionCatalog",
-      "hint" : null,
-      "id" : "agentPane.showInMini",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : true,
-      "keywords" : [
-        "agent",
-        "chat",
-        "mini",
-        "pet",
-        "chief",
-        "floating",
-        "avatar",
-        "coordinator"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-        "agentPaneFocused"
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : {
-          "exempt" : "guiOnly"
-        },
-        "contextMenuExemption" : "guiOnly",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette"
-      ],
-      "symbol" : "pip",
-      "targets" : [
-        "pane"
-      ],
-      "title" : "Show in Mini",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "agents",
       "cliName" : "agent archive-chat",
       "computed" : {
         "canonical_action_id" : "agentPane.archiveChat",
@@ -76131,15 +74722,6 @@
         "contextMenuExemption" : null,
         "contextMenus" : [
           {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 199,
-            "style" : "item"
-          },
-          {
             "context" : "agentChat",
             "folder" : null,
             "group" : "create",
@@ -76211,26 +74793,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 200,
-            "style" : "submenu"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 200,
-            "style" : "submenu"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -76293,26 +74858,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 200,
-            "style" : "item"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 200,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -76374,26 +74922,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 201,
-            "style" : "item"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 201,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -76455,26 +74986,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 202,
-            "style" : "item"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 202,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -76536,26 +75050,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 203,
-            "style" : "item"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 203,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -76619,26 +75116,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 300,
-            "style" : "item"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 300,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -76702,26 +75182,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 301,
-            "style" : "item"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 301,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -76785,26 +75248,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 302,
-            "style" : "item"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 302,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -76866,26 +75312,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 400,
-            "style" : "item"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 400,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -76947,26 +75376,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 401,
-            "style" : "item"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 401,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -77029,26 +75441,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 402,
-            "style" : "item"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : "palette.forkAgentConversationTo",
-            "rank" : 402,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -80562,26 +78957,9 @@
         "cli" : {
           "exempt" : "clipboard"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "copy",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 506,
-            "style" : "item"
-          },
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 1,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -80696,6 +79074,24 @@
           "name" : "signedInRole",
           "suggestions" : null,
           "title" : "Signed-in Guests"
+        },
+        {
+          "isAskedInPalette" : false,
+          "isRequired" : false,
+          "isSuppliedByTarget" : false,
+          "isTargetDescription" : false,
+          "isTargetName" : false,
+          "kind" : "string",
+          "name" : "team",
+          "suggestions" : {
+            "allowsMultiple" : false,
+            "otherTitle" : null,
+            "pinned" : [
+
+            ],
+            "source" : "cloudTeams"
+          },
+          "title" : "Team"
         }
       ],
       "category" : "agents",
@@ -80713,7 +79109,7 @@
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
-      "description" : "Makes a guest link to an agent chat (--target tab:<id>, --surface N, else the chat that runs the command, else the focused chat): the guest sees the chat as you do, including command output and the agent's reasoning, and each message they send waits for you. --ttl (seconds, or 30m, 24h, 7d; default 24h) and --uses (1 to 8; default 1). --role (view or talk) gives the link a role; a guest who opens it without signing in only watches either way. --signed-in-role (talk, the default, or view) says whether a guest signed in to cmux may also send. `cmux share chat --view-only` sends both as view: a link where nobody sends. Returns share_id, url (null when no share service is configured), expires_at (ms), uses_left, session and surface. Errors: share.needs_sign_in, share.room_unreachable (try again), share.room_refused, share.not_a_chat, share.limit.",
+      "description" : "Makes a guest link to an agent chat (--target tab:<id>, --surface N, else the chat that runs the command, else the focused chat): the guest sees the chat as you do, including command output and the agent's reasoning, and each message they send waits for you. --ttl (seconds, or 30m, 24h, 7d; default 24h) and --uses (1 to 8; default 1). --role (view or talk) gives the link a role; a guest who opens it without signing in only watches either way. --signed-in-role (talk, the default, or view) says whether a guest signed in to cmux may also send. `cmux share chat --view-only` sends both as view: a link where nobody sends. --team names a backend team from the Share dialog and always asks the owner to confirm its name and role before minting a scoped token. A team address requires sign-in and cannot combine with --uses or --signed-in-role. Returns share_id, team_id, url (null when no share service is configured), expires_at (ms), uses_left, session and surface. Errors: share.needs_sign_in, share.room_unreachable (try again), share.room_refused, share.not_a_chat, share.limit.",
       "focuses" : false,
       "group" : "AgentShareActionCatalog",
       "hint" : null,
@@ -83574,17 +81970,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "connection",
-            "group" : "connection",
-            "label" : null,
-            "parent" : null,
-            "rank" : 203,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -83649,11 +82037,11 @@
         "contextMenus" : [
           {
             "context" : "cloudMachine",
-            "folder" : "connection",
+            "folder" : null,
             "group" : "connection",
             "label" : null,
             "parent" : null,
-            "rank" : 202,
+            "rank" : 205,
             "style" : "item"
           }
         ],
@@ -83726,17 +82114,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "connection",
-            "group" : "connection",
-            "label" : null,
-            "parent" : null,
-            "rank" : 207,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -83797,17 +82177,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "connection",
-            "group" : "connection",
-            "label" : null,
-            "parent" : null,
-            "rank" : 206,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -83872,11 +82244,11 @@
         "contextMenus" : [
           {
             "context" : "cloudMachine",
-            "folder" : "connection",
+            "folder" : null,
             "group" : "connection",
             "label" : null,
             "parent" : null,
-            "rank" : 201,
+            "rank" : 200,
             "style" : "item"
           }
         ],
@@ -83943,11 +82315,11 @@
         "contextMenus" : [
           {
             "context" : "cloudMachine",
-            "folder" : "connection",
+            "folder" : null,
             "group" : "connection",
             "label" : null,
             "parent" : null,
-            "rank" : 205,
+            "rank" : 201,
             "style" : "item"
           }
         ],
@@ -84011,17 +82383,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 103,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -84082,17 +82446,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "connection",
-            "group" : "connection",
-            "label" : null,
-            "parent" : null,
-            "rank" : 204,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -84188,17 +82544,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "agentChat",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 0,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -84275,17 +82623,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "agentChat",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 1,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -84937,17 +83277,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "agentChat",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 2,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -85029,17 +83361,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "agentChat",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 3,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -85194,17 +83518,9 @@
       "startsTerminal" : true,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 2,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -85347,17 +83663,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 3,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -85432,17 +83740,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 2,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -85516,17 +83816,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 3,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -85611,17 +83903,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 4,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -85695,17 +83979,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 5,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -85790,17 +84066,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 6,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -85874,17 +84142,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 7,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -85959,17 +84219,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 8,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -86042,17 +84294,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 9,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -86125,17 +84369,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 10,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -86198,17 +84434,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 11,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -86271,17 +84499,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 12,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -86344,17 +84564,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 13,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -86427,17 +84639,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 14,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -86510,17 +84714,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 15,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -86604,17 +84800,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 16,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -86837,17 +85025,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 20,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -87231,17 +85411,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 1,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -87333,11 +85505,11 @@
         "contextMenus" : [
           {
             "context" : "cloudMachine",
-            "folder" : "connection",
-            "group" : "connection",
+            "folder" : null,
+            "group" : "create",
             "label" : null,
             "parent" : null,
-            "rank" : 199,
+            "rank" : 1,
             "style" : "item"
           }
         ],
@@ -87404,17 +85576,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "connection",
-            "group" : "connection",
-            "label" : null,
-            "parent" : null,
-            "rank" : 198,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -87645,11 +85809,11 @@
         "contextMenus" : [
           {
             "context" : "cloudMachine",
-            "folder" : "connection",
+            "folder" : null,
             "group" : "connection",
             "label" : null,
             "parent" : null,
-            "rank" : 208,
+            "rank" : 202,
             "style" : "item"
           }
         ],
@@ -87720,11 +85884,11 @@
         "contextMenus" : [
           {
             "context" : "cloudMachine",
-            "folder" : "connection",
+            "folder" : null,
             "group" : "connection",
             "label" : null,
             "parent" : null,
-            "rank" : 209,
+            "rank" : 203,
             "style" : "item"
           }
         ],
@@ -87809,7 +85973,7 @@
         "contextMenus" : [
           {
             "context" : "cloudMachine",
-            "folder" : "copy",
+            "folder" : null,
             "group" : "inspect",
             "label" : null,
             "parent" : null,
@@ -87893,17 +86057,9 @@
         "cli" : {
           "exempt" : "clipboard"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "copy",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 102,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -87966,17 +86122,9 @@
         "cli" : {
           "exempt" : "clipboard"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "copy",
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 100,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -88098,11 +86246,11 @@
         "contextMenus" : [
           {
             "context" : "cloudMachine",
-            "folder" : "connection",
+            "folder" : null,
             "group" : "connection",
             "label" : null,
             "parent" : null,
-            "rank" : 200,
+            "rank" : 204,
             "style" : "item"
           }
         ],
@@ -88181,17 +86329,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 18,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -88278,17 +86418,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "tools",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 19,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -88499,17 +86631,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "connection",
-            "group" : "connection",
-            "label" : null,
-            "parent" : null,
-            "rank" : 210,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -88607,17 +86731,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "connection",
-            "group" : "connection",
-            "label" : null,
-            "parent" : null,
-            "rank" : 211,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -88701,17 +86817,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "connection",
-            "group" : "close",
-            "label" : null,
-            "parent" : null,
-            "rank" : 301,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -89152,17 +87260,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "connection",
-            "group" : "connection",
-            "label" : null,
-            "parent" : null,
-            "rank" : 211,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -89227,17 +87327,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "connection",
-            "group" : "connection",
-            "label" : null,
-            "parent" : null,
-            "rank" : 212,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -89318,17 +87410,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "connection",
-            "group" : "connection",
-            "label" : null,
-            "parent" : null,
-            "rank" : 213,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -89409,17 +87493,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "connection",
-            "group" : "connection",
-            "label" : null,
-            "parent" : null,
-            "rank" : 214,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -89500,17 +87576,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "connection",
-            "group" : "connection",
-            "label" : null,
-            "parent" : null,
-            "rank" : 215,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -89603,17 +87671,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "connection",
-            "group" : "connection",
-            "label" : null,
-            "parent" : null,
-            "rank" : 216,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -91143,78 +89203,6 @@
 
       ],
       "category" : "remote",
-      "cliName" : "machine switch",
-      "computed" : {
-        "canonical_action_id" : "machine.switch",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "daily"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "RemoteActionCatalog",
-      "hint" : null,
-      "id" : "machine.switch",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "host",
-        "machine",
-        "switch",
-        "go to",
-        "remote",
-        "ssh",
-        "cloud",
-        "server",
-        "mac",
-        "session"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : "machine",
-      "paletteTargetSource" : "hosts",
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "noObject",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette",
-        "keyboard"
-      ],
-      "symbol" : "server.rack",
-      "targets" : [
-        "machine"
-      ],
-      "title" : "Switch Host…",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "remote",
       "cliName" : "remote new-workspace",
       "computed" : {
         "canonical_action_id" : "workspace.newOnMachine",
@@ -92365,17 +90353,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "cloudMachine",
-            "folder" : "connection",
-            "group" : "connection",
-            "label" : null,
-            "parent" : null,
-            "rank" : 221,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -97259,7 +95239,7 @@
       "arguments" : [
         {
           "isAskedInPalette" : false,
-          "isRequired" : true,
+          "isRequired" : false,
           "isSuppliedByTarget" : false,
           "isTargetDescription" : false,
           "isTargetName" : false,
@@ -97326,7 +95306,7 @@
       "targets" : [
 
       ],
-      "title" : "cmux Documentation…",
+      "title" : "cmux Documentation",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -101934,7 +99914,7 @@
         "key" : "=",
         "modifiers" : [
           "ctrl",
-          "shift",
+          "opt",
           "cmd"
         ]
       },
@@ -102142,6 +100122,82 @@
 
       ],
       "title" : "Reset App Zoom",
+      "waitsForKeyedCreate" : false,
+      "waitsForPerson" : false,
+      "waitsForResult" : false
+    },
+    {
+      "arguments" : [
+
+      ],
+      "category" : "settings",
+      "cliName" : "action usage-open",
+      "computed" : {
+        "canonical_action_id" : "usage.open",
+        "cli" : false,
+        "default_aliases" : [
+
+        ],
+        "is_palette_visible" : true,
+        "palette_family" : null,
+        "palette_suggestion_rank" : null,
+        "palette_tier" : "standard"
+      },
+      "defaultChord" : null,
+      "defaultShortcut" : null,
+      "description" : null,
+      "focuses" : false,
+      "group" : "SettingsActionCatalog",
+      "hint" : null,
+      "id" : "usage.open",
+      "isDebugOnly" : false,
+      "isDestructive" : false,
+      "isGlobalHotKey" : false,
+      "isPersonOnly" : false,
+      "keywords" : [
+        "usage",
+        "billing",
+        "plan",
+        "upgrade",
+        "cost",
+        "spend",
+        "tokens",
+        "models",
+        "credits",
+        "cloud",
+        "machine hours",
+        "subscription",
+        "limits"
+      ],
+      "mainMenu" : null,
+      "opensWorkspaceContent" : false,
+      "paletteTarget" : null,
+      "paletteTargetSource" : null,
+      "requires" : [
+
+      ],
+      "shortcutFamily" : null,
+      "shortcutLabel" : null,
+      "startsTerminal" : false,
+      "surfacePlan" : {
+        "cli" : {
+          "exempt" : "guiOnly"
+        },
+        "contextMenuExemption" : "noObject",
+        "contextMenus" : [
+
+        ],
+        "mcpExemption" : null,
+        "palette" : "offered"
+      },
+      "surfaces" : [
+        "palette"
+      ],
+      "symbol" : "chart.bar",
+      "targets" : [
+
+      ],
+      "title" : "Usage & Billing",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -103250,213 +101306,6 @@
 
       ],
       "category" : "settings",
-      "cliName" : "settings window-style-default",
-      "computed" : {
-        "canonical_action_id" : "appearance.chromeStyle.default",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : "windowStyle",
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "niche"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "ChromeStyleActionCatalog",
-      "hint" : null,
-      "id" : "appearance.chromeStyle.default",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "window",
-        "style",
-        "chrome",
-        "appearance",
-        "look"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "noObject",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : "systemChange",
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette"
-      ],
-      "symbol" : "macwindow",
-      "targets" : [
-
-      ],
-      "title" : "Window Style: Default",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "settings",
-      "cliName" : "settings window-style-card",
-      "computed" : {
-        "canonical_action_id" : "appearance.chromeStyle.card",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : "windowStyle",
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "niche"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "ChromeStyleActionCatalog",
-      "hint" : null,
-      "id" : "appearance.chromeStyle.card",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "window",
-        "style",
-        "chrome",
-        "appearance",
-        "look",
-        "card",
-        "rounded",
-        "curved",
-        "dividers",
-        "minimal"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "noObject",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : "systemChange",
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette"
-      ],
-      "symbol" : "rectangle.inset.filled",
-      "targets" : [
-
-      ],
-      "title" : "Window Style: Card",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "settings",
-      "cliName" : "settings window-style-card-outlined",
-      "computed" : {
-        "canonical_action_id" : "appearance.chromeStyle.cardOutlined",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : "windowStyle",
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "niche"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "ChromeStyleActionCatalog",
-      "hint" : null,
-      "id" : "appearance.chromeStyle.cardOutlined",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "window",
-        "style",
-        "chrome",
-        "appearance",
-        "look",
-        "card",
-        "outlined",
-        "outline",
-        "borders"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "noObject",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : "systemChange",
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette"
-      ],
-      "symbol" : "rectangle.split.2x1",
-      "targets" : [
-
-      ],
-      "title" : "Window Style: Card with Outlines",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "settings",
       "cliName" : "settings window-style-flat",
       "computed" : {
         "canonical_action_id" : "appearance.chromeStyle.flat",
@@ -103527,9 +101376,9 @@
 
       ],
       "category" : "settings",
-      "cliName" : "settings window-style-flat-sidebar-line",
+      "cliName" : "settings window-style-shell",
       "computed" : {
-        "canonical_action_id" : "appearance.chromeStyle.flatSidebarLine",
+        "canonical_action_id" : "appearance.chromeStyle.shell",
         "cli" : true,
         "default_aliases" : [
 
@@ -103545,7 +101394,7 @@
       "focuses" : false,
       "group" : "ChromeStyleActionCatalog",
       "hint" : null,
-      "id" : "appearance.chromeStyle.flatSidebarLine",
+      "id" : "appearance.chromeStyle.shell",
       "isDebugOnly" : false,
       "isDestructive" : false,
       "isGlobalHotKey" : false,
@@ -103556,297 +101405,12 @@
         "chrome",
         "appearance",
         "look",
-        "flat",
-        "sidebar",
-        "line",
-        "border"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "noObject",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : "systemChange",
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette"
-      ],
-      "symbol" : "sidebar.left",
-      "targets" : [
-
-      ],
-      "title" : "Window Style: Flat with Sidebar Line",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "settings",
-      "cliName" : "settings window-style-bare",
-      "computed" : {
-        "canonical_action_id" : "appearance.chromeStyle.bare",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : "windowStyle",
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "niche"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "ChromeStyleActionCatalog",
-      "hint" : null,
-      "id" : "appearance.chromeStyle.bare",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "window",
-        "style",
-        "chrome",
-        "appearance",
-        "look",
-        "bare",
-        "no lines",
-        "borderless",
-        "seamless",
-        "minimal"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "noObject",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : "systemChange",
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette"
-      ],
-      "symbol" : "rectangle.dashed",
-      "targets" : [
-
-      ],
-      "title" : "Window Style: Bare",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "settings",
-      "cliName" : "settings window-style-panes",
-      "computed" : {
-        "canonical_action_id" : "appearance.chromeStyle.panes",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : "windowStyle",
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "niche"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "ChromeStyleActionCatalog",
-      "hint" : null,
-      "id" : "appearance.chromeStyle.panes",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "window",
-        "style",
-        "chrome",
-        "appearance",
-        "look",
-        "panes",
-        "cards",
-        "outlined",
-        "gaps",
-        "borders"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "noObject",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : "systemChange",
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette"
-      ],
-      "symbol" : "square.grid.2x2",
-      "targets" : [
-
-      ],
-      "title" : "Window Style: Panes",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "settings",
-      "cliName" : "settings window-style-two-tone",
-      "computed" : {
-        "canonical_action_id" : "appearance.chromeStyle.twoTone",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : "windowStyle",
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "niche"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "ChromeStyleActionCatalog",
-      "hint" : null,
-      "id" : "appearance.chromeStyle.twoTone",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "window",
-        "style",
-        "chrome",
-        "appearance",
-        "look",
-        "two-tone",
-        "shade",
-        "sidebar",
-        "background",
-        "card"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "noObject",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : "systemChange",
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette"
-      ],
-      "symbol" : "rectangle.lefthalf.filled",
-      "targets" : [
-
-      ],
-      "title" : "Window Style: Two-Tone",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "settings",
-      "cliName" : "settings window-style-floating",
-      "computed" : {
-        "canonical_action_id" : "appearance.chromeStyle.floating",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : "windowStyle",
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "niche"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "ChromeStyleActionCatalog",
-      "hint" : null,
-      "id" : "appearance.chromeStyle.floating",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "window",
-        "style",
-        "chrome",
-        "appearance",
-        "look",
-        "floating",
-        "panes",
-        "cards",
-        "gaps",
+        "shell",
+        "card",
         "rounded",
-        "darker",
-        "background",
-        "no borders"
+        "frame",
+        "floating",
+        "tabs"
       ],
       "mainMenu" : null,
       "opensWorkspaceContent" : false,
@@ -103870,11 +101434,11 @@
       "surfaces" : [
         "palette"
       ],
-      "symbol" : "square.grid.2x2.fill",
+      "symbol" : "rectangle.inset.filled",
       "targets" : [
 
       ],
-      "title" : "Window Style: Floating Panes",
+      "title" : "Window Style: Shell",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -103884,9 +101448,9 @@
 
       ],
       "category" : "settings",
-      "cliName" : "settings window-style-blocks",
+      "cliName" : "settings window-style-connected-tab-sheet",
       "computed" : {
-        "canonical_action_id" : "appearance.chromeStyle.blocks",
+        "canonical_action_id" : "appearance.chromeStyle.connectedTabSheet",
         "cli" : true,
         "default_aliases" : [
 
@@ -103902,7 +101466,7 @@
       "focuses" : false,
       "group" : "ChromeStyleActionCatalog",
       "hint" : null,
-      "id" : "appearance.chromeStyle.blocks",
+      "id" : "appearance.chromeStyle.connectedTabSheet",
       "isDebugOnly" : false,
       "isDestructive" : false,
       "isGlobalHotKey" : false,
@@ -103913,14 +101477,13 @@
         "chrome",
         "appearance",
         "look",
-        "blocks",
-        "blocky",
-        "solid",
-        "flat",
-        "tonal",
-        "no borders",
-        "no lines",
-        "borderless"
+        "connected",
+        "tab",
+        "sheet",
+        "folder",
+        "card",
+        "rounded",
+        "fillets"
       ],
       "mainMenu" : null,
       "opensWorkspaceContent" : false,
@@ -103944,11 +101507,11 @@
       "surfaces" : [
         "palette"
       ],
-      "symbol" : "square.split.2x2.fill",
+      "symbol" : "rectangle.topthird.inset.filled",
       "targets" : [
 
       ],
-      "title" : "Window Style: Blocks",
+      "title" : "Window Style: Connected Tab Sheet",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -104211,15 +101774,6 @@
         "contextMenuExemption" : null,
         "contextMenus" : [
           {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 0,
-            "style" : "item"
-          },
-          {
             "context" : "windowBackground",
             "folder" : null,
             "group" : "identity",
@@ -104469,15 +102023,6 @@
         "cli" : "offered",
         "contextMenuExemption" : null,
         "contextMenus" : [
-          {
-            "context" : "agentChat",
-            "folder" : null,
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 1,
-            "style" : "item"
-          },
           {
             "context" : "windowBackground",
             "folder" : null,
@@ -106888,17 +104433,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarBackground",
-            "folder" : null,
-            "group" : "organize",
-            "label" : null,
-            "parent" : null,
-            "rank" : 105,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -107186,17 +104723,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceGroup",
-            "folder" : "options",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 109,
-            "style" : "choices"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -107682,17 +105211,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 404,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -107755,17 +105276,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 405,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -107841,17 +105354,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 413,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -108407,26 +105912,9 @@
       "startsTerminal" : true,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : "split",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 2,
-            "style" : "item"
-          },
-          {
-            "context" : "terminalSelection",
-            "folder" : "split",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 102,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -108508,26 +105996,9 @@
       "startsTerminal" : true,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : "split",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 3,
-            "style" : "item"
-          },
-          {
-            "context" : "terminalSelection",
-            "folder" : "split",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 103,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -108588,17 +106059,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 301,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -108659,17 +106122,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 302,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -108730,17 +106185,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 303,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -108801,17 +106248,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "pane",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 304,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -110421,17 +107860,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 408,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -111002,7 +108433,13 @@
         "palette_tier" : "standard"
       },
       "defaultChord" : null,
-      "defaultShortcut" : null,
+      "defaultShortcut" : {
+        "key" : "b",
+        "modifiers" : [
+          "opt",
+          "cmd"
+        ]
+      },
       "description" : null,
       "focuses" : false,
       "group" : "LayoutActionCatalog",
@@ -111019,9 +108456,13 @@
         "right",
         "show",
         "hide",
-        "frame"
+        "frame",
+        "sidebar",
+        "right sidebar",
+        "dock.json",
+        "controls"
       ],
-      "mainMenu" : null,
+      "mainMenu" : "view",
       "opensWorkspaceContent" : false,
       "paletteTarget" : null,
       "paletteTargetSource" : null,
@@ -111041,7 +108482,9 @@
         "palette" : "offered"
       },
       "surfaces" : [
-        "palette"
+        "palette",
+        "keyboard",
+        "menu"
       ],
       "symbol" : "sidebar.right",
       "targets" : [
@@ -112081,17 +109524,9 @@
         "cli" : {
           "exempt" : "liveInput"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "edit",
-            "label" : null,
-            "parent" : null,
-            "rank" : 2,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -112162,7 +109597,7 @@
         "contextMenus" : [
           {
             "context" : "terminalSelection",
-            "folder" : "options",
+            "folder" : null,
             "group" : "reset",
             "label" : null,
             "parent" : null,
@@ -112460,17 +109895,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "terminalSelection",
-            "folder" : null,
-            "group" : "edit",
-            "label" : null,
-            "parent" : null,
-            "rank" : 4,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -114849,17 +112276,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "workspaceGroup",
-            "folder" : "options",
-            "group" : "close",
-            "label" : null,
-            "parent" : null,
-            "rank" : 504,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -116101,10 +113520,10 @@
           {
             "context" : "browserPage",
             "folder" : null,
-            "group" : "inspect",
+            "group" : "view",
             "label" : null,
             "parent" : null,
-            "rank" : 100,
+            "rank" : 0,
             "style" : "item"
           },
           {
@@ -117917,9 +115336,11 @@
       "isGlobalHotKey" : false,
       "isPersonOnly" : false,
       "keywords" : [
+        "chief",
         "home",
         "sidebar",
         "section",
+        "add",
         "pin",
         "show"
       ],
@@ -117935,9 +115356,17 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : null,
+            "group" : "view",
+            "label" : null,
+            "parent" : null,
+            "rank" : 99,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -117951,7 +115380,7 @@
       "targets" : [
 
       ],
-      "title" : "Add Chief to Sidebar",
+      "title" : "Show Chief",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -117985,9 +115414,11 @@
       "isGlobalHotKey" : false,
       "isPersonOnly" : false,
       "keywords" : [
+        "chief",
         "home",
         "sidebar",
         "section",
+        "remove",
         "unpin",
         "hide"
       ],
@@ -118018,7 +115449,7 @@
       "targets" : [
 
       ],
-      "title" : "Remove Chief from Sidebar",
+      "title" : "Hide Chief",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -118409,17 +115840,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarSection",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 110,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -118892,17 +116315,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarSection",
-            "folder" : null,
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 100,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -119053,17 +116468,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarSection",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 100,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -119129,17 +116536,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarSection",
-            "folder" : "move",
-            "group" : "move",
-            "label" : null,
-            "parent" : null,
-            "rank" : 110,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -119206,17 +116605,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarSection",
-            "folder" : "appearance",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 200,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -119283,17 +116674,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarSection",
-            "folder" : "appearance",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 210,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -119359,17 +116742,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarSection",
-            "folder" : "appearance",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 230,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -119438,17 +116813,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarSection",
-            "folder" : "appearance",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 240,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -119515,17 +116882,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarSection",
-            "folder" : "appearance",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 250,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -119629,17 +116988,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarSection",
-            "folder" : "appearance",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 260,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -119720,17 +117071,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarSection",
-            "folder" : "appearance",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 270,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -119811,17 +117154,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarSection",
-            "folder" : "appearance",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 280,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -119889,17 +117224,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarSection",
-            "folder" : "appearance",
-            "group" : "identity",
-            "label" : "Show/Hide Section Title",
-            "parent" : null,
-            "rank" : 220,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -119965,17 +117292,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarSection",
-            "folder" : "options",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 300,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -120057,17 +117376,9 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarSection",
-            "folder" : "options",
-            "group" : "identity",
-            "label" : null,
-            "parent" : null,
-            "rank" : 310,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -120465,7 +117776,7 @@
         "contextMenus" : [
           {
             "context" : "sidebarSection",
-            "folder" : "options",
+            "folder" : null,
             "group" : "view",
             "label" : null,
             "parent" : null,
@@ -120539,17 +117850,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarBackground",
-            "folder" : null,
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 101,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -120618,17 +117921,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarBackground",
-            "folder" : null,
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 102,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -121419,14 +118714,7 @@
         "palette_tier" : "standard"
       },
       "defaultChord" : null,
-      "defaultShortcut" : {
-        "key" : "b",
-        "modifiers" : [
-          "ctrl",
-          "opt",
-          "cmd"
-        ]
-      },
+      "defaultShortcut" : null,
       "description" : null,
       "focuses" : false,
       "group" : "SidebarSectionActionCatalog",
@@ -121531,9 +118819,17 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : "group",
+            "group" : "organize",
+            "label" : null,
+            "parent" : null,
+            "rank" : 100,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -121602,9 +118898,17 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : "group",
+            "group" : "organize",
+            "label" : null,
+            "parent" : null,
+            "rank" : 101,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -121892,9 +119196,17 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : "options",
+            "group" : "view",
+            "label" : null,
+            "parent" : null,
+            "rank" : 102,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -130968,6 +128280,25 @@
         "source" : "default",
         "when" : null,
         "when_text" : null
+      },
+      {
+        "argument" : null,
+        "arguments" : {
+
+        },
+        "command" : "equalizeSplits",
+        "keys" : [
+          {
+            "key" : "=",
+            "modifiers" : [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "source" : "default",
+        "when" : null,
+        "when_text" : null
       }
     ],
     "scoped_defaults" : [
@@ -131251,6 +128582,25 @@
           "has" : "sidebar.multiSelection"
         },
         "when_text" : "sidebar.multiSelection"
+      },
+      {
+        "argument" : null,
+        "arguments" : {
+
+        },
+        "command" : "newTab.default",
+        "keys" : [
+          {
+            "key" : "l",
+            "modifiers" : [
+              "shift",
+              "cmd"
+            ]
+          }
+        ],
+        "source" : "default",
+        "when" : null,
+        "when_text" : null
       }
     ],
     "space_aliases" : [
@@ -131530,6 +128880,74 @@
       }
     ],
     "tab_cycle_aliases" : [
+      {
+        "argument" : null,
+        "arguments" : {
+
+        },
+        "command" : "nextSurface",
+        "keys" : [
+          {
+            "key" : "]",
+            "modifiers" : [
+              "cmd"
+            ]
+          }
+        ],
+        "source" : "default",
+        "when" : {
+          "and" : [
+            {
+              "equals" : [
+                "focus",
+                {
+                  "string" : "content"
+                }
+              ]
+            },
+            {
+              "not" : {
+                "has" : "browserFocused"
+              }
+            }
+          ]
+        },
+        "when_text" : "focus == content && !browserFocused"
+      },
+      {
+        "argument" : null,
+        "arguments" : {
+
+        },
+        "command" : "prevSurface",
+        "keys" : [
+          {
+            "key" : "[",
+            "modifiers" : [
+              "cmd"
+            ]
+          }
+        ],
+        "source" : "default",
+        "when" : {
+          "and" : [
+            {
+              "equals" : [
+                "focus",
+                {
+                  "string" : "content"
+                }
+              ]
+            },
+            {
+              "not" : {
+                "has" : "browserFocused"
+              }
+            }
+          ]
+        },
+        "when_text" : "focus == content && !browserFocused"
+      },
       {
         "argument" : null,
         "arguments" : {
@@ -131933,7 +129351,7 @@
       "group" : "inspect",
       "id" : "tools",
       "symbol" : "wrench.and.screwdriver",
-      "title" : "Tools"
+      "title" : "Developer Tools"
     },
     {
       "group" : "close",
@@ -131968,7 +129386,6 @@
       ],
       "appearance.customize" : [
         "font",
-        "theme",
         "background"
       ],
       "appearance.previousBackground" : [
@@ -131981,9 +129398,6 @@
         "recent backgrounds",
         "recent wallpapers",
         "background history"
-      ],
-      "browserTheme" : [
-        "theme"
       ],
       "macScreen.open" : [
         "screen share",
@@ -132098,14 +129512,8 @@
       "terminal.resetFontSize" : [
         "font"
       ],
-      "terminal.setTheme" : [
-        "theme"
-      ],
       "workspace.newOnMachine" : [
         "machine"
-      ],
-      "workspace.setTheme" : [
-        "theme"
       ]
     },
     "daily" : [
@@ -132125,7 +129533,6 @@
       "jumpToUnread",
       "keybindings.open",
       "macScreen.open",
-      "machine.switch",
       "newCloudWorkspace",
       "newTab",
       "newTab.default",
@@ -132146,15 +129553,16 @@
       "reopenClosedBrowserPanel",
       "reopenClosedWorkspace",
       "search.chats",
+      "space.setTheme",
       "splitDown",
       "splitRight",
       "tab.search",
       "terminal.decreaseFontSize",
       "terminal.increaseFontSize",
-      "terminal.setTheme",
       "toggleSidebar",
       "toggleSplitZoom",
-      "workspace.newOnMachine"
+      "workspace.newOnMachine",
+      "workspace.setTheme"
     ],
     "duplicates" : {
       "remote.copyError" : "copyWorkspaceSSHError",
@@ -132553,16 +129961,9 @@
       {
         "id" : "windowStyle",
         "members" : [
-          "appearance.chromeStyle.default",
-          "appearance.chromeStyle.bare",
-          "appearance.chromeStyle.card",
-          "appearance.chromeStyle.cardOutlined",
           "appearance.chromeStyle.flat",
-          "appearance.chromeStyle.flatSidebarLine",
-          "appearance.chromeStyle.floating",
-          "appearance.chromeStyle.panes",
-          "appearance.chromeStyle.twoTone",
-          "appearance.chromeStyle.blocks"
+          "appearance.chromeStyle.shell",
+          "appearance.chromeStyle.connectedTabSheet"
         ],
         "parent" : null,
         "symbol" : "macwindow",

@@ -16,6 +16,7 @@ public final class SessionStateStore {
     /// the records it touched; readers observe those records, or
     /// `closedItems`.
     @ObservationIgnored public private(set) var mirror: SessionStateMirror?
+    @ObservationIgnored private var hasLaidMirror = false
     /// True once this connection's daemon answered whether it serves state
     /// resources (a snapshot, or a stream it refused); reset on connect.
     public internal(set) var known = false
@@ -68,6 +69,7 @@ public final class SessionStateStore {
             publishClosed()
             stashChanges &+= 1
             onSidebarResync?()
+            hasLaidMirror = true
             overlay(store.workspaces)
         case .delta(let changes):
             var touched: Set<SessionStateMirror.Touched> = []
@@ -118,6 +120,8 @@ public final class SessionStateStore {
     /// `workspaces`. Without state resources the records keep the raw
     /// tree's values.
     func overlay(_ workspaces: [WorkspaceModel]) {
+        guard mirror != nil || hasLaidMirror else { return }
+        if mirror == nil { hasLaidMirror = false }
         for workspace in workspaces {
             for screen in workspace.screens { lay(screen: screen) }
             lay(workspaceOnly: workspace)
@@ -154,7 +158,8 @@ public final class SessionStateStore {
                        programStatus: tab.terminalResourceID.flatMap { state?.terminalProgramStatus[$0] } ?? [],
                        commandSinceMs: tab.terminalResourceID.flatMap { state?.terminalBusySinceMs[$0] },
                        promptSinceMs: tab.terminalResourceID.flatMap { state?.terminalPromptSinceMs[$0] },
-                       lastOutputMs: tab.terminalResourceID.flatMap { state?.terminalLastOutputMs[$0] })
+                       lastOutputMs: tab.terminalResourceID.flatMap { state?.terminalLastOutputMs[$0] },
+                       inUseSinceMs: tab.terminalResourceID.flatMap { state?.terminalInUseSinceMs[$0] })
     }
 
     /// The app's screen group runs for `workspace`, in screen order.

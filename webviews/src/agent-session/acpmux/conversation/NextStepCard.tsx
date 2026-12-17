@@ -1,10 +1,20 @@
-import React, { memo, useEffect, useRef, useState, useSyncExternalStore, useLayoutEffect, useReducer } from "react";
+import React, {
+  memo,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useLayoutEffect,
+  useReducer,
+  useCallback,
+} from "react";
 import { Icon } from "../icons/Icon";
 import { NeedsYouLabel } from "../needsYou/NeedsYouMark";
 import { useT, type StringKey } from "../i18n";
 import { askTagText } from "../question/askTag";
 import { ArrowRight } from "./icons";
 import { focusRoute } from "../../../ui/focusRoute";
+import { Button } from "../../../ui/Button";
 import { inlineText } from "../question/inlineText";
 import { CardDismiss } from "../question/CardDismiss";
 import { copyTextResult } from "./clipboard";
@@ -112,8 +122,12 @@ export const NextStepCard = memo(function NextStepCard({
   // The answer on its way and whether the last one failed: the card says so and keeps its
   // buttons, never drops it. Shared by the card's copies when it has a key.
   const [own, setOwn] = useState<AnswerState>({});
+  const subscribe = useCallback(
+    (listener: () => void) => (answerKey ? subscribeAnswers(listener, answerKey) : () => {}),
+    [answerKey],
+  );
   const answers = useSyncExternalStore(
-    subscribeAnswers,
+    subscribe,
     () => (answerKey ? answerState(answerKey) : own),
     () => own,
   );
@@ -409,7 +423,8 @@ export const NextStepCard = memo(function NextStepCard({
               }}
             />
           </label>
-          <button
+          <Button
+            bare
             type="button"
             className="acpmux-next-step__send"
             tabIndex={-1}
@@ -418,7 +433,7 @@ export const NextStepCard = memo(function NextStepCard({
             onClick={() => send(draft, true)}
           >
             <ArrowRight size={12} className="acpmux-next-step__arrow" />
-          </button>
+          </Button>
         </div>
       )}
       {/* retry-prompt-ok: the person's pick did not send; sending it again is their paid model request. */}

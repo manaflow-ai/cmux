@@ -1,6 +1,6 @@
 {
   "id": "list-refresh-never-stuck",
-  "title": "Pull to refresh never leaves the wheel turning: a read that never answers (a Mac whose list does not come back) still ends the refresh 2 s after the finger lifts (ListPullToRefresh.longestHoldAfterLift), the slot closes and the rows stay at rest with no new pull, on Workspaces and Home's Chiefs list",
+  "title": "Pull to refresh never leaves the wheel turning: a read that never answers (a Mac whose list does not come back) still ends the refresh 2 s after the finger lifts (ListPullToRefresh.longestHoldAfterLift), the slot closes and the rows stay at rest with no new pull, on Workspaces (Home's Chiefs list went with Home, 2026-12-06)",
   "source": [
     "regression:list-refresh-never-stuck"
   ],

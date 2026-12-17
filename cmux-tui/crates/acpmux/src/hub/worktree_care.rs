@@ -256,7 +256,10 @@ impl Hub {
     async fn care_if_due(self: &Arc<Self>, why: &'static str) {
         let Some(_running) = Running::claim(&CARE.running) else { return };
         let claim = tokio::task::spawn_blocking(move || {
-            if !auto_cleanup_enabled() {
+            // A daemon under a scratch `$HOME` (a script's or test's) keeps its claim and stamp
+            // there, so nothing spaces its passes against the machine's own, yet its families
+            // walk the real `/tmp` with an `lsof` per entry: only the account's daemon cares.
+            if !auto_cleanup_enabled() || !crate::daemon::home_is_accounts() {
                 return None;
             }
             let home = dirs::home_dir()?;
@@ -274,6 +277,15 @@ impl Hub {
             if now.saturating_sub(floor) < look.plan.spacing_ms {
                 return None;
             }
+            // An automatic pass yields to a host past its cores (`budget::waits_for_load`); the
+            // next look tries again. Clean up now (`care_pass`) is never held back.
+            if cmux_worktree_care::budget::waits_for_load(
+                crate::gauges::host_overloaded(),
+                look.plan.used_fraction,
+            ) {
+                tracing::debug!(why, "worktree cleanup waits: host load at or over its cores");
+                return None;
+            }
             match care::due(&store, &look) {
                 Ok(claim) => Some((claim, look)),
                 Err(Refused::Unavailable(error)) => {
@@ -287,6 +299,15 @@ impl Hub {
         .ok()
         .flatten();
         let Some((claim, look)) = claim else { return };
+        // The start's load gate holds for the whole pass: each worktree read waits while the host
+        // is past its cores (and the disk under 90%), so a long pass never runs on through a load.
+        let used_fraction = look.plan.used_fraction;
+        let _giving_way = cmux_worktree_care::budget::give_way_while(move || {
+            cmux_worktree_care::budget::waits_for_load(
+                crate::gauges::host_overloaded(),
+                used_fraction,
+            )
+        });
         CARE.last_started_ms.store(now_ms(), Ordering::Relaxed);
         match self.care_run(claim, true, Vec::new(), Some(look)).await {
             Ok(report) => {
@@ -385,7 +406,8 @@ impl Hub {
             });
             let caches_on = config.clean_caches;
             let report = care::run(&config, look.as_ref());
-            if let Err(error) = claim.finish(now_ms()) {
+            let freed = report.as_ref().ok().map(|r| r.freed);
+            if let Err(error) = claim.finish_freed(now_ms(), freed) {
                 tracing::warn!("worktree cleanup could not record its pass: {error}");
             }
             let report = report.map_err(RpcError::internal)?;

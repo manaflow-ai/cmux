@@ -1,0 +1,12 @@
+{
+  "about": "How the iPhone asks whether the Mac still has a chat (cmux-next-ios AcpmuxHub+ChatPresence.swift), along the path a phone's request takes: phone -> the Mac's phone host (cmux-mobile-host services.rs) -> acpmux on its web socket. Three tests hold this file. acpmux (info_rows_tests.rs) answers `ask` on a web-origin connection: its result for a chat it has, `acpmux.gone` for one deleted, and `acpmux.rowsByKey` for a rows-by-key read (this machine's socket only: a phone cannot use it). The phone host (tests/chat_presence.rs) gets those answers from a stand-in acpmux through the real link and splice and must give the phone the result, `phone.gone`, and `phone.unresolved` when acpmux does not answer. The phone (AgentChatGoneTests) sends exactly `ask` and its stand-in Mac answers only `phone.*`. $KEY is the chat's id.",
+  "ask": {"method": "_acpmux/info", "params": {"sessionId": "$KEY", "waitLogs": false}},
+  "acpmux": {
+    "gone": {"code": -32002, "messagePrefix": "no session matches"},
+    "rowsByKey": {"code": -32602, "message": "sessionIds is read on this machine's socket only"}
+  },
+  "phone": {
+    "gone": {"code": -32602, "message": "Session exposure could not be resolved", "data": {"reason": "session.unknown"}},
+    "unresolved": {"code": -32602, "message": "Session exposure could not be resolved"}
+  }
+}

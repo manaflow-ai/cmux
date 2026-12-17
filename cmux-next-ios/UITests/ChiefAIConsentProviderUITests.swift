@@ -102,13 +102,12 @@ final class ChiefAIConsentProviderUITests: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_REVIEW_DEMO"] = "1"
-        app.launchArguments += english + ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "home", "-cmux-mobile-no-restore",
+        app.launchArguments += english + ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore",
                                           "-cmuxMobile.chief.aiSharingConsent", "NO"]
         app.launch()
-        let chief = app.descendants(matching: .any)["home.chief.mac"].firstMatch
-        XCTAssertTrue(chief.waitForExistence(timeout: 30), "Home lists the demo Mac's Chief\n\(app.debugDescription)")
-        chief.tap()
+        // The Chief tab's root is the demo Mac's Chief: its message box, no list in front of it.
         let demoField = composer(app)
+        XCTAssertTrue(demoField.waitForExistence(timeout: 30), "the Chief tab opens on the demo Mac's Chief\n\(app.debugDescription)")
         demoField.tap()
         demoField.typeText("What can you do?")
         app.buttons["conversation.composer.send"].tap()

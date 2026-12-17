@@ -39,10 +39,10 @@ extension WorkspacesList {
         }
         var children: [UIMenuElement] = [UIMenu(title: menuHeader(ws, macName: macName, offline: status == .offline, reason: mac(ws.macID)?.offlineReason),
                                                 options: .displayInline, children: header)]
-        // Send Message… (the Mac's row action): a message to the Chief with a link to this workspace.
+        // Mention in Chief… (the Mac's row action): Chief opens with a link to this workspace in its message box.
         if status != .offline, offered("sendMessage"), ChiefMessenger.shared.isAvailable, let subject = ChiefMessageAbout(workspace: ws) {
             children.append(UIMenu(options: .displayInline, children: [
-                action("Send Message…", "paperplane") { ChiefMessenger.shared.messageAbout(subject) },
+                action(ChiefMessageAbout.menuTitle, "paperplane") { ChiefMessenger.shared.messageAbout(subject) },
             ]))
         }
         // The Mac's Copy rows (Copy Workspace Link, Copy Workspace ID, Copy Workspace ID and
@@ -333,7 +333,7 @@ extension WorkspacesList {
     }
 
     private func action(_ title: String, _ symbol: String, destructive: Bool = false, _ run: @escaping () -> Void) -> UIAction {
-        UIAction(title: title, image: UIImage(systemName: symbol), attributes: destructive ? .destructive : []) { _ in run() }
+        UIAction(title: title, image: CmuxSymbol.image(symbol), attributes: destructive ? .destructive : []) { _ in run() }
     }
 }
 #endif

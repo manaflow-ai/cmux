@@ -67,6 +67,9 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
     private var offset: CGFloat = 0
     private var trackingStart: CGFloat = 0
     private var animator: UIViewPropertyAnimator?
+    private var trackingTranslation: CGFloat = 0
+    // UIKit may already have resized a child before viewDidLayoutSubviews runs.
+    private var laidOutSidebarWidth: CGFloat = 0
     private var wasPastThreshold = false
     private var isTracking = false
     /// Reduce Motion: the drawer settles in place instead of sliding (a drag
@@ -152,7 +155,12 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
             self.updateStrokeColors()
         }
         registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) { (self: Self, _) in
-            self.updateMode()
+            if self.traitCollection.userInterfaceIdiom == .pad {
+                // The hierarchy and the new column widths change together during a window resize.
+                self.view.setNeedsLayout()
+            } else {
+                self.updateMode()
+            }
         }
         updateStrokeColors()
         updateMode()
@@ -195,6 +203,22 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let bounds = view.bounds
+        let newSidebarWidth = sidebarWidth
+        let oldWidth = laidOutSidebarWidth
+        laidOutSidebarWidth = newSidebarWidth
+        var resume: Bool?
+        if traitCollection.userInterfaceIdiom == .pad, oldWidth > 0,
+           oldWidth != newSidebarWidth || overlays != (CmuxMobileLayoutClass(traitCollection) == .wide) {
+            // Sample the moving view before changing its frame or switching between push and overlay.
+            if interruptAnimation(width: oldWidth) { resume = model.isOpen }
+            if isTracking || resume != nil {
+                offset *= newSidebarWidth / oldWidth
+                // UIPanGestureRecognizer reports displacement since touch-down, including the
+                // portion before the resize. Only the next delta should move the resized drawer.
+                if isTracking { trackingStart = offset - trackingTranslation }
+            }
+            updateMode()
+        }
         for card in [shadowView, cardView, strokeView] where card.bounds.size != bounds.size {
             let transform = card.transform
             card.transform = .identity
@@ -204,7 +228,7 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
         contentController.view.frame = cardView.bounds
         scrimView.frame = cardView.bounds
         shadowView.layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: theme.metrics.sidebarCardRadius).cgPath
-        let sidebarFrame = CGRect(x: 0, y: 0, width: sidebarWidth, height: bounds.height)
+        let sidebarFrame = CGRect(x: 0, y: 0, width: newSidebarWidth, height: bounds.height)
         let edgeFrame = CGRect(x: sidebarFrame.maxX - theme.metrics.cardStrokeWidth, y: 0, width: theme.metrics.cardStrokeWidth, height: bounds.height)
         for (moved, frame) in [(sidebarController.view!, sidebarFrame), (edgeView, edgeFrame)] {
             let transform = moved.transform
@@ -213,8 +237,14 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
             moved.transform = transform
         }
         sidebarController.view.layer.shadowPath = UIBezierPath(rect: sidebarFrame).cgPath
-        if animator == nil, !isTracking {
-            offset = model.isOpen ? sidebarWidth : 0
+        if let resume {
+            apply()
+            settle(open: resume, velocity: 0)
+        } else if isTracking, traitCollection.userInterfaceIdiom == .pad {
+            apply()
+            model.progress = progress
+        } else if animator == nil, !isTracking {
+            offset = model.isOpen ? newSidebarWidth : 0
             apply()
         }
     }
@@ -288,6 +318,9 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
         setCorners(rounded: true)
         setSidebarPresent(true)
         publish(open: open)
+        // The card's keyboard goes down as the drawer opens, by its button or a swipe: it would
+        // cover the bottom of the team list, and nothing typed on the card shows while it is away.
+        if open { contentController.view.endEditing(true) }
         offset = target
         if reducesMotion() {
             apply()
@@ -319,18 +352,21 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
         if open { UIAccessibility.post(notification: .screenChanged, argument: sidebarController.view) }
     }
 
-    /// Captures the on-screen position (mid-animation included) as the start
-    /// of a drag, so grabbing a moving card never jumps.
+    private func interruptAnimation(width: CGFloat) -> Bool {
+        guard let animator, animator.state == .active else { return false }
+        let presented = overlays
+            ? (sidebarController.view.layer.presentation()?.affineTransform().tx).map { $0 + width }
+            : cardView.layer.presentation()?.affineTransform().tx
+        animator.stopAnimation(true)
+        self.animator = nil
+        offset = presented ?? offset
+        return true
+    }
+
+    /// Grab the drawer at its current position, even mid-animation.
     func beginTracking() {
-        if let animator, animator.state == .active {
-            let presented = overlays
-                ? (sidebarController.view.layer.presentation()?.affineTransform().tx).map { $0 + sidebarWidth } ?? offset
-                : cardView.layer.presentation()?.affineTransform().tx ?? offset
-            animator.stopAnimation(true)
-            self.animator = nil
-            offset = presented
-            apply()
-        }
+        if interruptAnimation(width: sidebarWidth) { apply() }
+        trackingTranslation = 0
         setCorners(rounded: true)
         setSidebarPresent(true)
         isTracking = true
@@ -340,6 +376,7 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
 
     func track(translationX: CGFloat) {
         let width = sidebarWidth
+        trackingTranslation = translationX
         let raw = trackingStart + translationX
         offset = raw > width ? width + (raw - width) / 3 : max(0, raw)
         apply()
@@ -401,13 +438,16 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
             return velocity.x < 0
         }
         guard velocity.x > 0 else { return false }
-        return mayOpen(at: pan.location(in: view))
+        // Judged where the finger went down (design/gesture-matrix.md): the pan asks once it has moved.
+        return mayOpen(at: currentTouchDown ?? pan.location(in: view))
     }
 
-    /// Whether a rightward pan at `location` may open the closed drawer.
+    /// Whether a rightward pan that went down at `location` may open the closed drawer.
     func mayOpen(at location: CGPoint) -> Bool {
         guard model.allowsInteractiveOpen else { return false }
         guard !touchIsInPushedScreen(location), !touchIsInHorizontalScroller(location) else { return false }
+        // Text being edited owns the drags that start on it (caret, selection): Chief's message box.
+        guard !touchIsInTextInput(location) else { return false }
         return !closesOpenRowActions()
     }
 
@@ -454,6 +494,9 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
         if other is UIScreenEdgePanGestureRecognizer { return true }
         // A row outside `List` with open actions takes the rightward swipe to close them.
         if other.name == RowSwipeActions.panName { return true }
+        // Away from the leading edge the content's own rightward drags go first (Chief's reply
+        // swipe on a message); one that does not begin (empty space) leaves the swipe to the drawer.
+        if isContentRightwardDrag(other) { return !drawerGoesFirst }
         var responder: UIResponder? = other.view
         while let current = responder {
             if let navigation = current as? UINavigationController {
@@ -462,6 +505,71 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
             responder = current.next
         }
         return false
+    }
+
+    /// From the leading edge strip the drawer goes first: the content's own rightward drags (Chief's
+    /// reply swipe) wait for its pan to fail (``TeamDrawerSwipe``).
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        gestureRecognizer === pan && drawerGoesFirst && isContentRightwardDrag(other)
+    }
+
+    /// Where the current touch went down, and whether the drawer goes first for it (closed, in the
+    /// leading edge strip). Read at touch-down, before UIKit asks for the failure requirements.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === pan else { return true }
+        noteDrawerTouch(touch, at: touch.location(in: view))
+        return true
+    }
+
+    func noteDrawerTouch(_ touch: UITouch, at point: CGPoint) {
+        drawerTouch = touch
+        drawerTouchDown = point
+        // The drawer lies along the left edge in every layout direction.
+        drawerTouchFirst = !model.isOpen && TeamDrawerSwipe.first(touchDownX: point.x, width: view.bounds.width) == .drawer
+    }
+
+    private weak var drawerTouch: UITouch?
+    private var drawerTouchDown: CGPoint?
+    private var drawerTouchFirst = false
+
+    /// The current touch's touch-down point, while it is down.
+    private var currentTouchDown: CGPoint? {
+        guard let touch = drawerTouch, touch.phase != .ended, touch.phase != .cancelled else { return nil }
+        return drawerTouchDown
+    }
+
+    private var drawerGoesFirst: Bool { currentTouchDown != nil && drawerTouchFirst }
+
+    /// `other` is one of the content's own rightward drags, by the word of the content that owns it
+    /// (``TeamDrawerSwipeSharing``, found up the responder chain from its view).
+    private func isContentRightwardDrag(_ other: UIGestureRecognizer) -> Bool {
+        guard other !== pan, let otherView = other.view, otherView.isDescendant(of: contentController.view) else { return false }
+        var responder: UIResponder? = otherView
+        while let current = responder, current !== self {
+            if let sharing = Self.swipeSharing(current) { return sharing.takesRightwardDrags(other) }
+            responder = current.next
+        }
+        return false
+    }
+
+    /// Whether each responder class shares the swipe, asked of the Swift runtime once per class.
+    /// The walk runs when a touch begins, for every pair the drawer's pan is asked about, and it
+    /// cast each responder on the way up (cells, the transcript, hosting views, controllers) to
+    /// a protocol nearly none of them adopt. The runtime answers such a cast from a cache of
+    /// misses that it drops whenever a library loads, and then searches every conformance in the
+    /// app again, once per class: an 18.0 ms first frame of a fling had 2 of its 5 kept samples
+    /// in that search (iOS 27.2 simulator, 2026-12-12).
+    private static var sharesSwipe: [ObjectIdentifier: Bool] = [:]
+    /// How many classes were asked (tests).
+    private(set) static var swipeSharingLookups = 0
+
+    private static func swipeSharing(_ responder: UIResponder) -> (any TeamDrawerSwipeSharing)? {
+        let kind = ObjectIdentifier(type(of: responder))
+        if let shares = sharesSwipe[kind] { return shares ? (responder as? any TeamDrawerSwipeSharing) : nil }
+        swipeSharingLookups += 1
+        let sharing = responder as? any TeamDrawerSwipeSharing
+        sharesSwipe[kind] = sharing != nil
+        return sharing
     }
 
     /// Vertical scroll views may start alongside the pan; once the pan wins
@@ -487,6 +595,17 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
             recognizer.isEnabled = false
             recognizer.isEnabled = true
         }
+    }
+
+    /// A text field, or a text view that edits (not a message's selectable text), under `point`.
+    private func touchIsInTextInput(_ point: CGPoint) -> Bool {
+        var hit = view.hitTest(point, with: nil)
+        while let current = hit, current !== view {
+            if current is UITextField { return true }
+            if let text = current as? UITextView, text.isEditable { return true }
+            hit = current.superview
+        }
+        return false
     }
 
     private func touchIsInHorizontalScroller(_ point: CGPoint) -> Bool {

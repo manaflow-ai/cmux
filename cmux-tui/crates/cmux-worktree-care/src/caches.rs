@@ -326,8 +326,11 @@ fn fixed_entries(index: usize, family: &Family, found: &mut Vec<Entry>) {
         let mut paths: Vec<PathBuf> =
             children.flatten().map(|child| child.path()).filter(|p| real_dir(p)).collect();
         paths.sort();
+        let now = crate::inventory::now_ms();
         for path in paths {
-            let last_activity_ms = last_activity(&path);
+            let mtime = std::fs::symlink_metadata(&path).ok().and_then(|m| modified_ms(&m));
+            let last_activity_ms =
+                crate::walk_memo::activity(&path, mtime, now, || counted_activity(&path));
             found.push(Entry { family: index, guard: path.clone(), path, last_activity_ms });
         }
     } else {
@@ -377,31 +380,30 @@ fn tmp_protected(name: &str) -> bool {
 
 /// Whether `folder` holds a socket within [`SCAN_DEPTH`] (a live service's).
 fn holds_socket(folder: &Path) -> bool {
-    let mut stack = vec![(folder.to_path_buf(), 0usize)];
-    let mut seen = 0usize;
-    while let Some((dir, depth)) = stack.pop() {
-        let Ok(read) = std::fs::read_dir(&dir) else { return true };
-        for entry in read.flatten() {
-            seen += 1;
-            if seen > SCAN_LIMIT {
-                return true;
-            }
-            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else { return true };
-            if is_special(&meta) {
-                return true;
-            }
-            if meta.is_dir() && depth + 1 < SCAN_DEPTH {
-                stack.push((entry.path(), depth + 1));
-            }
-        }
-    }
-    false
+    crate::disk::activity_walk(folder, SCAN_DEPTH, SCAN_LIMIT, true).0.is_none()
+}
+
+/// A `/tmp` folder's newest change down to [`SCAN_DEPTH`] in one walk, and
+/// the entries it stat'ed: `None` (never idle) when it holds a socket (a live
+/// service's), a folder in reach cannot be read, or it passes [`SCAN_LIMIT`]
+/// entries. The same answer as `holds_socket` then `last_activity`, at the
+/// cost of one walk.
+fn tmp_activity(folder: &Path) -> (Option<u64>, u64) {
+    crate::disk::activity_walk(folder, SCAN_DEPTH, SCAN_LIMIT, true)
+}
+
+/// [`last_activity`] with what it stat'ed, for the walk memo.
+fn counted_activity(folder: &Path) -> (Option<u64>, u64) {
+    let seen = std::cell::Cell::new(0u64);
+    let newest = activity_counting(folder, SCAN_DEPTH, SCAN_LIMIT, &seen);
+    (newest, seen.get())
 }
 
 fn tmp_entries(index: usize, family: &Family, found: &mut Vec<Entry>) {
     let Ok(children) = std::fs::read_dir(&family.root) else { return };
     let mut paths: Vec<PathBuf> = children.flatten().map(|c| c.path()).collect();
     paths.sort();
+    let now = crate::inventory::now_ms();
     for path in paths {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if tmp_protected(&name) {
@@ -411,8 +413,9 @@ fn tmp_entries(index: usize, family: &Family, found: &mut Vec<Entry>) {
         if !mine(&meta) || is_special(&meta) || !(meta.is_dir() || meta.is_file()) {
             continue;
         }
+        // Listing only describes: `remove` walks it afresh before it acts.
         let last_activity_ms = if meta.is_dir() {
-            if holds_socket(&path) { None } else { last_activity(&path) }
+            crate::walk_memo::activity(&path, modified_ms(&meta), now, || tmp_activity(&path))
         } else {
             modified_ms(&meta)
         };
@@ -703,29 +706,18 @@ pub fn last_activity(folder: &Path) -> Option<u64> {
 }
 
 fn activity(folder: &Path, max_depth: usize, limit: usize) -> Option<u64> {
-    let meta = std::fs::symlink_metadata(folder).ok()?;
-    let mut newest = modified_ms(&meta)?;
-    let mut seen = 0usize;
-    let mut stack = vec![(folder.to_path_buf(), 0usize)];
-    while let Some((dir, depth)) = stack.pop() {
-        let entries = std::fs::read_dir(&dir).ok()?;
-        for entry in entries {
-            let entry = entry.ok()?;
-            seen += 1;
-            if seen > limit {
-                return None;
-            }
-            let path = entry.path();
-            let meta = std::fs::symlink_metadata(&path).ok()?;
-            if let Some(ms) = modified_ms(&meta) {
-                newest = newest.max(ms);
-            }
-            if meta.is_dir() && depth + 1 < max_depth {
-                stack.push((path, depth + 1));
-            }
-        }
-    }
-    Some(newest)
+    activity_counting(folder, max_depth, limit, &std::cell::Cell::new(0))
+}
+
+fn activity_counting(
+    folder: &Path,
+    max_depth: usize,
+    limit: usize,
+    counted: &std::cell::Cell<u64>,
+) -> Option<u64> {
+    let (newest, seen) = crate::disk::activity_walk(folder, max_depth, limit, false);
+    counted.set(counted.get() + seen);
+    newest
 }
 
 fn verdict(action: Action, reason: impl Into<String>) -> Verdict {

@@ -1,7 +1,7 @@
 import XCTest
 
 /// No Cloud on the iPhone (CloudGate; Aziz, 2026-12-03: "also remove everything cloud related on iOS.
-/// we will reimplement it at a much later time."). Mock data, light and dark: Home, New Message,
+/// we will reimplement it at a much later time."). Mock data, light and dark: the Chief tab, New Message,
 /// Workspaces and a workspace's New Tab menu, every Settings row, the Cloud settings pages' launch
 /// route and a tapped Cloud notification show no Cloud entry.
 final class NoCloudUITests: XCTestCase {
@@ -9,19 +9,17 @@ final class NoCloudUITests: XCTestCase {
 
     static let looks = ["light", "dark"]
 
-    @MainActor func testHomeNewMessageWorkspacesAndNewTabHaveNoCloud() {
+    @MainActor func testChiefNewMessageWorkspacesAndNewTabHaveNoCloud() {
         for look in Self.looks {
-            let app = launch(look, tab: "home")
+            let app = launch(look, tab: "chief")
             XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "\(look): shell\n\(app.debugDescription)")
             pause(2)
-            attach(app, "\(look)-1-home")
-            XCTAssertFalse(app.buttons["Cloud chats"].exists, "\(look): Home has no Cloud chats button")
-            assertNoCloud(app, "\(look) Home")
+            attach(app, "\(look)-1-chief")
+            XCTAssertFalse(app.buttons["Cloud chats"].exists, "\(look): the Chief tab has no Cloud chats button")
+            assertNoCloud(app, "\(look) Chief tab")
 
             // New Message: the Mac's Chiefs only; no Team, no typed-address recipient.
-            let compose = app.buttons["home.compose"].firstMatch
-            if compose.waitForExistence(timeout: 10) {
-                compose.tap()
+            if app.openNewMessageFromChief() {
                 pause(1.5)
                 attach(app, "\(look)-2-new-message")
                 assertNoCloud(app, "\(look) New Message")
@@ -37,7 +35,7 @@ final class NoCloudUITests: XCTestCase {
                 if cancel.exists { cancel.tap() } else { app.swipeDown(velocity: .fast) }
                 pause(1)
             } else {
-                XCTFail("\(look): Home's New Message button\n\(app.debugDescription)")
+                XCTFail("\(look): the Chief menu's New Message\n\(app.debugDescription)")
             }
 
             app.tabBars.buttons["Workspaces"].firstMatch.tap()
@@ -77,8 +75,20 @@ final class NoCloudUITests: XCTestCase {
                 app.swipeUp()
                 pause(0.5)
             }
-            XCTAssertTrue(seen.isEmpty, "\(look): Settings lists no Cloud row (saw \(seen))")
             app.terminate()
+            // The Cloud backend row's place: Settings → Developer.
+            let developer = launch(look, tab: "settings", extra: ["-cmux-mobile-settings-page", "developer"])
+            XCTAssertTrue(developer.tabBars.firstMatch.waitForExistence(timeout: 30))
+            pause(1.5)
+            for step in 0..<4 {
+                attach(developer, "\(look)-settings-developer-\(step)")
+                if developer.descendants(matching: .any)["settings.developer.cloudBackend"].exists { seen.append("settings.developer.cloudBackend") }
+                assertNoCloud(developer, "\(look) Settings > Developer (page \(step))")
+                developer.swipeUp()
+                pause(0.5)
+            }
+            developer.terminate()
+            XCTAssertTrue(seen.isEmpty, "\(look): Settings lists no Cloud row (saw \(seen))")
 
             // The Cloud pages' launch routes land on Settings itself.
             for page in ["cloudMachines", "automations"] {
@@ -101,7 +111,7 @@ final class NoCloudUITests: XCTestCase {
             let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
             let app = XCUIApplication()
             app.launchEnvironment["CMUX_MOBILE_DEV_SERVICE_PUSH"] = Self.cloudPush(look)
-            configure(app, look, tab: "home")
+            configure(app, look, tab: "chief")
             app.launch()
             app.passFirstRunSetup()
             let allow = springboard.alerts.buttons["Allow"].firstMatch

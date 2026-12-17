@@ -37,6 +37,12 @@ mod env_ask;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_harness_family_tests.rs"]
 mod harness_family_tests;
+/// A chat new here stays marked until its receipt; a start removes one whose move was cut.
+#[path = "transfer_move_in.rs"]
+mod move_in;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_move_in_tests.rs"]
+mod move_in_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_retired_backup_tests.rs"]
 mod retired_backup_tests;
@@ -255,124 +261,6 @@ impl Hub {
         moved
     }
 
-    /// Recover an outer session store staged for a replacement before a daemon crash.
-    pub(super) fn recover_staged_replacements(&self) {
-        let Some(probe) = self.store.session_path("__cmux_harness_recovery_probe__") else {
-            return;
-        };
-        let Some(root) = probe.parent() else { return };
-        let Ok(entries) = std::fs::read_dir(root) else { return };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.ends_with(".durable-transfer-state.importing")
-                || name.ends_with(".replacement-state.json.importing")
-            {
-                let _ = crate::home_fs::remove_file(entry.path());
-            } else if is_retired_backup(&name) {
-                // A committed move's old store whose delete a stop cut short.
-                let _ = crate::home_fs::remove_dir_all(entry.path());
-            }
-        }
-        let Ok(entries) = std::fs::read_dir(root) else { return };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Some(id) =
-                name.strip_prefix(".").and_then(|n| n.strip_suffix(".replacement-backup"))
-            else {
-                continue;
-            };
-            if !super::transfer::is_plain_id(id) {
-                continue;
-            }
-            let target = root.join(id);
-            let state = entry.path().with_extension("replacement-state.json");
-            let Ok(raw) = std::fs::read(&state) else {
-                // Unmarked: its finish stopped before the marker beside the import landed, so it
-                // never answered and the source holds the chat; the old store comes back.
-                // Not under a finish here, which marks or puts back its own (held, it is busy).
-                if std::fs::symlink_metadata(&state).is_err()
-                    && RECEIVES.try_lock().is_ok()
-                    && let Some(agent) = backup_agent(&entry.path())
-                    && recovery_owner(root, &agent, id)
-                {
-                    if std::fs::symlink_metadata(&target).is_ok() {
-                        let _ = crate::home_fs::remove_dir_all(&target);
-                    }
-                    let _ = crate::home_fs::rename(entry.path(), &target);
-                }
-                continue;
-            };
-            let Ok(value) = serde_json::from_slice::<Value>(&raw) else { continue };
-            let owner_agent = value.get("agentId").and_then(Value::as_str).unwrap_or("");
-            if value.get("id").and_then(Value::as_str) != Some(id)
-                || !recovery_owner(root, owner_agent, id)
-            {
-                continue;
-            }
-            let phase = value.get("phase").and_then(Value::as_str).unwrap_or("");
-            if phase != "staged" && phase != "committed" {
-                continue;
-            }
-            let landed = if let Some(transfer_id) = value.get("transferId").and_then(Value::as_str)
-            {
-                let mut landed = false;
-                let _ =
-                    self.store.scan_kinds(id, &["transferred_in"], &mut |event: EventRecord| {
-                        landed |= event.kind == "transferred_in"
-                            && event.msg.get("transferId").and_then(Value::as_str)
-                                == Some(transfer_id);
-                        !landed
-                    });
-                landed
-            } else {
-                false
-            };
-            let committed = phase == "committed" || landed;
-            if committed {
-                let _ = crate::home_fs::remove_dir_all(entry.path());
-            } else {
-                if std::fs::symlink_metadata(&target).is_ok() {
-                    let _ = crate::home_fs::remove_dir_all(&target);
-                }
-                let _ = crate::home_fs::rename(entry.path(), target);
-            }
-        }
-        let Ok(entries) = std::fs::read_dir(root) else { return };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Some(agent_id) =
-                name.strip_prefix(".").and_then(|n| n.strip_suffix(".durable-transfer-state"))
-            else {
-                continue;
-            };
-            if !super::transfer::is_plain_id(agent_id) {
-                continue;
-            }
-            let _state_lock = super::transfer::harness_state_lock();
-            self.recover_durable_marker(root, &entry.path(), agent_id);
-        }
-        if let Ok(entries) = std::fs::read_dir(root) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if !name.starts_with(".") || !name.ends_with(".replacement-state.json") {
-                    continue;
-                }
-                if let Ok(raw) = std::fs::read(entry.path())
-                    && let Ok(value) = serde_json::from_slice::<Value>(&raw)
-                {
-                    let agent = value.get("agentId").and_then(Value::as_str).unwrap_or("");
-                    let outer = value.get("outerId").and_then(Value::as_str).unwrap_or("");
-                    let phase = value.get("phase").and_then(Value::as_str).unwrap_or("");
-                    if matches!(phase, "prepared" | "staged" | "committed")
-                        && recovery_owner(root, agent, outer)
-                    {
-                        let _ = crate::home_fs::remove_file(entry.path());
-                    }
-                }
-            }
-        }
-    }
-
     /// Recover one durable session's transfer marker (`.{agent_id}.durable-transfer-state` at
     /// `path`): the chat it stood for comes back as it was before the transfer, or keeps what a
     /// committed one installed, and the marker goes.
@@ -520,12 +408,7 @@ impl Hub {
         if let Some(name) = as_harness {
             answer.set("landsOn", json!(name));
         }
-        // The recorded env a start here would lack, said before the source freezes anything
-        // (`transfer_env_ask.rs`): a statement, never a refusal.
-        let lacking = self.env_lacking_here(&manifest, as_harness).await;
-        if !lacking.is_empty() {
-            answer.set("envLacking", json!(lacking));
-        }
+        self.preflight_check_env_and_auth(&manifest, as_harness, &mut answer).await?;
         Ok(answer)
     }
 
@@ -606,6 +489,9 @@ impl Hub {
                 _ => received_harness(&cfg, harness, as_harness, family, agent)?,
             }
         };
+        // The harness the chat starts on here must be signed in here, on this machine's own
+        // login: refused before the source freezes anything (`transfer_own_login.rs`).
+        self.own_login_here(lands.as_deref().unwrap_or(harness)).await?;
         let files = manifest["files"].as_array().cloned().unwrap_or_default();
         for f in &files {
             inside(Path::new("/"), f["path"].as_str().unwrap_or(""))?;
@@ -812,6 +698,9 @@ impl Hub {
         // machine has none of: held on the chat before its queue runs, so the turn the move
         // continues starts signed in. Never recorded; a bad one fails the finish before anything.
         let credential = crate::agent_credentials::requested(Some(params))?;
+        // A moved chat runs on this machine's own sign-in: a login carried from another of the
+        // person's machines is refused here, before anything is imported (`transfer_own_login.rs`).
+        super::transfer_own_login::refuse_carried_login(credential.as_ref(), self.cloud_target())?;
         // Env values the target said it lacks, offered by the person moving the chat (RFD 0181
         // B7 step 9): its chat secrets here (`chat_secrets.rs`), in memory only, never recorded.
         let on = crate::chat_secrets::move_offers_on();
@@ -1013,6 +902,11 @@ impl Hub {
         } else {
             None
         };
+        // A chat new here is not one until its `transferred_in` is durable: a stop before that
+        // leaves the marker, and the next start removes the copy (`recover_unreceipted_moves`).
+        let _move_in = (source_store_backup.is_none() && self.session_get(id).is_none())
+            .then(|| self.mark_move_in(id, manifest.get("transferId").unwrap_or(&Value::Null)))
+            .flatten();
         steps.step("backup");
         let transfer_id = manifest["transferId"].clone();
         let name = text("name").map(str::to_owned);

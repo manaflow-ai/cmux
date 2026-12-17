@@ -26,6 +26,7 @@ async function openPicker(
   ],
   props: Partial<React.ComponentProps<typeof FolderPopover>> = {},
 ) {
+  dom?.window.close();
   dom = new JSDOM("<!doctype html><main></main>", { url: "http://localhost/", pretendToBeVisual: true });
   const { window } = dom;
   const globals = {
@@ -43,7 +44,8 @@ async function openPicker(
     cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
     IS_REACT_ACT_ENVIRONMENT: true,
   };
-  saved = Object.keys(globals).map((key) => [key, key in scope, scope[key]]);
+  // A test that opens the picker twice keeps what was there before the first window, not the first window.
+  if (saved.length === 0) saved = Object.keys(globals).map((key) => [key, key in scope, scope[key]]);
   Object.assign(scope, globals);
   const mount = window.document.querySelector("main")!;
   root = createRoot(mount);
@@ -156,7 +158,7 @@ test("Add project with Cloud picked on this Mac offers Folder on this Mac, which
     macPaths: true,
     onBrowse: () => void (browsed += 1),
   });
-  expect(await addProjectSources(window, popup)).toEqual(["folders", "browse", "url"]);
+  expect(await addProjectSources(window, popup)).toEqual(["browse", "folders", "url"]);
   await act(async () => window.document.querySelector<HTMLElement>('[data-source="browse"]')!.click());
   await act(async () => Promise.resolve());
   expect(browsed).toBe(1);
@@ -175,11 +177,41 @@ test("a folder row of this Mac draws the project's badge, as the chip does", asy
     { id: root, label: "cmux", repo: { root, top: root, name: "cmux-workspace", branch: "main" } },
     { id: "/projects/site", label: "site" },
   ]);
-  const rows = [...popup().querySelectorAll<HTMLElement>(".acpmux-location-row[title]")];
-  expect(rows.map((row) => row.title)).toEqual([root, "/projects/site"]);
+  const rows = [...popup().querySelectorAll<HTMLElement>(".acpmux-location-row[data-path]")];
+  expect(rows.map((row) => row.dataset.path)).toEqual([root, "/projects/site"]);
   for (const row of rows) {
     expect(row.querySelector(".acpmux-project-badge")).not.toBeNull();
     expect(row.querySelector('[data-icon="folder"]')).toBeNull();
   }
   expect(rows[0]!.querySelector(".acpmux-menu-label")?.textContent).toBe("cmux-workspace");
+});
+
+// The Cloud folders chats worked in last list among the recents, newest first, each naming its machine (Austin,
+// 2026-12-07: a repo used in a Cloud chat was missing from "my recents"). Only the newest five: with many Cloud chats
+// the rest stay under their machines' headings after the list, so This Mac's projects stay in view.
+test("the Cloud folders used last join the recents; older ones stay under their machines", async () => {
+  const cloudFolders = [
+    ...[1, 2, 3, 4, 5, 6].map((n) => ({
+      id: `/home/cmux/work/repo-${n}`,
+      label: `repo-${n}`,
+      peer: n % 2 ? "m-a" : "m-b",
+      machine: n % 2 ? "cloud-chats-2" : "cloud-chats-5",
+      at: n * 1_000,
+    })),
+    { id: "/home/cmux/work/never", label: "never", peer: "m-a", machine: "cloud-chats-2" },
+  ];
+  const { popup } = await openPicker(300, [{ id: "/projects/cmux", label: "cmux" }], {
+    sources: { cloudFolders },
+    macPaths: true,
+  });
+  const rows = [...popup().querySelectorAll<HTMLElement>(".acpmux-location-folders .acpmux-location-row")];
+  const labels = rows.map((row) => row.querySelector(".acpmux-menu-label")?.textContent);
+  expect(labels.slice(0, 7)).toEqual(["repo-6", "repo-5", "repo-4", "repo-3", "repo-2", "cmux", "repo-1"]);
+  expect(labels).toContain("never");
+  // A recent Cloud folder names its machine and takes no heading; the older ones are headed by machine.
+  const recent = rows[0]!;
+  expect(recent.querySelector(".acpmux-menu-description")?.textContent).toBe("cloud-chats-5");
+  expect(recent.hasAttribute("data-section")).toBe(false);
+  expect(rows[6]!.getAttribute("data-section")).toBe("cloud-chats-2");
+  expect(rows[6]!.querySelector(".acpmux-menu-description")?.textContent).toBe("/home/cmux/work/repo-1");
 });

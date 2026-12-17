@@ -324,7 +324,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// Live mode: uploads a terminal attachment to the Mac, returning its path there.
     /// Voice mode's source for a tab's terminal (its agent's Feed events in, typed prompts out).
     var voiceSourceProvider: (@MainActor (WorkspaceTab, Workspace, TerminalModel) -> (any AgentVoiceSource)?)?
-    var uploaderProvider: (@MainActor (WorkspaceTab, _ macID: String) -> (@MainActor (LinkUpload.Payload, String) async throws -> String)?)?
+    var uploaderProvider: (@MainActor (WorkspaceTab, _ macID: String) -> AttachmentUploads.Uploader?)?
     #if DEBUG
     /// DEBUG (`ws-terminal-states`): the kept frame a host built with none of its own starts with.
     var demoLastFrame: UIImage?
@@ -490,7 +490,46 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             cardViews[id] = nil
             warmLog.info("terminal tab \(id, privacy: .public) had a host before its local tab \(provisionalID, privacy: .public) took it over: dropped")
         }
-        guard provisionalID != id, let host = hosts.removeValue(forKey: provisionalID) else { return }
+        guard provisionalID != id, moveHost(from: provisionalID, to: id, in: workspace) != nil else { return }
+        // Not live yet: the next host lookup offers it the Mac's session (none in mock mode, where
+        // the scripted shell it already runs stays). A Mac tree that does not list the tab yet
+        // leaves it a placeholder under the Mac's id, offered its session on each live-data change.
+        upgrade.built(tabID: id, workspaceID: workspace.id, live: false)
+        placeholderTabs[id] = (tab, workspace)
+        _ = self.host(for: tab, in: workspace)
+    }
+
+    /// The Mac's terminal under `oldID` is now `tab` (its daemon restarted and numbered its surfaces
+    /// again): the live host moves to `tab`'s id as it is. Its session follows the terminal by id
+    /// (`resolve-terminal`), so the page, its key row and first responder, its composer, a send or
+    /// an upload under way and its draft all stay; no second session is made for the new id.
+    func sameTerminal(from oldID: String, to tab: WorkspaceTab, in workspace: Workspace) {
+        let id = tab.id
+        // Only a live page moves: a placeholder has no session of the Mac's terminal to keep.
+        guard oldID != id, hosts[oldID] != nil, liveTabs.contains(oldID), hostMacs[oldID] == workspace.macID else { return }
+        // A host made for the new id before the move was known (its card): the page on screen stays.
+        if let early = hosts.removeValue(forKey: id) {
+            early.model.session.stop()
+            stopWatching(id)
+            cardViews[id] = nil
+            warmLog.info("terminal tab \(id, privacy: .public) had a host before the terminal of \(oldID, privacy: .public) took it over: dropped")
+        }
+        guard let host = moveHost(from: oldID, to: id, in: workspace) else { return }
+        // The next upload asks the Mac for the tab's folder by its id of now (one under way goes on).
+        host.model.uploader = uploaderProvider?(tab, workspace.macID)
+        liveTabs.remove(oldID)
+        liveTabs.insert(id)
+        if let place = scrollPlaces.removeValue(forKey: oldID) { scrollPlaces[id] = place }
+        upgrade.built(tabID: id, workspaceID: workspace.id, live: true)
+        warmLog.notice("terminal tab \(oldID, privacy: .public) is now \(id, privacy: .public): the same terminal, its page stays")
+    }
+
+    /// Moves everything kept under tab `oldID` to `id`: the host itself, so the page, its composer
+    /// and its draft stay as they are. Nil when `oldID` has no host.
+    @discardableResult
+    private func moveHost(from oldID: String, to id: String, in workspace: Workspace) -> TerminalTabHost? {
+        let provisionalID = oldID
+        guard let host = hosts.removeValue(forKey: provisionalID) else { return nil }
         hosts[id] = host
         if let key = hostFrameKeys.removeValue(forKey: provisionalID) { hostFrameKeys[id] = key }
         if let slot = slots.removeValue(forKey: provisionalID) { slots[id] = slot }
@@ -516,12 +555,21 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             guard let model else { return }
             self?.drafts?.save(model.draftToKeep, for: draftKey)
         }
-        // Not live yet: the next host lookup offers it the Mac's session (none in mock mode, where
-        // the scripted shell it already runs stays). A Mac tree that does not list the tab yet
-        // leaves it a placeholder under the Mac's id, offered its session on each live-data change.
-        upgrade.built(tabID: id, workspaceID: workspace.id, live: false)
-        placeholderTabs[id] = (tab, workspace)
-        _ = self.host(for: tab, in: workspace)
+        return host
+    }
+
+    func unsentText(for id: String) -> String? {
+        guard let draft = hosts[id]?.model.draftToKeep, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return draft
+    }
+
+    /// The Mac closed the tab: its host goes at once (its session stops: the size claim is
+    /// released, the attach, liveness and reattach end), with its kept draft.
+    func tabClosed(_ id: String) {
+        if let macID = hostMacs[id] { drafts?.clear(ComposerDraftStore.key(macID: macID, tabID: id)) }
+        release(id)
+        slots[id] = nil
+        cardViews[id] = nil
     }
 
     /// Drops a tab's host: its Mac attach stops, its frames go.

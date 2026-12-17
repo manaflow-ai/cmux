@@ -1,4 +1,5 @@
 import CmuxMobileTransport
+import CmuxSurfaceLatency
 import enum CmuxMobileModel.UserFacingError
 import CoreGraphics
 import Foundation
@@ -111,10 +112,27 @@ public final class StreamedBrowserModel: BrowserTabState {
     public private(set) var meter = Meter()
     /// The last shown picture for the grid card.
     public private(set) var snapshot: CGImageBox?
-    /// The page's color at its top edge, from the frames it shows (`BrowserVideoDecoder.topEdge`
-    /// fills the screen above the page with it, frame by frame); here only when it changes, for
-    /// the toolbar's own light or dark. Nil before the first picture.
+    /// The page's own background: one steady color for everything around the picture (the screen
+    /// above it under the toolbar and status bar, below and beside it, the toolbar's own light or
+    /// dark). The Mac reads it from the page (`rb.page` `background`: `<html>`'s background, else
+    /// `<body>`'s, else `theme-color`), so it changes only when the page's property does (a new
+    /// page, a theme switch), never with what the frames show (Aziz, 2026-12-07: a header or a
+    /// scroll turned it "a lot" of colors). A Mac from before `background`: the top of one picture
+    /// after each page load, held until the next. Nil before the first; a new document keeps the
+    /// last page's color until its own arrives.
     public private(set) var topColor: CGColor?
+    /// The Mac says the page's background this session (an `rb.page` carried `background`): no
+    /// picture is read for it.
+    @ObservationIgnored private var macReportsBackground = false
+    /// The address a picture was last read for (a Mac without `background`): once per page load
+    /// (an `rb.page` that is loading clears it).
+    @ObservationIgnored private var sampledAddress: String?
+    /// A picture's top is asked for and not read yet.
+    @ObservationIgnored private var sampleAsked = false
+    /// An `rb.page` arrived this session: until one does, nothing says whether this Mac reports the
+    /// page's background, so no picture is read (a new tab's first frames come before its first
+    /// `rb.page`).
+    @ObservationIgnored private var pageSeen = false
     /// The page drew a picture of its own (not held by a freeze). Until it does,
     /// a tab opening with a frozen frame keeps that frame over the page
     /// (`coversWithSnapshot`), as Safari keeps a tab's last frame while it loads.
@@ -163,6 +181,19 @@ public final class StreamedBrowserModel: BrowserTabState {
     public var host: String { Self.displayHost(url) }
 
     @ObservationIgnored public let decoder = BrowserVideoDecoder()
+    /// What this stream shows, for the `stream_*` latency surfaces (OBSERVABILITY.md): a Mac
+    /// browser page (the default), a Mac phone tab's simulator, or a Cloud machine's desktop.
+    /// The directory sets it when it makes the model.
+    @ObservationIgnored var streamKind: StreamKind = .browser {
+        didSet { quality = StreamQualityTracker(kind: streamKind, mode: .onChange) }
+    }
+    /// Start, fps, freezes, decode drops, bitrate and frame age of this stream while it is on
+    /// screen, as numbers in memory; they leave as a summary when the page is hidden or closed,
+    /// and once a minute from a frame.
+    @ObservationIgnored private var quality = StreamQualityTracker(kind: .browser, mode: .onChange)
+    @ObservationIgnored private var qualityFlushedAt: UInt64 = 0
+    @ObservationIgnored var latency: SurfaceLatencyReporter = .shared
+    static let qualityFlushInterval: UInt64 = 60_000_000_000
     @ObservationIgnored let wire = RemoteBrowserWire()
     @ObservationIgnored private let open: @Sendable (_ sink: any BrowserStreamSink, _ tab: String, _ url: URL?) async throws -> any BrowserStreamConnection
     @ObservationIgnored private var connection: (any BrowserStreamConnection)?
@@ -206,11 +237,24 @@ public final class StreamedBrowserModel: BrowserTabState {
     @ObservationIgnored var watchdogTick: @Sendable () async throws -> Void = {
         try await ContinuousClock().sleep(for: .seconds(1))
     }
+    /// What this stream last said of its host (`host.heard`); nil: nothing yet, or an older Mac.
+    /// Kept beside the watchdog, which starts over each time the page is shown.
+    @ObservationIgnored private var hostLive: Bool?
     /// The stream is being opened again after a stall: the page says so.
     @ObservationIgnored private var reconnecting = false
-    /// Reconnects after a stall since the page last stayed live a while: after
-    /// ``maxStallReconnects`` the page waits for Reopen instead of cycling.
+    /// A link came up while this stream was open or opening (``linkCameUp()``); forgotten
+    /// when a stream opens after it.
+    @ObservationIgnored private var newerLinkUp = false
+    /// Reconnects after a stall that brought no picture back: after
+    /// ``maxStallReconnects`` in a row the page waits for Reopen instead of cycling.
+    /// A reconnect that drew again worked, so it is forgotten at its first picture:
+    /// what stalled was the link (the Mac unreachable for a while), not the page
+    /// (2026-12-13: four 20 s stalls 12 s apart ended a page that came back each time).
     @ObservationIgnored private var stallReconnects = 0
+    /// The last reconnect followed a stall (not the Mac ending the stream, `eof`): its first
+    /// picture forgives the count. A browser host that draws once and exits each time it is
+    /// started is still held to ``maxStallReconnects``, forgiven only by ``forgiveAfter`` of picture.
+    @ObservationIgnored private var pictureForgivesStalls = false
     static let maxStallReconnects = 3
     static var reconnectingText: String { String(localized: "Reconnecting browser…") }
     /// A Back or Forward sent and not yet committed on the Mac (finding 5 of
@@ -270,9 +314,9 @@ public final class StreamedBrowserModel: BrowserTabState {
         decoder.shown = { [weak self] shown in
             Task { @MainActor in self?.note(shown) }
         }
-        decoder.topColorChanged = { [weak self] color in
+        decoder.topColorSampled = { [weak self] color in
             let color = UncheckedColor(color)
-            Task { @MainActor in self?.topColor = color.value }
+            Task { @MainActor in self?.sampled(color.value) }
         }
     }
 
@@ -293,7 +337,9 @@ public final class StreamedBrowserModel: BrowserTabState {
     public func connect() {
         guard connection == nil, !connecting, screen != nil else { return }
         connecting = true
+        newerLinkUp = false
         canReopen = false
+        quality.requested(at: latency.now())
         phase = reconnecting ? .waiting(Self.reconnectingText) : .connecting
         let sink = Sink(model: self)
         self.sink = sink
@@ -361,6 +407,11 @@ public final class StreamedBrowserModel: BrowserTabState {
         // Hidden (another tab shown, the workspace left): its card shows the
         // page as it was last seen, not as it was when the grid last showed.
         if !visible, showsPicture, !isFrozen { takeSnapshot() }
+        // A stream nobody sees is not frozen: its window goes out and its quiet is forgotten.
+        if !visible {
+            flushQuality()
+            quality.pause()
+        }
         updateWatch()
         // Shown again (on screen, app active) with its stream gone: open it.
         if visible { reconnect() }
@@ -369,6 +420,15 @@ public final class StreamedBrowserModel: BrowserTabState {
     /// The link changed or the page was shown: a dropped stream comes back.
     public func reconnect() {
         if connection == nil { connect() }
+    }
+
+    /// A new link is up (``StreamedBrowserDirectory/linkChanged(macID:)``): a dropped stream
+    /// comes back. A stream still open rides the link before this one, which closes it a
+    /// moment later (a redial that won over the link kept beside it comes up first): the
+    /// page then opens on this link (``closed(code:reason:from:)``) and does not wait for the
+    /// next one.
+    func linkCameUp() {
+        if connection == nil, !connecting { connect() } else { newerLinkUp = true }
     }
 
     /// The person asked for the page again (after the Mac stopped it or
@@ -380,6 +440,7 @@ public final class StreamedBrowserModel: BrowserTabState {
     }
 
     public func close() {
+        flushQuality()
         closedForGood = true
         connection?.close()
         connection = nil
@@ -396,6 +457,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         self.connection = connection
         if !visible { connection.setVisible(false) }
         welcomed = false
+        hostLive = nil
         let decoder = decoder
         decoder.requestKeyframe = { [weak connection, weak self] in
             connection?.requestKeyframe()
@@ -424,6 +486,9 @@ public final class StreamedBrowserModel: BrowserTabState {
         switch json["t"] as? String {
         case "welcome":
             welcomed = true
+            // A new session says again whether its Mac reports the page's background.
+            macReportsBackground = false
+            pageSeen = false
             updateWatch()
             appliedScreen = nil
             // The host reports focus only when it changes: a new session starts with none.
@@ -440,6 +505,11 @@ public final class StreamedBrowserModel: BrowserTabState {
                 if !visible { openedHidden?() }
                 resumeFind()
             }
+        case "host.heard":
+            // The library: the Mac's browser host is talking, or went silent (the stall watchdog).
+            guard let live = json["live"] as? Bool else { return }
+            hostLive = live
+            watchdog.hostHeard(live, at: .now)
         case "refused", "ended":
             phase = .waiting(json["reason"] as? String ?? "The Mac ended the page")
         case "rb.text_input":
@@ -450,6 +520,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         case "rb.page":
             guard let page = RemoteBrowserPage(json: json) else { return }
             apply(page)
+            applyBackground(page)
         case "rb.screen_applied":
             phase = .live
         case "rb.menu.show":
@@ -497,13 +568,15 @@ public final class StreamedBrowserModel: BrowserTabState {
         dropPageUI()
         liveSince = nil
         decoder.reset()
+        noRate()
         updateWatch()
         log.info("browser \(self.tab, privacy: .public) closed: \(code, privacy: .public) \(reason, privacy: .public)")
+        defer { newerLinkUp = false }
         switch Self.afterClose(code: code, shown: visible, autoReopens: autoReopens) {
         case .reconnect:
             // The library's watchdog: the page stopped answering input, or the
             // channel stopped moving. A new stream, and the page says so.
-            reconnectAfterStall()
+            reconnectAfterStall(ended: code == "eof")
         case .reopen:
             // The Mac stopped this page to make room (its host limit): a shown
             // page opens again at once, never a frozen frame.
@@ -519,7 +592,10 @@ public final class StreamedBrowserModel: BrowserTabState {
                 ? String(localized: "This page is open on another device.")
                 : String(localized: "Your Mac stopped this page."))
         case .waitForLink:
-            phase = .waiting(code == "unavailable" || code == "forbidden" ? reason : LinkError.reconnectingLine())
+            let refused = code == "unavailable" || code == "forbidden"
+            phase = .waiting(refused ? reason : LinkError.reconnectingLine())
+            // Its link went, and the next one is already up: nothing else will say so.
+            if newerLinkUp, !refused, visible { connect() }
         }
     }
 
@@ -555,6 +631,10 @@ public final class StreamedBrowserModel: BrowserTabState {
     private func note(_ shown: BrowserVideoDecoder.Shown) {
         if phase != .live { phase = .live }
         if !shown.held, !showsPicture { showsPicture = true }
+        // A Mac from before `background` that has not said the page loaded yet (a page that keeps
+        // loading): read the first picture, so the page is not on black until it finishes.
+        if pageSeen, !macReportsBackground, topColor == nil, !sampleAsked { askForSample() }
+        if reconnecting, pictureForgivesStalls { stallReconnects = 0 }
         reconnecting = false
         watchdog.pictureShown(at: .now)
         let instant = ContinuousClock.now
@@ -584,8 +664,30 @@ public final class StreamedBrowserModel: BrowserTabState {
             meter.trackRecovered = stats.trackPacketsRecovered
         }
         self.meter = meter
+        noteQuality(shown, meter: meter)
         if meter.frames % 30 == 1 {
             log.info("browser \(self.tab, privacy: .public): \(meter.fps) fps \(meter.kbps) kbps latency \(meter.latencyMillis ?? -1, format: .fixed(precision: 1)) ms decode \(meter.decodeMillis, format: .fixed(precision: 1)) ms \(meter.width)x\(meter.height) via \(meter.carrier, privacy: .public) dropped \(meter.trackDropped) recovered \(meter.trackRecovered)")
+        }
+    }
+
+    /// One shown picture for the `stream_*` latency surfaces: the first is the start time, the
+    /// rest feed the window's fps, freezes, drops and bitrate (all in memory).
+    private func noteQuality(_ shown: BrowserVideoDecoder.Shown, meter: Meter) {
+        guard visible else { return }
+        let now = latency.now()
+        let result = quality.frame(at: now, hostAgeMicros: shown.latencyMicros)
+        let op = streamKind.rawValue
+        if let startMs = result.startMs {
+            latency.emit(surface: .streamStart, op: op, nanos: UInt64(max(0, startMs) * 1_000_000), outcome: .ok)
+        }
+        // Only a host that stamps frames gives an age (`BrowserVideoDecoder.Shown.latencyMicros`).
+        if let ageMs = result.frameAgeMs {
+            latency.emit(surface: .streamFrameAge, op: op, nanos: UInt64(max(0, ageMs) * 1_000_000), outcome: .ok)
+        }
+        quality.decodeDrops(total: Double(meter.trackDropped))
+        quality.bitrate(kbps: Double(meter.kbps), at: now)
+        if now &- qualityFlushedAt >= Self.qualityFlushInterval {
+            if qualityFlushedAt != 0 { flushQuality() } else { qualityFlushedAt = now }
         }
     }
 
@@ -632,6 +734,42 @@ public final class StreamedBrowserModel: BrowserTabState {
                 step(queued)
             }
         }
+    }
+
+    /// The page's background from its `rb.page`: the Mac's reading of the page's property, which
+    /// is the color from then on; or, from a Mac that does not send it, one read of a picture's
+    /// top once the page at a new address finished loading.
+    func applyBackground(_ page: RemoteBrowserPage) {
+        pageSeen = true
+        if page.reportsBackground {
+            macReportsBackground = true
+            // Null: the new document has not reported yet; the last page's color stays meanwhile.
+            if let color = page.background?.cgColor { setTopColor(color) }
+            return
+        }
+        guard !macReportsBackground else { return }
+        // A load starting (a reload of the same address too) is read again once it ends.
+        if page.loading { sampledAddress = nil; return }
+        guard page.url != sampledAddress else { return }
+        sampledAddress = page.url
+        askForSample()
+    }
+
+    private func askForSample() {
+        sampleAsked = true
+        decoder.sampleTopColor()
+    }
+
+    /// A picture's top, read as `askForSample` asked (only while the Mac does not say the page's
+    /// background).
+    private func sampled(_ color: CGColor) {
+        sampleAsked = false
+        guard !macReportsBackground else { return }
+        setTopColor(color)
+    }
+
+    private func setTopColor(_ color: CGColor) {
+        if topColor != color { topColor = color }
     }
 
     // MARK: Toolbar
@@ -682,6 +820,12 @@ public final class StreamedBrowserModel: BrowserTabState {
 
     public func navigate(to text: String) {
         guard let target = Self.url(for: text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+        navigate(to: target)
+    }
+
+    /// Sends the Mac's tab to `target` exactly (an address the phone's own page was at), with no
+    /// address-bar reading of it as typed text.
+    public func navigate(to target: URL) {
         notice = nil
         navigating = (target, url)
         url = target
@@ -917,7 +1061,18 @@ public final class StreamedBrowserModel: BrowserTabState {
 
     func input(_ event: Data, mustDeliver: Bool = true) {
         try? connection?.send(input: event, mustDeliver: mustDeliver)
-        if connection != nil { watchdog.inputSent(at: .now) }
+        if connection != nil {
+            watchdog.inputSent(at: .now)
+            // Input is when a page is meant to answer: a picture later than 300 ms is a freeze.
+            if visible { quality.expectFrames(at: latency.now()) }
+        }
+    }
+
+    /// Sends the stream's quality summary (see ``quality``) and starts a new window.
+    private func flushQuality() {
+        let now = latency.now()
+        qualityFlushedAt = now
+        if let summary = quality.takeSummary(at: now) { latency.emitSummary(summary) }
     }
 
     // MARK: Watchdog
@@ -933,6 +1088,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         } else if !watchdog.watching {
             watchdogTask?.cancel()
             watchdog.start(at: .now)
+            if let hostLive { watchdog.hostHeard(hostLive, at: .now) }
             let tick = watchdogTick
             // task-owner: the model's watchdog; cancelled when the page stops being watched
             watchdogTask = Task { [weak self] in
@@ -962,7 +1118,20 @@ public final class StreamedBrowserModel: BrowserTabState {
         }
     }
 
-    private func reconnectAfterStall() {
+    /// The stream ended: the overlay's rates were the last second it drew, not now.
+    /// The picture's size and frame count stay (the held frame is still that picture).
+    private func noRate() {
+        samples = []
+        guard meter.fps != 0 || meter.kbps != 0 || meter.latencyMillis != nil else { return }
+        meter.fps = 0
+        meter.kbps = 0
+        meter.latencyMillis = nil
+    }
+
+    /// `ended`: the Mac ended the stream (`eof`) instead of the stream going quiet.
+    private func reconnectAfterStall(ended: Bool = false) {
+        noRate()
+        pictureForgivesStalls = !ended
         guard stallReconnects < Self.maxStallReconnects else {
             close()
             welcomed = false

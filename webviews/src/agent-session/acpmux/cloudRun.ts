@@ -101,24 +101,26 @@ export function cloudPageFolderBack(start: { cwd?: string; home?: boolean }): st
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
-/// The New Tab project pick goes to the host on click (workspace.useFolder) so a Cloud send copies it
-/// (#29789): cloud.startChat copies only the pane's own folders. Attached whenever Cloud may be
-/// offered (`offerable`), not only after `sandbox.checked`: a pick made during the check was never
-/// sent and the start failed with pathOutsideRoots. Only folders Cloud would copy (cloudStartFolder);
-/// home or root asks nothing. `granted` gets the folder and its grant promise so a Cloud send right
-/// after the pick waits for it (cloudFolderGrants).
+/// The New Tab project pick goes to the host on click (workspace.useFolder) so the host records
+/// `AgentPaneModel.pickedFolder` for split/new-tab/terminal inheritance (#82720) and so a Cloud send
+/// copies it (#29789): cloud.startChat copies only the pane's own folders. Attached for local New Tab
+/// pages (`localPick`, default `offerable`) even when Cloud is not offered (e.g. `cloudRelease` off),
+/// and whenever Cloud may be offered (`offerable`), not only after `sandbox.checked`. Only real Mac
+/// project folders (`cloudStartFolder`); home or root asks nothing here. `granted` receives the grant
+/// promise only when `offerable` so a Cloud send right after the pick waits for it (cloudFolderGrants).
 export function newTabProjectPick(
   callNative: Native,
   offerable: boolean,
   granted?: (cwd: string, grant: Promise<unknown>) => void,
+  localPick = offerable,
 ): { onProjectPicked?: (cwd: string) => void } {
-  if (!offerable) return {};
+  if (!offerable && !localPick) return {};
   return {
     onProjectPicked: (cwd) => {
       // A GitHub repository is no Mac folder: nothing to grant.
       if (!("cwd" in cloudStartFolder(cwd)) || isCloneFolder(cwd)) return;
       const grant = pickFolder(callNative, cwd, () => undefined);
-      granted?.(cwd, grant);
+      if (offerable) granted?.(cwd, grant);
     },
   };
 }
@@ -237,6 +239,34 @@ export function pageOnOtherMachine(page: {
     Boolean(page.summary?.peer) ||
     page.summary?.hostKind === "cloud"
   );
+}
+
+/** What the pane shows: its chat, and which New Tab page (`newTabGeneration`) it shows. */
+export type CloudIdentityView = { session?: string; generation: number };
+
+/**
+ * Whether the Cloud identity the last handshake gave still names this pane's chat. A send from a
+ * fresh draft adopts its new session and keeps it; another chat or New Tab page drops it until that
+ * page's own handshake.
+ */
+export function cloudIdentityKept(previous: CloudIdentityView, next: CloudIdentityView): boolean {
+  return (
+    previous.generation === next.generation && (previous.session === undefined || previous.session === next.session)
+  );
+}
+
+/**
+ * Whether the pane still shows the same new chat after its session changed: an empty chat whose
+ * agent or model pick opened another session here (`emptyLocalChat`), on the same New Tab page.
+ */
+export function sameNewChat(
+  shown: CloudIdentityView,
+  next: CloudIdentityView,
+  emptyLocalChat: boolean,
+  switching: boolean,
+): boolean {
+  if (!emptyLocalChat || next.session === undefined || shown.generation !== next.generation) return false;
+  return shown.session === undefined || switching;
 }
 
 /// Why Cloud can't start from this tab yet, before anything goes to the host:

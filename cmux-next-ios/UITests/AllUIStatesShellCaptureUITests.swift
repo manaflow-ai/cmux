@@ -87,11 +87,11 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
                     { C.wait(XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch, "system permission alert", timeout: 8) },
                 ])
             },
-            Scene(group: g, id: "machine-invite-sheet", args: ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"],
+            Scene(group: g, id: "machine-invite-sheet", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"],
                   env: ["CMUX_MOBILE_OPEN_URL": "https://cmux.com/pair?i=abcde-i2345"]) { app in
                 C.wait(app.staticTexts["machineInvite.code"], "machine invite code")
             },
-            Scene(group: g, id: "machine-invite-copied", args: ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"],
+            Scene(group: g, id: "machine-invite-copied", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"],
                   env: ["CMUX_MOBILE_OPEN_URL": "https://cmux.com/pair?i=abcde-i2345"]) { app in
                 C.tap(app.buttons["machineInvite.copyLine"], "copy line")
             },
@@ -102,7 +102,7 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
     func testShell() {
         let g = "2 Shell: tab bar, team sidebar, toasts, banners"
         var scenes: [Scene] = [
-            Scene(group: g, id: "tab-home", args: ["-cmux-mobile-tab", "home"]),
+            Scene(group: g, id: "tab-chief", args: ["-cmux-mobile-tab", "chief"]),
             Scene(group: g, id: "tab-workspaces", args: ["-cmux-mobile-tab", "workspaces"]),
             Scene(group: g, id: "tab-feed", args: ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on"]),
             Scene(group: g, id: "tab-settings", args: ["-cmux-mobile-tab", "settings"]),
@@ -164,10 +164,11 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "signout-confirm", args: ["-cmux-mobile-demo", "settings-bottom"], settle: 4) { app in
                 C.tap(C.any(app, "settings.logout"), "Sign out row")
             },
-            Scene(group: g, id: "compact-list-on", args: ["-cmux-mobile-tab", "settings", "-cmuxMobile.settings.compactWorkspaceList", "YES"]),
+            Scene(group: g, id: "compact-list-on", args: ["-cmux-mobile-settings-page", "general", "-cmuxMobile.settings.compactWorkspaceList", "YES"], settle: 3.5),
         ]
         let pages = ["account", "team", "transport", "devices", "terminal", "terminalSizing", "composer", "notifications",
-                     "acknowledgements", "chiefCalls", "accentColor", "longPressMenus"]
+                     "acknowledgements", "chiefCalls", "accentColor", "longPressMenus", "general", "appearance", "privacy", "about",
+                     "developer"]
         // Chief Calls and Long-Press Menus are hidden for v1 (UnfinishedFeature): captured with their switch on.
         let switched = ["chiefCalls": "chiefCalls", "longPressMenus": "longPressMenus"]
         for page in pages {

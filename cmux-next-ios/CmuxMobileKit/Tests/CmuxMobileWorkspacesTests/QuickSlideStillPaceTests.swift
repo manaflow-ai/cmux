@@ -33,9 +33,15 @@ import UIKit
         while !done(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
     }
 
-    @Test func aCardThatKeepsChangingIsDrawnLessAndLessOften() async throws {
+    /// It counts drawings over 4 s of wall clock and waits 1.5 s for the left tab's drawing, so it runs alone
+    /// (`CMUX_KIT_MEASURED_ALONE=1`, scripts/ci/ios_kit_measured_alone.py): in the main pass of a whole kit, beside the
+    /// other `@MainActor` suites of CmuxMobileWorkspacesTests, the left tab was not drawn within 1.5 s ("renders 2,
+    /// before 2"), and alone it passed at the tip (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "times drawings on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func aCardThatKeepsChangingIsDrawnLessAndLessOften() async throws {
         let counter = Counter()
-        let store = QuickSlidePreviewStore()
+        let store = QuickSlidePreviewStore(notifications: NotificationCenter())
         let tab = TabsKitTab(id: "streaming", kind: "agent", title: "Chat", address: .placeholder("Chat"))
         store.sync([tab], active: tab.id, layout: Self.layout) { _ in AnyView(Card(counter: counter)) }
         try await until(10) { store.renders >= 1 }
@@ -53,8 +59,45 @@ import UIKit
         // The person leaves the tab: its still is drawn at once, not after the wait it had grown to.
         let before = store.renders
         store.refresh(tab.id)
-        try await until(1.5) { store.renders > before }
-        #expect(store.renders > before, "a tab that is left is drawn within 1.5 s")
+        try await until(2) { store.renders > before }
+        #expect(store.renders > before, "a tab that is left is drawn within 2 s (after the slide to the next one)")
+    }
+
+    /// A streaming chat in a tab beside the one on screen: its title changes with each turn of the
+    /// answer, and each change was a new still at once (the wait was let go), every 0.5 s for as
+    /// long as it streamed. The wait now grows as it does for the card's own changes, and leaving
+    /// a tab still draws it at once. Wall clock, so it runs alone as the test above does.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "times drawings on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func aTabBesideTheOneOnScreenWhoseTitleKeepsChangingIsDrawnLessAndLessOften() async throws {
+        // The kept wait is behind the developer switch `tabs.hiddenPause` (off by default).
+        UserDefaults.standard.set(TabsKitDevSwitch.on, forKey: TabsKitDevSwitch.hiddenPauseKey)
+        defer { UserDefaults.standard.removeObject(forKey: TabsKitDevSwitch.hiddenPauseKey) }
+        let store = QuickSlidePreviewStore(notifications: NotificationCenter())
+        let onScreen = TabsKitTab(id: "reading", kind: "agent", title: "Reading", address: .placeholder("Reading"))
+        var streaming = TabsKitTab(id: "streaming", kind: "agent", title: "Chat", address: .placeholder("Chat"))
+        let make: @MainActor (TabsKitTab) -> AnyView = { _ in AnyView(Card(counter: Counter())) }
+        store.sync([onScreen, streaming], active: onScreen.id, layout: Self.layout, capturable: { _ in true }, make: make)
+        try await until(10) { store.stills[streaming.id] != nil }
+        try #require(store.stills[streaming.id] != nil, "the tab beside the one on screen is drawn when it joins the pane")
+        #expect(store.stills[onScreen.id] == nil, "the tab on screen is never drawn while it is on screen")
+        let first = store.renders
+        // A turn every 0.3 s for four seconds, each with its own title.
+        let end = ContinuousClock.now + .seconds(4)
+        var turn = 0
+        while ContinuousClock.now < end {
+            turn += 1
+            streaming.title = "Chat, turn \(turn)"
+            store.sync([onScreen, streaming], active: onScreen.id, layout: Self.layout, capturable: { _ in true }, make: make)
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        let streamed = store.renders - first
+        // Every 0.5 s was 7 or 8 drawings; doubling waits (1 s, 2 s, 4 s) is 2 or 3.
+        #expect(streamed <= 4, "a tab whose title changed for 4 s was drawn \(streamed) times")
+        let before = store.renders
+        store.refresh(streaming.id)
+        try await until(2) { store.renders > before }
+        #expect(store.renders > before, "a tab that is left is drawn within 2 s (after the slide to the next one)")
     }
 
     /// The tab on screen, where its page can be copied from the screen (a chat): its card's changes
@@ -62,15 +105,17 @@ import UIKit
     /// after the tab is left.
     @Test func theTabOnScreenIsNeverDrawnAgainBecauseItsCardChanged() async throws {
         let counter = Counter()
-        let store = QuickSlidePreviewStore()
+        let store = QuickSlidePreviewStore(notifications: NotificationCenter())
         let tab = TabsKitTab(id: "streaming", kind: "agent", title: "Chat", address: .placeholder("Chat"))
         let other = TabsKitTab(id: "other", kind: "agent", title: "Other", address: .placeholder("Other"))
         let make: @MainActor (TabsKitTab) -> AnyView = { tab in
             tab.id == "streaming" ? AnyView(Card(counter: counter)) : AnyView(Card(counter: Counter()))
         }
         store.sync([tab, other], active: tab.id, layout: Self.layout, capturable: { _ in true }, make: make)
-        try await until(10) { store.stills.count == 2 }
-        try #require(store.stills.count == 2, "both stills are drawn when their tabs join the pane")
+        try await until(10) { store.stills[other.id] != nil }
+        try #require(store.stills[other.id] != nil, "the other tab's still is drawn when it joins the pane")
+        // Not the tab on screen, not even its first still: drawn as the chat opened, it stalled the open.
+        #expect(store.stills[tab.id] == nil)
         let first = store.renders
         let end = ContinuousClock.now + .seconds(3)
         while ContinuousClock.now < end {
@@ -78,6 +123,16 @@ import UIKit
             try await Task.sleep(for: .milliseconds(30))
         }
         #expect(store.renders == first, "the tab on screen was drawn \(store.renders - first) times while its card changed")
+
+        // Its title changes with each turn of the answer (as its loading state does): no drawing
+        // either. Each one was 70 to 90 ms of the frames the reader scrolled.
+        var titled = tab
+        for turn in 1...4 {
+            titled.title = "Chat, turn \(turn)"
+            store.sync([titled, other], active: tab.id, layout: Self.layout, capturable: { _ in true }, make: make)
+            try await Task.sleep(for: .milliseconds(700))
+        }
+        #expect(store.renders == first, "the tab on screen was drawn \(store.renders - first) times while its title changed")
 
         // The dock opens over it: one picture of the screen, no drawing of the card.
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {

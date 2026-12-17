@@ -19,13 +19,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("app_review_gate", ROOT / "cmux-next-ios/scripts/app_review_gate.py")
-gate = importlib.util.module_from_spec(SPEC)
-assert SPEC.loader
-# Registered before exec: dataclasses (and anything else that looks the module
-# up by name while it runs) needs it in sys.modules on Python 3.12.
-sys.modules[SPEC.name] = gate
-SPEC.loader.exec_module(gate)
+sys.path.insert(0, os.path.dirname(str(ROOT / "cmux-next-ios/scripts/app_review_gate.py")))
+import app_review_gate as gate  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
 
 
 def write(root: Path, rel: str, text: str) -> None:
@@ -112,12 +107,11 @@ class AppReviewGateTests(unittest.TestCase):
         shutil.rmtree(self.root / "cmux-next-ios/AppStoreReview/screenshots/en-US/iphone")
         self.assertEqual(self.screenshot_findings("1"), {"no iphone screenshots"})
 
-    def test_the_real_app_is_iphone_only(self) -> None:
-        # Every shipping build in the real project.yml is TARGETED_DEVICE_FAMILY "1";
-        # only Debug also runs on an iPad mini simulator.
-        self.assertEqual(gate.app_device_families(ROOT), frozenset({"1"}))
+    def test_the_real_app_targets_iphone_and_ipad(self) -> None:
+        # Every shipping build in the real project.yml is native on both families.
+        self.assertEqual(gate.app_device_families(ROOT), frozenset({"1", "2"}))
 
-    def test_a_debug_only_ipad_family_ships_iphone_only(self) -> None:
+    def test_a_debug_only_family_does_not_change_the_shipping_family(self) -> None:
         project = self.root / "cmux-next-ios/project.yml"
         project.write_text(project.read_text().replace(
             "        CMUX_MOBILE_APPLE_SIGN_IN: \"NO\"\n",
@@ -126,10 +120,10 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(gate.app_device_families(self.root), frozenset({"1"}))
 
     def test_families_prints_the_shipped_families(self) -> None:
-        # ios-review-gate.yml skips a pull request's iPad leg when this prints exactly "1".
+        # ios-review-gate.yml uses this output to require the native iPad leg.
         out = subprocess.run([sys.executable, "-I", str(ROOT / "cmux-next-ios/scripts/app_review_gate.py"), "families",
                               "--source-root", str(ROOT)], capture_output=True, text=True, check=True).stdout
-        self.assertEqual(out.strip(), "1")
+        self.assertEqual(out.strip(), "1,2")
 
     def test_missing_account_deletion_blocks(self) -> None:
         write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsPages.swift", 'Text("Account")\n')
@@ -695,6 +689,25 @@ class AppReviewGateTests(unittest.TestCase):
         lint = gate.Lint(self.root, "appstore")
         lint.check_info_plist({"ITSAppUsesNonExemptEncryption": False}, "Info.plist")
         self.assertNotIn("privacy.purpose-string", self.rules(lint))
+
+    def test_the_share_sheet_proves_saving_photos_only_when_an_image_reaches_it(self) -> None:
+        # The photo viewer since cmux#81228 hands the sheet a local bound to the image (or a video's
+        # file): that is Save Image, so NSPhotoLibraryAddUsageDescription is used. A local bound to
+        # something else, or another name in activityItems, proves nothing.
+        plist = {"ITSAppUsesNonExemptEncryption": False,
+                 "NSPhotoLibraryAddUsageDescription": "Save photos from your chats to your photo library."}
+        def unused(source: str) -> bool:
+            write(self.root, "cmux-next-ios/App/Viewer.swift", source)
+            lint = gate.Lint(self.root, "appstore")
+            lint.check_info_plist(plist, "Info.plist")
+            return any(f.rule == "privacy.purpose-string-unused" and "NSPhotoLibraryAddUsageDescription" in f.message
+                       for f in lint.findings)
+        sheet = "        let activity = UIActivityViewController(activityItems: [{}], applicationActivities: nil)\n"
+        self.assertFalse(unused("let item: Any = videoURL ?? image\n" + sheet.format("item")))
+        self.assertFalse(unused(sheet.format("image")))
+        self.assertTrue(unused("let item: Any = videoURL\n" + sheet.format("item")))
+        self.assertTrue(unused("let item: Any = image\n" + sheet.format("other")))
+        self.assertTrue(unused("let item: Any = imageURL\n" + sheet.format("item")))
 
     def test_a_biometry_locked_key_needs_the_face_id_purpose_string(self) -> None:
         # The classic app's SSH key lock (#40636): Secure Enclave keys with
@@ -1290,9 +1303,9 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("needs: [plan, lint, reviewer-path, asc-validate]", report)
         self.assertIn("pattern: review-gate-*", report)
         self.assertIn("--expect-device iphone --expect-device-or-skipped duo", report)
-        # iPad: required on every run but a pull request on the iPhone-only app (the plan's skip marker).
-        self.assertIn('if [ "$EVENT" = pull_request ]; then args+=(--expect-device-or-skipped ipad); '
-                      'else args+=(--expect-device ipad); fi', report)
+        # iPad is a required native reviewer-path result on every run.
+        self.assertIn('args+=(--expect-device ipad)', report)
+        self.assertNotIn('expect-device-or-skipped ipad', report)
         self.assertIn("find in -name '*.skipped.json'", report)
 
     def test_a_device_with_no_tests_is_never_a_pass(self) -> None:
@@ -1493,7 +1506,10 @@ class RealTreeTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/ios-review-gate.yml").read_text()
         walk = (ROOT / "cmux-next-ios/UITests/ReviewerWalkUITests.swift").read_text()
         self.assertIn("final class ReviewerWalkUITests: XCTestCase", walk)
-        self.assertIn('if [ "$family" = ipad ]; then walk=(-only-testing:CmuxMobileAppUITests/ReviewerWalkUITests); fi', workflow)
+        ipad = workflow.split('if [ "$family" = ipad ]; then\n            walk=(', 1)[1].split(")", 1)[0]
+        self.assertIn("-only-testing:CmuxMobileAppUITests/ReviewerWalkUITests", ipad)
+        self.assertIn("-only-testing:CmuxMobileAppUITests/AdaptiveWorkspaceUITests", ipad)
+        self.assertNotIn("CMUX_MOBILE_APPLE_SIGN_IN=YES TARGETED_DEVICE_FAMILY=", workflow)
         self.assertIn('-only-testing:CmuxMobileAppUITests/AppReviewGateUITests ${walk[@]+"${walk[@]}"}', workflow)
 
     def test_every_known_blocker_names_something_that_still_exists(self) -> None:
@@ -1927,11 +1943,10 @@ class DevicePlanTests(unittest.TestCase):
         self.assertIn('--out "$RESULTS/device-plan-mismatch.json"', reviewer)
         self.assertIn("            .github/scripts\n", reviewer)
         self.assertIn("find in -name 'device-plan-mismatch.json'", report)
-        # The report's rules stay: iPhone required, Duo may skip, iPad may skip only on a pull request.
+        # The report's rules stay: iPhone and iPad are required, Duo may skip when unavailable.
         self.assertIn("--expect-device iphone --expect-device-or-skipped duo", report)
-        # iPad: required on every run but a pull request on the iPhone-only app (the plan's skip marker).
-        self.assertIn('if [ "$EVENT" = pull_request ]; then args+=(--expect-device-or-skipped ipad); '
-                      'else args+=(--expect-device ipad); fi', report)
+        self.assertIn('args+=(--expect-device ipad)', report)
+        self.assertNotIn('expect-device-or-skipped ipad', report)
 
 
 class InternalSubmissionTests(unittest.TestCase):
@@ -1953,7 +1968,16 @@ class InternalSubmissionTests(unittest.TestCase):
         doc = self.workflow("ios-internal-nightly.yml")
         submittable = self.triggers(doc)["workflow_dispatch"]["inputs"]["submittable"]
         self.assertEqual((submittable["type"], submittable["default"]), ("boolean", False))
-        self.assertNotIn("submittable", (ROOT / ".github/workflows/ios-internal-nightly-trigger.yml").read_text())
+        # The trigger takes `submittable` by hand only (#64433: a lane asks for an App Review build). Its push, the
+        # nightly path, never has the input, so every read of it is the workflow_dispatch input, false by default.
+        trigger = self.workflow("ios-internal-nightly-trigger.yml")
+        trigger_input = self.triggers(trigger)["workflow_dispatch"]["inputs"]["submittable"]
+        self.assertEqual((trigger_input["type"], trigger_input["default"]), ("boolean", False))
+        self.assertNotIn("submittable", self.triggers(trigger)["push"] or {})
+        reads = [s["env"]["SUBMITTABLE"] for job in trigger["jobs"].values() for s in job.get("steps", [])
+                 if "SUBMITTABLE" in (s.get("env") or {})]
+        self.assertTrue(reads)
+        self.assertEqual(set(reads), {"${{ inputs.submittable == true }}"})
         upload = next(s["run"] for s in doc["jobs"]["upload"]["steps"] if s.get("id") == "upload")
         self.assertIn("reach=(--internal-only)", upload)
         self.assertIn('[ "$SUBMITTABLE" != true ] || reach=(--submittable)', upload)
@@ -1969,7 +1993,9 @@ class InternalSubmissionTests(unittest.TestCase):
         asc_keys = {"ASC_API_KEY_ID", "ASC_API_ISSUER_ID", "ASC_API_KEY_P8_BASE64"}
         # Run 46151995589 (2026-11-28): without the routing App key the plan's picker read the queue with the
         # spent job token, got HTTP 403 and kept Blacksmith; the key is read-only on runners, not a signing secret.
-        passed = asc_keys | {"GLAEDA_ROUTE_APP_KEY"}
+        # #63691 (2026-11-30) mints the routing and read tokens as cmux-bot first, the controller's App only when
+        # cmux-bot is unset, so the gate takes both App keys; each is read-only on runners, not a signing secret.
+        passed = asc_keys | {"GLAEDA_ROUTE_APP_KEY", "CMUX_BOT_APP_KEY"}
         self.assertEqual(gate_job["secrets"], {k: f"${{{{ secrets.{k} }}}}" for k in passed})
         declared = self.triggers(self.workflow("ios-review-gate.yml"))["workflow_call"]["secrets"]
         # The R2 cache keys are declared for the gate's own push/PR runs and stay empty when called.
@@ -2002,7 +2028,7 @@ class InternalSubmissionTests(unittest.TestCase):
 
     def test_api_submission_keeps_release_keys_on_isolated_linux(self) -> None:
         job = self.workflow("ios-internal-submit.yml")["jobs"]["submit"]
-        self.assertEqual(job["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}")
+        self.assertEqual(job["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
         self.assertEqual(job["environment"], "release")
         self.assertEqual(job["needs"], "check")
         steps = job["steps"]

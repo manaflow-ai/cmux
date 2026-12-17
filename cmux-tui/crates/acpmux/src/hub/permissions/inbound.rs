@@ -260,6 +260,8 @@ impl Hub {
                 // `initialize` holds the spawn lock that check takes (review 1 of #26059), unless a
                 // reattach replaced the link since (review 2).
                 Inbound::LinkBroken { agent, lost_lines } => {
+                    // Its host may have died with no word (`host_view.rs`).
+                    self.hosts_changed(Some(&session.id));
                     let child =
                         session.child.lock().await.clone().filter(|c| c.generation == agent);
                     if let Some(child) = child.filter(|c| c.is_broken()) {
@@ -342,6 +344,8 @@ impl Hub {
                         crate::agent::copilot_auth::remove_legacy_session(&session.id);
                         *slot = None;
                     }
+                    // Its host ends next: the rows' view follows it to its death (`host_view.rs`).
+                    self.hosts_changed(Some(&session.id));
                     self.cancel_pending_permissions(&session);
                     self.revoke_permission_chat(&session);
                     // A new agent holds no grant and no undeclared mode.
@@ -386,6 +390,15 @@ impl Hub {
                     }
                     if !intentional {
                         self.set_status(&session, NotWaiting::Disconnected);
+                        // The agent's next prompt says its process ended on its own, not that the
+                        // person stopped it (`cut_cause.rs`), unless the person was stopping it.
+                        if !session
+                            .turn()
+                            .is_some_and(|t| super::cancel::is_stopping(&session, &t.turn_id))
+                        {
+                            let cause = super::cut_cause::harness_exited(code, last.as_deref());
+                            super::cut_cause::set_unless_said(&session, cause);
+                        }
                         // Quit on the account's limit: held until its reset, then started
                         // again with no prompt (`rate_hold.rs` `hold_at_exit`).
                         // This process's own line (`exit_line`), not `stderr_tail`, which still

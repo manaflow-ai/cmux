@@ -86,6 +86,7 @@ const { turnView } = await import("../conversation/turns");
 const { bookmarksHeard, setBookmarkTransport } = await import("../threadMinimap/bookmarks");
 const { scrollRunning } = await import("../threadMinimap/scrollMotion");
 const { LANDING_OFFSET, STEP_MS } = await import("../threadMinimap/model");
+const { THREAD_TOP } = await import("../transcript/RowFrame");
 const { TRANSCRIPT_ROW } = await import("../transcriptSelectors");
 const { promptIndexOf } = await import("../../../../test/support/promptIndex");
 const { railFrame } = await import("../../../../test/support/railFrame");
@@ -721,18 +722,18 @@ test("the first row of a far jump's window rests at the content's top, and stays
     later: promptIndexOf(chat(102, 20, now)),
     canLoadNewer: true,
   });
-  // The thread's padding (16 px) is all that lies over it: the landing's 35 px is out of reach. The view
+  // The thread's padding (THREAD_TOP) is all that lies over it: the landing's 35 px is out of reach. The view
   // rests at the loaded rows' top, under the room held for the twelve prompts before them (listOlderRoom.ts).
   const room = Number(view.scroller.querySelector<HTMLElement>(".acpmux-spacer")!.dataset.olderRoom);
   expect(room).toBeGreaterThan(0);
   expect(view.scroller.scrollTop).toBe(room);
-  expect(view.screenY("user-13")).toBe(16);
+  expect(view.screenY("user-13")).toBe(THREAD_TOP);
   release();
   await settle(8);
   await view.render({ rows: rowsOf(14, 6, now), earlier: promptIndexOf(chat(6, 0, now)) });
   await settle();
   expect(view.scroller.scrollTop).toBeGreaterThan(0);
-  expect(view.screenY("user-13")).toBe(16);
+  expect(view.screenY("user-13")).toBe(THREAD_TOP);
 });
 
 test("a pending tick (a prompt the chat's count names, with no index) lands in the commit that draws it", async () => {
@@ -785,23 +786,5 @@ test("a pending tick whose rows render before the read answers lands with the an
   expect(view.screenY("user-4")).toBe(LANDING_OFFSET);
   expect(view.scroller.scrollTop).toBe(landed);
   expect(highlighted).toEqual(["user-4"]);
-  expect(writers()).toEqual(["anchor"]);
-});
-
-test("the full-height map: a click on a reply's mark puts the reply at the landing through the engine", async () => {
-  (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "full" };
-  const view = await mount({ rows: rowsOf(22) });
-  const rail = doc.querySelector<HTMLElement>(".acpmux-scrollmap")!;
-  const replies = [...rail.querySelectorAll<HTMLElement>('.acpmux-scrollmap__mark[data-kind="agent"]')];
-  expect(replies).toHaveLength(22);
-  // A mark is drawn 5 px over its place on the rail; jsdom lays nothing out, so the rail's top is 0.
-  const y = Number(/translateY\(([-\d.]+)px\)/.exec(replies[5]!.style.transform)![1]) + 5;
-  expect(view.drawn("t5-answer")).toBe(false);
-  const writers = traceWrites();
-  await pointer("pointerdown", rail, { clientY: y, pointerId: 1 });
-  await pointer("pointerup", rail, { clientY: y, pointerId: 1 });
-  expect(writers()).toEqual(["anchor"]);
-  await settle();
-  expect(view.screenY("t5-answer")).toBe(LANDING_OFFSET);
   expect(writers()).toEqual(["anchor"]);
 });

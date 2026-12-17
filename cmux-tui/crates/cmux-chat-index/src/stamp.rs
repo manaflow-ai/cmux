@@ -15,17 +15,20 @@ pub struct FileStamp {
     pub ino: u64,
     pub size: u64,
     pub mtime_ms: i64,
+    /// Preserve sub-millisecond changes for same-size rewrites and WAL events.
+    /// Older caches lack this field and are reread once against a precise stamp.
+    #[serde(default)]
+    pub mtime_ns: Option<u32>,
 }
 
 impl FileStamp {
     pub fn of(meta: &Metadata) -> Self {
-        let mtime_ms = meta
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX));
+        let modified = meta.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+        let mtime_ms =
+            modified.map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX));
+        let mtime_ns = modified.map(|since| since.subsec_nanos());
         let (dev, ino) = identity(meta);
-        Self { dev, ino, size: meta.len(), mtime_ms }
+        Self { dev, ino, size: meta.len(), mtime_ms, mtime_ns }
     }
 }
 
@@ -63,7 +66,7 @@ impl Change {
             Self::Rewritten
         } else if now.size > prev.size {
             Self::Appended
-        } else if now.mtime_ms == prev.mtime_ms {
+        } else if now.mtime_ms == prev.mtime_ms && now.mtime_ns == prev.mtime_ns {
             Self::Unchanged
         } else {
             Self::Rewritten

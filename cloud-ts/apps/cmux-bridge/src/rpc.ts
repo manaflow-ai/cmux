@@ -79,7 +79,7 @@ export class RpcPeer {
     if (!p) return;
     this.pending.delete(m.id as number);
     const error = m.error as Json | undefined;
-    if (error) p.reject(new RpcError(Number(error.code ?? -32603), String(error.message ?? "error")));
+    if (error) p.reject(new RpcError(Number(error.code ?? -32603), String(error.message ?? "error"), error.data));
     else p.resolve(m.result);
   }
 

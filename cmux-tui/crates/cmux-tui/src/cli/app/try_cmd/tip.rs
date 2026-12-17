@@ -410,16 +410,7 @@ impl Store {
     }
 
     fn lock(&self) -> Result<cmux_file_lock::FileLock, String> {
-        fs::create_dir_all(&self.root).map_err(|e| format!("{}: {e}", self.root.display()))?;
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(self.root.join("lock"))
-            .map_err(|e| e.to_string())?;
-        cmux_file_lock::FileLock::take(file, cmux_file_lock::Kind::Exclusive)
-            .map_err(|e| e.to_string())
+        super::live::store_lock(&self.root)
     }
 
     pub(super) fn read(&self) -> Result<Pool, String> {
@@ -728,6 +719,7 @@ pub(super) fn run(global: &GlobalArgs, action: &Action) -> i32 {
     let Some(root) = Store::default_root() else {
         return super::failure("try.no_state", "no HOME for the tip pool", global.output);
     };
+    cmux_host::updater::channel::persist_ratchet_at(root.join("pq-ratchet.json"));
     let store = Store { root };
     let host = || -> Result<SideHost, String> {
         let engine = engine().ok_or_else(|| {
@@ -748,11 +740,11 @@ pub(super) fn run(global: &GlobalArgs, action: &Action) -> i32 {
                 if *once || pass.is_err() {
                     break pass;
                 }
-                if global.output == OutputMode::Human {
-                    if let Ok(pass) = &pass {
-                        for step in pass["pass"].as_array().into_iter().flatten() {
-                            println!("{step}");
-                        }
+                if global.output == OutputMode::Human
+                    && let Ok(pass) = &pass
+                {
+                    for step in pass["pass"].as_array().into_iter().flatten() {
+                        println!("{step}");
                     }
                 }
                 std::thread::sleep(KEEP_EVERY);

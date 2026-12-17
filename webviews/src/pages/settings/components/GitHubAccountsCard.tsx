@@ -1,20 +1,26 @@
-// Unified GitHub card on Settings > Accounts: combines cmux GitHub App connection,
-// connected GitHub App installations, and personal GitHub CLI (`gh`) accounts in one card
-// so Settings never renders duplicate GitHub sections or redundant cmux sign-in prompts.
-import { useState } from "react";
+// Settings > Accounts' GitHub card: one list, one row per GitHub identity. A row says what the account
+// grants (gh and git on this Mac through the GitHub CLI, the cmux GitHub App and its repositories), marks
+// the one default, and has one primary action; the rest sit in its More menu. Adding an account is one
+// Add GitHub Account… menu: sign in with the GitHub CLI, or install the cmux GitHub App.
+//
+// The host joins the App's installations and gh's logins by identity (`github.identities`,
+// GitHubConnections+Identities.swift); this card draws that list as it comes. An older host sends the two
+// lists apart: they are drawn one row per entry, as that host listed them.
+import { Fragment, useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
+import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
 import { DeviceSignInCard, ProviderMark } from "../../shared/signIn/DeviceSignInCard";
-import { ACCOUNT_ACTIONS, parseAccountRow, type AccountRowWire } from "../../shared/signIn/accountSignIn";
-import type { ActiveSignIn } from "../../shared/signIn/AccountSwitcher";
+import { ACCOUNT_ACTIONS, parseAccountRow } from "../../shared/signIn/accountSignIn";
 import { useSignInStrings } from "../../shared/signIn/strings";
-import { useSettingsSelector, useStore } from "../context";
+import { useRowState, useSettingsRouter, useSettingsSelector, useStore } from "../context";
+import { Icon } from "../icons";
+import type { GitHubConnectionState, GitHubIdentity } from "../ops";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
+import { CLOUD_GITHUB_AUTH_MODE_KEY, CLOUD_USE_MY_GITHUB_LOGIN_KEY } from "./cloudGitHubSync";
 import { terminalSignIn, type SettingsSignIn } from "./useSettingsSignIn";
+import { dedupeGitHubConnections, githubIdentities } from "./githubIdentities";
+import { shouldShowGitHubSignIn } from "./githubSignInShown";
 import { t } from "../strings";
-
-export function shouldShowGitHubSignIn(running: ActiveSignIn | null, rows: readonly AccountRowWire[]): boolean {
-  return running?.family === "github" && (running.account === null || !rows.some((row) => row.id === running.account));
-}
 
 function GitHubIcon() {
   return (
@@ -24,27 +30,105 @@ function GitHubIcon() {
   );
 }
 
+function ExternalArrow() {
+  return (
+    <svg className="accounts-ext-arrow" viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden="true">
+      <path
+        d="M3.5 8.5 8.5 3.5M4.5 3.5h4v4"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function cloudGitHubSummary({
+  mode,
+  useMyLogin,
+  appConnected,
+  cliAccount,
+}: {
+  mode: string;
+  useMyLogin: boolean;
+  appConnected: boolean;
+  cliAccount: string | undefined;
+}): { badge: string; detail: string; active: boolean } {
+  if (mode === "none") {
+    return { badge: "Off", detail: "Public repos only on Cloud machines.", active: false };
+  }
+  if (mode === "local" || (!appConnected && useMyLogin)) {
+    return {
+      badge: "Mac gh proxy",
+      detail: cliAccount
+        ? `Cloud proxies repos via this Mac's gh login (${cliAccount}).`
+        : "Cloud uses this Mac's gh login once signed in above.",
+      active: Boolean(cliAccount),
+    };
+  }
+  if (appConnected) {
+    return {
+      badge: useMyLogin ? "App + Mac gh" : "GitHub App",
+      detail: useMyLogin
+        ? "Cloud uses the cmux GitHub App with Mac gh proxy fallback."
+        : "Cloud uses the repo-scoped cmux GitHub App.",
+      active: true,
+    };
+  }
+  if (mode === "app") {
+    return {
+      badge: "GitHub App",
+      detail: "Connect the cmux GitHub App above for private Cloud repos.",
+      active: false,
+    };
+  }
+  return {
+    badge: "Not set",
+    detail: "Choose GitHub App or Mac gh proxy in Settings > Cloud.",
+    active: false,
+  };
+}
+
 /** The host owns GitHub App authentication; this card never receives a credential. */
-export function GitHubAccountsCard({ signIn }: { signIn: SettingsSignIn }) {
+/** `hideCli` (Settings > Cloud): only the GitHub App side of each identity, with no GitHub CLI actions.
+ * `footer`: a row the host page adds under the list. */
+export function GitHubAccountsCard({
+  signIn,
+  hideCli = false,
+  footer,
+}: {
+  signIn: SettingsSignIn;
+  hideCli?: boolean;
+  footer?: ReactNode;
+}) {
   const accounts = useSettingsSelector((state) => state.accounts);
   const github = accounts?.github;
   const store = useStore();
+  const router = useSettingsRouter();
   const strings = useSignInStrings();
   const [confirming, setConfirming] = useState<string | null>(null);
+  const authModeState = useRowState(CLOUD_GITHUB_AUTH_MODE_KEY);
+  const useLoginState = useRowState(CLOUD_USE_MY_GITHUB_LOGIN_KEY);
 
-  const githubCliRows = (accounts?.signInAccounts ?? [])
-    .flatMap((raw) => parseAccountRow(raw) ?? [])
-    .filter((row) => row.family === "github");
+  const cliRows = hideCli
+    ? []
+    : (accounts?.signInAccounts ?? []).flatMap((raw) => parseAccountRow(raw) ?? []).filter((row) => row.family === "github");
+  // One row per App installation even when the backend reports it twice (older hosts send the raw list).
+  const deduped = github ? { ...github, connections: dedupeGitHubConnections(github.connections) } : github;
+  const joined = githubIdentities(deduped, cliRows);
+  const identities = hideCli
+    ? joined.filter((identity) => identity.app).map((identity) => ({ ...identity, cli: null, default: false }))
+    : joined;
 
-  const hasContent = Boolean(github) || githubCliRows.length > 0;
+  const hasContent = Boolean(github) || identities.length > 0 || Boolean(footer);
   const fade = useLoadFade(hasContent);
   if (!hasContent) return null;
 
   const signedOutOfCmux = Boolean(github?.signIn);
-  const cliLabel = github?.cliSignIn ?? t("github.cliSignIn");
-  const cliDetail = github?.cliSignInDetail ?? t("github.cliSignInDetail");
   const running = signIn.running;
-  const showNewSignIn = shouldShowGitHubSignIn(running, githubCliRows);
+  const showNewSignIn = shouldShowGitHubSignIn(running, cliRows);
+  const canInstallApp = Boolean(github && !signedOutOfCmux && github.canConnect);
   const startCliSignIn = (account: string | null) => {
     if (!signIn.inPlace) {
       void store.runHarnesses(terminalSignIn("github", account));
@@ -52,6 +136,12 @@ export function GitHubAccountsCard({ signIn }: { signIn: SettingsSignIn }) {
     }
     signIn.begin("github", account, () => void store.runHarnesses(terminalSignIn("github", account)));
   };
+  const installApp = () => void store.runAccounts({ action: "githubConnect" });
+  const appConnected = (deduped?.connections.length ?? 0) > 0;
+  const activeCli = cliRows.find((row) => row.default && row.signedIn) ?? cliRows.find((row) => row.signedIn);
+  const mode = typeof authModeState.value === "string" ? authModeState.value : "unset";
+  const useMyLogin = useLoginState.value === true;
+  const cloudSummary = cloudGitHubSummary({ mode, useMyLogin, appConnected, cliAccount: activeCli?.name });
 
   return (
     <section
@@ -62,185 +152,147 @@ export function GitHubAccountsCard({ signIn }: { signIn: SettingsSignIn }) {
       <h3 className="group-title">{github?.title ?? "GitHub"}</h3>
 
       <div className="rows">
-        {github && !signedOutOfCmux && github.connections.length === 0 && (
-          <div className="row accounts-row" data-github-app="">
-            <div className="row-main">
-              <GitHubIcon />
-              <div className="row-label">
-                <div className="row-title">GitHub App</div>
-                <div className="row-help">{github.detail}</div>
-              </div>
-              <div className="row-control accounts-buttons">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="button accounts-connect-btn"
-                  data-github-action="connect"
-                  disabled={!github.canConnect}
-                  onClick={() => void store.runAccounts({ action: "githubConnect" })}
-                >
-                  {github.connect}
-                  <svg
-                    className="accounts-ext-arrow"
-                    viewBox="0 0 12 12"
-                    width="12"
-                    height="12"
-                    fill="none"
-                    aria-hidden="true"
-                  >
-                    <path
-                      d="M3.5 8.5 8.5 3.5M4.5 3.5h4v4"
-                      stroke="currentColor"
-                      strokeWidth="1.4"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {github?.connections.map((connection) => (
-          <div className="row accounts-row" key={connection.id} data-github-connection={connection.id}>
-            <div className="row-main">
-              <GitHubIcon />
-              <div className="row-label">
-                <div className="row-title">{connection.account}</div>
-                <div className="row-help">
-                  {[connection.status, ...connection.permissions].filter(Boolean).join(" · ")}
-                </div>
-                {confirming === connection.id && <output className="row-help">{github.confirm}</output>}
-              </div>
-              <div className="row-control accounts-buttons">
-                {confirming === connection.id ? (
-                  <>
-                    <Button
-                      danger
-                      type="button"
-                      className="button danger"
-                      disabled={github.busy}
-                      onClick={() => {
-                        setConfirming(null);
-                        void store.runAccounts({
-                          action: "githubDisconnect",
-                          account: connection.id,
-                        });
-                      }}
-                    >
-                      {github.disconnect}
-                    </Button>
-                    <Button type="button" className="button" onClick={() => setConfirming(null)}>
-                      {github.cancel}
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    {github.reconfigure && connection.canReconfigure && (
-                      <Button
-                        type="button"
-                        className="button"
-                        data-github-action="reconfigure"
-                        disabled={github.busy}
-                        onClick={() => void store.runAccounts({ action: "githubReconfigure", account: connection.id })}
-                      >
-                        {github.reconfigure}
-                      </Button>
-                    )}
-                    <Button
-                      danger
-                      variant="ghost"
-                      type="button"
-                      className="button accounts-ghost-danger"
-                      data-github-action="disconnect"
-                      disabled={github.busy || !connection.canDisconnect}
-                      onClick={() => setConfirming(connection.id)}
-                    >
-                      {github.disconnect}
-                    </Button>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-        ))}
-
-        {githubCliRows.map((row) => {
-          const signingThisRow = running?.family === "github" && running.account === row.id;
-          const waits = signIn.busy === row.id || signingThisRow;
-          const meta = [
-            row.email && row.email !== row.name ? row.email : null,
-            row.plan ?? null,
-            row.builtin ? strings.t("signIn.account.cliLogin") : "GitHub CLI",
-          ]
-            .filter(Boolean)
-            .join(" · ");
+        {identities.map((identity) => {
+          const { cli, app } = identity;
+          const signingThisRow = Boolean(cli) && running?.family === "github" && running.account === cli?.id;
+          const waits = (cli && signIn.busy === cli.id) || signingThisRow || Boolean(github?.busy);
+          const grants = [
+            cli ? (cli.signedIn ? t("settingsPage.github.grant.cli") : null) : null,
+            cli?.signedIn && useMyLogin && cli.id === activeCli?.id ? "Cloud proxy" : null,
+            app ? t("settingsPage.github.grant.app", app.status) : null,
+            ...(app?.permissions ?? []),
+          ].filter(Boolean);
+          const primary =
+            cli && !cli.signedIn
+              ? { id: "signIn", title: strings.t("signIn.account.signIn"), run: () => startCliSignIn(cli.id) }
+              : cli && !identity.default && identities.length > 1
+                ? {
+                    id: "use",
+                    title: strings.t("signIn.account.use"),
+                    run: () => signIn.gesture(ACCOUNT_ACTIONS.switch, cli),
+                  }
+                : null;
+          const more = [
+            cli?.signedIn && {
+              id: "signOut",
+              title: strings.t("signIn.account.signOut"),
+              run: () => signIn.gesture(ACCOUNT_ACTIONS.signOut, cli),
+            },
+            cli &&
+              !cli.builtin && {
+                id: "remove",
+                title: strings.t("signIn.account.remove"),
+                run: () => signIn.gesture(ACCOUNT_ACTIONS.remove, cli),
+              },
+            !app &&
+              cli &&
+              canInstallApp && { id: "installApp", title: t("settingsPage.github.add.app"), run: installApp },
+            app &&
+              github?.reconfigure &&
+              app.canReconfigure && {
+                id: "reconfigure",
+                title: github.reconfigure,
+                run: () => void store.runAccounts({ action: "githubReconfigure", account: app.id }),
+              },
+            app &&
+              app.canDisconnect &&
+              github && { id: "disconnect", title: github.disconnect, run: () => setConfirming(app.id), danger: true },
+          ].filter((item): item is { id: string; title: string; run: () => void; danger?: boolean } => Boolean(item));
+          const confirmingThis = Boolean(app && confirming === app.id);
           return (
-            <div className="row accounts-row" key={row.id} data-sign-in-account={row.id}>
+            <div
+              className="row accounts-row"
+              key={identity.id}
+              data-github-identity={identity.id}
+              data-sign-in-account={cli?.id}
+              data-github-connection={app?.id}
+            >
               <div className="row-main">
                 <GitHubIcon />
                 <div className="row-label">
                   <div className="accounts-title-line">
-                    <span className="row-title">{row.name}</span>
-                    {githubCliRows.length > 1 && row.default && row.signedIn ? (
+                    <span className="row-title">{identity.login}</span>
+                    {identities.length > 1 && identity.default ? (
                       <span className="accounts-badge" data-sign-in-default="">
                         {strings.t("signIn.account.default")}
                       </span>
-                    ) : !row.signedIn ? (
+                    ) : cli && !cli.signedIn ? (
                       <span className="accounts-status" data-status="warning">
                         {strings.t("signIn.account.signedOut")}
                       </span>
                     ) : null}
                   </div>
-                  {meta && <div className="row-help">{meta}</div>}
+                  {grants.length > 0 && (
+                    <div className="row-help" data-github-grants="">
+                      {grants.join(" · ")}
+                    </div>
+                  )}
+                  {confirmingThis && github && <output className="row-help">{github.confirm}</output>}
                 </div>
                 <div className="row-control accounts-buttons">
-                  {row.signedIn && !row.default && (
-                    <Button
-                      type="button"
-                      className="button"
-                      disabled={waits}
-                      data-sign-in-row-action="use"
-                      onClick={() => signIn.gesture(ACCOUNT_ACTIONS.switch, row)}
-                    >
-                      {strings.t("signIn.account.use")}
-                    </Button>
-                  )}
-                  {row.signedIn ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="button accounts-ghost-btn"
-                      disabled={waits}
-                      data-sign-in-row-action="signOut"
-                      onClick={() => signIn.gesture(ACCOUNT_ACTIONS.signOut, row)}
-                    >
-                      {strings.t("signIn.account.signOut")}
-                    </Button>
+                  {confirmingThis && app && github ? (
+                    <>
+                      <Button
+                        danger
+                        type="button"
+                        className="button danger"
+                        data-github-action="confirm-disconnect"
+                        disabled={github.busy}
+                        onClick={() => {
+                          setConfirming(null);
+                          void store.runAccounts({ action: "githubDisconnect", account: app.id });
+                        }}
+                      >
+                        {github.disconnect}
+                      </Button>
+                      <Button type="button" className="button" onClick={() => setConfirming(null)}>
+                        {github.cancel}
+                      </Button>
+                    </>
                   ) : (
-                    <Button
-                      type="button"
-                      className="button"
-                      disabled={waits}
-                      data-sign-in-row-action="signIn"
-                      onClick={() => startCliSignIn(row.id)}
-                    >
-                      {strings.t("signIn.account.signIn")}
-                    </Button>
-                  )}
-                  {!row.builtin && (
-                    <Button
-                      type="button"
-                      danger
-                      variant="ghost"
-                      className="button accounts-ghost-danger"
-                      disabled={waits}
-                      data-sign-in-row-action="remove"
-                      onClick={() => signIn.gesture(ACCOUNT_ACTIONS.remove, row)}
-                    >
-                      {strings.t("signIn.account.remove")}
-                    </Button>
+                    <>
+                      {primary && (
+                        <Button
+                          type="button"
+                          className="button"
+                          disabled={waits}
+                          data-sign-in-row-action={primary.id}
+                          onClick={primary.run}
+                        >
+                          {primary.title}
+                        </Button>
+                      )}
+                      {more.length > 0 && (
+                        <Menu>
+                          <MenuButton
+                            className="ui-btn accounts-more"
+                            variant="ghost"
+                            size="sm"
+                            aria-haspopup="menu"
+                            label={t("settingsPage.github.more", identity.login)}
+                            data-menu={`github-${identity.id}`}
+                            aria-disabled={waits || undefined}
+                          >
+                            <Icon name="ellipsis" />
+                          </MenuButton>
+                          <MenuPopup align="end">
+                            {more.map((item, index) => (
+                              <Fragment key={item.id}>
+                                {item.danger && index > 0 && <MenuSeparator />}
+                                <MenuItem
+                                  data-value={item.id}
+                                  disabled={Boolean(waits)}
+                                  destructive={item.danger}
+                                  onSelect={item.run}
+                                >
+                                  {item.title}
+                                </MenuItem>
+                              </Fragment>
+                            ))}
+                          </MenuPopup>
+                        </Menu>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -253,32 +305,127 @@ export function GitHubAccountsCard({ signIn }: { signIn: SettingsSignIn }) {
           );
         })}
 
-        <div className="row accounts-row accounts-row-action" data-sign-in-add="github">
-          <div className="row-main">
-            <div className="row-label">
-              <div className="row-title">GitHub CLI</div>
-              <div className="row-help">{cliDetail}</div>
+        {hideCli ? (
+          github && (signedOutOfCmux || canInstallApp) && (
+            <div className="row accounts-row accounts-row-action" data-github-app="">
+              <div className="row-main">
+                <div className="row-label">
+                  {identities.length === 0 && <div className="row-title">GitHub App</div>}
+                  <div className="row-help">{github.detail}</div>
+                </div>
+                <div className="row-control accounts-buttons">
+                  {signedOutOfCmux ? (
+                    <Button
+                      type="button"
+                      className="button accounts-primary-btn"
+                      data-github-action="sign-in"
+                      disabled={github.busy}
+                      onClick={() => void store.runAccounts({ action: "signIn" })}
+                    >
+                      {github.signIn}
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="button accounts-connect-btn"
+                      data-github-action="connect"
+                      disabled={github.busy}
+                      onClick={installApp}
+                    >
+                      {github.connect}
+                      <ExternalArrow />
+                    </Button>
+                  )}
+                </div>
+              </div>
             </div>
-            <div className="row-control accounts-buttons">
-              <Button
-                type="button"
-                variant="ghost"
-                className="button accounts-connect-btn"
-                data-github-action="cli-sign-in"
-                data-sign-in-row-action="add"
-                disabled={Boolean(signIn.running)}
-                onClick={() => startCliSignIn(null)}
-              >
-                {cliLabel}
-              </Button>
+          )
+        ) : (
+          <>
+          <div className="row accounts-row accounts-row-action" data-sign-in-add="github">
+            <div className="row-main">
+              <div className="row-label">
+                {identities.length === 0 && (
+                  <div className="row-title" data-github-empty="">
+                    {t("settingsPage.github.empty")}
+                  </div>
+                )}
+                <div className="row-help">
+                  {signedOutOfCmux && github ? github.detail : t("settingsPage.github.add.detail")}
+                </div>
+              </div>
+              <div className="row-control accounts-buttons">
+                <Menu>
+                  <MenuButton
+                    className="ui-btn button accounts-connect-btn"
+                    variant="ghost"
+                    aria-haspopup="menu"
+                    data-menu="github-add"
+                    disabled={Boolean(signIn.running)}
+                  >
+                    {t("settingsPage.github.add")}
+                  </MenuButton>
+                  <MenuPopup align="end">
+                    <MenuItem
+                      data-value="cli"
+                      subtitle={t("settingsPage.github.add.cliDetail")}
+                      onSelect={() => startCliSignIn(null)}
+                    >
+                      {t("settingsPage.github.add.cli")}
+                    </MenuItem>
+                    {github && (
+                      <MenuItem
+                        data-value="app"
+                        disabled={!canInstallApp}
+                        subtitle={signedOutOfCmux ? github.detail : t("settingsPage.github.add.appDetail")}
+                        onSelect={installApp}
+                      >
+                        {t("settingsPage.github.add.app")}
+                      </MenuItem>
+                    )}
+                  </MenuPopup>
+                </Menu>
+              </div>
             </div>
+            {showNewSignIn && running && (
+              <div className="accounts-body accounts-body-flush">
+                <DeviceSignInCard family="github" view={running.view} look="inline" {...signIn.card} />
+              </div>
+            )}
           </div>
-          {showNewSignIn && running && (
-            <div className="accounts-body accounts-body-flush">
-              <DeviceSignInCard family="github" view={running.view} look="inline" {...signIn.card} />
+
+            <div className="row accounts-row accounts-row-action" data-github-cloud-summary="">
+              <div className="row-main">
+                <div className="row-label">
+                  <div className="accounts-title-line">
+                    <span className="row-title">Cloud</span>
+                    <span
+                      className="accounts-status"
+                      data-status={cloudSummary.active ? "success" : undefined}
+                      data-github-cloud-mode={mode}
+                    >
+                      {cloudSummary.badge}
+                    </span>
+                  </div>
+                  <div className="row-help">{cloudSummary.detail}</div>
+                </div>
+                <div className="row-control accounts-buttons">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="button accounts-connect-btn"
+                    data-github-action="cloud-settings"
+                    onClick={() => void router.history.push(`/settings/cloud?focus=${CLOUD_USE_MY_GITHUB_LOGIN_KEY}`)}
+                  >
+                    Cloud settings
+                  </Button>
+                </div>
+              </div>
             </div>
-          )}
-        </div>
+          </>
+        )}
+        {footer}
       </div>
     </section>
   );

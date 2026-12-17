@@ -46,7 +46,7 @@ public nonisolated protocol AgentPaneHostProviding: Sendable {
     /// The acpmux whose socket is `socket`, for an answer the host gives itself on the person's
     /// behalf (``AgentPaneAskAnswer``): nil when this host's daemon listens elsewhere, or it has none.
     func answerEnvironment(socket: String) async -> AcpmuxEnvironment?
-    /// Forwards a Cloud repository action on this host's authenticated daemon connection.
+    /// Sends a cmux-tui Cloud repository action on the owning daemon connection.
     func cloudRepository(method: String, params: [String: any Sendable], timeout: Duration?) async throws -> Data
 }
 
@@ -81,7 +81,7 @@ extension AgentPaneHostProviding {
     public func answerEnvironment(socket: String) async -> AcpmuxEnvironment? { nil }
 
     public func cloudRepository(method: String, params: [String: any Sendable], timeout: Duration?) async throws -> Data {
-        throw AgentSessionRemoteError(code: "cloud_repo.unavailable", message: "Cloud repository service unavailable.")
+        throw AgentSessionRemoteError(code: "remote.unsupported", message: "Cloud repository actions are unavailable")
     }
 
     /// Hosts without a daemon take no files.
@@ -196,7 +196,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
     /// a handoff runs; it keeps two Restart acpmux from stopping two daemons.
     private let daemons: AcpmuxLocalDaemons
     /// Stops this app's own daemon for ``restartOutdatedAcpmux(sessionId:)``; one per host.
-    private let daemonStop = AcpmuxDaemonStop()
+    private let daemonStop = AcpmuxDaemonStop(); nonisolated let tcpSocketScans = AcpmuxServerPeer.TCPSocketScanCache()
     /// Gets this Mac's approver key to each daemon this host connects (``AgentPanePeerApprover``); nil: none.
     private let peerApprover: AgentPanePeerApprover?
     /// Whether a lookup waits for this launch's build-home adoption (``AcpmuxAdoptionGate``; a stand-in in tests).

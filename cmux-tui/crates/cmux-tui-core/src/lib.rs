@@ -55,6 +55,7 @@ pub(crate) mod workspace_delta;
 pub use cmux_tui_cloud_conversations as cloud_conversations;
 mod chat_mark_error;
 pub mod chief_brains;
+pub mod chief_policy;
 mod chief_registry;
 mod client_public_id;
 mod clients_port;
@@ -99,6 +100,7 @@ pub mod tool_packs;
 /// The image paste spool; the cmux-tui-image-paste crate, re-exported at the old path.
 #[cfg(unix)]
 use cmux_tui_image_paste::image_paste;
+mod input_ids;
 mod journal_checkpoint;
 mod journal_hooks;
 mod journal_ingress;
@@ -153,13 +155,13 @@ mod shell_integration;
 #[cfg(unix)]
 mod shell_runs;
 mod shell_state;
-pub mod startup_timings;
+pub use cmux_startup_timings as startup_timings;
 use cmux_tui_util::short_id;
 mod sidebar_resource;
 pub mod sizing_policy;
 mod state;
 pub mod store_schemas;
-pub mod wait_pattern;
+pub use cmux_terminal_find::wait_pattern;
 use cmux_tui_util::stream_interrupt;
 #[cfg(unix)]
 mod holder_runtime;

@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextBrowser
 import CmuxNextCompat
+import CmuxNextDesign
 
 /// What the Markdown omnibar asks of its tab's owner (``FilePageService``).
 struct MarkdownOmnibarActions {
@@ -111,13 +112,13 @@ final class MarkdownOmnibarBar: NSView {
             actions.returnFocus()
             actions.open(url, nil)
         case .didEndEditing(.open(let url, let disposition)):
-            actions.returnFocus()
+            toolbar.addressBar.showPageURL(); actions.returnFocus()
             actions.open(url, disposition)
+        case .didOpenInBackground(let url): actions.open(url, .newBackgroundTab)
         case .didEndEditing(.cancel), .didEndEditing(.keyword), .didEndEditing(.switchToTab):
             toolbar.addressBar.showPageURL()
             actions.returnFocus()
-        case .didBeginEditing, .didEndEditing(.blur):
-            break
+        case .didBeginEditing, .didEndEditing(.blur), .didEnterKeywordInBackground: break
         }
     }
 
@@ -125,7 +126,8 @@ final class MarkdownOmnibarBar: NSView {
 
     private func popUpShareMenu() {
         let anchor = toolbar.addressBar.pageInfoAnchor
-        shareMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.maxY + 4), in: anchor)
+        let menu = shareMenu()
+        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: anchor, gap: PopupPlacement.defaultGap), in: anchor)
     }
 
     /// The Share menu (design section 4): path, GitHub link, local live link, Finder, and the

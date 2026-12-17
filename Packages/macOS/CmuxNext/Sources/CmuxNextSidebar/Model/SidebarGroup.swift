@@ -42,21 +42,26 @@ public nonisolated struct SidebarGroup: Identifiable, Hashable, Sendable {
     public var members: [SidebarGroupMember] {
         guard !items.isEmpty else { return workspaces.map(SidebarGroupMember.workspace) }
         var after: [WorkspaceID: [SidebarListItem]] = [:]
-        var first: [SidebarListItem] = [], last: [SidebarListItem] = []
-        let present = Set(workspaces.map(\.id))
+        var members: [SidebarGroupMember] = []
+        members.reserveCapacity(workspaces.count + items.count)
         for entry in items {
-            if let anchor = entry.after {
-                if present.contains(anchor) { after[anchor, default: []].append(entry.item) } else { last.append(entry.item) }
-            } else {
-                first.append(entry.item)
-            }
+            if let anchor = entry.after { after[anchor, default: []].append(entry.item) }
+            else { members.append(.item(entry.item)) }
         }
-        var members = first.map(SidebarGroupMember.item)
+        // Only remember anchors that occur in the group, not every workspace ID.
+        var placed: Set<WorkspaceID> = []
         for workspace in workspaces {
             members.append(.workspace(workspace))
-            members += (after[workspace.id] ?? []).map(SidebarGroupMember.item)
+            if let anchored = after[workspace.id] {
+                placed.insert(workspace.id)
+                for item in anchored { members.append(.item(item)) }
+            }
         }
-        return members + last.map(SidebarGroupMember.item)
+        // Missing anchors follow the workspace rows in the original item order.
+        for entry in items {
+            if let anchor = entry.after, !placed.contains(anchor) { members.append(.item(entry.item)) }
+        }
+        return members
     }
 
     /// Sets `workspaces` and `items` so `members` reads `members` back.
@@ -174,6 +179,32 @@ public nonisolated struct SidebarGroup: Identifiable, Hashable, Sendable {
         if waiting { return .waiting }
         if success { return .success }
         return collapsed && loading ? loadingActivity : .idle
+    }
+
+    /// Whether a collapsed group has both active loading/work and an unread or done member (with no
+    /// stronger error or waiting state), so its header can draw the combined `SidebarBusyUnreadMark`.
+    public func hasBusyAndUnread(collapsed: Bool) -> Bool {
+        guard collapsed else { return false }
+        var success = false
+        var loading = false
+        for workspace in workspaces {
+            switch workspace.activity {
+            case .error, .waiting:
+                return false
+            case .busy, .working:
+                loading = true
+            case .success:
+                success = true
+            case .idle, .paused:
+                break
+            }
+            switch workspace.unread {
+            case .none: break
+            case .dot: success = true
+            case let .count(n): if n > 0 { success = true }
+            }
+        }
+        return success && loading
     }
 
     /// Strongest activity among children, shown on a collapsed group header

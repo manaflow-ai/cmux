@@ -12,6 +12,7 @@ const READ: &[&str] = &[
     "auth.sso_required",
     "auth.unauthenticated",
     "client.too_old",
+    "owner.timed_out",
     "owner.unreachable",
     "selector.not_found",
     "validation.invalid",
@@ -25,6 +26,7 @@ const MUTATION: &[&str] = &[
     "auth.unauthenticated",
     "client.too_old",
     "idempotency.conflict",
+    "owner.timed_out",
     "owner.unreachable",
     "revision.conflict",
     "validation.invalid",
@@ -36,6 +38,7 @@ const LINK_TOKEN: &[&str] = &[
     "auth.sso_required",
     "auth.unauthenticated",
     "client.too_old",
+    "owner.timed_out",
     "owner.unreachable",
     "validation.invalid",
 ];
@@ -56,20 +59,6 @@ const OPS: &[(&str, &[&str], &[&str])] = &[
         "cloud.machine.create",
         MUTATION,
         &[
-            "cloud.machine.not_found",
-            "cloud.no_snapshot_configured",
-            "cloud.plan.required",
-            "cloud.quota.exceeded",
-            "cloud.rate_limited",
-            "cloud.size.locked",
-            "cloud.snapshot.not_found",
-        ],
-    ),
-    (
-        "cloud.machine.place",
-        MUTATION,
-        &[
-            "cloud.environment.not_found",
             "cloud.machine.not_found",
             "cloud.no_snapshot_configured",
             "cloud.plan.required",
@@ -262,7 +251,6 @@ const APPROVAL: &[&str] =
 /// `CLOUD_APPROVAL_OPS`).
 const APPROVAL_OPS: &[&str] = &[
     "cloud.machine.create",
-    "cloud.machine.place",
     "cloud.machine.resize",
     "cloud.machine.delete",
     "cloud.snapshot.create",
@@ -276,7 +264,6 @@ const APPROVAL_OPS: &[&str] = &[
 /// Ops whose provider call can fail for now or be cut off.
 const PROVIDER_OPS: &[&str] = &[
     "cloud.machine.create",
-    "cloud.machine.place",
     "cloud.machine.start",
     "cloud.machine.pause",
     "cloud.machine.resize",
@@ -301,7 +288,6 @@ const VM_LIMIT: &[&str] = &["cloud.quota.vm_limit"];
 /// Ops that start a machine for a member, which the spending cap refuses.
 const SPEND_CAP_OPS: &[&str] = &[
     "cloud.machine.create",
-    "cloud.machine.place",
     "cloud.machine.start",
     "cloud.snapshot.restore",
     "cloud.environment.build",
