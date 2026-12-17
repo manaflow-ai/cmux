@@ -40,18 +40,7 @@ enum GlobalSearchPage {
                       labels: GlobalSearchStrings.labels, openOrder: openOrder)
     }
 
-    static func items(_ hits: [GlobalSearchCorpus.Hit], limited: Bool, unreadable: Int,
-                      chatHits: [GlobalSearchChatHit] = [], words: [String],
-                      byTab: [String: Tab], reading: Bool = false, reveal: @escaping Reveal,
-                      revealChat: RevealChat? = nil,
-                      openChat: @escaping @MainActor (GlobalSearchChatHit.Target) -> Void = { _ in },
-                      done: @escaping @MainActor () -> Void) -> [PaletteItem] {
-        GlobalSearchChatSource.items(hits, limited: limited, unreadable: unreadable, chatHits: chatHits, words: words,
-                                     byTab: openTabs(byTab, reveal: reveal, revealChat: revealChat),
-                                     labels: GlobalSearchStrings.labels, reading: reading, openChat: openChat, done: done)
-    }
-
-    private static func openTabs(_ byTab: [String: Tab], reveal: @escaping Reveal,
+    static func openTabs(_ byTab: [String: Tab], reveal: @escaping Reveal,
                                  revealChat: RevealChat?) -> [String: GlobalSearchChatSource.OpenTab] {
         let showChat: RevealChat = revealChat ?? { located, _ in reveal(located, nil) }
         return byTab.mapValues { tab in
@@ -77,8 +66,6 @@ enum GlobalSearchStrings {
     static var show: String { text("globalSearch.show", "Show") }
     static var copyLine: String { text("globalSearch.copyLine", "Copy Line") }
     static var noMatches: String { text("globalSearch.noMatchesAnywhere", "No matches") }
-    static var pageText: String { text("globalSearch.origin.page", "Page") }
-    static var fileText: String { text("globalSearch.origin.file", "File") }
     static var noTabs: String { text("globalSearch.noTabs", "No tabs to search") }
     static func limited(_ count: Int) -> String { String(format: text("globalSearch.limited", "First %lld matches"), count) }
     static func unreadable(_ count: Int) -> String { String(format: text("globalSearch.unreadable", "Terminals not read: %lld"), count) }
@@ -86,6 +73,6 @@ enum GlobalSearchStrings {
     static func agentName(_ harness: String) -> String { GlobalSearchChatSource.agentName(harness) }
     static var labels: GlobalSearchChatSource.Labels {
         GlobalSearchChatSource.Labels(prompt: prompt, show: show, copyLine: copyLine, noMatches: noMatches,
-                                      pageText: pageText, fileText: fileText, limited: limited, unreadable: unreadable, matches: matches)
+                                      limited: limited, unreadable: unreadable, matches: matches)
     }
 }

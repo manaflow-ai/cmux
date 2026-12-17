@@ -77,7 +77,7 @@ struct GlobalSearchScopesTests {
         #expect(rows.count == 1)
         #expect(row.title == "Enterprise includes SSO and audit logs")
         #expect(row.subtitle?.hasPrefix("Research") == true)
-        #expect(row.subtitle?.hasSuffix(" · " + GlobalSearchStrings.pageText) == true)
+        #expect(row.subtitle?.hasSuffix(" · " + GlobalSearchStrings.labels.pageText) == true)
         #expect(row.symbol == "globe")
         Self.run(row)
         #expect(needle == "SSO")

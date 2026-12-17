@@ -81,7 +81,7 @@ public struct GlobalSearchChatSource {
         public let matches: @MainActor @Sendable (Int) -> String
 
         public init(prompt: String, show: String, copyLine: String, noMatches: String,
-                    pageText: String = "Page", fileText: String = "File",
+                    pageText: String? = nil, fileText: String? = nil,
                     limited: @escaping @MainActor @Sendable (Int) -> String,
                     unreadable: @escaping @MainActor @Sendable (Int) -> String,
                     matches: @escaping @MainActor @Sendable (Int) -> String) {
@@ -89,8 +89,8 @@ public struct GlobalSearchChatSource {
             self.show = show
             self.copyLine = copyLine
             self.noMatches = noMatches
-            self.pageText = pageText
-            self.fileText = fileText
+            self.pageText = pageText ?? PaletteStrings.globalSearchPage
+            self.fileText = fileText ?? PaletteStrings.globalSearchFile
             self.limited = limited
             self.unreadable = unreadable
             self.matches = matches

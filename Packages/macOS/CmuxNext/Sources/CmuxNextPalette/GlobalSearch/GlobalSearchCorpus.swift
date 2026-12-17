@@ -1,3 +1,4 @@
+package import CmuxNextDaemon
 import Foundation
 
 /// What Search All Windows looks through, read once when it opens: every
@@ -80,6 +81,14 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
     package static func ordered<T>(_ items: [T], first: String?, id: (T) -> String) -> [T] {
         guard let first else { return items }
         return items.filter { id($0) == first } + items.filter { id($0) != first }
+    }
+
+    /// The text a title match looks in: the tab's shown title, its workspace's name, and a
+    /// browser's address. Not a terminal's folder (the shown title of one its shell has not
+    /// titled): one folder word would match every terminal opened there.
+    @MainActor package static func titleText(_ title: String, of tab: TabModel, in workspace: WorkspaceModel) -> String {
+        let name = tab.agentSession == nil && (tab.kind == .pty || tab.kind == .remoteTerminal) ? tab.displayTitle : title
+        return [name, workspace.displayName, tab.kind == .browser ? tab.url : nil].compactMap { $0 }.joined(separator: " ")
     }
 
     /// A tab row's symbol: a browser's globe, a chat's bubble, a file tab's page, else a terminal.
