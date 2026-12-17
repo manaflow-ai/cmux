@@ -563,13 +563,63 @@ test("Cmd+Down / End on document.body jump to latest and wheel-down at the botto
     expect(following).toBe(true);
     expect(scroller().scrollTop).toBe(latest);
 
-    // Release follow while staying within REENGAGE_END_THRESHOLD (at bottom), then wheel down with 0 scroll delta.
+    // Release follow just above the end, come back to it, then wheel down with 0 scroll delta: following
+    // resumes only at the end itself (REACHED_END_TOLERANCE).
     await act(async () => {
       scroller().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
       scroller().scrollTop = latest - 6;
       scroller().dispatchEvent(new dom.window.Event("scroll"));
     });
     expect(following).toBe(false);
+    await act(async () => {
+      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 20, bubbles: true }));
+    });
+    expect(following).toBe(false);
+    await act(async () => {
+      scroller().scrollTop = latest;
+      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 20, bubbles: true }));
+    });
+    expect(following).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("scrolled up, a scroll to the end the reader did not make never turns following back on", async () => {
+  const rows = turnView(turnsOf(16), new Set());
+  let following = true;
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          streams
+          sessionId="layout-moves-to-end"
+          rows={rows}
+          onFollowingChange={(value) => (following = value)}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+    const latest = scrollerEnd(scroller());
+    await act(async () => {
+      scroller().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
+      scroller().scrollTop = 100;
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    expect(following).toBe(false);
+    // Layout changes (a row resized above the view, the browser's scroll anchoring) move the offset down
+    // with no wheel or key from the reader, the last of them to the end.
+    for (const top of [300, latest]) {
+      await act(async () => {
+        scroller().scrollTop = top;
+        scroller().dispatchEvent(new dom.window.Event("scroll"));
+      });
+    }
+    expect(following).toBe(false);
+    // The reader's own wheel down at the end does turn it back on.
     await act(async () => {
       scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 20, bubbles: true }));
     });

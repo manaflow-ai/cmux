@@ -39,7 +39,7 @@ await requireBrowserLane("agent-pane-scroll-up-never-snaps-browser.test.ts", asy
   let pane: Awaited<ReturnType<typeof papercutPane>> | undefined;
   beforeAll(async () => {
     browser = await chromium.launch({ headless: true });
-    pane = await papercutPane(() => browser!, { turns: 50, running: true });
+    pane = await papercutPane(() => browser!, { turns: 50, running: true, ready: "[data-row-id]", readyNewest: true });
   });
   afterAll(async () => {
     await pane?.close();
@@ -226,8 +226,9 @@ await requireBrowserLane("agent-pane-scroll-up-never-snaps-browser.test.ts", asy
         ["trackpad", -3, 50],
         ["mouse", -24, 16],
       ] as const) {
-        await page.mouse.wheel(0, 400);
-        await paints(page, 4);
+        // Back at the latest row (End), so each pass starts following the working turn.
+        await page.keyboard.press("End");
+        await paints(page, 30);
         await frames(page);
         for (let n = 0; n < steps; n++) {
           await page.mouse.wheel(0, step);
