@@ -111,11 +111,17 @@ public nonisolated struct SidebarRegionLayout: Hashable, Sendable {
     public static func make(sections: [LayoutSection], width: CGFloat, look: SectionsLookVariant,
                             collapsed: Set<LayoutSectionID>, metrics m: SidebarRegionMetrics,
                             labelWidths: [LayoutItemID: CGFloat] = [:], appHeights: [LayoutSectionID: CGFloat] = [:],
-                            iconWidths: [LayoutItemID: CGFloat] = [:]) -> SidebarRegionLayout {
+                            iconWidths: [LayoutItemID: CGFloat] = [:],
+                            memo: SidebarRegionLayoutMemo? = nil) -> SidebarRegionLayout {
+        let key = SidebarRegionLayoutMemo.Key(sections: sections, width: width, look: look, collapsed: collapsed, metrics: m,
+                                              labelWidths: labelWidths, appHeights: appHeights, iconWidths: iconWidths)
+        if let hit = memo?.layout(for: key) { return hit }
         let request = RustSidebarRegion.Request(sections: sections, width: width, look: look, collapsed: collapsed, metrics: m,
                                                 labelWidths: labelWidths, appHeights: appHeights, iconWidths: iconWidths)
         guard let reply = RustSidebarClient.call(RustSidebarRegion.layoutOp, request, as: RustSidebarRegion.Reply.self) else { return .empty }
-        return reply.layout.swiftValue
+        let layout = reply.layout.swiftValue
+        memo?.store(layout, for: key)
+        return layout
     }
 
     /// A tiles section sits on its own card in every look, and every section does in the card look.

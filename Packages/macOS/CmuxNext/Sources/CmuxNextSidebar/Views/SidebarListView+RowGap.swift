@@ -32,7 +32,7 @@ extension SidebarListViewComponents {
             var rows: SidebarRowGap?
             if let row = displayed.row(for: .block(gap.section)), let base = drag.blockBases[gap.section],
                let content = blockContent(gap.section, includeGap: true) {
-                let layout = SidebarRegionView.layout(of: content, width: bounds.width)
+                let layout = SidebarRegionView.layout(of: content, width: bounds.width, memo: regionLayouts)
                 for slot in layout.rows {
                     guard case let .item(id, _) = slot.kind, id == SidebarListBlocks.gapID else { continue }
                     // The block's items end above its bottom padding (none today: no block keeps a gap under it).

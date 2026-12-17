@@ -189,7 +189,7 @@ extension SidebarListViewComponents {
               let row = layout.row(for: .block(section)) else { return nil }
         // The block's region lays out at the row's origin (`SidebarBlockRowView`).
         let frame = blockContent(section, includeGap: false).flatMap { content in
-            SidebarRegionView.layout(of: content, width: bounds.width).rows.first { $0.kind.itemID == item }?.frame
+            SidebarRegionView.layout(of: content, width: bounds.width, memo: regionLayouts).rows.first { $0.kind.itemID == item }?.frame
         }
         return layout.revealExtent(id: id, row: .block(section), span: frame.map { (row.y + $0.minY, $0.height) }, height: height)
     }

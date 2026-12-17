@@ -261,7 +261,7 @@ extension SidebarListViewComponents {
         }
         func hasBlock(_ section: SidebarSection) -> Bool {
             guard let id = docID(section), let content = blocks?.content(id, hiding: blockHidden, gap: nil) else { return false }
-            return SidebarRegionView.layout(of: content, width: bounds.width).height > 0
+            return SidebarRegionView.layout(of: content, width: bounds.width, memo: regionLayouts).height > 0
         }
         guard index > 0, listsNoRows(sections[index - 1]), hasBlock(sections[index - 1]) else { return nil }
         return docID(sections[index - 1])
@@ -285,7 +285,7 @@ extension SidebarListViewComponents {
     /// (its final frame, not its animated one): the shape a card morphs to.
     func blockSlotFrame(_ gap: SidebarBlockGap) -> NSRect? {
         guard let row = displayed.row(for: .block(gap.section)), let content = blockContent(gap.section, includeGap: true) else { return nil }
-        let layout = SidebarRegionView.layout(of: content, width: bounds.width)
+        let layout = SidebarRegionView.layout(of: content, width: bounds.width, memo: regionLayouts)
         let slot = layout.rows.first { row in
             switch row.kind {
             case let .tile(id, _), let .chip(id, _), let .item(id, _): id == SidebarListBlocks.gapID
@@ -338,7 +338,7 @@ extension SidebarListViewComponents {
         var frames: [String: [SidebarRegionRow]] = [:]
         for id in blocks.sections.keys {
             guard let content = blockContent(id, includeGap: true) else { continue }
-            frames[id] = SidebarRegionView.layout(of: content, width: bounds.width).rows
+            frames[id] = SidebarRegionView.layout(of: content, width: bounds.width, memo: regionLayouts).rows
         }
         return frames
     }
@@ -349,7 +349,7 @@ extension SidebarListViewComponents {
         var heights: [String: CGFloat] = [:]
         for id in blocks.sections.keys {
             guard let content = blockContent(id, includeGap: includeGap) else { continue }
-            heights[id] = SidebarRegionView.layout(of: content, width: bounds.width).height
+            heights[id] = SidebarRegionView.layout(of: content, width: bounds.width, memo: regionLayouts).height
         }
         return heights
     }
@@ -415,7 +415,7 @@ extension SidebarListViewComponents {
         guard let blocks else { return [:] }
         var bases: [String: SidebarRegionLayout] = [:]
         for id in blocks.sections.keys {
-            if let content = blockContent(id, includeGap: false) { bases[id] = SidebarRegionView.layout(of: content, width: bounds.width) }
+            if let content = blockContent(id, includeGap: false) { bases[id] = SidebarRegionView.layout(of: content, width: bounds.width, memo: regionLayouts) }
         }
         return bases
     }

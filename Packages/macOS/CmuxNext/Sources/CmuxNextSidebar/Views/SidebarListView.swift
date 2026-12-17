@@ -4,7 +4,6 @@ import CmuxNextWakeups
 import CmuxVisibleRows
 import QuartzCore
 /// Scrollable document view that renders the sidebar tree.
-///
 /// Why a custom layer-backed list instead of NSOutlineView: the drag we want
 /// (lifted live row, springs on every sibling, a gap that opens in the target
 /// container, group-header highlight, a pill that glides between rows) needs
@@ -29,6 +28,7 @@ final class SidebarListView: NSView {
     var spliceBase: (revision: UInt64, options: SidebarLayoutOptions)?
     /// The spaces the person left, each as the list drew it: a space shown again lays out no row (`SidebarSpacePage`).
     var spacePages = SidebarSpacePages()
+    let regionLayouts = SidebarRegionLayoutMemo() // the blocks' region layouts, shared with each block row's region
     /// The rows the apply running now splices in, takes out and moves (`spliceInsertion`, `spliceRemoval`,
     /// `spliceEdits`; none for `spliceHeights`): its only change, no other row added or removed.
     var splice: SidebarListSplice?

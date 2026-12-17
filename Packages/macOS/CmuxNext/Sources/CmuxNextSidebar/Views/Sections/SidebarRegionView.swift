@@ -93,6 +93,7 @@ final class SidebarRegionView: NSView {
         }
     }
 
+    private let ownLayouts = SidebarRegionLayoutMemo() // the layouts a band made; a list block's are its list's
     private(set) var layoutResult = SidebarRegionLayout.empty
     private(set) var content: Content?
     /// The selected top item (`SidebarModel.selectedItem`), drawn active. Kept out of `Content`:
@@ -171,7 +172,7 @@ final class SidebarRegionView: NSView {
         }
         SidebarPerfCounters.add(.bandUpdates)
         let shown = displayed(content)
-        let result = Self.layout(shown, width: width, meter: listWork)
+        let result = Self.layout(of: shown, width: width, meter: listWork, memo: docList?.regionLayouts ?? ownLayouts)
         guard content != self.content || result != layoutResult else {
             self.width = width
             if appViewsReplaced(shown) { apply(shown) }
@@ -211,15 +212,10 @@ final class SidebarRegionView: NSView {
         self.content = content
         self.width = width
         let shown = displayed(content)
-        layoutResult = Self.layout(shown, width: width, meter: listWork)
+        layoutResult = Self.layout(of: shown, width: width, meter: listWork, memo: docList?.regionLayouts ?? ownLayouts)
         springsFrames = true
         apply(shown)
         springsFrames = false
-    }
-
-    /// The layout of `content` at `width` (a list block's height and hit test).
-    static func layout(of content: Content, width: CGFloat, meter: ListWorkMeter? = nil) -> SidebarRegionLayout {
-        layout(content, width: width, meter: meter)
     }
 
     /// The lines `layout` draws, each keyed: its separators where `drawsLines` (`appearance.borders`), else, in a
@@ -237,7 +233,7 @@ final class SidebarRegionView: NSView {
         guard let content else { return }
         let shown = displayed(content)
         let height = layoutResult.height
-        layoutResult = Self.layout(shown, width: width, meter: listWork)
+        layoutResult = Self.layout(of: shown, width: width, meter: listWork, memo: docList?.regionLayouts ?? ownLayouts)
         if layoutResult.height != height { onHeightChange?() }
         guard animated else { return apply(shown) }
         Motion.sidebar.animate(.move, in: self, {
@@ -266,10 +262,10 @@ final class SidebarRegionView: NSView {
         return shown
     }
 
-    private static func layout(_ content: Content, width: CGFloat, meter: ListWorkMeter? = nil) -> SidebarRegionLayout {
-        SidebarRegionLayout.make(sections: content.sections, width: width, look: content.look,
-                                 collapsed: content.collapsed, metrics: content.metrics,
-                                 labelWidths: labelWidths(content, width: width, meter: meter), appHeights: content.appHeights)
+    /// The layout of `content` at `width` (a list block's height and hit test), from `memo` when it made it already.
+    static func layout(of content: Content, width: CGFloat, meter: ListWorkMeter? = nil, memo: SidebarRegionLayoutMemo? = nil) -> SidebarRegionLayout {
+        SidebarRegionLayout.make(sections: content.sections, width: width, look: content.look, collapsed: content.collapsed, metrics: content.metrics,
+                                 labelWidths: labelWidths(content, width: width, meter: meter), appHeights: content.appHeights, memo: memo)
     }
 
     /// `new`: the view enters the region in this change (`SidebarRegionEnterMotion`): at its slot at once, fading in
