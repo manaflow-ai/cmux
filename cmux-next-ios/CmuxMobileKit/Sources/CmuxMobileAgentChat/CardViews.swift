@@ -162,6 +162,8 @@ public struct QuestionCard: View {
     @State private var forward = true
     @FocusState private var otherFocused: Bool
     @State private var submitted = 0
+    /// The body text's size, for the options' choice marks (`ChoiceMarkSize`).
+    @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 17
     #if DEBUG
     private let director = DemoDirector.shared
     #endif
@@ -288,7 +290,7 @@ public struct QuestionCard: View {
                 Image(systemName: item.multiSelect
                       ? (chosen ? "checkmark.square.fill" : "square")
                       : (chosen ? "checkmark.circle.fill" : "circle"))
-                    .font(.system(size: 20))
+                    .font(.system(size: ChoiceMarkSize.points(bodyPointSize: bodySize)))
                     .foregroundStyle(chosen ? Color.primary : Color.secondary)
                     .contentTransition(.symbolEffect(.replace))
             }

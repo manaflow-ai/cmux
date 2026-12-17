@@ -1425,7 +1425,7 @@ final class FeedOptionRow: UIControl {
         detail.isHidden = option.detail == nil
         detail.attributedText = option.detail
         if let frame = option.detailFrame { detail.frame = frame }
-        symbol.image = UIImage(systemName: option.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 20))
+        symbol.image = UIImage(systemName: option.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: option.symbolSize))
         symbol.tintColor = option.chosen ? .label : .secondaryLabel
         symbol.frame = option.symbolFrame
         accessibilityLabel = option.label.string

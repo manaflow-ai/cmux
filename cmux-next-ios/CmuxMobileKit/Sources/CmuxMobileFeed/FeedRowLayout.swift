@@ -120,6 +120,8 @@ struct FeedRowLayout: @unchecked Sendable {
         var detailFrame: CGRect?
         var symbol: String
         var symbolFrame: CGRect
+        /// The choice mark's point size (`ChoiceMarkSize`: it grows with the text).
+        var symbolSize: CGFloat
         var chosen: Bool
     }
 
@@ -643,7 +645,8 @@ private struct FeedRowBuilder {
         for (index, option) in item.options.enumerated() {
             let chosen = cardState.isChosen(option, in: item)
             let label = attributed(option.label, styles.font(.body))
-            let textWidth = inner - 28 - 8 - 20
+            let mark = ChoiceMarkSize.points(bodyPointSize: styles.font(.body).pointSize)
+            let textWidth = inner - 28 - 8 - mark
             let labelSize = nativeTextSize(label, width: textWidth)
             var detail: NSAttributedString?
             var detailSize = CGSize.zero
@@ -659,7 +662,8 @@ private struct FeedRowBuilder {
                 labelFrame: CGRect(x: 14, y: textTop, width: textWidth, height: labelSize.height), detail: detail,
                 detailFrame: detail.map { _ in CGRect(x: 14, y: textTop + labelSize.height + 2, width: textWidth, height: detailSize.height) },
                 symbol: item.multiSelect ? (chosen ? "checkmark.square.fill" : "square") : (chosen ? "checkmark.circle.fill" : "circle"),
-                symbolFrame: CGRect(x: inner - 14 - 24, y: (height - 24) / 2, width: 24, height: 24), chosen: chosen
+                symbolFrame: CGRect(x: inner - 14 - (mark + 4), y: (height - (mark + 4)) / 2, width: mark + 4, height: mark + 4),
+                symbolSize: mark, chosen: chosen
             ))
             cy += height + 6
         }
