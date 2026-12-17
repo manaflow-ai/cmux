@@ -25,3 +25,7 @@ scripts/ci/ci_process_tree.py
 scripts/check-profanity.py
 scripts/profanity/words.rot13 -> profanity/words.rot13
 scripts/profanity/allowlist.txt -> profanity/allowlist.txt
+# The pre-push hook's cmux-doctor phase runs the doctor from the copy, never the pushed tree's code: its CLI, engine,
+# ratchet and rule policy (a folder entry: its own files), and its packs.
+scripts/cmux-doctor/ -> cmux-doctor
+scripts/cmux-doctor/packs/ -> cmux-doctor/packs

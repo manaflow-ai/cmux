@@ -206,6 +206,12 @@ public final class MobileKeyboardDock: NSObject {
             view.layoutIfNeeded()
             return
         }
+        if UIView.inheritedAnimationDuration > 0 {
+            // In the keyboard's animation: its curve, or a short ease when UIKit sends the keyboard off in
+            // a few frames after a let-go (`MobileKeyboardRelease`).
+            MobileKeyboardRelease.ride { view.layoutIfNeeded() }
+            return
+        }
         // Interruptible: without `.allowUserInteraction` UIKit drops every
         // touch on the views this pass moves until the keyboard settles, so a
         // keyboard key tap followed by a terminal tap waited instead of
