@@ -10,8 +10,8 @@ owner approved the change, and it blocked a flip he had asked for (cmux#55028). 
 check never goes red, needs no approval, and watches only the short list in
 scripts/ci/user-visible-defaults.json. When a pull request changes one of those, it
 writes a `::warning` annotation at the file and line, plus a row in the step summary,
-so the change shows up in review. A pull request that flips a default says why in its
-body, and that body is the record.
+so the change shows up in review. The rule itself ("flip a default only when Leo says
+so") stays in the rulebook, and the PR body quoting him is still the record.
 
 It reads only what it needs at the two commits, so it runs in about a second:
 - settings: the rows in schemas/settings/source/**.json (their `default`)
@@ -187,7 +187,7 @@ def summary(found: list[Flag]) -> str:
     return "\n".join([
         "### User-visible defaults this PR changes",
         "",
-        "A heads-up, not a failure (ask-5ad71ec59c). Say in the PR body why the default changes, quoting the ask if there is one.",
+        "A heads-up, not a failure (ask-5ad71ec59c). Quote Leo's words in the PR body if he asked for it.",
         "",
         "| default | id | old -> new | where |",
         "|---|---|---|---|",
