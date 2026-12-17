@@ -208,6 +208,7 @@ fn delayed_output_publication_keeps_the_persons_scroll_position() {
     let mut parser = local_output::LocalOutput::new(
         Arc::default(),
         Arc::default(),
+        Arc::default(),
         Default::default(),
         #[cfg(unix)]
         None,

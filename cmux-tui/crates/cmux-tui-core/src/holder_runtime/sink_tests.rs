@@ -196,19 +196,48 @@ fn a_detach_ends_the_reader_and_the_wait_without_an_end() {
 
 /// A reopened terminal's seed (and a prologue) is not the shell's
 /// output: a read says how many of its bytes come before the first
-/// holder byte, so first-output marks skip them.
+/// holder byte, so first-output marks skip them, and that they are a
+/// replay, so the parser answers none of their queries. A read never
+/// mixes replay and live output.
 #[test]
 fn a_read_says_how_many_leading_bytes_are_not_holder_output() {
     let sink = HolderSink::new(0);
     sink.prepend(b"replayed screen");
     sink.data(0, b"$ ");
     let mut buf = [0u8; 8];
-    assert_eq!(sink.read(&mut buf), (8, 8), "the seed's first bytes");
+    assert_eq!(sink.read(&mut buf), (8, 8, true), "the seed's first bytes");
     let mut buf = [0u8; 64];
-    assert_eq!(sink.read(&mut buf), (9, 7), "the seed's rest, then the shell's prompt");
-    assert_eq!(&buf[7..9], b"$ ");
+    assert_eq!(sink.read(&mut buf), (7, 7, true), "the seed's rest, never the prompt with it");
+    assert_eq!(&buf[..7], b" screen");
+    assert_eq!(sink.read(&mut buf), (2, 0, false), "the shell's prompt, live");
+    assert_eq!(&buf[..2], b"$ ");
     sink.data(2, b"ls");
-    assert_eq!(sink.read(&mut buf), (2, 0), "only the shell's output");
+    assert_eq!(sink.read(&mut buf), (2, 0, false), "only the shell's output");
+}
+
+/// A restarted daemon re-attaching to a holder terminal gets its ring
+/// from the oldest byte: the bytes up to where the holder listed it are
+/// a replay, read apart from the live output that follows, even inside
+/// one holder frame.
+#[test]
+fn a_reattached_ring_is_replay_up_to_where_the_holder_listed_it() {
+    let sink = HolderSink::new(4);
+    sink.prepend(&[CANCEL]);
+    sink.replay_through(10);
+    sink.data(4, b"old\x1b[c");
+    sink.data(10, b"new");
+    let mut buf = [0u8; 64];
+    assert_eq!(sink.read(&mut buf), (7, 1, true), "the CAN and the ring before the listing");
+    assert_eq!(&buf[..7], b"\x18old\x1b[c");
+    assert_eq!(sink.read(&mut buf), (3, 0, false), "output since is live");
+    assert_eq!(&buf[..3], b"new");
+    // One frame across the listed end: split there.
+    let sink = HolderSink::new(0);
+    sink.replay_through(3);
+    sink.data(0, b"oldnew");
+    assert_eq!(sink.read(&mut buf), (3, 0, true));
+    assert_eq!(sink.read(&mut buf), (3, 0, false));
+    assert_eq!(&buf[..3], b"new");
 }
 
 /// The replay race (holder item 1): a chunk the reader took but has not

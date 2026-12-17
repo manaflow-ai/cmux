@@ -443,6 +443,9 @@ impl HolderService {
             // UTF-8 character the ring dropped the start of.
             sink.prepend(&[super::sink::CANCEL]);
         }
+        // The ring up to where the holder listed it is history: parsed for
+        // the screen, its queries never answered again.
+        sink.replay_through(entry.end);
         link.attach(entry.chan, entry.oldest, sink.clone() as Arc<dyn TerminalSink>)?;
         Ok(Some(self.track(entry.chan, *id, entry.pid, (custody, entry.ring), sink)))
     }

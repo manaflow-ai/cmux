@@ -22,6 +22,9 @@ pub(super) struct LocalOutput {
     pub(super) wake: Option<UnixStream>,
     pub(super) title_changed: Arc<AtomicBool>,
     pub(super) pending_responses: Arc<Mutex<Vec<u8>>>,
+    /// While set, the terminal's `on_pty_write` drops what the parser
+    /// answers: set around the write of a replayed chunk only.
+    replies_muted: Arc<AtomicBool>,
     pub(super) pending_bells: PendingBells,
     #[cfg(unix)]
     pub(super) parsed_sink: Option<Arc<crate::holder_runtime::HolderSink>>,
@@ -47,6 +50,7 @@ impl LocalOutput {
     pub(super) fn new(
         title_changed: Arc<AtomicBool>,
         pending_responses: Arc<Mutex<Vec<u8>>>,
+        replies_muted: Arc<AtomicBool>,
         pending_bells: PendingBells,
         #[cfg(unix)] descriptor: Option<OwnedFd>,
         #[cfg(unix)] wake: Option<UnixStream>,
@@ -55,6 +59,7 @@ impl LocalOutput {
         Self {
             title_changed,
             pending_responses,
+            replies_muted,
             pending_bells,
             #[cfg(unix)]
             descriptor,
@@ -76,6 +81,22 @@ impl LocalOutput {
         pty: &PtySurface,
         read: impl FnOnce(&mut [u8]) -> io::Result<usize>,
     ) -> io::Result<usize> {
+        self.read_chunk(pty, |buf| read(buf).map(|count| (count, false)))
+    }
+
+    /// [`Self::read`] from a source that says whether the chunk is a replay
+    /// of earlier output (`true`: a respawn's seed, a holder prologue, a
+    /// re-attached holder ring). A replayed chunk is parsed like any other,
+    /// but the replies its queries draw (DA1, XTVERSION, CSI 14/16/18 t,
+    /// DECRQM, Kitty graphics, OSC 7501 and color reports, DSR) are dropped
+    /// at the terminal's one reply sink: the program they were for answered
+    /// long ago, and the PTY now runs a shell that would read them as typed
+    /// input (https://github.com/manaflow-ai/cmux/issues/86067).
+    pub(super) fn read_chunk(
+        &mut self,
+        pty: &PtySurface,
+        read: impl FnOnce(&mut [u8]) -> io::Result<(usize, bool)>,
+    ) -> io::Result<usize> {
         let mux = &pty.mux;
         let journal_target = pty.journal_target();
         let mut journal_update =
@@ -87,7 +108,7 @@ impl LocalOutput {
         // 64 KiB stack array stays resident in every reader thread once
         // zeroed, so 1,000 idle terminals kept 64 MB of it (CMUX-571).
         let mut buf = vec![0u8; LOCAL_READ_BYTES];
-        let n = read(&mut buf)?;
+        let (n, replayed) = read(&mut buf)?;
         let read = buf.get(..n).unwrap_or(&buf);
         let output = self.kitty_media.rewrite_borrowed(read, &mut self.kitty_scratch);
         if output.is_empty() {
@@ -123,11 +144,15 @@ impl LocalOutput {
             let (rewritten, notifications) =
                 pty.observe_terminal_output_rewriting_titles(self.shell_marks.titles_mut(), output);
             terminal_notifications = notifications;
+            // Under the terminal lock: no other write to this terminal (a
+            // resize's size report, a live chunk) runs while it is set.
+            self.replies_muted.store(replayed, Ordering::Relaxed);
             let normalized = crate::prompt_mode_reset::write_rewritten_output(
                 &mut term,
                 rewritten,
                 &mut self.shell_marks,
             );
+            self.replies_muted.store(false, Ordering::Relaxed);
             #[cfg(unix)]
             if let Some(sink) = self.parsed_sink.as_ref() {
                 sink.confirm_parsed();
