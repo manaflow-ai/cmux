@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -120,6 +121,59 @@ def findings(sources: Path) -> list[str]:
     return out
 
 
+# A module with no catalog of its own: its `String(localized:)` lookups resolve in the app's bundle, which has no
+# catalog either, so each is English on every phone (2026-12-17: every push banner and button, "Allow once" and
+# "Deny" too, read English on a German phone). These modules had lookups before the rule; the count only falls.
+# Give the module a `Resources/Localizable.xcstrings`, `resources: [.process("Resources")]` and `bundle: .module`.
+UNCATALOGED_LOOKUPS = {
+    "CmuxMobileBrowserStream": 34,
+    "CmuxMobileLive": 80,
+    "CmuxMobileMarkdown": 1,
+    "CmuxMobileRealtime": 8,
+    "CmuxMobileScreenSharing": 19,
+}
+LOOKUP = re.compile(r"String\(localized: ")
+
+
+def lookup_count(module: Path) -> int:
+    """`String(localized:)` calls on the module's code lines (not comments)."""
+    return sum(
+        len(LOOKUP.findall(line))
+        for path in module.rglob("*.swift")
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if not line.strip().startswith("//")
+    )
+
+
+def uncataloged(sources: Path, allowed: dict[str, int] = UNCATALOGED_LOOKUPS) -> list[str]:
+    """A module without a catalog that looks strings up beyond its allowance, or whose allowance is stale."""
+    out: list[str] = []
+    for module in sorted(p for p in sources.iterdir() if p.is_dir()):
+        if any(module.rglob("*.xcstrings")):
+            if module.name in allowed:
+                out.append(f"{module.name}: has a catalog now; remove its UNCATALOGED_LOOKUPS row")
+            continue
+        count, limit = lookup_count(module), allowed.get(module.name, 0)
+        if count > limit:
+            out.append(f"{module.name}: {count} String(localized:) lookups but no catalog (allowed {limit}); add one")
+        elif count < limit:
+            out.append(f"{module.name}: {count} lookups, allowance {limit} is stale; lower it to {count}")
+    return out
+
+
+def test_uncataloged(tmp: Path) -> None:
+    mod = tmp / "CmuxMobileFake"
+    mod.mkdir()
+    (mod / "A.swift").write_text('let a = String(localized: "Deny")\n// String(localized: "x")\n')
+    assert uncataloged(tmp, {}) == ["CmuxMobileFake: 1 String(localized:) lookups but no catalog (allowed 0); add one"]
+    assert uncataloged(tmp, {"CmuxMobileFake": 1}) == []
+    assert "stale" in uncataloged(tmp, {"CmuxMobileFake": 2})[0]
+    (mod / "Resources").mkdir()
+    (mod / "Resources" / "Localizable.xcstrings").write_text("{}")
+    assert uncataloged(tmp, {}) == []
+    assert "remove its" in uncataloged(tmp, {"CmuxMobileFake": 1})[0]
+
+
 def test_patterns() -> None:
     assert bare_lookups('Text("Devices")') == ['Text("Devices")']
     assert bare_lookups('String(localized: "On \\(name)")') == ['String(localized: "On \\(name)")']
@@ -188,7 +242,15 @@ def test_patterns() -> None:
 
 def main() -> int:
     test_patterns()
+    with tempfile.TemporaryDirectory() as tmp:
+        test_uncataloged(Path(tmp))
     found = findings(SOURCES)
+    missing = uncataloged(SOURCES)
+    if missing:
+        print("FAIL: String(localized:) in a module with no catalog of its own stays English on every phone:")
+        for line in missing:
+            print(f"  {line}")
+        return 1
     if found:
         print("FAIL: literal lookups that skip the module's own catalog (pass bundle: .module):")
         for line in found:
