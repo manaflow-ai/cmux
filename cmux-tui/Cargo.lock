@@ -2544,6 +2544,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-install-import"
+version = "0.1.0"
+dependencies = [
+ "cmux-agent-pane-policy",
+ "cmux-config",
+ "plist",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "cmux-intent"
 version = "0.1.0"
 dependencies = [
@@ -3766,6 +3778,7 @@ dependencies = [
  "cmux-host",
  "cmux-host-budget",
  "cmux-install-check",
+ "cmux-install-import",
  "cmux-intent",
  "cmux-json",
  "cmux-layout-reducer",

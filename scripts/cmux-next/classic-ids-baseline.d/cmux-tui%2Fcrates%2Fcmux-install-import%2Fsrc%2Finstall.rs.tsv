@@ -1,0 +1,1 @@
+cmux-tui/crates/cmux-install-import/src/install.rs	com.cmuxterm.app"	3	keep	cmux import (install import): names the release bundle to find that install and read its state, read-only, when the person asks to import from it; never written
