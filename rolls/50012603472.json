@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50012603472",
+  "recorded_at": "2026-12-17T08:50:37Z",
+  "reason": "cmux-tui 182a091071b8 changes the image's cmux-tui (pinned 8f58ee5c6286)",
+  "dry_run": false,
+  "cmux_tui": "182a091071b829d7afa8a7dc6126d7d1a053778a",
+  "fixes": [
+    {
+      "sha": "3b933eb0276cdeb24ff3c4962c45ece4d924ccf6",
+      "mergedAt": "2026-12-17T07:14:57Z",
+      "subject": "acpmux protocol: the registry names the artifact methods its server serves (#85058)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T08:50:37Z",
+    "snapshot_id": "sh-c838fd2abb404fd2911d2c7864d5fccc",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50012603472): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c570c814e8e711d1e4f4aba8e3f4bfe090be64a8",
+    "image": "cloud-native-auto-182a0910-50012603472-1",
+    "revision": "ci-50012603472-1",
+    "at": "2026-12-17T08:50:37Z"
+  },
+  "rolled_back": false
+}
