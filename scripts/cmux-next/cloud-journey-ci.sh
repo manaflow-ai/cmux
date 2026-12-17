@@ -44,6 +44,33 @@ if [ -z "${CMUX_DOGFOOD_STACK_EMAIL:-}" ] || [ -z "${CMUX_DOGFOOD_STACK_PASSWORD
   exit 1
 fi
 phase="${JOURNEY_PHASE:-}"
+# The cmux-platform commit this journey ran against: its machines are created and claimed by the platform behind
+# cloud-api. cmux-platform#3529 (cmux#75518, cmux#75520) deleted every platform-side journey, so this verdict is the
+# only one left on a platform commit; NOW's cloud_deploy_gate reads it from LIVE_TITLE ("Cloud journey live commit",
+# `target=T commit=<sha|unknown>`), the same annotation journey-live.yml wrote. Read before and after the run;
+# `unknown` when they differ (a platform deploy landed mid-run) or health did not answer.
+platform_health() {
+  case "$TARGET" in
+    staging) echo https://cmux-platform-staging.debussy.workers.dev/v1/health ;;
+    prod) echo https://cmux-platform-production.debussy.workers.dev/v1/health ;;
+  esac
+}
+platform_commit() {
+  local url; url="$(platform_health)"
+  [ -n "$url" ] || return 0
+  curl -s -m 10 -o /dev/null -D - "$url" 2>/dev/null | tr -d '\r' \
+    | awk -F': *' 'tolower($1) == "x-cmux-commit" && $2 ~ /^[0-9a-f]+$/ && length($2) == 40 { print $2; exit }' || true
+}
+platform_before=""
+if [ "$phase" != baseline ]; then platform_before="$(platform_commit)"; fi
+platform_live() {
+  [ "$phase" = baseline ] && return 0
+  [ -n "$(platform_health)" ] || return 0
+  local after; after="$(platform_commit)"
+  local commit=unknown
+  if [ -n "$platform_before" ] && [ "$platform_before" = "$after" ]; then commit="$after"; fi
+  echo "::notice title=Cloud journey live commit::target=$TARGET commit=$commit"
+}
 status=0
 regressed=0
 # Set when a failed run's final attempt has a red that is not capacity (cloud-journey.ts --capacity-only): a run the
@@ -226,6 +253,7 @@ if [ -n "${PRODUCT_TEAM:-}" ]; then
   run product-team --team "$PRODUCT_TEAM"
 fi
 if [ "$phase" = baseline ]; then exit 0; fi
+platform_live
 if [ "$regressed" = 1 ]; then verdict regressed; exit 3; fi
 if [ "$status" = 0 ]; then verdict pass; elif [ "$own_red" = 0 ]; then verdict not-run; else verdict red; fi
 exit "$status"

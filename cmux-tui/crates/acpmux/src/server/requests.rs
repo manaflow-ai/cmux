@@ -32,6 +32,7 @@ mod queued;
 mod session_new;
 mod session_open;
 mod session_resources;
+mod shutdown;
 mod signature;
 mod start_reason;
 pub use session_open::FEATURE as SESSION_RESUME_FEATURE;
@@ -3935,29 +3936,7 @@ async fn dispatch_method(
         method::MUX_NATIVE_HISTORY => crate::hub::native_history::handle(hub, &params).await,
         method::MUX_SHUTDOWN => {
             tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: handler");
-            // Stopping the daemon ends what runs at the VM boundary too: the owner's call only
-            // (`hub/vm_boundary.rs`).
-            let control = super::remote_guard::control_of(conn.origin, conn.auth, &params);
-            if !crate::hub::vm_boundary::owner(conn.auth, control, &params)
-                && hub.any_at_vm_boundary()
-            {
-                return Err(RpcError::new(
-                    -32000,
-                    "a chat here runs without the sandbox on its owner's own VM; only the owner's own devices stop this daemon",
-                )
-                .with_data(json!({"reason": "remote.unsandboxed_agent"})));
-            }
-            // The person's own daemon is never stopped by a test runner or a client from a
-            // runner's `_work` or a temp folder (`exe_path::shutdown_refusal`). Only the daemon's
-            // own environment can allow those; nothing a client sends does.
-            let allow = crate::daemon::exe_path::allowed_by_env();
-            if let Some(why) =
-                crate::daemon::exe_path::peer_shutdown_refusal(conn.peer.as_ref(), allow)
-            {
-                tracing::warn!("{why}");
-                return Err(RpcError::new(-32000, why)
-                    .with_data(json!({"reason": "shutdown.refused_client"})));
-            }
+            shutdown::check_target(hub, conn, &params)?;
             // `swapIfReplaced` (the app, for a daemon whose bundle an update replaced): swap to the
             // installed build make-before-break instead of stopping, so this daemon serves until
             // the new one asks for the home, and serves on if it never does. A stop here left

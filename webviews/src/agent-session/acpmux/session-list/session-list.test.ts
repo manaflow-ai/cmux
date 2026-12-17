@@ -2,7 +2,13 @@ import { afterEach, expect, test } from "bun:test";
 import { createLanes, type Lanes, type LanesEnv } from "../schedule";
 import { SessionListHost } from "./host";
 import { listenForSessionList, receiveSessionList, resetSessionListReceiver } from "./receiver";
-import { LIST_MAX_QUESTIONS, SessionListStore } from "./store";
+import {
+  LIST_MAX_QUESTIONS,
+  SessionListStore,
+  type SessionListChange,
+  type SessionListRow,
+  type SessionListSnapshot,
+} from "./store";
 
 type Call = { method: string; params: Record<string, unknown> };
 
@@ -244,4 +250,181 @@ test("page refuses unknown caller fields before posting wire-shaped data", async
   );
   await host.open();
   expect(await host.page("s.request", { cursor: "wire" }, "family")).toEqual({ ok: false, code: "list.request" });
+});
+
+function countedRows(count: number, prefix: string) {
+  let reads = 0;
+  const rows: SessionListRow[] = Array.from({ length: count }, (_, index) => ({
+    sessionId: `${prefix}-${index}`,
+    get updatedMs() {
+      reads += 1;
+      return (index * 73) % count;
+    },
+  }));
+  const expected = rows
+    .map((row, index) => ({ row, rank: (index * 73) % count }))
+    .sort((a, b) => b.rank - a.rank)
+    .map(({ row }) => row);
+  return { rows, expected, reads: () => reads };
+}
+
+test("live list sorting reads each activity key only once per projection", () => {
+  for (const count of [128, 1_024]) {
+    const store = new SessionListStore();
+    const sid = "s.live";
+    const fixture = countedRows(count, "live");
+    store.open(sid);
+    store.apply({ kind: "rows", sid, slot: "live", upserts: fixture.rows, remove: [], complete: true });
+    const before = fixture.reads();
+    store.commit(sid);
+    const projected = store.snapshot(sid)!.slots.get("live")!;
+    // sessionListOrder reads a present activity twice (type check and value).
+    expect(fixture.reads() - before).toBe(count * 2);
+    expect(projected.map((row) => row.sessionId)).toEqual(fixture.expected.map((row) => row.sessionId));
+    expect(projected.every((row, index) => row === fixture.expected[index])).toBe(true);
+    expect(Object.isFrozen(projected)).toBe(true);
+  }
+});
+
+test("question pages also compute each order key once", () => {
+  const store = new SessionListStore();
+  const sid = "s.page";
+  const fixture = countedRows(200, "page");
+  store.open(sid);
+  store.questionAsked(sid, "q", "family");
+  store.apply({ ...pageChange(sid, "q"), rows: fixture.rows });
+  const before = fixture.reads();
+  store.commit(sid);
+  const projected = store.snapshot(sid)!.questions.get("q")!.rows;
+  expect(fixture.reads() - before).toBe(400);
+  expect(projected.map((row) => row.sessionId)).toEqual(fixture.expected.map((row) => row.sessionId));
+  expect(projected.every((row, index) => row === fixture.expected[index])).toBe(true);
+  expect(Object.isFrozen(projected)).toBe(true);
+});
+
+test("list projection keeps fallback activity, origin and chat id ties in order", () => {
+  const store = new SessionListStore();
+  const sid = "s.ties";
+  const rows: SessionListRow[] = [
+    { sessionId: "first", chatId: "same", origin: "local", updatedMs: 7 },
+    { sessionId: "z", origin: "remote", updatedMs: 7 },
+    { sessionId: "old", lastActivity: 1 },
+    { sessionId: "b", origin: "local", lastActivity: 7 },
+    { sessionId: "second", chatId: "same", origin: "local", updatedMs: 7 },
+    { sessionId: "new", updatedMs: 10, lastActivity: 0 },
+    { sessionId: "a", origin: "local", updatedMs: 7 },
+    { sessionId: "default" },
+  ];
+  store.open(sid);
+  store.apply({ kind: "rows", sid, slot: "all", upserts: rows, remove: [], complete: true });
+  store.commit(sid);
+  expect(
+    store
+      .snapshot(sid)!
+      .slots.get("all")!
+      .map((row) => row.sessionId),
+  ).toEqual(["new", "a", "b", "first", "second", "z", "old", "default"]);
+});
+
+test("session list publications preserve unchanged collection snapshots", () => {
+  const store = new SessionListStore();
+  const sid = "s.stable";
+  store.open(sid);
+  const publish = (change: SessionListChange) => {
+    for (const touched of store.apply(change)) store.commit(touched);
+    return store.snapshot(sid)!;
+  };
+  publish({ ...rowsChange(sid, ["a", "b"]), kind: "rows" });
+  store.questionAsked(sid, "q", "family");
+  publish(pageChange(sid, "q"));
+  const initial = publish({ kind: "origin", sid, origin: "local", state: "ready" });
+  const seen: SessionListSnapshot[] = [];
+  const stop = store.subscribe(sid, (snapshot) => seen.push(snapshot));
+  try {
+    for (let i = 0; i < 20; i += 1) {
+      const next = publish({ kind: "origin", sid, origin: "local", state: "ready" });
+      expect(next.slots).toBe(initial.slots);
+      expect(next.slotComplete).toBe(initial.slotComplete);
+      expect(next.questions).toBe(initial.questions);
+      expect(next.origins).toBe(initial.origins);
+    }
+    // Preserve the existing publication contract even when every collection is unchanged.
+    expect(seen).toHaveLength(21);
+    const lost = publish({ kind: "off", sid, code: "lost" });
+    expect(lost.off).toBe("lost");
+    expect(lost.slots).toBe(initial.slots);
+    expect(lost.slotComplete).toBe(initial.slotComplete);
+    expect(lost.questions).toBe(initial.questions);
+    expect(lost.origins).toBe(initial.origins);
+    const recovered = publish({ kind: "on", sid });
+    expect(recovered.off).toBeUndefined();
+    expect(recovered.slots).toBe(initial.slots);
+    expect(recovered.slotComplete).toBe(initial.slotComplete);
+    expect(recovered.questions).toBe(initial.questions);
+    expect(recovered.origins).toBe(initial.origins);
+
+    const origin = publish({ kind: "origin", sid, origin: "local", state: "offline" });
+    expect(origin.origins).not.toBe(initial.origins);
+    expect(origin.origins.get("local")?.state).toBe("offline");
+    expect(origin.slots).toBe(initial.slots);
+    expect(origin.slotComplete).toBe(initial.slotComplete);
+    expect(origin.questions).toBe(initial.questions);
+    expect(initial.origins.get("local")?.state).toBe("ready");
+
+    const rows = publish({ ...rowsChange(sid, ["c"]), kind: "rows" });
+    expect(rows.slots).not.toBe(initial.slots);
+    expect(rows.slots.get("all")?.map((item) => item.sessionId)).toEqual(["a", "b", "c"]);
+    expect(rows.questions).toBe(initial.questions);
+    expect(rows.origins).toBe(origin.origins);
+    expect(initial.slots.get("all")?.map((item) => item.sessionId)).toEqual(["a", "b"]);
+
+    const page = publish({ ...pageChange(sid, "q"), rows: [row("new-page")] });
+    expect(page.questions).not.toBe(initial.questions);
+    expect(page.questions.get("q")?.rows.map((item) => item.sessionId)).toEqual(["new-page"]);
+    expect(page.slots).toBe(rows.slots);
+    expect(page.slotComplete).toBe(rows.slotComplete);
+    expect(page.origins).toBe(origin.origins);
+    expect(initial.questions.get("q")?.rows.map((item) => item.sessionId)).toEqual(["page-row"]);
+  } finally {
+    stop();
+    store.close(sid);
+  }
+});
+
+test("a shared row update rebuilds all affected session list projections", () => {
+  const store = new SessionListStore();
+  const a = "s.a";
+  const b = "s.b";
+  store.open(a);
+  store.open(b);
+  const publish = (change: SessionListChange) => {
+    for (const touched of store.apply(change)) store.commit(touched);
+  };
+  publish({ ...rowsChange(a, ["shared"]), kind: "rows" });
+  publish({ ...rowsChange(b, ["shared"]), kind: "rows" });
+  store.questionAsked(b, "q", "family");
+  publish({ ...pageChange(b, "q"), rows: [row("shared")] });
+  const beforeA = store.snapshot(a)!;
+  const beforeB = store.snapshot(b)!;
+  publish({
+    kind: "rows",
+    sid: a,
+    slot: "all",
+    upserts: [{ ...row("shared"), title: "Updated" }],
+    remove: [],
+    complete: false,
+  });
+  const afterA = store.snapshot(a)!;
+  const afterB = store.snapshot(b)!;
+  expect(afterA.slots.get("all")?.[0]?.title).toBe("Updated");
+  expect(afterA.slotComplete.get("all")).toBe(false);
+  expect(afterA.questions).toBe(beforeA.questions);
+  expect(afterB.slots.get("all")?.[0]?.title).toBe("Updated");
+  expect(afterB.questions.get("q")?.rows[0]?.title).toBe("Updated");
+  expect(afterB.origins).toBe(beforeB.origins);
+  expect(beforeA.slots.get("all")?.[0]?.title).toBe("shared");
+  expect(beforeA.slotComplete.get("all")).toBe(true);
+  expect(beforeB.questions.get("q")?.rows[0]?.title).toBe("shared");
+  store.close(a);
+  store.close(b);
 });

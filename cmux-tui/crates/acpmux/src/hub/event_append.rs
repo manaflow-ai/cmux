@@ -286,6 +286,7 @@ impl Hub {
         // The agent message runaway guard reads progress from here, not the store.
         if agent_pairs::progress_record(&record) {
             session.last_progress.store(seq, Ordering::SeqCst);
+            session.last_progress_at.store(record.at, Ordering::SeqCst);
         }
         if session.purged.load(Ordering::SeqCst) {
             return (record, true);

@@ -7,6 +7,13 @@ import AppKit
 /// sufficient admission checks.
 @MainActor
 enum GUIAnimationTestSupport {
+    /// Whether a test that requires `animatesHere` runs: a host with no screen skips it, as the suite's other display
+    /// tests do ("a window with no screen applies its changes at once"); a display step (`CMUX_TEST_REQUIRE_GUI`,
+    /// `CMUX_CI_DISPLAY_ROUTED`) always runs it, so a display there that does not animate still fails.
+    static var runsAnimationTests: Bool {
+        !NSScreen.screens.isEmpty || ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" }
+    }
+
     static func animatesHere() async -> Bool {
         guard let screen = NSScreen.main, Motion.speed != .off,
               !DisplaySleep.shared.isAsleep(screen),

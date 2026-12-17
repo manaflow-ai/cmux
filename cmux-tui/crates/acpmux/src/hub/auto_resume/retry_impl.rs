@@ -18,6 +18,7 @@ impl Hub {
         turn: super::TurnInfo,
     ) -> Result<(), RpcError> {
         self.resume_before_turn();
+        self.warm_prompt_stops(session);
         let mut pending = session.auto_resume.lock();
         // Transfer replacement seals the old instance before staging its store. Reject before
         // installing a TurnInfo so a fired retry cannot start against the incoming journal.
@@ -433,6 +434,7 @@ impl Hub {
         }
         #[cfg(test)]
         after_finish_replaced_check();
+        let notice_result = result.clone();
         let skipped = |why: &str| json!({"promptId": root, "attempt": attempt, "turnId": cut_turn, "skipped": why});
         match result {
             Ok(v) if v.get("stopReason").and_then(Value::as_str) != Some("cancelled") => {
@@ -456,6 +458,7 @@ impl Hub {
             },
         }
         drop(_pending);
+        self.inbox_auto_resume_done(session, root, notice_result);
         // A refused retry never reached turn completion. Its model still needs to go back
         // if the retry already installed a provider-requested fallback.
         if !accepted {

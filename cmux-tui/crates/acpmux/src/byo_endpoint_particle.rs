@@ -41,9 +41,7 @@ pub fn is_particle(id: &str, profile: &crate::config::HarnessProfile) -> bool {
     base_url
         .and_then(|url| reqwest::Url::parse(url.trim()).ok())
         .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
-        .is_some_and(|host| {
-            host == PARTICLE_HOST || host.ends_with(&format!(".{PARTICLE_HOST}"))
-        })
+        .is_some_and(|host| host == PARTICLE_HOST || host.ends_with(&format!(".{PARTICLE_HOST}")))
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

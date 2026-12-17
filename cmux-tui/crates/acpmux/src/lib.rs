@@ -61,6 +61,7 @@ pub mod acpmux_mcp_names;
 pub mod adopt;
 pub mod adopt_live;
 pub mod adopt_replay;
+pub mod adopt_subagents;
 pub mod adopt_tools;
 pub mod agent;
 pub mod agent_card;
@@ -76,6 +77,8 @@ pub mod agent_login;
 pub mod agent_sandbox;
 pub mod agent_text;
 pub mod agent_tools;
+pub mod antigravity_transcript;
+pub mod artifact_store;
 mod artifacts_fs;
 pub mod artifacts_sync;
 pub mod attach;
@@ -271,6 +274,9 @@ pub mod install_share;
 /// Bounded journal reads reduced once into timestamped replay states.
 pub mod journal_replay;
 pub(crate) mod kept_credential;
+/// A test run's own keyring for kept credentials (`tests/support/daemon_env.rs`).
+#[doc(hidden)]
+pub use kept_credential::{TEST_KEYRING_ENV, forget_test_keyring};
 pub mod key_check;
 pub mod memory_follow;
 pub mod model_router;
@@ -359,6 +365,7 @@ pub mod hub_carrier_pipe_host;
 #[cfg(all(windows, feature = "hub-carrier"))]
 mod hub_carrier_session_windows;
 pub(crate) mod hub_origin;
+pub(crate) mod hub_parts;
 pub mod hunk_summary;
 pub mod idempotency;
 #[cfg(windows)]
@@ -463,10 +470,13 @@ pub mod parent_watch;
 pub mod parse_budget;
 pub mod path_canon;
 pub mod peer;
+pub(crate) use peer::health as peer_health;
 pub mod peer_kept_tokens;
 pub mod peer_last_good;
 pub mod peer_link;
 pub mod peer_verbs;
+/// `_acpmux/remote.circuit`, the pipe host's redial of a pipe it holds (`remote_circuit.rs`).
+pub mod remote_circuit;
 pub(crate) mod state_read_cache;
 // How good a peer's link is (`quality` in `_acpmux/peers`), and RTT-scaled liveness waits.
 pub mod peer_link_quality;
@@ -542,6 +552,9 @@ pub mod routes;
 pub mod rows;
 pub mod rpc;
 // `acpmux run-ask`: run an accepted forum `run` ask here or through the scheduler.
+/// A long-lived child hands over to the build an update installed (RFD 0224).
+#[cfg(unix)]
+pub mod exe_handover;
 pub mod run_ask;
 pub mod run_elsewhere;
 pub mod sccache_env;

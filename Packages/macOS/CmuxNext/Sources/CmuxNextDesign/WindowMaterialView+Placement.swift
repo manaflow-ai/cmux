@@ -52,7 +52,7 @@ extension WindowMaterialView {
         defer { CATransaction.commit() }
         let image = artImage?.size ?? .zero
         guard let placement, !placement.isCenteredFill, let shown = placement.layerFrame(image: image, in: bounds) else {
-            videoView.place(nil, posterSize: nil)
+            _videoView?.place(nil, posterSize: nil)
             guard let look = unplacedArtLook else { return }
             unplacedArtLook = nil
             artView.autoresizingMask = [.width, .height]
@@ -69,7 +69,7 @@ extension WindowMaterialView {
             artView.layerContentsPlacement = .scaleAxesIndependently
             layer.contentsGravity = .resize
         }
-        videoView.place(placement, posterSize: image)
+        _videoView?.place(placement, posterSize: image)
         guard artView.frame != shown.frame || layer.contentsRect != shown.contentsRect else { return }
         artView.frame = shown.frame
         layer.contentsRect = shown.contentsRect

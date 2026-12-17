@@ -1873,6 +1873,7 @@ fn join_claims(
         expires_at_unix: validity.1,
         grant: None,
         region: None,
+        home: None,
     }
 }
 

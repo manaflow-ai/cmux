@@ -213,6 +213,7 @@ public final class DesktopWallpaperWatch {
         self.isHidden = isHidden
     }
 
+    var activeSpaceListeners: [UUID: @MainActor () -> Void] = [:]
     /// Starts following the desktop: one reading now, then one per event that could change it.
     /// Calling it again does nothing.
     public func start() {
@@ -225,10 +226,8 @@ public final class DesktopWallpaperWatch {
         // moments the main screen's picture can differ without one.
         let workspace = NSWorkspace.shared.notificationCenter
         observers = [
-            MainActorObservation(Notification.Name("com.apple.desktop"), center: DistributedNotificationCenter.default()) { [weak self] in
-                self?.refresh()
-            },
-            MainActorObservation(NSWorkspace.activeSpaceDidChangeNotification, center: workspace) { [weak self] in self?.refresh() },
+            MainActorObservation(Notification.Name("com.apple.desktop"), center: DistributedNotificationCenter.default()) { [weak self] in self?.refresh() },
+            MainActorObservation(NSWorkspace.activeSpaceDidChangeNotification, center: workspace) { [weak self] in self?.refresh(); self?.notifyActiveSpaceListeners() },
             MainActorObservation(NSWorkspace.didWakeNotification, center: workspace) { [weak self] in self?.refresh() },
             MainActorObservation(NSApplication.didChangeScreenParametersNotification) { [weak self] in self?.refresh() },
         ]

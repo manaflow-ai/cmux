@@ -15,7 +15,6 @@ import { TableBlock } from "./TableBlock";
 import { DiagramBlock } from "./DiagramBlock";
 import { RenderCard } from "./RenderCard";
 import { isChart } from "./diagramBlockModel";
-import { canRender } from "./renderCardModel";
 import { renderFence } from "./renderCall";
 import { TourBlock } from "../repoTour/TourBlock";
 import { isTourFence } from "../repoTour/tourBlockModel";
@@ -171,6 +170,8 @@ function Block({
       const L = block.ordered ? "ol" : "ul";
       const tasks = block.items.every((it) => it.task);
       const numbers = listNumberStyle(block);
+      const lastIndex = block.items.length - 1;
+      const plain = code === "plain";
       return (
         <L
           className={`cv-list ${block.ordered ? "cv-ol" : "cv-ul"}${tasks ? " cv-tasks" : ""}${motion}`}
@@ -179,35 +180,33 @@ function Block({
           style={numbers}
           data-wide-numbers={numbers ? "" : undefined}
         >
-          {block.items.map((it, i) => (
-            <li key={i} className={it.task ? "cv-task" : undefined}>
-              {block.ordered && <span className="cv-li__num">{block.start + i}.</span>}
-              {!block.ordered && !it.task && <span className={`cv-li__bullet cv-li__bullet--${depth % 3}`} />}
-              {it.task && <TaskCheckbox checked={Boolean(it.checked)} className="cv-checkbox" />}
-              <span className="cv-li__text">
-                {i === block.items.length - 1 && !it.children.length ? inline(it.text) : renderInline(it.text, opts)}
-              </span>
-              <ItemThumbs text={it.text} opts={opts} streaming={Boolean(tail) && i === block.items.length - 1} />
-              {it.children.length > 0 && (
-                <Blocks
-                  blocks={it.children}
-                  opts={opts}
-                  depth={depth + 1}
-                  plain={code === "plain"}
-                  trailing={i === block.items.length - 1 ? trailing : undefined}
-                  artifactIdentity={artifactIdentity ? `${artifactIdentity}.i${i}` : undefined}
-                  artifactRevision={artifactRevision}
-                />
-              )}
-            </li>
-          ))}
+          {block.items.map((it, i) => {
+            const isLast = i === lastIndex;
+            return (
+              <MemoListItem
+                key={i}
+                item={it}
+                index={i}
+                ordered={block.ordered}
+                start={block.start}
+                depth={depth}
+                opts={opts}
+                plain={plain}
+                tail={isLast && !it.children.length ? tail : undefined}
+                streamingLast={Boolean(tail) && isLast}
+                trailing={isLast ? trailing : undefined}
+                artifactIdentity={artifactIdentity && it.children.length > 0 ? `${artifactIdentity}.i${i}` : undefined}
+                artifactRevision={it.children.length > 0 ? artifactRevision : undefined}
+              />
+            );
+          })}
         </L>
       );
     }
     case "table":
       return (
         <BlockTail trailing={trailing}>
-          <TableBlock table={block} cell={(text) => renderInline(text, opts)} className={motion} />
+          <TableBlock table={block} cell={tableCellRenderer(opts)} className={motion} />
         </BlockTail>
       );
     case "code": {
@@ -243,8 +242,8 @@ function Block({
       // A diagram draws once its fence closes; a Mermaid source still streaming stays code.
       if (isChart(block.lang, block.code) && !(block.open && block.lang.toLowerCase() === "mermaid"))
         return <DiagramBlock lang={block.lang} code={block.code} actions={trailing} />;
-      // A page in a closed ```cmux-render fence runs in the render frame; the dev server has none.
-      const render = canRender() && !block.open ? renderFence(block.lang, block.code) : undefined;
+      // A closed ```cmux-render fence gets the same card and execution policy as a render call.
+      const render = !block.open ? renderFence(block.lang, block.code) : undefined;
       if (render) return <RenderCard call={render} actions={trailing} />;
       // A closed ```html or ```svg fence draws as its document in a sandboxed frame (InlinePreview.tsx);
       // an open one stayed plain code above, so nothing renders mid-stream.
@@ -330,6 +329,65 @@ function quoted(opts: InlineOptions): InlineOptions {
   if (!kept) quotedOptions.set(opts, (kept = { ...opts, linkBareReferences: false }));
   return kept;
 }
+
+const tableCellRenderers = new WeakMap<InlineOptions, (text: string) => ReactNode>();
+function tableCellRenderer(opts: InlineOptions): (text: string) => ReactNode {
+  let fn = tableCellRenderers.get(opts);
+  if (!fn) {
+    fn = (text: string) => renderInline(text, opts);
+    tableCellRenderers.set(opts, fn);
+  }
+  return fn;
+}
+
+const MemoListItem = memo(function MemoListItem({
+  item,
+  index,
+  ordered,
+  start,
+  depth,
+  opts,
+  plain,
+  tail,
+  streamingLast,
+  trailing,
+  artifactIdentity,
+  artifactRevision,
+}: {
+  item: Extract<MdBlock, { type: "list" }>["items"][number];
+  index: number;
+  ordered: boolean;
+  start: number;
+  depth: number;
+  opts: InlineOptions;
+  plain: boolean;
+  tail?: FreshTail;
+  streamingLast: boolean;
+  trailing?: ReactNode;
+  artifactIdentity?: string;
+  artifactRevision?: number;
+}) {
+  return (
+    <li className={item.task ? "cv-task" : undefined}>
+      {ordered && <span className="cv-li__num">{start + index}.</span>}
+      {!ordered && !item.task && <span className={`cv-li__bullet cv-li__bullet--${depth % 3}`} />}
+      {item.task && <TaskCheckbox checked={Boolean(item.checked)} className="cv-checkbox" />}
+      <span className="cv-li__text">{tail ? renderFresh(item.text, tail, opts) : renderInline(item.text, opts)}</span>
+      <ItemThumbs text={item.text} opts={opts} streaming={streamingLast} />
+      {item.children.length > 0 && (
+        <Blocks
+          blocks={item.children}
+          opts={opts}
+          depth={depth + 1}
+          plain={plain}
+          trailing={trailing}
+          artifactIdentity={artifactIdentity}
+          artifactRevision={artifactRevision}
+        />
+      )}
+    </li>
+  );
+});
 
 function Blocks({
   blocks,

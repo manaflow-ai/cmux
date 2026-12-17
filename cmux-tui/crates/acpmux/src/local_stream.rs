@@ -19,6 +19,13 @@ pub type ReadHalf = tokio::net::unix::OwnedReadHalf;
 #[cfg(unix)]
 pub type WriteHalf = tokio::net::unix::OwnedWriteHalf;
 
+/// A connection taken whole out of this daemon, to be handed to another process by descriptor
+/// (a held pipe's client, `cmux_tui_service.rs`). Unix only: elsewhere none is ever taken.
+#[cfg(unix)]
+pub type HandedStream = std::os::unix::net::UnixStream;
+#[cfg(not(unix))]
+pub type HandedStream = std::convert::Infallible;
+
 /// A bridged connection: what this process reads, and what it writes.
 #[cfg(windows)]
 pub struct Stream {
