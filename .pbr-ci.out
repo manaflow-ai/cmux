@@ -1,0 +1,80 @@
+lane-gh ci: https://github.com/manaflow-ai/cmux/actions/workflows/fast-checks.yml (job eaf1d89bbf7e407bb8d95ab2da2a3eac, head 3028671cf8a46ed0bb80fe866c404e56e7e637d7)
+lane-gh ci: following https://github.com/manaflow-ai/cmux/actions/runs/50161826676 (job eaf1d89bbf7e407bb8d95ab2da2a3eac)
+(pass) searchGroups: a family's routes share one heading and list a model once [1.40ms]
+lane-gh ci: whole log: gh api repos/manaflow-ai/cmux/actions/runs/50161826676/logs > run-50161826676-logs.zip; artifacts: gh api repos/manaflow-ai/cmux/actions/runs/50161826676/artifacts --jq '.artifacts[]|[.id,.name,.size_in_bytes]', then gh api repos/manaflow-ai/cmux/actions/artifacts/ID/zip > ID.zip
+(pass) the symbols row draws one tab per family and the Account row switches its route [142.77ms]
+lane-gh ci: exit 1, not passed: failed: job 'checks' failed at step 27 'Run fast checks'
+(pass) ordinary placement changes the open picker and resetting it restores the legacy choice [67.01ms]
+(pass) the Account row with a reported sign-in names Claude subscription (#63167) [53.00ms]
+(pass) the Account row with a launcher's sign-in names CLI login (#63167) [70.54ms]
+(pass) the Account row with a launcher's renamed sign-in names CLI login (#63167) [54.14ms]
+(pass) the Account row with no reported sign-in names CLI login (#63167) [61.06ms]
+(pass) the Account row with a bound route names Max (#63167) [63.97ms]
+(pass) picking a new model in the compact menu clamps thinking to the new model's nearest supported level [58.68ms]
+An update to QuickModelMenu inside a test was not wrapped in act(...).
+2026-12-17T21:31:08.9546108Z
+When testing, code that causes React state updates should be wrapped into act(...):
+2026-12-17T21:31:08.9546485Z
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+2026-12-17T21:31:08.9547032Z
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+Not implemented: navigation to another Document
+(pass) QuickModelMenu deduplicates duplicate-email accounts, enables family-scoped built-in switch, and registers Add account opener [63.43ms]
+2026-12-17T21:31:08.9600542Z
+##[endgroup]
+2026-12-17T21:31:08.9601022Z
+1 tests todo:
+(todo) Return on a launch-only tab reached with the arrow keys starts its harness
+2026-12-17T21:31:08.9601761Z
+2026-12-17T21:31:08.9601765Z
+23 tests failed:
+(fail) the Unii Chief harness is absent from an ordinary chat picker [527.95ms]
+(fail) another profile of the chat's own family is a switch target too, and a pick of it is held [63.03ms]
+(fail) launch configurations are named rail entries and never a Profile submenu [227.26ms]
+(fail) a started chat holds the launch profile claude-work from its Account route [62.45ms]
+(fail) a started chat holds the launch profile claude-sr from its Account route [65.38ms]
+(fail) a new chat starts a named harness entry from one of its own models [269.48ms]
+(fail) a new chat still launches a named harness entry that lists no models from its tab [53.73ms]
+(fail) a send with a held pick forks the chat in place onto it, and the fork takes the message [1.14ms]
+(fail) holding a folded launch route names it on the chip and its fork tooltip [67.68ms]
+(fail) a folded family holds the exact claude-sr launch entry [50.41ms]
+(fail) a folded family holds the exact claude_work launch entry [54.24ms]
+(fail) duplicate configured names distinguish claude-work and claude-sr [42.72ms]
+(fail) duplicate configured names distinguish work and personal [49.79ms]
+(fail) duplicate configured names distinguish claude-work and work [36.48ms]
+(fail) a configured suffix collision keeps every launch profile readable [55.82ms]
+(fail) when no other harness can take the chat, the composer offers no Fork to and sends nothing [81.27ms]
+(fail) a custom Claude-marked harness is a route of the Claude tab and lists its models (running claude-sr2) [52.96ms]
+(fail) a custom Claude-marked harness is a route of the Claude tab and lists its models (running claude) [53.10ms]
+(fail) a second launch entry of a family lists its own models and starts itself [39.15ms]
+(fail) a new chat still launches a named harness entry whose probe failed from its tab [39.80ms]
+(fail) a failed probe's launch tab shows no rows when reached with the arrows, and search finds none of them [75.53ms]
+(fail) a launch-only tab reached with the arrow keys starts nothing, and a click starts it [38.32ms]
+(fail) a started chat still lists uninstalled and probe-failed harnesses grayed out on the rail [50.92ms]
+2026-12-17T21:31:08.9610554Z
+ 195 pass
+ 1 todo
+ 23 fail
+ 904 expect() calls
+Ran 219 tests across 3 files. [20.91s]
+FAST_CHECKS_RECEIPT={"source_sha": "11505654d138a29db47966156b6dd3b6a01bbe3b", "source_tree": "6c87bd91e211b4ba9b6688941996c64fa43c3a8c", "head_after": "11505654d138a29db47966156b6dd3b6a01bbe3b", "command_started_at": 1797543046.0616016, "command_seconds": 22.926, "exit_code": 1, "hidden_test_exits": [["1", "bun test src/agent-session/acpmux/QuickModelColumns.test.tsx src/agent-session/acpmux/Quic
+##[error]Process completed with exit code 1.
+lane-gh ci: FAILURE https://github.com/manaflow-ai/cmux/actions/runs/50161826676 receipt={"source_sha": "11505654d138a29db47966156b6dd3b6a01bbe3b", "source_tree": "6c87bd91e211b4ba9b6688941996c64fa43c3a8c", "head_after": "11505654d138a29db47966156b6dd3b6a01bbe3b", "command_started_at": 1797543046.0616016, "command_seconds": 22.926, "exit_code": 1, "hidden_test_exits": [["1", "bun test src/agent-session/acpmux/QuickModelColumns.test.tsx src/agent-session/acpmux/QuickModelMenu.test.tsx test/model-menu-started-chat-fork.test.tsx"]], "command_pgid": 11235, "run_id": "50161826676", "cpu_count": 8, "command_sha256": "b81fffc2f48bb624f4d183cbc5abaa6e94b23a32e57891288043c2d22d68c6ac", "tested_sha": "3028671cf8a46ed0bb80fe866c404e56e7e637d7", "snapshot_sha": "11505654d138a29db47966156b6dd3b6a01bbe3b", "exit_from_runner": true} job=eaf1d89bbf7e407bb8d95ab2da2a3eac
+lane-gh ci: cause, from the job log:
+  error: expect(received).toBe(expected)
+  ##[error]Expected: "Starred"
+  error: Claude (sr) in tabs Claude Code, Codex
+  ##[error]Received: undefined
+  error: expect(received).toContain(expected)
+  ##[error]Expected to contain: "Claude (work)"
+  error: Claude (work) in tabs Codex, Claude Code
+  error: Claude (sr) in tabs Codex, Claude Code
+  error: Claude (work) in tabs Claude Code, Codex, Antigravity, OpenCode, Pi, Vercel AI Gateway, Prime Intellect, oh-my-pi, Grok, Cursor, Hermes Agent, DeepSeek, OpenClaw, Kiro, Muse Code, Kimi Code, Qwen Code, Factory Droid, GitHub Copilot CLI, OpenRouter
+  error: Claude (work) in tabs Claude Code
+  error: expect(received).toEqual(expected)
+  ##[error]  [
+lane-gh ci: tested 3028671cf8a46ed0bb80fe866c404e56e7e637d7; the run checked out 11505654d138a29db47966156b6dd3b6a01bbe3b, its snapshot (only parent 3028671cf8a4, tree 6c87bd91e211)
+cmux-ci test: route=actions exit=1
