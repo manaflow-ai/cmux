@@ -917,8 +917,10 @@ def stage_direct_archive(workdir: Path, run_id: str) -> Path | None:
                     return None
                 result = peer.lan_fetch_exact(identity, destination, helper)
                 if not result.get("hit"):
+                    detail = result.get("miss_detail")
+                    suffix = f", {detail}" if detail else ""
                     print(f"::notice title=nightly prebuild::direct LAN handoff miss "
-                          f"({result.get('lan_status') or 'miss'} in {result.get('lan_seconds', 0)} s)")
+                          f"({result.get('lan_status') or 'miss'} in {result.get('lan_seconds', 0)} s{suffix})", flush=True)
                     return None
             source = destination / "app-host-products.tar.gz"
             if not source.is_file():

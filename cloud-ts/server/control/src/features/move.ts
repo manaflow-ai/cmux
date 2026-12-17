@@ -14,6 +14,9 @@ import type {
   MovePolicy,
   PresenceRequest,
   PresenceResponse,
+  ReadyRequest,
+  ReadyResponse,
+  MachineReadyResponse,
   RegisterChatRequest,
   ToCloudRequest,
   ToCloudResponse,
@@ -389,6 +392,36 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
         return json(await ctx.requestMachine<MachineHavesResponse>(m.id, MOVE_NS, "haves", { chatId: r.id }, 15_000));
       } catch {
         return json({ haves: [] }); // a full copy still works
+      }
+    },
+    "POST /v1/move/chats/:id/ready": async (req, rc) => {
+      const r = owned(req.params.id!, rc);
+      if (!r) return fail(404, "not_found", "no such chat");
+      if (r.place === "cloud") return fail(409, "in_cloud", "the chat already runs in Cloud");
+      const b = (await req.json().catch(() => ({}))) as ReadyRequest;
+      if (b.agent !== r.agent) return fail(400, "bad_request", "the readiness harness does not match the chat");
+      try {
+        let machineId: string;
+        const t = r.thread_id ? ctx.control.getThread(r.thread_id) : undefined;
+        if (t) {
+          machineId = await machineFor(t, b.size, r.team_id);
+        } else if (b.machineId) {
+          const m = ctx.control.getMachine(b.machineId);
+          if (!m || m.state === "deleted" || m.state === "error") {
+            const made = await ctx.control.createMachine({ size: b.size ?? "sm", teamId: r.team_id });
+            machineId = made.id;
+          } else {
+            if (m.state === "paused") await ctx.control.resumeMachine(m.id);
+            machineId = m.id;
+          }
+        } else {
+          machineId = (await ctx.control.createMachine({ size: b.size ?? "sm", teamId: r.team_id })).id;
+        }
+        const probe = await ctx.requestMachine<MachineReadyResponse>(machineId, MOVE_NS, "ready", { agent: r.agent }, 15_000);
+        if (!probe.ok) return fail(422, probe.code, probe.message, probe.details);
+        return json({ machineId, agent: probe.agent } satisfies ReadyResponse);
+      } catch (e) {
+        return fail(502, "ready_failed", (e as Error).message);
       }
     },
     "POST /v1/move/chats/:id/to-cloud": async (req, rc) => {

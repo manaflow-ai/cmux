@@ -656,12 +656,8 @@ impl Scan<'_> {
         {
             return Ok(true);
         }
-        let rec = match parse_record(line) {
-            Ok(rec) => rec,
-            Err(e) if self.strict => {
-                anyhow::bail!("{}: a record could not be read: {e}", path.display())
-            }
-            Err(_) => return Ok(true),
+        let Some(rec) = blob_offload::parse_kind_scan_line(path, line, self.strict)? else {
+            return Ok(true);
         };
         Ok(!(call || self.kinds.contains(&rec.kind.as_str())) || visit(rec))
     }
@@ -686,27 +682,28 @@ impl LocalStore {
         mode: ReadBackMode,
     ) -> Result<()> {
         let done = std::cell::Cell::new(false);
+        let blobs = blob_offload::ScanBackBlobs::new(self.dir(id));
         // The kinds of a segment read whole, noted for the next read back (`store/segment_kinds.rs`).
         let noting = std::cell::RefCell::new(None::<super::segment_kinds::Noting>);
         // One line, newest first: false once the read is over (`visit` stopped, or `after`).
         let mut line = |line: &[u8]| {
-            if let Some(noting) = noting.borrow_mut().as_mut() {
-                noting.line(record_dir(line), record_kind(line));
+            let (seq, dir, kind) = super::log_line::line_head_parts(line);
+            if let Some(n) = noting.borrow_mut().as_mut() {
+                n.line(dir, kind);
             }
-            match record_seq(line) {
-                Some(seq) if seq >= before => return true,
-                Some(seq) if seq <= after => {
-                    done.set(true);
-                    return false;
-                }
-                _ => {}
+            if seq.is_some_and(|s| s >= before) {
+                return true;
             }
-            if let (Some(dir), Some(kind)) = (record_dir(line), record_kind(line))
-                && (skip(dir, kind) || may_match.is_some_and(|may| !may(line, dir, kind)))
+            if seq.is_some_and(|s| s <= after) {
+                done.set(true);
+                return false;
+            }
+            if let (Some(d), Some(k)) = (dir, kind)
+                && (skip(d, k) || may_match.is_some_and(|may| !may(line, d, k)))
             {
                 return true;
             }
-            let Ok(rec) = parse_record(line) else { return true };
+            let Some(rec) = blobs.parse(line, &done) else { return !done.get() };
             if rec.seq >= before {
                 return true;
             }
@@ -794,10 +791,10 @@ impl LocalStore {
                 }
             }
             if done.get() {
-                return Ok(());
+                return blobs.finish();
             }
         }
-        Ok(())
+        blobs.finish()
     }
 
     /// Segment `index`'s copy for an indexed read back, made or brought up to date first when the

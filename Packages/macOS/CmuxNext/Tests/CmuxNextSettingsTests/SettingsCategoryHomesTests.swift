@@ -31,12 +31,12 @@ struct SettingsCategoryHomesTests {
     }
 
     @Test func generalHoldsNoTabPaneOrViewerRows() {
-        let general = Self.rows("general")
+        // Work style (tabs.newTabTemplate: GUI or Terminals, what Cmd-T and Cmd-N open) is General's first row.
+        let general = Self.rows("general").filter { $0 != "tabs.newTabTemplate" }
         #expect(!general.contains { $0.hasPrefix("tabs.") || $0.hasPrefix("layout.") })
         #expect(!general.contains { $0.hasPrefix("diff.") || $0.hasPrefix("markdown.") })
         #expect(Self.home(of: "tabs.newTabPosition") == "tabs")
-        // New Tab's own rows live on its page (its widgets were retired on 2026-11-11, 4f3b29a4073c).
-        #expect(Self.home(of: "tabs.newTabTemplate") == "newTab")
+        #expect(Self.home(of: "tabs.newTabTemplate") == "general")
     }
 
     @Test func eachToolOwnsItsFont() {

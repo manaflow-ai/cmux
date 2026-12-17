@@ -47,6 +47,8 @@ export class LayoutCarry {
     env: string,
     openRev: number,
     drawsNothing: (row: AcpmuxRow) => boolean,
+    knownPrefix?: number,
+    knownDrawnBeforePrefix?: number,
   ): number {
     const before = this.rows;
     const same =
@@ -73,11 +75,16 @@ export class LayoutCarry {
       this.rows = undefined;
       return 0;
     }
-    let limit = Math.min(keptPrefix(before, rows), this.valid);
+    const prefix = knownPrefix !== undefined ? knownPrefix : keptPrefix(before, rows);
+    let limit = Math.min(prefix, this.valid);
     if (limit < rows.length || limit < before.length) {
-      let drawn = limit - 1;
-      while (drawn >= 0 && drawsNothing(rows[drawn]!)) drawn -= 1;
-      limit = Math.max(drawn, 0);
+      if (knownDrawnBeforePrefix !== undefined && prefix <= this.valid) {
+        limit = Math.max(knownDrawnBeforePrefix, 0);
+      } else {
+        let drawn = limit - 1;
+        while (drawn >= 0 && drawsNothing(rows[drawn]!)) drawn -= 1;
+        limit = Math.max(drawn, 0);
+      }
     }
     return limit;
   }

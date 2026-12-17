@@ -51,8 +51,7 @@ private struct ComposerGlass: ViewModifier {
 /// ``CodeEntryCharacters/keyboard``; typed or autofilled text goes through
 /// ``CodeEntryCharacters/normalized(_:length:)``, and a paste (a hold on the
 /// boxes, Command-V, VoiceOver's Edit rotor) through
-/// ``CodeEntryCharacters/pasted(_:into:length:)``. Put a ``CodePasteButton``
-/// under them for the visible Paste.
+/// ``CodeEntryCharacters/pasted(_:into:length:)``.
 public struct CodeBoxes: View {
     @Binding var text: String
     let groups: [Int]

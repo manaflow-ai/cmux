@@ -25,8 +25,10 @@ pub struct Geometry {
     /// The screenshot's size, as the agent sees it.
     pub width: u32,
     pub height: u32,
-    /// Desktop points per screenshot pixel.
+    /// Desktop points per horizontal screenshot pixel.
     pub points_per_pixel: f64,
+    /// Desktop points per vertical screenshot pixel. Resize rounds each axis independently.
+    pub points_per_pixel_y: f64,
     /// The screenshot's top-left, in global desktop points.
     pub origin: Point,
 }
@@ -36,17 +38,18 @@ impl Geometry {
     pub fn to_global(&self, x: f64, y: f64) -> Point {
         Point {
             x: self.origin.x + x * self.points_per_pixel,
-            y: self.origin.y + y * self.points_per_pixel,
+            y: self.origin.y + y * self.points_per_pixel_y,
         }
     }
     /// A global rect to screenshot pixels.
     pub fn to_pixels(&self, r: &Rect) -> Rect {
-        let k = 1.0 / self.points_per_pixel;
+        let kx = 1.0 / self.points_per_pixel;
+        let ky = 1.0 / self.points_per_pixel_y;
         Rect {
-            x: ((r.x - self.origin.x) * k).round(),
-            y: ((r.y - self.origin.y) * k).round(),
-            width: (r.width * k).round(),
-            height: (r.height * k).round(),
+            x: ((r.x - self.origin.x) * kx).round(),
+            y: ((r.y - self.origin.y) * ky).round(),
+            width: (r.width * kx).round(),
+            height: (r.height * ky).round(),
         }
     }
 }
@@ -97,7 +100,7 @@ pub fn downscale(frame: &RawFrame, max_edge: u32) -> (u32, u32, Vec<u8>) {
 }
 
 /// Borrow native-size pixels; allocate only when resizing is required.
-fn downscale_pixels(frame: &RawFrame, max_edge: u32) -> (u32, u32, Cow<'_, [u8]>) {
+pub(crate) fn downscale_pixels(frame: &RawFrame, max_edge: u32) -> (u32, u32, Cow<'_, [u8]>) {
     let (w, h) = (frame.width.max(1), frame.height.max(1));
     let long = w.max(h);
     if long <= max_edge {
@@ -107,12 +110,18 @@ fn downscale_pixels(frame: &RawFrame, max_edge: u32) -> (u32, u32, Cow<'_, [u8]>
     let nw = ((w as f64 * k).round() as u32).max(1);
     let nh = ((h as f64 * k).round() as u32).max(1);
     let mut out = vec![0u8; (nw * nh * 4) as usize];
+    // Every output row uses the same horizontal source intervals.
+    let columns: Vec<(u32, u32)> = (0..nw)
+        .map(|nx| {
+            let sx0 = (nx as u64 * w as u64 / nw as u64) as u32;
+            let sx1 = (((nx + 1) as u64 * w as u64).div_ceil(nw as u64) as u32).min(w).max(sx0 + 1);
+            (sx0, sx1)
+        })
+        .collect();
     for ny in 0..nh {
         let sy0 = (ny as u64 * h as u64 / nh as u64) as u32;
         let sy1 = (((ny + 1) as u64 * h as u64).div_ceil(nh as u64) as u32).min(h).max(sy0 + 1);
-        for nx in 0..nw {
-            let sx0 = (nx as u64 * w as u64 / nw as u64) as u32;
-            let sx1 = (((nx + 1) as u64 * w as u64).div_ceil(nw as u64) as u32).min(w).max(sx0 + 1);
+        for (nx, &(sx0, sx1)) in columns.iter().enumerate() {
             let mut acc = [0u64; 4];
             let mut n = 0u64;
             for sy in sy0..sy1 {
@@ -129,7 +138,7 @@ fn downscale_pixels(frame: &RawFrame, max_edge: u32) -> (u32, u32, Cow<'_, [u8]>
                     n += 1;
                 }
             }
-            let o = ((ny * nw + nx) * 4) as usize;
+            let o = ((ny * nw + nx as u32) * 4) as usize;
             if let Some(px) = out.get_mut(o..o.saturating_add(4)) {
                 for (dst, sum) in px.iter_mut().zip(acc) {
                     *dst = (sum / n.max(1)) as u8;
@@ -149,7 +158,20 @@ fn fnv(bytes: &[u8]) -> u64 {
     hash
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static PNG_ENCODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count actual encoder invocations on the calling test thread.
+#[cfg(test)]
+pub(crate) fn png_encodes() -> usize {
+    PNG_ENCODES.with(std::cell::Cell::get)
+}
+
 pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    #[cfg(test)]
+    PNG_ENCODES.with(|count| count.set(count.get() + 1));
     let mut out = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut out, width, height);
@@ -162,15 +184,80 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, Strin
     Ok(out)
 }
 
+#[derive(Clone, Copy)]
+enum ImageOutput {
+    IfChanged,
+    Force,
+    Omit,
+}
+
+impl ImageOutput {
+    fn requested(force: bool) -> Self {
+        if force { Self::Force } else { Self::IfChanged }
+    }
+}
+
 /// Runs the pipeline. `previous`: the digest this session last saw of the
 /// same target; `force` sends the image even when unchanged.
 pub fn process(
-    mut frame: RawFrame,
+    frame: RawFrame,
     redact_rects: &[Rect],
     max_edge: u32,
     previous: Option<u64>,
     force: bool,
 ) -> Result<Encoded, String> {
+    process_inner(frame, redact_rects, max_edge, previous, None, ImageOutput::requested(force))
+}
+
+/// An agent observation is unchanged only when both its pixels and its
+/// screenshot-to-desktop mapping agree with the observation it last received.
+pub(crate) fn process_observation(
+    frame: RawFrame,
+    redact_rects: &[Rect],
+    max_edge: u32,
+    previous: Option<(Geometry, u64)>,
+    force: bool,
+) -> Result<Encoded, String> {
+    process_inner(
+        frame,
+        redact_rects,
+        max_edge,
+        previous.map(|(_, digest)| digest),
+        previous.map(|(geometry, _)| geometry),
+        ImageOutput::requested(force),
+    )
+}
+
+/// A batch step needs the same redacted pixels, digest and coordinate
+/// mapping as an observation, but never delivers an image of its own.
+pub(crate) fn process_observation_metadata(
+    frame: RawFrame,
+    redact_rects: &[Rect],
+    max_edge: u32,
+    previous: Option<(Geometry, u64)>,
+) -> Result<Encoded, String> {
+    process_inner(
+        frame,
+        redact_rects,
+        max_edge,
+        previous.map(|(_, digest)| digest),
+        previous.map(|(geometry, _)| geometry),
+        ImageOutput::Omit,
+    )
+}
+
+fn process_inner(
+    mut frame: RawFrame,
+    redact_rects: &[Rect],
+    max_edge: u32,
+    previous: Option<u64>,
+    previous_geometry: Option<Geometry>,
+    image: ImageOutput,
+) -> Result<Encoded, String> {
+    // Reject empty frames even when no PNG encoder will be invoked.
+    if frame.width == 0 || frame.height == 0 {
+        return Err("the desktop returned an empty frame".into());
+    }
     if frame.rgba.len() != (frame.width as usize) * (frame.height as usize) * 4 {
         return Err(format!(
             "the desktop returned {} bytes for a {}x{} frame",
@@ -183,12 +270,21 @@ pub fn process(
     let (w, h, pixels) = downscale_pixels(&frame, max_edge);
     let digest = fnv(&pixels);
     let points_per_pixel = (frame.width as f64 / w as f64) / frame.scale.max(0.01);
-    let geometry = Geometry { width: w, height: h, points_per_pixel, origin: frame.origin };
-    let unchanged = previous == Some(digest);
-    let png_base64 = if unchanged && !force {
-        None
-    } else {
-        Some(base64::engine::general_purpose::STANDARD.encode(encode_png(w, h, &pixels)?))
+    let points_per_pixel_y = (frame.height as f64 / h as f64) / frame.scale.max(0.01);
+    let geometry = Geometry {
+        width: w,
+        height: h,
+        points_per_pixel,
+        points_per_pixel_y,
+        origin: frame.origin,
+    };
+    let unchanged = previous == Some(digest) && previous_geometry.is_none_or(|old| old == geometry);
+    let png_base64 = match image {
+        ImageOutput::Omit => None,
+        ImageOutput::IfChanged if unchanged => None,
+        ImageOutput::IfChanged | ImageOutput::Force => {
+            Some(base64::engine::general_purpose::STANDARD.encode(encode_png(w, h, &pixels)?))
+        }
     };
     Ok(Encoded { png_base64, geometry, digest, unchanged, redacted })
 }

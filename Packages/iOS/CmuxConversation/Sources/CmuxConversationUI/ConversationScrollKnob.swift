@@ -15,7 +15,7 @@ func cancelConversationScrollMomentum(_ list: UIScrollView) {
 }
 
 /// The transcript's own scroll indicator (`devswitch.conversation.knob`, `app`): drawn by the
-/// app, at the reader's place in the whole conversation the phone knows
+/// app, at the reader's place in the conversation reached since it opened
 /// (`ConversationScrollKnobModel`). The transcript holds a window of the conversation, and the
 /// system's indicator shows the place in that window: it moved and changed length whenever the
 /// window's far side was let go or a page came back.
@@ -38,14 +38,12 @@ final class ConversationScrollKnob: NSObject {
 
     /// The reader's place, for the list as it is laid out now.
     var geometry: (() -> ConversationScrollKnobGeometry?)?
-    /// A finger moved the indicator to `place` of the conversation (0 its first message, 1 its
-    /// newest).
+    /// A finger moved the indicator to `place` of the conversation reached so far (0 the oldest
+    /// message reached, 1 the newest).
     var seek: ((CGFloat) -> Void)?
     /// A finger took the indicator, and let it go.
     var grabbed: (() -> Void)?
     var released: (() -> Void)?
-    /// The indicator is off screen (it went, or was never shown).
-    var hidden: (() -> Void)?
 
     /// The app draws the indicator (the switch, and no VoiceOver).
     private(set) var isOn = false
@@ -270,14 +268,12 @@ final class ConversationScrollKnob: NSObject {
                 view.alpha = 0
                 view.isHidden = true
             }
-            hidden?()
             return
         }
         // motion: allow crossfade, the Reduce Motion form
         UIView.animate(withDuration: fadeTakes, delay: 0, options: [.beginFromCurrentState]) { self.bar.alpha = 0 } completion: { [weak self] _ in
             guard let self, !isShown else { return }
             for view in [touch, bar] { view.isHidden = true }
-            hidden?()
         }
     }
 

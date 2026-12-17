@@ -413,23 +413,17 @@ pub fn redact(text: &str) -> (String, usize) {
             at = at.max(r.end);
             continue;
         }
-        out.push_str(&text[at..r.start]);
+        // Regex match ranges sit on char boundaries, so `get` always finds the text between them.
+        out.push_str(text.get(at..r.start).unwrap_or_default());
         out.push_str("[redacted]");
         at = r.end;
         n += 1;
     }
-    out.push_str(&text[at..]);
+    out.push_str(text.get(at..).unwrap_or_default());
     (out, n)
 }
 
-/// Git's blob id of `bytes` (SHA-1 of `blob <len>\0<bytes>`), as `git hash-object` gives it.
-pub fn blob_hash(bytes: &[u8]) -> String {
-    use sha1::{Digest, Sha1};
-    let mut h = Sha1::new();
-    h.update(format!("blob {}\0", bytes.len()).as_bytes());
-    h.update(bytes);
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
-}
+pub use crate::hub_parts::blob_hash;
 
 /// One attached file (or windows of it).
 #[derive(Debug, Clone, PartialEq)]

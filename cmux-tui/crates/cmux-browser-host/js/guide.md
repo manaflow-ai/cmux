@@ -248,8 +248,11 @@ crashed tab fails every call but navigation with `crashed`; call
 ## Tips
 
 - Read with `snapshot({ interactive: true })` first, then `snapshot()`.
-- Act with refs or Playwright locators; after an action, print `snapshot()`
-  again to see what changed.
+- Act with refs or Playwright locators. Confirm the expected effect with the
+  action's result or a semantic wait or read on the same tab. Print a fresh
+  `snapshot()` when the next decision needs page state, or after navigation
+  or a stale ref. If the effect is uncertain, inspect before repeating the
+  action.
 - Actions wait for the element as Playwright does. A stale ref fails fast.
 - Downloads: `const d = page.waitForEvent("download"); await page.click(...);
   (await d).path()` gives a readable file.

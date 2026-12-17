@@ -53,15 +53,23 @@ import Testing
     /// iOS 26 Messages opens a photo full screen on black with its chrome
     /// hidden (a tap shows it on the system background); iOS 27 opens with a
     /// close button and Share only, 16 pt in, 4 pt under the safe area.
+    /// iOS 26's bottom row is Reply and Share, the same size and the same
+    /// distance in from each side, with no Tapback button beside Reply
+    /// (Aziz, 2026-12-14: "the bottom left quoted + button is unnecessary").
     @Test func viewerChromePerOS() {
         #expect(ConversationPhotoViewerLayout.opensWithChromeHidden(.quickLook26))
-        #expect(!ConversationPhotoViewerLayout.opensWithChromeHidden(.zoom27))
-        #expect(ConversationPhotoViewerLayout.closeFrame(.zoom27, width: 440, safeTop: 62) == CGRect(x: 16, y: 66, width: 44, height: 44))
-        #expect(ConversationPhotoViewerLayout.shareFrame(.zoom27, width: 440, safeTop: 62, bottom: 956) == CGRect(x: 380, y: 66, width: 44, height: 44))
-        #expect(!ConversationPhotoViewerLayout.showsTitle(.zoom27))
-        #expect(!ConversationPhotoViewerLayout.showsActions(.zoom27))
+        #expect(!ConversationPhotoViewerLayout.opensWithChromeHidden(.topBar27))
+        #expect(ConversationPhotoViewerLayout.closeFrame(.topBar27, width: 440, safeTop: 62) == CGRect(x: 16, y: 66, width: 44, height: 44))
+        #expect(ConversationPhotoViewerLayout.shareFrame(.topBar27, width: 440, safeTop: 62, bottom: 956) == CGRect(x: 380, y: 66, width: 44, height: 44))
+        #expect(!ConversationPhotoViewerLayout.showsTitle(.topBar27))
+        #expect(!ConversationPhotoViewerLayout.showsReply(.topBar27))
         #expect(ConversationPhotoViewerLayout.showsTitle(.quickLook26))
-        #expect(ConversationPhotoViewerLayout.showsActions(.quickLook26))
+        #expect(ConversationPhotoViewerLayout.showsReply(.quickLook26))
+        let reply = ConversationPhotoViewerLayout.replyFrame(bottom: 874)
+        let share = ConversationPhotoViewerLayout.shareFrame(.quickLook26, width: 402, safeTop: 62, bottom: 874)
+        #expect(reply == CGRect(x: 28, y: 798, width: 48, height: 48))
+        #expect(reply.size == share.size && reply.minY == share.minY)
+        #expect(reply.minX == 402 - share.maxX)
         #expect(ConversationPhotoViewerLayout.closeFrame(.quickLook26, width: 402, safeTop: 62) == CGRect(x: 342, y: 62, width: 44, height: 44))
     }
 
@@ -238,5 +246,39 @@ import Testing
         #expect(abs(ConversationPhotoFlight.closeOpacity(veil: veil) - 0.40) < 0.03)
         #expect(ConversationPhotoFlight.closeOpacity(veil: 1) == 0)
         #expect(ConversationPhotoFlight.closeOpacity(veil: 0) == 1)
+    }
+
+    /// iOS 27 flies the picture opaque both ways (Aziz's recording of 2026-12-15 shows it visible
+    /// all the way back; only the page around it was wrong). Faded as on iOS 26, Close blanked the
+    /// screen for its first frames, where the veil is whole, and the picture only showed again at
+    /// its bubble. iOS 26 keeps Quick Look's fades.
+    @Test func thePictureIsOpaqueTheWholeWayOnIOS27() {
+        #expect(!ConversationPhotoViewerLayout.flightFades(.topBar27))
+        #expect(ConversationPhotoViewerLayout.flightFades(.quickLook26))
+        for step in 0...10 {
+            let share = CGFloat(step) / 10
+            #expect(ConversationPhotoFlight.closeOpacity(veil: share, style: .topBar27) == 1, "veil \(share)")
+            #expect(ConversationPhotoFlight.openOpacity(progress: share, style: .topBar27) == 1, "progress \(share)")
+            #expect(ConversationPhotoFlight.closeOpacity(veil: share, style: .quickLook26) == ConversationPhotoFlight.closeOpacity(veil: share))
+            #expect(ConversationPhotoFlight.openOpacity(progress: share, style: .quickLook26) == ConversationPhotoFlight.openOpacity(progress: share))
+        }
+        // Close from rest: the veil is whole on the first frame. iOS 26 shows nothing of the bubble's
+        // content yet; iOS 27 shows the whole picture.
+        #expect(ConversationPhotoFlight.closeOpacity(veil: 1, style: .quickLook26) == 0)
+        #expect(ConversationPhotoFlight.closeOpacity(veil: 1, style: .topBar27) == 1)
+    }
+
+    /// An opaque flight shows a video's play button and poster only as much as it is at the bubble:
+    /// none of them full screen (the playing frame is there), all of them at the bubble.
+    @Test func aVideosBubbleContentComesAndGoesWithTheFlight() {
+        #expect(ConversationPhotoFlight.bubbleContentOpacity(progress: 0, opening: false) == 0)
+        #expect(ConversationPhotoFlight.bubbleContentOpacity(progress: 1, opening: false) == 1)
+        #expect(ConversationPhotoFlight.bubbleContentOpacity(progress: 0, opening: true) == 1)
+        #expect(ConversationPhotoFlight.bubbleContentOpacity(progress: 1, opening: true) == 0)
+        #expect(abs(ConversationPhotoFlight.bubbleContentOpacity(progress: 0.25, opening: false) - 0.25) < 0.0001)
+        #expect(abs(ConversationPhotoFlight.bubbleContentOpacity(progress: 0.25, opening: true) - 0.75) < 0.0001)
+        // The size spring passes its end; the share never leaves 0...1.
+        #expect(ConversationPhotoFlight.bubbleContentOpacity(progress: 1.09, opening: false) == 1)
+        #expect(ConversationPhotoFlight.bubbleContentOpacity(progress: -0.1, opening: true) == 1)
     }
 }

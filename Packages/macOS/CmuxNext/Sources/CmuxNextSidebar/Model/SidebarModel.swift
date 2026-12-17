@@ -393,11 +393,11 @@ public final class SidebarModel {
 
     public var isFiltering: Bool { filterMatches != nil }
 
-    /// Drag and keyboard reorder are off while the drawn order is not the
-    /// model's: filtering, or grouping by folder. On the sidebar document a
-    /// drag moves next to the row it is dropped by (an anchor), so it also
-    /// works while filtering.
-    public var locksReorder: Bool { (isFiltering && docDrag == nil) || grouping.isGrouped }
+    /// Drag and keyboard reorder are off while filtering, grouping, or onboarding-locked.
+    public var locksReorder: Bool { isOnboardingLocked || (isFiltering && docDrag == nil) || grouping.isGrouped }
+    /// When true (the featured window during onboarding), only plain workspace switching is allowed.
+    @ObservationIgnored public var isOnboardingLocked = false { didSet { if oldValue != isOnboardingLocked { onOnboardingLockChange?() } } }
+    @ObservationIgnored public var onOnboardingLockChange: (() -> Void)?
     /// The sidebar document's drag half (sidebar-v2 S5), set by the App
     /// while the document is active.
     @ObservationIgnored public var docDrag: SidebarDocDrag? {
@@ -483,10 +483,15 @@ public final class SidebarModel {
 
     /// Emits an intent to `onIntent`, or applies it locally when unset.
     public func send(_ intent: SidebarIntent) {
-        guard let onIntent else { return apply(intent) }
+        guard let onIntent else {
+            if intent.marksNewWorkspaceUserIntent { noteUserIntent() }
+            return apply(intent)
+        }
         // A remote group (`SidebarSection.wrappedAsHostGroup`) is no document group: its daemon takes the machine's.
         let end = { [sections] (machine: MachineID) in sections.first { $0.id == .machine(machine) }?.documentNodeCount ?? 0 }
-        if let resolved = intent.resolvingHostGroup(end: end) { onIntent(resolved) }
+        guard let resolved = intent.resolvingHostGroup(end: end) else { return }
+        if resolved.marksNewWorkspaceUserIntent { noteUserIntent() }
+        onIntent(resolved)
     }
 
     /// Applies an intent to local state. Call from `onIntent` for optimistic

@@ -708,15 +708,15 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   display: none;
 }
 .fv-outline-rail[data-fade-top="true"],
-.fv-outline-list[data-fade-top="true"] {
+.fv-outline-list[data-fade-top] {
   mask-image: linear-gradient(to bottom, transparent, #000 24px);
 }
 .fv-outline-rail[data-fade-bottom="true"],
-.fv-outline-list[data-fade-bottom="true"] {
+.fv-outline-list[data-fade-bottom] {
   mask-image: linear-gradient(to top, transparent, #000 24px);
 }
 .fv-outline-rail[data-fade-top="true"][data-fade-bottom="true"],
-.fv-outline-list[data-fade-top="true"][data-fade-bottom="true"] {
+.fv-outline-list[data-fade-top][data-fade-bottom] {
   mask-image: linear-gradient(to bottom, transparent, #000 24px, #000 calc(100% - 24px), transparent);
 }
 .fv-outline-dash {

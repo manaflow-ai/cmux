@@ -1,0 +1,88 @@
+name: code-index module maps
+
+# A short map of every meaningful directory at the feat-cmux-next tip (scripts/code-index/module_maps.py): purpose,
+# entry points with file:line, the files in it, the most-changed files over 30 days, the files most often changed with
+# it, owners, the tests that cover it and its child maps. Saved to the NEXT cache bucket (public read, no key) beside
+# the code index: v1/code-index/objects/cmux-module-maps-<sha>.tar.zst, pointer v1/code-index/latest/cmux-module-maps-.
+# Not committed per directory: ~270 merges a day would make thousands of MAP.md files a constant conflict source, and
+# each served map names its commit. Leo, 2026-12-15: "how could you speed up making code and reading code itself! and
+# codifying it!"
+#
+# One run per 15-minute window on the tip (base-coalesce.yml); a dispatch maps any commit. One owned Linux runner,
+# about 5 minutes: a depth-1 checkout, then 32 days of first-parent history with no blobs.
+on:
+  push:
+    branches: [feat-cmux-next]
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+  CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+  CI_CACHE_R2_NAMESPACE: code-index
+
+concurrency:
+  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('code-index-module-maps-push-{0}', github.ref) || format('code-index-module-maps-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  coalesce:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
+    permissions:
+      actions: read
+    uses: ./.github/workflows/base-coalesce.yml
+    with:
+      key: code-index-module-maps
+      hold_minutes: 15
+      retries: 0
+
+  maps:
+    needs: [coalesce]
+    if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
+    name: Generate and save the module maps
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    container: ${{ '' }}
+    timeout-minutes: 30
+    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+
+      - name: Fetch 32 days of history, trees only
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          git fetch -q --filter=blob:none --shallow-since="$(date -u -d '32 days ago' +%Y-%m-%d)" \
+            "https://github.com/${GITHUB_REPOSITORY}.git" "$(git rev-parse HEAD)"
+          echo "commits: $(git rev-list --count HEAD)"
+
+      - name: Generate and save the maps
+        timeout-minutes: 15
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+          CACHE_REQUIRED: "true"
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          out="$RUNNER_TEMP/module-maps"
+          rm -rf "$out" && mkdir -p "$out"
+          python3 scripts/code-index/module_maps.py generate --checkout . --sha "$sha" --repo "$GITHUB_REPOSITORY" \
+            --ref feat-cmux-next --out "$out/maps.json.gz"
+          bash scripts/ci/r2-cache.sh save "$out" "cmux-module-maps-$sha"
+          echo "module maps for $sha: $CI_CACHE_R2_PUBLIC_URL/v1/code-index/latest/cmux-module-maps-" >> "$GITHUB_STEP_SUMMARY"
