@@ -48,7 +48,9 @@ Before each account is applied, capture a source snapshot hash and the target re
 
 ## What this branch verified
 
-`backend/apps/api/scripts/classic-cloud-migration-e2e.ts` runs the five-account flow with real file hashes and Stripe-test-shaped entitlement records, checks login identity preservation, Pro entitlement, VM references, workspace manifests, idempotent retries, and zero provider/production writes. It is an offline contract test because this environment did not authorize or provide staging Stack, Stripe, PlanetScale, or Freestyle credentials. A live semi-production run remains a release prerequisite.
+`backend/apps/api/scripts/classic-cloud-migration-e2e.ts` runs the five-account flow with real file hashes and Stripe-test-shaped entitlement records, checks login identity preservation, Pro entitlement, VM references, workspace manifests, idempotent retries, and zero provider/production writes.
+
+A read-only probe against the rotated staging migration credential succeeded (`GET /internal/v1/migrations/classic/machines` returned an empty, provenance-scoped list). The live account/VM rehearsal was intentionally refused. The staging Classic deployment's approved secret inventory points at the production Stack project, while the available non-production Stack project receives `401 unauthorized` from that deployment. Creating accounts or Freestyle VMs through that identity plane would violate the no-production-writes rule. No Stack account, Stripe object, PlanetScale row, Freestyle VM, or customer resource was created. A live semi-production run remains a release prerequisite after staging is given a non-production Stack identity plane and an approved test-account path.
 
 ## Open risks
 
