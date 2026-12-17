@@ -1,0 +1,29 @@
+{
+  "id": "terminal-detach-reattach",
+  "title": "A terminal the Mac's daemon detaches (network, host-shutdown, a stream end) attaches again by itself and sends what was typed meanwhile; one disconnected on purpose (disconnected-by, superseded) waits for Retry; an exit says Process exited in the top toast. The phone writes nothing into the terminal.",
+  "source": [
+    "regression:terminal-detach-reattach"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/DaemonTerminalDetachTests",
+    "CmuxMobileLiveTests/MockMacDetachScriptTests",
+    "CmuxMobileLiveTests/NoPhoneTextInTerminalGuardTests",
+    "CmuxMobileTerminalTests/TerminalEndNoticeTests"
+  ],
+  "ui": [
+    "TerminalDetachReattachUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTerminalDetach.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTerminalEvents.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTerminalSession.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MockMacTerminals.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalSession.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel+PageNotice.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/DaemonTerminalDetachTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/NoPhoneTextInTerminalGuardTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalEndNoticeTests.swift",
+    "cmux-next-ios/UITests/TerminalDetachReattachUITests.swift"
+  ]
+}

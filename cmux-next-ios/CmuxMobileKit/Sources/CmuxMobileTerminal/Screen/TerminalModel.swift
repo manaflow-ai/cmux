@@ -59,12 +59,25 @@ public final class TerminalModel {
     /// it; else ``quietStatus``: a state the person can do nothing about waits the shared bound).
     /// The page keeps showing its last frame meanwhile. Retry sits beside it (``reconnect``).
     public var connectionLine: String? {
-        if shellEnded { return Self.processExitedLine }
+        if processExited { return Self.processExitedLine }
+        if closedOnMac { return Self.closedOnMacLine }
+        // Disconnected on purpose: said at once (nothing is coming back by itself), with Retry.
+        if case .disconnected(let line) = connectionState { return line }
         return (reconnect == nil ? quietStatus : linkGrace).isShown ? connectionState.quietLine : nil
     }
     /// The Mac's live list says this terminal's shell ended: the line says so at once, in the
     /// Mac's words (its status line, `terminal.link.exited`), and nothing covers the screen.
     public var shellEnded = false
+    /// The terminal's process exited: the Mac's list says so (``shellEnded``, set by the host from
+    /// it), or the session heard it from the Mac first (``TerminalSessionEvent/exited(code:)``).
+    public var processExited: Bool { shellEnded || sessionExited }
+    /// The session says the terminal's process exited. Its own flag: the host sets ``shellEnded``
+    /// from the Mac's list, which may not have caught up yet.
+    public internal(set) var sessionExited = false
+    /// The session says the Mac no longer has this terminal (``TerminalSessionEvent/closedOnMac``).
+    public internal(set) var closedOnMac = false
+    /// The top toast's line for ``closedOnMac``.
+    public static let closedOnMacLine = "This terminal is no longer open on the Mac"
     /// The Mac's Restart Shell Here beside that line (nil: this phone cannot edit tabs).
     /// Not observed: it changes with ``shellEnded``, which redraws the line.
     @ObservationIgnored public var restartShell: (@MainActor () async -> Void)?
@@ -385,8 +398,10 @@ public final class TerminalModel {
         }
         switch event {
         case .output:
-            // The bytes are scanned once per display frame (`scanOutput`).
-            break
+            // The bytes are scanned once per display frame (`scanOutput`). The Mac's terminal
+            // writes again (a restarted shell): it is not over.
+            if sessionExited { sessionExited = false }
+            if closedOnMac { closedOnMac = false }
         case .alternateScreen(let on):
             isTUI = on
             programName = session.programName
@@ -394,7 +409,11 @@ public final class TerminalModel {
             title = text
             programName = session.programName
         case .exited:
-            break
+            // The Mac's own words, in the top toast (``connectionLine``); the session wrote
+            // nothing into the terminal.
+            sessionExited = true
+        case .closedOnMac:
+            closedOnMac = true
         case .connection:
             break
         case .inputNotSent(let bytes) where bytes <= 0:

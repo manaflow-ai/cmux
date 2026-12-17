@@ -1233,12 +1233,15 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         #expect(order.firstIndex(of: "set-client-info")! < order.firstIndex(of: "attach-surface")!)
     }
 
-    @Test func detachedEventEndsTheTerminal() async throws {
+    /// A stream end with no id to ask the Mac by ends the terminal (``DaemonTerminalDetach``):
+    /// the page hears it as an event, and no text goes into the terminal.
+    @Test func detachedEventWithNoIdToAskEndsTheTerminal() async throws {
         let session = DaemonTerminalSession.patient(surface: 7) { throw LinkError(code: "unused", message: "") }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
-        session.handle(FakeTerminalDaemon.line(["event": "detached", "surface": 7, "reason": "closed"]))
-        #expect(events.contains(.exited(code: 0)))
+        session.handle(FakeTerminalDaemon.line(["event": "detached", "surface": 7]))
+        #expect(events.contains(.closedOnMac))
+        #expect(!events.contains { if case .output = $0 { true } else { false } })
     }
 }
 
@@ -1495,12 +1498,14 @@ func linkDrops(_ channels: ChannelLog, under session: DaemonTerminalSession, rea
         daemon.terminals = [:]
         channels.restoreLink()
         session.reconnect()
-        try await waitUntil { events.contains(.exited(code: 0)) }
+        try await waitUntil { events.contains(.closedOnMac) }
         let text = events.compactMap { event -> String? in
             if case .output(let data) = event { return String(decoding: data, as: UTF8.self) }
             return nil
         }.joined()
-        #expect(text.contains("no longer open on the Mac"))
+        // Said in the page's top toast, never written into the terminal.
+        #expect(!text.contains("no longer open on the Mac"))
+        #expect(!events.contains { if case .exited = $0 { true } else { false } }, "gone is not an exit")
         #expect(session.connectionState != .reattaching(mac: nil), "never stuck reattaching")
         // Never attached to whatever the old number names now.
         #expect(daemon.recorded.filter { $0["cmd"] as? String == "attach-surface" }.count == 1)
@@ -1527,7 +1532,8 @@ func linkDrops(_ channels: ChannelLog, under session: DaemonTerminalSession, rea
             if case .output(let data) = event { return String(decoding: data, as: UTF8.self) }
             return nil
         }.joined()
-        #expect(text.contains("process exited"))
+        // Said in the page's top toast ("Process exited"), never written into the terminal.
+        #expect(!text.contains("exited"))
         #expect(!text.contains("Type to try again"))
         #expect(daemon.recorded.filter { $0["cmd"] as? String == "resolve-terminal" }.count == 1, "no retry round")
     }

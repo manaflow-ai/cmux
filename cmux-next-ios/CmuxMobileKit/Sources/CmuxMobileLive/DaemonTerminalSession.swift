@@ -12,7 +12,8 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "terminal")
 /// - `attach-surface {surface}` (bytes mode). The `vt-state` replay and the
 ///   live `output` chunks are fed to the local Ghostty mirror in order; a
 ///   `resized` event (protocol 6+) resets the mirror (`ESC c`) and replays.
-///   `detached` ends the session.
+///   `detached` attaches again unless the Mac says the terminal is gone, or
+///   someone disconnected this view on purpose (``DaemonTerminalDetach``).
 /// - Latest screen first (`attach-replay-history-rows-v1`, cmuxterm-hq#7231):
 ///   against a daemon that lists it, the attach asks for the screen alone
 ///   (`replay_history_rows`), so the terminal is live after one screen of
@@ -46,7 +47,7 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "terminal")
 ///
 /// The alternate screen flag is derived from the bytes (no event carries it).
 ///
-/// A channel that ends without `detached` is a dropped link (background,
+/// A channel that ends (with or without `detached`) is a dropped link (background,
 /// transport switch, Mac restart), not the end of the terminal: the session
 /// waits, and ``reconnect()`` (the coordinator calls it on every new link)
 /// attaches again, resetting the mirror before the replay and restoring the
@@ -341,8 +342,20 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// The person's Retry dropped the attach in flight (``retryNow()``): it ends without
     /// retrying, and a fresh one starts as it does.
     private var attachSuperseded = false
-    /// The daemon said the surface is gone (`detached`): never reattach.
+    /// The terminal is gone (the Mac said it exited or is no longer open, or a `detached`
+    /// with no id to ask about it): never reattach.
     private var ended = false
+    /// Someone disconnected this view on purpose (`detached` `disconnected-by` or
+    /// `superseded`): the page's top toast says so, and only the person attaches again (Retry or a
+    /// key), never the session by itself or a new link (``DaemonTerminalDetach/heldForPerson(message:)``).
+    private var heldForPerson: String?
+    /// `detached` events in a row that each came within ``autoReattachCalm`` of the attach before
+    /// them: a Mac that detaches every attach at once is retried on the backoff, then left to Retry.
+    private var detachStreak = 0
+    /// When the session last attached (``detachStreak``).
+    private var lastAttachedAt: ContinuousClock.Instant?
+    /// The least delay of the next automatic reattach (seconds), set by a detach streak.
+    private var detachDelay: Double = 0
     /// Attached to the surface now.
     public var isAttached: Bool { attached }
     /// An attach is on its way (tests): ``reconnect()`` does nothing until it ends.
@@ -363,6 +376,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         // again) shows its last screen too.
         if attached || ended { return .attached }
         if macOffline { return .offline(mac: macName) }
+        if let heldForPerson { return .disconnected(line: heldForPerson) }
         // Plain words: the transport's error (`lastError`) goes to the log only.
         if gaveUp { return .failed(message: Self.unreachableMessage(macName)) }
         return everAttached ? .reattaching(mac: macName) : .connecting(mac: macName)
@@ -499,7 +513,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         // none, so its replay is at the Mac's grid; that grid is held while the claim (queued
         // above) brings the phone's grid and its replay, so the page never lays out at the Mac's
         // width and then reflows. A grid that already is the phone's passes straight through.
-        // The shell ended while it waited ("[Detached]" is among them): no claim will bring
+        // The shell ended while it waited (its end is among them): no claim will bring
         // another grid, so its last screen goes as it is, with nothing held.
         let final = ended
         for event in kept.events {
@@ -543,7 +557,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     }
 
     private func enqueueTyped(_ bytes: Data, paste: Int?) {
-        // A reattach that gave up: typing tries again (the line it printed says so).
+        // A reattach that gave up, or a view someone disconnected: typing tries again (the
+        // composer line says so).
+        if heldForPerson != nil { takeBackFromHold() }
         if gaveUp { reconnect() }
         if refusingInput, !attached {
             log.notice("surface \(self.surface, privacy: .public): \(bytes.count, privacy: .public) typed bytes refused (earlier keys were already dropped)")
@@ -725,6 +741,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         autoReattach?.cancel()
         autoReattach = nil
         autoReattaching = false
+        heldForPerson = nil
+        detachStreak = 0
+        detachDelay = 0
         stopLiveness()
         inputUnansweredSince = nil
     }
@@ -737,6 +756,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// itself (``onLinkSuspect``), so a dead link is redialed instead of reused.
     public func retryNow() {
         guard handler != nil, !attached, !ended else { return }
+        if heldForPerson != nil { takeBackFromHold(); return }
         onLinkSuspect?()
         guard attaching else { reconnect(); return }
         log.notice("surface \(self.surface, privacy: .public): Retry while attaching: dropping the waiting attach")
@@ -747,8 +767,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
 
     /// Attaches again after a dropped link. A no-op while attached or
     /// attaching, before `start`, and after the surface ended.
+    ///
+    /// A view someone disconnected on purpose (``heldForPerson``) stays as it is: a new link
+    /// (app wake, transport switch) does not take it back, only the person does.
     public func reconnect() {
-        guard handler != nil, !attached, !attaching, !ended else { return }
+        guard handler != nil, !attached, !attaching, !ended, heldForPerson == nil else { return }
         if gaveUp {
             // A fresh round of retries, from the shortest delay.
             gaveUp = false
@@ -900,12 +923,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         attached = false
         log.notice("surface \(self.surface, privacy: .public): terminal \(self.terminalID ?? "-", privacy: .public) is no longer on the Mac (exited=\(exited, privacy: .public))")
         if let client { self.client = nil; Task { await client.close() } }
-        let line = exited
-            ? "[The terminal's process exited\(exitCode.map { " (code \($0))" } ?? "")]"
-            : "[This terminal is no longer open on the Mac]"
-        emitText("\r\n\u{1B}[2m\(line)\u{1B}[0m\r\n")
+        // What was held goes first, in stream order; the end is said in the page's top toast
+        // ("Process exited", "This terminal is no longer open on the Mac"), never in the terminal.
+        releaseReclaimHold()
         handler?(.connection(.attached))
-        handler?(.exited(code: Int32(clamping: exitCode ?? 0)))
+        handler?(exited ? .exited(code: Int32(clamping: exitCode ?? 0)) : .closedOnMac)
     }
 
     // MARK: Shared sizing
@@ -1296,6 +1318,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             // the screen hears `.attached`, which forgets a held composer send.
             expireInput()
             attached = true
+            lastAttachedAt = instants.now()
             settleReclaimHold()
             refusingInput = false
             everAttached = true
@@ -1498,8 +1521,8 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             log.notice("surface \(self.surface, privacy: .public): mirror reset cause=resized-event (rows \(self.reportedRows ?? -1, privacy: .public), last size asked \(self.lastSize.map { "\($0.columns)x\($0.rows)" } ?? "-", privacy: .public))")
             setAlternate(alternate)
             show(.output(TerminalReclaimHold.reset))
-        case .detached(let reason):
-            ended(reason: reason)
+        case let .detached(reason, by):
+            detached(reason: reason, by: by)
         case .streamFellBehind:
             // The daemon stopped this attach's stream (the phone fell behind): nothing
             // more comes on it, and it refuses this view's lease refreshes, so the Mac
@@ -1530,16 +1553,6 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     nonisolated static func unreachableMessage(_ mac: String?) -> String {
         let name = mac.flatMap { $0.isEmpty ? nil : $0 } ?? "your Mac"
         return "Can't reach this terminal on \(name). Retry, or type to try again."
-    }
-
-    /// Writes a line into the terminal itself: only for facts about the
-    /// terminal (its process exited, the Mac closed it, the daemon detached
-    /// it), never for the connection to it. Transport states travel as
-    /// `.connection` events (a quiet line by the composer).
-    /// It goes after whatever the reclaim hold has, in stream order.
-    private func emitText(_ text: String) {
-        releaseReclaimHold()
-        handler?(.output(Data(text.utf8)))
     }
 
     /// An event for the screen, through the reclaim hold: hidden, the Mac's
@@ -1730,12 +1743,65 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         show(.alternateScreen(on))
     }
 
-    private func ended(reason: String?) {
+    /// The daemon detached this view (``DaemonTerminalDetach``). A terminal that lives on is
+    /// attached again, by itself or by the person, with what was typed meanwhile kept for it;
+    /// only the Mac's own answer (`resolve-terminal`: exited, gone) ends it.
+    private func detached(reason: String?, by: String?) {
+        guard handler != nil, !ended else { return }
+        let canAskWhere = terminalID != nil || tabResourceID != nil
+        let disposition = DaemonTerminalDetach.classify(reason: reason, by: by, canAskWhere: canAskWhere)
+        log.notice("surface \(self.surface, privacy: .public): detached (reason \(reason ?? "-", privacy: .public)): \(String(describing: disposition), privacy: .public)")
+        switch disposition {
+        case .ended:
+            endTerminal()
+            return
+        case .heldForPerson(let message):
+            heldForPerson = message
+            detachStreak = 0
+            detachDelay = 0
+        case .reattach:
+            // A Mac that detaches each attach at once: the reattaches slow down on the backoff,
+            // then stop at Retry, never a loop.
+            let now = instants.now()
+            let quick = lastAttachedAt.map { now - $0 < Self.autoReattachCalm } ?? false
+            detachStreak = quick ? detachStreak + 1 : 1
+            if detachStreak > reattachBackoff.count {
+                log.notice("surface \(self.surface, privacy: .public): detached \(self.detachStreak, privacy: .public) times in a row: leaving it to Retry")
+                gaveUp = true
+                detachStreak = 0
+                detachDelay = 0
+            } else {
+                detachDelay = detachStreak > 1 ? reattachBackoff[detachStreak - 2] : 0
+            }
+        }
+        // The channel is this view's no more: it ends as a dropped one does (typed keys wait for
+        // the next attach), and its reader's own end later is a no-op.
+        guard let client else {
+            handler?(.connection(connectionState))
+            return
+        }
+        channelEnded(client)
+        Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "detached") }
+    }
+
+    /// The person takes back a view someone disconnected (Retry, a key): attach now.
+    private func takeBackFromHold() {
+        heldForPerson = nil
+        attachRetries = 0
+        gaveUp = false
+        reconnect()
+    }
+
+    /// A `detached` with no id to ask the Mac about the terminal by: the end. The page's top toast
+    /// says so (``TerminalSessionEvent/closedOnMac``); nothing is written into the terminal, which
+    /// shows only what the Mac's terminal shows.
+    private func endTerminal() {
         guard handler != nil, !ended else { return }
         ended = true
-        emitText("\r\n\u{1B}[2m[Detached\(reason.map { ": \($0)" } ?? "")]\u{1B}[0m\r\n")
-        handler?(.exited(code: 0))
         attached = false
+        if let client { self.client = nil; Task { await client.close() } }
+        releaseReclaimHold()
+        handler?(.closedOnMac)
     }
 
     // MARK: Outbox
@@ -2252,11 +2318,13 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// ended, while attached or attaching, and while the Mac is offline (its
     /// link reattaches every session when it comes back).
     private func scheduleAutoReattach(_ why: String) {
-        guard handler != nil, !ended, !attached, !attaching, autoReattach == nil else { return }
+        guard handler != nil, !ended, !attached, !attaching, autoReattach == nil,
+              heldForPerson == nil else { return }
         let now = instants.now()
         let again = lastAutoReattachAt.map { now - $0 < Self.autoReattachCalm } ?? false
         lastAutoReattachAt = now
-        let delay = again ? (reattachBackoff.first ?? 0.25) : 0
+        let delay = max(again ? (reattachBackoff.first ?? 0.25) : 0, detachDelay)
+        detachDelay = 0
         log.notice("surface \(self.surface, privacy: .public): \(why, privacy: .public); reattaching in \(delay, privacy: .public) s")
         onLinkSuspect?()
         let clock = clock
