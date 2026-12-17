@@ -6,7 +6,8 @@
 /// - Cmd-T opens a terminal and splits keep the terminal.
 /// Every create path reads ``isOn(_:)``, so a new entry point cannot forget it. The launch asks
 /// Agents First or Terminal First once (`WorkStyleAsk`), and Make cmux Yours writes the same value.
-public nonisolated enum TerminalFirstSetting {
+public nonisolated struct TerminalFirstSetting {
+    public nonisolated init() {}
     /// UserDefaults: the launch asked Agents First or Terminal First on this install (first run or update).
     public static let askedKey = "workStyle.asked"
 

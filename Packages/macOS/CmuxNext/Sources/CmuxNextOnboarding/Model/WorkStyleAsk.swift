@@ -13,7 +13,8 @@ import os
 /// onboarding is skipped (captures, tests, `--skip-onboarding`), or after an answer. A dismissal (the window closed,
 /// the app quit) is no answer: the next launch asks again.
 @MainActor
-public enum WorkStyleAsk {
+public struct WorkStyleAsk {
+    public init() {}
     /// The dialog's accessibility identifier and button ids (automation, tests).
     public static let identifier = "cmux.dialog.workStyle"
     public static let agentFirstButton = "agentFirst"
