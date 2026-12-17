@@ -40,11 +40,28 @@ extension LiveCoordinator {
                 else { continue }
                 guard isCurrent() else { return }
                 guard !session.acpmux.isReady else { break }
-                let applied = await session.acpmux.applyCatchUp(
-                    chatListJSON: opened.answer.chatListJson, chats: opened.answer.chats)
+                var applied: Set<String> = []
+                var rendered = false
+                if opened.surface == "workspaces", let json = opened.answer.workspacesJson {
+                    do {
+                        let tree = try DaemonTree(
+                            reply: Data(json.utf8), macID: macID,
+                            previous: session.workspaces.tree?.workspaces ?? [])
+                        guard isCurrent() else { return }
+                        store.replaceWorkspaces(macID: macID, with: tree.workspaces)
+                        feedStore.setOpenTabs(FeedOpenTabs(tree: tree), macID: macID)
+                        rendered = true
+                    } catch {
+                        log.info("relay cold open: \(macID, privacy: .public) workspaces: \(String(describing: error), privacy: .public)")
+                    }
+                } else {
+                    applied = await session.acpmux.applyCatchUp(
+                        chatListJSON: opened.answer.chatListJson, chats: opened.answer.chats)
+                    rendered = opened.answer.chatListJson != nil || !applied.isEmpty
+                }
                 guard isCurrent() else { return }
                 guard !session.acpmux.isReady else { break }
-                if opened.answer.chatListJson != nil || !applied.isEmpty, let ms = opened.asOfMs {
+                if rendered, let ms = opened.asOfMs {
                     let at = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
                     asOf = min(asOf ?? at, at)
                 }
