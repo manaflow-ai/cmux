@@ -7,7 +7,7 @@ import Testing
 /// English on every phone: CmuxMobileMarkdown had no string catalog. They come from its own catalog now.
 @Suite struct MarkdownTextLocalizedTests {
     @Test func everyWordIsTranslated() throws {
-        let keys = ["selectText", "copied", "copyCode", "showAllLines"].map { "mobile.markdown.\($0)" }
+        let keys = ["selectText", "copied", "copyCode", "showAllLines", "showSomeOf", "showMoreOf", "showLast"].map { "mobile.markdown.\($0)" }
         for language in ["de", "fr", "es", "ar", "ja", "ko", "zh-Hans", "zh-Hant"] {
             let path = try #require(MarkdownText.catalogBundle.path(forResource: language, ofType: "lproj"), "no \(language).lproj")
             let table = try #require(Bundle(path: path))
