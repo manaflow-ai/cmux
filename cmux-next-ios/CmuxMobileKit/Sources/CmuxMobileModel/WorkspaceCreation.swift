@@ -408,9 +408,10 @@ public struct SavedTabGroup: Hashable, Sendable, Identifiable {
     /// What reopening it brings back: "2 terminals, 1 browser tab".
     public var summary: String {
         var parts: [String] = []
-        if terminals > 0 { parts.append(terminals == 1 ? "1 terminal" : "\(terminals) terminals") }
-        if browsers > 0 { parts.append(browsers == 1 ? "1 browser tab" : "\(browsers) browser tabs") }
-        return parts.isEmpty ? "No tabs" : parts.joined(separator: ", ")
+        if terminals > 0 { parts.append(String(localized: "mobile.tabGroup.terminals", defaultValue: "\(terminals) terminals", bundle: .module)) }
+        if browsers > 0 { parts.append(String(localized: "mobile.tabGroup.browserTabs", defaultValue: "\(browsers) browser tabs", bundle: .module)) }
+        if parts.isEmpty { return String(localized: "mobile.tabGroup.noTabs", defaultValue: "No tabs", bundle: .module) }
+        return parts.joined(separator: String(localized: "mobile.tabGroup.summarySeparator", defaultValue: ", ", bundle: .module))
     }
 }
 

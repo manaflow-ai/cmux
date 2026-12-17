@@ -16,6 +16,10 @@ import Testing
         #expect(FeedText.replyTo("Claude") == "Reply to Claude")
         #expect(FeedText.newCount(3) == "3 new")
         #expect(FeedText.showAllLines(12) == "Show all 12 lines")
+        // A stack's fold line, missed by the first pass: "1 earlier update from Claude" stayed English.
+        #expect(FeedFold(count: 1, expanded: false).title == "1 earlier update")
+        #expect(FeedFold(count: 3, expanded: false).title == "3 earlier updates")
+        #expect(FeedText.earlierUpdatesFrom("3 earlier updates", "Claude") == "3 earlier updates from Claude")
     }
 
     @Test func germanReadsGerman() throws {
@@ -25,11 +29,14 @@ import Testing
         #expect(de("filter.needsYou") == "Braucht dich")
         #expect(de("connecting") == "Verbindung zu deinem Mac wird hergestellt …")
         #expect(String.localizedStringWithFormat(de("showAllLines"), 12) == "Alle 12 Zeilen zeigen")
+        #expect(String.localizedStringWithFormat(de("earlierUpdates"), 1) == "1 frühere Aktualisierung")
+        #expect(String.localizedStringWithFormat(de("earlierUpdates"), 3) == "3 frühere Aktualisierungen")
+        #expect(String(format: de("earlierUpdatesFrom"), "1 frühere Aktualisierung", "Claude") == "1 frühere Aktualisierung von Claude")
     }
 
     @Test func everyKeyIsInEveryLanguage() throws {
         let keys = ["filter.all", "filter.needsYou", "filter.finished", "filter.errors", "connecting", "noEvents", "emptyBody",
-                    "markAllRead", "clearAll", "openTab", "markUnread", "needsPermission", "chooseAny", "youReplied"]
+                    "markAllRead", "clearAll", "openTab", "markUnread", "needsPermission", "chooseAny", "youReplied", "earlierUpdates", "earlierUpdatesFrom"]
         for language in ["de", "fr", "es", "ar", "ja", "ko", "zh-Hans", "zh-Hant"] {
             let path = try #require(FeedText.catalogBundle.path(forResource: language, ofType: "lproj"), "no \(language).lproj")
             let table = try #require(Bundle(path: path))

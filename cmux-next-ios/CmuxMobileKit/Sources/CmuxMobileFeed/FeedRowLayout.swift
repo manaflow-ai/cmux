@@ -266,7 +266,7 @@ extension FeedRowLayout {
         layout.fold = Fold(
             title: title, titleFrame: CGRect(x: columnX, y: (height - line) / 2, width: columnWidth, height: line),
             chevron: CGRect(x: 16 + 20 - 10, y: height / 2 - 10, width: 20, height: 20), expanded: fold.expanded,
-            spoken: agent.isEmpty ? fold.title : "\(fold.title) from \(agent)"
+            spoken: agent.isEmpty ? fold.title : FeedText.earlierUpdatesFrom(fold.title, agent)
         )
         return layout
     }

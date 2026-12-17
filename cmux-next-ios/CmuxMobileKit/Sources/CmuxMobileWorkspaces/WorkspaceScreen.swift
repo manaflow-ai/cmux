@@ -652,7 +652,8 @@ struct WorkspaceGridHeader: View {
         guard let workspace = source.workspace else { return "" }
         let mac = source.store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? ""
         let count = workspace.tabs.count
-        return "\(mac) · \(count == 1 ? "1 tab" : "\(count) tabs")"
+        let tabs = String(localized: "mobile.workspaces.tabCount", defaultValue: "\(count) tabs", bundle: .module)
+        return String(localized: "mobile.workspaces.macTabs", defaultValue: "\(mac) · \(tabs)", bundle: .module)
     }
 }
 

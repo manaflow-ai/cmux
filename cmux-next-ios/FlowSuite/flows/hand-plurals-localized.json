@@ -1,0 +1,13 @@
+{
+  "id": "hand-plurals-localized",
+  "title": "On a German phone the Feed's fold line (1 frühere Aktualisierung), the workspace grid's tab count, a tab group's count and a saved group's summary (2 Terminals) read German with each language's plural forms",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": ["CmuxMobileModelTests/HandPluralsLocalizedTests", "CmuxMobileShellTests/FeedTextLocalizedTests", "CmuxMobileLiveTests/SavedTabGroupTests", "CmuxMobileLiveTests/FeedStacksTests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/TabGroupPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceIconPicker.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift"
+  ]
+}

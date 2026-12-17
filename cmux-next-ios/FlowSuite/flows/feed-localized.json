@@ -1,8 +1,12 @@
 {
   "id": "feed-localized",
   "title": "On a German phone the Feed reads German: Alle, Braucht dich, Fertig, the connecting line, empty state, menus and cards",
-  "source": ["regression:ios-breaker-claude"],
-  "kit": ["CmuxMobileShellTests/FeedTextLocalizedTests"],
+  "source": [
+    "regression:ios-breaker-claude"
+  ],
+  "kit": [
+    "CmuxMobileShellTests/FeedTextLocalizedTests"
+  ],
   "paths": [
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedText.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift",
@@ -10,6 +14,7 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowLayout.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
-    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/Resources/Localizable.xcstrings"
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/Resources/Localizable.xcstrings",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift"
   ]
 }

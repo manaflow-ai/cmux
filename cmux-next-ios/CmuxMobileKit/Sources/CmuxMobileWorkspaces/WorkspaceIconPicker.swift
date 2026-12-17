@@ -56,7 +56,7 @@ struct WorkspaceIconPicker: View {
                     } else if names.isEmpty {
                         ContentUnavailableView.search(text: query)
                     } else {
-                        Text(names.count == 1 ? "1 symbol" : "\(names.count) symbols")
+                        Text(String(localized: "mobile.workspaces.symbolCount", defaultValue: "\(names.count) symbols", bundle: .module))
                             .font(theme.type.meta)
                             .foregroundStyle(theme.colors.label2.color)
                             .padding(.horizontal, 20)

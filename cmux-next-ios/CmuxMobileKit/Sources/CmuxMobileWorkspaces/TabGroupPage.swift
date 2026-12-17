@@ -99,7 +99,7 @@ struct TabGroupPage: View {
                     HStack(spacing: 8) {
                         Circle().fill(TabGroupChip.color(group.color)).frame(width: 10, height: 10)
                         if let icon = group.icon { TabGroupIcon(icon: icon) }
-                        Text(members.count == 1 ? "1 tab" : "\(members.count) tabs").textCase(nil)
+                        Text(String(localized: "mobile.workspaces.tabCount", defaultValue: "\(members.count) tabs", bundle: .module)).textCase(nil)
                         if group.isCollapsed { Text("· Collapsed on \(source.macName)", bundle: .module).textCase(nil) }
                     }
                 }

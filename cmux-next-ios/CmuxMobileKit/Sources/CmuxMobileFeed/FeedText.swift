@@ -87,6 +87,14 @@ enum FeedText {
     static var deny: String { String(localized: "mobile.feed.deny", defaultValue: "Deny", bundle: .module) }
     static var alwaysDeny: String { String(localized: "mobile.feed.alwaysDeny", defaultValue: "Always deny", bundle: .module) }
     static var command: String { String(localized: "mobile.feed.command", defaultValue: "Command", bundle: .module) }
+    /// A stack's fold line: "1 earlier update", "3 earlier updates" (a plural entry).
+    static func earlierUpdates(_ count: Int) -> String {
+        String(localized: "mobile.feed.earlierUpdates", defaultValue: "\(count) earlier updates", bundle: .module)
+    }
+    /// VoiceOver: the fold line and the chat's agent ("3 earlier updates from Claude").
+    static func earlierUpdatesFrom(_ updates: String, _ agent: String) -> String {
+        String(localized: "mobile.feed.earlierUpdatesFrom", defaultValue: "\(updates) from \(agent)", bundle: .module)
+    }
     static func showAllLines(_ lines: Int) -> String {
         String(localized: "mobile.feed.showAllLines", defaultValue: "Show all \(lines) lines", bundle: .module)
     }

@@ -165,6 +165,10 @@ def key_tuple_labels(text: str) -> list[str]:
 # A failure state built from an English sentence (`.failed("Couldn't load the team's members.")`): the view draws the
 # stored String as it is, so it reads English on every phone (2026-12-17: Settings' sign-in methods and members, the
 # agent chats list, terminal sizing). Store `String(localized: "key", defaultValue: "...", bundle: .module)`.
+# An English plural by hand (`n == 1 ? "1 tab" : "\\(n) tabs"`): English on every phone, and two forms where Arabic
+# needs six (2026-12-17: the Feed's "1 earlier update", the workspace grid's "3 tabs", a saved group's "2 terminals").
+# A plural entry in the catalog: `String(localized: "key", defaultValue: "\\(n) tabs", bundle: .module)`.
+HAND_PLURAL = re.compile(r'== 1 \? "[^"\n]*" : "\\\([^)\n]+\) [A-Za-z][^"\n]*"')
 FAILED_SENTENCE = re.compile(r"\.failed\((?:message: )?\"[A-Z][^\"\\]* [^\"\\]*\.\"\)")
 
 
@@ -180,6 +184,7 @@ def bare_lookups(text: str, lab: bool = False) -> list[str]:
             found += key_texts(text)
             found += key_tuple_labels(text)
             found += [m.group(0) for m in FAILED_SENTENCE.finditer(text)]
+            found += [m.group(0) for m in HAND_PLURAL.finditer(text)]
             found += [m.group(0) for m in SEARCH_PROMPT.finditer(text)]
             found += [m.group(0) for m in TERNARY.finditer(text) if not any(x in m.group(0) for x in TERNARY_EXEMPT)]
     return found
@@ -353,6 +358,10 @@ def test_patterns() -> None:
     assert bare_lookups('members = .failed("Couldn\'t load the team\'s members.")') == ['.failed("Couldn\'t load the team\'s members.")']
     assert bare_lookups('load = .failed(message: "Not connected to this Mac.")') != []
     assert bare_lookups('store.macConnection[id] = .failed("Signed out")') == []
+    assert bare_lookups('var title: String { count == 1 ? "1 earlier update" : "\\(count) earlier updates" }') != []
+    assert bare_lookups('Text(n == 1 ? "1 tab" : "\\(n) tabs")') != []
+    assert bare_lookups('let id = i % 3 == 1 ? "\\(root)-b" : "\\(root)-b-c"') == []
+    assert bare_lookups('Text(String(localized: "k", defaultValue: "\\(n) tabs", bundle: .module))') == []
     assert bare_lookups('members = .failed(String(localized: "k", defaultValue: "Couldn\'t load.", bundle: .module))') == []
 
 

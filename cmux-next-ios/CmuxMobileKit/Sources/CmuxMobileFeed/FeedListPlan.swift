@@ -31,7 +31,7 @@ struct FeedFold: Hashable, Sendable {
     var expanded: Bool
 
     /// "3 earlier updates".
-    var title: String { count == 1 ? "1 earlier update" : "\(count) earlier updates" }
+    var title: String { FeedText.earlierUpdates(count) }
 }
 
 /// The Feed's rows with each chat's run folded. When one chat (one Mac's workspace and tab) posts several
