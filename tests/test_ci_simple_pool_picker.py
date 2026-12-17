@@ -205,6 +205,26 @@ class NeverQueueBehindBlacksmithTests(unittest.TestCase):
         self.assertTrue(by_label[picker.BLACKSMITH[1]].stalled)
         self.assertFalse(by_label[picker.BLACKSMITH[0]].stalled)
 
+    def test_a_12vcpu_label_with_any_queued_job_is_routed_around_not_disabled(self):
+        """2026-11-29: compile admission 141274494514 waited 19.6 min on the single 12vcpu host, and main's dispatch
+        runs 46248694244 and 46247451453 queued there 56+ min with no start in 110 min. capacity - running read free
+        slots, so the run took it. Now a queued job on it is no room; an empty one still is."""
+        large, small = picker.BLACKSMITH[0], picker.BLACKSMITH[1]
+
+        def state(pools):
+            with mock.patch.object(picker, "snapshot_age", return_value=0.0):
+                return picker.state_from(jobs=1, env={}, fork=False, runners=None, fallback=small, owned_enabled=False,
+                                         snapshot={"generated_at": "2000-01-01T00:00:00Z", "pools": pools})
+
+        busy = state({large: {"queued": 1, "running": 1, "oldest_queued_minutes": 1}, small: {"queued": 0, "running": 2}})
+        self.assertTrue({item.label: item for item in busy.blacksmith}[large].stalled)
+        self.assertNotEqual(picker.pick(busy).label, large)
+        idle = state({large: {"queued": 0, "running": 1}, small: {"queued": 0, "running": 2}})
+        self.assertFalse({item.label: item for item in idle.blacksmith}[large].stalled)
+        self.assertEqual(picker.pick(idle).label, large)
+        self.assertTrue(picker.large_backed_up(large, 1))
+        self.assertFalse(picker.large_backed_up(small, 5))
+
     def test_only_a_rescued_head_waits_on_the_fleet(self):
         # A trusted fork (CI_PR_POOL_FORK_ALLOWED) may take a free mini, but owned_pool_rescue never
         # rescues a fork head, and the bot's re-run already waited once: both keep the old rule.
@@ -766,6 +786,29 @@ class EveryMacos26LabelDeadTests(unittest.TestCase):
         choice = picker.pick(state)
         self.assertEqual(choice.label, STD)
         self.assertTrue(choice.owned)
+        self.assertEqual(picker.write_outputs(choice, state.jobs, env=OWNED_ENV)["retry_runner"], "")
+
+    def test_ci_passes_runner_health_to_the_macos_picker(self):
+        steps = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]["changes"]["steps"]
+        step = next(step for step in steps if step.get("id") == "macos-pool")
+        self.assertEqual(step["env"].get("RUNNER_POOLS"), "${{ vars.RUNNER_POOLS }}")
+
+    def test_bot_retry_keeps_the_owned_role_when_both_compatible_labels_are_dead(self):
+        # An empty retry lets admission use its root runner. The macOS 15 pool has another Xcode.
+        root = "glaeda-root-std-xcode-26.6"
+        env = {**OWNED_ENV, "CI_BLACKSMITH_MACOS": "", "CMUX_CI_XCODE_APP_MACOS_15": "/Applications/Xcode_26.3.app",
+               "CI_OWNED_POOL_SLOTS": json.dumps({STD: 4, root: 1})}
+        mark = dt.datetime.now(dt.timezone.utc).isoformat()
+        for dead, retry in (((self.LARGE, self.SMALL), ""), ((self.LARGE,), self.SMALL)):
+            with self.subTest(dead=dead):
+                env["RUNNER_POOLS"] = json.dumps({"_dead": dict.fromkeys(dead, mark)})
+                state = picker.state_from(jobs=2, env=env, fork=False, runners=[std_runner(0, busy=True)],
+                                          snapshot=None, fallback=self.SMALL, owned_enabled=True)
+                values = picker.write_outputs(picker.pick(state), state.jobs, env=env)
+                self.assertEqual(values["runner"], STD)
+                self.assertEqual(values["root_runner"], root)
+                self.assertEqual(values["retry_runner"], retry)
+                self.assertFalse(picker.pick(dataclasses.replace(state, fork=True)).owned)
 
     def test_runner_pools_dead_marks_count_too(self):
         now = dt.datetime.now(dt.timezone.utc)
@@ -830,6 +873,29 @@ class AQueuedReleaseBuildHoldsItsLabel(unittest.TestCase):
             pool(small, 10, running=10, queued=3, reserved=1),
             dataclasses.replace(pool(mac15, 10, running=0, queued=1), stalled=True)))
         self.assertEqual(picker.pick(state).label, small)
+
+    def test_with_every_label_stalled_a_saturated_label_beats_an_empty_dead_one(self):
+        large, small, mac15 = picker.BLACKSMITH
+        # Run 49433094743 (2026-12-15): every label stalled, the dead 12 vCPU one read 0 queued and 0 running, so
+        # the least-loaded rule sent compile admission there and it waited 100+ min with nothing starting.
+        state = picker.State(jobs=1, blacksmith=(
+            dataclasses.replace(pool(large, 5), stalled=True, dead=True),
+            dataclasses.replace(pool(small, 10, running=10, queued=6), stalled=True),
+            dataclasses.replace(pool(mac15, 10), stalled=True, dead=True)))
+        self.assertEqual(picker.pick(state).label, small)
+        # Every label dead: the pick is unchanged (it still names one).
+        all_dead = tuple(dataclasses.replace(item, dead=True) for item in state.blacksmith)
+        self.assertIn(picker.pick(picker.State(jobs=1, blacksmith=all_dead)).label, picker.BLACKSMITH)
+
+    def test_a_runner_pools_dead_mark_reaches_the_pool(self):
+        now = dt.datetime.now(dt.timezone.utc)
+        mark = (now - dt.timedelta(minutes=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        large = picker.BLACKSMITH[0]
+        state = picker.state_from(jobs=1, env={"RUNNER_POOLS": json.dumps({"_dead": {large: mark}})}, fork=False,
+                                  runners=None, snapshot=None, fallback=picker.BLACKSMITH[1], owned_enabled=False)
+        pools = {item.label: item for item in state.blacksmith}
+        self.assertTrue(pools[large].dead)
+        self.assertFalse(pools[picker.BLACKSMITH[1]].dead)
 
     def test_with_every_moving_label_held_a_run_takes_a_held_moving_label_over_a_dead_one(self):
         large, small, mac15 = picker.BLACKSMITH
@@ -981,6 +1047,23 @@ class GuiPoolTests(unittest.TestCase):
         slots["glaeda-gui-light-xcode-26.6"] = 4
         state = observed(runners, {}, env=dict(env, CI_OWNED_POOL_SLOTS=json.dumps(slots)))
         self.assertTrue({item.label: item.gui for item in state.owned}[self.LIGHT_POOL])
+
+    def test_run_45238525234_shards_take_the_gui_label_not_the_pool(self):
+        """ci-macos.yml's shards read shard_runner before gui_runner. Main's run 45238525234 (2026-11-23) got
+        shard_runner=glaeda-std-xcode-26.6 beside gui_runner=glaeda-gui-std-xcode-26.6, so shards 3, 6 and 7 all
+        ran on one mini and shard 3 failed take-gui after 1800 s behind shard 7. With a gui label the shards take it."""
+        state = picker.State(jobs=15, owned=self.owned(), owned_enabled=True, wait_on_owned=True,
+                             gui_required=True, blacksmith_on=False)
+        choice = picker.pick(state)
+        slots = json.loads(OWNED_ENV["CI_OWNED_POOL_SLOTS"])
+        env = dict(OWNED_ENV, RUN_MACOS="true", RUN_FULL_SUITE="true", CI_BLACKSMITH_MACOS="",
+                   CI_OWNED_POOL_SLOTS=json.dumps({**slots, "glaeda-gui-std-xcode-26.6": 10}))
+        values = picker.write_outputs(choice, 15, env=env)
+        self.assertEqual(values["gui_runner"], "glaeda-gui-std-xcode-26.6")
+        self.assertEqual(values["shard_runner"], "")
+        # A pool with no gui label keeps its own label for the shards.
+        values = picker.write_outputs(choice, 15, env=dict(env, CI_OWNED_POOL_SLOTS=json.dumps(slots)))
+        self.assertEqual((values["gui_runner"], values["shard_runner"]), ("", self.STD_POOL))
 
     def test_run_44150654568_full_suite_skips_light(self):
         # Std busy with a long queue, three of four light runners idle: the switch-off wait took light.

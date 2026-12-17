@@ -1,4 +1,4 @@
-// Shared styling for the primary pill CTA (the "Download for Mac" button and
+// Shared styling for the primary pill CTA (the "Download" button and
 // the iOS "Get the beta" button), so they stay identical.
 export const ctaButtonBase =
   "inline-flex items-center whitespace-nowrap rounded-full font-medium bg-foreground hover:opacity-85 transition-opacity";

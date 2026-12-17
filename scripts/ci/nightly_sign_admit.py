@@ -83,7 +83,7 @@ TRUSTED_POOL_LABEL = re.compile(
 )
 # A runner's own name label: trusted only beside a trusted pool label, since a
 # pull request runner has one too.
-RUNNER_NAME_LABEL = re.compile(r"glaeda-runner-[a-z0-9][a-z0-9._-]*")
+RUNNER_NAME_LABEL = re.compile(r"(?:cmux|glaeda)-runner-[a-z0-9][a-z0-9._-]*")
 PER_PAGE = 100
 CHUNK = 1 << 20
 

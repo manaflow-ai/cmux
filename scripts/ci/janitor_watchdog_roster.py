@@ -63,18 +63,20 @@ def _pages(fetch: Fetch, path: str, key: str, max_pages: int = MAX_PAGES) -> lis
     return found
 
 
-def roster(fetch: Fetch, repo: str, max_pages: int = MAX_PAGES) -> list[Mapping[str, Any]]:
+def roster(fetch: Fetch, repo: str, max_pages: int = MAX_PAGES,
+           skip_group: Callable[[Mapping[str, Any]], bool] | None = None) -> list[Mapping[str, Any]]:
     """The repository's self-hosted runners and those of every org group visible to it.
 
     max_pages bounds each listing (PAGE_SIZE runners a page). The watchdog's default (5) suits its own question; a
-    caller that counts idle runners on a pool of hundreds passes more, or its count is a sample.
+    caller that counts idle runners on a pool of hundreds passes more, or its count is a sample. skip_group names
+    the groups whose runners the caller has no use for, which are then not read.
     """
     owner, _, name = repo.partition("/")
     found = {runner.get("id"): runner for runner in _pages(fetch, f"repos/{repo}/actions/runners", "runners", max_pages)}
     groups = _pages(fetch, f"orgs/{owner}/actions/runner-groups?visible_to_repository={urllib.parse.quote(name)}",
                     "runner_groups")
     for group in groups:
-        if isinstance(group.get("id"), int):
+        if isinstance(group.get("id"), int) and not (skip_group and skip_group(group)):
             found.update((runner.get("id"), runner) for runner in
                          _pages(fetch, f"orgs/{owner}/actions/runner-groups/{group['id']}/runners", "runners",
                                 max_pages))

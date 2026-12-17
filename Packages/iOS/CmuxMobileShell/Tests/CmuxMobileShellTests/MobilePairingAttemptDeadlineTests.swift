@@ -27,7 +27,7 @@ import Testing
         #expect(store.connectionError?.contains("127.0.0.1") == true)
     }
 
-    @Test func immediatePairingRetryDoesNotStartSecondStuckConnect() async throws {
+    @Test(.timeLimit(.minutes(1))) func immediatePairingRetryDoesNotStartSecondStuckConnect() async throws {
         let transport = CountingSlowIgnoringCancellationTransport()
         let runtime = PairingDeadlineRuntime(
             transportFactory: CountingSlowIgnoringCancellationTransportFactory(transport: transport)
@@ -37,6 +37,10 @@ import Testing
         let pairingURL = try Self.pairingURL()
         let first = await store.connectPairingURLResult(pairingURL)
         let second = await store.connectPairingURLResult(pairingURL)
+        // The first dial runs on a detached task and can still be on its way
+        // to `connect()` after its 1 ms attempt deadline fired: wait for it,
+        // then require that it is the only one.
+        await transport.waitForConnects(atLeast: 1)
         let connectCount = await transport.connectCount()
         await transport.releaseStuckConnects()
 

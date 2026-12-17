@@ -56,6 +56,7 @@ const personalBillingSchema = z.object({
     billingManagement: billingManagementSchema,
     billingSource: z.enum(["stripe", "apple", "none"]),
     manageUrl: z.string().nullable(),
+    appStoreSubscription: z.boolean(),
     foundersEdition: z.boolean(),
   }),
   subscription: z.object({
@@ -83,6 +84,7 @@ const nextCloudBillingSchema = z.object({
   planId: nextPlanIdSchema.nullable(),
   source: z.enum(["subscription", "grant"]).nullable(),
   checkoutAvailable: z.object({ next_plus: z.boolean(), next_pro: z.boolean(), next_max: z.boolean() }),
+  subscriptionPrice: priceSchema.nullable().optional(),
 }) satisfies z.ZodType<NextCloudBillingJson>;
 
 export const dashboardBillingSchema = z.object({
