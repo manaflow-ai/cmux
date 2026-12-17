@@ -65,6 +65,8 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
     /// `HomeSidebarGlass`): a neutral frost, a deep blue light from above, a one-pixel rim lit blue at
     /// the top and a soft shadow under it.
     let panel = NSView()
+    /// Chief frame Toolbar and Rail: the flush list's one-pixel edge against the chat (HomeSidebarView+Frame.swift).
+    let frameEdge = NSView()
     /// The panel's inset from the column's left, top and bottom edges.
     static let panelInset: CGFloat = 8
     /// The panel's corner radius (Messages' sidebar, macOS 26: 18 pt, circular).
@@ -145,6 +147,9 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
         panel.layer?.addSublayer(wash)
         addSubview(panelShadow)
         addSubview(panel)
+        frameEdge.wantsLayer = true
+        frameEdge.isHidden = true
+        addSubview(frameEdge)
         list.frame = panel.bounds
         panel.addSubview(list)
         SystemScrollers.follow(list.scrollView)
@@ -369,6 +374,7 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
         rim.apply(glass)
         panelShadow.apply(glass)
         applySurfaceStyle(glass)
+        applyFrameListStyle()
         for button in [compose, unreadToggle, searchButton] { button.applyTint() }
         applySearchColors()
     }
@@ -429,7 +435,7 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
     /// only when what lies over it changed. `HomeSidebarSplitView` calls it on every layout.
     public func updateWindowControlsAvoidance() {
         // The panel's top follows the lights' line, which a density change moves with no resize.
-        if abs((bounds.height - panel.frame.maxY) - panelTopInset) > 0.25 { needsLayout = true }
+        if abs((bounds.height - panel.frame.maxY) - frameInsets.top) > 0.25 { needsLayout = true }
         guard list.headerView.homeLightsRow(band: HomeSidebarHeaderLayout.band) != windowControls else { return }
         // The header's layout also places the list under it (its height may change). Laid out
         // now, not at the next display pass: an occluded window gets none until it shows, and
@@ -447,7 +453,7 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
         windowControls = row
         // The row's x is as the lights lie over a list at the window's left edge, and the list
         // (the panel) starts ``panelInset`` in from the column's.
-        let controls = row?.offsetBy(dx: -Self.panelInset, dy: 0)
+        let controls = row?.offsetBy(dx: -frameInsets.left, dy: 0)
         var chipRow = unreadOnly, chipFill = false, chipCentered = false
         #if DEBUG || CMUX_BENCH_HOOKS
         chipRow = unreadOnly && debugFilterLook.showsChip
@@ -742,9 +748,12 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
         super.layout()
         // The note's and the requests button's strips at the bottom; the list ends above them.
         // The header is the list's (`layoutHeader`), in its flipped root view.
-        let inset = Self.panelInset
-        let top = panelTopInset
-        panel.frame = NSRect(x: inset, y: inset, width: max(0, bounds.width - inset), height: max(0, bounds.height - inset - top))
+        // Debug Settings > Home > Chief frame: a flush list (Toolbar, Rail) fills the column edge to edge.
+        let insets = frameInsets
+        panel.frame = NSRect(x: insets.left, y: insets.bottom, width: max(0, bounds.width - insets.left),
+                             height: max(0, bounds.height - insets.bottom - insets.top))
+        let pixel = 1 / max(1, window?.backingScaleFactor ?? 2)
+        frameEdge.frame = NSRect(x: bounds.width - pixel, y: 0, width: pixel, height: bounds.height)
         let area = panel.bounds
         layoutWash()
         rim.frame = area

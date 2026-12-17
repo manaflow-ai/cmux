@@ -201,6 +201,14 @@ public final class HomeNativeTranscriptView: NSView {
     private var cursorHold: HomeCursorRectHold?
     /// Debug Settings > Home > Avatar and name over the chat, when this conversation opened (off: no header).
     let showsHeader = HomeTunables.chatHeader.value
+    /// The chat's name and monogram as its header has them (the Chief frame's own header shows them).
+    public var shownTitle: String { transcript.shownTitle }
+    public var shownInitials: String { transcript.shownInitials }
+    /// The page frame's title, which stands in for the hidden name pill (Debug Settings > Home > Chief
+    /// frame, `HomeChatColumnView`); nil while the chat's own header shows.
+    public weak var frameNameAnchor: NSView?
+    /// The frame's reading column: the transcript is at most this wide, centred (Chief frame Focus); nil: full width.
+    var frameReadingWidth: CGFloat? { didSet { if frameReadingWidth != oldValue { needsLayout = true } } }
     /// Find in this chat's pill, made on the first Cmd-F (HomeNativeTranscriptView+Find.swift).
     var findPill: FindPillView?
 
@@ -336,10 +344,11 @@ public final class HomeNativeTranscriptView: NSView {
         set { transcript.onNamePill = newValue }
     }
 
-    /// The header's name pill, which the Chief's settings popover opens under.
-    public var namePill: NSView { transcript.namePill }
-    /// The header views that run ``onNamePill`` (the pill and the avatar).
-    public var namePillToggles: [NSView] { transcript.namePillToggles }
+    /// The header's name pill, which the Chief's settings popover opens under: the page frame's own
+    /// title while the frame draws it (``frameNameAnchor``, Debug Settings > Home > Chief frame).
+    public var namePill: NSView { frameNameAnchor ?? transcript.namePill }
+    /// The header views that run ``onNamePill`` (the pill and the avatar, or the frame's title).
+    public var namePillToggles: [NSView] { frameNameAnchor.map { [$0] } ?? transcript.namePillToggles }
 
     /// The header avatar's text; nil shows the monogram of the header's name (`MonogramAvatar`).
     public var avatarText: String? {
@@ -533,6 +542,10 @@ public final class HomeNativeTranscriptView: NSView {
         // debugTranscriptWidthTrim narrows it (automation: a pane width change).
         var place = bounds.offsetBy(dx: debugTranscriptOffset.x, dy: debugTranscriptOffset.y)
         place.size.width = max(0, place.width - debugTranscriptWidthTrim)
+        if let column = frameReadingWidth, place.width > column + 48 {
+            place.origin.x += ((place.width - column) / 2).rounded()
+            place.size.width = column
+        }
         if transcript.frame != place {
             let resized = transcript.frame.size != place.size
             transcript.frame = place
@@ -614,6 +627,10 @@ public final class HomeNativeTranscriptView: NSView {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // Debug Settings > Home > Chief frame: the column's header names the chat now on screen.
+        var ancestor = superview
+        while let view = ancestor, !(view is HomeChatColumnView) { ancestor = view.superview }
+        ancestor?.needsLayout = true
         observers = []
         cursorHold = window.flatMap(HomeCursorRectHold.hold(for:))
         cursorHold?.add(self)

@@ -490,6 +490,8 @@ public final class MessagesLabHomeView: NSView {
 
     /// The letters the header's monogram shows: ``avatarText``, else the monogram of the header's name.
     public var shownInitials: String { controller.host.paneHeader.initials }
+    /// The name the header shows (``headerTitle``, else the conversation's title), hidden or not.
+    public var shownTitle: String { controller.host.paneHeader.title }
 
     /// The header's name; nil shows the conversation's title.
     public var headerTitle: String? {

@@ -75,7 +75,7 @@ final class HomeAgentPillCard {
     /// flat too, as a floating card needs a surface of its own), a one-point line (outline) or a
     /// lifted card (elevated).
     private func applySurfaceStyle() {
-        let style = HomeTunables.surfaceStyle.value
+        let style = HomeTunables.chiefSurface()
         card.materialOverride = style == .glass ? nil : .opaque
         switch style {
         case .glass:

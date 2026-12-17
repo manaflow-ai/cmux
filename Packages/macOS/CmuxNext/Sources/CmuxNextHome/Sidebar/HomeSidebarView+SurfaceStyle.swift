@@ -17,7 +17,7 @@ extension HomeSidebarView {
 
     /// The panel in the chosen look; `glass` is the glass look's paint (its shadows reused by elevated).
     func applySurfaceStyle(_ glass: HomeSidebarGlass) {
-        let style = HomeTunables.surfaceStyle.value
+        let style = HomeTunables.chiefSurface()
         let dark = themeTokens.isDark
         let isGlass = style == .glass
         wash.isHidden = !isGlass
@@ -51,7 +51,7 @@ extension HomeSidebarView {
 
     /// The search capsule and the avatar-only list's circles in the chosen look (never the glass).
     func applySearchSurfaceStyle(editing: Bool) { // theme-scoped
-        let style = HomeTunables.surfaceStyle.value
+        let style = HomeTunables.chiefSurface()
         guard style != .glass else { return }
         let dark = themeTokens.isDark
         let pixel = 1 / max(1, window?.backingScaleFactor ?? 2)

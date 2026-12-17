@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextHomeModel
 
 /// The Home split's chat column: the page's chat (`content`, filling the column) with the Chats
 /// button (shows or folds the conversation list) and the chat's compose button over its top-left
@@ -33,6 +34,102 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
         addSubview(chats)
         compose.isHidden = true
         addSubview(compose)
+        // Debug Settings > Home > Chief frame: the frame's header over the chat and the card under it.
+        wantsLayer = true
+        cardBack.wantsLayer = true
+        cardBack.isHidden = true
+        addSubview(cardBack, positioned: .below, relativeTo: content)
+        bar.isHidden = true
+        addSubview(bar, positioned: .above, relativeTo: content)
+    }
+
+    // MARK: Chief frame (Debug Settings > Home > Chief frame, Aziz 2026-12-17, a design prototype)
+
+    /// The frame's own header (every frame but Messages), on the traffic lights' line.
+    let bar = HomeFrameBar()
+    /// Canvas: the opaque card under the chat, with its shadow (the chat's own layer clips it).
+    let cardBack = NSView()
+    /// The frame on screen (`HomeSidebarSplitView` follows the Debug Settings choice).
+    private(set) var frameChoice: HomeFrameChoice = .messages
+    /// What the header shows for the chat on screen (`HomeSidebarSplitView.frameTitle`).
+    var titleSource: () -> HomeFrameTitle? = { nil }
+    /// Canvas: the chat card's inset from the column's edges and its corner radius.
+    static let cardInset: CGFloat = 8
+    static let cardRadius: CGFloat = 12
+
+    func applyFrame(_ choice: HomeFrameChoice) {
+        frameChoice = choice
+        bar.apply(choice)
+        updateButtonVisibility()
+        applyFrameColors()
+        needsLayout = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyFrameColors()
+    }
+
+    /// The page, the chat card and its edge in the frame's colours (Canvas only; the others draw none).
+    func applyFrameColors() {
+        let canvas = frameChoice == .canvas
+        let dark = themeTokens.isDark
+        let base = performWithTheme { Palette.windowBackground }.withAlphaComponent(1)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer?.backgroundColor = canvas ? HomeFrameColors.canvas(base, dark: dark).cgColor : nil
+        content.wantsLayer = true
+        if let layer = content.layer {
+            layer.cornerRadius = canvas ? Self.cardRadius : 0 // radius-allow: the chat card, a large surface
+            layer.cornerCurve = .continuous
+            layer.masksToBounds = canvas
+            layer.borderWidth = canvas ? 1 / max(1, window?.backingScaleFactor ?? 2) : 0
+            layer.borderColor = HomeFrameColors.edge(base, dark: dark).cgColor
+        }
+        if let layer = cardBack.layer {
+            layer.cornerRadius = Self.cardRadius // radius-allow: the chat card, a large surface
+            layer.cornerCurve = .continuous
+            layer.backgroundColor = base.cgColor
+            layer.shadowColor = NSColor.black.cgColor
+            layer.shadowOpacity = dark ? 0.5 : 0.1
+            layer.shadowRadius = dark ? 10 : 8
+            layer.shadowOffset = CGSize(width: 0, height: -2)
+        }
+        CATransaction.commit()
+        bar.applyColors()
+    }
+
+    /// The traffic lights' line from the column's top (else, in full screen, the header band's middle).
+    private var lineFromTop: CGFloat {
+        windowControls.row.map { (bounds.height - $0.midY).rounded() } ?? Self.composeCenterY
+    }
+
+    /// Places the frame's header, the chat (under the header, or as Canvas's card) and the title.
+    private func placeFrame() {
+        guard frameChoice != .messages else {
+            if content.frame != bounds { content.frame = bounds }
+            return
+        }
+        let line = lineFromTop
+        let barHeight = (frameChoice == .canvas ? line * 2 + 12 : max(36, line * 2)).rounded()
+        bar.lineFromTop = line
+        bar.frame = NSRect(x: 0, y: bounds.height - barHeight, width: bounds.width, height: barHeight)
+        let buttonsEnd = [chats as NSView, compose].filter { !$0.isHidden }.map(\.frame.maxX).max()
+        bar.leadingX = buttonsEnd.map { $0 + 10 } ?? windowControls.over.map { $0.maxX + 10 } ?? 14
+        let chat: NSRect
+        if frameChoice == .canvas {
+            let inset = Self.cardInset
+            chat = NSRect(x: inset, y: inset, width: max(0, bounds.width - 2 * inset), height: max(0, bounds.height - barHeight - inset))
+        } else {
+            chat = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - barHeight))
+        }
+        if content.frame != chat { content.frame = chat }
+        cardBack.frame = chat
+        if let layer = cardBack.layer {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            layer.shadowPath = CGPath(roundedRect: cardBack.bounds, cornerWidth: Self.cardRadius, cornerHeight: Self.cardRadius, transform: nil)
+            CATransaction.commit()
+        }
+        bar.set(titleSource())
     }
 
     @available(*, unavailable)
@@ -56,7 +153,9 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
     }
 
     private func updateButtonVisibility() {
-        chats.isHidden = !showsTopLeftButtons
+        // Rail: the list never folds, so there is no Chats button.
+        chats.isHidden = !showsTopLeftButtons || frameChoice == .rail
+        cardBack.isHidden = frameChoice != .canvas
         compose.isHidden = !showsTopLeftButtons || !showsCompose
         needsLayout = true
     }
@@ -86,6 +185,7 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
         let controls = currentWindowControls
         guard controls != windowControls else { return }
         placeButtons(controls)
+        placeFrame()
     }
 
     override func viewDidMoveToWindow() {
@@ -103,15 +203,17 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
     override func layout() {
         super.layout()
         placeButtons(currentWindowControls)
+        placeFrame()
     }
 
     /// Chats and compose for `controls` (``currentWindowControls``), kept as the column's last.
     private func placeButtons(_ controls: (row: CGRect?, over: CGRect?)) {
         windowControls = controls
         let frames = Self.buttonFrames(height: bounds.height, row: controls.row, over: controls.over,
-                                       scale: window?.backingScaleFactor ?? 2)
+                                       scale: window?.backingScaleFactor ?? 2, onLightsLine: frameChoice != .messages)
         chats.frame = frames.chats
-        compose.frame = frames.compose
+        // Rail has no Chats button: compose takes its place.
+        compose.frame = chats.isHidden && frameChoice == .rail ? frames.chats : frames.compose
     }
 
     /// Chats and compose in a column `height` tall (unflipped): one size, ``buttonGap`` apart, centred
@@ -119,7 +221,9 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
     /// lights. Whole-point rounding put them half a point above the lights when the line fell on a half
     /// point. Chats starts ``composeInset`` in, or ``buttonGap`` after the lights and the accessory when
     /// they lie over the column (`over`). With no lights (full screen) they are centred in the header's band.
-    static func buttonFrames(height: CGFloat, row: CGRect?, over: CGRect?, scale: CGFloat) -> (chats: NSRect, compose: NSRect) {
+    /// `onLightsLine`: a Chief frame's header, whose line is the lights' wherever the lights are.
+    static func buttonFrames(height: CGFloat, row: CGRect?, over: CGRect?, scale: CGFloat,
+                             onLightsLine: Bool = false) -> (chats: NSRect, compose: NSRect) {
         let s = max(scale, 1)
         let side = HomeChatComposeButton.side
         // On the lights' line only when the lights lie over the column (the buttons sit beside them,
@@ -127,11 +231,24 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
         // centred in the header's band, 11 pt from the top: on the lights' line they sat 6 pt from
         // the edge (the person, 2026-11-26: "we still need padding above the imessage
         // compose/sidebar buttons ... ideally center it").
-        let midY = (over != nil ? row?.midY : nil) ?? height - composeCenterY
+        let midY = (over != nil || onLightsLine ? row?.midY : nil) ?? height - composeCenterY
         var frame = NSRect(x: composeInset, y: ((midY - side / 2) * s).rounded() / s, width: side, height: side)
         if let lights = over, lights.minX < frame.maxX + buttonGap {
             frame.origin.x = max(frame.minX, ((lights.maxX + buttonGap) * s).rounded(.up) / s)
         }
         return (frame, frame.offsetBy(dx: side + buttonGap, dy: 0))
+    }
+}
+
+/// The Chief frames' page colours (Debug Settings > Home > Chief frame), from the window's colour.
+enum HomeFrameColors {
+    /// Canvas: the page under the cards, a step darker than the window.
+    static func canvas(_ base: NSColor, dark: Bool) -> NSColor {
+        base.blended(withFraction: dark ? 0.32 : 0.055, of: .black) ?? base
+    }
+
+    /// A card's or a flush column's one-pixel edge.
+    static func edge(_ base: NSColor, dark: Bool) -> NSColor {
+        base.blended(withFraction: dark ? 0.16 : 0.11, of: dark ? .white : .black) ?? base
     }
 }

@@ -92,7 +92,7 @@ public nonisolated struct HomeTunables {
 
     public static var all: [TunableDescriptor] {
         [flightRecorder.descriptor, flightRecorderCaptures.descriptor, turnProgress.descriptor, voiceInput.descriptor,
-         chatHeader.descriptor, topFadeStyle.descriptor, surfaceStyle.descriptor, loneConversationRail.descriptor,
+         chatHeader.descriptor, topFadeStyle.descriptor, frame.descriptor, surfaceStyle.descriptor, loneConversationRail.descriptor,
          plusMenuClipboardRows.descriptor, clipboardReadAtDefaultAccess.descriptor]
     }
 }

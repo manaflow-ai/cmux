@@ -61,7 +61,14 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
     }
 
     /// Whether the top-left Chats and Compose buttons (and inner list) are enabled.
-    var topLeftButtonsEnabled: Bool { HomeTunables.topLeftButtons.value(in: tunables) }
+    /// A Chief frame other than Messages always offers the list and its buttons (Debug Settings > Home > Chief frame).
+    var topLeftButtonsEnabled: Bool { HomeTunables.topLeftButtons.value(in: tunables) || frameChoice.offersList }
+
+    /// Debug Settings > Home > Chief frame (Aziz 2026-12-17, a design prototype).
+    var frameChoice: HomeFrameChoice { HomeTunables.frame.value(in: tunables) }
+
+    /// Rail: the avatar-only list is always shown, at its compact width.
+    var railsList: Bool { frameChoice == .rail }
 
     public init(sidebar: HomeSidebarView, content: NSView, widths: HomeSidebarWidth = HomeSidebarWidth()) {
         self.widths = widths
@@ -72,6 +79,8 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
         super.init(frame: .zero)
         chatColumn.chats.target = self
         chatColumn.chats.action = #selector(toggleList)
+        chatColumn.titleSource = { [weak self] in self?.frameTitle() }
+        chatColumn.bar.onTitle = { [weak self] in self?.shownTranscript()?.onNamePill() }
         applyTopLeftButtonsState()
         isVertical = true
         dividerStyle = .thin
@@ -81,7 +90,10 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
         delegate = self
         wantsLayer = true
         setAccessibilityIdentifier("cmux.home.split")
-        sidebar.onContentChange = { [weak self] in self?.needsLayout = true }
+        sidebar.onContentChange = { [weak self] in
+            self?.needsLayout = true
+            self?.chatColumn.needsLayout = true  // the frame's header names the chat from the list's rows
+        }
         followHomeTunables()
     }
 
@@ -91,9 +103,10 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
     /// Whether the conversation list shows beside the chat (the Chats button): kept on this Mac
     /// (``HomeSidebarWidth/listShown``); off by default, so the Chief's chat fills the page.
     public var showsList: Bool {
-        get { topLeftButtonsEnabled && widths.listShown }
+        get { topLeftButtonsEnabled && (railsList || widths.listShown) }
         set {
             if newValue && !topLeftButtonsEnabled { return }
+            if railsList { return }
             guard newValue != widths.listShown else { return }
             // Where the list is now (mid-slide too), before the choice changes what layout places.
             let shownNow = slide?.reveal ?? sidebarWidth
@@ -140,7 +153,7 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
 
     /// The width to show now: the saved one (else the standard), clamped to this window.
     var wantedWidth: CGFloat {
-        clamp(widths.width(window: windowKey()) ?? standard)
+        railsList ? clamp(minimum) : clamp(widths.width(window: windowKey()) ?? standard)
     }
 
     private func clamp(_ width: CGFloat) -> CGFloat {
@@ -246,9 +259,9 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
         let enabled = topLeftButtonsEnabled
         chatColumn.showsTopLeftButtons = enabled
         // Another window may have shown or folded the list (one choice on this Mac): the button follows.
-        let shown = enabled && widths.listShown
+        let shown = enabled && (railsList || widths.listShown)
         if chatColumn.chats.isOn != shown { chatColumn.chats.isOn = shown }
-        let fold = !shown || foldsLoneConversation
+        let fold = !shown || (!railsList && foldsLoneConversation)
         if list.isHidden != fold {
             list.isHidden = fold
             // Shown again, the list goes back to its width below.
@@ -268,6 +281,7 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
         if !enabled && slide != nil { endSlide() }
         chatColumn.showsTopLeftButtons = enabled
         chatColumn.chats.isOn = enabled && widths.listShown
+        if chatColumn.frameChoice != frameChoice { chatColumn.applyFrame(frameChoice) }
         updateChatCompose()
         needsLayout = true
     }
@@ -277,10 +291,14 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
         tracking = CancellableTracking.track {
             _ = HomeTunables.loneConversationRail.value(in: tunables)
             _ = HomeTunables.topLeftButtons.value(in: tunables)
-            _ = HomeTunables.surfaceStyle.value(in: tunables)
+            _ = HomeTunables.chiefSurface(in: tunables)
+            _ = HomeTunables.frame.value(in: tunables)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.applyTopLeftButtonsState()
+                // Debug Settings > Home > Chief frame: the list's column and the chat's header follow.
+                self?.list.needsLayout = true
+                self?.chatColumn.needsLayout = true
                 // Debug Settings > Home > Chief surfaces: the round buttons and the list panel repaint.
                 self?.chatColumn.compose.applySurfaceStyle()
                 self?.chatColumn.chats.applySurfaceStyle()

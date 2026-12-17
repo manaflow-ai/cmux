@@ -73,6 +73,25 @@ extension HostView {
         needsLayout = true
     }
 
+    /// cmux (Aziz 2026-12-17, Chief frame prototype): the header's avatar and name pill go away or
+    /// come back live, because the page's frame draws the Chief's name itself. Hidden is ``useBareTop``
+    /// with the last fade style's band and mask torn down; shown again, the next `applyTopFadeStyle`
+    /// installs the style anew (``topFadeStyle`` is cleared so it is not taken as unchanged).
+    func setFrameBare(_ hidden: Bool) {
+        guard hidden != bareTop else { return }
+        headerGlass?.removeFromSuperview()
+        headerGlass = nil
+        topFadeView?.removeFromSuperview()
+        topFadeView = nil
+        topFadeStyle = nil
+        headerBackdrop.isHidden = true
+        bareTop = hidden
+        paneHeader.bare = hidden
+        demo?.topMaskStops = []
+        if !hidden { demo?.topFade = 0 }
+        needsLayout = true
+    }
+
     /// The rows' top at rest, and the fade over it, in a pane with no header.
     static let bareTopInset: CGFloat = 16
 
@@ -105,4 +124,11 @@ extension MessagesLabHomeView {
     /// cmux: no header (`HostView.useBareTop`): the rows start near the top and fade out there.
     /// Use instead of ``setHeaderGlass()``, not after it.
     public func setBareTop() { controller.host.useBareTop() }
+
+    /// cmux (Chief frame prototype): hides the header's avatar and name pill, or shows them again,
+    /// live. Shown again, call ``setTopFadeStyle(_:)`` after it for the chat's top.
+    public func setHeaderHidden(_ hidden: Bool) { controller.host.setFrameBare(hidden) }
+
+    /// Whether the header's avatar and name pill are hidden (``setHeaderHidden(_:)`` or ``setBareTop()``).
+    public var headerHidden: Bool { controller.host.bareTop }
 }

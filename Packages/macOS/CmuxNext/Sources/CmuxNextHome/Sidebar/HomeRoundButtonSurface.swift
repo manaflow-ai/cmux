@@ -32,7 +32,7 @@ final class HomeRoundButtonSurface {
     /// Paints the button in the chosen look; also on an appearance change (the buttons call it).
     func apply() {
         guard let button, let layer = button.layer else { return }
-        let style = HomeTunables.surfaceStyle.value
+        let style = HomeTunables.chiefSurface()
         let side = min(button.bounds.width, button.bounds.height)
         layer.masksToBounds = false
         layer.cornerRadius = side / 2 // radius-allow: a round button is a circle, as the glass bezel it replaces (borderShape .circle)
