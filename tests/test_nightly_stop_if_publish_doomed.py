@@ -145,9 +145,8 @@ class StepsAreWired(unittest.TestCase):
         # A doomed run's stop step fails before the first try, which is then skipped, so the retry never runs.
         self.assertEqual(retry["if"], f"!cancelled() && steps.upload-unsigned.outcome == 'failure' && ({first['if']})")
         self.assertEqual(retry["timeout-minutes"], 10)
-        self.assertEqual(retry["with"]["overwrite"], True)
-        self.assertEqual({k: v for k, v in retry["with"].items() if k != "overwrite"},
-                         {k: v for k, v in first["with"].items()})
+        self.assertEqual(retry["with"], first["with"])
+        self.assertIs(first["with"]["overwrite"], True)
         self.assertEqual(retry["uses"], first["uses"])
 
     def test_tail_uploads_send_blocks_in_parallel(self):
