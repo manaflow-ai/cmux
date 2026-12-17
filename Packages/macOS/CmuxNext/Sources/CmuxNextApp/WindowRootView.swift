@@ -287,8 +287,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
         let previous = content
         // While an earlier swap waits, the view on screen is the one it keeps.
         let outgoing = paintHold.kept ?? previous
-        // Sized where it stays before anything lays it out: never a full-width frame that then shifts beside a Dock.
-        let arranged = arrangedFrame?(view), frame = arranged ?? contentHost.bounds
+        let arranged = arrangedFrame?(view), frame = arranged ?? contentHost.bounds // sized where it stays: no full-width frame beside a Dock
         let targetScale = PaneTargetGeometry.resolvedScale(windowScale: window?.backingScaleFactor)
         let workspaceView = view as? WorkspaceContentView
         workspaceView?.pendingRevealTarget = (size: frame.size, scale: targetScale)
@@ -307,12 +306,8 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
             }
         }
         (view as? any RevealPreparable)?.prepareForReveal(targetRect: frame, scale: targetScale)
-        if view.superview !== contentHost {
-            if view.frame != frame { view.frame = frame }
-            contentHost.addSubview(view)
-        } else if view.frame != frame {
-            view.frame = frame
-        }
+        if view.frame != frame { view.frame = frame }
+        if view.superview !== contentHost { contentHost.addSubview(view) }
         view.autoresizingMask = arranged == nil ? [.width, .height] : [] // the arrangement sizes it on every resize
         // Unparked while still hidden, so the subtree hears only the unhide.
         workspaceView?.setParked(false)
