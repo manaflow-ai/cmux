@@ -1,0 +1,21 @@
+{
+  "backend": "prod",
+  "api": "https://cloud-api.cmux.dev",
+  "tag": "ts-mxruuc8k",
+  "dry_run": true,
+  "min_age_hours": 6,
+  "scopes": [
+    {
+      "scope": "personal",
+      "before": {},
+      "families": [],
+      "picks": []
+    },
+    {
+      "scope": "team_fc1af64d783e7b20d058",
+      "before": {},
+      "families": [],
+      "picks": []
+    }
+  ]
+}

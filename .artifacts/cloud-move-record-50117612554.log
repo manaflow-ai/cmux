@@ -1,0 +1,326 @@
+cloud-move-journey-production-record	Set up job	﻿2026-12-17T17:58:51.4604299Z Current runner version: '2.339.0'
+cloud-move-journey-production-record	Set up job	2026-12-17T17:58:51.4609973Z Runner name: 'blacksmith-4vcpu-ubuntu-2404-eipuwi2vbzfetkxa'
+cloud-move-journey-production-record	Set up job	2026-12-17T17:58:51.4610855Z Runner group name: 'blacksmith scale sets - blacksmith-4vcpu-ubuntu-2404'
+cloud-move-journey-production-record	Set up job	2026-12-17T17:58:51.4611902Z Machine name: 'ip-172-31-73-130'
+cloud-move-journey-production-record	Set up job	2026-12-17T17:58:51.4613922Z ##[group]GITHUB_TOKEN Permissions
+cloud-move-journey-production-record	Set up job	2026-12-17T17:58:51.4615730Z Actions: read
+cloud-move-journey-production-record	Set up job	2026-12-17T17:58:51.4616195Z Contents: write
+cloud-move-journey-production-record	Set up job	2026-12-17T17:58:51.4616623Z Metadata: read
+cloud-move-journey-production-record	Set up job	2026-12-17T17:58:51.4617027Z ##[endgroup]
+cloud-move-journey-production-record	Set up job	2026-12-17T17:58:51.4618844Z Secret source: Actions
+cloud-move-journey-production-record	Set up job	2026-12-17T17:58:51.4619523Z Cache mode: write
+cloud-move-journey-production-record	Set up job	2026-12-17T17:58:51.4620125Z Prepare workflow directory
+cloud-move-journey-production-record	Set up job	2026-12-17T17:58:51.5017334Z Prepare all required actions
+cloud-move-journey-production-record	Set up job	2026-12-17T17:58:51.5071102Z Getting action download info
+cloud-move-journey-production-record	Set up job	2026-12-17T17:58:51.6171618Z Download action repository 'actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd' (SHA:de0fac2e4500dabe0009e67214ff5f5447ce83dd)
+cloud-move-journey-production-record	Set up job	2026-12-17T17:58:51.7483851Z Setting BLACKSMITH_ACTIONS_RESULTS_URL to https://results-receiver.actions.githubusercontent.com/
+cloud-move-journey-production-record	Set up job	2026-12-17T17:58:51.7522946Z Complete job name: cloud-move-journey-production-record
+cloud-move-journey-production-record	Set up runner	﻿2026-12-17T17:58:51.8201437Z A job started hook has been configured by the self-hosted runner administrator
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.8325094Z ##[group]Run '/setup.sh'
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.8346930Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.8347530Z env:
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.8347829Z   BLACKSMITH_RUNNER_MESSAGE_WAIT_MS: 2206
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.8348195Z   BLACKSMITH_RUNNER_ACQUIRE_JOB_MS: 624
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.8348551Z   BLACKSMITH_CHECK_RUN_ID: 154540379007
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.8349004Z   BLACKSMITH_JOB_DISPLAY_NAME: cloud-move-journey-production-record
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.8349462Z   GITHUB_ACTIONS_CACHE_MODE: write
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.8349792Z ##[endgroup]
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.8709586Z Logging daemon started (blacksmithd for logs)
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.8982916Z Results daemon started (blacksmithd for results)
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.9203647Z Background adoption and SSH setup started (PID: 3460)
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.9204407Z 
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.9204636Z ----------------------------------------
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.9205630Z View this job: https://app.blacksmith.sh/manaflow-ai/runs/50117612554/jobs/154540379007
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.9206586Z VM ID: blacksmith-4vcpu-ubuntu-2404-eipuwi2vbzfetkxa
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.9207109Z Host: production-152.236.40.20-x8664
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.9207473Z Host Agent PID: 595168
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.9207915Z Host Agent Git SHA: f1f0da02a
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.9208456Z Host CPU Manufacturer: AuthenticAMD
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.9209020Z Blacksmith Host Generation: gen 2
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.9209618Z Petname: production-main-amoeba-874b0b3b
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.9210256Z Region: us-east
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.9210747Z Rootfs Version: ubuntu24-full-x64-081926
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.9225392Z OS Version: Ubuntu 24.04.4 LTS
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.9225888Z 
+cloud-move-journey-production-record	Set up runner	2026-12-17T17:58:51.9226116Z Enabling Blacksmith transparent cache
+cloud-move-journey-production-record	Checkout	﻿2026-12-17T17:58:51.9645916Z ##[group]Run actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9646532Z with:
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9646814Z   fetch-depth: 1
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9647227Z   sparse-checkout: tools/fleet-reconcilers
+cloud-move-journey-production-record	Checkout	build-fleet/pr_capture
+cloud-move-journey-production-record	Checkout	
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9647739Z   repository: manaflow-ai/cmuxterm-hq
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9650525Z   token: ***
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9650813Z   ssh-strict: true
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9651111Z   ssh-user: git
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9651424Z   persist-credentials: true
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9651761Z   clean: true
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9652069Z   sparse-checkout-cone-mode: true
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9652431Z   fetch-tags: false
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9652741Z   show-progress: true
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9653046Z   lfs: false
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9653341Z   submodules: false
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9653650Z   set-safe-directory: true
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9653976Z env:
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9654255Z   HQ_CI_CLAUDE: on
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9654748Z   CLOUD_CAPTURE_SIGN_IN: oidc
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9655609Z   PYTHONPATH: /home/runner/_work/cmuxterm-hq/cmuxterm-hq/tools/fleet-reconcilers/app_spend
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9656213Z   BLACKSMITH_RUNNER_MESSAGE_WAIT_MS: 2206
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9656617Z   BLACKSMITH_RUNNER_ACQUIRE_JOB_MS: 624
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9657011Z   GITHUB_REPO_NAME: manaflow-ai/cmuxterm-hq
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:51.9657400Z ##[endgroup]
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1148970Z Syncing repository: manaflow-ai/cmuxterm-hq
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1150436Z ##[group]Getting Git version info
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1150904Z Working directory is '/home/runner/_work/cmuxterm-hq/cmuxterm-hq'
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1151620Z [command]/usr/local/bin/git version
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1227840Z git version 2.55.0
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1237395Z ##[endgroup]
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1253874Z Temporarily overriding HOME='/home/runner/_work/_temp/76c25ce0-3f13-4a49-a3e6-1e6c1c78b2e3' before making global git config changes
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1265516Z Adding repository directory to the temporary git global config as a safe directory
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1273449Z [command]/usr/local/bin/git config --global --add safe.directory /home/runner/_work/cmuxterm-hq/cmuxterm-hq
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1306380Z Deleting the contents of '/home/runner/_work/cmuxterm-hq/cmuxterm-hq'
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1309530Z ##[group]Initializing the repository
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1313763Z [command]/usr/local/bin/git init /home/runner/_work/cmuxterm-hq/cmuxterm-hq
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1378173Z hint: Using 'master' as the name for the initial branch. This default branch name
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1379086Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1379683Z hint: to use in all of your new repositories, which will suppress this warning,
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1380266Z hint: call:
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1380524Z hint:
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1380903Z hint: 	git config --global init.defaultBranch <name>
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1381291Z hint:
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1381651Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1382319Z hint: 'development'. The just-created branch can be renamed via this command:
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1382773Z hint:
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1383042Z hint: 	git branch -m <name>
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1383352Z hint:
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1383741Z hint: Disable this message with "git config set advice.defaultBranchName false"
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1384445Z Initialized empty Git repository in /home/runner/_work/cmuxterm-hq/cmuxterm-hq/.git/
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1394645Z [command]/usr/local/bin/git remote add origin https://github.com/manaflow-ai/cmuxterm-hq
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1434955Z ##[endgroup]
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1435544Z ##[group]Disabling automatic garbage collection
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1439726Z [command]/usr/local/bin/git config --local gc.auto 0
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1473908Z ##[endgroup]
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1474560Z ##[group]Setting up auth
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1475016Z Removing SSH command configuration
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1480560Z [command]/usr/local/bin/git config --local --name-only --get-regexp core\.sshCommand
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1515731Z [command]/usr/local/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1764411Z Removing HTTP extra header
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1773696Z [command]/usr/local/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1810102Z [command]/usr/local/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1961805Z Removing includeIf entries pointing to credentials config files
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.1966663Z [command]/usr/local/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.2011820Z [command]/usr/local/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.2193556Z [command]/usr/local/bin/git config --file /home/runner/_work/_temp/git-credentials-fa9e2281-be23-4ff1-a969-749f90b01b14.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.2242389Z [command]/usr/local/bin/git config --local includeIf.gitdir:/home/runner/_work/cmuxterm-hq/cmuxterm-hq/.git.path /home/runner/_work/_temp/git-credentials-fa9e2281-be23-4ff1-a969-749f90b01b14.config
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.2270651Z [command]/usr/local/bin/git config --local includeIf.gitdir:/home/runner/_work/cmuxterm-hq/cmuxterm-hq/.git/worktrees/*.path /home/runner/_work/_temp/git-credentials-fa9e2281-be23-4ff1-a969-749f90b01b14.config
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.2382498Z [command]/usr/local/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-fa9e2281-be23-4ff1-a969-749f90b01b14.config
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.2385974Z [command]/usr/local/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-fa9e2281-be23-4ff1-a969-749f90b01b14.config
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.2387532Z ##[endgroup]
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.2388035Z ##[group]Fetching the repository
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.2389009Z [command]/usr/local/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --filter=blob:none --depth=1 origin +a8b2211a664874023c4d9f99ed437167c395bea2:refs/remotes/origin/main
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.3221047Z From http://192.168.127.1:1055/github.com/manaflow-ai/cmuxterm-hq
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.3222028Z  * [new ref]         a8b2211a664874023c4d9f99ed437167c395bea2 -> origin/main
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.3244530Z [command]/usr/local/bin/git branch --list --remote origin/main
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.3283669Z   origin/main
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.3291887Z [command]/usr/local/bin/git rev-parse refs/remotes/origin/main
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.3322837Z a8b2211a664874023c4d9f99ed437167c395bea2
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.3326316Z ##[endgroup]
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.3327161Z ##[group]Determining the checkout info
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.3328145Z ##[endgroup]
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.3328924Z ##[group]Setting up sparse checkout
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.3332358Z [command]/usr/local/bin/git sparse-checkout set tools/fleet-reconcilers build-fleet/pr_capture
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.3376738Z ##[endgroup]
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.3377584Z ##[group]Checking out the ref
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:52.3380940Z [command]/usr/local/bin/git checkout --progress --force -B main refs/remotes/origin/main
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7544591Z Updating files:   0% (1/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7573335Z Updating files:   1% (26/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7589921Z Updating files:   2% (52/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7617234Z Updating files:   3% (78/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7658326Z Updating files:   4% (104/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7682180Z Updating files:   5% (130/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7709081Z Updating files:   6% (156/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7748337Z Updating files:   7% (182/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7760288Z Updating files:   8% (208/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7783728Z Updating files:   9% (234/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7820151Z Updating files:  10% (260/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7841411Z Updating files:  11% (286/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7857916Z Updating files:  12% (312/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7889201Z Updating files:  13% (338/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7903999Z Updating files:  14% (364/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7915863Z Updating files:  15% (390/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7924140Z Updating files:  16% (416/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7955094Z Updating files:  17% (442/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7967602Z Updating files:  18% (468/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7981761Z Updating files:  19% (494/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.7997981Z Updating files:  20% (520/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8010669Z Updating files:  21% (546/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8026917Z Updating files:  22% (572/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8040816Z Updating files:  23% (598/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8069221Z Updating files:  24% (624/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8117470Z Updating files:  25% (650/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8165850Z Updating files:  26% (676/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8184684Z Updating files:  27% (702/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8213596Z Updating files:  28% (728/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8224135Z Updating files:  29% (754/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8233573Z Updating files:  30% (780/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8254076Z Updating files:  31% (806/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8275976Z Updating files:  32% (832/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8312193Z Updating files:  33% (858/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8331689Z Updating files:  34% (883/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8352477Z Updating files:  35% (909/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8409047Z Updating files:  36% (935/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8450028Z Updating files:  37% (961/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8473674Z Updating files:  38% (987/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8498112Z Updating files:  39% (1013/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8515119Z Updating files:  40% (1039/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8540857Z Updating files:  41% (1065/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8556845Z Updating files:  42% (1091/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8572317Z Updating files:  43% (1117/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8587835Z Updating files:  44% (1143/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8604531Z Updating files:  45% (1169/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8609474Z Updating files:  46% (1195/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8620312Z Updating files:  47% (1221/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8644175Z Updating files:  48% (1247/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8669267Z Updating files:  49% (1273/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8696121Z Updating files:  50% (1299/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8714954Z Updating files:  51% (1325/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8721413Z Updating files:  52% (1351/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8726932Z Updating files:  53% (1377/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8735042Z Updating files:  54% (1403/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8741642Z Updating files:  55% (1429/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8747541Z Updating files:  56% (1455/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8753042Z Updating files:  57% (1481/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8756933Z Updating files:  58% (1507/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8762196Z Updating files:  59% (1533/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8800640Z Updating files:  60% (1559/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8825770Z Updating files:  61% (1585/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8868411Z Updating files:  62% (1611/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8890797Z Updating files:  63% (1637/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8921670Z Updating files:  64% (1663/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8941971Z Updating files:  65% (1689/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.8970384Z Updating files:  66% (1715/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9010019Z Updating files:  67% (1740/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9047518Z Updating files:  68% (1766/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9064924Z Updating files:  69% (1792/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9092980Z Updating files:  70% (1818/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9112395Z Updating files:  71% (1844/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9137811Z Updating files:  72% (1870/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9151339Z Updating files:  73% (1896/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9169911Z Updating files:  74% (1922/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9246840Z Updating files:  75% (1948/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9261382Z Updating files:  76% (1974/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9276093Z Updating files:  77% (2000/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9293946Z Updating files:  78% (2026/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9308058Z Updating files:  79% (2052/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9329080Z Updating files:  80% (2078/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9339294Z Updating files:  81% (2104/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9350481Z Updating files:  82% (2130/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9363052Z Updating files:  83% (2156/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9375305Z Updating files:  84% (2182/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9387719Z Updating files:  85% (2208/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9401593Z Updating files:  86% (2234/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9418468Z Updating files:  87% (2260/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9434886Z Updating files:  88% (2286/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9463093Z Updating files:  89% (2312/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9481768Z Updating files:  90% (2338/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9527475Z Updating files:  91% (2364/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9545735Z Updating files:  92% (2390/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9575763Z Updating files:  93% (2416/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9599768Z Updating files:  94% (2442/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9627444Z Updating files:  95% (2468/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9647738Z Updating files:  96% (2494/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9659603Z Updating files:  97% (2520/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9671360Z Updating files:  98% (2546/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9681786Z Updating files:  99% (2572/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9682693Z Updating files: 100% (2597/2597)
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9683426Z Updating files: 100% (2597/2597), done.
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9844713Z Switched to a new branch 'main'
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9846136Z branch 'main' set up to track 'origin/main'.
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9855257Z ##[endgroup]
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9906124Z [command]/usr/local/bin/git log -1 --format=%H
+cloud-move-journey-production-record	Checkout	2026-12-17T17:58:55.9931064Z a8b2211a664874023c4d9f99ed437167c395bea2
+cloud-move-journey-production-record	The result from the probe job's output	﻿2026-12-17T17:58:56.0125354Z ##[group]Run python3 -I tools/fleet-reconcilers/result_handoff.py unpack "$RUNNER_TEMP/result"
+cloud-move-journey-production-record	The result from the probe job's output	2026-12-17T17:58:56.0125982Z ^[[36;1mpython3 -I tools/fleet-reconcilers/result_handoff.py unpack "$RUNNER_TEMP/result"^[[0m
+cloud-move-journey-production-record	The result from the probe job's output	2026-12-17T17:58:56.0150098Z shell: /usr/bin/bash -e {0}
+cloud-move-journey-production-record	The result from the probe job's output	2026-12-17T17:58:56.0150322Z env:
+cloud-move-journey-production-record	The result from the probe job's output	2026-12-17T17:58:56.0150505Z   HQ_CI_CLAUDE: on
+cloud-move-journey-production-record	The result from the probe job's output	2026-12-17T17:58:56.0150690Z   CLOUD_CAPTURE_SIGN_IN: oidc
+cloud-move-journey-production-record	The result from the probe job's output	2026-12-17T17:58:56.0150991Z   PYTHONPATH: /home/runner/_work/cmuxterm-hq/cmuxterm-hq/tools/fleet-reconcilers/app_spend
+cloud-move-journey-production-record	The result from the probe job's output	2026-12-17T17:58:56.0151319Z   BLACKSMITH_RUNNER_MESSAGE_WAIT_MS: 2206
+cloud-move-journey-production-record	The result from the probe job's output	2026-12-17T17:58:56.0151543Z   BLACKSMITH_RUNNER_ACQUIRE_JOB_MS: 624
+cloud-move-journey-production-record	The result from the probe job's output	2026-12-17T17:58:56.0151766Z   GITHUB_REPO_NAME: manaflow-ai/cmuxterm-hq
+cloud-move-journey-production-record	The result from the probe job's output	2026-12-17T17:58:56.0160882Z   RESULT_HANDOFF: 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
+cloud-move-journey-production-record	The result from the probe job's output	2026-12-17T17:58:56.0170209Z ##[endgroup]
+cloud-move-journey-production-record	The result from the probe job's output	2026-12-17T17:58:56.0433009Z result_handoff: wrote 3 file(s) the artifact did not bring: app-chat-production-move-to-cloud.json, app-chat-production-round-trip.json, app-chat-production.json
+cloud-move-journey-production-record	Record	﻿2026-12-17T17:58:56.0647628Z ##[group]Run set -o pipefail
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0648161Z ^[[36;1mset -o pipefail^[[0m
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0649953Z ^[[36;1mpython3 tools/fleet-reconcilers/state_branch.py update probes-cloud-move-journey-production -- python3 tools/fleet-reconcilers/cloud_chat_probe.py record --job cloud-move-journey-production --state {state} --result "$RUNNER_TEMP/result/app-chat-production-move-to-cloud.json" --run-url "$RUN_URL" --probe cloud-session-move-to-cloud-production --job-result "$PROBE_RESULT" --job-never-ran "$NEVER_RAN" --concurrency-group "$QUEUE_GROUP" | tee -a "$GITHUB_STEP_SUMMARY"^[[0m
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0653068Z ^[[36;1mpython3 tools/fleet-reconcilers/state_branch.py update probes-cloud-move-journey-production -- python3 tools/fleet-reconcilers/cloud_chat_probe.py record --job cloud-move-journey-production --state {state} --result "$RUNNER_TEMP/result/app-chat-production-round-trip.json" --run-url "$RUN_URL" --probe cloud-session-roundtrip-production --job-result "$PROBE_RESULT" --job-never-ran "$NEVER_RAN" --concurrency-group "$QUEUE_GROUP" | tee -a "$GITHUB_STEP_SUMMARY"^[[0m
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0655196Z ^[[36;1m# The run's control chat is cloud-chat-replies-production's row (cloud_journeys_probe.py control_row): its only^[[0m
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0656039Z ^[[36;1m# other writer is Leo's NIGHTLY, so goal cloud-chat-waiting-always-explained (counts.waiting_no_reason) had no^[[0m
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0656774Z ^[[36;1m# value while that stopped. Model-free like the journeys; its Waiting read is the count.^[[0m
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0658608Z ^[[36;1mpython3 tools/fleet-reconcilers/state_branch.py update probes-app-chat-production -- python3 tools/fleet-reconcilers/cloud_chat_probe.py record --job app-chat-production --state {state} --result "$RUNNER_TEMP/result/app-chat-production.json" --run-url "$RUN_URL" --probe cloud-chat-replies-production --job-result "$PROBE_RESULT" --job-never-ran "$NEVER_RAN" --concurrency-group "$QUEUE_GROUP" | tee -a "$GITHUB_STEP_SUMMARY"^[[0m
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0681555Z shell: /usr/bin/bash -e {0}
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0681775Z env:
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0681940Z   HQ_CI_CLAUDE: on
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0682118Z   CLOUD_CAPTURE_SIGN_IN: oidc
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0682429Z   PYTHONPATH: /home/runner/_work/cmuxterm-hq/cmuxterm-hq/tools/fleet-reconcilers/app_spend
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0682746Z   BLACKSMITH_RUNNER_MESSAGE_WAIT_MS: 2206
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0682954Z   BLACKSMITH_RUNNER_ACQUIRE_JOB_MS: 624
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0683175Z   GITHUB_REPO_NAME: manaflow-ai/cmuxterm-hq
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0683631Z   RUN_URL: https://github.com/manaflow-ai/cmuxterm-hq/actions/runs/50117612554
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0683903Z   PROBE_RESULT: success
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0684083Z   NEVER_RAN: 
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0684240Z   FAILED_STEP: 
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0684568Z   PROBE_JOB_STARTED: 1797529539
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0684767Z   PROBE_JOB_CHECKED_OUT: 1797529574
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0685116Z   QUEUE_GROUP: synthetic-probes-cloud-move-journey-production-glaeda-runner-cmux24-hq-app-probe
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.0685451Z ##[endgroup]
+cloud-move-journey-production-record	Record	2026-12-17T17:58:56.7196944Z cloud-session-move-to-cloud-production: skip (not run: sign-in: cmux cloud list-machines did not answer signed in within 180 s (exit 1: machine list loaded=None; cloud.timeout: cloud list-machines ran past 90 s))
+cloud-move-journey-production-record	Record	2026-12-17T17:58:59.8376016Z cloud-session-roundtrip-production: skip (not run: sign-in: cmux cloud list-machines did not answer signed in within 180 s (exit 1: machine list loaded=None; cloud.timeout: cloud list-machines ran past 90 s))
+cloud-move-journey-production-record	Record	2026-12-17T17:59:01.5784079Z cloud-chat-replies-production: fail (sign-in: cmux cloud list-machines did not answer signed in within 180 s (exit 1: machine list loaded=None; cloud.timeout: cloud list-machines ran past 90 s))
+cloud-move-journey-production-record	Post Checkout	﻿2026-12-17T17:59:03.1918940Z Post job cleanup.
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.2578506Z [command]/usr/local/bin/git version
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.2623754Z git version 2.55.0
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.2652977Z Temporarily overriding HOME='/home/runner/_work/_temp/dbf95151-911b-417d-9a53-aee9a65482d8' before making global git config changes
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.2653612Z Adding repository directory to the temporary git global config as a safe directory
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.2658222Z [command]/usr/local/bin/git config --global --add safe.directory /home/runner/_work/cmuxterm-hq/cmuxterm-hq
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.2695541Z Removing SSH command configuration
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.2702872Z [command]/usr/local/bin/git config --local --name-only --get-regexp core\.sshCommand
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.2747857Z [command]/usr/local/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.2981695Z Removing HTTP extra header
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.2986480Z [command]/usr/local/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3023819Z [command]/usr/local/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3185582Z Removing includeIf entries pointing to credentials config files
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3192746Z [command]/usr/local/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3226657Z includeif.gitdir:/home/runner/_work/cmuxterm-hq/cmuxterm-hq/.git.path
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3227270Z includeif.gitdir:/home/runner/_work/cmuxterm-hq/cmuxterm-hq/.git/worktrees/*.path
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3227694Z includeif.gitdir:/github/workspace/.git.path
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3228050Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3235674Z [command]/usr/local/bin/git config --local --get-all includeif.gitdir:/home/runner/_work/cmuxterm-hq/cmuxterm-hq/.git.path
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3284057Z /home/runner/_work/_temp/git-credentials-fa9e2281-be23-4ff1-a969-749f90b01b14.config
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3285634Z [command]/usr/local/bin/git config --local --unset includeif.gitdir:/home/runner/_work/cmuxterm-hq/cmuxterm-hq/.git.path /home/runner/_work/_temp/git-credentials-fa9e2281-be23-4ff1-a969-749f90b01b14.config
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3318747Z [command]/usr/local/bin/git config --local --get-all includeif.gitdir:/home/runner/_work/cmuxterm-hq/cmuxterm-hq/.git/worktrees/*.path
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3354391Z /home/runner/_work/_temp/git-credentials-fa9e2281-be23-4ff1-a969-749f90b01b14.config
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3367292Z [command]/usr/local/bin/git config --local --unset includeif.gitdir:/home/runner/_work/cmuxterm-hq/cmuxterm-hq/.git/worktrees/*.path /home/runner/_work/_temp/git-credentials-fa9e2281-be23-4ff1-a969-749f90b01b14.config
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3411513Z [command]/usr/local/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3436487Z /github/runner_temp/git-credentials-fa9e2281-be23-4ff1-a969-749f90b01b14.config
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3444329Z [command]/usr/local/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-fa9e2281-be23-4ff1-a969-749f90b01b14.config
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3516936Z [command]/usr/local/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3532954Z /github/runner_temp/git-credentials-fa9e2281-be23-4ff1-a969-749f90b01b14.config
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3542493Z [command]/usr/local/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-fa9e2281-be23-4ff1-a969-749f90b01b14.config
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3590105Z [command]/usr/local/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+cloud-move-journey-production-record	Post Checkout	2026-12-17T17:59:03.3817249Z Removing credentials config '/home/runner/_work/_temp/git-credentials-fa9e2281-be23-4ff1-a969-749f90b01b14.config'
+cloud-move-journey-production-record	Complete runner	﻿2026-12-17T17:59:03.3970029Z A job completed hook has been configured by the self-hosted runner administrator
+cloud-move-journey-production-record	Complete runner	2026-12-17T17:59:03.4001101Z ##[group]Run '/job_completed.sh'
+cloud-move-journey-production-record	Complete runner	2026-12-17T17:59:03.4019537Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+cloud-move-journey-production-record	Complete runner	2026-12-17T17:59:03.4019805Z env:
+cloud-move-journey-production-record	Complete runner	2026-12-17T17:59:03.4019974Z   BLACKSMITH_RUNNER_MESSAGE_WAIT_MS: 2206
+cloud-move-journey-production-record	Complete runner	2026-12-17T17:59:03.4020180Z   BLACKSMITH_RUNNER_ACQUIRE_JOB_MS: 624
+cloud-move-journey-production-record	Complete runner	2026-12-17T17:59:03.4020370Z   BLACKSMITH_CHECK_RUN_ID: 154540379007
+cloud-move-journey-production-record	Complete runner	2026-12-17T17:59:03.4020622Z   BLACKSMITH_JOB_DISPLAY_NAME: cloud-move-journey-production-record
+cloud-move-journey-production-record	Complete runner	2026-12-17T17:59:03.4020877Z   GITHUB_ACTIONS_CACHE_MODE: write
+cloud-move-journey-production-record	Complete runner	2026-12-17T17:59:03.4021059Z ##[endgroup]
+cloud-move-journey-production-record	Complete runner	2026-12-17T17:59:03.4267940Z Docker container cache not activated, skipping hash computation.
+cloud-move-journey-production-record	Complete runner	2026-12-17T17:59:03.4516331Z SSH not enabled for this VM (BLACKSMITH_SSH_PORT not set). Exiting.
+cloud-move-journey-production-record	Complete job	﻿2026-12-17T17:59:03.4673497Z Cleaning up orphan processes
