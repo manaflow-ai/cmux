@@ -3125,9 +3125,9 @@ function shapeTurn(
             ? [{ ...row, startedEndedLine: true as const, version: row.version * 2 + 1 }]
             : [row]
           : dialogue
-            // A reply-only Worked for already draws these rows when open. A second copy
-            // gives the scroll anchor two positions for the same row ID.
-            ? holdsHeader
+            ? // A reply-only Worked for already draws these rows when open. A second copy
+              // gives the scroll anchor two positions for the same row ID.
+              holdsHeader
               ? []
               : [row]
             : // An unfolded segment's rows draw as they ran; its edits draw in the card (`editsCard`),
