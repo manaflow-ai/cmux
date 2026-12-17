@@ -36,7 +36,13 @@ impl Hub {
         failed: &Value,
         answer: &Value,
     ) {
-        let later = session.turn.lock().unwrap().is_some()
+        let later = match session.turn.lock() {
+            Ok(turn) => turn.is_some(),
+            Err(error) => {
+                tracing::error!("late answer could not inspect the current turn: {error}");
+                return;
+            }
+        }
             || session.read_meta(|m| {
                 m.last_turn.as_ref().and_then(|t| t.get("status")).and_then(Value::as_str)
                     != Some("failed")

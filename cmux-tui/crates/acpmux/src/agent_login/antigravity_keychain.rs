@@ -30,7 +30,9 @@ fn location(store: &Path) -> Option<(PathBuf, PathBuf)> {
 }
 
 fn item(store: &Path, action: &str) -> std::io::Result<bool> {
-    let Some((home, file)) = location(store) else { return Ok(false) };
+    let Some((home, file)) = location(store) else {
+        return Ok(false);
+    };
     let status = Command::new("/usr/bin/security")
         .args([action, "-s", "gemini", "-a", "antigravity"])
         .arg(file)
@@ -42,7 +44,9 @@ fn item(store: &Path, action: &str) -> std::io::Result<bool> {
     match status.code() {
         Some(0) => Ok(true),
         Some(44) => Ok(false), // errSecItemNotFound
-        _ => Err(std::io::Error::other("private Antigravity keychain unavailable")),
+        _ => Err(std::io::Error::other(
+            "private Antigravity keychain unavailable",
+        )),
     }
 }
 
@@ -75,7 +79,11 @@ pub(crate) fn email(store: &Path) -> Option<String> {
     [&out.stdout, &out.stderr].into_iter().find_map(|bytes| {
         let text = std::str::from_utf8(bytes).ok()?;
         text.lines().find_map(|line| {
-            let email = line.trim().strip_prefix("Signed in as ")?.split_whitespace().next()?;
+            let email = line
+                .trim()
+                .strip_prefix("Signed in as ")?
+                .split_whitespace()
+                .next()?;
             (email.contains('@') && email.len() <= 320).then(|| email.to_owned())
         })
     })
@@ -85,36 +93,38 @@ pub(crate) fn email(store: &Path) -> Option<String> {
 #[cfg(all(test, target_os = "macos"))]
 #[cfg(acpmux_tests_rest)]
 #[test]
-fn antigravity_private_keychain_only_login_and_disconnect() {
-    let root = tempfile::tempdir().unwrap();
+fn antigravity_private_keychain_only_login_and_disconnect() -> Result<(), String> {
+    let root = tempfile::tempdir().map_err(|error| format!("create test directory: {error:?}"))?;
     let store = root.path().join("accounts/antigravity-2");
     let other = root.path().join("accounts/antigravity-3");
     let person = root.path().join("person");
     for path in [&store, &other] {
-        let home = super::antigravity_home::prepare(path, &person, true).unwrap();
-        let (_, file) = location(path).unwrap();
+        let home = super::antigravity_home::prepare(path, &person, true)
+            .map_err(|error| format!("prepare Antigravity home: {error:?}"))?;
+        let (_, file) = location(path)
+            .ok_or_else(|| format!("keychain location missing for {}", path.display()))?;
         assert!(!present(path));
-        assert!(
-            Command::new("/usr/bin/security")
-                .args([
-                    "add-generic-password",
-                    "-s",
-                    "gemini",
-                    "-a",
-                    "antigravity",
-                    "-w",
-                    "fixture"
-                ])
-                .arg(file)
-                .env("HOME", home)
-                .status_within(Duration::from_secs(3))
-                .unwrap()
-                .success()
-        );
+        let status = Command::new("/usr/bin/security")
+            .args([
+                "add-generic-password",
+                "-s",
+                "gemini",
+                "-a",
+                "antigravity",
+                "-w",
+                "fixture",
+            ])
+            .arg(file)
+            .env("HOME", home)
+            .status_within(Duration::from_secs(3))
+            .map_err(|error| format!("add Antigravity keychain item: {error:?}"))?;
+        assert!(status.success());
         assert!(super::signed_in_at(super::Agent::Antigravity, path));
     }
-    super::antigravity::sign_out_in(&super::Cli::default(), Some(&store)).unwrap();
+    super::antigravity::sign_out_in(&super::Cli::default(), Some(&store))
+        .map_err(|error| format!("sign out Antigravity: {error:?}"))?;
     assert!(!super::signed_in_at(super::Agent::Antigravity, &store));
     assert!(present(&other));
     assert!(!present(&person.join(".gemini")));
+    Ok(())
 }
