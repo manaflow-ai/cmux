@@ -1,6 +1,126 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "mobile.sizing.notConnected": {
+      "comment": "Terminal sizing settings: the phone has no connection to this Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not connected to this Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht mit diesem Mac verbunden."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pas connecté à ce Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No conectado a este Mac."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "غير متصل بهذا الـ Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacに接続していません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac에 연결되어 있지 않습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未连接到这台 Mac。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未連接到這台 Mac。"
+          }
+        }
+      }
+    },
+    "mobile.sizing.notTaken": {
+      "comment": "Terminal sizing settings: the Mac refused the change because its cmux is too old.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac's cmux doesn't take sizing changes yet. Update cmux on the Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux auf diesem Mac übernimmt noch keine Größenänderungen. Aktualisiere cmux auf dem Mac."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le cmux de ce Mac ne prend pas encore en charge les changements de taille. Mettez à jour cmux sur le Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El cmux de este Mac aún no admite cambios de tamaño. Actualiza cmux en el Mac."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يقبل cmux على هذا الـ Mac تغييرات الحجم بعد. حدِّث cmux على الـ Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacのcmuxはまだサイズ変更に対応していません。Macのcmuxをアップデートしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac의 cmux는 아직 크기 변경을 지원하지 않습니다. Mac에서 cmux를 업데이트하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 Mac 上的 cmux 尚不支持更改尺寸。请在 Mac 上更新 cmux。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台 Mac 上的 cmux 尚不支援更改尺寸。請在 Mac 上更新 cmux。"
+          }
+        }
+      }
+    },
     "mobile.account.method.emailCode": {
       "comment": "How the person signed in.",
       "extractionState": "manual",

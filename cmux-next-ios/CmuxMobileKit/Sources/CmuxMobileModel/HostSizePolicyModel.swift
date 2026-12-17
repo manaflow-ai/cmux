@@ -52,7 +52,9 @@ public final class HostSizePolicyModel {
     @ObservationIgnored private var saveEpoch = 0
 
     /// What a Mac whose cmux has no lane for the change refuses with.
-    public nonisolated static let notTakenMessage = "This Mac's cmux doesn't take sizing changes yet. Update cmux on the Mac."
+    public nonisolated static var notTakenMessage: String {
+        String(localized: "mobile.sizing.notTaken", defaultValue: "This Mac's cmux doesn't take sizing changes yet. Update cmux on the Mac.", bundle: .module)
+    }
 
     public init(macID: String, surface: Int? = nil, service: (any TerminalSizingService)?) {
         self.macID = macID
@@ -69,7 +71,7 @@ public final class HostSizePolicyModel {
 
     public func reload() async {
         guard let service else {
-            load = .failed("Not connected to this Mac.")
+            load = .failed(String(localized: "mobile.sizing.notConnected", defaultValue: "Not connected to this Mac.", bundle: .module))
             return
         }
         if info == nil { load = .loading }

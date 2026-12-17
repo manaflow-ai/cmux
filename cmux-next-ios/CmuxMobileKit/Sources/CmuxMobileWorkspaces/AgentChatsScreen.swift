@@ -143,7 +143,7 @@ public final class AgentChatsModel {
 
     private func loadFirstPage(pulled: Bool) async {
         guard let backend else {
-            phase = .failed("Not connected to the Mac.")
+            phase = .failed(String(localized: "mobile.agentChats.notConnected", defaultValue: "Not connected to the Mac.", bundle: .module))
             return
         }
         // A pull keeps the list on screen: its refresh control shows the read, and the list owns the
@@ -490,7 +490,7 @@ struct AgentChatsScreen: View {
             } actions: {
                 // The load replaces this page at once (phase .loading), which would cancel a
                 // task owned by the button: the screen's model runs it unowned.
-                RetryButton("Try Again") { Task { await model.load() } }
+                RetryButton("Try Again", bundle: .module) { Task { await model.load() } }
             }
             .accessibilityIdentifier("agentChats.failed")
         case .loaded:

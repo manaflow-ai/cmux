@@ -162,6 +162,12 @@ def key_tuple_labels(text: str) -> list[str]:
     return out
 
 
+# A failure state built from an English sentence (`.failed("Couldn't load the team's members.")`): the view draws the
+# stored String as it is, so it reads English on every phone (2026-12-17: Settings' sign-in methods and members, the
+# agent chats list, terminal sizing). Store `String(localized: "key", defaultValue: "...", bundle: .module)`.
+FAILED_SENTENCE = re.compile(r"\.failed\((?:message: )?\"[A-Z][^\"\\]* [^\"\\]*\.\"\)")
+
+
 def bare_lookups(text: str, lab: bool = False) -> list[str]:
     """Every literal lookup in `text` that names no bundle (`lab`: a lab or demo screen's file)."""
     found = [match.group(0) for pattern in BARE for match in pattern.finditer(text)]
@@ -173,6 +179,7 @@ def bare_lookups(text: str, lab: bool = False) -> list[str]:
             found += title_arms(text)
             found += key_texts(text)
             found += key_tuple_labels(text)
+            found += [m.group(0) for m in FAILED_SENTENCE.finditer(text)]
             found += [m.group(0) for m in SEARCH_PROMPT.finditer(text)]
             found += [m.group(0) for m in TERNARY.finditer(text) if not any(x in m.group(0) for x in TERNARY_EXEMPT)]
     return found
@@ -343,6 +350,10 @@ def test_patterns() -> None:
     assert bare_lookups(act + 'if let action = act(a) { Button(action.title) { go() } }') == ['Button(action.title)']
     assert bare_lookups(act + 'Button { go() } label: { Text(action.title, bundle: .module) }') == []
     assert bare_lookups('func f() -> (title: String, id: String) { ("a", "b") }\nButton(action.title) { }') == []
+    assert bare_lookups('members = .failed("Couldn\'t load the team\'s members.")') == ['.failed("Couldn\'t load the team\'s members.")']
+    assert bare_lookups('load = .failed(message: "Not connected to this Mac.")') != []
+    assert bare_lookups('store.macConnection[id] = .failed("Signed out")') == []
+    assert bare_lookups('members = .failed(String(localized: "k", defaultValue: "Couldn\'t load.", bundle: .module))') == []
 
 
 def main() -> int:

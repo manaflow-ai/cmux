@@ -223,7 +223,7 @@ struct AccountPage: View {
             methods = .loaded(try await auth.signInMethods())
         } catch is CancellationError {
         } catch {
-            methods = .failed("Couldn't load your sign-in methods.")
+            methods = .failed(String(localized: "mobile.settings.signInMethods.loadFailed", defaultValue: "Couldn't load your sign-in methods.", bundle: .module))
         }
     }
 }
@@ -328,7 +328,7 @@ struct TeamPage: View {
             members = .loaded(try await auth.teamMembers(teamID: team.id))
         } catch is CancellationError {
         } catch {
-            members = .failed("Couldn't load the team's members.")
+            members = .failed(String(localized: "mobile.settings.members.loadFailed", defaultValue: "Couldn't load the team's members.", bundle: .module))
         }
     }
 }
