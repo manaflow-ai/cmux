@@ -226,31 +226,16 @@ impl Hub {
         let mode_plain = adopt.is_none() && preset_plain && folder_root.is_none();
         let mode_eligible =
             super::start_mode::mode_eligible(mode_plain, remote, keep_harness_mode, &profile);
-        // A harness that takes its model at spawn (Claude Code's `--model`)
-        // gets the start model there (`model_request` below).
-        let model_pinned = model.is_some()
-            || !eligible
-            || profile.model.is_some()
-            || super::start_defaults::profile_sets_model(&profile, &defaults.env);
-        let effort_pinned = effort.is_some() || !eligible || profile.effort.is_some();
-        let pinned_model =
-            if model_pinned { model.or_else(|| defaults.model.clone()) } else { None };
-        let (start_model, start_effort, unfit_effort) = if eligible {
-            self.start_defaults(agent, &profile, &defaults, pinned_model.as_deref())
-        } else {
-            (None, None, None)
-        };
-        // Only a start whose effort acpmux chose passed the person's level over.
-        let unfit_effort = unfit_effort.filter(|_| !effort_pinned);
-        // A catalog default (not a saved pick) is skipped when the harness doesn't offer it.
-        let model_from_catalog = !model_pinned
-            && start_model
-                .as_ref()
-                .is_some_and(|s| s.source == super::start_defaults::StartSource::Catalog);
-        let (model, model_soft) = match (model_pinned, start_model) {
-            (true, _) | (false, None) => (pinned_model, false),
-            (false, Some(start)) => (Some(start.value), true),
-        };
+        let settings = eligible.then(|| crate::model_settings::ChatDefaults::current(&family));
+        let super::start_defaults::SessionStart {
+            model,
+            model_from_catalog,
+            model_soft,
+            effort,
+            effort_soft,
+            retry_effort,
+            unfit_effort,
+        } = self.resolve_session_start(agent, &profile, &defaults, settings, model, effort);
         // Every model a chat starts on, from any entry point (`new -m`, `exec -m`, ACP and MCP
         // starts, a preset, the defaults, a saved pick), as the catalog names it: `fable-5.2`
         // runs as `claude-fable-5-2` (`model_alias.rs`).
@@ -261,25 +246,6 @@ impl Hub {
         let model = match model_rewrite.as_ref() {
             Some(c) => Some(c.model.clone()),
             None => model,
-        };
-        // A first run may have neither a catalog row nor a live list yet. Recheck only
-        // a preference we passed over, never an explicit request or a pinned profile.
-        let retry_effort = if family == "codex" && !effort_pinned {
-            unfit_effort.as_ref().map(|u| u.effort.clone()).or_else(|| {
-                defaults.effort.clone().filter(|_| {
-                    !start_effort
-                        .as_ref()
-                        .is_some_and(|e| e.source == super::start_defaults::StartSource::Saved)
-                })
-            })
-        } else {
-            None
-        };
-        let (effort, effort_soft) = match (effort_pinned, start_effort) {
-            // A level the model rejected must not return as a mandatory request.
-            (false, None) if unfit_effort.is_some() || retry_effort.is_some() => (None, false),
-            (true, _) | (false, None) => (effort.or_else(|| defaults.effort.clone()), false),
-            (false, Some(start)) => (Some(start.value), true),
         };
         // Adopting checks the id against the harness's own store before
         // anything is created, and takes the conversation's recorded cwd.

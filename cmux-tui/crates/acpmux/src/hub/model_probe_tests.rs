@@ -365,6 +365,32 @@ async fn listed_codex_model_uses_the_same_levels_and_default_as_the_picker() {
     assert_eq!(unfit.unwrap().effort, "high");
 }
 
+#[tokio::test]
+async fn cold_codex_start_rechecks_settings_before_a_previous_pick_unless_pinned() {
+    let hub = hub_with_harnesses(json!({"codex": {"argv": ["codex-acp"]}}));
+    let mut profile = hub.config.read().await.harnesses["codex"].clone();
+    profile.env.insert("CODEX_HOME".into(), "/nonexistent".into());
+    let saved = crate::config::SessionDefaults { effort: Some("low".into()), ..Default::default() };
+    let settings =
+        crate::model_settings::ChatDefaults { effort: Some("xhigh".into()), ..Default::default() };
+    let start = |request| {
+        hub.resolve_session_start(
+            "codex",
+            &profile,
+            &saved,
+            Some(settings.clone()),
+            Some("gpt-new-before-catalog".into()),
+            request,
+        )
+    };
+    let cold = start(None);
+    assert_eq!(cold.retry_effort.as_deref(), Some("xhigh"));
+    assert!(cold.effort.is_none());
+    let pinned = start(Some("medium".into()));
+    assert_eq!(pinned.effort.as_deref(), Some("medium"));
+    assert!(pinned.retry_effort.is_none());
+}
+
 #[test]
 fn a_refused_codex_report_still_rechecks_the_live_list() {
     let hub = hub_with_harnesses(json!({"codex": {"argv": ["codex-acp"]}}));

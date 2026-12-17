@@ -155,6 +155,17 @@ pub(super) struct UnfitEffort {
     pub model: String,
 }
 
+/// The request and its defaults, resolved once before creating the session.
+pub(super) struct SessionStart {
+    pub model: Option<String>,
+    pub model_from_catalog: bool,
+    pub model_soft: bool,
+    pub effort: Option<String>,
+    pub effort_soft: bool,
+    pub retry_effort: Option<String>,
+    pub unfit_effort: Option<UnfitEffort>,
+}
+
 fn usable(value: &str) -> bool {
     !value.is_empty() && value.len() <= MAX_VALUE && value != "default"
 }
@@ -274,6 +285,70 @@ impl Hub {
         self.send_harness_change(
             json!({"harnesses": names, "diagnostics": cfg.profile_diagnostics}),
         );
+    }
+
+    pub(super) fn resolve_session_start(
+        &self,
+        agent: &str,
+        profile: &HarnessProfile,
+        defaults: &crate::config::SessionDefaults,
+        settings: Option<crate::model_settings::ChatDefaults>,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> SessionStart {
+        // Presets, folder profiles and adopted conversations skip chat defaults.
+        let eligible = settings.is_some();
+        let model_pinned = model.is_some()
+            || !eligible
+            || profile.model.is_some()
+            || profile_sets_model(profile, &defaults.env);
+        let effort_pinned = effort.is_some() || !eligible || profile.effort.is_some();
+        let pinned_model =
+            if model_pinned { model.or_else(|| defaults.model.clone()) } else { None };
+        // Keep the same settings snapshot until the session can confirm a level missing
+        // from the catalog. A Settings choice takes priority over an earlier chat pick.
+        let mut retry_effort = None;
+        let (start_model, start_effort, unfit_effort) = if let Some(chosen) = settings {
+            if !effort_pinned && crate::config::derive_family(agent, profile) == "codex" {
+                retry_effort = chosen.effort.clone().or_else(|| defaults.effort.clone());
+            }
+            self.start_defaults_with_settings(
+                agent,
+                profile,
+                defaults,
+                pinned_model.as_deref(),
+                chosen,
+            )
+        } else {
+            (None, None, None)
+        };
+        let retry_effort = retry_effort.filter(|level| {
+            usable(level) && start_effort.as_ref().is_none_or(|start| start.value != *level)
+        });
+        // Only a start whose effort acpmux chose passed the person's level over.
+        let unfit_effort = unfit_effort.filter(|_| !effort_pinned);
+        // A catalog default (not a saved pick) is skipped when the harness doesn't offer it.
+        let model_from_catalog =
+            !model_pinned && start_model.as_ref().is_some_and(|s| s.source == StartSource::Catalog);
+        let (model, model_soft) = match (model_pinned, start_model) {
+            (true, _) | (false, None) => (pinned_model, false),
+            (false, Some(start)) => (Some(start.value), true),
+        };
+        let (effort, effort_soft) = match (effort_pinned, start_effort) {
+            // A level the model rejected must not return as a mandatory request.
+            (false, None) if unfit_effort.is_some() || retry_effort.is_some() => (None, false),
+            (true, _) | (false, None) => (effort.or_else(|| defaults.effort.clone()), false),
+            (false, Some(start)) => (Some(start.value), true),
+        };
+        SessionStart {
+            model,
+            model_from_catalog,
+            model_soft,
+            effort,
+            effort_soft,
+            retry_effort,
+            unfit_effort,
+        }
     }
 
     /// The model and effort a new chat on `agent` starts on when nothing
