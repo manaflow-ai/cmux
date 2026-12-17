@@ -5222,9 +5222,6 @@ inputs = [
   "scripts/ci/ios_sim_udid.py",
   # The measured tests' run of their own after the rest (T43).
   "scripts/ci/ios_kit_measured_alone.py",
-  # The kit tests that report without gating (`ios-kit:` entries, cmux#86106), and what reads them.
-  "scripts/cmux-next/quarantine.json",
-  "scripts/cmux-next/kit_quarantine.py",
   "scripts/ci/ios-sim-pool.sh",
   # ios-sim-pool.sh off the tailnet: upload and submit by OIDC to the controller's public route.
   "scripts/ci/ios_sim_public.py",
@@ -5359,6 +5356,8 @@ print("iOS simulator test cases:", ", ".join(f"{k} {v}" for k, v in sorted(count
 ' || echo "::warning::could not read the result bundle"
 # A run whose every failed test is quarantined (scripts/cmux-next/quarantine.json `ios-kit:` entries, each with an
 # owner and an expiry) reports them and passes; a build error, a crash or any other failure still fails (cmux#86106).
+# The list and its reader are not inputs: ios-kit and ios-kit-macos route on the same files, and a list edit alone
+# need not take two Macs (it only turns a red of listed tests green on the next run that routes).
 if (( sim )) && xcrun xcresulttool get test-results tests --path "$bundle" --compact 2>/dev/null \
   | python3 -I scripts/cmux-next/kit_quarantine.py held; then
   echo "::warning title=ios-kit::every failed iOS simulator test is quarantined (scripts/cmux-next/quarantine.json); they report and do not fail this step"

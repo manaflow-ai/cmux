@@ -119,11 +119,9 @@ class CommandTest(unittest.TestCase):
 
 
 class StepTest(unittest.TestCase):
-    def test_the_ios_kit_step_asks_it_for_both_runs_and_routes_on_the_list(self) -> None:
+    def test_the_ios_kit_step_asks_it_for_both_runs(self) -> None:
         text = (ROOT / "ci/steps.toml").read_text()
         step = text.split("[step.ios-kit]", 1)[1].split("\n[step.", 1)[0]
-        self.assertIn('"scripts/cmux-next/kit_quarantine.py"', step)
-        self.assertIn('"scripts/cmux-next/quarantine.json"', step)
         self.assertEqual(step.count("scripts/cmux-next/kit_quarantine.py held"), 2, step)
         self.assertIn("kit_quarantine.py held --no-skipped --expect", step)
 
