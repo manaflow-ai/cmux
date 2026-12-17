@@ -1,9 +1,7 @@
 #if os(iOS)
 import CmuxMobileShellModel
 import CmuxMobileSupport
-import CmuxAgentChatUI
 import SwiftUI
-import UIKit
 
 /// Store-free action closures the Feed rows invoke. Rows never retain the
 /// shell store (SwiftUI list-boundary rule); ``AgentFeedStoreView`` owns the
@@ -134,10 +132,6 @@ struct AgentFeedRow: View, Equatable {
     var failedReply: MobileAgentFeedFailedReply?
     let actions: AgentFeedActions
 
-    @State private var expandedFullText: String?
-    @State private var fullTextLoadFailed = false
-    @State private var fullTextIsLoading = false
-
     /// Rows re-render only when their item, pending flag, time reference, or
     /// quote treatment changes; `actions` closures are excluded by design.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -158,22 +152,26 @@ struct AgentFeedRow: View, Equatable {
                     quotedMessage(quoted)
                 }
                 if let output = model.presentation.outputText {
-                    fullTextContent(
+                    AgentFeedInlineFullTextContent(
+                        item: model.item,
                         preview: output,
                         hasMoreText: model.item.fullTextTruncated,
-                        lineLimit: 8
+                        lineLimit: 8,
+                        load: actions.loadFullText
                     )
                 }
                 if let toolLine = model.presentation.toolLine {
                     if model.item.kind == .toolResult {
-                        fullTextContent(
+                        AgentFeedInlineFullTextContent(
+                            item: model.item,
                             preview: toolLine,
                             hasMoreText: model.item.fullTextTruncated
                                 || model.item.fullTextPreview.map { $0 != toolLine } == true,
                             lineLimit: 2,
                             textStyle: .caption1,
                             monospaced: true,
-                            color: model.item.toolResultIsError ? .systemRed : .secondaryLabel
+                            color: model.item.toolResultIsError ? .systemRed : .secondaryLabel,
+                            load: actions.loadFullText
                         )
                     } else {
                         Text(toolLine)
@@ -227,64 +225,6 @@ struct AgentFeedRow: View, Equatable {
                     Label(String(localized: "mobile.agentFeed.open", defaultValue: "Open", bundle: .module),
                           systemImage: "rectangle.stack")
                 }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func fullTextContent(
-        preview: String,
-        hasMoreText: Bool,
-        lineLimit: Int,
-        textStyle: UIFont.TextStyle = .subheadline,
-        monospaced: Bool = false,
-        color: UIColor = .label
-    ) -> some View {
-        if let expandedFullText {
-            ChatArtifactEmbeddedMarkdown(markdown: expandedFullText, rendering: .native)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("MobileAgentFeedInlineFullTextBody")
-        } else {
-            AgentFeedInlineText(
-                text: preview,
-                hasMoreText: hasMoreText,
-                lineLimit: lineLimit,
-                itemID: model.item.itemID,
-                textStyle: textStyle,
-                monospaced: monospaced,
-                color: color,
-                open: beginFullTextLoad
-            )
-            if fullTextIsLoading {
-                ProgressView(String(localized: "mobile.agentFeed.fullText.loading",
-                                    defaultValue: "Loading full text…", bundle: .module))
-                    .font(.caption)
-            } else if fullTextLoadFailed {
-                Button(String(localized: "mobile.agentFeed.fullText.retry",
-                              defaultValue: "Try again", bundle: .module)) {
-                    beginFullTextLoad()
-                }
-                .font(.caption.weight(.semibold))
-                .accessibilityIdentifier("MobileAgentFeedInlineFullTextRetry")
-            }
-        }
-    }
-
-    @MainActor
-    private func beginFullTextLoad() {
-        guard expandedFullText == nil, !fullTextIsLoading else { return }
-        fullTextLoadFailed = false
-        fullTextIsLoading = true
-        Task {
-            do {
-                let text = try await actions.loadFullText(model.item)
-                guard !Task.isCancelled else { return }
-                expandedFullText = text
-                fullTextIsLoading = false
-            } catch {
-                guard !Task.isCancelled else { return }
-                fullTextIsLoading = false
-                fullTextLoadFailed = true
             }
         }
     }
