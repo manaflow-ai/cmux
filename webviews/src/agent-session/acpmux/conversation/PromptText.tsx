@@ -286,10 +286,12 @@ function laidOutHeight(node: Node): number {
 /// else its literal text, its line breaks kept (the bubble's `pre-wrap`), a bare web address as a
 /// link, and break points in long tokens. A sent prompt's inline parts draw theirs with it too
 /// (InlinePromptContent.tsx), so a placed prompt reads as a legacy one does.
+const identity = (text: string) => text;
+
 export function PromptTyped({
   text,
   messageAt,
-  show,
+  show = identity,
   plain,
   slot = "typed:0",
   lead = false,
@@ -299,7 +301,7 @@ export function PromptTyped({
   /// It starts the prompt: its first word draws as a command when it names any (skillWords.ts
   /// leadCommand), as the composer draws the prompt's first word.
   lead?: boolean;
-  show: (text: string) => string;
+  show?: (text: string) => string;
   /// Which typed part of the prompt it is, keying its picks' disclosures (SentUIPick.tsx).
   slot?: string;
   /// Draw it as one literal text node (a huge prompt's part; promptCollapse.ts HUGE_PROMPT_CHARS).

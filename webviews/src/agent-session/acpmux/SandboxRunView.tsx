@@ -1,5 +1,6 @@
 import React from "react";
 import { useAutoRetry } from "./autoRetry";
+import { PromptTyped } from "./conversation/PromptText";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { useT, type Translate } from "./i18n";
 import { sandboxFailureKey, sandboxRetryable, type SandboxReceipt, type SandboxRun } from "./sandboxRun";
@@ -49,7 +50,9 @@ export function SandboxRunView({
         </button>
       )}
       <div className="cv-user">
-        <div className="ui-glass cv-user__bubble selectable">{run.task}</div>
+        <div className="ui-glass cv-user__bubble selectable">
+          <PromptTyped text={run.task} lead />
+        </div>
       </div>
       {run.state === "running" ? (
         <output className="acpmux-sandbox-running">
