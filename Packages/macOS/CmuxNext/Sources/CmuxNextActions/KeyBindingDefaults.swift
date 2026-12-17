@@ -41,13 +41,12 @@ public nonisolated struct KeyBindingDefaults {
     /// "extremely bad"); Ctrl-Tab / Ctrl-Shift-Tab are the catalog keys.
     public static let tabCycleAliases: [KeyBinding] = RustActionCatalog.shared.bindings["tab_cycle_aliases"] ?? []
 
-    /// Workspaces as tabs (the `sidebar.workspacesAsTabs` setting or Debug tunable, off; Leo, relayed
-    /// 2026-10-21): Cmd-Shift-] / [ step the sidebar's workspaces (`nextSidebarTab` with `scope`
-    /// `workspaces`: sidebar order, across groups, a collapsed group one stop, wrapping, never Home
-    /// or another top item). They go after the catalog defaults and ``tabCycleAliases``, so they win
-    /// over `nextSurface`; like every cmux default, the user's Ghostty config and cmux.json win over them.
-    /// The table holds them only while the tunable is on (`ActionRegistry.includesWorkspaceTabKeys`),
-    /// so off, the keymap, the shortcut list and its conflicts are the shipped ones. Home keeps its own keys.
+    /// With `sidebar.workspacesAsTabs` on (the default), Cmd-Shift-[ and ] step through
+    /// workspaces in sidebar order, wrapping across groups. A collapsed group counts as one
+    /// stop. `nextSidebarTab` with the `workspaces` scope skips Home and other top items.
+    /// `ActionRegistry.includesWorkspaceTabKeys` adds these bindings after the catalog and
+    /// ``tabCycleAliases``, so they take precedence over `nextSurface`. User bindings in
+    /// Ghostty and cmux.json take priority. Home keeps its own shortcuts.
     public static let workspacesAsTabs: [KeyBinding] = RustActionCatalog.shared.bindings["workspaces_as_tabs"] ?? []
 
     /// Home's chat list has the keyboard (Lawrence 2026-10-21: "ctrl 1-9 and cmd shift [] and ctrl

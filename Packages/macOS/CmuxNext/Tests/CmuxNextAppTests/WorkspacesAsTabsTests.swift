@@ -7,13 +7,11 @@ import CmuxNextSettings
 import Foundation
 import Testing
 
-/// "Workspaces as tabs" (Leo, relayed 2026-10-21; `sidebar.workspacesAsTabs`, a Debug tunable,
-/// off): "a Claude-desktop-style compact list (one line per workspace, title + status/PR badge +
-/// needs-you icon; no second line). ⌘⇧[ and ⌘⇧] move to the previous/next workspace in sidebar
-/// order, wrapping, across groups, like switching tabs." Off, nothing changes: Cmd-Shift-[ / ]
-/// cycle the focused pane's tabs (Lawrence 2026-10-15), and Home keeps its keys either way.
+/// Workspaces as Tabs gives each workspace one row. Cmd-Shift-[ and ] step through
+/// workspaces by default and cycle the focused pane's tabs when the setting is off.
+/// Home keeps its own shortcuts in both modes.
 @MainActor @Suite struct WorkspacesAsTabsTests {
-    /// The app's catalog and default bindings with the tunable `on` or off (`includesWorkspaceTabKeys`).
+    /// The app's catalog and default bindings in both modes (`includesWorkspaceTabKeys`).
     static func registry(on: Bool) -> ActionRegistry {
         let registry = ActionRegistry.standard()
         for id: ActionID in ["nextSurface", "prevSurface", "nextSidebarTab", "prevSidebarTab"] {
@@ -46,7 +44,7 @@ import Testing
         #expect(previous.scope == SidebarNavigation.workspacesScope)
     }
 
-    /// Off (the default), the keys cycle the focused pane's tabs, as they ship.
+    /// With Workspaces as Tabs off, the keys cycle the focused pane's tabs.
     @Test(arguments: ["terminal", "page", "agent"])
     func offTheKeysStillCycleTabs(_ surface: String) {
         #expect(Self.winner("cmd+shift+rightbracket", in: surface, tabs: false).command == "nextSurface")
@@ -77,9 +75,7 @@ import Testing
         return rows.compactMap { if case .object(let entry) = $0 { entry } else { nil } }
     }
 
-    /// Off (the default, Release builds too), the shortcut list is the shipped one: no workspaces-as-tabs
-    /// row, so no new conflict badge on Cmd-Shift-[ / ], whose rows list only the pane tab actions.
-    /// On, the two rows appear.
+    /// Turning off Workspaces as Tabs removes its two rows from the shortcut list.
     @Test func offTheShortcutListIsTheShippedOne() {
         let off = Self.rows(Self.off), on = Self.rows(Self.on)
         // Closures stay outside #expect: the fleet toolchain refuses a rethrows call inside it.

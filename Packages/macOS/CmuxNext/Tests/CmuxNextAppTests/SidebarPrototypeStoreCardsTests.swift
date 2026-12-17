@@ -7,9 +7,7 @@ import Foundation
 import Testing
 @testable import CmuxNextApp
 
-/// Leo (2026-10-21): the sidebar prototypes are "not even, like, plugins. They're just toggles in the
-/// app store area". Each card's Get writes its key, the sidebar's readers follow the key with the
-/// Debug tunable off (as in Release), and Remove puts the key back to off.
+/// Each sidebar card changes the effective preference and clears its override on return to the default.
 @MainActor @Suite(.serialized) struct SidebarPrototypeStoreCardsTests {
     static let cards: [(id: String, reads: @MainActor () -> Bool)] = [
         ("sidebar.workspacesAsTabs", { SidebarTunables.workspacesAsTabsOn }),
@@ -26,14 +24,17 @@ import Testing
         for card in Self.cards {
             let feature = try AppStoreFeaturesTests.feature(card.id)
             #expect(feature.category == .sidebar)
-            #expect(bridge.isAvailable(feature) && !bridge.isOn(feature), "\(card.id) is listed and off")
-            try await bridge.set(feature, on: true)
-            #expect(settings.fileRoot.value(at: feature.path) == .bool(true))
+            let defaultOn = card.id == "sidebar.workspacesAsTabs"
+            #expect(bridge.isAvailable(feature))
+            #expect(bridge.isOn(feature) == defaultOn)
+            try await bridge.set(feature, on: !defaultOn)
+            #expect(settings.fileRoot.value(at: feature.path) == .bool(!defaultOn))
             DesignSettings.shared.sidebarSections = settings.snapshot.sidebarSections
-            #expect(card.reads(), "\(card.id) reaches the sidebar with its Debug tunable off")
-            try await bridge.set(feature, on: false)
+            #expect(card.reads() == !defaultOn, "\(card.id) reaches the sidebar")
+            try await bridge.set(feature, on: defaultOn)
+            #expect(settings.fileRoot.value(at: feature.path) == nil)
             DesignSettings.shared.sidebarSections = settings.snapshot.sidebarSections
-            #expect(!card.reads(), "\(card.id) Remove turns it off")
+            #expect(card.reads() == defaultOn, "\(card.id) returns to its default")
         }
     }
 }
