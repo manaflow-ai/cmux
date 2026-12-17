@@ -316,3 +316,47 @@ async fn an_unanswered_open_that_could_ask_a_person_is_not_dialed_again() {
     assert_eq!(opens.load(Ordering::SeqCst), 1, "one open");
     assert_eq!(tickets.asked.load(Ordering::SeqCst), 0, "no fresh circuit");
 }
+
+/// A hedge retires the circuit it replaced instead of cutting it: a stream still on it (here an
+/// open with early bytes, waiting on its answer) keeps it open, and it closes once that stream is
+/// gone. A dial that stops waiting gives its stream back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retired_circuit_closes_only_once_its_last_stream_is_gone() {
+    let tickets = Arc::new(NoConnect { asked: AtomicU64::new(0) });
+    let carrier = HubCarrier::new(tickets, [7u8; 32], timings());
+    let (far, opens) = Far::new(None);
+    let old = kept_on(&carrier, "machine-b", far).await;
+    let open = {
+        let old = old.clone();
+        tokio::spawn(async move {
+            let opened = old
+                .open(hello_record(CircuitService::Echo), &b"early"[..], Duration::from_secs(60))
+                .await;
+            opened.is_ok()
+        })
+    };
+    while opens.load(Ordering::SeqCst) == 0 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(old.streams(), 1, "the open rides the kept circuit");
+
+    old.retire();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(!old.is_closed(), "a stream still rides the retired circuit: it stays open");
+
+    open.abort();
+    let _ = open.await;
+    assert_eq!(old.streams(), 0, "the dial that stopped waiting gave its stream back");
+    assert!(old.closed_within(Duration::from_secs(2)).await, "closed once its last stream ended");
+}
+
+/// A retired circuit with no stream on it closes at once, as the hedge closed it before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retired_circuit_with_no_stream_closes_at_once() {
+    let tickets = Arc::new(NoConnect { asked: AtomicU64::new(0) });
+    let carrier = HubCarrier::new(tickets, [7u8; 32], timings());
+    let (far, _opens) = Far::new(None);
+    let old = kept_on(&carrier, "machine-b", far).await;
+    old.retire();
+    assert!(old.closed_within(Duration::from_secs(1)).await, "nothing rode it: closed");
+}
