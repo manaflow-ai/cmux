@@ -25,7 +25,7 @@ struct AgentTabContent {
         let services = pane.services
         let focused = pane.workspace?.focus.state.pane
         let chat = key, machine = pane.daemon.machineID
-        let deferred = deferColdVisiblePage(key, chat: chat, machine: machine) || (services.agentTabs.existingView(chat, machine: machine) == nil && pane.defersPageUntilFrame(key)) || services.agentTabs.deferAtLaunch( // no page before the first frame: its last frame until then
+        let deferred = deferColdVisiblePage(key, chat: chat, machine: machine, pane: pane) || (services.agentTabs.existingView(chat, machine: machine) == nil && pane.defersPageUntilFrame(key)) || services.agentTabs.deferAtLaunch( // no page before the first frame: its last frame until then
             chat, machine: machine, reveal: services.launchReveal, focusedPane: focused, pane: pane.paneKey,
             focusedDraws: focused.flatMap { key in pane.workspace?.panes.values.first { $0.paneKey == key } }?.showsLiveTerminal ?? false
         ) { [weak pane] in if let pane, pane.currentTabKey == key { pane.showSelected() } }
