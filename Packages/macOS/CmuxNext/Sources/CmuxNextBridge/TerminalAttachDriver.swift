@@ -274,18 +274,24 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
                     owner.value?.send(.replayDelivered(ref))
                     if sinceReplay == nil, !provenHealthy { sinceReplay = 0 }
                 }
+                // Proof the link holds, once per link after its replay (`.sustained`): the view took
+                // `sustainedOutputBytes` of output (pushed means taken: a view that falls behind stops
+                // the pump here), or the daemon's idle digest reached it (sent once output has been
+                // idle a while, in stream order, so the view caught up and the link stayed open: what
+                // a quiet terminal shows instead of bytes).
+                let proven: Bool
                 switch step {
                 case .output(let bytes):
-                    // Pushed means the view took it: a view that falls behind stops the pump here.
-                    guard let taken = sinceReplay.map({ $0 + bytes.count }) else { break }
-                    if taken >= Machine.sustainedOutputBytes {
-                        sinceReplay = nil
-                        provenHealthy = true
-                        owner.value?.send(.sustained(ref))
-                    } else {
-                        sinceReplay = taken
-                    }
-                case .grid, .replay, .snapshot, .exited, .status, .sizing, .sharing, .digest: break
+                    guard let taken = sinceReplay.map({ $0 + bytes.count }) else { proven = false; break }
+                    sinceReplay = taken
+                    proven = taken >= Machine.sustainedOutputBytes
+                case .digest: proven = sinceReplay != nil
+                case .grid, .replay, .snapshot, .exited, .status, .sizing, .sharing: proven = false
+                }
+                if proven {
+                    sinceReplay = nil
+                    provenHealthy = true
+                    owner.value?.send(.sustained(ref))
                 }
             }
             if case .closed(let reason) = event {

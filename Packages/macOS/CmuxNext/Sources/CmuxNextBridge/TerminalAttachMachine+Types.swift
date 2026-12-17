@@ -62,8 +62,9 @@ extension TerminalAttachMachine {
         case openRefused(attempt: Int)
         /// `link`'s replay reached the consumer.
         case replayDelivered(Link)
-        /// `link` carried ``TerminalAttachMachine/sustainedOutputBytes`` of output past its replay
-        /// and is still open: it holds, so drops of earlier links no longer slow a re-attach.
+        /// `link` proved it holds after its replay: the view took ``TerminalAttachMachine/sustainedOutputBytes``
+        /// of output, or the daemon's idle screen digest reached it. Drops of earlier links no longer
+        /// slow a re-attach or use up the overflow budget.
         case sustained(Link)
         /// Encoded user input from the surface.
         case input(Data)
@@ -128,6 +129,25 @@ extension TerminalAttachMachine.Event {
         switch self {
         case .openFailed(let attempt): ("openFailed", attempt)
         case .openRefused(let attempt): ("openRefused", attempt)
+        default: nil
+        }
+    }
+}
+
+// Reads of the machine's phase.
+extension TerminalAttachMachine {
+    /// The link input goes to right now, if any.
+    public nonisolated var liveLink: Link? {
+        if case .live(let link) = phase { return link }
+        return nil
+    }
+
+    public nonisolated var isClosed: Bool { phase == .closed }
+
+    /// The attach in flight, if any.
+    nonisolated var pendingAttach: Pending? {
+        switch phase {
+        case .attaching(let pending), .reattaching(let pending): pending
         default: nil
         }
     }
