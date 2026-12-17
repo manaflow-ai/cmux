@@ -35,11 +35,15 @@ import UIKit
         }
     }
 
-    /// The last visible character of each line but the last.
+    /// The last visible character of each line that ends inside the address (a line that ends in the
+    /// sentence's own words, "…auf deinem", is not the address's break and is not counted).
     static func lineEnds(_ address: String, width: CGFloat) -> [Character] {
         let style = NSMutableParagraphStyle()
         style.hyphenationFactor = 1
-        let text = "Melde dich in cmux auf deinem Mac als \(address) an."
+        let lead = "Melde dich in cmux auf deinem Mac als "
+        let text = lead + address + " an."
+        let start = lead.utf16.count
+        let end = start + address.utf16.count
         let storage = NSTextStorage(string: text, attributes: [
             .font: UIFont.systemFont(ofSize: 17, weight: .semibold),
             .paragraphStyle: style,
@@ -55,7 +59,8 @@ import UIKit
         var ends: [Character] = []
         layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { _, _, _, glyphs, _ in
             let range = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
-            guard NSMaxRange(range) < characters.count else { return }
+            // Only a line that ends strictly inside the address: its next line starts in the address too.
+            guard NSMaxRange(range) > start, NSMaxRange(range) < end else { return }
             var index = NSMaxRange(range) - 1
             while index > range.location, characters[index] == 0x20 || characters[index] == 0x2060 { index -= 1 }
             ends.append(Character(UnicodeScalar(characters[index])!))
