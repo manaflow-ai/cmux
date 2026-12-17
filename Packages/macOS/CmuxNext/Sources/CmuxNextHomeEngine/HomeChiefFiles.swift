@@ -43,8 +43,15 @@ public nonisolated struct HomeChiefSnapshot: Sendable {
     func offering(_ report: ChiefEngineReport) -> HomeChiefSnapshot {
         let offered = HomeRules.ChiefEngineOffered(models: report.offered.models, efforts: report.offered.efforts,
                                                    speeds: report.offered.speeds)
+        // The report is newer than the local file. Older versions of snapshotOffering
+        // preserve these input fields, including a choice that has since been cleared.
+        var current = HomeChiefSnapshotWire(self)
+        current.harness = report.choice.harness
+        current.model = report.choice.model
+        current.effort = report.choice.effort
+        current.speed = report.choice.speed
         let request = HomeRules.ChiefSnapshotOfferingRequest(
-            snapshot: HomeChiefSnapshotWire(self), report: .init(engine: report.engine, choice: report.choice, offered: offered))
+            snapshot: current, report: .init(engine: report.engine, choice: report.choice, offered: offered))
         let wire: HomeChiefSnapshotWire? = try? HomeRules.call("chief_settings.snapshotOffering", request)
         return wire?.snapshot(turns: turns) ?? self
     }

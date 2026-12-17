@@ -62,6 +62,7 @@ public nonisolated enum HomeEngineStrings {
         String(localized: "home.engine.error.refused", defaultValue: "The change failed: %@", table: "Home", bundle: .localizedModule)
     }
     static var harness: String { String(localized: "home.engine.harness", defaultValue: "Harness", table: "Home", bundle: .localizedModule) }
+    static var automaticModel: String { String(localized: "home.engine.automaticModel", defaultValue: "Automatic", table: "Home", bundle: .localizedModule) }
     static var model: String { String(localized: "home.engine.model", defaultValue: "Model", table: "Home", bundle: .localizedModule) }
     static var effort: String { String(localized: "home.engine.effort", defaultValue: "Effort", table: "Home", bundle: .localizedModule) }
     static var speed: String { String(localized: "home.engine.speed", defaultValue: "Speed", table: "Home", bundle: .localizedModule) }

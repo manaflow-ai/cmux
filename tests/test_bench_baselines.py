@@ -129,6 +129,32 @@ class Fetch(unittest.TestCase):
         self.assertEqual(list(docs), ["Area 1"])
         self.assertEqual(missing, {"Nope": "no baseline recorded"})
 
+    def test_stale_baseline_is_no_baseline(self):
+        # cmux#83625 / cmux#79628: the pull request's class was last recorded 2026-11-29 (0.124 s) and kept gating
+        # 17 days later, after the recorder moved to another runner label.
+        path = self.root / bl.object_path("Area 1", MCLASS)
+        doc = json.loads(path.read_text())
+        doc["recorded_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - (bl.MAX_AGE_H + 1) * 3600))
+        path.write_text(json.dumps(doc))
+        docs, missing, _ = bl.fetch(["Area 1", "Area 2"], MCLASS, self.store.url)
+        self.assertEqual(list(docs), ["Area 2"])
+        self.assertIn("older than 72 h", missing["Area 1"])
+        doc.pop("recorded_at")
+        path.write_text(json.dumps(doc))
+        _, missing, _ = bl.fetch(["Area 1"], MCLASS, self.store.url)
+        self.assertIn("recorded_at", missing["Area 1"])
+
+    def test_nightly_records_on_the_pull_request_jobs_label(self):
+        # The Linux recorder measures on the exact runs-on the pull request bench job runs on, so each record fills
+        # the class a pull request reads; only the upload job holds the bucket key on an owned runner.
+        import re
+        wf = ROOT / ".github/workflows"
+        pr = re.search(r"^    runs-on: (.+)$", (wf / "bench-relevance-pr.yml").read_text(), re.M).group(1)
+        nightly = (wf / "bench-baselines-nightly.yml").read_text()
+        measure = nightly.split("\n  measure:\n", 1)[1].split("\n  record:\n", 1)[0]
+        self.assertEqual(re.search(r"^    runs-on: (.+)$", measure, re.M).group(1), pr)
+        self.assertNotIn("secrets.", measure)
+
     def test_unreachable_store_fails_open(self):
         docs, missing, took = bl.fetch(["Area 1"], MCLASS, "http://127.0.0.1:9", timeout=1.0)
         self.assertEqual(docs, {})
@@ -536,6 +562,78 @@ class BaseWorktreeTests(unittest.TestCase):
                     subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=repo, check=True)
                 # Removing the sparse worktree must leave the main checkout's node_modules intact.
                 self.assertEqual(sentinel.read_text(encoding="utf-8"), "module.exports = 42;\n")
+
+    def test_webviews_base_prepares_its_own_inputs_and_dependencies(self):
+        cli = self._load_cli()
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            tracked = {
+                "scripts/cmux-next/web-bundle-key.py": 'print("webviews\\n:(glob)schemas/**/*.json")\n',
+                "docs/d.txt": "docs\n",
+                "webviews/package.json": '{"name":"fixture","scripts":{"postinstall":"generate"}}\n',
+                "webviews/bun.lock": "base lock\n",
+                "schemas/design/scale.json": '{"version":"base"}\n',
+            }
+            for name, value in tracked.items():
+                file = repo / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(value, encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.email", "t@t"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "t"], cwd=repo, check=True)
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "commit.gpgsign=false", "commit", "-qm", "base"], cwd=repo, check=True)
+            (repo / "webviews/bun.lock").write_text("head lock\n", encoding="utf-8")
+            (repo / "schemas/design/scale.json").write_text('{"version":"head"}\n', encoding="utf-8")
+            (repo / "scripts/cmux-next/web-bundle-key.py").write_text('print("webviews")\n', encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "commit.gpgsign=false", "commit", "-qm", "head"], cwd=repo, check=True)
+            head_modules = repo / "webviews/node_modules"
+            head_modules.mkdir()
+            (head_modules / "sentinel").write_text("head", encoding="utf-8")
+            real_run = subprocess.run
+            installs = []
+            fail_install = False
+
+            def run(args, *pos, **kwargs):
+                if args[:2] == ["bun", "install"]:
+                    cwd = Path(kwargs["cwd"])
+                    installs.append(cwd)
+                    self.assertEqual(args, ["bun", "install", "--frozen-lockfile"])
+                    self.assertEqual((cwd / "bun.lock").read_text(), "base lock\n")
+                    self.assertEqual((cwd.parent / "schemas/design/scale.json").read_text(), '{"version":"base"}\n')
+                    self.assertFalse((cwd / "node_modules").exists())
+                    if fail_install:
+                        return subprocess.CompletedProcess(args, 1, "", "fixture install failed\n")
+                    (cwd / "node_modules").mkdir()
+                    (cwd / "generated.json").write_text("base", encoding="utf-8")
+                    return subprocess.CompletedProcess(args, 0, "", "")
+                return real_run(args, *pos, **kwargs)
+
+            with unittest.mock.patch.object(rel, "ROOT", repo), unittest.mock.patch.object(subprocess, "run", run):
+                tmp, why = cli._base_worktree("HEAD^1", ["docs", "scripts", "webviews"])
+                self.assertIsNotNone(tmp, why)
+                try:
+                    base = Path(tmp)
+                    self.assertEqual(installs, [base / "webviews"])
+                    self.assertEqual((base / "webviews/generated.json").read_text(), "base")
+                    self.assertFalse((base / "webviews/node_modules").is_symlink())
+                finally:
+                    real_run(["git", "worktree", "remove", "--force", tmp], cwd=repo, check=True)
+                fail_install = True
+                tmp, why = cli._base_worktree("HEAD^1", ["docs", "scripts", "webviews"])
+                self.assertIsNone(tmp)
+                self.assertIn("fixture install failed", why)
+                self.assertEqual(len(installs), 2)
+                self.assertFalse(installs[-1].parent.exists())
+                # Non-webview benches do not pay for preparation.
+                tmp, why = cli._base_worktree("HEAD^1", ["docs", "scripts"])
+                self.assertIsNotNone(tmp, why)
+                try:
+                    self.assertEqual(len(installs), 2)
+                finally:
+                    real_run(["git", "worktree", "remove", "--force", tmp], cwd=repo, check=True)
+            self.assertEqual((head_modules / "sentinel").read_text(), "head")
 
     def test_report_runs_surfaces_base_detail_when_base_run_failed(self):
         import contextlib
