@@ -145,6 +145,39 @@ async fn a_watch_on_another_peer_does_not_keep_a_resolved_peers_note() {
     assert_eq!(notices(), 2, "a new watch on peer a was never told it is offline");
 }
 
+/// Review of the fix of #86154 F1: a file saved by the older daemon kept peer a's note while a
+/// watch on peer b was live. Loaded as it was, a new watch on a was never told a went offline.
+/// Loading prunes it.
+#[test]
+fn a_loaded_note_no_watch_on_its_peer_keeps_is_dropped() {
+    let dir = cmux_unix_socket::short_test_dir("watch-note-load");
+    let path = dir.path().join("watches.json");
+    let mut saved = Saved::default();
+    saved.watches.insert(
+        "wb".into(),
+        Watch {
+            id: "wb".into(),
+            to: "sink".into(),
+            sessions: vec!["b/wb".into()],
+            until: vec!["ready".into()],
+            once: true,
+            active: true,
+            ..Default::default()
+        },
+    );
+    saved
+        .peer_notes
+        .insert("sink".into(), BTreeMap::from([("a".into(), None), ("b".into(), None)]));
+    std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let watches = Watches::default();
+    watches.open(&path);
+    let notes = watches.inner.lock().unwrap().saved.peer_notes.clone();
+    assert_eq!(
+        notes.get("sink").map(|n| n.keys().cloned().collect::<Vec<_>>()),
+        Some(vec!["b".to_string()])
+    );
+}
+
 /// Review of #86154, F2: a page read the peer as online, then stamped it back in a later save. A
 /// drop committed by another watch's page in between was overwritten: the offline episode was
 /// marked back, so a reading of it a minute on was told again as a new episode. An online

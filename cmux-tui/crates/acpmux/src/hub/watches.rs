@@ -202,6 +202,9 @@ impl Watches {
                         }
                     }
                 }
+                // A file of an older daemon kept a note while the watcher had a watch on any
+                // peer: drop the notes no active watch on that peer keeps, before a new watch.
+                saved.prune_peer_notes();
                 saved
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Saved::default(),
