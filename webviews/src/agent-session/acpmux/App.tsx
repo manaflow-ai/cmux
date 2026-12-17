@@ -10791,7 +10791,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   });
   /// The classic page has no Where menu: New Cloud Chat leaves it for the chat composer (as a Cloud
   /// send does, `cloudLeftPage`), which then picks Cloud.
-  const newTabWithoutCloud = showNewTab && !newTab.history && shownTemplate(newTab) === "classic";
+  const newTabWithoutCloud =
+    showNewTab && newTab !== undefined && !newTab.history && shownTemplate(newTab) === "classic";
   useEffect(() => {
     if (!cloudPickPending) return;
     if (newTabWithoutCloud && sandboxOffered && !onOtherMachine) return setCloudLeftPage(newTabGeneration);
@@ -13137,7 +13138,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     />
   );
   const postOnboardingAgentsNode =
-    postOnboardingAgentsOpen && showNewTab && !newTab.history && !newTab.startsRemote ? (
+    postOnboardingAgentsOpen && showNewTab && newTab !== undefined && !newTab.history && !newTab.startsRemote ? (
       <PostOnboardingAgents
         catalog={pickerCatalog}
         acpmux={snapshot.catalog}
@@ -13422,7 +13423,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     toolCommands,
     holdsForComputerUseSetup,
     // Each pair as the render narrowed it (PaneBody.tsx `NewTabShown`, `CloudStartShown`).
-    ...(showNewTab ? { showNewTab, newTab } : { showNewTab, newTab }),
+    ...(showNewTab && newTab !== undefined
+      ? { showNewTab: true as const, newTab }
+      : { showNewTab: false as const, newTab }),
     ...(cloudStartShown ? { cloudStartShown, cloudStart } : { cloudStartShown, cloudStart }),
   });
   return (
