@@ -1,5 +1,5 @@
 {
-  "workflow": "nightly.yml",
+  "workflow": "nightly-build-app.yml",
   "job": "build-nightly-app",
   "step": "Restore the published web bundles from files.cmux.com (cmux-next)",
   "plumbing": true,
