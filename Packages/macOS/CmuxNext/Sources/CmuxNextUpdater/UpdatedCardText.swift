@@ -67,8 +67,7 @@ public nonisolated struct UpdatedCardText: Equatable, Sendable {
         fromVersion = !highlights.fromVersion.isEmpty && highlights.fromVersion != highlights.version ? highlights.fromVersion : nil
         shortVersion = Self.cardVersion(highlights.version)
         shortFromVersion = fromVersion.map(Self.cardVersion)
-        let nightly = highlights.version.range(of: #"^[^-]+-nightly\.\d+$"#, options: .regularExpression) != nil
-        name = nightly ? UpdaterStrings.text("updater.updatedCard.nightly", "Nightly") : highlights.version
+        name = Self.cardName(highlights.version)
         headline = background
             ? UpdaterStrings.format("updater.updatedCard.updatedBehind", "Updated to %@ in the background", name)
             : UpdaterStrings.format("updater.updatedCard.updatedTo", "Updated to %@", name)
@@ -79,7 +78,9 @@ public nonisolated struct UpdatedCardText: Equatable, Sendable {
         trailingMoreCount = highlights.rest == nil ? max(0, highlights.moreCount) : 0
         pullRequests = highlights.pullRequests
         // The React card: `span ? summarizeUpdate(span, language) : summarizeHighlights(readableUpdate(data))`.
-        let useSpan = spanLoaded || !span.isEmpty
+        // Only prefer the span when it actually loaded notes; an empty span (e.g. RC/Stable feeds without
+        // signed notes) falls back to the host's highlights before showing "Maintenance and fixes".
+        let useSpan = !span.isEmpty
         let summary = useSpan
             ? UpdatedCardWording.summarizeUpdate(span, language: Self.spanLanguage)
             : UpdatedCardWording.summarizeHighlights(UpdatedCardWording.readableUpdate(highlights))
@@ -95,11 +96,23 @@ public nonisolated struct UpdatedCardText: Equatable, Sendable {
         versionLine = highlights.date.map { UpdaterStrings.versionFrom(highlights.version, $0) } ?? highlights.version
     }
 
-    /// "1.0.0-nightly.3845050428001" reads "nightly 3845050"; any other version reads as itself.
+    /// The build name in the card's title ("Updated to …"): "Nightly" for nightlies,
+    /// "2.0.0 RC" for release candidates (`2.0.0-rc.<digits>`), else the version itself.
+    public static func cardName(_ version: String) -> String {
+        if version.range(of: #"^[^-]+-nightly\.\d+$"#, options: .regularExpression) != nil {
+            return UpdaterStrings.text("updater.updatedCard.nightly", "Nightly")
+        }
+        if let dash = version.range(of: #"-rc\.\d+$"#, options: .regularExpression) {
+            let core = version[..<dash.lowerBound]
+            if !core.isEmpty { return "\(core) RC" }
+        }
+        return version
+    }
+
+    /// "1.0.0-nightly.3845050428001" reads "nightly 3845050"; "2.0.0-rc.4981855505301" reads
+    /// "2.0.0 rc 4981855"; any other version reads as itself (matches ``UpdateChangelog/cardVersion(_:)``).
     public static func cardVersion(_ version: String) -> String {
-        guard let range = version.range(of: #"-nightly\.(\d+)$"#, options: .regularExpression) else { return version }
-        let suffix = version[range].dropFirst("-nightly.".count)
-        return "nightly \(suffix.prefix(7))"
+        UpdateChangelog.cardVersion(version)
     }
 
     /// The language the span's notes are read in (the React card's `strings.language`): the person's

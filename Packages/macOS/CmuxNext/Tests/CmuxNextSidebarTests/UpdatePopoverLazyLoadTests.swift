@@ -99,6 +99,10 @@ struct UpdatePopoverLazyLoadTests {
         notesPage.report(height: 140)
         #expect(host.notes.isShown, "pending forced show opens immediately once the page measures")
 
+        // Emptying the notes page (height 0, e.g. nothing to preview) closes the popover instead of showing an empty shell.
+        notesPage.report(height: 0)
+        #expect(!host.notes.isShown, "a zero-height notes page must hide any open popover")
+
         // Dismissing closes and clears the lazy notes page.
         host.configure(nil)
         #expect(notesPage.closed)
