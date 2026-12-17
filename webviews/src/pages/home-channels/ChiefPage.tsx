@@ -19,14 +19,7 @@ import { Avatar } from "./Avatar";
 import { ChiefBackendPicker, type BackendCheck } from "./ChiefBackendPicker";
 import { describeError, engineChange, type ChiefEditorService } from "./chiefEditing";
 import { AVATAR_TYPES } from "./daemonPeople";
-import {
-  CENTERED,
-  preparePicture,
-  STILL_MAX_BYTES,
-  withinPixels,
-  type PictureCrop as Crop,
-  type PreparedPicture,
-} from "./picture";
+import { CENTERED, preparePicture, readStill, type PictureCrop as Crop, type PreparedPicture } from "./picture";
 import { PictureCrop } from "./PictureCrop";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
@@ -190,16 +183,14 @@ export function ChiefPage({
     setImageError(undefined);
     if (!(AVATAR_TYPES as readonly string[]).includes(file.type)) return refuse("type");
     if (file.type !== "image/gif") {
-      if (file.size > STILL_MAX_BYTES) return refuse("tooBig");
-      const url = await previewURL(file);
+      // A still is placed first and drawn when the page saves (readStill: a data: URL, which the
+      // page's CSP allows; a blob: URL never loaded, so every still was refused).
+      const still = await readStill(file);
       if (seq !== pictureSeq.current) return;
-      if (!url) return refuse("unreadable");
-      const size = await naturalSize(url);
-      if (seq !== pictureSeq.current) return;
-      if (!size || !withinPixels(size)) return refuse(size ? "pixels" : "unreadable");
+      if ("error" in still) return refuse(still.error);
       setImage(undefined);
       setCrop(CENTERED);
-      setPlacing({ file, url, size });
+      setPlacing({ file, ...still });
       return;
     }
     const read = await preparePicture(file, CENTERED, { width: 1, height: 1 });
@@ -650,24 +641,4 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
       )}
     </div>
   );
-}
-
-/** The app's image policy allows data URLs for previews, but blocks blob URLs. */
-function previewURL(file: File): Promise<string | null> {
-  return new Promise((resolve) => {
-    const reader = new window.FileReader();
-    reader.onloadend = () => resolve(typeof reader.result === "string" ? reader.result : null);
-    reader.readAsDataURL(file);
-  });
-}
-
-/** An image's pixel size, or null when the browser cannot decode it. */
-function naturalSize(url: string): Promise<{ width: number; height: number } | null> {
-  return new Promise((resolve) => {
-    const image = new window.Image();
-    image.onload = () =>
-      resolve(image.naturalWidth > 0 ? { width: image.naturalWidth, height: image.naturalHeight } : null);
-    image.onerror = () => resolve(null);
-    image.src = url;
-  });
 }
