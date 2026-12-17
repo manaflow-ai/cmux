@@ -100,7 +100,7 @@ enum AppActions {
         OpenInHandlers.bind(into: registry, context: context); laps.lap("OpenInHandlers.bind")
         NotificationHandlers.bind(into: registry, context: context); laps.lap("NotificationHandlers.bind")
         bindAttentionPalette(into: registry, context: context); laps.lap("bindAttentionPalette")
-        AgentHandlers.bind(into: registry, context: context); laps.lap("AgentHandlers.bind")
+        context.services.pages.register(context.services.macScreenTabs); laps.lap("MacScreenTabs.register") // a restored Mac Screen tab needs its provider before the frame; AgentHandlers binds after it
         AgentChatMenuHandlers.bind(into: registry, context: context); laps.lap("AgentChatMenuHandlers.bind")
         AgentChatMenuHandlers.bindEditors(into: registry, context: context); laps.lap("AgentChatMenuHandlers.bindEditors")
         AgentConfigurationHandlers.bind(into: registry, context: context); laps.lap("AgentConfigurationHandlers.bind")
@@ -143,6 +143,7 @@ enum AppActions {
         VoiceRoomHandlers.bind(into: registry, context: context); laps.lap("post_frame.VoiceRoomHandlers"); NowPlayingCardHandlers.bind(into: registry, context: context); laps.lap("post_frame.NowPlayingCardHandlers")
         PictureInPictureHandlers.bind(into: registry, context: context); laps.lap("post_frame.PictureInPictureHandlers"); StatsPageTab.bind(into: registry, context: context); laps.lap("post_frame.StatsPageTab")
         AccountsHandlers.bind(into: registry, context: context); laps.lap("post_frame.AccountsHandlers"); ProfileMenuHandlers.bind(into: registry, context: context); laps.lap("post_frame.ProfileMenuHandlers")
+        AgentHandlers.bind(into: registry, context: context); laps.lap("post_frame.AgentHandlers") // 19-46 ms of a cold launch's binders; chat keys, menus and palette rows run after the frame
         TerminalHandlers.bind(into: registry, context: context); laps.lap("post_frame.TerminalHandlers") // read only by keys, menus and palette rows opened after the frame; the gate runs this before any input
         registry.applyTopPageRules(to: registry.actions.map(\.id).filter { !before.contains($0) }); TabSelectionTitles(context: context).install(in: registry) } // the rules `bind` set before these binds (DeferredBindersTests)
 

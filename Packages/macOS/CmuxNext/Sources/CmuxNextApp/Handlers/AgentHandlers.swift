@@ -73,7 +73,6 @@ enum AgentHandlers {
             })
         }
         registry.bind("agentActivity.open", run: { _ in context.services.agentActivityPage.open() })
-        context.services.pages.register(context.services.macScreenTabs)
         MacScreenActions(pages: context.services.macScreenPages, selectedTab: { context.scope().tab?.id.rawValue },
                          providerKey: { id, machine in
                              if let machine {
