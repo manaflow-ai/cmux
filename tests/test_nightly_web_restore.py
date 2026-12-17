@@ -1,9 +1,13 @@
 """Nightly web-bundle exact R2 restores must not download actions for other providers."""
 
 from pathlib import Path
+import sys
 import unittest
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with its moved jobs inline)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -14,7 +18,8 @@ def read(path):
 
 class NightlyWebRestore(unittest.TestCase):
     def test_split_builders_only_prepare_the_selected_provider(self):
-        jobs = read(".github/workflows/nightly.yml")["jobs"]
+        # nightly.yml with build-nightly-app put back from nightly-build-app.yml (scripts/ci/nightly_called_jobs.py)
+        jobs = yaml.load(nightly_source(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))["jobs"]
 
         def restore(job, step_id="app-web-r2"):
             return next(step for step in jobs[job]["steps"] if step.get("id") == step_id)

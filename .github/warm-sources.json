@@ -311,7 +311,7 @@
     "nightly.yml:signer-shadow-compare": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
     "nightly.yml:await-nightly-tree-marker": {"class": "mac-sign", "warm": [], "exempt": "a nightly control on the dedicated nightly mini (#30249): waits for the build commit's tree marker through the API; compiles nothing"},
     "nightly.yml:await-release-surface-ack": {"class": "mac-sign", "warm": [], "exempt": "a nightly control on the dedicated nightly mini (#30249): records the release surface approval (an environment gate, no secret); compiles nothing"},
-    "nightly.yml:build-nightly-app": {"class": "nightly-release-compile", "warm": ["actions-cache", "deriveddata-reuse", "product-reuse", "ssd-cas"]},
+    "nightly-build-app.yml:build-nightly-app": {"class": "nightly-release-compile", "warm": ["actions-cache", "deriveddata-reuse", "product-reuse", "ssd-cas"]},
     "nightly.yml:nightly-next-one": {"class": "nightly-release-compile", "warm": ["actions-cache", "deriveddata-reuse"]},
     "nightly.yml:nightly-next-prebuild": {"class": "nightly-release-compile", "warm": ["actions-cache", "deriveddata-reuse"]},
     "nightly.yml:nightly-next-build": {"class": "nightly-release-compile", "warm": ["actions-cache", "deriveddata-reuse"]},

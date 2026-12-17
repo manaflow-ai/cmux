@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-build-app.yml",
+  "job": "build-nightly-app",
+  "step": "Clear stale git locks (self-hosted reused workspace)",
+  "plumbing": true
+}

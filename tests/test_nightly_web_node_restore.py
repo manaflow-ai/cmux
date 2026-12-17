@@ -1,16 +1,19 @@
 """The optional web-bundle Node restore has a shared fetch deadline and the pinned installer fallback."""
 from pathlib import Path
+import sys
 import unittest
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with its moved jobs inline)
 BUDGET = "CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS"
 
 
 class NightlyWebNodeRestore(unittest.TestCase):
     def test_web_bundle_builders_bound_optional_node_fetch(self):
-        jobs = yaml.load((ROOT / ".github/workflows/nightly.yml").read_text(),
+        jobs = yaml.load(nightly_source(),
                          Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))["jobs"]
         for name in ("build-nightly-app", "nightly-next-one", "nightly-next-build",
                      "nightly-next-prebuild", "nightly-next-hedge"):

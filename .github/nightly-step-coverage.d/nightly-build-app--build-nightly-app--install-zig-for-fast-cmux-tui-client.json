@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-build-app.yml",
+  "job": "build-nightly-app",
+  "step": "Install Zig for fast cmux-tui client",
+  "plumbing": true
+}

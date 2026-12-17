@@ -37,6 +37,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location("git_fixture_env", ROOT / "tests/git_fixture_env.py")
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
@@ -54,7 +55,7 @@ PROOF_JOBS = (APP_JOB, *PREPARE_JOBS)
 
 
 def steps(job: str) -> list[dict]:
-    return yaml.safe_load(WORKFLOW.read_text())["jobs"][job]["steps"]
+    return yaml.safe_load(nightly_source())["jobs"][job]["steps"]
 
 
 def step(job: str, name: str) -> dict:
@@ -178,7 +179,7 @@ class BackgroundStepTests(unittest.TestCase):
         self.assertEqual(step(job, PROOF_START)["if"], step(job, PROOF_FINISH)["if"])
         self.assertIn("needs.decide.outputs.notary_test_browser_data == 'true'", step(job, PROOF_START)["if"])
         self.assertNotIn("continue-on-error", step(job, PROOF_FINISH))
-        output = yaml.safe_load(WORKFLOW.read_text())["jobs"][job]["outputs"]["browser_data_proven"]
+        output = yaml.safe_load(nightly_source())["jobs"][job]["outputs"]["browser_data_proven"]
         self.assertIn(f"steps.{step(job, PROOF_FINISH)['id']}.outcome == 'success'", output)
 
     def test_prepare_scans_only_an_app_the_app_job_did_not_prove(self):
@@ -211,7 +212,7 @@ class BackgroundStepTests(unittest.TestCase):
 
 
     def test_nightly_next_uploads_to_sentry_off_the_build_path(self):
-        doc = workflow_jobs.document(WORKFLOW)
+        doc = workflow_jobs.document(nightly_source())
         jobs = doc["jobs"]
         off_track = "needs.decide.outputs.track != 'nightly-next'"
         for name in (SENTRY_START, SENTRY_FINISH):

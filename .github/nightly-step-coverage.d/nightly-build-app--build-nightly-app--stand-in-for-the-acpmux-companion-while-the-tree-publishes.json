@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-build-app.yml",
+  "job": "build-nightly-app",
+  "step": "Stand in for the acpmux companion while the tree publishes",
+  "plumbing": true
+}
