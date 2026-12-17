@@ -79,13 +79,55 @@ on, and builds smoltcp with a 32-range assembler
 (`assembler-max-segment-count-32`): with the default 4, a receiver dropped every
 out-of-order segment past its fourth hole.
 
-`Socket::path_changed()` is for a tunnel whose route under the connection
-changed (cmux-wg calls it when its multipath underlay leaves the path that
-carried the session, or the peer roams). With data unacknowledged, the socket
-resends from the oldest unacknowledged byte at its next poll, as an RTO would,
-slow start included, but its RTO returns to the RTT estimate's value instead of
-doubling: the losses were the old route's. With nothing in flight it resends
-nothing.
+`Socket::path_changed()` is for a tunnel whose path carries traffic again
+(cmux-wg calls it when a silence on the path ends). With data unacknowledged,
+the socket resends from the oldest unacknowledged byte at its next poll, as an
+RTO would, slow start included, but its RTO returns to the RTT estimate's value
+instead of doubling: the losses were the blackout's. With nothing in flight it
+resends nothing.
+
+`Socket::route_changed()` is for a tunnel that moved the connection to another
+route. cmux-wg calls it only when its underlay reports a change and says the
+change put the session on a route unlike the old one
+(`Underlay::moved_to_new_route`): the phone's link does, when it sends on
+every route because the one in use went quiet, or its route moves. Every
+other underlay's report (the multipath underlay leaving a path, a roaming
+peer) gets `path_changed()`. It resends as
+`path_changed()` does, and the route is a new one to the connection, as a new
+path is to QUIC (RFC 9000 section 9.4):
+
+- The RTT estimate is dropped and the RTO starts over at the initial one, but
+  not under RFC 6298's 1 s until the new route gives a measurement. A LAN's
+  6 ms kept for a 150 ms relay left the RTO at its floor, a hair above the new
+  round trip, and the tail-loss probe and RACK's reorder window far under it,
+  so segments were resent before their ACKs arrived and none could be timed;
+  and a caller's short initial RTO (cmux-wg's 300 ms) fired before the first
+  ACK on a 300 ms relay. What was sent before the change stays untimed (Karn).
+- Until what the old route carried is acknowledged, a loss cuts no window
+  (`repaired_below`, as after `link_repairs_losses()`): it was the old route's,
+  or it is the duplicate ACKs the resend draws for copies that did arrive. The
+  resend itself still starts the controller in slow start (`on_rto`).
+  Detectors: `test_route_changed_times_no_resend_of_the_old_route`,
+  `test_route_changed_resend_echoes_cut_no_window`.
+- With SACK, plain duplicate ACKs (no blocks) do not count until the cumulative
+  ACK passes what the change resent: they are the echoes of the copies the peer
+  already had (cmux-wg replays its recent datagrams on the new route too), and a
+  real loss past them shows in the SACK blocks. Counted, three of them declared
+  the head of the new data lost and cut the window on a route that had lost
+  nothing. Detector:
+  `test_sack_route_change_resend_echoes_are_not_duplicate_acks`.
+
+The congestion controller is told
+(`Controller::on_path_change`), and BBR forgets its model: the minimum RTT and
+delivery rates were the old route's, and its window starts over at the initial
+one in startup. Kept, the minimum RTT stood for its 10 s window: after a move
+from a 6 ms LAN to a 60 ms relay the bandwidth-delay product read a tenth of
+the new route's and the window sat on its floor of ten segments, so a 210 KB/s
+stream that needed 12.6 KB in flight fell further behind for ten seconds. The
+detector is `a_longer_route_holds_the_window_at_its_floor_until_the_path_change`
+in `congestion/bbr.rs`. CUBIC and Reno keep their window (the resend is their
+timeout). A silence that ends on the same route forgets none of this
+(`test_path_changed_keeps_what_the_route_taught`).
 
 `Socket::set_retransmit_paused(true)` is for a peer that went silent on purpose
 (cmux-wg's `WgNet::hold`, a phone the OS suspended in the background). Data in
@@ -249,3 +291,31 @@ unchanged:
 
 Remove this vendor copy when the smoltcp version used by cmux starts at the
 RFC 6928 window and has these commits.
+
+## A round trip that grows on the same route
+
+A path can get slower with no route change to report (a shaper turned on after the
+connection opened, a network that degraded). The estimate then sat under the real round
+trip: the tail-loss probe and the RTO fired before every ACK, each resend voided the sample
+in progress (Karn), and nothing could raise the estimate again. Measured with a 4 ms
+estimate on a path that became 300 ms: about ten segments a second sent twice with nothing
+lost, BBR's window on its floor for its ten-second minimum-RTT window, a 600 KB upload in
+16 s for 4 s.
+
+- The receiver reports a segment it already has in full as a duplicate, in the first SACK
+  block (DSACK, RFC 2883 section 4). Detector:
+  `test_sack_receiver_reports_a_duplicate_segment_first`.
+- A probe or an RTO keeps the RTT sample in progress, unused: the ACK that covers it may
+  be for either copy. If the peer then reports that resend as a duplicate, the first copy
+  had arrived and the ACK timed it: the estimate starts over from that round trip (as the
+  Eifel response restarts the RTO after a spurious timeout, RFC 4015), the window an RTO
+  cut for it is given back (Linux undoes a cut on a DSACK the same way), and the
+  controller's path model starts over as after `route_changed()`. With no duplicate
+  reported (an older peer, or a real loss) nothing changes: the sample is dropped as
+  before. Detectors: `test_an_ack_after_a_probe_is_not_timed`,
+  `test_a_probe_reported_as_a_duplicate_restarts_the_rtt_estimate`,
+  `test_a_duplicate_of_other_data_leaves_the_rtt_estimate`,
+  `test_a_timeout_reported_as_a_duplicate_gives_the_window_back`.
+- A duplicate ACK that carries a DSACK block answers a copy the peer did not need. It does
+  not count toward the duplicate threshold: three of them after a spurious timeout's
+  resent flight declared the head lost and ended BBR's startup.

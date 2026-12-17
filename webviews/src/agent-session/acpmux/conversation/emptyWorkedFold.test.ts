@@ -108,3 +108,40 @@ for (const arm of [undefined, "split", "in-order", "nested", "nested-open", "hea
       expect(folds(half).length).toBeLessThanOrEqual(1);
       expect(folds(half).length).toBeGreaterThan(0);
     });
+
+// A person's turn that only replied keeps its "Worked for 19s" so the reply doesn't move up at the end
+// (turns.ts `holdsHeader`), but the line holds nothing: words alone, no chevron over nothing (`foldEmpty`).
+for (const family of ["codex", "claude"]) {
+  test(`a ${family} turn that only replied draws its Worked for with no chevron`, () => {
+    at = 0;
+    const drawn = turnView([prompt(), reply("r1"), summary("completed")], new Set(), { agentFamily: family }).filter(
+      (entry) => entry.kind === WORKED,
+    );
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]).toMatchObject({ id: "worked-prompt", foldEmpty: true });
+  });
+
+  test(`a ${family} turn that ran something before its reply keeps its chevron`, () => {
+    at = 0;
+    const drawn = turnView([prompt(), run("run"), reply("r1"), summary("completed")], new Set(), {
+      agentFamily: family,
+    }).filter((entry) => entry.kind === WORKED);
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]!.foldEmpty).toBeUndefined();
+  });
+
+  test(`a ${family} turn draws each earlier reply once when Worked for opens`, () => {
+    at = 0;
+    // At turn end the pane can keep Worked for open over visible replies while hiding the
+    // completed calls between them. Repeated row IDs make scrolling up jump to the later copy.
+    const rows = [prompt(), reply("r0"), reply("r1"), reply("answer"), summary("completed")];
+    const closed = turnView(rows, new Set(), { agentFamily: family });
+    const drawn = closed.filter((entry) => entry.kind === WORKED);
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]!.foldEmpty).toBeUndefined();
+    const replies = (view: readonly AcpmuxRow[]) => view.filter((entry) => entry.kind === "assistant").map((r) => r.id);
+    expect(replies(closed)).toEqual(["answer"]);
+    const opened = turnView(rows, new Set([drawn[0]!.id]), { agentFamily: family });
+    expect(replies(opened)).toEqual(["r0", "r1", "answer"]);
+  });
+}

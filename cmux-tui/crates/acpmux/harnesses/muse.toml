@@ -1,21 +1,17 @@
-# Meta Muse Code through the cmux-muse-acp adapter, which bridges Muse's own
-# session protocol (`muse serve`) to ACP: chats, the Chief engine, the model
-# picker and modes (Default, Read-only, Plan) work like any ACP harness.
+# Meta Muse Code's native ACP server. Muse 1.4+ serves ACP v1 directly, so no
+# separately installed cmux-muse-acp bridge is required.
 # Install Muse: curl -fsSL https://dev.meta.ai/install.sh | sh   (then `muse login`)
-# Install the adapter (audited fork of BrokkAi/muse-acp):
-#   cargo install --git https://github.com/manaflow-ai/cmux-muse-acp --locked muse-acp
-# acpmux finds `muse-acp` on PATH by itself; this file only pins it.
 schema = 1
 id = "muse"
 name = "Muse Code"
 icon = "meta"
 family = "muse"
 protocol = "acp"
-command = "muse-acp"
+command = "muse"
+args = ["acp"]
 
-# The `muse` the adapter starts, when the daemon's PATH lacks it.
-# [env]
-# MUSE_CLI = "/Users/you/.local/bin/muse"
+[env]
+MUSE_EXPERIMENTAL_ACP = "1"
 
 [capabilities]
 permission_modes = true

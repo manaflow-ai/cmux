@@ -10,8 +10,8 @@ final class WelcomeGlideUITests: XCTestCase {
 
     /// The reveal plays to the end and settles on the lockup, light and dark:
     /// read from the screenshot, ink runs from the canvas's left edge (the
-    /// chevron) to its right edge (the x), with the tagline and the sign-in
-    /// rows below. The recording shows each reveal whole.
+    /// chevron) to its right edge (the x), with the sign-in rows below and no
+    /// tagline. The recording shows each reveal whole.
     @MainActor
     func testTheWordmarkRevealsAndSettlesInLightAndDark() throws {
         for dark in [false, true] {
@@ -34,9 +34,18 @@ final class WelcomeGlideUITests: XCTestCase {
                 span = inkSpan(app, in: mark.frame)
             }
             capture("welcome-\(dark ? "dark" : "light")")
-            XCTAssertTrue(element(app, label: "Your Macs, in your pocket").exists, "tagline missing")
+            // The welcome has no tagline under the wordmark (removed 2026-12-01).
+            XCTAssertFalse(element(app, label: "Your Macs, in your pocket").exists, "the removed tagline is back")
             XCTAssertTrue(app.buttons["Continue with Google"].exists, "sign-in rows missing")
             XCTAssertTrue(app.buttons["Continue with email"].exists, "email row missing")
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                let email = app.buttons["Continue with email"]
+                let window = app.windows.firstMatch.frame
+                XCTAssertEqual(email.frame.midX, window.midX, accuracy: 2)
+                XCTAssertLessThanOrEqual(email.frame.maxY - mark.frame.minY, 620)
+                XCTAssertLessThan(mark.frame.maxY, app.buttons["Continue with Google"].frame.minY)
+                XCTAssertTrue(email.isHittable)
+            }
             let ink = try XCTUnwrap(span, "the wordmark draws nothing")
             XCTAssertLessThan(ink.lowerBound, canvas.minX + 8, "the chevron is not home (ink \(ink), canvas \(canvas))")
             XCTAssertGreaterThan(ink.upperBound, canvas.maxX - 8, "the word is not home (ink \(ink), canvas \(canvas))")

@@ -826,6 +826,11 @@ export class SubagentFold {
     let changed = false;
     for (const agent of this.agents.values()) {
       if (agent.state !== "running") continue;
+      // An `acpmux run --parent` child is its own acpmux session on its own harness: this chat's
+      // harness going away, or the daemon losing this chat's turn (a restart, which continues the
+      // child in its own session), ends none of it, and its own `turn_ended` says when it ends
+      // (``reduceChild``). Marked lost, it read "stopped" in the hat while it ran on (cmux#85070).
+      if (agent.child && left.state === "disconnected") continue;
       if (left.turn && (!this.turn.has(agent.id) || agent.background)) continue;
       if (left.state === "completed" && !this.called.has(agent.id)) continue;
       agent.state = left.state;
@@ -1065,7 +1070,7 @@ export class SubagentFold {
     // silence: acpmux `subagents::expiry`) is history, not news. One for a subagent this fold never
     // met ends a run older than what it read: it draws nothing, neither a new group nor a line in
     // the turn the person is reading (Leo, 2026-11-22, on 20+ "Subagent disconnected" lines after a
-    // restart: "and more bullshit somehow happened here").
+    // restart: "and more nonsense somehow happened here").
     const recovered = recoveredEnd(change);
     if (recovered && !this.agents.has(change.id)) return;
     // An end naming nothing, for a subagent whose spawn this fold never read: a retry's bookkeeping

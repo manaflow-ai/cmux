@@ -45,3 +45,37 @@ export function registerModelCommand(run: ModelCommand): () => void {
 export function runModelCommand(query: string): ReturnType<ModelCommand> {
   return modelCommand?.(query);
 }
+
+let addAccountOpener: (() => void) | undefined;
+
+/// Registers the mounted model picker's inline Add Account view so the composer's unsigned note
+/// and disabled Send can open it directly without stealing focus or jumping to Settings.
+export function registerAddAccountOpener(open: () => void): () => void {
+  addAccountOpener = open;
+  return () => {
+    if (addAccountOpener === open) addAccountOpener = undefined;
+  };
+}
+
+export function openAddAccount(): boolean {
+  if (!addAccountOpener) return false;
+  addAccountOpener();
+  return true;
+}
+
+let accountsOpener: (() => void) | undefined;
+
+/// Registers the mounted model picker's inline Accounts switcher view so a route-auth-needed strip
+/// can jump straight to switching/reauthenticating accounts.
+export function registerAccountsOpener(open: () => void): () => void {
+  accountsOpener = open;
+  return () => {
+    if (accountsOpener === open) accountsOpener = undefined;
+  };
+}
+
+export function openAccountsSwitcher(): boolean {
+  if (!accountsOpener) return false;
+  accountsOpener();
+  return true;
+}

@@ -49,6 +49,8 @@ final class MacScreenChromeActions {
     /// What that Sign In signs in to, the line under the card's buttons.
     var signInBackend: () -> String? = { nil }
     var selectDisplay: (Int) -> Void = { _ in }
+    /// Show one app window in the pane (its CGWindowID), or the display again (nil).
+    var selectWindow: (UInt32?) -> Void = { _ in }
     var setQuality: (ScreenQuality) -> Void = { _ in }
     var toggleStats: () -> Void = {}
     /// Customize: the stream's bitrate cap in kbit/s (nil: Auto); a change starts a new session.
@@ -139,7 +141,7 @@ final class MacScreenChromeHost {
 }
 
 /// Holds the card's in-between states back until they last (Leo, 2026-11-14: "i also want all our
-/// connectivity stuff to shut the f*** up and load faster"). Coming up (asking the hub, connecting,
+/// connectivity stuff to be quiet and load faster"). Coming up (asking the hub, connecting,
 /// waiting for the first picture) says nothing for ``ScreenSession/connectNoticeDelay`` and Reconnecting
 /// for ``ScreenSession/reconnectNoticeDelay``: both the shared 10 s bound (`schemas/notice-timing`
 /// `connectionQuietMs`), over the last frame. A failure, an end, a refusal or a

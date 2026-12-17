@@ -167,12 +167,14 @@ export function thoughtOnly(
   // the current thought visible while it streams. `drewThoughts` proves that this row is the one
   // currently drawing it, so its chunks can stay on the row without redrawing the pane.
   const drawnNow = drawnThought(now.id);
-  // Under a closed "Working for" that had nothing to open, a thought that is no longer quiet gives it
-  // work to open (turns.ts `liveFoldHidesWork`): the pane draws, so the header shows its chevron. Not
+  // Under a closed "Working for" that had nothing to open, the chunk that takes a thought out of the
+  // quiet rule gives it work to open (turns.ts `liveFoldHidesWork`): the pane draws, so the header
+  // shows its chevron. Only that chunk: the ones after it found the fold still marked empty and drew
+  // the whole pane each (119 pane renders for a 111-chunk thought, agent-pane-stream-renders). Not
   // one the open read found (turns.ts `heldAsRead`): the running turn leaves it out until it ends, so
   // it gives the fold nothing, and each of its chunks drew the whole pane (about one a chunk).
-  if (drawnNow === undefined && hiddenUnderFold(next.rows, index)) {
-    if (drewEmptyFold() && !isQuietThought(after) && !heldAsRead(now, last)) return undefined;
+  if (drawnNow === undefined && hiddenUnderFold(next.rows, index, previous.rows)) {
+    if (drewEmptyFold() && isQuietThought(before) && !isQuietThought(after) && !heldAsRead(now, last)) return undefined;
     return { id: now.id, before, after };
   }
   // A thought the open read found draws nothing while its turn runs, its fold open or shut: the
@@ -235,7 +237,7 @@ export function thoughtMiss(previous: AcpmuxSnapshot, next: AcpmuxSnapshot): str
   if (!after.text.startsWith(before.text)) return "notprefix";
   const drawnNow = drawnThought(now.id);
   if (drawnNow === undefined)
-    return hiddenUnderFold(next.rows, index)
+    return hiddenUnderFold(next.rows, index, previous.rows)
       ? "hit-hidden"
       : `notdrawn(${drewInPlace(now.id, next.rows.length - 1 - index)})`;
   if (drawnNow.text !== before.text) return `drawntext(${drawnNow.text.length}/${before.text.length})`;

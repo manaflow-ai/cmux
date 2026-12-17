@@ -108,11 +108,11 @@ fi
 app="$(build "$tag")"
 echo "hover-preload: ref $head_sha host $(hostname -s) macOS $(sw_vers -productVersion 2>/dev/null || echo ?)"
 # A fleet step has no LaunchServices session: run the app binary itself (bench_memory.launch).
-IFS=, read -r -a arm_list <<<"$arms"
+IFS=, read -r -a arm_list < <(printf '%s\n' "$arms")
 index=0 failed=0
 for arm in "${arm_list[@]}"; do
   index=$((index + 1))
-  label="$(tr '[:upper:]' '[:lower:]' <<<"$arm")"
+  label="$(tr '[:upper:]' '[:lower:]' < <(printf '%s\n' "$arm"))"
   arm_app="$app" wake=1 desc="head $head_sha, browser.wakeTabsOnHover on"
   if [[ "$label" == off ]]; then
     # OFF is preload off on whichever build it runs: a base build launched with the setting on would make

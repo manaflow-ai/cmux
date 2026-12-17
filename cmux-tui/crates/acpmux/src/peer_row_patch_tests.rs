@@ -38,7 +38,7 @@ fn each_patch_comes_out_as_the_row_it_stands_for() {
         };
         let read = held.read(m, &mut p, 100);
         assert!(matches!(read, Read::Pass | Read::Changed), "{read:?}");
-        assert_eq!(&p["session"], row);
+        assert_eq!(&*held.session(&mut p), row);
         assert!(p.get("patch").is_none() && p.get("baseRowSeq").is_none(), "{p}");
     }
     assert_eq!(held.held("s").unwrap().0, 4);
@@ -62,7 +62,7 @@ fn a_gap_drops_the_row_and_asks_for_it_whole_once() {
     assert_eq!(held.read(method::MUX_SESSION_CHANGED, &mut p, 10), Read::Pass);
     let mut p = patch("s", json!({"b": 1}), 5);
     assert_eq!(held.read(method::MUX_SESSION_PATCH, &mut p, 10), Read::Changed);
-    assert_eq!(p["session"], json!({"a": 4, "b": 1}));
+    assert_eq!(*held.session(&mut p), json!({"a": 4, "b": 1}));
     // A later gap asks again.
     let mut p = patch("s", json!({"b": 2}), 9);
     assert_eq!(held.read(method::MUX_SESSION_PATCH, &mut p, 10), Read::Drop(Some("s".into())));
@@ -90,7 +90,7 @@ fn an_old_peers_whole_rows_pass_and_hold_nothing() {
     let row = json!({"sessionId": "s", "title": "x"});
     let mut p = changed("s", row.clone(), None);
     assert_eq!(held.read(method::MUX_SESSION_CHANGED, &mut p, 10), Read::Pass);
-    assert_eq!(p["session"], row);
+    assert_eq!(*held.session(&mut p), row);
     assert!(held.held("s").is_none());
     assert_eq!(held.bytes(), 0);
     let mut other = json!({"sessionId": "s", "seq": 3});
@@ -161,4 +161,66 @@ fn held_rows_stay_within_their_bounds() {
     }
     assert!(big.bytes() <= MAX_BYTES);
     assert!(big.held("b3").is_some() && big.held("b0").is_none());
+}
+
+/// The row a patch makes whole is the held row, shared: no copy while the hub has let the one
+/// before go, and one copy (the hub's) when it still holds it. Each patch was a deep copy of the
+/// row on the link's read loop (2026-12-10, about a core of acpmux under load).
+#[test]
+fn a_patched_row_is_shared_not_copied() {
+    let mut held = HeldRows::default();
+    let row = json!({"sessionId": "s", "n": 0, "timeBreakdown": {"spans": (0..400).map(|i| json!({"i": i, "label": "x".repeat(64)})).collect::<Vec<_>>()}});
+    let mut p = changed("s", row, Some(1));
+    held.read(method::MUX_SESSION_CHANGED, &mut p, 10);
+    let first = held.session(&mut p);
+    assert!(std::ptr::eq(&*first, held.held("s").unwrap().1), "a whole row is held as it goes on");
+    drop(first);
+    let at = held.held("s").unwrap().1 as *const Value;
+    for n in 1..50u64 {
+        let mut d = json!({"sessionId": "s", "patch": {"n": n}, "rowSeq": n + 1, "baseRowSeq": n});
+        assert_eq!(held.read(method::MUX_SESSION_PATCH, &mut d, 10), Read::Changed);
+        let out = held.session(&mut d);
+        assert_eq!(out["n"], json!(n));
+        assert!(std::ptr::eq(&*out, at), "patch {n} copied the row");
+    }
+    // The hub still holds the last row it was handed: the next patch copies once, and the
+    // hub's row is never changed under it.
+    let mut d = json!({"sessionId": "s", "patch": {"n": 49}, "rowSeq": 51, "baseRowSeq": 50});
+    assert_eq!(held.read(method::MUX_SESSION_PATCH, &mut d, 10), Read::Changed);
+    let kept = held.session(&mut d);
+    let mut d = json!({"sessionId": "s", "patch": {"n": 99}, "rowSeq": 52, "baseRowSeq": 51});
+    assert_eq!(held.read(method::MUX_SESSION_PATCH, &mut d, 10), Read::Changed);
+    let out = held.session(&mut d);
+    assert_eq!((kept["n"].clone(), out["n"].clone()), (json!(49), json!(99)));
+    assert!(!std::ptr::eq(&*kept, &*out));
+}
+
+/// Before and after on one load: 2,000 patches of a ~40 KB row, the hub letting each go (it
+/// folds a run's changes to the last). `cargo test ... held_rows_patch_cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn held_rows_patch_cost() {
+    let row = json!({"sessionId": "s", "n": 0, "timeBreakdown": {"spans": (0..400).map(|i| json!({"i": i, "label": "x".repeat(64)})).collect::<Vec<_>>()}});
+    let bytes = row.to_string().len();
+    let run = |copy: bool| {
+        let mut held = HeldRows::default();
+        let mut p = changed("s", row.clone(), Some(1));
+        held.read(method::MUX_SESSION_CHANGED, &mut p, bytes);
+        drop(held.session(&mut p));
+        let started = std::time::Instant::now();
+        for n in 1..=2000u64 {
+            let mut d =
+                json!({"sessionId": "s", "patch": {"n": n}, "rowSeq": n + 1, "baseRowSeq": n});
+            held.read(method::MUX_SESSION_PATCH, &mut d, 100);
+            let out = held.session(&mut d);
+            // Before: the read loop's deep copy of every patched row.
+            let copied = copy.then(|| (*out).clone());
+            drop((out, copied));
+        }
+        started.elapsed()
+    };
+    let (before, after) = (run(true), run(false));
+    println!(
+        "held_rows_patch_cost: {bytes} B row, 2000 patches: before {before:?}, after {after:?}"
+    );
 }

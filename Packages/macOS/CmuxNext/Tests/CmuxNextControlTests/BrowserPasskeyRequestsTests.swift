@@ -96,4 +96,28 @@ import Testing
         #expect(!host.log.contains("trigger tab_a"))
         #expect(host.log.contains("withdraw \(raised.id)"))
     }
+
+    /// An agent waiting on its request (`cmux browser … passkey --wait`) reads how it ended after the person's click,
+    /// not `unknown` (Leo, 2026-11-30: "you should be able to just request that").
+    @Test func statusReadsHowTheRequestEnded() async throws {
+        let host = Host()
+        let clock = TestClock()
+        let requests = make(host, clock: clock)
+        let clicked = try await requests.raise(tabID: "tab_a", agent: "Chief", site: "npmjs.com", trigger: trigger(host, "tab_a"))
+        #expect(await requests.status(clicked.id) == .pending)
+        _ = try await requests.answer(clicked.id)
+        #expect(await requests.status(clicked.id) == .triggered)
+
+        let failing = try await requests.raise(tabID: "tab_b", agent: "Chief", site: "npmjs.com") {
+            throw CancellationError()
+        }
+        await #expect(throws: CancellationError.self) { try await requests.answer(failing.id) }
+        #expect(await requests.status(failing.id) == .failed)
+
+        let lapsed = try await requests.raise(tabID: "tab_c", agent: "Chief", site: "npmjs.com", trigger: trigger(host, "tab_c"))
+        clock.advance(.seconds(301))
+        _ = try await requests.answer(lapsed.id)
+        #expect(await requests.status(lapsed.id) == .expired)
+        #expect(await requests.status("never") == .unknown)
+    }
 }

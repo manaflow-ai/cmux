@@ -124,14 +124,12 @@ public struct CloudCLICall: Sendable {
     func cloudAPI(_ call: String, args: [String: any Sendable], signedIn auth: CloudAuth, socket: String,
                   timeout: Duration = .seconds(60), tail: Data? = nil) async -> Data {
         let failed = { (kind: String, message: String) in
-            // main-actor-ok: a two-key failure object with a kind and one message.
             (try? JSONSerialization.data(withJSONObject: ["ok": false, "error": ["kind": kind, "message": message]])) ?? Data()
         }
         guard auth.isSignedIn, let credential = try? await auth.tokens().access else { return failed("not_signed_in", "") }
         var request: [String: Any] = ["call": call, "api": auth.configuration.relayAPIBaseURL().absoluteString, "auth": "worker",
                                       "credential": credential, "args": args]
         if let team = auth.teamID { request["team"] = team }
-        // main-actor-ok: a call name, the API origin, one token and the caller's few scalar args (ids, names); the tail is appended as bytes.
         guard var stdin = try? JSONSerialization.data(withJSONObject: request) else { return failed("transport", "the request is not JSON") }
         if let tail { stdin.append(0x0A); stdin.append(tail) }
         do {
@@ -219,7 +217,6 @@ public struct CloudCLICall: Sendable {
             var error: Failure?
         }
         // The Rust call bounds itself (machine boot, pairing, the host); this outlasts it.
-        // main-actor-ok: the owner's Claude connection env, a few variables.
         let tail = turnEnv.flatMap { try? JSONSerialization.data(withJSONObject: ["env": $0]) }
         let line = await cloudAPI("machine.chief_start", args: ["key": key, "name": name], signedIn: auth, socket: socket,
                                   timeout: .seconds(1_560), tail: tail)
@@ -358,8 +355,6 @@ public struct CloudDaemon: Sendable {
     var machineIO: CloudMachineIO?
     /// The `cmux cloud api` child's run (request on stdin, stdout back); nil: ``machineIO``'s. A test passes its own.
     var daemonCall: (@Sendable (_ input: Data, _ timeout: Duration) async throws -> Data)?
-    /// The account a sandboxed Run's create is sent under (``runningAs(_:)``); nil: no create is sent.
-    private(set) var runAccount: RunAccount?
 
     init(baseURL: URL, tokens: @escaping Tokens, teamID: @escaping TeamID, appVersion: String, sendsStackSession: Bool,
          buildSpace: CMUXBuildSpaceState = .nightly) {
@@ -400,57 +395,6 @@ public struct CloudDaemon: Sendable {
         var copy = self
         copy.teamID = { team }
         return copy
-    }
-
-    // MARK: Runs
-
-    /// A Sandboxed send's client: the daemon's Runs under `account`, in `account`'s own Stack team.
-    public func sending(as account: RunAccount) -> CloudDaemon {
-        pinningTeam(account.team).runningAs(account)
-    }
-
-    /// This client with the account the person is sending a Run under, read as they send it
-    /// (``CloudAuth/runAccount``). Every sandboxed Run's create needs one: without it none is sent.
-    public func runningAs(_ account: RunAccount?) -> CloudDaemon {
-        var copy = self
-        copy.runAccount = account
-        return copy
-    }
-
-    func sandboxSnapshot(task: String, agent: String?, timeoutMs: Int, key: String, incognito: Bool, deadline: ContinuousClock.Instant,
-                                 now: @Sendable () -> ContinuousClock.Instant, follow: (@Sendable (String) async throws -> Data)?) async throws -> Data {
-        // The create and its retry go with one account's credentials, read once.
-        let credentials: (access: String, refresh: String)
-        do { credentials = try await tokens() } catch { throw CloudAPIError.notSignedIn }
-        var pinned = self
-        pinned.tokens = { credentials }
-        let create = { try await pinned.createSandboxRun(task: task, agent: agent, timeoutMs: timeoutMs, idempotencyKey: key,
-                                                                   incognito: incognito) }
-        let createdData: Data
-        do {
-            createdData = try await create()
-        } catch CloudAPIError.transport, CloudAPIError.timedOut {
-            // The first create may have made the Run: whatever the retry says, the outcome stays
-            // uncertain (`timedOut`, never a refusal the caller could take as "nothing runs").
-            do { createdData = try await create() } catch { throw CloudAPIError.timedOut("cloud.runs") }
-        }
-        let created = try JSONSerialization.jsonObject(with: createdData) as? [String: Any]
-        guard let id = created?["id"] as? String, !id.isEmpty else { throw CloudAPIError.decoding("cloud.runs: no run id") }
-        if let follow { return try await follow(id) }
-        while now() < deadline {
-            let data: Data
-            do {
-                data = try await waitRun(id, timeoutMs: 10_000)
-            } catch { // The Run exists: losing sight of it is "no receipt in time", never a refusal to retry past.
-                throw CloudAPIError.timedOut("cloud.runs/\(id)")
-            }
-            // A 200 that is no Run snapshot (an array, an error body) won't turn into one: stop now.
-            guard let snapshot = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  snapshot["run"] is [String: Any] else { throw CloudAPIError.timedOut("cloud.runs/\(id)") }
-            if snapshot["receipt"] is [String: Any] { return data }
-            try Task.checkCancellation()
-        }
-        throw CloudAPIError.timedOut("cloud.runs/\(id)")
     }
 
     // MARK: Transport

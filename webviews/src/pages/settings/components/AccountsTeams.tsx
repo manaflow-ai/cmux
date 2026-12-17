@@ -1,13 +1,15 @@
-// Settings > Accounts, Teams: invitations addressed to you (Join Team, Decline), one row per team
-// with your role, the open team's details (members, pending invitations for admins, plan), and the
-// create, rename and delete forms. Like the rest of
-// Accounts, the host sends every text and decides what each person may do (members get no Rename
+// Settings > Accounts, Teams: invitations addressed to you (Join Team, Decline), then your teams as
+// one list where the checked row is the active team, each with your role and Details (members with
+// their pictures, your role, member count and plan, pending invitations for admins, Rename and
+// Delete). No New Team: people cannot make teams for now (the host keeps `team.new`). Like the rest
+// of Accounts, the host sends every text and decides what each person may do (members get no Rename
 // or Delete); the page draws it and forwards `team.*` gestures. A typed name lives in the form's
 // own state until it is submitted.
-import { useState, type KeyboardEvent } from "react";
+import { useId, useState, type KeyboardEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { useStore } from "../context";
+import { Icon } from "../icons";
 import type {
   AccountsButton,
   AccountsReceivedInvitations,
@@ -15,45 +17,65 @@ import type {
   AccountsTeamForm,
   AccountsTeamList,
   AccountsTeamRow,
+  AccountsTeams,
 } from "../ops";
 
-export function TeamsGroup({ list }: { list: AccountsTeamList }) {
+/**
+ * Your teams as one list: the active team is the checked row (a radio group; picking another runs
+ * `selectTeam`, as the old Active Team menu did), each with your role and Details. A host without
+ * the roles list (`teamList` null) still lists the teams to pick from.
+ */
+export function TeamsGroup({ list, teams }: { list: AccountsTeamList | null; teams: AccountsTeams | null }) {
   const store = useStore();
+  const titleId = useId();
+  const helpId = useId();
+  const name = useId();
+  const rows: TeamListRow[] = list
+    ? list.rows
+    : (teams?.options ?? []).map((team) => ({
+        id: team.id,
+        name: team.name,
+        role: null,
+        roleKind: "unknown",
+        detail: null,
+      }));
+  const activeID = teams?.options.find((team) => team.active)?.id ?? list?.rows.find((row) => row.active)?.id ?? null;
+  // A managed device pins the team, a switch being saved holds it, and one team is nothing to pick.
+  const pickDisabled = !teams || teams.disabled || rows.length < 2;
+  const title = list?.title ?? teams?.title ?? "";
   return (
-    <section className="group" data-accounts-team-list="">
-      <div className="accounts-sec-head">
-        <h3 className="group-title">{list.title}</h3>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="accounts-sec-action"
-          disabled={list.newTeam.disabled}
-          title={list.newTeam.help ?? undefined}
-          data-team-button={list.newTeam.id}
-          onClick={() => void store.runAccounts({ action: "team.new" })}
-        >
-          {list.newTeam.title}
-        </Button>
-      </div>
-      {list.notice && (
+    <section className="group" data-accounts-team-list="" data-accounts-teams={teams ? "" : undefined}>
+      <h3 className="group-title" id={titleId}>
+        {title}
+      </h3>
+      {teams && (
+        <p className="row-help accounts-team-help" id={helpId}>
+          {teams.note ?? teams.help}
+        </p>
+      )}
+      {teams?.error && (
+        <div className="row-error" role="alert">
+          {teams.error}
+        </div>
+      )}
+      {list?.notice && (
         <output className="row-help block" data-team-notice={list.notice.kind}>
           {list.notice.text}
         </output>
       )}
-      {list.received && <ReceivedGroup received={list.received} />}
-      <div className="rows">
-        {list.create && (
-          <div className="row accounts-row" data-team-create="">
-            <div className="accounts-body accounts-team-body accounts-team-create">
-              <TeamNameForm form={list.create} />
-            </div>
-          </div>
-        )}
-        {list.rows.map((row) => (
-          <TeamRow key={row.id} row={row} />
+      {list?.received && <ReceivedGroup received={list.received} />}
+      <div className="rows" role="radiogroup" aria-labelledby={titleId} aria-describedby={teams ? helpId : undefined}>
+        {rows.map((row) => (
+          <TeamRow
+            key={row.id}
+            row={row}
+            name={name}
+            active={row.id === activeID}
+            pickDisabled={pickDisabled}
+            onPick={() => void store.runAccounts({ action: "selectTeam", team: row.id })}
+          />
         ))}
-        {list.empty && (
+        {list?.empty && (
           <div className="row" data-team-empty="">
             <div className="row-help">{list.empty}</div>
           </div>
@@ -62,6 +84,10 @@ export function TeamsGroup({ list }: { list: AccountsTeamList }) {
     </section>
   );
 }
+
+/** A team row as the list draws it: the roles list's row, or a bare team from the active-team menu. */
+type TeamListRow = Pick<AccountsTeamRow, "id" | "name" | "detail"> &
+  Partial<Pick<AccountsTeamRow, "open" | "toggle">> & { role: string | null; roleKind: AccountsTeamRow["roleKind"] };
 
 // Invitations to You: each team that invited one of your verified emails, with Join Team and
 // Decline. The host sends the texts; the invitation's id goes as `team`.
@@ -118,32 +144,70 @@ function TeamButton({ button, onRun }: { button: AccountsButton; onRun: () => vo
   );
 }
 
-function TeamRow({ row }: { row: AccountsTeamRow }) {
+function TeamRow({
+  row,
+  name,
+  active,
+  pickDisabled,
+  onPick,
+}: {
+  row: TeamListRow;
+  name: string;
+  active: boolean;
+  pickDisabled: boolean;
+  onPick: () => void;
+}) {
   const store = useStore();
+  const nameId = useId();
   return (
-    <div className="row accounts-row" data-team={row.id} data-team-open={row.open || undefined}>
+    <div
+      className="row accounts-row accounts-team-row"
+      data-team={row.id}
+      data-team-active={active || undefined}
+      data-team-open={row.open || undefined}
+    >
       <div className="row-main">
-        <div className="row-label">
-          <div className="row-title accounts-team-title">
-            {row.name}
-            {row.active && <span className="accounts-badge">{row.active}</span>}
+        <label className="accounts-team-pick">
+          <input
+            type="radio"
+            className="visually-hidden accounts-team-radio"
+            name={name}
+            value={row.id}
+            checked={active}
+            disabled={pickDisabled}
+            aria-labelledby={nameId}
+            data-team-pick={row.id}
+            onChange={onPick}
+          />
+          <span className="accounts-team-check" aria-hidden="true">
+            {active && <Icon name="checkmark" />}
+          </span>
+          <span className="row-label">
+            <span className="row-title accounts-team-title" id={nameId}>
+              {row.name}
+            </span>
+            {/* An unknown role says nothing useful; the row shows only what the API reported. */}
+            {row.role && row.roleKind !== "unknown" && (
+              <span className="row-help" data-team-role={row.roleKind}>
+                {row.role}
+              </span>
+            )}
+          </span>
+        </label>
+        {row.toggle && (
+          <div className="row-control">
+            <Button
+              type="button"
+              className="button"
+              aria-expanded={row.open}
+              data-team-button={row.toggle.id}
+              disabled={row.toggle.disabled}
+              onClick={() => void store.runAccounts({ action: "team.details", team: row.id })}
+            >
+              {row.toggle.title}
+            </Button>
           </div>
-          <div className="row-help" data-team-role={row.roleKind}>
-            {row.role}
-          </div>
-        </div>
-        <div className="row-control">
-          <Button
-            type="button"
-            className="button"
-            aria-expanded={row.open}
-            data-team-button={row.toggle.id}
-            disabled={row.toggle.disabled}
-            onClick={() => void store.runAccounts({ action: "team.details", team: row.id })}
-          >
-            {row.toggle.title}
-          </Button>
-        </div>
+        )}
       </div>
       {row.detail && <TeamDetails team={row.id} detail={row.detail} />}
     </div>
@@ -170,14 +234,21 @@ function TeamDetails({ team, detail }: { team: string; detail: AccountsTeamDetai
       {detail.members.length > 0 && (
         <div className="accounts-team-list" data-team-members="">
           <div className="row-title">{detail.membersTitle}</div>
-          {detail.members.map((member) => (
-            <div className="accounts-linked" key={member.id} data-team-member={member.id}>
-              <span>{member.name}</span>
-              {member.you && <span className="accounts-badge">{member.you}</span>}
-              {member.detail && <span className="row-help">{member.detail}</span>}
-              <span className="row-help accounts-team-role">{member.role}</span>
-            </div>
-          ))}
+          <ul className="accounts-team-members">
+            {detail.members.map((member) => (
+              <li className="accounts-team-member" key={member.id} data-team-member={member.id}>
+                <MemberAvatar avatar={member.avatar ?? null} initials={member.initials ?? null} />
+                <span className="accounts-team-member-who">
+                  <span className="accounts-team-member-name">
+                    {member.name}
+                    {member.you && <span className="accounts-badge">{member.you}</span>}
+                  </span>
+                  {member.detail && <span className="row-help">{member.detail}</span>}
+                </span>
+                <span className="row-help accounts-team-role">{member.role}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       {detail.invitationsTitle && (
@@ -241,18 +312,27 @@ function TeamDetails({ team, detail }: { team: string; detail: AccountsTeamDetai
   );
 }
 
-// New Team (no team) and Rename Team (the team's id): the name starts at the host's value, Return
+/** A member's picture (an inline `data:` URL, the only kind the page's CSP allows), else their initials. */
+function MemberAvatar({ avatar, initials }: { avatar: string | null; initials: string | null }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const shown = avatar?.startsWith("data:image/") && avatar !== failed ? avatar : null;
+  return (
+    <span className="accounts-team-avatar" data-member-avatar={shown ? "photo" : "initials"} aria-hidden="true">
+      {shown ? <img src={shown} alt="" draggable={false} onError={() => setFailed(shown)} /> : (initials ?? "")}
+    </span>
+  );
+}
+
+// Rename Team (the team's id): the name starts at the host's value, Return
 // submits, Escape cancels. Submit stays off while the name is blank or a save runs; the host
 // checks the length again and its refusal shows under the field.
-function TeamNameForm({ form, team }: { form: AccountsTeamForm; team?: string }) {
+function TeamNameForm({ form, team }: { form: AccountsTeamForm; team: string }) {
   const store = useStore();
   const [name, setName] = useState(form.value);
   const blank = name.trim() === "";
   const submit = () => {
     if (blank || form.busy) return;
-    void store.runAccounts(
-      form.kind === "create" ? { action: "team.create", name } : { action: "team.saveName", team, name },
-    );
+    void store.runAccounts({ action: "team.saveName", team, name });
   };
   const cancel = () => void store.runAccounts({ action: "team.cancel" });
   const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {

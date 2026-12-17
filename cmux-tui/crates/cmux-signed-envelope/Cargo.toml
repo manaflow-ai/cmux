@@ -5,15 +5,19 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "cmux's ed25519 signed envelope: exact payload bytes and the signatures over them (scripts/cmux-next/web-ota-pointer.py signs it), opened against a list of trusted keys"
+description = "cmux's hybrid (ed25519 + ML-DSA-87) signed envelope: exact payload bytes and the signatures over them (scripts/cmux-next/web-ota-pointer.py signs it), opened against a list of trusted keys"
 
 [lints]
 workspace = true
 
 [dependencies]
+aws-lc-rs.workspace = true
 base64.workspace = true
 cmux-process.workspace = true
 ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+
+[dev-dependencies]
+hex.workspace = true

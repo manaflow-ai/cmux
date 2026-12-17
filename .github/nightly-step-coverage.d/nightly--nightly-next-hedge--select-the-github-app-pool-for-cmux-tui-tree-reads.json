@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-hedge",
+  "step": "Select the GitHub App pool for cmux-tui tree reads",
+  "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
+}

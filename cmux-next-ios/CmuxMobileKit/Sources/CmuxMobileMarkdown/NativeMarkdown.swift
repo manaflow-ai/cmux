@@ -111,11 +111,33 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
     /// The body has math: only the web renderer draws it as the Mac does.
     public var needsWeb: Bool
 
-    public static func make(markdown: String, width: CGFloat, styles: NativeTextStyles) -> NativeMarkdownLayout {
+    /// `lineSpacing`: text lines the font's own height plus this apart, as SwiftUI's `.lineSpacing` sets
+    /// them (the chat's `InlineText`, 5 pt), instead of markdown.css's 1.6 line height (the Feed's). The
+    /// chat's long agent message drew 7.45% taller than its SwiftUI card with the Feed's (verifier 007).
+    ///
+    /// `pieceLength`: a run of text longer than about this many characters is cut at paragraph ends into labels
+    /// of about this length, each placed where its lines are in the whole run (the chat's long agent messages:
+    /// one label of 9,000 pt was drawn whole, on screen or not, the frame it came into view).
+    public static func make(markdown: String, width: CGFloat, styles: NativeTextStyles,
+                            lineSpacing: CGFloat? = nil, pieceLength: Int? = nil) -> NativeMarkdownLayout {
         let document = MarkdownDocument(parsing: markdown)
         if document.needsWebRenderer { return NativeMarkdownLayout(blocks: [], height: 0, needsWeb: true) }
         var builder = Builder(width: width, styles: styles)
+        builder.lineSpacing = lineSpacing
+        builder.pieceLength = pieceLength
         for block in document.blocks { builder.add(block.kind) }
+        return builder.finish()
+    }
+
+    /// `make` for blocks already parsed: a run of a document's blocks laid out alone (the chat draws its code
+    /// blocks as its own card between such runs, `ChatNativeMarkdownBody`).
+    public static func make(blocks: [MarkdownBlock.Kind], width: CGFloat, styles: NativeTextStyles,
+                            lineSpacing: CGFloat? = nil, pieceLength: Int? = nil) -> NativeMarkdownLayout {
+        if blocks.contains(where: \.needsWebRenderer) { return NativeMarkdownLayout(blocks: [], height: 0, needsWeb: true) }
+        var builder = Builder(width: width, styles: styles)
+        builder.lineSpacing = lineSpacing
+        builder.pieceLength = pieceLength
+        for kind in blocks { builder.add(kind) }
         return builder.finish()
     }
 
@@ -142,6 +164,10 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
         /// Text blocks waiting to be merged into one label: paragraphs, headings, lists.
         var run = NSMutableAttributedString()
         var runTop: CGFloat = 0
+        /// `make`'s `lineSpacing`: nil keeps markdown.css's line height.
+        var lineSpacing: CGFloat?
+        /// `make`'s `pieceLength`: nil keeps a run in one label.
+        var pieceLength: Int?
 
         init(width: CGFloat, styles: NativeTextStyles) {
             self.width = width
@@ -149,11 +175,21 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
         }
 
         var body: UIFont { styles.font(.body) }
-        var lineHeight: CGFloat { (body.pointSize * 1.6).rounded() }
+        var lineHeight: CGFloat { lineHeight(of: body) }
+        /// A text line's pitch in `font`: markdown.css's 1.6, or the font's height plus `lineSpacing`.
+        func lineHeight(of font: UIFont) -> CGFloat {
+            guard let lineSpacing else { return (font.pointSize * 1.6).rounded() }
+            return pixelCeil(font.lineHeight + lineSpacing)
+        }
         /// CSS puts half a line's extra height above its glyphs; TextKit puts all of a fixed line's
         /// extra (less the leading it adds under the line) above them. A block moved by this
         /// lands where the web renderer drew it (measured on the iOS 26.5 simulator).
-        func halfLeading(_ font: UIFont, _ lineHeight: CGFloat) -> CGFloat { -((lineHeight - font.lineHeight) / 2 - max(0, font.leading)) }
+        /// With `lineSpacing`, SwiftUI's `.lineSpacing` puts none of it above the first line's glyphs: the
+        /// block moves up by all of it (the first glyph sat 2.9 pt below the SwiftUI card's, verifier 007).
+        func halfLeading(_ font: UIFont, _ lineHeight: CGFloat) -> CGFloat {
+            let extra = lineHeight - font.lineHeight
+            return -((lineSpacing == nil ? extra / 2 : extra) - max(0, font.leading))
+        }
 
         /// Space before a block with `top` margin after the previous block's bottom margin.
         mutating func gap(_ top: CGFloat) -> CGFloat {
@@ -163,14 +199,17 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
         }
 
         mutating func add(_ kind: MarkdownBlock.Kind) {
-            let margin = Margin.of(kind)
+            var margin = Margin.of(kind)
+            // A fixed line's spacing also sits under the block's last line, where SwiftUI's `.lineSpacing`
+            // puts none: the gap after the block gives it back.
+            if let lineSpacing { margin.bottom = max(0, margin.bottom - lineSpacing) }
             switch kind {
             case .paragraph(let text):
                 appendText(inline(text.replacingOccurrences(of: "\n", with: " "), font: body, lineHeight: lineHeight), margin: margin)
             case .heading(let level, let text):
                 let font: UIFont = level == 1 ? styles.font(.title3, weight: .bold) : level == 2 ? styles.font(.headline)
                     : styles.font(.subheadline, weight: .bold)
-                appendText(inline(text, font: font, lineHeight: (font.pointSize * 1.6).rounded()), margin: margin)
+                appendText(inline(text, font: font, lineHeight: lineHeight(of: font)), margin: margin)
             case .list(let list):
                 appendText(listText(list), margin: margin)
             case .quote(let text):
@@ -242,9 +281,63 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
             guard run.length > 0 else { return }
             let text = NSAttributedString(attributedString: run)
             let size = nativeTextSize(text, width: width)
-            blocks.append(.text(text, CGRect(x: 0, y: runTop + halfLeading(body, lineHeight), width: width, height: size.height)))
-            y = runTop + size.height
+            let top = runTop + halfLeading(body, lineHeight)
+            for piece in Self.pieces(text, height: size.height, width: width, length: pieceLength) {
+                blocks.append(.text(piece.text, CGRect(x: 0, y: top + piece.y, width: width, height: piece.height)))
+            }
+            // Moved up by all of a line's spacing, the run ends that much higher too: half more than the
+            // half-leading placement it replaced, whose bottom already matched the SwiftUI card's.
+            y = runTop + size.height - (lineSpacing.map { _ in (lineHeight - body.lineHeight) / 2 } ?? 0)
             run = NSMutableAttributedString()
+        }
+
+        /// `text` (`height` tall at `width`) cut at paragraph ends into pieces of about `length` characters, each
+        /// with its top in the whole text: the previous piece's top and height plus the gap the two paragraphs
+        /// either side of the cut have between them (measured on those two alone, so a cut costs two short
+        /// measures, not the text again). The last piece ends where the whole text does.
+        static func pieces(_ text: NSAttributedString, height: CGFloat, width: CGFloat,
+                           length: Int?) -> [(text: NSAttributedString, y: CGFloat, height: CGFloat)] {
+            let string = text.string as NSString
+            guard let length, length > 0, string.length > length * 3 / 2 else { return [(text, 0, height)] }
+            var ranges: [NSRange] = []
+            var start = 0
+            while string.length - start > length * 3 / 2 {
+                let cut = string.range(of: "\n", range: NSRange(location: start + length, length: string.length - start - length))
+                guard cut.location != NSNotFound, cut.location + 1 < string.length else { break }
+                ranges.append(NSRange(location: start, length: cut.location - start))
+                start = cut.location + 1
+            }
+            guard !ranges.isEmpty else { return [(text, 0, height)] }
+            ranges.append(NSRange(location: start, length: string.length - start))
+            /// The paragraph around `index` (to its "\n" either side).
+            func paragraph(_ index: Int) -> NSRange { string.paragraphRange(for: NSRange(location: index, length: 0)) }
+            func trimmed(_ range: NSRange) -> NSAttributedString {
+                var range = range
+                while range.length > 0, string.character(at: range.location + range.length - 1) == 10 { range.length -= 1 }
+                return text.attributedSubstring(from: range)
+            }
+            var out: [(text: NSAttributedString, y: CGFloat, height: CGFloat)] = []
+            var y: CGFloat = 0
+            for (index, range) in ranges.enumerated() {
+                let piece = text.attributedSubstring(from: range)
+                let pieceHeight = nativeTextSize(piece, width: width).height
+                if index > 0 {
+                    let previous = out[index - 1]
+                    // The two paragraphs either side of the cut, together and alone: the gap between them.
+                    let before = trimmed(paragraph(range.location - 1))
+                    let after = trimmed(paragraph(range.location))
+                    let both = NSMutableAttributedString(attributedString: before)
+                    both.append(text.attributedSubstring(from: NSRange(location: range.location - 1, length: 1)))
+                    both.append(after)
+                    let gap = nativeTextSize(both, width: width).height - nativeTextSize(before, width: width).height
+                        - nativeTextSize(after, width: width).height
+                    y = previous.y + previous.height + gap
+                }
+                out.append((piece, y, pieceHeight))
+            }
+            // Rounding over the cuts: the last piece ends where the whole text does.
+            if let last = out.last { out[out.count - 1].y = height - last.height }
+            return out
         }
 
         mutating func finish() -> NativeMarkdownLayout {
@@ -271,7 +364,8 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
         func inline(_ source: String, font: UIFont, lineHeight: CGFloat, color: UIColor = .label,
                     paragraph: NSParagraphStyle? = nil) -> NSAttributedString {
             NativeMarkdownLayout.inlineText(source, font: font, color: color, styles: styles,
-                                        paragraph: paragraph ?? paragraphStyle(lineHeight: lineHeight, font: font), lineHeight: lineHeight)
+                                        paragraph: paragraph ?? paragraphStyle(lineHeight: lineHeight, font: font), lineHeight: lineHeight,
+                                        swiftUICode: lineSpacing != nil)
         }
 
         func listText(_ list: MarkdownList) -> NSAttributedString {
@@ -373,7 +467,8 @@ extension NativeMarkdownLayout {
 
     /// `codeBackground`: markdown.css's fill behind code spans (web bodies); SwiftUI's Text draws none.
     public static func inlineText(_ source: String, font: UIFont, color: UIColor, styles: NativeTextStyles,
-                                  paragraph: NSParagraphStyle, lineHeight: CGFloat? = nil, codeBackground: Bool = true) -> NSAttributedString {
+                                  paragraph: NSParagraphStyle, lineHeight: CGFloat? = nil, codeBackground: Bool = true,
+                                  swiftUICode: Bool = false) -> NSAttributedString {
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: false, interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible
         )
@@ -390,7 +485,16 @@ extension NativeMarkdownLayout {
             if let intent = run.inlinePresentationIntent {
                 if intent.contains(.stronglyEmphasized) { runFont = UIFont.systemFont(ofSize: font.pointSize, weight: .semibold) }
                 if intent.contains(.emphasized) { runFont = styles.italic(runFont) }
-                if intent.contains(.code) {
+                if intent.contains(.code), swiftUICode {
+                    // The chat's `InlineMarkdown`: mono at the text's own size on the fill, no padding; a
+                    // file it names opens its preview (verifier 007: 0.88 drew `delay_window.rs` smaller).
+                    runFont = styles.mono(size: font.pointSize)
+                    attributes[.backgroundColor] = UIColor.cmuxMobileFill
+                    if run.link == nil, let file = MarkdownFilePath(text)?.url {
+                        attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                        attributes[NativeMarkdownLayout.linkKey] = file
+                    }
+                } else if intent.contains(.code) {
                     runFont = codeBackground ? styles.mono(size: (font.pointSize * 0.88).rounded()) : styles.mono(size: font.pointSize)
                     if codeBackground { attributes[.backgroundColor] = UIColor.cmuxMobileFillSelected }
                 }
@@ -402,7 +506,7 @@ extension NativeMarkdownLayout {
                 attributes[NativeMarkdownLayout.linkKey] = link
             }
             attributes[.font] = runFont
-            let isCode = run.inlinePresentationIntent?.contains(.code) == true
+            let isCode = run.inlinePresentationIntent?.contains(.code) == true && !swiftUICode
             if isCode, codeBackground, output.length > 0 {
                 // markdown.css: `code { padding: 1px 3px }`, 3 pt of room on each side of the span.
                 let before = NSRange(location: output.length - 1, length: 1)
@@ -473,6 +577,18 @@ public final class NativeMarkdownView: UIView {
     private var tables: [NativeTableView] = []
     private var bars: [UIView] = []
 
+    /// Labels get their text only near what the window shows, the rest one a frame (`fillLabels`): set
+    /// for a body far taller than the screen (the chat's long agent messages, up to 9,000 pt). Every
+    /// label's text is drawn at the commit after it is set, on screen or not, and a whole 16 KB message
+    /// coming into view under a fling drew all of it in one frame (13 to 15 ms of the chat bench's
+    /// stream pass).
+    public var fillsNearWindow = false
+    /// Labels whose text is not set yet, by index, and their text.
+    private var unfilled: [Int: NSAttributedString] = [:]
+    private var fillLink: CADisplayLink?
+    /// Labels still waiting for their text (tests).
+    public var unfilledLabels: Int { unfilled.count }
+
     public override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = true
@@ -528,6 +644,19 @@ public final class NativeMarkdownView: UIView {
 
     public func apply(_ layout: NativeMarkdownLayout) {
         var label = 0, code = 0, table = 0, bar = 0
+        unfilled = [:]
+        /// A label's text now, or (`fillsNearWindow`) once it is near the window: read aloud as it is
+        /// either way.
+        func show(_ text: NSAttributedString, on view: UILabel, at index: Int) {
+            guard fillsNearWindow, index > 0 else {
+                view.attributedText = text
+                view.accessibilityLabel = nil
+                return
+            }
+            view.attributedText = nil
+            view.accessibilityLabel = text.string
+            unfilled[index] = text
+        }
         func nextLabel() -> UILabel {
             if label == labels.count {
                 let view = UILabel()
@@ -552,14 +681,16 @@ public final class NativeMarkdownView: UIView {
         for block in layout.blocks {
             switch block {
             case .text(let text, let frame):
+                let index = label
                 let view = nextLabel()
-                view.attributedText = text
                 view.frame = frame
+                show(text, on: view, at: index)
                 view.isHidden = false
             case .quote(let text, let textFrame, let barFrame):
+                let index = label
                 let view = nextLabel()
-                view.attributedText = text
                 view.frame = textFrame
+                show(text, on: view, at: index)
                 view.isHidden = false
                 let line = nextBar()
                 line.backgroundColor = .separator
@@ -594,7 +725,151 @@ public final class NativeMarkdownView: UIView {
         for view in codes[code...] { view.isHidden = true }
         for view in tables[table...] { view.isHidden = true }
         for view in bars[bar...] { view.isHidden = true }
+        fillLabels(all: false)
     }
+
+    /// How far past what the window shows a label gets its text before it scrolls in, either way. The link
+    /// sets those that come within it each frame, so a frame draws about what the scroll brought in, not a
+    /// screen or more of text at once.
+    static let fillMargin: CGFloat = 480
+    /// Ahead of a moving view (the side its text comes in from), the band reaches this many frames of its
+    /// last frame's motion, when that is farther than `fillMargin`: a fast fling (10,000 pt/s, 83 pt a
+    /// frame at 120 Hz) brings no label in before its text was set.
+    static let fillFramesAhead: CGFloat = 12
+    /// Where this view was in its window at the last fill (its motion since).
+    private var lastWindowY: CGFloat?
+
+    /// Sets the text of the waiting labels near what the window shows (`fillMargin` above and below it), and with
+    /// `tick` one more, the nearest; the rest wait for the display link, a frame at a time. `all`: every one now
+    /// (a selection, which may run past what shows).
+    public func fillLabels(all: Bool = true) { fill(all: all, tick: false) }
+
+    private func fill(all: Bool, tick: Bool) {
+        guard !unfilled.isEmpty else {
+            stopFilling()
+            return
+        }
+        let shown = visibleRect()
+        let windowY = window.map { convert(bounds.origin, to: $0).y }
+        let moved = windowY.flatMap { now in lastWindowY.map { now - $0 } } ?? 0
+        lastWindowY = windowY
+        let near = shown.map { Self.band(shown: $0, moved: moved) }
+        for index in unfilled.keys.sorted() where all || near.map({ labels[index].frame.intersects($0) }) == true {
+            labels[index].attributedText = unfilled.removeValue(forKey: index)
+        }
+        if tick {
+            let center = shown?.midY ?? 0
+            if let next = unfilled.keys.min(by: { abs(labels[$0].frame.midY - center) < abs(labels[$1].frame.midY - center) }) {
+                labels[next].attributedText = unfilled.removeValue(forKey: next)
+            }
+        }
+        if unfilled.isEmpty { stopFilling() } else if fillLink == nil, window != nil { startFilling() }
+        #if DEBUG
+        if Self.onBlank != nil, !unfilled.isEmpty { Self.waiting.add(self) }
+        #endif
+    }
+
+    /// The labels to fill around `shown` (this view's coordinates) for a view that moved `moved` points down
+    /// its window since the last frame: `fillMargin` either side, and ahead of the motion (below when it
+    /// moves up) `fillFramesAhead` frames of it.
+    public static func band(shown: CGRect, moved: CGFloat) -> CGRect {
+        let ahead = max(fillMargin, abs(moved) * fillFramesAhead)
+        let above = moved > 0 ? ahead : fillMargin
+        let below = moved < 0 ? ahead : fillMargin
+        return CGRect(x: shown.minX, y: shown.minY - above, width: shown.width, height: shown.height + above + below)
+    }
+
+    #if DEBUG
+    /// Called before each commit with how many labels the window shows without their text (the chat bench
+    /// counts them; nil: not looked for).
+    public static var onBlank: ((Int) -> Void)? {
+        didSet { if onBlank != nil { BlankWatch.start() } }
+    }
+    /// The views with labels waiting, for `onBlank`.
+    fileprivate static var waiting = NSHashTable<NativeMarkdownView>.weakObjects()
+
+    /// Labels the window shows that have no text yet.
+    fileprivate var blankShown: Int {
+        guard let shown = visibleRect(), shown.height > 0 else { return 0 }
+        return unfilled.keys.filter { labels[$0].frame.intersects(shown) }.count
+    }
+    #endif
+
+    /// The part of this view the window shows, in its own coordinates (a zero-height line at the nearer edge
+    /// when it is off screen; nil when it is in no window).
+    private func visibleRect() -> CGRect? {
+        guard let window else { return nil }
+        let mine = convert(bounds, to: window)
+        let shown = mine.intersection(window.bounds)
+        if shown.isNull || shown.isEmpty {
+            let y = mine.minY >= window.bounds.maxY ? 0 : bounds.height
+            return CGRect(x: 0, y: y, width: bounds.width, height: 0)
+        }
+        return window.convert(shown, to: self)
+    }
+
+    private func startFilling() {
+        let link = CADisplayLink(target: NativeLabelFillTarget(self), selector: #selector(NativeLabelFillTarget.tick))
+        link.add(to: .main, forMode: .common)
+        fillLink = link
+    }
+
+    private func stopFilling() {
+        fillLink?.invalidate()
+        fillLink = nil
+    }
+
+    fileprivate func fillTick() { fill(all: false, tick: true) }
+
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { stopFilling() } else if !unfilled.isEmpty { fill(all: false, tick: false) }
+    }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        // Its place is known now: the labels in view get their text before this frame commits.
+        if !unfilled.isEmpty { fill(all: false, tick: false) }
+    }
+}
+
+#if DEBUG
+/// Counts, just before each Core Animation commit (after every display link of the frame), the labels the
+/// window shows without their text (`NativeMarkdownView.onBlank`).
+@MainActor
+private enum BlankWatch {
+    static var observer: CFRunLoopObserver?
+
+    static func start() {
+        guard observer == nil else { return }
+        // Core Animation commits at order 2,000,000 of the main run loop's before-waiting observers.
+        let made = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_999_999) { _, _ in
+            MainActor.assumeIsolated { check() }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), made, .commonModes)
+        observer = made
+    }
+
+    static func check() {
+        guard let onBlank = NativeMarkdownView.onBlank else { return }
+        var blank = 0
+        for view in NativeMarkdownView.waiting.allObjects {
+            if view.unfilledLabels == 0 || view.window == nil {
+                NativeMarkdownView.waiting.remove(view)
+                continue
+            }
+            blank += view.blankShown
+        }
+        if blank > 0 { onBlank(blank) }
+    }
+}
+#endif
+
+/// `NativeMarkdownView`'s display link target, held weakly so the link never keeps the view.
+private final class NativeLabelFillTarget: NSObject {
+    weak var view: NativeMarkdownView?
+    init(_ view: NativeMarkdownView) { self.view = view }
+    @MainActor @objc func tick() { view?.fillTick() }
 }
 
 /// A markdown code card (markdown.css `.code`): header, then the code in a
@@ -609,7 +884,7 @@ final class NativeCodeCardView: UIView, UIScrollViewDelegate {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = CmuxMobileContentSurface.fill(.card)
+        backgroundColor = .cmuxMobileCodeBackground
         layer.cornerRadius = 16
         layer.cornerCurve = .continuous
         clipsToBounds = true
@@ -661,8 +936,7 @@ final class NativeCodeCardView: UIView, UIScrollViewDelegate {
     }
 }
 
-/// A markdown table (markdown.css `table`) in a horizontal scroll area: centered when narrower
-/// than the column, scrolling sideways in its own box when wider (Leo 2026-11-22).
+/// A markdown table (markdown.css `table`) in a horizontal scroll area.
 final class NativeTableView: UIScrollView {
     private var labels: [UILabel] = []
     private var rules: [UIView] = []
@@ -681,9 +955,7 @@ final class NativeTableView: UIScrollView {
     func apply(_ block: NativeMarkdownLayout.TableBlock) {
         frame = block.frame
         contentSize = block.contentSize
-        contentInset = .zero
         contentOffset = .zero
-        centerIfNarrow()
         while labels.count < block.cells.count {
             let label = UILabel()
             label.numberOfLines = 1
@@ -706,20 +978,6 @@ final class NativeTableView: UIScrollView {
             rule.isHidden = index >= block.rules.count
             if index < block.rules.count { rule.frame = block.rules[index] }
         }
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        centerIfNarrow()
-    }
-
-    /// A table narrower than the view: an even inset on its leading side centers it (and it does
-    /// not scroll); a wider one keeps no inset and scrolls from its leading edge.
-    private func centerIfNarrow() {
-        let slack = max(0, ((bounds.width - contentSize.width) / 2).rounded(.down))
-        guard contentInset.left != slack else { return }
-        contentInset = UIEdgeInsets(top: 0, left: slack, bottom: 0, right: 0)
-        contentOffset = CGPoint(x: -slack, y: 0)
     }
 }
 #endif

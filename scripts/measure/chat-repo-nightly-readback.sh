@@ -4,8 +4,9 @@
 # NIGHTLY DMG is copied into a side instance (its own bundle id, data, daemon and config folder; the Mac's own apps
 # are untouched), signed in with the step's own agent session (cmux-ci run --sign-in agent;
 # cloud-mvp-nightly-readback.py prepare puts its refresh token in the copy's own token store file), with
-# experiments.cloudToggle and cloud.autoCloud on in the copy's own settings only. chat-repo-nightly-readback.py then
-# runs the copy's bundled `cmux` once and checks the answer names the chat and its turn ran in the clone.
+# the Settings > Machines enrollment and placement gates on, plus experiments.cloudToggle for the full journey, in
+# the copy's own settings only. chat-repo-nightly-readback.py then runs the copy's bundled `cmux` once and checks the
+# answer names the chat and its turn ran in the clone.
 #   cmux-ci run --class light --display --sign-in agent \
 #     --script scripts/measure/chat-repo-nightly-readback.sh --ref <sha> \
 #     [--arg=build=VERSION | --arg=dmg=URL] [--arg=repo=OWNER/NAME[@REF]] [--arg=name=NAME] \

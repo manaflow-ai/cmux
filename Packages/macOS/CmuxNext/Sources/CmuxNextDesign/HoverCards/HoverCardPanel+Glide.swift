@@ -37,22 +37,32 @@ extension HoverCardPanel {
         let top = (corner.y == 1) != flipped
         view.autoresizingMask = [corner.x == 0 ? .maxXMargin : .minXMargin, top ? .minYMargin : .maxYMargin]
         leavingBody = view
+        leavingGeneration &+= 1
+        let gen = leavingGeneration
         view.wantsLayer = true
         guard let layer = view.layer else { return endLeaving() }
         CATransaction.begin()
         CATransaction.setMainCompletion { [weak self, weak view] in
-            guard let self, let view, self.leavingBody === view else { return }
+            guard let self, let view, self.leavingGeneration == gen, self.leavingBody === view else { return }
             self.endLeaving()
         }
-        Motion.hoverCards.set(layer, "opacity", to: Float(0), fade: .fadeOut, from: Float(1))
+        Motion.hoverCards.set(layer, "opacity", to: Float(0), fade: .fadeOut)
         CATransaction.commit()
     }
 
+    /// If `view` is currently fading out as `leavingBody`, captures its presented opacity before ending the leave.
+    func takeLeavingOpacity(for view: NSView) -> Float {
+        guard view === leavingBody else { return 0 }
+        let opacity = view.layer.flatMap { (Motion.presentationValue($0, "opacity") as? NSNumber)?.floatValue } ?? 0
+        endLeaving()
+        return opacity
+    }
+
     /// The next card's content fades in over the leaving one.
-    func fadeIn(_ view: NSView) {
+    func fadeIn(_ view: NSView, from: Float = 0) {
         view.wantsLayer = true
         guard let layer = view.layer else { return }
-        Motion.hoverCards.set(layer, "opacity", to: Float(1), fade: .fadeIn, from: Float(0))
+        Motion.hoverCards.set(layer, "opacity", to: Float(1), fade: .fadeIn, from: from)
     }
 
     /// The leaving content goes now, its fade ended. It stays clear: made whole while still in the
@@ -61,6 +71,7 @@ extension HoverCardPanel {
     func endLeaving() {
         guard let view = leavingBody else { return }
         leavingBody = nil
+        leavingGeneration &+= 1
         if let layer = view.layer {
             layer.removeAnimation(forKey: "opacity")
             Motion.setModel(layer, "opacity", Float(0))

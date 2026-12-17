@@ -609,7 +609,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* A workflow agent's transcript state line: Loading, or why it is short. */
+/* A workflow agent's transcript state line: why it is short, or a read that keeps failing (no Loading words, #62227). */
 .acpmux-bg__notice {
   margin: 0;
   padding: 0 var(--ds-space-1);
@@ -710,4 +710,92 @@
   margin: var(--acpmux-bg-top) 0 0;
   max-height: calc(100% - var(--acpmux-bg-top));
   box-shadow: none;
+}
+
+/* Virtualized Finished section (VirtualizedFinishedRows in BackgroundTasksPanel.tsx) */
+.acpmux-bg__virtual {
+  display: flex;
+  flex-direction: column;
+}
+.acpmux-bg__spacer {
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+
+/* ---------- Background Task Output view (BackgroundTaskOutputView.tsx) ---------- */
+.acpmux-bg-output {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.acpmux-bg-output__command {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-3) var(--acpmux-bg-pad, var(--ds-space-4));
+  border-top: var(--cmux-hairline) solid var(--agent-border);
+  border-bottom: var(--cmux-hairline) solid var(--agent-border);
+  background: color-mix(in srgb, var(--ds-color-hover) 35%, transparent);
+}
+.acpmux-bg-output__cmd-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-family: var(--cv-mono);
+  font-size: var(--text-detail);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--agent-text);
+}
+.acpmux-bg-output__cmd-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--grid-half-step);
+  margin-top: calc(-1 * var(--grid-half-step));
+}
+.acpmux-bg-output__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--ds-space-3) 0;
+}
+.acpmux-bg-output__cut {
+  padding: 0 var(--acpmux-bg-pad, var(--ds-space-4)) var(--ds-space-2);
+  color: var(--agent-muted);
+  font-family: var(--cv-mono);
+  font-size: var(--text-detail);
+}
+.acpmux-bg-output__lines {
+  display: flex;
+  flex-direction: column;
+  font-family: var(--cv-mono);
+  font-size: var(--text-detail);
+  line-height: 1.55;
+  color: var(--agent-text);
+}
+.acpmux-bg-output__line {
+  display: grid;
+  grid-template-columns: calc(var(--acpmux-bg-ln-ch, 2ch) + var(--ds-space-4)) minmax(0, 1fr);
+  gap: var(--ds-space-3);
+  padding: 0 var(--acpmux-bg-pad, var(--ds-space-4)) 0 var(--ds-space-2);
+}
+.acpmux-bg-output__ln {
+  text-align: right;
+  color: var(--agent-muted);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.acpmux-bg-output__text {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.acpmux-bg-output__exit {
+  padding: var(--ds-space-2) var(--acpmux-bg-pad, var(--ds-space-4)) 0;
+  font-family: var(--cv-mono);
+  font-size: var(--text-detail);
 }

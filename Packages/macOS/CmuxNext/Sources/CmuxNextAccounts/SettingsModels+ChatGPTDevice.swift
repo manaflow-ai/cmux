@@ -6,7 +6,27 @@ import Foundation
 enum ModelDeviceProvider: String {
     case chatgpt, grok, copilot, kimi, openrouter
 
-    var connectionKind: String { "\(rawValue)-plan" }
+    var connectionKind: String {
+        switch self {
+        case .openrouter: "api-key"
+        default: "\(rawValue)-plan"
+        }
+    }
+
+    /// Whether a challenge at `url` comes with no code to type: OpenRouter's page, and the
+    /// unified Grok CLI's Cursor page (its CLI polls by itself; xAI's page still shows a code).
+    func signsInWithoutCode(_ url: URL) -> Bool {
+        switch self {
+        case .openrouter: true
+        case .grok: url.host == "cursor.com"
+        default: false
+        }
+    }
+
+    func matches(_ connection: JSONValue) -> Bool {
+        guard connection["kind"]?.stringValue == connectionKind else { return false }
+        return self != .openrouter || connection["provider"]?.stringValue == "openrouter"
+    }
     var begin: AcpmuxHarnessMethod { self == .chatgpt ? .chatgptDeviceBegin : .subscriptionDeviceBegin }
     var wait: AcpmuxHarnessMethod { self == .chatgpt ? .chatgptDeviceWait : .subscriptionDeviceWait }
     var cancel: AcpmuxHarnessMethod { self == .chatgpt ? .chatgptDeviceCancel : .subscriptionDeviceCancel }
@@ -15,7 +35,9 @@ enum ModelDeviceProvider: String {
         guard url.scheme == "https", url.port == nil, url.user == nil, url.password == nil else { return false }
         switch self {
         case .chatgpt: return url.absoluteString == "https://auth.openai.com/codex/device"
-        case .grok: return ["accounts.x.ai", "auth.x.ai", "grok.com", "www.grok.com", "x.ai"].contains(url.host ?? "")
+        // xAI's device page, or Cursor's page the unified Grok CLI (2.x) signs in on
+        // (acpmux `agent_login::parse::GROK_HOSTS`).
+        case .grok: return ["accounts.x.ai", "auth.x.ai", "cursor.com"].contains(url.host ?? "")
         case .copilot: return url.host == "github.com" && url.path == "/login/device"
         case .kimi: return ["kimi.com", "www.kimi.com", "auth.kimi.com", "kimi.ai", "www.kimi.ai", "auth.kimi.ai"].contains(url.host ?? "")
         case .openrouter: return url.host == "openrouter.ai" && url.path == "/auth"
@@ -123,7 +145,7 @@ extension SettingsModels {
             let environment = try await requireDaemonEnvironment()
             chatgptDeviceEnvironment = environment
             if chatgptDevice != .cancelling, provider == .chatgpt, servesCloud == true, let id,
-               let plan = connections.first(where: { $0["id"]?.stringValue == id && $0["kind"]?.stringValue == provider.connectionKind }),
+               let plan = connections.first(where: { $0["id"]?.stringValue == id && provider.matches($0) }),
                plan["enabled"] == .bool(false), plan["signedIn"] == .bool(false) {
                 var enable: [String: any Sendable] = ["id": id, "enabled": true]
                 if let instance = plan["credentialInstance"]?.stringValue { enable["instance"] = instance }
@@ -147,10 +169,10 @@ extension SettingsModels {
                 return
             }
             let code = reply["user_code"]?.stringValue ?? ""
-            guard provider == .openrouter || !code.isEmpty,
-                  let expiresAt = reply["expires_at"]?.intValue,
+            guard let expiresAt = reply["expires_at"]?.intValue,
                   let url = reply["verification_url"]?.stringValue.flatMap(URL.init(string:)),
-                  provider.admits(url) else {
+                  !code.isEmpty || provider.signsInWithoutCode(url),
+                  (provider != .grok || expiresAt > 0), provider.admits(url) else {
                 throw PageError.invalidParams("invalid device challenge")
             }
             let presented = ChatGPTDeviceState.showingChallenge(.init(attempt: attempt, code: code, url: url, expiresAt: expiresAt))
@@ -200,6 +222,9 @@ extension SettingsModels {
     private func callChatGPTDevice(
         _ environment: AcpmuxEnvironment, _ method: AcpmuxHarnessMethod, _ params: [String: any Sendable]
     ) async throws -> JSONValue {
+        if deviceProvider == .grok {
+            return try await grokDevice(environment, method, params)
+        }
         if hasDaemonOverride { return try JSONValue.parse(try await daemon(environment, method, params)) }
         guard let line = await AcpmuxPersonLine.open(environment, deadline: .seconds(40)) else {
             throw PageError(code: "cmux.models.chatgpt.network", message: "Sign-in needs a connection")
@@ -207,13 +232,51 @@ extension SettingsModels {
         defer { line.close() }
         guard line.isPerson else { throw PageError.unavailable("Sign-in is unavailable") }
         guard let reply = await line.call(method.rawValue, params) else {
-            throw PageError(code: "cmux.models.\(line.lastErrorReason ?? "chatgpt.network")", message: "Sign-in did not complete")
+            let reason = Self.personLineFailure(answered: line.lastError != nil, reason: line.lastErrorReason)
+            throw PageError(code: "cmux.models.\(reason)", message: "Sign-in did not complete")
         }
         guard let value = JSONValue(foundation: reply) else { throw PageError.invalidParams("invalid sign-in reply") }
         return value
     }
 
-    private nonisolated static func chatGPTDeviceError(_ error: any Error) -> String {
+    // Grok Build reads its own login. The agent_login methods (named for their first
+    // caller, Claude) run the CLI and keep its credentials in its own store.
+    private func grokDevice(
+        _ environment: AcpmuxEnvironment, _ method: AcpmuxHarnessMethod, _ params: [String: any Sendable]
+    ) async throws -> JSONValue {
+        switch method {
+        case .subscriptionDeviceBegin:
+            let reply = try JSONValue.parse(try await daemon(environment, .claudeLoginStart, ["agent": "grok"]))
+            guard let login = reply["loginId"]?.stringValue, !login.isEmpty else {
+                throw PageError.invalidParams("missing Grok login")
+            }
+            // Return the id even for a malformed challenge so the caller can cancel it.
+            return ["attempt": .string(login), "user_code": reply["userCode"] ?? .null,
+                    "verification_url": reply["url"] ?? .null,
+                    "expires_at": JSONValue((reply["expiresAtMs"]?.intValue ?? 0) / 1000)]
+        case .subscriptionDeviceWait, .subscriptionDeviceCancel:
+            guard let login = params["attempt"] as? String else { throw PageError.invalidParams("missing Grok login") }
+            let cancel = method == .subscriptionDeviceCancel
+            let reply = try JSONValue.parse(try await daemon(
+                environment, cancel ? .claudeLoginCancel : .claudeLoginFinish, ["loginId": login]
+            ))
+            if cancel { return ["status": "cancelled"] }
+            guard reply["signedIn"] == .bool(true), reply["agent"] == "grok" else { return ["status": "failed"] }
+            return ["status": "done", "connection_id": "grok-native-login"]
+        default:
+            throw PageError.invalidParams("invalid Grok login operation")
+        }
+    }
+
+    /// The refusal a person line's failed call stands for. Only a call the daemon never answered
+    /// is a network failure; an answered refusal without a reason is "failed", as `daemon(_:_:_:)`
+    /// reads it. (A refused GitHub Copilot device code read as "Couldn't reach GitHub Copilot".)
+    nonisolated static func personLineFailure(answered: Bool, reason: String?) -> String {
+        if let reason, !reason.isEmpty { return reason }
+        return answered ? "failed" : "chatgpt.network"
+    }
+
+    nonisolated static func chatGPTDeviceError(_ error: any Error) -> String {
         let code = daemonRefusal(error)?.split(separator: ".").last.map(String.init)
         if (error as? PageError)?.code == "cmux.page.unavailable" { return "network" }
         return chatGPTDeviceErrorCode(code)
@@ -221,8 +284,11 @@ extension SettingsModels {
 
     private nonisolated static func chatGPTDeviceErrorCode(_ code: String?) -> String {
         switch code {
-        case "expired_token", "access_denied", "network", "already_signed_in", "no_chatgpt_account", "no_copilot_access", "keychain_locked", "keychain_other_build", "different_account", "storage", "port_busy", "enterprise_server":
+        case "expired_token", "access_denied", "network", "already_signed_in", "no_chatgpt_account", "no_copilot_access", "keychain_locked", "keychain_other_build", "different_account", "storage", "port_busy", "enterprise_server", "unsupported", "no_url":
             code ?? "failed"
+        case "expired": "expired_token"
+        case "cli_missing", "not_installed": "not_installed"
+        case "denied": "access_denied"
         case "unreachable": "network"
         default: "failed"
         }

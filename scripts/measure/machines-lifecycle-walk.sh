@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The machines lifecycle (lifecycle-flows-audit part 3: add, connect, lose the network and reconnect, return to the
-# Mac, a remote that sleeps, remove) walked on one fresh side instance, with a screenshot per step and a video.
+# Mac, a remote that sleeps, remove) walked on one fresh side instance, with a screenshot per step and a video (frames/ and, with ffmpeg, walk.mp4).
 #   cmux-ci run --class exclusive --label measure --display --script scripts/measure/machines-lifecycle-walk.sh \
 #     --ref <sha> [--arg=build=JOB|dmg=URL] --artifact .build/machines-walk/report.tgz --timeout 2400
 # No build or dmg: the newest NIGHTLY. The "remote" is an sshd of this run's own on 127.0.0.1 (no root, a host
@@ -32,7 +32,7 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/machines-walk.XXXXXX")"; work="$(cd "$work" &
 mkdir -p "$work/side"; CMUX_SIDE_ROOT="$work/side"; export CMUX_SIDE_ROOT
 side="$root/scripts/cmux-next/side-instance.sh"
 name="mlwalk"
-mnt="" video_pid="" alias_name="cmux-walk-remote"
+mnt="" alias_name="cmux-walk-remote"
 # ssh (and the app's ssh) read the account's own home from the user database, never $HOME, which a fleet step
 # relocates; an alias in $HOME/.ssh/config there is one no ssh reads.
 ssh_home="$(python3 -Ic 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')" || exit 3
@@ -43,7 +43,6 @@ drop_block() { # $1 begin marker, $2 end marker
 }
 # shellcheck disable=SC2317  # run by the EXIT trap
 cleanup() {
-  [[ -n "$video_pid" ]] && { kill -INT "$video_pid" 2>/dev/null; wait "$video_pid" 2>/dev/null; }
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
   "$work/remote-ctl" drop >/dev/null 2>&1 || true
@@ -108,7 +107,7 @@ tree() { local p; for p in \$(pgrep -P "\$1"); do tree "\$p"; echo "\$p"; done; 
 master() { [[ -f "$work/sshd.pid" ]] && cat "$work/sshd.pid"; }
 case "\$1" in
   restore) /usr/sbin/sshd -f "$work/sshd_config" -E "$out/sshd.log" && sleep 0.5 && echo "sshd \$(master)" ;;
-  drop) m=\$(master); [[ -n "\$m" ]] || exit 0; kids=\$(tree "\$m"); kill -KILL \$kids "\$m" 2>/dev/null; rm -f "$work/sshd.pid"; echo "killed \$m \$kids" ;;
+  drop) m=\$(master); [[ -n "\$m" ]] || exit 0; kids=\$(tree "\$m"); kill -KILL \$kids "\$m" 2>/dev/null; rm -f "$work/sshd.pid"; ( trap '' PIPE; echo "killed \$m \$kids" ) || true ;;
   freeze|thaw) m=\$(master); kids=\$(tree "\$m"); sig=STOP; [[ "\$1" == thaw ]] && sig=CONT; [[ -n "\$kids" ]] && kill -\$sig \$kids; echo "\$1 \$kids" ;;
 esac
 CTL
@@ -127,21 +126,29 @@ echo "MLW remote $(cat "$out/ssh-probe.txt")"
 
 # A fresh side instance.
 "$side" make "$name" --from "$app" --label "cmux mlwalk" >"$out/side.log" 2>&1 || { echo "MLW side make failed"; cat "$out/side.log"; exit 3; }
-copy="$("$side" path "$name")"; bid="$(pb "$copy" CFBundleIdentifier)"
+copy="$("$side" path "$name")"
 "$side" launch "$name" --front -- --skip-onboarding >>"$out/side.log" 2>&1 || { echo "MLW side launch failed"; exit 3; }
 sock="$("$side" socket "$name")"
 for _ in $(seq 1 90); do [[ -S "$sock" ]] && break; sleep 1; done
 [[ -S "$sock" ]] || { echo "MLW no control socket"; exit 3; }
 sleep 5  # the first window settles
 
-screencapture -v -V 1500 -x "$out/walk.mov" >"$out/video.log" 2>&1 &
-video_pid=$!
+# Step 5 moves apps in front through LaunchServices (`open -a`, as a Dock click does), never an Apple event: an
+# osascript `tell application ... to activate` asks the worker for Automation consent ("wants access to control
+# Finder", or the copy), a prompt nobody answers on a fleet Mac that stays over later runs
+# (no-unattended-prompts.test.py). `open -a Finder` opens a Finder window when Finder has none; that asks nothing.
+# The shots and the video's frames are the app's own window.screenshot (machines-lifecycle-walk.py): a fleet step's
+# shell has no Screen Recording grant, so screencapture gets only "could not create image from display".
 python3 -I "$root/scripts/measure/machines-lifecycle-walk.py" --socket "$sock" --destination "$alias_name" \
   --remote-ctl "$work/remote-ctl" --out "$out" \
-  --activate "osascript -e 'tell application id \"$bid\" to activate'" \
-  --background "osascript -e 'tell application \"Finder\" to activate'"
+  --activate "/usr/bin/open -a $(printf '%q' "$copy")" \
+  --background "/usr/bin/open -a Finder"
 status=$?
-kill -INT "$video_pid" 2>/dev/null; wait "$video_pid" 2>/dev/null; video_pid=""
+# frames/ is a frame every 2 s; played at 4 frames a second (8x). Without ffmpeg the frames ship and make it later.
+if command -v ffmpeg >/dev/null && compgen -G "$out/frames/*.png" >/dev/null; then
+  ffmpeg -loglevel error -y -framerate 4 -i "$out/frames/%05d.png" -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2" \
+    -c:v libx264 -pix_fmt yuv420p "$out/walk.mp4" && echo "MLW video walk.mp4"
+fi
 "$side" logs "$name" >"$out/app.log" 2>&1 || true
 echo "MLW status=$status"
 exit "$status"

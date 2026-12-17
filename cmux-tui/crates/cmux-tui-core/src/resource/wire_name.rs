@@ -333,6 +333,8 @@ impl ResourceOperation {
             Self::CloudOwnerGithubCloneToken => "cloud.owner.github_clone_token",
             Self::CloudOwnerSlack => "cloud.owner.slack",
             Self::CloudOwnerSlackAwake => "cloud.owner.slack_awake",
+            Self::CloudOwnerAccount => "cloud.owner.account",
+            Self::CloudOwnerFlags => "cloud.owner.flags",
             Self::CloudOwnerTurnCheckpoint => "cloud.owner.turn_checkpoint",
             Self::CloudOwnerTurnRewind => "cloud.owner.turn_rewind",
             Self::CloudOwnerTurns => "cloud.owner.turns",
