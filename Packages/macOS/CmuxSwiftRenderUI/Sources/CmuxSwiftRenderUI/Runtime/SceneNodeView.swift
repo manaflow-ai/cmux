@@ -296,21 +296,39 @@ private struct SceneCursor: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onHover { hovering in
-                guard node.string("cursor")?.lowercased() == "pointer",
-                      hovering != pointerIsPushed else { return }
+            .modifier(HoverTracking(enabled: node.string("cursor")?.lowercased() == "pointer") { hovering in
+                guard hovering != pointerIsPushed else { return }
                 pointerIsPushed = hovering
                 if hovering {
                     NSCursor.pointingHand.push()
                 } else {
                     NSCursor.pop()
                 }
-            }
+            })
             .onDisappear {
                 guard pointerIsPushed else { return }
                 NSCursor.pop()
                 pointerIsPushed = false
             }
+    }
+}
+
+/// `.onHover` only on the nodes that use it. AppKit hit-tests the hosting
+/// view several times per scroll-wheel or mouse event, and each pass checks
+/// every hover region, so a handler on every node made scrolling a large
+/// sidebar cost time in proportion to all its nodes rather than the few with
+/// a hover wash or pointer cursor. A node whose `hoverBackground` or `cursor`
+/// prop comes or goes at runtime changes structure and rebuilds below.
+private struct HoverTracking: ViewModifier {
+    let enabled: Bool
+    let action: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.onHover(perform: action)
+        } else {
+            content
+        }
     }
 }
 
@@ -553,12 +571,11 @@ private struct SceneBoxStyle: ViewModifier {
             // right edge fixed), as opposed to paddingLeading, which indents
             // content INSIDE a full-width box.
             .padding(.leading, CGFloat(node.double("marginLeading") ?? 0))
-            .onHover { hovering in
-                guard node.props["hoverBackground"] != nil else { return }
+            .modifier(HoverTracking(enabled: node.props["hoverBackground"] != nil) { hovering in
                 withAnimation(.easeOut(duration: 0.12)) {
                     isHovered = hovering
                 }
-            }
+            })
             .transformEnvironment(\.sceneHovered) { value in
                 // Publish hover to descendants only from tracking nodes, so a
                 // non-tracking child doesn't reset an ancestor's state.
