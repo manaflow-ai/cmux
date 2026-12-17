@@ -199,10 +199,8 @@ public final class RemoteDesktopPane {
             // was a vacuous decision (Leo, 2026-11-22: "vacuous decisions like that should be just
             // done"), so no "Connection lost" card asks for it.
             next = RemotePaneReducer().reduce(next, .reconnect, now: now)
-            // A session that held (it showed frames for ``heldSessionDuration``, measured now at the
-            // drop) starts this drop's tries afresh, the first at once. A first frame only shows the
-            // connect worked: a session that drops right after it keeps counting, so a path that
-            // connects and drops again and again backs off instead of redialing at once forever.
+            // Only a session that held (frames for ``heldSessionDuration``) restarts the tries: one
+            // that drops right after its first frame keeps counting and backs off, never redials forever.
             if let since = frameShownAt, now - since >= Self.heldSessionDuration { autoReconnects = 0 }
             frameShownAt = nil
             scheduleAutoReconnect()
