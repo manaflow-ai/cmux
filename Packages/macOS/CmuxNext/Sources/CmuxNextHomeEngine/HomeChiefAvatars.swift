@@ -87,6 +87,10 @@ public nonisolated struct HomeChiefAvatars: Sendable {
         let files = files(chief)
         if let registry, let refs {
             if let sha = refs[chief] {
+                // The registry's picture wins; one profile.json still names is out of date (a picture set
+                // in Settings > Chief, a tool or the CLI writes the registry alone). Retired here, it can
+                // no longer come back as the Chief's face while the daemon is unreachable (a launch).
+                await Task.detached { Self.retire(files) }.value
                 if let cached = await cached(sha) { return cached }
                 if let picture = try? await registry.picture(of: chief) { return await show(picture) }
             } else if let moved = await move(files, chief: chief, to: registry) {
@@ -130,19 +134,24 @@ public nonisolated struct HomeChiefAvatars: Sendable {
             return ChiefAvatarPicture(mediaType: type, data: data)
         }.value
         guard let found, (try? await registry.setPicture(found, of: chief)) != nil else { return nil }
-        await Task.detached {
-            let folder = files.profileFile.deletingLastPathComponent()
-            let backup = folder.appendingPathComponent(Self.backupFolder, isDirectory: true)
-            try? FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
-            for name in [files.profileFile.lastPathComponent] + HomeChiefFiles.pictureFiles + [files.avatar() ?? ""] where !name.isEmpty {
-                let from = folder.appendingPathComponent(name), to = backup.appendingPathComponent(name)
-                if FileManager.default.fileExists(atPath: from.path), !FileManager.default.fileExists(atPath: to.path) {
-                    try? FileManager.default.copyItem(at: from, to: to)
-                }
-            }
-            files.clearPicture()
-        }.value
+        await Task.detached { Self.retire(files) }.value
         return found
+    }
+
+    /// Makes profile.json forget a picture it names, after a copy of it and of profile.json goes to
+    /// ``backupFolder``; a text avatar, or none, is left as it is. Runs off the main actor.
+    private static func retire(_ files: HomeChiefFiles) {
+        guard let name = files.avatar(), HomeChiefFiles.namesPicture(name) else { return }
+        let folder = files.profileFile.deletingLastPathComponent()
+        let backup = folder.appendingPathComponent(Self.backupFolder, isDirectory: true)
+        try? FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
+        for name in [files.profileFile.lastPathComponent] + HomeChiefFiles.pictureFiles + [name] {
+            let from = folder.appendingPathComponent(name), to = backup.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: from.path), !FileManager.default.fileExists(atPath: to.path) {
+                try? FileManager.default.copyItem(at: from, to: to)
+            }
+        }
+        files.clearPicture()
     }
 
     /// Makes the picture `source` makes (``HomeChiefFiles/pictureData(from:)``) Chief `chief`'s:

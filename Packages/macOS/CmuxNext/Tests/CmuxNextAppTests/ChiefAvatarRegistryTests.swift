@@ -131,6 +131,41 @@ import UniformTypeIdentifiers
         #expect(await avatars.read(chiefs: ["agent_scout01"]) == ["agent_scout01": .text("SC")])
     }
 
+    /// A new picture saved in Settings > Chief (or by a tool or the CLI) writes the registry alone, so the
+    /// Chief's profile.json still names its old picture. The next launch reads Home's header before the
+    /// daemon answers: the old picture must not come back as the Chief's face (cmux 2.0.0 build 117 report).
+    @Test func aPictureSavedInSettingsNeverGivesWayToTheOldProfilePicture() async throws {
+        let home = try Self.folder(), cache = try Self.folder()
+        let registry = FakeRegistry()
+        let files = Self.files(home, "agent_mux")
+        let folder = files.profileFile.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let old = try Self.png(side: 32), new = try Self.png(side: 48)
+        try old.write(to: folder.appendingPathComponent("avatar.png"))
+        files.writeAvatar("avatar.png")
+        // Settings > Chief: chief.profile.avatar.set on the daemon, profile.json untouched.
+        try await registry.setPicture(ChiefAvatarPicture(mediaType: "image/png", data: new), of: "agent_mux")
+
+        let avatars = HomeChiefAvatars(muxHome: home, registry: registry, cache: cache)
+        guard case .picture(let url)? = await avatars.read(chief: "agent_mux") else {
+            Issue.record("the new picture does not show")
+            return
+        }
+        #expect(try Data(contentsOf: url) == new)
+        #expect(files.avatar() == nil, "profile.json still names the old picture")
+        let backup = folder.appendingPathComponent(HomeChiefAvatars.backupFolder)
+        #expect(try Data(contentsOf: backup.appendingPathComponent("avatar.png")) == old, "the old picture was not kept")
+
+        // The next launch: the header reads before the daemon answers.
+        await registry.unreachable()
+        let header = await avatars.headerAvatar(chief: "agent_mux")
+        #expect(header.picture != old, "the old picture came back as the Chief's face")
+        if case .picture(let shown)? = await avatars.read(chief: "agent_mux") {
+            #expect(try Data(contentsOf: shown) != old, "the old picture came back in the Home list")
+        }
+        #expect(await registry.sets == 1, "the old picture was moved over the new one")
+    }
+
     @Test func anUnreachableDaemonKeepsTheOldPictureAndMovesNothing() async throws {
         let home = try Self.folder(), cache = try Self.folder()
         let registry = FakeRegistry()
