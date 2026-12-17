@@ -30,13 +30,31 @@ for arg in "$@"; do
 done
 echo "UPDATE-HANDOFF-MACHINE sha=$(git rev-parse HEAD) model=$(sysctl -n hw.model) cores=$(sysctl -n hw.ncpu) macos=$(sw_vers -productVersion)"
 if [[ -n "$artifact_job" ]]; then
-  # One receipt read, no waiting and no local build fallback: the job must be a finished cmux build at this commit.
+  # One receipt verdict, no local build fallback: the job must be a finished cmux build at this commit. A read the
+  # controller gave no verdict for (cmux-ci exit 3: no member answered) is retried for up to 15 min, so a step that
+  # waited hours for a display worker is not lost to one timed-out read; any verdict is final.
   app="$(python3 - "$artifact_job" "$(git rev-parse HEAD)" "$out" <<'PY_ARTIFACT'
-import hashlib, json, pathlib, re, subprocess, sys
+import hashlib, json, pathlib, re, subprocess, sys, time
 job, head, folder = sys.argv[1:]
 root = pathlib.Path(folder)
+NO_VERDICT = 3
+
+
+def fleet(args, timeout, capture):
+    deadline = time.monotonic() + 900
+    while True:
+        done = subprocess.run(["cmux-ci", *args], timeout=timeout, text=True,
+                              stdout=subprocess.PIPE if capture else sys.stderr)
+        if done.returncode != NO_VERDICT or time.monotonic() > deadline:
+            if done.returncode:
+                raise subprocess.CalledProcessError(done.returncode, ["cmux-ci", *args])
+            return done.stdout
+        print(f"update-handoff: cmux-ci {args[0]} got no controller verdict; retrying in 30 s", file=sys.stderr)
+        time.sleep(30)
+
+
 try:
-    receipt = json.loads(subprocess.check_output(["cmux-ci", "status", job], timeout=60, text=True))
+    receipt = json.loads(fleet(["status", job], 60, True))
     if (not isinstance(receipt, dict) or receipt.get("id") != job or receipt.get("kind") != "cmux"
             or receipt.get("state") != "done" or receipt.get("ref") != head):
         raise ValueError(f"--artifact-job needs a finished cmux build at {head}")
@@ -44,7 +62,7 @@ try:
     if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise ValueError("the finished build has no sha256 app artifact")
     archive = root / "prebuilt-app.zip"
-    subprocess.run(["cmux-ci", "artifact", job, str(archive)], check=True, timeout=900, stdout=sys.stderr)
+    fleet(["artifact", job, str(archive)], 900, False)
     actual = hashlib.sha256()
     with archive.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1 << 20), b""):
