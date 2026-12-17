@@ -992,12 +992,8 @@ impl Hub {
             // only the hub reaches, where the suggested start would fail with `no peer`.
             .filter(|p| crate::placement::peer_down(p).is_none())
             .filter_map(|p| Candidate::peer(&p))
-            // Nor one whose registry entry gives a lane no gh or wt: a lane there strands, and
-            // a redirected start there fails for lack of gh and wt.
+            // Nor one giving a lane no gh or wt, nor a person's own machine (owner-only too: 2026-12-17).
             .filter(|c| crate::placement::lane_tools_missing(registry, &c.name).is_empty())
-            // Nor a person's own machine (`placement::personal`: an owner-only one included):
-            // 2026-12-17 a lane host past its cap moved fleet starts onto the owner-only Mac,
-            // where they ran under that Mac's name with its read-only GitHub rights.
             .filter(|c| !crate::placement::personal(registry, &c.name))
             .collect();
         let mut verdict = crate::placement::place(&peers, registry, Work::Agent);

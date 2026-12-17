@@ -497,10 +497,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // The machines whose remote chain refused this automatic start (`place::try_next`).
             let mut refused_here: Vec<String> = Vec::new();
             // A lane host with no room starts it on the peer its placement picks
-            // (`hub/admission_redirect.rs`): asked only of a daemon that lists it, so an
-            // older daemon gets the create it always did.
-            // `args.host`, not `host`: `--machine local` (and `--stay`) resolve to no host, yet
-            // they name this machine, and a start pinned here is never moved off it.
+            // (`hub/admission_redirect.rs`), asked only of a daemon that lists it. `args.host`:
+            // `--machine local` resolves to no host yet pins the start here, never moved off.
             if asks_place_redirect(
                 args.host.as_deref(),
                 placed,
