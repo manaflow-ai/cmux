@@ -19,9 +19,10 @@ public struct CloudCLICall: Sendable {
     }
 
     /// Runs `cmux <arguments>` with `stdin`; the last non-empty stdout line.
-    public func run(_ arguments: [String], stdin: Data, timeout: Duration) async throws -> Data {
+    public func run(_ arguments: [String], stdin: Data, timeout: Duration,
+                    environment: [String: String]? = nil) async throws -> Data {
         guard let binary = await cli.resolve() else { throw NoAnswer(description: "this build has no cmux") }
-        let result = try await ProcessRunner.run(executable: binary, arguments: arguments, environment: nil, stdin: stdin,
+        let result = try await ProcessRunner.run(executable: binary, arguments: arguments, environment: environment, stdin: stdin,
                                                  timeout: timeout, clock: ContinuousClock())
         guard let line = result.stdout.split(separator: UInt8(ascii: "\n")).last(where: { !$0.isEmpty }) else {
             throw NoAnswer(description: "cmux \(arguments.joined(separator: " ")) answered nothing (exit \(result.status))")
