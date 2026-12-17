@@ -1,0 +1,14 @@
+{
+  "id": "workspace-row-menu-localized",
+  "title": "On a German phone a workspace row's long-press menu reads German: Umbenennen, Arbeitsbereich schließen, and no English item",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": ["CmuxMobileWorkspacesTests/WorkspaceMenuTextLocalizedTests"],
+  "ui": ["GermanLocaleUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesListMenus.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceMenuText.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceArrangement.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift",
+    "cmux-next-ios/UITests/GermanLocaleUITests.swift"
+  ]
+}
