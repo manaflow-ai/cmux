@@ -73,6 +73,7 @@ jobs:
           sparse: |
             scripts/ci/gh_budget_wait.sh
             scripts/ci/gh_budget_wait.cjs
+            scripts/ci/app_spend_mark.py
       - name: Checkout the GitHub API wait
         if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -83,6 +84,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/gh_budget_wait.sh
             scripts/ci/gh_budget_wait.cjs
+            scripts/ci/app_spend_mark.py
           sparse-checkout-cone-mode: false
       - name: Wait through GitHub API rate limits and 5xx in this job
         working-directory: ${{ github.workspace }}
@@ -104,12 +106,21 @@ jobs:
           permission-actions: write
           permission-contents: read
 
+      # Under the cmux-bot floor this dispatch spends github.token only (scripts/ci/app_spend_mark.py).
+      - name: Read the cmux-bot budget before the dispatch
+        id: app-spend
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 .gh-budget-tooling/scripts/ci/app_spend_mark.py start cmux-next-gallery-health-dispatch/dispatch --floor pass
+
       - name: Start the full gallery health render on feat-cmux-next unless one is pending
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          SPARE_READ_TOKEN: ${{ steps.cmux-bot-token.outputs.token && github.token || '' }}
+          SPARE_READ_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token && github.token || '' }}
         with:
-          github-token: ${{ steps.cmux-bot-token.outputs.token || github.token }}
+          github-token: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || github.token }}
           script: |
             if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core, spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined });
             const { owner, repo } = context.repo;
@@ -130,3 +141,11 @@ jobs:
               ref: `refs/heads/${source}`,
             });
             core.notice(`Started the full gallery health render on ${source}`);
+
+      - name: Read the cmux-bot budget after the dispatch
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 .gh-budget-tooling/scripts/ci/app_spend_mark.py end cmux-next-gallery-health-dispatch/dispatch
