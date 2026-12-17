@@ -1930,5 +1930,5 @@ mod fence_tests;
 #[cfg(test)]
 mod cancel_tests;
 mod codex_turn;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod codex_turn_tests;
