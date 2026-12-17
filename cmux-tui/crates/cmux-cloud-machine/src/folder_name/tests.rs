@@ -31,7 +31,7 @@ impl Drop for Scratch {
     }
 }
 
-fn name(path: &std::path::Path) -> Option<String> {
+fn name(path: &Path) -> Option<String> {
     base(path.to_str().unwrap(), Some("/Users/someone"))
 }
 
@@ -71,7 +71,7 @@ fn a_submodule_or_unreadable_link_is_named_by_its_top() {
 #[test]
 fn a_folder_outside_any_repo_is_named_by_itself() {
     // A path with no `.git` above it (a temp folder may sit inside a checkout on CI).
-    let plain = std::path::Path::new("/nonexistent-cloud-machine-name/notes/trip plan");
+    let plain = Path::new("/nonexistent-cloud-machine-name/notes/trip plan");
     assert_eq!(name(plain).as_deref(), Some("trip plan"));
     assert_eq!(
         base("/nonexistent-cloud-machine-name/notes/./trip/..", None).as_deref(),

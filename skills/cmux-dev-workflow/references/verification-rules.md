@@ -5,7 +5,9 @@ Moved here from the root CLAUDE.md on 2026-11-19 (docs audit); the root keeps a 
 - Before committing, setup or a native build, [choose scoped verification](../../cmux-testing/references/local-vs-ci-validation.md).
   Start with `python3 scripts/verify-local.py`; docs and portable tooling need no app build.
   Run repository commands only in a [trusted checkout](../../../docs/contributor-verification.md#trust-boundary),
-  including `verify-local.py --help`, `--list` and `--repo`. Push does not run checks for you.
+  including `verify-local.py --help`, `--list` and `--repo`. A contributor without a checkout uses the
+  [CI-only contributor path](../../../docs/contributor-verification.md#ci-only-contributors). An executed CI check
+  does not need a duplicate local receipt; inspect the actual results.
 - **Web lints before every commit and push.** A change to `webviews/` or `web/` runs
   `scripts/web-lint.sh` (the pre-push hook enforces it) and fixes every error; never push
   with a lint failure, because a base lint red skips the CI tests after it. Commands, skip
@@ -26,17 +28,17 @@ Moved here from the root CLAUDE.md on 2026-11-19 (docs audit); the root keeps a 
   Several agents' local SwiftPM test runs pegged the Mac at 100% CPU (2026-10-20). The PATH
   guards (`~/.local/lib/cmux-local-build-guards`) queue or refuse these; never bypass them.
 - **Wait on GitHub with one shared waiter, never a poll.** Team hosts: one background
-  `glaeda-gh wait pr OWNER/REPO#N --sha FULL_SHA` (or `wait run OWNER/REPO/RUN_ID`) per PR or run,
+  `cmux-gh wait pr OWNER/REPO#N --sha FULL_SHA` (or `wait run OWNER/REPO/RUN_ID`) per PR or run,
   or the acpmux `run_wait` tool, which uses it. Its daemon waits on GitHub's PR events
   (`gh event listen`, gh 2.105.0+, where the account has Event Streams access) and polls otherwise.
   Never `gh pr checks --watch`, `gh run watch`, a sleep loop, or a `gh event listen` of your own
   (each listener holds one of the account's few subscriptions), and no `gh api` / `gh run view` /
   `gh pr view` re-read on a timer: on 2026-11-19 nine such loops in agents' background tasks made
-  most of this host's ~800 gh calls an hour. A fleet test's Actions run: `glaeda-gh wait run`; a
-  reply comment: `glaeda-gh wait comment OWNER/REPO#N --match RE --since URL`; a fleet job:
-  `cmux-ci wait ID`; a file or a process: `glaeda-gh wait file PATH` / `glaeda-gh wait pid PID`.
-  The Chief's `watch` tool routes such waits to glaeda-gh itself and refuses GitHub poll loops. Rules:
-  [github-ci-wait](https://github.com/teamleaderleo/glaeda/blob/main/skills/github-ci-wait/SKILL.md).
+  most of this host's ~800 gh calls an hour. A fleet test's Actions run: `cmux-gh wait run`; a
+  reply comment: `cmux-gh wait comment OWNER/REPO#N --match RE --since URL`; a fleet job:
+  `cmux-ci wait ID`; a file or a process: `cmux-gh wait file PATH` / `cmux-gh wait pid PID`.
+  The Chief's `watch` tool routes such waits to cmux-gh itself and refuses GitHub poll loops. Rules:
+  Run cmux-gh wait --help for the supported wait commands.
 - **Make worktrees with `python3 scripts/cmux_worktree.py add -b BRANCH PATH origin/feat-cmux-next`.**
   Its files are APFS clones of a clean seed checkout: about 4 s and almost no new disk, where a plain
   `git worktree add` writes 1.3 GiB in 17 s. `--cargo cmux-tui` also seeds `cmux-tui/target` from a

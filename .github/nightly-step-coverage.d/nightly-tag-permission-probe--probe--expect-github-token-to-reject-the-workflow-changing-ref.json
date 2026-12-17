@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-tag-permission-probe.yml",
+  "job": "probe",
+  "step": "Expect github.token to reject the workflow-changing ref",
+  "nightly_only": "pushes a tag with the run's contents: write token to prove GitHub refuses it; a pull request token has no write access"
+}

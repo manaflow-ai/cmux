@@ -16,3 +16,9 @@ fn the_log_loads_kinds_are_indexed() {
         assert!(crate::store::INDEXED_KINDS.contains(kind), "{kind}");
     }
 }
+
+// Base modules' tests that need a hub live here for the same reason (RFD 0280).
+#[path = "abi_hello_tests.rs"]
+mod abi_hello_tests;
+#[path = "base_seam_tests.rs"]
+mod base_seam_tests;

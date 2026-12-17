@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "place-nightly-next-hedge",
+  "step": "Place the hedge off nightly-next-one's Mac",
+  "nightly_only": "reads this run's jobs until nightly-next-one has a signer Mac, then pins the hedge elsewhere; pull requests run neither (tests/test_nightly_next_hedge_place.py exercises it with fixtures)"
+}

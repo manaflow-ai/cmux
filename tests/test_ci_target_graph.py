@@ -278,6 +278,19 @@ class DroppedTargetCase(unittest.TestCase):
             self.assertEqual(self.graph.main(["--dump", str(stale)]), self.graph.REFUSED)
         self.assertFalse(self.path.exists())
 
+    def test_a_local_package_the_dump_lost_is_refused(self):
+        """The 2026-12-15 base autofix (3bb7b9f28d2) dumped fileSystem paths outside its checkout, so
+        local_packages dropped all 21 and every package change routed to no target."""
+        manifest = '.package(path: "../Shared/Kept"),\n// .package(path: "../Shared/Gone"),\n.package(path: "../Shared/Lost")'
+        self.assertEqual(self.graph.missing_packages({"packages": {"Kept": "Packages/Shared/Kept"}}, manifest), ["Lost"])
+        self.assertEqual(self.graph.missing_packages({"packages": {"Kept": "k", "Lost": "l"}}, manifest), [])
+
+    def test_the_committed_graph_keeps_every_declared_local_package(self):
+        package = ROOT / "Packages/macOS/CmuxNext"
+        graph = json.loads((package / "ci-target-graph.json").read_text(encoding="utf-8"))
+        manifest = (package / "Package.swift").read_text(encoding="utf-8")
+        self.assertEqual(self.graph.missing_packages(graph, manifest), [])
+
     def test_linux_only_ffi_is_not_required_in_apple_graph(self):
         manifest = '.binaryTarget(name: "CCmuxAppFFI")\n.systemLibrary(name: "CCmuxAppFFILinux")'
         self.assertEqual(self.graph.missing_declared({"targets": {"CCmuxAppFFI": {}}}, manifest), [])
@@ -467,6 +480,32 @@ class ChangeMatrixCase(unittest.TestCase):
         self.assertEqual(rows["Alone"]["affected_test_targets"], [])
         self.assertEqual(rows["Alone"]["affected_swift_files"], 1)
 
+    def test_forward_build_closures_count_shared_dependencies_once(self):
+        graph = {"targets": {
+            "Tool": {"kind": "executable", "path": "Sources/Tool", "targets": []},
+            "Gen": {"kind": "plugin", "path": "Plugins/Gen", "targets": ["Tool"]},
+            "Wire": {"kind": "regular", "path": "Sources/Wire", "targets": []},
+            "FFI": {"kind": "system", "path": "Sources/FFI", "targets": []},
+            "Daemon": {"kind": "regular", "path": "Sources/Daemon", "targets": ["Wire", "Gen", "FFI"],
+                       "packages": ["external-local"]},
+            "App": {"kind": "regular", "path": "Sources/App", "targets": ["Wire", "Daemon"]},
+            "DaemonTests": {"kind": "test", "path": "Tests/DaemonTests", "targets": ["App", "Daemon"]},
+            "WireTests": {"kind": "test", "path": "Tests/WireTests", "targets": ["Wire"]},
+        }}
+        files = ["Sources/Tool/tool.swift", "Plugins/Gen/plugin.swift", "Sources/Wire/wire.swift",
+                 "Sources/Daemon/daemon.swift", "Sources/App/app.swift", "Tests/DaemonTests/test.swift",
+                 "Tests/WireTests/test.swift", "Sources/FFI/header.h"]
+        rows = load_graph_module().change_matrix(graph, files + files)["test_build_closures"]
+        self.assertEqual(rows["DaemonTests"]["total_tracked_swift_files"], 6)
+        self.assertEqual(rows["DaemonTests"]["production_and_tool_swift_files"], 4)
+        self.assertEqual(rows["DaemonTests"]["plugin_swift_files"], 1)
+        self.assertEqual(rows["DaemonTests"]["test_swift_files"], 1)
+        self.assertIn("FFI", rows["DaemonTests"]["local_targets"])
+        self.assertEqual(rows["DaemonTests"]["local_packages"], ["external-local"])
+        self.assertEqual(rows["WireTests"]["local_targets"], ["Wire", "WireTests"])
+        self.assertEqual(rows["WireTests"]["total_tracked_swift_files"], 2)
+        self.assertEqual(load_graph_module().change_matrix({"targets": {}}, [])["test_build_closures"], {})
+
     def test_missing_dependency_or_cycle_refuses_simulation(self):
         module = load_graph_module()
         for edges, message in [({"A": ["B"], "B": ["A"]}, "cycle"),
@@ -575,6 +614,21 @@ class PartitionReportCase(unittest.TestCase):
         self.assertEqual(row["after"]["test_targets"], [])
         self.assertEqual(row["after"]["swift_files"], 3)
 
+    def test_partition_reports_test_dependency_reductions_and_new_suites(self):
+        self.plan["targets"]["Core"] = {"targets": []}
+        self.plan["targets"]["CoreTests"] = {"targets": ["Leaf"]}
+        self.plan["targets"]["LeafTests"] = {"kind": "test", "path": "Tests/LeafTests", "targets": ["Leaf"]}
+        self.plan["edits"] = [{"paths": ["Sources/Core/leaf/a.swift"]}]
+        rows = self.report()["test_build_closure_changes"]
+        self.assertEqual(set(rows), {"CoreTests", "LeafTests"})
+        self.assertEqual(rows["CoreTests"]["before"]["local_targets"], ["Core", "CoreTests"])
+        self.assertEqual(rows["CoreTests"]["before"]["total_tracked_swift_files"], 4)
+        self.assertEqual(rows["CoreTests"]["after"]["local_targets"], ["CoreTests", "Leaf"])
+        self.assertEqual(rows["CoreTests"]["after"]["total_tracked_swift_files"], 3)
+        self.assertIsNone(rows["LeafTests"]["before"])
+        self.assertEqual(rows["LeafTests"]["after"]["local_targets"], ["Leaf", "LeafTests"])
+        self.assertEqual(rows["LeafTests"]["after"]["total_tracked_swift_files"], 2)
+
     def test_overlap_is_ambiguous(self):
         self.plan["targets"]["Leaf"]["path"] = "Sources/Core/leaf"
         self.plan["moves"] = {}
@@ -658,6 +712,44 @@ class HistoryEditSetsCase(unittest.TestCase):
         for invalid in ("HEAD", "..HEAD", "HEAD...HEAD", "HEAD.."):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "explicit BASE..TIP"):
                 load_graph_module().history_edit_sets(self.graph, [self.a], invalid, self.root, "Package")
+
+
+class LocalPackageDumpedInAnotherCheckoutCase(unittest.TestCase):
+    """A dump made in another checkout still names this checkout's local packages."""
+
+    def setUp(self):
+        self.graph = load_graph_module()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.package = self.root / "Packages" / "macOS" / "CmuxNext"
+        self.package.mkdir(parents=True)
+        for local in ("Packages/Shared/CmuxTheme", "Packages/macOS/CmuxUpdater"):
+            (self.root / local).mkdir(parents=True)
+            (self.root / local / "Package.swift").write_text("// swift-tools-version:6.0\n", encoding="utf-8")
+        for name, value in (("ROOT", self.root), ("PACKAGE", self.package)):
+            patcher = mock.patch.object(self.graph, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def manifest(*paths: str) -> dict:
+        return {
+            "dependencies": [{"fileSystem": [{"identity": Path(p).name.lower(), "path": p}]} for p in paths],
+            "targets": [{"name": "Design", "type": "regular",
+                         "dependencies": [{"product": ["CmuxTheme", "CmuxTheme", None, None]}]}],
+        }
+
+    def test_a_package_dumped_under_another_checkout_is_this_checkouts(self):
+        manifest = self.manifest("/home/runner/_work/cmux/cmux/Packages/Shared/CmuxTheme",
+                                 str(self.root / "Packages/macOS/CmuxUpdater"))
+        self.assertEqual(self.graph.local_packages(manifest), {
+            "CmuxTheme": "Packages/Shared/CmuxTheme", "CmuxUpdater": "Packages/macOS/CmuxUpdater"})
+        self.assertEqual(self.graph.build_graph(manifest)["targets"]["Design"]["packages"], ["CmuxTheme"])
+
+    def test_a_package_in_no_directory_of_this_checkout_writes_nothing(self):
+        with self.assertRaisesRegex(SystemExit, "/elsewhere/Vendor/NotHere"):
+            self.graph.local_packages(self.manifest("/elsewhere/Vendor/NotHere"))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
-//! Classic cmux settings that cmux-next reads under another key: the port of
-//! Swift `ClassicSettingRename` / `migrateClassicSettings` and
-//! `ClassicPreferenceImport` / `importClassicPreferences`.
+//! Classic cmux settings that cmux-next reads under another key. The app's
+//! `migrateClassicSettings` and `importClassicPreferences` ask these through
+//! `migrate.classic` and `import.classic_preferences`.
 //!
 //! Next adopts the classic `cmux.json` as is on first launch, so without
 //! [`rename_edits`] a classic key next renamed is silently ignored and the
@@ -8,9 +8,9 @@
 //! with the same effect are listed: a key whose classic value next cannot
 //! express, or that next spells differently in kind, stays where it is.
 //!
-//! Classic's Settings window kept a few link-routing values only in its
+//! Classic's Settings window kept most of its settings only in its
 //! preferences (UserDefaults), never in `cmux.json`; [`preference_edits`]
-//! brings them over once. The app reads the preference domains and the file;
+//! brings each over once, to the next setting with the same effect. The app reads the preference domains and the file;
 //! this decides what to write.
 
 use std::collections::BTreeSet;
@@ -21,23 +21,6 @@ use crate::domains::Domains;
 use crate::schema::{self, Schema};
 use crate::value::{canonical, value_at};
 
-/// How a classic value becomes the next value.
-#[derive(Debug, Clone, Copy)]
-enum Transform {
-    /// As is (a mapped entry's table is in [`MAPPED`]).
-    Same,
-    /// As is, but `custom`: without its template next would search with Google.
-    NotCustom,
-}
-
-/// One classic key and the next key it moves to.
-#[derive(Debug, Clone, Copy)]
-struct Rename {
-    classic: &'static [&'static str],
-    next: &'static [&'static str],
-    transform: Transform,
-}
-
 /// A table entry's next value for a classic value.
 #[derive(Debug, Clone, Copy)]
 enum To {
@@ -45,171 +28,199 @@ enum To {
     Text(&'static str),
 }
 
-const fn rename(classic: &'static [&'static str], next: &'static [&'static str]) -> Rename {
-    Rename { classic, next, transform: Transform::Same }
+/// How a classic value becomes the next value.
+#[derive(Debug, Clone, Copy)]
+enum Map {
+    /// As is.
+    Same,
+    /// Through a spelling table: a classic value the table doesn't list stays.
+    Table(&'static [(&'static str, To)]),
+    /// A search URL template: classic's `{query}` is next's `%s`.
+    SearchTemplate,
 }
 
-/// Entries mapped through a spelling table.
-struct Mapped {
+/// One classic key and the next key it moves to.
+#[derive(Debug, Clone, Copy)]
+struct Rename {
+    classic: &'static [&'static str],
+    next: &'static [&'static str],
+    map: Map,
+}
+
+const fn rename(classic: &'static [&'static str], next: &'static [&'static str]) -> Rename {
+    Rename { classic, next, map: Map::Same }
+}
+
+const fn mapped(
     classic: &'static [&'static str],
     next: &'static [&'static str],
     table: &'static [(&'static str, To)],
+) -> Rename {
+    Rename { classic, next, map: Map::Table(table) }
 }
 
-const MAPPED: &[Mapped] = &[
-    // Classic's ring off kept the flash; next's style "none" would drop both.
-    Mapped {
-        classic: &["notifications", "unreadPaneRing"],
-        next: &["notifications", "attention", "persist"],
-        table: &[("false", To::Bool(false))],
+// Spelling tables, shared by the file's keys and the preferences.
+
+/// Classic's ring off kept the flash; next's style "none" would drop both.
+const RING: &[(&str, To)] = &[("false", To::Bool(false))];
+const PLACEMENT: &[(&str, To)] = &[
+    ("top", To::Text("top")),
+    ("afterCurrent", To::Text("afterCurrent")),
+    ("end", To::Text("bottom")),
+];
+const EQUALIZE: &[(&str, To)] = &[("true", To::Text("even")), ("false", To::Text("halve"))];
+const MINIMAL: &[(&str, To)] = &[
+    ("true", To::Text("minimal")),
+    ("false", To::Text("standard")),
+    ("minimal", To::Text("minimal")),
+    ("standard", To::Text("standard")),
+];
+const HISTORY: &[(&str, To)] =
+    &[("true", To::Text("everything")), ("false", To::Text("workspaces"))];
+const DISCARD: &[(&str, To)] = &[("false", To::Text("off"))];
+const SUPPRESS: &[(&str, To)] = &[("true", To::Text("whenInactive"))];
+/// Next moves a workspace only for a notification; agentActivity's extra moves are not ported.
+const REORDER: &[(&str, To)] = &[
+    ("true", To::Bool(true)),
+    ("false", To::Bool(false)),
+    ("off", To::Bool(false)),
+    ("notifications", To::Bool(true)),
+    ("agentActivity", To::Bool(true)),
+];
+/// Classic's dirty-only asked only with running work; next's switch asks always, the closer one.
+const CONFIRM_QUIT: &[(&str, To)] =
+    &[("always", To::Bool(true)), ("dirty-only", To::Bool(true)), ("never", To::Bool(false))];
+/// Classic `WorkspaceIndicatorStyle` and the spellings it read from earlier releases.
+const INDICATOR: &[(&str, To)] = &[
+    ("leftRail", To::Text("leftRail")),
+    ("rail", To::Text("leftRail")),
+    ("solidFill", To::Text("fill")),
+    ("border", To::Text("fill")),
+    ("wash", To::Text("fill")),
+    ("lift", To::Text("fill")),
+    ("typography", To::Text("fill")),
+    ("washRail", To::Text("fill")),
+    ("blueWashColorRail", To::Text("fill")),
+];
+const ON_OFF: &[(&str, To)] = &[("true", To::Text("on")), ("false", To::Text("off"))];
+const LINE_HIGHLIGHT: &[(&str, To)] = &[("true", To::Text("line")), ("false", To::Text("none"))];
+
+/// The renames of classic `cmux.json` keys. Only renames with the same effect
+/// are listed: a key whose classic value next cannot express, or that next
+/// spells differently in kind, stays where it is.
+const RENAMES: &[Rename] = &[
+    rename(&["paneBorderColor"], &["layout", "paneBorderColor"]),
+    rename(&["activePaneBorderColor"], &["focusRing", "color"]),
+    rename(&["notifications", "paneFlashColor"], &["notifications", "attention", "color"]),
+    rename(&["notifications", "paneFlash"], &["notifications", "attention", "flash"]),
+    rename(
+        &["notifications", "paneFlashOnTyping"],
+        &["notifications", "attention", "flashOnTyping"],
+    ),
+    mapped(&["notifications", "unreadPaneRing"], &["notifications", "attention", "persist"], RING),
+    mapped(&["app", "newWorkspacePlacement"], &["workspaces", "newPlacement"], PLACEMENT),
+    mapped(&["app", "equalizeSplitsOnCreate"], &["layout", "splitSizing"], EQUALIZE),
+    mapped(&["app", "minimalMode"], &["window", "titlebar"], MINIMAL),
+    mapped(
+        &["app", "focusHistoryIncludesPanesAndTabs"],
+        &["navigation", "history", "scope"],
+        HISTORY,
+    ),
+    rename(&["diffViewer", "defaultLayout"], &["diff", "layout"]),
+    rename(&["browser", "showSearchSuggestions"], &["browser", "omnibar", "remoteSuggestions"]),
+    // Before the engine: a custom engine comes over only with its template.
+    Rename {
+        classic: &["browser", "customSearchEngineURLTemplate"],
+        next: &["browser", "customSearchEngine", "search"],
+        map: Map::SearchTemplate,
     },
-    Mapped {
-        classic: &["app", "newWorkspacePlacement"],
-        next: &["workspaces", "newPlacement"],
-        table: &[
-            ("top", To::Text("top")),
-            ("afterCurrent", To::Text("afterCurrent")),
-            ("end", To::Text("bottom")),
-        ],
-    },
-    Mapped {
-        classic: &["app", "equalizeSplitsOnCreate"],
-        next: &["layout", "splitSizing"],
-        table: &[("true", To::Text("even")), ("false", To::Text("halve"))],
-    },
-    Mapped {
-        classic: &["app", "minimalMode"],
-        next: &["window", "titlebar"],
-        table: &[("true", To::Text("minimal")), ("false", To::Text("standard"))],
-    },
-    Mapped {
-        classic: &["app", "focusHistoryIncludesPanesAndTabs"],
-        next: &["navigation", "history", "scope"],
-        table: &[("true", To::Text("everything")), ("false", To::Text("workspaces"))],
-    },
-    Mapped {
-        classic: &["browser", "discardHiddenWebViews"],
-        next: &["browser", "hibernation"],
-        table: &[("false", To::Text("off"))],
-    },
-    Mapped {
-        classic: &["notifications", "suppressWhenAppFocused"],
-        next: &["notifications", "desktop"],
-        table: &[("true", To::Text("whenInactive"))],
-    },
-    // Next moves a workspace only for a notification; agentActivity's extra moves are not ported.
-    Mapped {
-        classic: &["app", "reorderOnNotification"],
-        next: &["notifications", "attention", "moveToTop"],
-        table: &[
-            ("true", To::Bool(true)),
-            ("false", To::Bool(false)),
-            ("off", To::Bool(false)),
-            ("notifications", To::Bool(true)),
-            ("agentActivity", To::Bool(true)),
-        ],
-    },
+    // Engines next doesn't offer stay unmapped (the row refuses them).
+    rename(&["browser", "defaultSearchEngine"], &["browser", "searchEngine"]),
+    mapped(&["browser", "discardHiddenWebViews"], &["browser", "hibernation"], DISCARD),
+    mapped(&["notifications", "suppressWhenAppFocused"], &["notifications", "desktop"], SUPPRESS),
+    rename(&["sidebar", "showPorts"], &["sidebar", "workspaceRow", "ports"]),
+    rename(&["sidebar", "showLog"], &["sidebar", "workspaceRow", "log"]),
+    rename(&["sidebar", "showProgress"], &["sidebar", "workspaceRow", "progress"]),
+    rename(&["sidebar", "showPullRequests"], &["sidebar", "workspaceRow", "pullRequest"]),
+    // "Show Branch + Directory" is two rows in next.
+    rename(&["sidebar", "showBranchDirectory"], &["sidebar", "workspaceRow", "directory"]),
+    rename(&["sidebar", "showBranchDirectory"], &["sidebar", "workspaceRow", "branch"]),
+    rename(&["sidebar", "showAgentActivity"], &["sidebar", "workspaceRow", "working"]),
+    rename(&["sidebar", "showNotificationMessage"], &["sidebar", "workspaceRow", "notification"]),
+    mapped(
+        &["app", "reorderOnNotification"],
+        &["notifications", "attention", "moveToTop"],
+        REORDER,
+    ),
+    rename(&["app", "appearance"], &["appearance", "mode"]),
+    rename(&["app", "warnBeforeQuit"], &["app", "warnBeforeQuitShortcut"]),
+    rename(&["app", "systemWideHotkeyEnabled"], &["app", "globalHotKey"]),
+    rename(&["notifications", "showInMenuBar"], &["app", "showMenuBarIcon"]),
+    rename(
+        &["integrations", "claudeCode", "customClaudePath"],
+        &["agents", "providers", "claude", "path"],
+    ),
+    rename(&["automation", "claudeBinaryPath"], &["agents", "providers", "claude", "path"]),
+    rename(&["terminal", "autoResumeAgentSessions"], &["sessions", "resumeAgents"]),
+    mapped(
+        &["sidebar", "activeTabIndicatorStyle"],
+        &["workspaceColors", "indicatorStyle"],
+        INDICATOR,
+    ),
+    rename(&["markdown", "fontSize"], &["markdown", "font", "size"]),
+    mapped(&["fileEditor", "wordWrap"], &["editor", "wordWrap"], ON_OFF),
+    mapped(&["fileEditor", "lineNumbers"], &["editor", "lineNumbers"], ON_OFF),
+    rename(&["fileEditor", "indentGuides"], &["editor", "guides", "indentation"]),
+    mapped(
+        &["fileEditor", "currentLineHighlight"],
+        &["editor", "renderLineHighlight"],
+        LINE_HIGHLIGHT,
+    ),
+    rename(&["fileEditor", "tabWidth"], &["editor", "tabSize"]),
 ];
 
-/// The renames in Swift's order: each entry and, for a mapped one, its table.
-#[allow(
-    clippy::indexing_slicing,
-    reason = "positions come from the value's own length or search, so they are in range"
-)]
-fn entries() -> Vec<(Rename, Option<&'static Mapped>)> {
-    let mapped = |index: usize| {
-        let entry = &MAPPED[index];
-        (
-            Rename { classic: entry.classic, next: entry.next, transform: Transform::Same },
-            Some(entry),
-        )
-    };
-    vec![
-        (rename(&["paneBorderColor"], &["layout", "paneBorderColor"]), None),
-        (rename(&["activePaneBorderColor"], &["focusRing", "color"]), None),
-        (
-            rename(&["notifications", "paneFlashColor"], &["notifications", "attention", "color"]),
-            None,
-        ),
-        (rename(&["notifications", "paneFlash"], &["notifications", "attention", "flash"]), None),
-        (
-            rename(
-                &["notifications", "paneFlashOnTyping"],
-                &["notifications", "attention", "flashOnTyping"],
-            ),
-            None,
-        ),
-        mapped(0),
-        mapped(1),
-        mapped(2),
-        mapped(3),
-        mapped(4),
-        (rename(&["diffViewer", "defaultLayout"], &["diff", "layout"]), None),
-        (
-            rename(
-                &["browser", "showSearchSuggestions"],
-                &["browser", "omnibar", "remoteSuggestions"],
-            ),
-            None,
-        ),
-        // Engines next doesn't offer stay unmapped (the row refuses them), and so does "custom".
-        (
-            Rename {
-                classic: &["browser", "defaultSearchEngine"],
-                next: &["browser", "searchEngine"],
-                transform: Transform::NotCustom,
-            },
-            None,
-        ),
-        mapped(5),
-        mapped(6),
-        (rename(&["sidebar", "showPorts"], &["sidebar", "workspaceRow", "ports"]), None),
-        (rename(&["sidebar", "showLog"], &["sidebar", "workspaceRow", "log"]), None),
-        (rename(&["sidebar", "showProgress"], &["sidebar", "workspaceRow", "progress"]), None),
-        (
-            rename(&["sidebar", "showPullRequests"], &["sidebar", "workspaceRow", "pullRequest"]),
-            None,
-        ),
-        // "Show Branch + Directory" is two rows in next.
-        (
-            rename(&["sidebar", "showBranchDirectory"], &["sidebar", "workspaceRow", "directory"]),
-            None,
-        ),
-        (rename(&["sidebar", "showBranchDirectory"], &["sidebar", "workspaceRow", "branch"]), None),
-        (rename(&["sidebar", "showAgentActivity"], &["sidebar", "workspaceRow", "working"]), None),
-        (
-            rename(
-                &["sidebar", "showNotificationMessage"],
-                &["sidebar", "workspaceRow", "notification"],
-            ),
-            None,
-        ),
-        mapped(7),
-    ]
+/// The spelling of a value a table looks up: a string, or a bool as `true`/`false`.
+fn spelling(value: &Value) -> Option<&str> {
+    match value {
+        Value::String(text) => Some(text.as_str()),
+        Value::Bool(true) => Some("true"),
+        Value::Bool(false) => Some("false"),
+        _ => None,
+    }
 }
 
-fn transformed(rename: &Rename, mapped: Option<&Mapped>, value: &Value) -> Option<Value> {
-    if let Some(mapped) = mapped {
-        let spelling = match value {
-            Value::String(text) => text.as_str(),
-            Value::Bool(true) => "true",
-            Value::Bool(false) => "false",
-            _ => return None,
-        };
-        let (_, to) = mapped.table.iter().find(|(from, _)| *from == spelling)?;
-        return Some(match to {
-            To::Bool(flag) => Value::Bool(*flag),
-            To::Text(text) => json!(text),
-        });
+/// `{query}` (classic) as `%s` (next); a template with neither stays unmapped.
+fn search_template(value: &Value) -> Option<Value> {
+    let text = crate::text::trim_whitespaces(value.as_str()?);
+    if text.is_empty() || !(text.contains("{query}") || text.contains("%s")) {
+        return None;
     }
-    match rename.transform {
-        Transform::NotCustom if value.as_str() == Some("custom") => None,
-        _ => Some(value.clone()),
+    Some(json!(text.replace("{query}", "%s")))
+}
+
+/// The next value for `value` through `map`.
+fn transformed(map: Map, value: &Value) -> Option<Value> {
+    match map {
+        Map::Same => Some(value.clone()),
+        Map::Table(table) => {
+            let spelled = spelling(value)?;
+            let (_, to) = table.iter().find(|(from, _)| *from == spelled)?;
+            Some(match to {
+                To::Bool(flag) => Value::Bool(*flag),
+                To::Text(text) => json!(text),
+            })
+        }
+        Map::SearchTemplate => search_template(value),
     }
 }
 
 fn owned(path: &[&str]) -> Vec<String> {
     path.iter().map(|part| (*part).to_owned()).collect()
+}
+
+/// Whether `value` is one next's row at `path` accepts.
+fn accepted(schema: &Schema, domains: &Domains, path: &[String], value: &Value) -> bool {
+    schema.row_at(path).is_some_and(|row| schema::accepts(row, value, domains).is_ok())
 }
 
 /// One write of a migration: `value` at `path`, or the key removed (`None`).
@@ -223,37 +234,52 @@ pub fn rename_edits(file: &Value) -> Vec<PathEdit> {
     let file = canonical(file.clone());
     let schema = Schema::embedded();
     let domains = Domains::default();
-    let mut edits = Vec::new();
-    for (rename, mapped) in entries() {
+    let mut edits: Vec<PathEdit> = Vec::new();
+    for rename in RENAMES {
         let Some(old) = value_at(&file, rename.classic) else { continue };
         if value_at(&file, rename.next).is_none() {
             let next = owned(rename.next);
-            let Some(value) = transformed(&rename, mapped, old) else { continue };
-            let accepted = schema
-                .row_at(&next)
-                .is_some_and(|row| schema::accepts(row, &value, &domains).is_ok());
-            if !accepted {
+            let Some(value) = transformed(rename.map, old) else { continue };
+            if !accepted(schema, &domains, &next, &value) {
                 continue;
             }
-            edits.push((next, Some(value)));
+            // A custom engine without a template next can use would search with Google: it stays.
+            if rename.next == ENGINE
+                && value.as_str() == Some("custom")
+                && !has_template(&file, &edits)
+            {
+                continue;
+            }
+            // Two classic keys for one next key: the first one present wins.
+            if !edits.iter().any(|(path, value): &PathEdit| *path == next && value.is_some()) {
+                edits.push((next, Some(value)));
+            }
         }
         edits.push((owned(rename.classic), None));
     }
     edits
 }
 
+const ENGINE: &[&str] = &["browser", "searchEngine"];
+const TEMPLATE: &[&str] = &["browser", "customSearchEngine", "search"];
+
+/// Whether next's custom engine has a template once `edits` (made before the
+/// engine's, as both tables order them) are written over `file`.
+fn has_template(file: &Value, edits: &[PathEdit]) -> bool {
+    let written = edits.iter().rev().find(|(path, _)| path.as_slice() == TEMPLATE);
+    let template = match written {
+        Some((_, value)) => value.as_ref(),
+        None => value_at(file, TEMPLATE),
+    };
+    template
+        .and_then(Value::as_str)
+        .is_some_and(|text| !crate::text::trim_whitespaces(text).is_empty())
+}
+
 // MARK: Preferences
 
 /// The UserDefaults key under which the app records the imported paths.
 pub const IMPORTED_KEY: &str = "classicPreferencesImported";
-
-/// The classic preferences a domain may hold, as the app reads them.
-pub const PREFERENCE_KEYS: [&str; 4] = [
-    "browserDisabledOverride",
-    "browserOpenTerminalLinksInCmuxBrowser",
-    "browserHostWhitelist",
-    "browserExternalOpenPatterns",
-];
 
 /// Which classic preference a [`Preference`] reads.
 #[derive(Debug, Clone, Copy)]
@@ -264,7 +290,44 @@ enum Read {
     Enabled,
     /// One-per-line text (or an older release's array) under this key.
     Lines(&'static str),
+    /// A switch under this key (`object(forKey:) as? Bool`), through the map.
+    Bool(&'static str, Map),
+    /// Text under this key, or a bool classic stores for some of its choices,
+    /// through the map; empty text is no value.
+    Text(&'static str, Map),
+    /// A number under this key.
+    Number(&'static str),
+    /// Classic's search engine; `custom` only with a template next can use.
+    SearchEngine,
+    /// Classic's custom engine template, when the engine is `custom`.
+    SearchTemplate,
+    /// Classic's notification sound; `custom` is the sound file it named.
+    Sound,
 }
+
+impl Read {
+    /// The preference keys this reads.
+    fn keys(self) -> Vec<&'static str> {
+        match self {
+            Read::OpenLinks => {
+                vec!["browserDisabledOverride", "browserOpenTerminalLinksInCmuxBrowser"]
+            }
+            Read::Enabled => vec!["browserDisabledOverride"],
+            Read::Lines(key) | Read::Bool(key, _) | Read::Text(key, _) | Read::Number(key) => {
+                vec![key]
+            }
+            Read::SearchEngine | Read::SearchTemplate => {
+                vec![SEARCH_ENGINE_KEY, SEARCH_TEMPLATE_KEY]
+            }
+            Read::Sound => vec![SOUND_KEY, SOUND_FILE_KEY],
+        }
+    }
+}
+
+const SEARCH_ENGINE_KEY: &str = "browserSearchEngine";
+const SEARCH_TEMPLATE_KEY: &str = "browserCustomSearchEngineURLTemplate";
+const SOUND_KEY: &str = "notificationSound";
+const SOUND_FILE_KEY: &str = "notificationSoundCustomFilePath";
 
 struct Preference {
     next: &'static [&'static str],
@@ -273,24 +336,152 @@ struct Preference {
     read: Read,
 }
 
-const PREFERENCES: [Preference; 4] = [
+const fn pref(next: &'static [&'static str], read: Read) -> Preference {
+    Preference { next, legacy: None, read }
+}
+
+/// Classic's Settings window kept these in its preferences (UserDefaults);
+/// `cmux.json` had them only when the person wrote them there by hand. Each
+/// comes over once, to the next setting with the same effect. Classic
+/// settings next has no setting for, or one that differs in effect, are not
+/// listed: anonymous telemetry stays off until the person turns it on here;
+/// classic's AI workspace naming is not next's naming from tabs; classic's
+/// editor command (`code --wait`) is not next's app name; classic's resume
+/// after errors is not next's resume after a restart.
+const PREFERENCES: &[Preference] = &[
     Preference {
         next: &["browser", "openLinksInCmuxBrowser"],
         legacy: Some(&["browser", "openTerminalLinksInCmuxBrowser"]),
         read: Read::OpenLinks,
     },
-    Preference { next: &["browser", "enabled"], legacy: None, read: Read::Enabled },
-    Preference {
-        next: &["browser", "hostsToOpenInEmbeddedBrowser"],
-        legacy: None,
-        read: Read::Lines("browserHostWhitelist"),
-    },
-    Preference {
-        next: &["browser", "urlsToAlwaysOpenExternally"],
-        legacy: None,
-        read: Read::Lines("browserExternalOpenPatterns"),
-    },
+    pref(&["browser", "enabled"], Read::Enabled),
+    pref(&["browser", "hostsToOpenInEmbeddedBrowser"], Read::Lines("browserHostWhitelist")),
+    pref(&["browser", "urlsToAlwaysOpenExternally"], Read::Lines("browserExternalOpenPatterns")),
+    // Before the engine, so a custom engine finds its template.
+    pref(&["browser", "customSearchEngine", "search"], Read::SearchTemplate),
+    pref(&["browser", "searchEngine"], Read::SearchEngine),
+    pref(
+        &["browser", "omnibar", "remoteSuggestions"],
+        Read::Bool("browserSearchSuggestionsEnabled", Map::Same),
+    ),
+    pref(
+        &["browser", "hibernation"],
+        Read::Bool("browserHiddenWebViewDiscardEnabled", Map::Table(DISCARD)),
+    ),
+    // General
+    pref(&["appearance", "mode"], Read::Text("appearanceMode", Map::Same)),
+    pref(&["app", "language"], Read::Text("appLanguage", Map::Same)),
+    pref(
+        &["workspaces", "newPlacement"],
+        Read::Text("newWorkspacePlacement", Map::Table(PLACEMENT)),
+    ),
+    pref(&["window", "titlebar"], Read::Text("workspacePresentationMode", Map::Table(MINIMAL))),
+    pref(
+        &["navigation", "history", "scope"],
+        Read::Bool("focusHistoryIncludesPanesAndTabs", Map::Table(HISTORY)),
+    ),
+    pref(&["layout", "splitSizing"], Read::Bool("equalizeSplitsOnCreate", Map::Table(EQUALIZE))),
+    pref(
+        &["notifications", "attention", "moveToTop"],
+        Read::Text("workspaceAutoReorderOnNotification", Map::Table(REORDER)),
+    ),
+    pref(&["app", "confirmQuit"], Read::Text("confirmQuit", Map::Table(CONFIRM_QUIT))),
+    pref(&["app", "warnBeforeQuitShortcut"], Read::Bool("warnBeforeQuitShortcut", Map::Same)),
+    pref(&["app", "warnBeforeClosingTab"], Read::Bool("warnBeforeClosingTabShortcut", Map::Same)),
+    pref(
+        &["app", "warnBeforeClosingAgentSession"],
+        Read::Bool("warnBeforeClosingAgentSession", Map::Same),
+    ),
+    pref(&["app", "globalHotKey"], Read::Bool("systemWideHotkey.enabled", Map::Same)),
+    pref(&["app", "showMenuBarIcon"], Read::Bool("showMenuBarExtra", Map::Same)),
+    pref(&["shortcuts", "showModifierHoldHints"], Read::Bool("showModifierHoldHints", Map::Same)),
+    // Agents
+    pref(
+        &["agents", "providers", "claude", "path"],
+        Read::Text("claudeCodeCustomClaudePath", Map::Same),
+    ),
+    pref(&["sessions", "resumeAgents"], Read::Bool("terminal.autoResumeAgentSessions", Map::Same)),
+    // Notifications
+    pref(&["notifications", "dockBadge"], Read::Bool("notificationDockBadgeEnabled", Map::Same)),
+    pref(&["notifications", "sound"], Read::Sound),
+    pref(
+        &["notifications", "attention", "persist"],
+        Read::Bool("notificationPaneRingEnabled", Map::Table(RING)),
+    ),
+    pref(
+        &["notifications", "attention", "flash"],
+        Read::Bool("notificationPaneFlashEnabled", Map::Same),
+    ),
+    pref(
+        &["notifications", "attention", "flashOnTyping"],
+        Read::Bool("notificationPaneFlashOnTyping", Map::Same),
+    ),
+    pref(
+        &["notifications", "attention", "color"],
+        Read::Text("notificationPaneFlashColorHex", Map::Same),
+    ),
+    pref(
+        &["notifications", "desktop"],
+        Read::Bool("notificationsSuppressWhenAppFocused", Map::Table(SUPPRESS)),
+    ),
+    // Panes and sidebar
+    pref(&["layout", "paneBorderColor"], Read::Text("paneBorderColor", Map::Same)),
+    pref(&["focusRing", "color"], Read::Text("activePaneBorderColor", Map::Same)),
+    pref(&["sidebar", "workspaceRow", "ports"], Read::Bool("sidebarShowPorts", Map::Same)),
+    pref(&["sidebar", "workspaceRow", "log"], Read::Bool("sidebarShowLog", Map::Same)),
+    pref(&["sidebar", "workspaceRow", "progress"], Read::Bool("sidebarShowProgress", Map::Same)),
+    pref(
+        &["sidebar", "workspaceRow", "pullRequest"],
+        Read::Bool("sidebarShowPullRequest", Map::Same),
+    ),
+    pref(
+        &["sidebar", "workspaceRow", "directory"],
+        Read::Bool("sidebarShowBranchDirectory", Map::Same),
+    ),
+    pref(
+        &["sidebar", "workspaceRow", "branch"],
+        Read::Bool("sidebarShowBranchDirectory", Map::Same),
+    ),
+    pref(
+        &["sidebar", "workspaceRow", "working"],
+        Read::Bool("sidebarShowAgentActivity", Map::Same),
+    ),
+    pref(
+        &["sidebar", "workspaceRow", "notification"],
+        Read::Bool("sidebarShowNotificationMessage", Map::Same),
+    ),
+    pref(
+        &["workspaceColors", "indicatorStyle"],
+        Read::Text("sidebarActiveTabIndicatorStyle", Map::Table(INDICATOR)),
+    ),
+    // Terminal, Markdown and the file editor
+    pref(
+        &["terminal", "predictiveLocalEcho"],
+        Read::Bool("terminal.beta.predictedEcho.enabled", Map::Same),
+    ),
+    pref(&["markdown", "font", "size"], Read::Number("markdown.fontSize")),
+    pref(&["editor", "wordWrap"], Read::Bool("fileEditor.wordWrap", Map::Table(ON_OFF))),
+    pref(&["editor", "lineNumbers"], Read::Bool("fileEditor.lineNumbers", Map::Table(ON_OFF))),
+    pref(&["editor", "guides", "indentation"], Read::Bool("fileEditor.indentGuides", Map::Same)),
+    pref(
+        &["editor", "renderLineHighlight"],
+        Read::Bool("fileEditor.currentLineHighlight", Map::Table(LINE_HIGHLIGHT)),
+    ),
+    pref(&["editor", "tabSize"], Read::Number("fileEditor.tabWidth")),
 ];
+
+/// Every classic preference key a domain may hold, as the app reads them.
+pub fn preference_keys() -> Vec<&'static str> {
+    let mut keys: Vec<&'static str> = Vec::new();
+    for preference in PREFERENCES {
+        for key in preference.read.keys() {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    keys
+}
 
 impl Preference {
     fn was_imported(&self, done: &BTreeSet<String>) -> bool {
@@ -377,6 +568,35 @@ fn read_source(read: Read, source: &Value) -> Option<Value> {
             };
             lines(&raw).map(|lines| json!(lines))
         }
+        Read::Bool(key, map) => transformed(map, &Value::Bool(object_bool(get(key))?)),
+        Read::Text(key, map) => match get(key)? {
+            Value::String(text) => {
+                let text = crate::text::trim_whitespaces(text);
+                if text.is_empty() {
+                    return None;
+                }
+                transformed(map, &json!(text))
+            }
+            // A choice classic stores as a bool for its older values (reorder: off/notifications).
+            Value::Bool(flag) => transformed(map, &Value::Bool(*flag)),
+            _ => None,
+        },
+        Read::Number(key) => get(key).filter(|value| value.is_number()).cloned(),
+        Read::SearchTemplate => {
+            if get(SEARCH_ENGINE_KEY)?.as_str()? != "custom" {
+                return None;
+            }
+            search_template(get(SEARCH_TEMPLATE_KEY)?)
+        }
+        Read::SearchEngine => get(SEARCH_ENGINE_KEY).filter(|value| value.is_string()).cloned(),
+        Read::Sound => match get(SOUND_KEY)?.as_str()? {
+            // Classic's custom sound is `custom_file` (`custom` in older builds) and its file.
+            "custom_file" | "custom" => {
+                let path = crate::text::trim_whitespaces(get(SOUND_FILE_KEY)?.as_str()?);
+                (!path.is_empty()).then(|| json!(path))
+            }
+            sound => Some(json!(sound)),
+        },
     }
 }
 
@@ -409,7 +629,7 @@ pub fn preference_edits(
     let domains = Domains::default();
     let mut done = done.clone();
     let mut edits = Vec::new();
-    for preference in &PREFERENCES {
+    for preference in PREFERENCES {
         if preference.was_imported(&done) {
             continue;
         }
@@ -428,6 +648,15 @@ pub fn preference_edits(
         let Some(row) = schema.row_at(&next) else { continue };
         if schema::accepts(row, &value, &domains).is_err() || row.default.as_ref() == Some(&value) {
             continue;
+        }
+        if preference.next == ENGINE && value.as_str() == Some("custom") {
+            let written: Vec<PathEdit> = edits
+                .iter()
+                .map(|(path, value): &(Vec<String>, Value)| (path.clone(), Some(value.clone())))
+                .collect();
+            if !has_template(&file, &written) {
+                continue;
+            }
         }
         edits.push((next, value));
     }

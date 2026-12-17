@@ -242,7 +242,7 @@ fn parse(rest: &[String]) -> Result<Option<Request>, String> {
         match word.as_str() {
             "--help" | "-h" | "help" => return Ok(None),
             "--since" => {
-                since = Some(words.next().ok_or("--since needs a period (YYYY-MM)")?.clone())
+                since = Some(words.next().ok_or("--since needs a period (YYYY-MM)")?.clone());
             }
             other if other.starts_with("--since=") => {
                 since = other.strip_prefix("--since=").map(str::to_owned);

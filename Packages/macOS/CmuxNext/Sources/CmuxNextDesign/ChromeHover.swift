@@ -177,10 +177,7 @@ public final class ChromeHover {
     /// `followPointer`).
     public func updateTrackingAreas() {
         guard let view, pointer == nil else { return }
-        if let tracking { view.removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, trackingOptions, .inVisibleRect], owner: view)
-        view.addTrackingArea(area)
-        tracking = area
+        view.keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, trackingOptions])
     }
 
     /// Applies the state's colors, fading the fill when `animated`; pass
@@ -195,5 +192,24 @@ public final class ChromeHover {
                 fill.borderWidth = state.focused ? Metrics.lineWidth(1.5) : 0
             }
         }
+    }
+}
+
+public extension NSView {
+    /// Keeps one `.inVisibleRect` tracking area owned by `self` across `updateTrackingAreas()` passes.
+    /// AppKit tracks the view's visible rect automatically when `.inVisibleRect` is set, so replacing
+    /// the area on every scroll or layout pass only causes redundant tracking-rect invalidations.
+    @discardableResult
+    func keepVisibleRectTrackingArea(_ current: inout NSTrackingArea?, options: NSTrackingArea.Options) -> NSTrackingArea {
+        let required = options.union(.inVisibleRect)
+        if let existing = current, existing.options == required, existing.owner === self,
+           trackingAreas.contains(where: { $0 === existing }) {
+            return existing
+        }
+        if let existing = current { removeTrackingArea(existing) }
+        let area = NSTrackingArea(rect: .zero, options: required, owner: self, userInfo: nil)
+        addTrackingArea(area)
+        current = area
+        return area
     }
 }

@@ -44,6 +44,8 @@ public final class SettingsModels {
     private(set) var read = false
     private(set) var chatgptAttempt: String?
     private(set) var chatgptError: String?
+    private(set) var chatgptTarget: String?
+    private(set) var chatgptWrongAccount: (actual: String, expected: String)?
     var chatgptDevice = ChatGPTDeviceState.idle
     var deviceProvider = ModelDeviceProvider.chatgpt
     var deviceRegion: String?
@@ -169,6 +171,15 @@ public final class SettingsModels {
         let offline = cloudOfflineMachines.intersection(cloudUnlinkedMachines?() ?? [])
         let endpoints = cloudHarnesses?(false, offline)
         let subscriptions = cloudHarnesses?(true, offline)
+        var chatgptState: [String: JSONValue] = [
+            "attempt": chatgptAttempt.map(JSONValue.string) ?? .null,
+            "error": chatgptError.map(JSONValue.string) ?? .null,
+        ]
+        if let chatgptTarget { chatgptState["target"] = .string(chatgptTarget) }
+        if let wrong = chatgptWrongAccount {
+            chatgptState["actual"] = .string(wrong.actual)
+            chatgptState["expected"] = .string(wrong.expected)
+        }
         return [
             "connectionTools": .bool(true),
             "cloudHarnesses": .array((endpoints?.confirmed ?? []).sorted().map(JSONValue.string)),
@@ -189,7 +200,7 @@ public final class SettingsModels {
             "cloudGeminiLogin": googleLoginState("gemini").pageState,
             "cloudClaudeApprovalBusy": .bool(cloudClaudeApproval.isBusy(for: cloudClaudeApprovalOwner)),
             "claudeCodeAvailable": claudeCodeAvailable.map(JSONValue.bool) ?? .null,
-            "chatgpt": ["attempt": chatgptAttempt.map(JSONValue.string) ?? .null, "error": chatgptError.map(JSONValue.string) ?? .null],
+            "chatgpt": .object(chatgptState),
             "chatgptDevice": chatgptDevice.pageState,
             "deviceProvider": .string(deviceProvider.rawValue),
             "deviceRegion": deviceRegion.map(JSONValue.string) ?? .null,
@@ -283,7 +294,7 @@ public final class SettingsModels {
             return nil
         } ?? (kind == "claude-login" || kind == "claude-token" ? "anthropic" : "openai")
         let servesCloud = value["serves_cloud"]?.boolValue ?? value["servesCloud"]?.boolValue ?? false
-        return [
+        var row: [String: JSONValue] = [
             "id": .string(id), "kind": .string(kind), "provider": .string(provider),
             "credentialInstance": text("credential_instance"),
             "keyRevision": text("key_revision"),
@@ -302,6 +313,8 @@ public final class SettingsModels {
             "launchHarness": text("launch_harness"),
             "expiresAt": value["expires_at"] ?? .null,
         ]
+        if value["particle"]?.boolValue == true { row["particle"] = .bool(true) }
+        return .object(row)
     }
 
     // MARK: Watching
@@ -474,7 +487,7 @@ public final class SettingsModels {
                 try await mutate(.routeRemove, ["id": id])
             }
         case "connectChatGPT":
-            return try await connectChatGPT(id: params["id"]?.stringValue)
+            return try await connectChatGPT(id: params["id"]?.stringValue, servesCloud: params["servesCloud"]?.boolValue)
         case "cancelChatGPT":
             await cancelChatGPT()
         case "connectChatGPTDevice":
@@ -664,9 +677,16 @@ public final class SettingsModels {
     func requireDaemonEnvironment() async throws -> AcpmuxEnvironment { try await requireDaemon() }
 
     // The +Live extension's reach into this object's state (its own file cannot see the private members).
-    func setChatGPT(attempt: String?, error: String?) {
+    func setChatGPT(
+        attempt: String?,
+        error: String?,
+        target: String? = nil,
+        wrongAccount: (actual: String, expected: String)? = nil
+    ) {
         chatgptAttempt = attempt
         chatgptError = error
+        chatgptTarget = target
+        chatgptWrongAccount = wrongAccount
     }
 
     func openSignIn(_ url: URL, owner: String) async throws {

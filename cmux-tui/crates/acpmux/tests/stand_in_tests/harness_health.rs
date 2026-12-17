@@ -312,14 +312,29 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     let gemini = root.join("brew/bin/gemini");
     program(&root.join("brew/Cellar/gemini-cli/0.9.0/bin/gemini"), &gemini, "0.9.0");
     profile(&user, "gemini", &format!("command = \"{}\"\n", gemini.display()));
-    // bun.
+    // Bun: the ACP adapter launches its companion Pi CLI from the profile PATH.
+    // Give the adapter a different version and keep the host's Pi out of this fixture.
     let pi = home.join(".bun/bin/pi-acp");
+    let pi_cli = home.join(".bun/bin/pi");
     program(
         &home.join(".bun/install/global/node_modules/pi-acp/dist/index.js"),
         &pi,
-        "pi-acp v1.0.0",
+        "pi-acp v0.2.0",
     );
-    profile(&user, "pi", &format!("command = \"{}\"\n", pi.display()));
+    program(
+        &home.join(".bun/install/global/node_modules/@earendil-works/pi-coding-agent/dist/cli.js"),
+        &pi_cli,
+        "1.0.0",
+    );
+    profile(
+        &user,
+        "pi",
+        &format!(
+            "command = \"{}\"\n[env]\nPATH = \"{}\"\n",
+            pi.display(),
+            home.join(".bun/bin").display()
+        ),
+    );
     // Claude's native installer, signed in by its profile's check.
     let claude = home.join(".local/bin/claude");
     program(&home.join(".local/share/claude/versions/2.0.5"), &claude, "2.0.5 (Claude Code)");
@@ -351,7 +366,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     let (port, asked) = latest_server(vec![
         ("/npm/@zed-industries%2Fcodex-acp/latest", json!({"version": "0.4.0"})),
         ("/npm/opencode-ai/latest", json!({"version": "0.15.0"})),
-        ("/npm/pi-acp/latest", json!({"version": "1.0.0"})),
+        ("/npm/@earendil-works%2Fpi-coding-agent/latest", json!({"version": "1.0.0"})),
         // A native Claude install reads its installer's release bucket (see claude_native_latest).
         ("/claude/latest", json!("2.0.9")),
         ("/claude/stable", json!("2.0.9")),
@@ -379,16 +394,14 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
             brew: format!("http://127.0.0.1:{port}/brew"),
             antigravity: format!("http://127.0.0.1:{port}/antigravity"),
             claude: format!("http://127.0.0.1:{port}/claude"),
+            codex: format!("http://127.0.0.1:{port}/codex"),
         }),
         cache: Some(cache.clone()),
         home: home.clone(),
         ..Settings::default()
     });
     // The model probe found codex signed out.
-    hub.probe_errors
-        .lock()
-        .unwrap()
-        .insert("codex".into(), "Not signed in: run `codex login`".into());
+    hub.seed_probe_error("codex", "Not signed in: run `codex login`");
 
     let mut app = Client::open(&hub, Origin::LocalApp);
     let reply = app.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("health");
@@ -449,6 +462,10 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     assert_eq!(r["update"]["argv"], json!(["brew", "upgrade", "gemini-cli"]), "{r}");
 
     let r = row(&reply, "pi");
+    assert_eq!(r["program"], json!(pi), "{r}");
+    assert_eq!(r["path"], json!(pi_cli), "{r}");
+    assert_eq!(r["package"], "@earendil-works/pi-coding-agent", "{r}");
+    assert_eq!(r["latest"], "1.0.0", "{r}");
     assert_eq!(
         (r["channel"].as_str(), r["version"].as_str(), r["outdated"].as_bool()),
         (Some("bun"), Some("1.0.0"), Some(false)),
@@ -465,7 +482,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
             "bun",
             "add",
             "-g",
-            "pi-acp@latest"
+            "@earendil-works/pi-coding-agent@latest"
         ]),
         "{r}"
     );
@@ -513,6 +530,11 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     let first = asked.lock().unwrap().clone();
     assert_eq!(first.len(), 6, "{first:?}");
     assert!(first.iter().all(|p| !p.contains("grok")), "{first:?}");
+    assert!(
+        first.iter().any(|p| p == "/npm/@earendil-works%2Fpi-coding-agent/latest"),
+        "{first:?}"
+    );
+    assert!(!first.iter().any(|p| p == "/npm/pi-acp/latest"), "{first:?}");
     // The daemon's disk writer saves the copy after the reply (`write_atomic_later`): wait for it.
     let saved = async {
         loop {
@@ -630,11 +652,8 @@ async fn health_reads_node_formulas_wrappers_and_signin_evidence() {
     profile(&user, "other", &format!("command = \"{}\"\n", tool.display()));
 
     let hub = hub_for(&root, &user, &home);
-    {
-        let mut errors = hub.probe_errors.lock().unwrap();
-        errors.insert("fresh".into(), "Please log in again".into());
-        errors.insert("other".into(), "failed to read catalog in /x: EACCES".into());
-    }
+    hub.seed_probe_error("fresh", "Please log in again");
+    hub.seed_probe_error("other", "failed to read catalog in /x: EACCES");
     let mut app = Client::open(&hub, Origin::LocalApp);
     let reply = app.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("health");
 
@@ -765,6 +784,7 @@ async fn auto_update_runs_each_opted_in_harnesses_own_updater_then_checks_again(
             brew: format!("http://127.0.0.1:{port}/brew"),
             antigravity: format!("http://127.0.0.1:{port}/antigravity"),
             claude: format!("http://127.0.0.1:{port}/claude"),
+            codex: format!("http://127.0.0.1:{port}/codex"),
         }),
         cache: None,
         home: home.clone(),
@@ -898,6 +918,7 @@ async fn harness_update_runs_named_updaters_now_and_never_one_that_needs_sudo() 
             brew: format!("http://127.0.0.1:{port}/brew"),
             antigravity: format!("http://127.0.0.1:{port}/antigravity"),
             claude: format!("http://127.0.0.1:{port}/claude"),
+            codex: format!("http://127.0.0.1:{port}/codex"),
         }),
         cache: None,
         home: home.clone(),
@@ -1125,15 +1146,9 @@ async fn health_reads_codex_login_status_and_claude_credentials_without_a_check(
     }
 
     let hub = hub_for(&root, &user, &home);
-    hub.probe_errors
-        .lock()
-        .unwrap()
-        .insert("codex-back".into(), "Not signed in: run `codex login`".into());
+    hub.seed_probe_error("codex-back", "Not signed in: run `codex login`");
     for id in ["codex-sr", "codex-keyless"] {
-        hub.probe_errors
-            .lock()
-            .unwrap()
-            .insert(id.into(), "Not signed in: run `codex login`".into());
+        hub.seed_probe_error(id, "Not signed in: run `codex login`");
     }
     let mut app = Client::open(&hub, Origin::LocalApp);
     let reply = app.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("health");
@@ -1157,6 +1172,114 @@ async fn health_reads_codex_login_status_and_claude_credentials_without_a_check(
     assert!(detail.contains("`sr` provider") && !detail.contains("sr-token"), "{reply}");
     assert_eq!(auth("codex-keyless").as_deref(), Some("unknown"), "{reply}");
     assert_eq!(auth("claude-gateway").as_deref(), Some("signedIn"), "{reply}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Official Codex standalone installs (`~/.codex/packages/standalone`, including through a
+/// `~/.codex -> .codex.noindex` symlink) resolve as `native`, check OpenAI's release channel
+/// (`channels/latest`), and run `codex update`; a wrapped standalone Codex (`codex-wrapper
+/// app-server`) still detects the upstream version mismatch while keeping `update = null`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_and_wrapped_codex_detect_version_mismatches_from_codex_release_channel() {
+    let root = scratch("codex-native-and-wrapper");
+    let home = root.join("home");
+    let user = root.join("config").join("harnesses");
+
+    let codex_file = home
+        .join(".codex.noindex/packages/standalone/releases/0.171.0-aarch64-apple-darwin/bin/codex");
+    let codex = home.join(".local/bin/codex");
+    let runs = root.join("codex-update-runs");
+    std::fs::create_dir_all(codex_file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &codex_file,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = update ]; then echo run >> '{1}'; printf '#!/bin/sh\\necho \"codex-cli 0.177.3\"\\n' > '{0}.new' && chmod +x '{0}.new' && mv '{0}.new' '{0}'; echo updated; exit 0; fi\necho 'codex-cli 0.171.0'\n",
+            codex_file.display(),
+            runs.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&codex_file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(".codex.noindex", home.join(".codex")).unwrap();
+    std::fs::create_dir_all(codex.parent().unwrap()).unwrap();
+    symlink(&codex_file, &codex).unwrap();
+    profile(
+        &user,
+        "codex-native",
+        &format!(
+            "family = \"codex\"\ncommand = \"{}\"\nargs = [\"app-server\"]\n",
+            codex.display()
+        ),
+    );
+
+    let wrapper = home.join(".local/bin/codex-wrapper");
+    std::fs::write(&wrapper, format!("#!/bin/sh\nexec '{}' \"$@\"\n", codex.display())).unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    profile(
+        &user,
+        "codex-wrapped",
+        &format!(
+            "family = \"codex\"\ncommand = \"{}\"\nargs = [\"app-server\"]\n",
+            wrapper.display()
+        ),
+    );
+
+    let (port, asked) =
+        latest_server(vec![("/codex/channels/latest", json!({"tag_name": "rust-v0.177.3"}))]);
+    let hub = hub_for(&root, &user, &home);
+    hub.health.attach(Settings {
+        sources: Some(Sources {
+            npm: format!("http://127.0.0.1:{port}/npm"),
+            brew: format!("http://127.0.0.1:{port}/brew"),
+            antigravity: format!("http://127.0.0.1:{port}/antigravity"),
+            claude: format!("http://127.0.0.1:{port}/claude"),
+            codex: format!("http://127.0.0.1:{port}/codex"),
+        }),
+        cache: None,
+        home: home.clone(),
+        ..Settings::default()
+    });
+
+    let mut local = Client::open(&hub, Origin::Local);
+    let reply = local.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("health");
+
+    let native = row(&reply, "codex-native");
+    assert_eq!(native["channel"], "native", "{native}");
+    assert_eq!(native["package"], "@openai/codex", "{native}");
+    assert_eq!(native["version"], "0.171.0", "{native}");
+    assert_eq!(native["latest"], "0.177.3", "{native}");
+    assert_eq!(native["outdated"], true, "{native}");
+    assert_eq!(native["update"]["argv"], json!([codex, "update"]), "{native}");
+    assert_eq!(native["update"]["elevated"], false, "{native}");
+
+    let wrapped = row(&reply, "codex-wrapped");
+    assert_eq!(wrapped["channel"], "standalone", "{wrapped}");
+    assert!(wrapped["package"].is_null(), "{wrapped}");
+    assert_eq!(wrapped["version"], "0.171.0", "{wrapped}");
+    assert_eq!(wrapped["latest"], "0.177.3", "{wrapped}");
+    assert_eq!(wrapped["outdated"], true, "{wrapped}");
+    assert!(wrapped["update"].is_null(), "wrappers never auto-update: {wrapped}");
+
+    assert!(
+        asked.lock().unwrap().iter().any(|p| p == "/codex/channels/latest"),
+        "expected Codex release channel query: {:?}",
+        asked.lock().unwrap()
+    );
+
+    // Updating the native install runs `codex update` and brings both rows to 0.177.3.
+    let updated = local
+        .call(method::MUX_HARNESS_UPDATE, json!({"ids": ["codex-native"]}))
+        .await
+        .expect("update");
+    assert_eq!(updated["results"][0]["ok"], true, "{updated}");
+    assert_eq!(updated["results"][0]["version"], "0.177.3", "{updated}");
+    assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 1);
+
+    let after = local.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("health after");
+    assert_eq!(row(&after, "codex-native")["outdated"], false, "{after}");
+    assert_eq!(row(&after, "codex-wrapped")["version"], "0.177.3", "{after}");
+    assert_eq!(row(&after, "codex-wrapped")["outdated"], false, "{after}");
 
     let _ = std::fs::remove_dir_all(&root);
 }

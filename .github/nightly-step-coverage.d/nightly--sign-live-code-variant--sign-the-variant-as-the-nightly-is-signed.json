@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sign-live-code-variant",
+  "step": "Sign the variant as the nightly is signed",
+  "nightly_only": "unpacks the grafted variant and re-seals it with the nightly's identity, hardened runtime and entitlements, continue-on-error (scripts/ci/nightly-steps/live-code-variant.sh unpack-sign)"
+}

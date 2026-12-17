@@ -27,6 +27,8 @@ enum Behavior {
     Refuse,
     /// Answer as the engine does once the person stopped the session.
     Stopped,
+    /// Refuse the first presence attachment after an unrelated reply, then accept it.
+    RefuseFirstAttach,
 }
 
 /// A worker: one socket, one secret, answering per [`Behavior`], and
@@ -89,9 +91,28 @@ impl FakeWorker {
                 }
                 let request: Value = serde_json::from_str(&line).unwrap();
                 if request["method"] == "session/attach" {
-                    attaches2.lock().unwrap().push(request.clone());
-                    let _ =
-                        writeln!(out, "{}", json!({"id": request["id"], "ok": true, "result": {}}));
+                    let first = {
+                        let mut attaches = attaches2.lock().unwrap();
+                        attaches.push(request.clone());
+                        attaches.len() == 1
+                    };
+                    if behavior == Behavior::RefuseFirstAttach && first {
+                        // An unrelated success cannot acknowledge this attachment.
+                        let _ = writeln!(out, "{}", json!({"id": 0, "ok": true, "result": {}}));
+                        let _ = writeln!(
+                            out,
+                            "{}",
+                            json!({"id": request["id"], "ok": false, "error": "fixture refusal"})
+                        );
+                    } else {
+                        let _ = writeln!(
+                            out,
+                            "{}",
+                            json!({"id": request["id"], "ok": true, "result": {}})
+                        );
+                    }
+                    // Keep even the refused socket open: success must depend
+                    // on its acknowledgment, not a racing EOF in the watcher.
                     held.push(out);
                     continue;
                 }
@@ -422,6 +443,22 @@ fn machine_goes_through_the_daemon_route_and_list_machines_is_local() {
     assert_eq!(sent["session"], "s-1");
     // The machine leaves the tool's own arguments.
     assert_eq!(sent["arguments"], json!({"window_id": "w"}));
+
+    let Outcome::Output(out) = caller.call(
+        "screenshot",
+        &json!({
+            "machine": "studio",
+            "window_id": "w",
+            "scope": {"app_id": "com.apple.Safari", "window_id": "w"}
+        }),
+        "c-scope",
+    ) else {
+        panic!()
+    };
+    assert_eq!(out.body, json!({"remote": "studio"}));
+    let sent = remote.lock().unwrap()[1].clone();
+    assert_eq!(sent["arguments"], json!({"window_id": "w"}));
+    assert_eq!(sent["scope"], json!({"app_id": "com.apple.Safari", "window_id": "w"}));
     let Outcome::Output(list) = caller.call("list_machines", &json!({}), "c-l") else { panic!() };
     assert_eq!(list.body["machines"][0]["name"], "studio");
 }
@@ -571,6 +608,25 @@ fn a_session_attaches_once_and_a_relayed_one_never() {
     assert!(relayed_worker.attaches.lock().unwrap().is_empty());
 }
 
+#[test]
+fn a_refused_presence_attachment_is_retried_on_the_next_call() {
+    let dir = tmp();
+    let worker = FakeWorker::start(dir.path(), "w", Behavior::RefuseFirstAttach, Arc::default());
+    let local = caller(FakeDaemon::new(vec![Ok(worker.ready())]));
+
+    assert!(matches!(local.call("list_windows", &json!({}), "c1"), Outcome::Output(_)));
+    assert!(local.attached.lock().unwrap().is_none());
+    assert_eq!(worker.attaches.lock().unwrap().len(), 1);
+
+    assert!(matches!(local.call("list_windows", &json!({}), "c2"), Outcome::Output(_)));
+    assert!(local.attached.lock().unwrap().is_some());
+    assert_eq!(worker.attaches.lock().unwrap().len(), 2);
+
+    assert!(matches!(local.call("list_windows", &json!({}), "c3"), Outcome::Output(_)));
+    assert_eq!(worker.attaches.lock().unwrap().len(), 2);
+    assert_eq!(worker.ran.load(Ordering::SeqCst), 3);
+}
+
 /// The `cmux computer-use call` CLI is one process per call: a presence connection would close
 /// at its exit and end its session on the worker, so the element ids one call showed were stale
 /// in the next. A detached caller never attaches and hides its cursor with `session/idle`, which
@@ -668,6 +724,70 @@ fn a_daemon_socket_back_within_the_grace_runs_the_call() {
     let caller = caller(daemon).with_budget(Duration::from_secs(30));
     let Outcome::Output(out) = caller.call("list_windows", &json!({}), "c") else { panic!() };
     assert_eq!(out.body, json!({"ran": "list_windows"}));
+}
+
+/// Two separate periods of socket absence must not share the same grace timer.
+#[test]
+fn a_daemon_answer_resets_the_missing_socket_grace() {
+    let dir = tmp();
+    let worker = FakeWorker::start(dir.path(), "w", Behavior::Answer, Arc::default());
+    let unreachable = Err(DaemonError::Unreachable("fixture socket absent".into()));
+    let daemon = FakeDaemon::new(vec![
+        unreachable.clone(),
+        Ok(json!({"state": "starting"})),
+        unreachable,
+        Ok(worker.ready()),
+    ])
+    .missing(2);
+    let asks = daemon.asks.clone();
+    let mut caller = caller(daemon).detached();
+    caller.sleep = |_| {};
+    let start = Instant::now();
+    let clock = || {
+        start
+            + Duration::from_secs(match asks.load(Ordering::SeqCst) {
+                0 | 1 => 0,
+                2 => 2,
+                3 => 4,
+                _ => 5,
+            })
+    };
+    let request = json!({
+        "id": 1, "method": "tools/call", "name": "list_windows",
+        "arguments": {}, "session": "s-1", "call_id": "fixture"
+    });
+
+    // At t=4 the first absence is older than the grace, but the
+    // second absence just started. The worker answers at t=5.
+    let result = caller.send_with_clock(&request, clock).unwrap();
+    assert_eq!(result["body"], json!({"ran": "list_windows"}));
+    assert_eq!(asks.load(Ordering::SeqCst), 4);
+    assert_eq!(worker.ran.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn continuous_socket_absence_expires_at_the_grace_boundary() {
+    let daemon =
+        FakeDaemon::new(vec![Err(DaemonError::Unreachable("fixture socket absent".into()))])
+            .missing(usize::MAX);
+    let asks = daemon.asks.clone();
+    let mut caller = caller(daemon).detached();
+    caller.sleep = |_| {};
+    let start = Instant::now();
+    let clock = || {
+        start
+            + match asks.load(Ordering::SeqCst) {
+                0 | 1 => Duration::ZERO,
+                2 => NOT_RUNNING_GRACE - Duration::from_millis(1),
+                _ => NOT_RUNNING_GRACE,
+            }
+    };
+    let request = json!({"id": 1, "method": "tools/call", "name": "list_windows"});
+    let Err(Outcome::Failed { code, .. }) = caller.send_with_clock(&request, clock) else {
+        panic!("expected daemon absence to expire")
+    };
+    assert_eq!(code, DAEMON_NOT_RUNNING);
+    assert_eq!(asks.load(Ordering::SeqCst), 3);
 }
 
 /// A socket that exists but does not answer is a restart in progress: the budget's retry and

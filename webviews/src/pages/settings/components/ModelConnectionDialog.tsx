@@ -7,7 +7,7 @@ import { focusRoute } from "../../../ui/focusRoute";
 import { defaultAccountLabel, resolveAccountLabel, useAccountLabels } from "../../shared/accountLabels";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { userMessage } from "../../shared/userMessage";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import { Icon } from "../icons";
 import { SETTINGS_SENTENCES, type ModelConnection, type ModelsState } from "../ops";
 import {
@@ -31,7 +31,8 @@ import { ModelEndpointForm } from "./ModelEndpointForm";
 import { ModelKeyForm } from "./ModelKeyForm";
 import type { RowAction } from "./ModelConnectionRow";
 import { ModelProviderMark } from "./ModelProviderMark";
-import { InlineAddAccountDrawer, disconnectStackMembers, refreshModelsAndHarnesses } from "./ModelProviderStack";
+import { InlineAddAccountDrawer } from "./ModelProviderStack";
+import { disconnectStackMembers, refreshModelsAndHarnesses } from "./modelStackActions";
 import { stackById, stackRouteForCatalogId, type StackItem } from "./modelStacks";
 import { ChiefHost } from "../../home-channels/chiefEditing";
 import { chatgptErrorText, markOf, modelEndpointBackend, type Run } from "./modelConnections";
@@ -95,8 +96,9 @@ export function ModelConnectionDialog({
   const store = useStore();
   // acpmux's harness health says whether Claude Code is below the floor cmux runs (`updateNeeded`):
   // the dialog asks for an update from that record only, never from a sign-in reply.
-  const claudeUpdateNeeded =
-    useSettingsState().harnesses?.harnesses.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false;
+  const claudeUpdateNeeded = useSettingsSelector(
+    (state) => state.harnesses?.harnesses.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false,
+  );
   const accountLabels = useAccountLabels();
   const accountSignIn = useSettingsSignIn(() => {
     void store.refreshModels();
@@ -114,6 +116,7 @@ export function ModelConnectionDialog({
   const standaloneChatGPT = models?.personal.connections.some(
     (row) => row.id === target && row.kind === "chatgpt-plan",
   );
+  const chatgptAccount = models?.personal.connections.find((row) => row.id === target && row.kind === "chatgpt-plan");
   const localClaudeUnavailable =
     !cloud && directClaude
       ? claudeUpdateNeeded
@@ -126,7 +129,10 @@ export function ModelConnectionDialog({
   // ChatGPT's device code, the fallback the person asked for (a browser that cannot reach localhost).
   const [useCode, setUseCode] = useState(false);
   // A device attempt already on screen (its code, its failure) stays the device form.
-  const chatgptDeviceShown = (models?.deviceProvider ?? "chatgpt") === "chatgpt" && !!models?.chatgptDevice;
+  const chatgptDeviceShown =
+    (models?.deviceProvider ?? "chatgpt") === "chatgpt" &&
+    !!models?.chatgptDevice &&
+    (models?.deviceTarget ?? undefined) === target;
   // A Claude Code below the minimum (acpmux `CLAUDE_AUTH_MIN_VERSION`): the dialog's one action
   // updates it in place, no red text (Leo 2026-12-08: "it's telling me to update for some reason").
   const updateClaude = !cloud && directClaude && claudeUpdateNeeded;
@@ -492,12 +498,28 @@ export function ModelConnectionDialog({
                 data-chatgpt-browser=""
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (!busy) void run({ action: "connectChatGPT" });
+                  if (!busy) {
+                    void run({
+                      action: "connectChatGPT",
+                      ...(target ? { id: target } : {}),
+                      ...(cloud ? { servesCloud: true } : {}),
+                    });
+                  }
                 }}
               >
+                {chatgptAccount?.email && (
+                  <output className="row-help">
+                    {t("settingsWindow.models.chatgpt.deviceSignedIn", chatgptAccount.email)}
+                  </output>
+                )}
                 {(models.chatgpt.error || error) && (
                   <ConnectionError>
-                    {models.chatgpt.error ? chatgptErrorText(models.chatgpt.error) : error}
+                    {models.chatgpt.error
+                      ? chatgptErrorText(models.chatgpt.error, {
+                          actual: models.chatgpt.actual ?? undefined,
+                          expected: models.chatgpt.expected ?? undefined,
+                        })
+                      : error}
                   </ConnectionError>
                 )}
                 <ConnectionFooter
@@ -543,7 +565,15 @@ export function ModelConnectionDialog({
           {/* ChatGPT signs in with a device code (the Connect above). The browser form only shows a
               browser sign-in already running (its wait and Cancel); it never starts one beside Connect. */}
           {!unifiedMultiMethodStack && browserPending && !devicePending && !accountSignIn.running && (
-            <ChatGPTBrowserForm models={models} busy={busy} failure={null} run={run} onClose={onClose} />
+            <ChatGPTBrowserForm
+              models={models}
+              busy={busy}
+              failure={null}
+              target={target}
+              servesCloud={cloud}
+              run={run}
+              onClose={onClose}
+            />
           )}
         </div>
       )}
@@ -660,7 +690,7 @@ function LocalSignInForm({
   // agy isn't on this Mac yet: Connect installs it first (Leo, 2026-11-30: "cmux needs to be able to install
   // agy for you in its either model picker or settings Model or both"). The host runs Google's installer,
   // then agy's sign-in, in one terminal tab.
-  const harnesses = useSettingsState().harnesses;
+  const harnesses = useSettingsSelector((state) => state.harnesses);
   const installsFirst =
     isGoogleSignIn(signIn) &&
     !!harnesses &&
@@ -678,19 +708,13 @@ function LocalSignInForm({
   });
   const googleInPlace =
     isGoogleSignIn(signIn) &&
-    !target &&
     accountSignIn.inPlace &&
     !!harnesses?.harnesses.some((row) => row.id === MAC_GOOGLE_SIGN_IN_HARNESS && !row.problem);
   const start = async () => {
     if (busy || starting.current) return;
     if (googleInPlace) {
       setFailure(null);
-      accountSignIn.begin("antigravity", null, () => {
-        void store.runHarnesses({ action: "signIn", id: MAC_GOOGLE_SIGN_IN_HARNESS }).then((reply) => {
-          if (!reply.ok) setFailure(userMessage(reply.error, SETTINGS_SENTENCES));
-          else onClose();
-        });
-      });
+      accountSignIn.begin("antigravity", target ?? null, () => setFailure(userMessage(null, SETTINGS_SENTENCES)));
       return;
     }
     starting.current = true;
@@ -698,7 +722,7 @@ function LocalSignInForm({
     setWaiting(true);
     setFailure(null);
     try {
-      if (isGoogleSignIn(signIn)) {
+      if (isGoogleSignIn(signIn) && !target) {
         // agy's own Google sign-in in a terminal tab (acpmux `harness login`), never `reauth`: the
         // Accounts list knows no "antigravity", so that answered "Something went wrong" every time.
         const reply = await store.runHarnesses({ action: "signIn", id: MAC_GOOGLE_SIGN_IN_HARNESS });

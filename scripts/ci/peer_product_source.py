@@ -48,6 +48,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's 
 import node_product_cache as cache  # noqa: E402
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
+from ci_process_tree import run_bounded  # noqa: E402
 
 MAX_PEERS = 8
 MAX_OBJECT_BYTES = 20 * 1024**3
@@ -521,6 +522,25 @@ def lan_helper(env=os.environ, helper: Path = LAN_FETCH_HELPER) -> Path | None:
     return helper
 
 
+def _lan_miss_detail(output: str, digest: str) -> str:
+    """Report only known helper outcomes for this lookup. Never echo helper text into Actions."""
+    for line in reversed(output.splitlines()):
+        try:
+            record = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if (not isinstance(record, dict) or record.get("verb") != "product"
+                or record.get("sha256") != digest):
+            continue
+        if record.get("reason") == "no mesh config":
+            return "no mesh config"
+        peers = record.get("peers")
+        if record.get("reason") == "no peer has it" and type(peers) is int and 1 <= peers <= 16:
+            # Transport failures also count as misses. No offer does not prove the object was absent.
+            return f"no offer from configured peers (count={peers})"
+    return ""
+
+
 def lan_fetch_exact(
     identity: cache.Identity,
     destination: Path,
@@ -555,7 +575,7 @@ def lan_fetch_exact(
             obj = staging / cache.ARCHIVE_NAME
             env = {"PATH": "/usr/bin:/bin", "HOME": pwd.getpwuid(os.getuid()).pw_dir, "LANG": "C"}
             try:
-                proc = subprocess.run(
+                proc = run_bounded(
                     [str(helper), "product", identity.archive_digest, str(obj),
                      "--max-bytes", str(MAX_OBJECT_BYTES)],
                     stdin=subprocess.DEVNULL,
@@ -569,6 +589,10 @@ def lan_fetch_exact(
             elapsed = time.monotonic() - started
             if proc.returncode != 0:
                 status = "miss" if proc.returncode == 3 else "error"
+                if proc.returncode == 3:
+                    detail = _lan_miss_detail(proc.stdout, identity.archive_digest)
+                    if detail:
+                        miss["miss_detail"] = detail
                 return {**miss, "lan_status": status, "lan_seconds": round(elapsed, 6)}
             info = obj.lstat()
             # One link, checked before hashing: a helper that kept another name for the file

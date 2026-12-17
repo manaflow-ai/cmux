@@ -49,7 +49,9 @@ fn params_of(file: &routes::RouteFile) -> Value {
 }
 
 fn is_builtin_route_id(id: &str) -> bool {
-    id == routes::CODEX_LOGIN_ROUTE_ID || id == routes::CLAUDE_LOGIN_ROUTE_ID
+    id == routes::CODEX_LOGIN_ROUTE_ID
+        || id == routes::CLAUDE_LOGIN_ROUTE_ID
+        || id == routes::ANTIGRAVITY_LOGIN_ROUTE_ID
 }
 
 fn enrich_route_view(
@@ -69,10 +71,21 @@ fn enrich_route_view(
         routes::RouteKind::DirectSubscription => {
             if let Some(home) = route.file.account_home.as_deref() {
                 let path = Path::new(home);
-                let login = if route.serves("codex") && !route.serves("claude") {
+                let login = if route.serves("codex")
+                    && !route.serves("claude")
+                    && !route.serves("antigravity")
+                {
                     Some(super::accounts::codex_login(path))
-                } else if route.serves("claude") && !route.serves("codex") {
+                } else if route.serves("claude")
+                    && !route.serves("codex")
+                    && !route.serves("antigravity")
+                {
                     Some(super::accounts::claude_login(Some(path)))
+                } else if route.serves("antigravity")
+                    && !route.serves("codex")
+                    && !route.serves("claude")
+                {
+                    Some(super::accounts::antigravity_login(Some(path)))
                 } else {
                     None
                 };
@@ -102,7 +115,7 @@ fn enrich_route_view(
         }
         routes::RouteKind::ClaudeToken => {
             let signed_in = route.file.secret.is_some()
-                && !route.file.claude_token_expires_at.is_some_and(|exp| now_secs >= exp);
+                && route.file.claude_token_expires_at.is_none_or(|exp| now_secs < exp);
             obj.insert("signedIn".into(), json!(signed_in));
         }
         routes::RouteKind::DirectApiKey => {
@@ -244,15 +257,24 @@ pub(super) async fn handle(
                 // The CLIs' own sign-ins (Antigravity, ...) beside Claude's and Codex's: signed in,
                 // with the email Settings shows, so the picker never falls back to "CLI login".
                 if let Some(builtins) = reply.get_mut("builtins").and_then(Value::as_object_mut) {
+                    let bindings = routes::bindings(&state);
                     for (family, email) in super::connections::native_builtins(&config) {
                         let mut entry = serde_json::Map::new();
-                        entry.insert("enabled".into(), json!(true));
+                        let enabled = if family == "antigravity" {
+                            super::accounts::antigravity_login_enabled(&bindings)
+                        } else {
+                            true
+                        };
+                        entry.insert("enabled".into(), json!(enabled));
                         entry.insert("signedIn".into(), json!(true));
                         if let Some(email) = email {
                             entry.insert("email".into(), json!(email));
                         }
                         builtins.entry(family).or_insert(Value::Object(entry));
                     }
+                    // An added route can make the harness ready even after its native login is gone.
+                    // Do not infer another signed-in CLI account from that route's health.
+                    builtins.entry("antigravity").or_insert_with(|| json!({"signedIn": false}));
                 }
                 reply
             })
@@ -410,14 +432,36 @@ mod tests {
         .unwrap();
         routes::add(Some(&dir), "claude-work", &work_file, false).unwrap();
 
+        // Added Antigravity subscription route with isolated oauth token.
+        let agy_home = root.path().join("antigravity-work");
+        std::fs::create_dir_all(agy_home.join("antigravity-cli")).unwrap();
+        std::fs::write(
+            agy_home.join("antigravity-cli/antigravity-oauth-token"),
+            r#"{"token":{"access_token":"x"},"id_token_email":"agy-work@cmux.dev"}"#,
+        )
+        .unwrap();
+        let agy_file = routes::file_from_json(&json!({
+            "kind": "direct-subscription",
+            "families": ["antigravity"],
+            "name": "Antigravity Work",
+            "accountHome": agy_home.display().to_string(),
+        }))
+        .unwrap();
+        routes::add(Some(&dir), "antigravity-work", &agy_file, false).unwrap();
+
         let reply = list_response(Some(&dir), &state, None);
         let listed = reply["routes"].as_array().unwrap();
         assert!(!listed.iter().any(|r| r["id"] == routes::CODEX_LOGIN_ROUTE_ID), "{reply}");
         assert!(!listed.iter().any(|r| r["id"] == routes::CLAUDE_LOGIN_ROUTE_ID), "{reply}");
+        assert!(!listed.iter().any(|r| r["id"] == routes::ANTIGRAVITY_LOGIN_ROUTE_ID), "{reply}");
         let work = listed.iter().find(|r| r["id"] == "claude-work").expect("claude-work");
         assert_eq!(work["enabled"], true);
         assert_eq!(work["signedIn"], true);
         assert_eq!(work["email"], "work@cmux.dev");
+        let agy = listed.iter().find(|r| r["id"] == "antigravity-work").expect("antigravity-work");
+        assert_eq!(agy["enabled"], true);
+        assert_eq!(agy["signedIn"], true);
+        assert_eq!(agy["email"], "agy-work@cmux.dev");
         assert_eq!(reply["builtins"]["codex"]["enabled"], false);
         assert!(reply["builtins"]["claude"]["enabled"].is_boolean());
     }

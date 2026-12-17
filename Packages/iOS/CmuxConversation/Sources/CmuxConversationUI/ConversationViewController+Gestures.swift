@@ -24,19 +24,22 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
         pressTimeout.delegate = self
         collectionView.addGestureRecognizer(pressTimeout)
 
-        // Double-tap on a bubble: the tapback bar alone (Messages, iOS 26).
-        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
-        doubleTap.numberOfTapsRequired = 2
-        doubleTap.delegate = self
-        doubleTap.name = "conversation.doubleTap"
-        collectionView.addGestureRecognizer(doubleTap)
-
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.delegate = self
         tap.cancelsTouchesInView = false
-        // A tap on a bubble waits out a possible second tap; taps elsewhere
-        // never reach the double-tap recognizer, so they are not delayed.
-        tap.require(toFail: doubleTap)
+        // Double-tap on a bubble: the tapback bar alone (Messages, iOS 26). Only where
+        // tapbacks are offered (`ConversationFeatures.iOSTapbacks`); without it a tap on
+        // a bubble does not wait out a second one.
+        if ConversationFeatures.iOSTapbacks {
+            let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+            doubleTap.numberOfTapsRequired = 2
+            doubleTap.delegate = self
+            doubleTap.name = "conversation.doubleTap"
+            collectionView.addGestureRecognizer(doubleTap)
+            // A tap on a bubble waits out a possible second tap; taps elsewhere
+            // never reach the double-tap recognizer, so they are not delayed.
+            tap.require(toFail: doubleTap)
+        }
         collectionView.addGestureRecognizer(tap)
     }
 
@@ -112,7 +115,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
         let cells = collectionView.visibleCells.compactMap { $0 as? MessageCell }
             .sorted { $0.frame.minY < $1.frame.minY }
         let badges: [CGRect?] = cells.map { cell in
-            cell.reactionBadge.isHidden ? nil : cell.reactionBadge.convert(cell.reactionBadge.bounds, to: collectionView)
+            cell.reactionBadgeIfLoaded.flatMap { $0.isHidden ? nil : $0.convert($0.bounds, to: collectionView) }
         }
         return ConversationTapbackGeometry.badgeOwner(at: point, badges: badges).map { cells[$0] }
     }
@@ -256,7 +259,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             return
         }
         if let failed = cell.cellLayout?.failedBadgeFrame, failed.insetBy(dx: -10, dy: -10).contains(local) {
-            presentRetry(for: model)
+            presentRetry(for: model, sourceView: cell, sourceRect: failed)
             return
         }
         if let index = cell.imageViews.firstIndex(where: { !$0.isHidden && $0.bounds.contains($0.convert(point, from: collectionView)) }) {
@@ -329,7 +332,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
         return text.attribute(key, at: index, effectiveRange: nil) as? Value
     }
 
-    private func presentRetry(for model: MessageRowModel) {
+    private func presentRetry(for model: MessageRowModel, sourceView: UIView, sourceRect: CGRect) {
         let sheet = UIAlertController(
             title: model.message.isScheduled
                 ? String(localized: "conversation.sendLater.failedTryAgain", defaultValue: "Your scheduled message was not sent. Tap “Try Again” to schedule this message.", bundle: .module)
@@ -344,6 +347,8 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             self?.store.discardFailed(rowID: model.rowID)
         })
         sheet.addAction(UIAlertAction(title: String(localized: "conversation.retry.cancel", defaultValue: "Cancel", bundle: .module), style: .cancel))
+        sheet.popoverPresentationController?.sourceView = sourceView
+        sheet.popoverPresentationController?.sourceRect = sourceRect
         present(sheet, animated: true)
     }
 

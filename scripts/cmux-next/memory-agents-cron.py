@@ -94,6 +94,9 @@ BREAKDOWN_PREFIX = "memory.app_agents.breakdown."
 GPU_ROW = "memory.app_agents.idle_gpu_device_pct"
 DISK_ROW = "memory.app_agents.idle_disk_write_mb_per_h"
 IDLE_COVERAGE_ROW = BREAKDOWN_PREFIX + "idle_gpu_disk_settled_windows"
+# The scored windows' shortest length in seconds: NOW (cmuxterm-hq now_benches) scores a capture only with this row at
+# GOAL_WINDOW_S or more, so a capture from a cron that ran short windows reads "too short to score", not a value.
+IDLE_WINDOW_ROW = BREAKDOWN_PREFIX + "idle_gpu_disk_window_s"
 IDLE_GOAL_WORKSPACES = 11  # the launch workspace plus ten agent chats
 IDLE_GOAL_LABELS = {"settled-launch": 1, f"settled-{IDLE_GOAL_WORKSPACES}": IDLE_GOAL_WORKSPACES}
 GPU_FLOOR_PCT = 1.0  # ioreg's Device Utilization % is a whole number: one step of it is noise, not a regression
@@ -167,6 +170,12 @@ def gpu_pct(summary: dict) -> float | None:
     return None
 
 
+# The shortest settled window the goal scores. The disk side's target is 1 MB/h, and a window resolves only whole
+# page-cache flushes: one 64 KiB write in a 30 s window reads 7.9 MB/h, so 30 s windows of the same commit read from
+# 0 to 37x (e4d6c700 and 6de5e715). 600 s resolves 0.39 MB/h per flush, under the target.
+GOAL_WINDOW_S = 600
+
+
 def scored_idle_windows(report: dict, base: float | None) -> list[tuple[str, float, float]]:
     """The required settled windows' (label, incremental GPU %, physical MB/h), or none for partial coverage."""
     if base is None or engine_missing(report):
@@ -180,7 +189,7 @@ def scored_idle_windows(report: dict, base: float | None) -> list[tuple[str, flo
         seconds = s["measure_s"]
         processes = s.get("processes") or []
         writes = [p.get("disk_write_bytes") for p in processes]
-        if (gpu is None or type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0
+        if (gpu is None or type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < GOAL_WINDOW_S
                 or s.get("disk_write_unmeasured_pids") != []
                 or not any(p.get("kind") == "app" for p in processes)
                 or not any(str(p.get("kind", "")).startswith("cef-") for p in processes)
@@ -188,6 +197,48 @@ def scored_idle_windows(report: dict, base: float | None) -> list[tuple[str, flo
             continue
         scored.append((label, max(round(gpu - base, 2), 0.0), sum(writes) * 3600 / seconds / 1_000_000))
     return scored if sorted(label for label, _, _ in scored) == sorted(IDLE_GOAL_LABELS) else []
+
+
+def score_refusal(report: dict, base: float | None) -> list[str]:
+    """The strict settled-window gates that kept the goal rows from being written (pure).
+
+    Diagnostics rows deliberately survive a partial capture, but before this list a run that
+    produced those rows only said "settled windows unrecorded". Keep the scorer strict and
+    expose each refused input in the part report so the next fleet run names the source failure.
+    """
+    reasons = []
+    if base is None:
+        reasons.append("missing valid no-app GPU baseline")
+    engine = engine_missing(report)
+    if engine:
+        reasons.append("no Chromium app/CEF engine")
+    samples = [s for s in report.get("samples") or [] if isinstance(s, dict)]
+    for label, expected_workspaces in IDLE_GOAL_LABELS.items():
+        matches = [s for s in samples if s.get("label") == label]
+        if not matches:
+            reasons.append(f"{label}: missing settled sample")
+            continue
+        sample = matches[-1]
+        if sample.get("workspaces") != expected_workspaces:
+            reasons.append(f"{label}: expected {expected_workspaces} workspaces, got {sample.get('workspaces')!r}")
+        if sample.get("pane_failures") != 0:
+            reasons.append(f"{label}: pane failures {sample.get('pane_failures')!r}")
+        if gpu_pct(sample.get("gpu") or {}) is None:
+            reasons.append(f"{label}: missing or invalid GPU sample")
+        seconds = sample.get("measure_s")
+        if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < GOAL_WINDOW_S:
+            reasons.append(f"{label}: measure_s {seconds!r} is below {GOAL_WINDOW_S} s or invalid")
+        if sample.get("disk_write_unmeasured_pids") != []:
+            reasons.append(f"{label}: disk write attribution incomplete")
+        processes = sample.get("processes") or []
+        if not any(p.get("kind") == "app" for p in processes if isinstance(p, dict)):
+            reasons.append(f"{label}: app process missing")
+        if not any(str(p.get("kind", "")).startswith("cef-") for p in processes if isinstance(p, dict)):
+            reasons.append(f"{label}: CEF process missing")
+        writes = [p.get("disk_write_bytes") for p in processes if isinstance(p, dict)]
+        if any(type(value) is not int or value < 0 for value in writes):
+            reasons.append(f"{label}: disk write counter missing or invalid")
+    return reasons
 
 
 def idle_rows(report: dict, *, score: bool = True) -> list[dict]:
@@ -241,6 +292,9 @@ def idle_rows(report: dict, *, score: bool = True) -> list[dict]:
             rows.append({"name": name, "p50": worst[index], "p95": worst[index], "unit": unit, "floor": floor,
                          "window": worst[0]})
         rows.append({"name": IDLE_COVERAGE_ROW, "p50": len(scored), "p95": len(scored), "unit": "windows"})
+        shortest = min(s["measure_s"] for s in idle_windows(report, "settled") if s.get("label") in IDLE_GOAL_LABELS
+                       and s.get("workspaces") == IDLE_GOAL_LABELS[s["label"]])
+        rows.append({"name": IDLE_WINDOW_ROW, "p50": shortest, "p95": shortest, "unit": "s"})
     return rows
 KIND_FLOOR_MB = 1.0  # kinds under this at every sample fold into "other": a row each would only be noise
 
@@ -412,6 +466,11 @@ def launch_gates(env_args: list[str]) -> dict:
     return values
 
 
+def bench_env(environ) -> dict:
+    """The bench's environment: this one, with the per-window writer trace on unless the caller set it."""
+    return {**environ, "CMUX_BENCH_FS_USAGE": environ.get("CMUX_BENCH_FS_USAGE", "1")}
+
+
 def bench_cmd(args: argparse.Namespace, raw: str) -> list[str]:
     """bench_memory.py's command for this part (pure). The empty app process's own split (--app-vm) is on unless
     --no-app-vm: the app process is the largest kind of the empty app (ram-baseline, CMUX-571), and only a stored
@@ -424,6 +483,8 @@ def bench_cmd(args: argparse.Namespace, raw: str) -> list[str]:
            "--measure", args.measure, "--top", "8", "--js-heap", "--gpu", "--out", raw]
     if float(args.settled_at or 0) > 0:
         cmd += ["--settled-at", args.settled_at]
+        if float(getattr(args, "settled_measure", 0) or 0) > 0:
+            cmd += ["--settled-measure", args.settled_measure]
     if not args.no_app_vm or args.app_vm_stacks:
         cmd.append("--app-vm")
     if args.app_vm_stacks:
@@ -480,6 +541,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--measure", default="30")
     parser.add_argument("--settled-at", default="150",
                         help="the second sample, seconds after the launch and the last open (0: none)")
+    parser.add_argument("--settled-measure", default=str(GOAL_WINDOW_S),
+                        help="the settled samples' window in seconds (bench_memory --settled-measure); the goal scores "
+                             f"only windows of at least {GOAL_WINDOW_S} s")
     parser.add_argument("--no-app-vm", action="store_true",
                         help="skip bench_memory --app-vm (by default every run stores the empty app process's vmmap "
                              "summary, footprint and heap in report.json app_vm)")
@@ -515,7 +579,10 @@ def main(argv: list[str] | None = None) -> int:
     except FileNotFoundError:
         pass
     cmd = bench_cmd(args, raw)
-    status = subprocess.run(cmd, cwd=ROOT).returncode
+    # fs_usage over each measured window (bench_memory FsUsage; it records why when the host denies `sudo -n`): the
+    # settled windows' disk is the goal's number, and a write whose file moves no mtime (unlinked, mapped, a page-out)
+    # left files_written empty while the app wrote 35 MB/h over 600 s (step 844cc0d9).
+    status = subprocess.run(cmd, cwd=ROOT, env=bench_env(os.environ)).returncode
     try:
         with open(raw) as f:
             report = json.load(f)
@@ -561,6 +628,10 @@ def main(argv: list[str] | None = None) -> int:
     engine = engine_missing(report)
     if engine:
         missing.append(engine)
+    if not (launch_off or app_off) and report.get("samples") and not any(
+            r["name"] in (GPU_ROW, DISK_ROW) for r in rows):
+        missing.extend(f"idle-gpu-disk score: {reason}" for reason in score_refusal(
+            report, gpu_pct(report.get("gpu_no_app") or {})))
     out["chats"] = chat_counts(memory_report, args.agents)
     for c in out["chats"]:
         n = c["expected"]
