@@ -105,6 +105,7 @@ public struct WindowDockActions {
         // or hides where the person is, cmux staying behind. Else cmux comes forward; a Chief already showing there
         // takes the keys, else Show/Hide Chief runs (it hides the panel only when cmux was in front).
         registry.bindEffect("home.showHideChiefFromAnyApp") { invocation in
+            if host.chiefOff { return .refused(RefusalStrings.chiefOff) } // Terminal-First: the global key never brings Chief back
             if !host.chiefHomeIsClassic, let frame = host.dockFrame(invocation), frame.frameChiefPanel.dockedEdge == nil,
                frame.toggleChiefPanel() { return .done }
             let wasBehind = host.chiefBringAppForward()
@@ -150,6 +151,7 @@ public struct WindowDockActions {
     /// has no Home workspace: Go to Home runs instead.
     private static func openChiefDock(in frame: any WindowDockFrame, _ host: any WindowDockHost, _ registry: ActionRegistry,
                                       origin: ActionOrigin) -> ActionEffect {
+        guard !host.chiefOff else { return .refused(RefusalStrings.chiefOff) } // Terminal-First (`app.terminalFirst`)
         guard !host.chiefHomeIsClassic else {
             return host.chiefShowHome() ? .done : .refused(RefusalStrings.chiefDockUnavailable, quiet: true)
         }

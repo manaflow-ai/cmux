@@ -137,8 +137,9 @@ extension AppActions {
     /// (`NewWorkspaceFocus`). Rust decides each of these (`NewWorkspaceDecision`).
     private static func newWorkspace(_ services: AppServices, _ invocation: ActionInvocation) {
         SidebarNewRowTimer.shared.pressed() // debug.new_workspace times the row from here
-        var spawn = WorkspaceSpawn(invocation)
         let windows = services.windows
+        // Terminal-First before the decision, so its key hold is the terminal's, not a page's that never comes.
+        var spawn = windows.terminalFirst(WorkspaceSpawn(invocation))
         let sourceID = invocation.target.flatMap { $0.kind == .window ? $0.id : nil }
         let sourceWindow = sourceID.flatMap(windows.controller(for:)) ?? windows.active
         let hasOpenWindow = !windows.registry.value.openWindows.isEmpty

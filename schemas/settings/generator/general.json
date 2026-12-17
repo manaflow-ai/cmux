@@ -4,6 +4,7 @@
   "type": "GeneralSettingsSchema",
   "lists": {
     "language": ["language", null],
+    "workStyle": ["workStyle", null],
     "history": ["history", null],
     "window": ["window", null],
     "quitting": ["quitting", null],

@@ -661,6 +661,138 @@
         }
       }
     },
+    "handlers.refusal.chiefOff": {
+      "comment": "Refusal: Show/Hide Chief or a global Chief key while Chief is off (Settings > General > Work Style > Terminal-First).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief ist aus, weil cmux auf „Terminal zuerst“ steht. Schalte ihn unter Einstellungen > Allgemein > Arbeitsweise ein."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief está desactivado porque cmux está en Terminal primero. Actívalo en Ajustes > General > Forma de trabajar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux がターミナル優先のため、Chief はオフです。設定 > 一般 > 作業スタイルでオンにできます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 处于终端优先模式，所以 Chief 已关闭。可在 设置 > 通用 > 工作方式 中开启。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style."
+          }
+        }
+      }
+    },
     "handlers.refusal.chiefNotDocked": {
       "comment": "Refusal: Undock Chief while this window's Chief panel is not docked.",
       "extractionState": "manual",

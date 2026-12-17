@@ -244,6 +244,7 @@ final class HomeService {
             if self?.settleNotice != text { self?.settleNotice = text }
         }
         watchReplies()
+        brain.followOff { [weak self] in self?.chiefOff ?? false } // before the owner connects: a Chief turned off never starts
         DebugTimings.markLaunch("home.chief_owner_start"); chief.start(debugTunablesFile: services.debugSettings.fileURL)
         let local = services.machines.local
         let auth = services.cloud.auth
@@ -302,6 +303,10 @@ final class HomeService {
             }
         }
     }
+
+    /// Chief off (`app.terminalFirst`, Settings > General > Work Style): no brain host, and nothing opens Home or a
+    /// Chief chat for the person (launch landing, Meet Chief, Cmd-I, the any-app Chief keys). Read live.
+    var chiefOff: Bool { services.settings?.snapshot.terminalFirst ?? TerminalFirstSetting.fallback }
 
     /// The Chief owner's connection, while it serves conversations.
     var connection: DaemonConnection? { isAvailable ? chief.connection : nil }

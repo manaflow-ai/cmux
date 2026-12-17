@@ -8,8 +8,10 @@ import UniformTypeIdentifiers
 /// The Make cmux Yours step's source over the app's settings owner (cmux#48416). Each pick is the
 /// person's own write, made at once so the window behind shows it, as ONE publish of the settings
 /// file with its linked edits (`SettingsController.setSettings`): the window never shows a half-done look.
-/// - how they work: `tabs.newTabTemplate` `terminal` for terminal-first (a person's Cmd-T then opens a
-///   terminal, cmux-window-rules `tabs::new_tab_kind`), removed for GUI-first (the New Tab page);
+/// - how they work: `app.terminalFirst` for Terminal-First (Chief off; new workspaces, windows and tabs open a
+///   terminal: ``TerminalFirstSetting``), removed for Agent-First, which also takes away a `terminal` New Tab
+///   template, so Agent-First is the New Tab page again. The page's own `tabs.newTabTemplate` `terminal` write
+///   (its walk, the Terminal-first setup) lands as `app.terminalFirst` (``workStyleWrites(_:)``);
 /// - density: `appearance.density` (a built-in ends a custom density; the reload applies the tokens);
 /// - background: `appearance.background`, removed for none;
 /// - its Opacity and Material: `appearance.backgroundOpacity` and `appearance.backgroundBlur`, the
@@ -43,7 +45,7 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
 
     /// Every path a pick writes, as the step offers them.
     nonisolated static let pickPaths: [[String]] = [
-        NewTabTemplate.configPath, ChromeStyleSetting.configPath, DensitySetting.configPath, InterfaceSizeSetting.configPath,
+        TerminalFirstSetting.configPath, NewTabTemplate.configPath, ChromeStyleSetting.configPath, DensitySetting.configPath, InterfaceSizeSetting.configPath,
         BackdropSelectionSetting.configPath, WindowBackgroundSetting.opacityPath, WindowBackgroundSetting.materialPath, newChatsInPath,
     ]
     /// `agentPane.newChatsIn` (Settings > Start New Chats In).
@@ -119,7 +121,7 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
         let background = snapshot.root.value(at: ["appearance", "background"])?.stringValue
         let runIn = snapshot.root.value(at: Self.newChatsInPath)?.stringValue
         let textSize = snapshot.root.value(at: InterfaceSizeSetting.configPath)?.doubleValue
-        return FirstRunChoices(workStyle: template == "terminal" ? .terminal : .gui,
+        return FirstRunChoices(workStyle: snapshot.terminalFirst || template == "terminal" ? .terminal : .gui,
                                density: Self.density(snapshot.density),
                                background: background == "none" ? nil : background,
                                opacity: snapshot.windowBackground.opacity,
@@ -171,7 +173,7 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
     public func apply(_ new: FirstRunChoices, from old: FirstRunChoices) {
         if new.workStyle != old.workStyle { pickedWorkStyle = new.workStyle }
         var writes: [(path: [String], value: JSONValue?)] = []
-        if new.workStyle != old.workStyle { writes.append((NewTabTemplate.configPath, new.workStyle == .terminal ? .string("terminal") : nil)) }
+        if new.workStyle != old.workStyle { writes += Self.workStyleWrites(new.workStyle, template: settings()?.snapshot.newTabTemplate) }
         if new.chromeStyle != old.chromeStyle { writes.append((ChromeStyleSetting.configPath, ChromeStyleSetting.fileValue(new.chromeStyle))) }
         if new.density != old.density { writes.append((DensitySetting.configPath, .string(new.density))) }
         if new.textSize != old.textSize { writes.append((InterfaceSizeSetting.configPath, new.textSize.map(JSONValue.number))) }
@@ -205,11 +207,26 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
         // A setup's paths only while `experiments.setupShelf` is on (off by default).
         let allowed = Set(Self.pickPaths + Self.walkPaths + (setupShelf() ? Self.setupPaths : []))
         guard writes.allSatisfy({ allowed.contains($0.path) }) else { return false }
+        var batch = writes.map { (path: $0.path, value: $0.value) }
         if let template = writes.last(where: { $0.path == NewTabTemplate.configPath }) {
-            pickedWorkStyle = template.value?.stringValue == "terminal" ? .terminal : .gui
+            let style: WorkStyle = template.value?.stringValue == "terminal" ? .terminal : .gui
+            pickedWorkStyle = style
+            // The page's way to say Terminal-First is the template; the one setting says it (a `classic` or
+            // `minimal` pick keeps its template and ends Terminal-First).
+            batch.removeAll { $0.path == NewTabTemplate.configPath || $0.path == TerminalFirstSetting.configPath }
+            batch += style == .terminal ? Self.workStyleWrites(.terminal, template: nil) : [(TerminalFirstSetting.configPath, nil), (NewTabTemplate.configPath, template.value)]
         }
-        enqueue(writes.map { (path: $0.path, value: $0.value) })
+        enqueue(batch)
         return true
+    }
+
+    /// The writes of a way to work: Terminal-First is `app.terminalFirst` on; Agent-First removes it and a `terminal`
+    /// New Tab template (`template`, saved by an earlier Terminal-First pick), so a new tab is the New Tab page again.
+    nonisolated static func workStyleWrites(_ style: WorkStyle, template: NewTabTemplate?) -> [(path: [String], value: JSONValue?)] {
+        switch style {
+        case .terminal: [(TerminalFirstSetting.configPath, .bool(true))]
+        case .gui: [(TerminalFirstSetting.configPath, nil)] + (template == .terminal ? [(NewTabTemplate.configPath, nil)] : [])
+        }
     }
 
     /// Queues `writes` as one batch, merged into a batch still waiting (the last value per path wins).

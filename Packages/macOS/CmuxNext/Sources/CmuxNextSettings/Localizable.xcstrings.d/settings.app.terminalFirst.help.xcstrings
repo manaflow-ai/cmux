@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.app.terminalFirst.help" : {
+      "comment" : "Settings > General > Work Style: what Terminal-First does. Chief is the product name of the cmux orchestrator agent; keep it untranslated.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chief stays off. New workspaces, windows and tabs open a terminal, and splits keep the terminal."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chief stays off. New workspaces, windows and tabs open a terminal, and splits keep the terminal."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chief stays off. New workspaces, windows and tabs open a terminal, and splits keep the terminal."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief bleibt aus. Neue Workspaces, Fenster und Tabs öffnen ein Terminal, und Teilungen behalten das Terminal."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief stays off. New workspaces, windows and tabs open a terminal, and splits keep the terminal."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief queda desactivado. Los nuevos espacios de trabajo, ventanas y pestañas abren una terminal, y las divisiones mantienen la terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief reste désactivé. Les nouveaux espaces de travail, fenêtres et onglets ouvrent un terminal, et les divisions gardent le terminal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chief stays off. New workspaces, windows and tabs open a terminal, and splits keep the terminal."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief はオフのままです。新しいワークスペース、ウィンドウ、タブはターミナルを開き、分割してもターミナルのままです。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chief stays off. New workspaces, windows and tabs open a terminal, and splits keep the terminal."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief가 꺼진 상태로 유지됩니다. 새 워크스페이스, 창, 탭은 터미널을 열고 분할해도 터미널이 유지됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chief stays off. New workspaces, windows and tabs open a terminal, and splits keep the terminal."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chief stays off. New workspaces, windows and tabs open a terminal, and splits keep the terminal."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Chief fica desligado. Novos espaços de trabalho, janelas e abas abrem um terminal, e as divisões mantêm o terminal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chief stays off. New workspaces, windows and tabs open a terminal, and splits keep the terminal."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chief stays off. New workspaces, windows and tabs open a terminal, and splits keep the terminal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chief stays off. New workspaces, windows and tabs open a terminal, and splits keep the terminal."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chief stays off. New workspaces, windows and tabs open a terminal, and splits keep the terminal."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chief stays off. New workspaces, windows and tabs open a terminal, and splits keep the terminal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief 保持关闭。新的工作区、窗口和标签页会打开终端，拆分后仍保留终端。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief 保持關閉。新的工作區、視窗和分頁會開啟終端機，分割後仍保留終端機。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

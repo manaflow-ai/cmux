@@ -302,20 +302,22 @@ final class WindowManager {
            let landing = document.windows.first(where: { $0.id == front }).flatMap({ WindowRules().launchLanding(front: $0, workspace: services.workspace(id:)) }) {
             if case let .workspace(id, pane, tab) = landing, controller.state.workspaceID != id || controller.content?.workspace.id != id {
                 if let pane, let tab { controller.state.selection.select(tab, in: pane) }; select(id, in: controller.state); controller.showWorkspace(requested: id)
-            } else if landing == .home(why: "unknownWorkspace") { controller.state.watchRestore(); WindowRules().landHomeWhenReady({ [weak self, weak controller] in .init(window: front, active: self?.active?.state.id, windowOpen: self?.registry.value.window(front)?.isOpen == true, homeReady: self?.services.home.homeWorkspace != nil, moved: controller?.state.awayFromRestore ?? true, movedSinceRestore: controller?.state.restoreWatch?.left ?? true) }) { [weak self] in if let self, let state = self.controller(for: $0)?.state { AppActions.showHome(self.services, in: state) } } } // Home once listed (`launch::pending_home`), in the saved front window
+            } else if landing == .home(why: "unknownWorkspace"), !services.home.chiefOff { // Terminal-First: never back onto Chief controller.state.watchRestore(); WindowRules().landHomeWhenReady({ [weak self, weak controller] in .init(window: front, active: self?.active?.state.id, windowOpen: self?.registry.value.window(front)?.isOpen == true, homeReady: self?.services.home.homeWorkspace != nil, moved: controller?.state.awayFromRestore ?? true, movedSinceRestore: controller?.state.restoreWatch?.left ?? true) }) { [weak self] in if let self, let state = self.controller(for: $0)?.state { AppActions.showHome(self.services, in: state) } } } // Home once listed (`launch::pending_home`), in the saved front window
         }
         // Classic cmux's session comes over once, after restore so the restored
         // registry never overwrites where its workspaces land.
         let onboarding = AppOnboardingServices(owner: services.onboarding)
         let isFirstRun = firstWorkspace != nil && document.windows.isEmpty // Meet Chief decides before Home's welcome:
-        services.onboarding.chief.begin(freshInstall: isFirstRun && ChiefIntroStore(defaults: .standard).welcomePending)
+        services.onboarding.chief.begin(freshInstall: isFirstRun && ChiefIntroStore(defaults: .standard).welcomePending && !services.home.chiefOff) // no Meet Chief when Chief is off
         if services.environment.immersiveOnboarding {
             services.onboarding.startImmersivePostRestore(firstWorkspace: firstWorkspace, onboarding: onboarding)
+            Task { await services.onboarding.askWorkStyle() } // after the walk: Agent-First or Terminal-First, once
         } else {
             Task {
                 let route = services.onboarding.firstRunRoute(isFirstRun: isFirstRun) // the card first: the migration asks on its cmux Classic row
                 await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
                 await services.onboarding.showFirstRunSteps(route, isFirstRun: isFirstRun)
+                await services.onboarding.askWorkStyle() // Agent-First or Terminal-First, once; before the first chat it decides
                 // A new person's first launch: a new agent chat, ready to type (cmux#48416).
                 await services.onboarding.openFirstChat(isFirstRun: isFirstRun)
                 // Then, once per channel: `cmux` in Terminal that would not run this app.

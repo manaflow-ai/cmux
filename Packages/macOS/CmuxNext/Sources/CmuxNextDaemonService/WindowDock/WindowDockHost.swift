@@ -31,6 +31,8 @@ public protocol WindowDockHost: AnyObject {
     var chiefDockOpensBeside: Bool { get }
     /// Whether Home is classic (a top page, no Home workspace to dock).
     var chiefHomeIsClassic: Bool { get }
+    /// Whether the person turned Chief off (`app.terminalFirst`): Show/Hide Chief and the any-app Chief keys refuse.
+    var chiefOff: Bool { get }
     /// `WorkspaceModel.id` of window `windowID`'s Home; nil when it has none yet.
     func chiefHome(in windowID: String) -> String?
     /// Makes window `windowID`'s Home (one daemon round trip); its id, nil on failure.

@@ -186,6 +186,7 @@ app.sendAnonymousTelemetry
 app.shortcutLayout
 app.showMenuBarIcon
 app.startAgentGlobalHotKey
+app.terminalFirst
 app.uiScale
 app.warnBeforeClosingAgentSession
 app.warnBeforeClosingTab

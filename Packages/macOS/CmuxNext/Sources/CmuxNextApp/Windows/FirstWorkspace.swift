@@ -6,7 +6,8 @@ import CmuxNextHomeEngine
 /// the user's own. The launch rule decides (cmux-window-rules `launch::fresh_landing`, through
 /// `FirstWorkspaceLanding.opens`): Home, the Chief's workspace, as the front door (Leo 2026-10-19:
 /// "The Chief as the front door is a pretty nice onboarding"), or a New Tab workspace under classic
-/// Home, which has no Home workspace.
+/// Home, which has no Home workspace, and with Chief off (`app.terminalFirst`), where it is a terminal
+/// (``WindowManager/startWorkspace(_:on:into:frame:)``): Terminal-First never lands on Chief.
 @MainActor
 struct FirstWorkspaceLaunch {
     let manager: WindowManager
@@ -19,7 +20,7 @@ struct FirstWorkspaceLaunch {
         let home = manager.services.home, store = manager.services.daemon.store, local = manager.services.machines.local
         let opens = await FirstWorkspaceLanding().opens({
             home.ensure.freshFacts(emptyTree: store.workspaces.needsFirstWorkspace(leftover: leftover, home: home.homeWorkspaceID),
-                                   classicHome: home.dock.isClassic, homeEnsured: home.homeWorkspaceID != nil,
+                                   classicHome: home.dock.isClassic || home.chiefOff, homeEnsured: home.homeWorkspaceID != nil,
                                    homeListed: home.homeWorkspace != nil, canEnsure: local.supports(DaemonCapability.workspaceKind.rawValue))
         }, listed: { home.homeWorkspace?.id })
         switch opens {

@@ -213,6 +213,14 @@ final class OnboardingService {
         }
     }
 
+    /// The launch's one-time Agent-First or Terminal-First question (``WorkStyleAsk``: first run or the first launch after
+    /// the update that brought it), after any immersive walk; Terminal-First ends a Meet Chief that started.
+    func askWorkStyle() async {
+        await untilImmersiveOnboardingFinished()
+        let style = await WorkStyleAsk.askOnce(settings: services.settings, launchAsks: services.environment.launchSteps != .none, in: services.windows.active?.window)
+        if style == .terminal, chief.shows { chief.finish() }
+    }
+
     /// A new person's first launch opens a new agent chat, composer ready, in its own workspace (cmux#48416), after any tool window closes; none over a top page or for terminal-first.
     @discardableResult
     func openFirstChat(isFirstRun: Bool, defaults: UserDefaults = .standard) async -> String? {

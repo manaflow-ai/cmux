@@ -37,6 +37,10 @@ public final class ChiefBrainKeeper {
     /// which adopts this Mac's build homes and moves its acpmux.
     private(set) var watch: ChiefBrainWatch?
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "home")
+    /// Chief is off (`app.terminalFirst`, ``followOff(_:)``): no ask, connect or chat starts the host.
+    private var isOff: @MainActor @Sendable () -> Bool = { false }
+    /// Follows ``isOff`` (``followOff(_:)``).
+    private var offObservation: Task<Void, Never>?
 
     /// - Parameter watch: the watch to start from, in place of the one a start would make. Only a
     ///   test passes one; the app always starts with none.
@@ -57,6 +61,7 @@ public final class ChiefBrainKeeper {
     /// does not.
     @discardableResult
     public func ensure(asked: Bool) -> Bool {
+        guard !isOff() else { return false }
         let reply: HomeRules.KeeperEnsureReply? = try? HomeRules.chiefBrain(
             "keeper_ensure", HomeRules.KeeperEnsureRequest(asked: asked, keeper: view()))
         return reply.map(run) ?? false
@@ -68,6 +73,7 @@ public final class ChiefBrainKeeper {
     /// this app restarts it (`chief_brain.keeper_owner_connected`).
     @discardableResult
     public func ownerConnected(homeOpened: Bool) -> Bool {
+        guard !isOff() else { return false }
         // concurrency-allow: one small stat per owner connect
         let ranBefore = FileManager.default.fileExists(atPath: home.hostMemory.path)
         let reply: HomeRules.KeeperEnsureReply? = try? HomeRules.chiefBrain(
@@ -130,6 +136,7 @@ public final class ChiefBrainKeeper {
     /// or is starting. A watch that gave up (a host that kept dying) is armed again only by an
     /// ask, never by a chat's retries, which would relaunch a crashing host every few seconds.
     public func ensureForChat() -> Bool {
+        guard !isOff() else { return false }
         let reply: HomeRules.KeeperEnsureReply? = try? HomeRules.chiefBrain(
             "keeper_ensure_for_chat", HomeRules.KeeperRequest(keeper: view()))
         return reply.map(run) ?? false
@@ -142,6 +149,7 @@ public final class ChiefBrainKeeper {
     /// a page gets the same answer; the daemon starts every other Chief's
     /// brain on the same rule (cmux-tui chief_brains.rs `woken_by`).
     public func ask(after message: ConversationMessage, in summary: ConversationSummary?) {
+        guard !isOff() else { return }
         let participants = summary?.participants.map { HomeRules.ChiefBrainParticipant(id: $0.id, kind: $0.kind.rawValue) }
         let request = HomeRules.KeeperAskRequest(author: message.author, participants: participants, keeper: view())
         guard let reply: HomeRules.KeeperAskReply = try? HomeRules.chiefBrain("keeper_ask", request),
@@ -156,6 +164,35 @@ public final class ChiefBrainKeeper {
         self.watch = watch
     }
 
+    /// Follows the person's Chief switch (`app.terminalFirst`, Terminal-First): while `isOff` answers true no ask, owner
+    /// connect or chat starts the host; turning it off stops a running host (also one an earlier launch left), and
+    /// turning it back on starts it as an ask would. Event-driven: `isOff` is read under Observation.
+    public func followOff(_ isOff: @escaping @MainActor @Sendable () -> Bool) {
+        self.isOff = isOff
+        offObservation?.cancel()
+        // task-owner: lives as long as the keeper; event-driven (Observation)
+        offObservation = Task { [weak self] in
+            var wasOff = false
+            for await off in ObservationStream(isOff) where off != wasOff {
+                wasOff = off
+                guard let self else { return }
+                // Back on: the person's own ask (Settings, the launch choice), as Home opening is.
+                if off { await turnOff() } else { _ = ensure(asked: true) }
+            }
+        }
+    }
+
+    /// Chief turned off (`app.terminalFirst`): the watch goes first, so the host's exit is not restarted, then the
+    /// host that holds the home's lock gets SIGTERM. Nothing is left that a later ``ensure(asked:)`` must undo.
+    func turnOff() async {
+        watch?.stop()
+        watch = nil
+        if let pid = await ChiefHostStop.stop(home: home) {
+            logger.notice("chief off: stopped the brain host \(pid, privacy: .public)")
+        }
+        hostChanged?(nil)
+    }
+
     private func start() {
         guard !starting, let connection = connection() else { return }
         starting = true
@@ -164,7 +201,7 @@ public final class ChiefBrainKeeper {
             guard let self else { return }
             // The start is over either way: a later ask may start again.
             defer { starting = false }
-            guard let host = await resolveHost(connection) else { return }
+            guard let host = await resolveHost(connection), !isOff() else { return } // turned off meanwhile: no host
             watchHost(host, pid: await launch(host, connection: connection))
         }
     }
