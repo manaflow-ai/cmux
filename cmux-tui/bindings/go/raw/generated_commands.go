@@ -29535,7 +29535,7 @@ type SendRequest struct {
 	ExpectAgent      Presence[SendExpectAgent] `json:"-"`
 	ExpectForeground Presence[string]          `json:"-"`
 	Flow             Presence[uint64]          `json:"-"`
-	Key              Presence[string]          `json:"-"`
+	InputID          Presence[string]          `json:"-"`
 	Paste            *bool                     `json:"paste,omitempty"`
 	Submit           *bool                     `json:"submit,omitempty"`
 	Surface          Presence[ID]              `json:"-"`
@@ -29601,17 +29601,17 @@ func (value SendRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["flow"] = encodedField
 	}
-	if value.Key.IsAbsent() {
-		delete(object, "key")
-	} else if value.Key.IsNull() {
-		object["key"] = json.RawMessage("null")
+	if value.InputID.IsAbsent() {
+		delete(object, "input_id")
+	} else if value.InputID.IsNull() {
+		object["input_id"] = json.RawMessage("null")
 	} else {
-		fieldValue, _ := value.Key.Get()
+		fieldValue, _ := value.InputID.Get()
 		encodedField, err := json.Marshal(fieldValue)
 		if err != nil {
-			return nil, fmt.Errorf("encode SendRequest.Key: %w", err)
+			return nil, fmt.Errorf("encode SendRequest.InputID: %w", err)
 		}
-		object["key"] = encodedField
+		object["input_id"] = encodedField
 	}
 	if value.Surface.IsAbsent() {
 		delete(object, "surface")
@@ -29661,7 +29661,7 @@ func (value *SendRequest) UnmarshalJSON(data []byte) error {
 		ExpectAgent      Presence[SendExpectAgent] `json:"expect_agent"`
 		ExpectForeground Presence[string]          `json:"expect_foreground"`
 		Flow             Presence[uint64]          `json:"flow"`
-		Key              Presence[string]          `json:"key"`
+		InputID          Presence[string]          `json:"input_id"`
 		Paste            optionalNonNullJSON[bool] `json:"paste"`
 		Submit           optionalNonNullJSON[bool] `json:"submit"`
 		Surface          Presence[ID]              `json:"surface"`
@@ -29677,7 +29677,7 @@ func (value *SendRequest) UnmarshalJSON(data []byte) error {
 	decoded.ExpectAgent = fields.ExpectAgent
 	decoded.ExpectForeground = fields.ExpectForeground
 	decoded.Flow = fields.Flow
-	decoded.Key = fields.Key
+	decoded.InputID = fields.InputID
 	if fields.Paste.null {
 		return fmt.Errorf("decode SendRequest: non-nullable field paste is null")
 	}
@@ -29698,7 +29698,8 @@ func (value *SendRequest) UnmarshalJSON(data []byte) error {
 }
 
 type SendResult struct {
-	Queued *bool `json:"queued,omitempty"`
+	Duplicate *bool `json:"duplicate,omitempty"`
+	Queued    *bool `json:"queued,omitempty"`
 }
 
 func (value *SendResult) UnmarshalJSON(data []byte) error {
@@ -29706,13 +29707,20 @@ func (value *SendResult) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode SendResult: expected object")
 	}
 	var fields struct {
-		Queued optionalNonNullJSON[bool] `json:"queued"`
+		Duplicate optionalNonNullJSON[bool] `json:"duplicate"`
+		Queued    optionalNonNullJSON[bool] `json:"queued"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode SendResult: %w", err)
 	}
 	type wire SendResult
 	var decoded wire
+	if fields.Duplicate.null {
+		return fmt.Errorf("decode SendResult: non-nullable field duplicate is null")
+	}
+	if fields.Duplicate.set {
+		decoded.Duplicate = &fields.Duplicate.value
+	}
 	if fields.Queued.null {
 		return fmt.Errorf("decode SendResult: non-nullable field queued is null")
 	}

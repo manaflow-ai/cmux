@@ -23,11 +23,33 @@ TASK = re.compile(r"^(SwiftCompile|SwiftEmitModule|SwiftDriver|CompileC|Ld|Swift
                   r"\(in target '([^']+)' from project '([^']+)'\)", re.M)
 
 
+DRIVER_REASONS = {
+    "Incremental imports are disabled: Invalidating all nodes": "imports disabled",
+    "No fingerprint in swiftmodule: Invalidating all nodes": "no fingerprint",
+    "Could not read: Invalidating all nodes": "unreadable module",
+    "Invalidated externally; will queue": "externally queued",
+    "Incremental compilation has been disabled": "driver disabled",
+    "Missing an output; will queue": "missing output",
+}
+
+
 def tasks(xlog):
-    text = open(xlog, errors="replace").read()
     per = collections.Counter()
-    for kind, target, _project in TASK.findall(text):
-        per[(kind, target)] += 1
+    reasons = collections.Counter()
+    example = None
+    with open(xlog, errors="replace") as stream:
+        for line in stream:
+            task = TASK.match(line)
+            if task:
+                per[(task[1], task[2])] += 1
+            if "Incremental compilation" not in line:
+                continue
+            for marker, reason in DRIVER_REASONS.items():
+                if marker in line:
+                    reasons[reason] += 1
+                    if "Invalidating all nodes" in marker and "CmuxNextDesign.swiftmodule" in line and not example:
+                        example = line[line.index(marker):].strip()[:480]
+                    break
     kinds = collections.Counter()
     targets = collections.defaultdict(set)
     for (kind, target), c in per.items():
@@ -38,6 +60,10 @@ def tasks(xlog):
     swift = sorted(targets.get("SwiftCompile", set()) | targets.get("SwiftEmitModule", set()))
     if swift:
         print("debug_link   swift targets rebuilt (%d): %s" % (len(swift), " ".join(swift)))
+    print("debug_link   driver remarks: " + (", ".join("%s=%d" % item for item in sorted(reasons.items()))
+                                            or "no matching remarks"))
+    if example:
+        print("debug_link   design invalidation: " + example)
     return 0
 
 
