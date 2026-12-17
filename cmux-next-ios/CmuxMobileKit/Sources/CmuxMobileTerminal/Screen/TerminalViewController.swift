@@ -2215,7 +2215,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
               !replayGate.isReplaying, rebuild == nil, document != nil, viewportTop >= 0 else { return false }
         if output.pendingBytes > Self.readerHoldLimit {
             readerHoldSpent = true
-            readerHolding = false
             probeCount("reader-hold-spent")
             probeNote("output held for the reader is over \(Self.readerHoldLimit) bytes: it goes, and the oldest rows with it; \(probeTopRow)")
             return false
