@@ -3,7 +3,7 @@
 //! `ChromePlacementSetting`, `ChromeStyleSetting`, `FontSmoothingSetting`, `HomeServerSetting`,
 //! `DeviceHubSettings`, `HoverCardSettings`, `InterfaceScaleSetting`, `MenuLookSetting`,
 //! `MotionCategoriesSetting`, `NewTabTemplate`, `NowPlayingSettings`, `PaletteRankingSetting`,
-//! `PaletteScopePrefixes`, `QuitBehaviorSetting`, `ReducedBackgroundsSetting`, `RemoteLocalhostSetting`,
+//! `PaletteScopePrefixes`, `ReducedBackgroundsSetting`, `RemoteLocalhostSetting`,
 //! `ScreenshotsSettings`, `SessionSettings`, `SurfaceBackgroundSetting`, `TrustSettings`,
 //! `UpdatesSettings`, the window titlebar settings, `WorkspaceHibernationSettings`,
 //! `WorkspaceListSettings`, `AppearanceTuningSetting`, `AutoArchiveSettings`, `FeatureTipBudget`,
@@ -27,7 +27,7 @@ use crate::schema::{self, Kind, NumberRange, Row, Schema};
 use crate::value::value_at;
 
 /// The settings `custom.read` answers.
-pub const NAMES: [&str; 34] = [
+pub const NAMES: [&str; 33] = [
     "agent_mouse",
     "browser_passwords",
     "verification_autofill",
@@ -45,7 +45,6 @@ pub const NAMES: [&str; 34] = [
     "now_playing",
     "palette_ranking",
     "palette_scope_prefixes",
-    "quit_behavior",
     "reduced_backgrounds",
     "remote_localhost",
     "screenshots",
@@ -104,7 +103,6 @@ fn read(request: &Value) -> Result<Value, OpError> {
         "now_playing" => now_playing(&mut reader),
         "palette_ranking" => palette_ranking(&mut reader),
         "palette_scope_prefixes" => palette_scope_prefixes(&mut reader),
-        "quit_behavior" => quit_behavior(&mut reader),
         "reduced_backgrounds" => reader.flag("enabled", "ui.reducedBackgrounds"),
         "remote_localhost" => remote_localhost(&mut reader),
         "screenshots" => screenshots(&mut reader, home),
@@ -458,16 +456,6 @@ fn font_smoothing(read: &mut Read) {
         read.set("mode", json!("auto"));
     } else {
         read.choice("mode", key);
-    }
-}
-
-fn quit_behavior(read: &mut Read) {
-    let key = "app.quitBehavior";
-    // "end" was the first release's end-keep-layout; "ask" (the removed alert) reads as the default.
-    match read.at(key).and_then(Value::as_str) {
-        Some("end") => read.set("behavior", json!("end-keep-layout")),
-        Some("ask") => read.set("behavior", json!("keep")),
-        _ => read.choice("behavior", key),
     }
 }
 

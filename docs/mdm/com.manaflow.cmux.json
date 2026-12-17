@@ -1386,12 +1386,6 @@
       "title" : "Capture Screenshot to Chat from Any App",
       "type" : "boolean"
     },
-    "app.confirmQuit" : {
-      "default" : true,
-      "description" : "Ask before Cmd-Q ends agents or terminals.",
-      "title" : "Ask Before Quitting Ends Agents or Terminals",
-      "type" : "boolean"
-    },
     "app.globalHotKey" : {
       "default" : false,
       "description" : "Show/Hide All Windows (⌃⌥⌘.) works while another app is in front.",
@@ -1449,17 +1443,6 @@
         "zh-Hant"
       ],
       "title" : "Language",
-      "type" : "string"
-    },
-    "app.quitBehavior" : {
-      "default" : "keep",
-      "description" : "Terminals run in cmux-tui and keep running after cmux quits unless you end them.",
-      "enum" : [
-        "keep",
-        "end-keep-layout",
-        "end-everything"
-      ],
-      "title" : "When Quitting",
       "type" : "string"
     },
     "app.sendAnonymousTelemetry" : {

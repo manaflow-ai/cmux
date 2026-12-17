@@ -211,14 +211,6 @@ class Acpmux:
         return {s.get("sessionId"): s.get("status") for s in reply.get("sessions", [])} if "error" not in reply else {}
 
 
-def _quietly(check):
-    """check(), or False when the app does not answer yet."""
-    try:
-        return check()
-    except (OSError, ValueError):
-        return False
-
-
 def wait(condition, seconds, step=1.0):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -330,7 +322,7 @@ class Soak:
             json.dump({"harnesses": {FAKE_HARNESS: {"argv": [sys.executable, agent]}}}, handle)
         self.config = os.path.join(self.work, "cmux.json")
         with open(self.config, "w") as handle:
-            json.dump({"app": {"quitBehavior": "keep"}}, handle)
+            json.dump({}, handle)
         env = {"CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
                "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": self.config,
                "ACPMUX_HOME": self.acpmux_home}
@@ -725,15 +717,6 @@ class Soak:
 
     def quit(self):
         try:
-            with open(self.config, "w") as handle:
-                json.dump({"app": {"quitBehavior": "end-everything"}}, handle)
-            # The app reloads cmux.json from its file watcher: wait until it reports the new quit behavior.
-            # Best effort (the quit below asks for End Everything outright too).
-            def reloaded():
-                reply = Client(self.socket, timeout=5).call("settings.get", {"path": "app.quitBehavior"})
-                return ((reply or {}).get("result") or {}).get("value") not in (None, "keep")
-            if not wait(lambda: _quietly(reloaded), 10, step=0.1):
-                say("quit: the app never reported the new app.quitBehavior in 10 s; quitting anyway")
             pids = [pid for pid, kind in self.kinds().items() if kind == "app"]
             # A remembered End Everything no longer deletes workspaces on a
             # scripted quit (it keeps them); the flag asks for it outright.
