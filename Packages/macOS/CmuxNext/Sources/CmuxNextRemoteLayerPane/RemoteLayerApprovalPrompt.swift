@@ -27,8 +27,8 @@ public nonisolated enum RemoteLayerApprovalAnswer: String, Sendable {
     public var code: String { self == .declinedRecently ? Self.declined.rawValue : rawValue }
 }
 
-/// One question for the approval card: add this code, show this changed code of a helper already added, or show a
-/// helper already added whose code is not sealed this one time.
+/// One question for the approval card: add this code, show this changed code of a helper already added, show a
+/// helper already added whose code is not sealed this one time, or let a helper already added take cmux's shortcuts.
 public nonisolated struct RemoteLayerApprovalRequest: Equatable, Sendable {
     public var signer: RemoteLayerHelperSigner
     public var name: String
@@ -37,9 +37,16 @@ public nonisolated struct RemoteLayerApprovalRequest: Equatable, Sendable {
     /// A helper the person added, whose code is not sealed (``RemoteLayerCode/sealed``): the answer holds for one start
     /// and adds nothing.
     public var once: Bool
+    /// A helper the person added: whether it may take cmux's shortcuts while its pane has the keyboard
+    /// (``RemoteLayerApprovalPrompt/shortcutsSpec(_:)``). The answer adds no helper.
+    public var shortcuts = false
     public var requester: RemoteLayerApprovalRequester
     /// The app's icon as PNG, nil for a bare executable.
     public var icon: Data?
+
+    /// What a program's repeat of a declined question is told by (``RemoteLayerApprovalPrompt/declineMemory``): the code,
+    /// and for the shortcuts question that it was that one.
+    var declineKey: String { shortcuts ? signer.cdhash + "/shortcuts" : signer.cdhash }
 
     public init(signer: RemoteLayerHelperSigner, name: String, changed: Bool, once: Bool = false, requester: RemoteLayerApprovalRequester,
                 icon: Data?) {
@@ -106,7 +113,7 @@ public final class RemoteLayerApprovalPrompt {
 
     /// Asks the person about `request`; their answer, or ``RemoteLayerApprovalAnswer/timedOut``.
     public func ask(_ request: RemoteLayerApprovalRequest) async -> RemoteLayerApprovalAnswer {
-        if request.requester != .person, let at = declined[request.signer.cdhash], ContinuousClock.now - at < declineMemory {
+        if request.requester != .person, let at = declined[request.declineKey], ContinuousClock.now - at < declineMemory {
             return .declinedRecently
         }
         return await withCheckedContinuation { waiter in
@@ -115,7 +122,7 @@ public final class RemoteLayerApprovalPrompt {
             // (review of #79207: a program's opens joined the person's Show Once card, and its one click opened them all).
             if !request.once, let index = queue.firstIndex(where: {
                 !$0.request.once && $0.request.signer == request.signer && $0.request.changed == request.changed
-                    && $0.request.requester == request.requester
+                    && $0.request.requester == request.requester && $0.request.shortcuts == request.shortcuts
             }) {
                 queue[index].waiters.append(waiter)
                 return
@@ -131,7 +138,7 @@ public final class RemoteLayerApprovalPrompt {
         guard let first = queue.first, id == nil || id == first.id else { return }
         queue.removeFirst()
         expiry.cancel()
-        if answer == .declined { declined[first.request.signer.cdhash] = .now }
+        if answer == .declined { declined[first.request.declineKey] = .now }
         first.waiters.forEach { $0.resume(returning: answer) }
         showFirst()
     }
@@ -190,15 +197,11 @@ public final class RemoteLayerApprovalPrompt {
 
     /// The card: what is asked about, who signed it, who asked, and what Add gives it.
     static func spec(_ request: RemoteLayerApprovalRequest) -> CmuxDialogSpec {
+        if request.shortcuts { return shortcutsSpec(request) }
         let signer = request.signer
         let signed = signer.teamID.map { team in RemoteLayerStrings.approvalSignedBy(signer.developer ?? team, team: team) }
             ?? RemoteLayerStrings.approvalBuiltHere
-        let asked = switch request.requester {
-        case .person: RemoteLayerStrings.approvalAskedByPerson
-        case .insideCmux(let name): RemoteLayerStrings.approvalAskedInside(name)
-        case .cmuxTerminal: RemoteLayerStrings.approvalAskedTerminal
-        case .outsideCmux(let name): RemoteLayerStrings.approvalAskedOutside(name)
-        }
+        let asked = askedLine(request.requester)
         let gives = request.once ? RemoteLayerStrings.approvalOnceGives
             : request.changed ? RemoteLayerStrings.approvalChangedGives : RemoteLayerStrings.approvalGives
         let title = request.once ? RemoteLayerStrings.approvalOnceTitle(request.name)
@@ -213,5 +216,15 @@ public final class RemoteLayerApprovalPrompt {
                       CmuxDialogButton(id: notNowID, title: RemoteLayerStrings.approvalNotNow, role: .cancel)],
             icon: request.icon,
             identifier: identifier)
+    }
+
+    /// The card's line on who asked.
+    static func askedLine(_ requester: RemoteLayerApprovalRequester) -> String {
+        switch requester {
+        case .person: RemoteLayerStrings.approvalAskedByPerson
+        case .insideCmux(let name): RemoteLayerStrings.approvalAskedInside(name)
+        case .cmuxTerminal: RemoteLayerStrings.approvalAskedTerminal
+        case .outsideCmux(let name): RemoteLayerStrings.approvalAskedOutside(name)
+        }
     }
 }

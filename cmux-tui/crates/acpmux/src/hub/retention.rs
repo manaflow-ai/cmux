@@ -119,6 +119,11 @@ impl Hub {
             let mut pressure = clock_file
                 .as_deref()
                 .map_or_else(Default::default, store_pressure::PressureClock::load);
+            // The walk the daemon before this one kept: no walk at this start while it still
+            // bounds the store (`store_pressure.rs`, cmux#85724).
+            if let Some(hub) = hub.upgrade() {
+                hub.adopt_kept_walk(&pressure);
+            }
             let mut archive = store_pressure::ArchivePressure::default();
             loop {
                 {
@@ -187,6 +192,7 @@ impl Hub {
                             }
                         };
                         pressure.measured(std::time::Instant::now(), still_over, freed);
+                        hub.keep_walk(&mut pressure);
                         if let Some(path) = &clock_file {
                             pressure.save(path);
                         }

@@ -76,7 +76,10 @@ fn the_classic_ops_answer_edits() {
     let pending = ok("import.classic_preferences_pending", json!({}));
     assert_eq!(pending["pending"], json!(true));
     assert_eq!(pending["marker"], json!("classicPreferencesImported"));
-    assert_eq!(pending["keys"].as_array().map(Vec::len), Some(4));
+    let keys = pending["keys"].as_array().cloned().unwrap_or_default();
+    assert!(
+        keys.contains(&json!("browserHostWhitelist")) && keys.contains(&json!("appearanceMode"))
+    );
 }
 
 #[test]

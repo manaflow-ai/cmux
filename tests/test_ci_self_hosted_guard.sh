@@ -1411,7 +1411,7 @@ PYTHON
     fi
     printf '%s\n' "$text" | sed -E "s/$owned_prefix_check//g; s/$owned_pool//g"
   }
-  local fleet='glaeda-|macos-26|warp-macos-26-arm64-6x|cmux-aws-macos|cmux-macos|cmux-local-macos|cmux-persistent-compile|cmux-persistent-macos-compile|macfleet|tart-[a-z0-9-]+|(^|[^a-z0-9-])mac4([^a-z0-9]|$)|(^|[^a-z0-9-])mac-mini([^a-z0-9]|$)|slot-[0-9]|xcode-[0-9]+-[0-9]|(^|[^a-z0-9-])cmux([^a-z0-9-]|$)'
+  local fleet='glaeda-|(^|[^a-z0-9-])mac-nightly-only([^a-z0-9]|$)|macos-26|warp-macos-26-arm64-6x|cmux-aws-macos|cmux-macos|cmux-local-macos|cmux-persistent-compile|cmux-persistent-macos-compile|macfleet|tart-[a-z0-9-]+|(^|[^a-z0-9-])mac4([^a-z0-9]|$)|(^|[^a-z0-9-])mac-mini([^a-z0-9]|$)|slot-[0-9]|xcode-[0-9]+-[0-9]|(^|[^a-z0-9-])cmux([^a-z0-9-]|$)'
   local allowed='blacksmith-(6|12)vcpu-macos-(15|26|latest)|warp-macos-15-arm64-6x'
   # A fork running CI in its own repository has no fleet, so its hosted
   # branch may name GitHub's macos-26 image. Only this exact short-circuit is
@@ -1583,10 +1583,10 @@ PYTHON
 
   # Nightlies never run on Blacksmith (Lawrence, 2026-10-30), so the owned nightly-only pool is a nightly job's
   # last fallback: nightly.yml may end a runner value on exactly this tail (the builder tail
-  # `vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}` ends
-  # with it too). It is removed only at the very end of a nightly.yml line; a bare 'glaeda-nightly-only-m4pro'
+  # `vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}` ends
+  # with it too). It is removed only at the very end of a nightly.yml line; a bare 'mac-nightly-only'
   # elsewhere on the line, without the vars term, or in another workflow stays refused.
-  local nightly_only_tail="vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+  local nightly_only_tail="vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}"
   strip_nightly_only_tail() {
     local workflow="$1" text="$2"
     if [[ "$workflow" == "$ROOT_DIR/.github/workflows/nightly.yml" && "$text" == *"$nightly_only_tail" ]]; then
@@ -1594,14 +1594,14 @@ PYTHON
     fi
     printf '%s\n' "$text"
   }
-  local tail_probe="    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || needs.x.outputs.y || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+  local tail_probe="    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || needs.x.outputs.y || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}"
   if printf '%s\n' "$(strip_owned_pool_selection "$(strip_nightly_only_tail "$ROOT_DIR/.github/workflows/nightly.yml" "$tail_probe")" 0 | sed -E "s/$fork_branch//g; s/($allowed)//g")" | grep -Eiq "($fleet)"; then
     echo "FAIL: fleet-runner guard self-test refused nightly.yml's owned nightly-only pool tail: $tail_probe"
     exit 1
   fi
   for probe in "$ROOT_DIR/.github/workflows/cmux-next.yml|$tail_probe" \
-               "$ROOT_DIR/.github/workflows/nightly.yml|    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'glaeda-nightly-only-m4pro' }}" \
-               "$ROOT_DIR/.github/workflows/nightly.yml|    runs-on: \${{ vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' || vars.X }}"; do
+               "$ROOT_DIR/.github/workflows/nightly.yml|    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-nightly-only' }}" \
+               "$ROOT_DIR/.github/workflows/nightly.yml|    runs-on: \${{ vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' || vars.X }}"; do
     if ! printf '%s\n' "$(strip_owned_pool_selection "$(strip_nightly_only_tail "${probe%%|*}" "${probe#*|}")" 0 | sed -E "s/$fork_branch//g; s/($allowed)//g")" | grep -Eiq "($fleet)"; then
       echo "FAIL: fleet-runner guard self-test let the nightly-only pool through outside nightly.yml's exact tail: $probe"
       exit 1
@@ -1644,9 +1644,9 @@ PYTHON
   local next_repository_guard="github.repository == 'manaflow-ai/cmux' && "
   # Explicit all-nightly reservation, enabled only after managed enrollment.
   # Never exempt a bare label, another track, or an unguarded variable.
-  local nightly_only_selector="github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER"
-  local nightly_only_bootstrap="github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER"
-  local rc_xl_builder_selector="github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && 'glaeda-nightly-only-xl-builder'"
+  local nightly_only_selector="github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' && vars.CI_NIGHTLY_ONLY_RUNNER"
+  local nightly_only_bootstrap="github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' && vars.CI_NIGHTLY_ONLY_RUNNER"
+  local rc_xl_builder_selector="github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && 'mac-nightly-only-xl-builder'"
   # Nightly native build selectors are pooled: main cache-writing builds use
   # the trusted pool, and NEXT build/prepare jobs use the controller-managed
   # side pool on attempt 1. Both are guarded by repository, event, ref, and
@@ -1656,7 +1656,7 @@ PYTHON
   # #80376: an rc/** run's first Intel-bearing app build takes the owned XL builders, scoped by repository, rc ref,
   # attempt 1, no Xcode-verify run and an x86_64 compile arch. Only this exact nightly.yml operand is exempt; the bare
   # label, another ref or a looser guard stays refused.
-  local nightly_rc_intel_selector="github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && 'glaeda-nightly-only-xl-builder'"
+  local nightly_rc_intel_selector="github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && 'mac-nightly-only-xl-builder'"
   # cmux-next's GUI suites, its autofix bots and stable-next keep the std GUI
   # minis (#18589, #19587, #21658) behind CI_PR_POOL_OWNED, the owned-pool
   # switch, through the general owned pool rule (strip_owned_pool_selection):

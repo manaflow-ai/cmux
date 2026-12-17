@@ -149,7 +149,7 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
         // The code editor's Cmd-[ / Cmd-] are outdent and indent (Monaco), not page Back / Forward.
         // Anywhere else but a web page they do nothing, also on a page with its own history: Go Back
         // and Go Forward are Opt-Cmd-, / Opt-Cmd-. only (Lawrence 2026-12-02).
-        guard !context.bits.contains(.codeEditorFocused), consumesBrowserOnlyChord(event, focus: focus) else { return .deliver }
+        guard !context.bits.contains(.codeEditorFocused), !facts.helperTakesShortcuts, consumesBrowserOnlyChord(event, focus: focus) else { return .deliver }
         return .consume
     }
 
@@ -190,10 +190,8 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
         // Set again only when this key runs an action (debug.key reports it).
         lastInterception = nil
         if cancelsMissedModal(event, in: window) { trace?("dialog: cancel missed modal"); return true }
-        if runsUndoToast(event, in: window) {
-            trace?("undo toast: Cmd-Z ran the toast")
-            return true
-        }
+        if runsUndoToast(event, in: window) { trace?("undo toast: Cmd-Z ran the toast"); return true }
+        if returnsHelperShortcuts(event, in: window) { trace?("helper: the shortcuts are cmux's again"); return true } // before any binding: no helper app takes this key
         // The Keyboard Shortcuts page records keys: its window's keys go to the recorder.
         if let keyRecorder, keyRecorder(event, window) {
             cancelChord()
@@ -430,7 +428,7 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
         // page window is a child of the shell.
         let step = chords.step(event, window: ObjectIdentifier(controller.window ?? window), focus: focus.resolved, table: table,
                                context: context, isRunnable: runnable,
-                               canArm: { Self.canArm(focus: focus, hasMarkedText: facts.hasMarkedText) })
+                               canArm: { !facts.helperTakesShortcuts && Self.canArm(focus: focus, hasMarkedText: facts.hasMarkedText) })
         if let keys = chords.armedKeys, let shell = controller.window {
             let rows = WhichKeyListing.rows(after: keys, table: table, context: context, isRunnable: runnable, registry: registry)
             whichKey?.show(after: keys, rows: rows, in: shell)

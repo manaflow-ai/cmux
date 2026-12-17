@@ -92,6 +92,7 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.RunRequest, "new_workspace");
     try expectExplicitNullRejected(protocol.SendRequest, "paste");
     try expectExplicitNullRejected(protocol.SendRequest, "submit");
+    try expectExplicitNullRejected(protocol.SendResult, "duplicate");
     try expectExplicitNullRejected(protocol.SendResult, "queued");
     try expectExplicitNullRejected(protocol.ServerStatsRequest, "restore_progress");
     try expectExplicitNullRejected(protocol.SetClientSizingRequest, "exclusive");
@@ -305,6 +306,7 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.ResolveTerminalResult, "pane_id");
     try expectExplicitNullRejected(protocol.ResolveTerminalResult, "screen_id");
     try expectExplicitNullRejected(protocol.ResolveTerminalResult, "tab_id");
+    try expectExplicitNullRejected(protocol.ResolveTerminalResult, "tabs");
     try expectExplicitNullRejected(protocol.ResolveTerminalResult, "terminal_resource_id");
     try expectExplicitNullRejected(protocol.ResolveTerminalResult, "workspace_id");
     try expectExplicitNullRejected(protocol.RunResult, "pane_id");
@@ -367,6 +369,7 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.Tree, "epoch");
     try expectExplicitNullRejected(protocol.Tree, "generation");
     try expectExplicitNullRejected(protocol.Tree, "groups");
+    try expectExplicitNullRejected(protocol.Tree, "held");
     try expectExplicitNullRejected(protocol.Tree, "lines_written_before_read");
     try expectExplicitNullRejected(protocol.Tree, "next");
     try expectExplicitNullRejected(protocol.Tree, "order");
@@ -374,6 +377,8 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.Tree, "pane_revision");
     try expectExplicitNullRejected(protocol.Tree, "registry_id");
     try expectExplicitNullRejected(protocol.Tree, "removed");
+    try expectExplicitNullRejected(protocol.Tree, "renumbered");
+    try expectExplicitNullRejected(protocol.Tree, "renumbered_h");
     try expectExplicitNullRejected(protocol.Tree, "seq");
     try expectExplicitNullRejected(protocol.Tree, "since_stale");
     try expectExplicitNullRejected(protocol.Tree, "snapshot");
@@ -386,6 +391,7 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.Tree, "workspace_revision");
     try expectExplicitNullRejected(protocol.VtStateResult, "kitty_graphics_state");
     try expectExplicitNullRejected(protocol.VtStateResult, "kitty_image_aliases");
+    try expectExplicitNullRejected(protocol.Workspace, "h");
     try expectExplicitNullRejected(protocol.Workspace, "keep_awake");
     try expectExplicitNullRejected(protocol.Workspace, "key");
     try expectExplicitNullRejected(protocol.Workspace, "kind");

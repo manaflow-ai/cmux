@@ -64,6 +64,18 @@ fn each_verb_sends_its_method_and_params() {
             Some(READ_TIMEOUT),
         ),
         (
+            &["helper", "allow-shortcuts", "Helper"],
+            "remoteLayer.helpers.allowShortcuts",
+            json!({ "helper": "Helper" }),
+            None,
+        ),
+        (
+            &["helper", "revoke-shortcuts", "--helper", "hlp_1"],
+            "remoteLayer.helpers.revokeShortcuts",
+            json!({ "helper": "hlp_1" }),
+            Some(READ_TIMEOUT),
+        ),
+        (
             &["helper", "reload", "--helper", "hlp_1"],
             "remoteLayer.helpers.reload",
             json!({ "helper": "hlp_1" }),
@@ -151,6 +163,12 @@ fn paths_are_made_absolute() {
     assert_eq!(params["helper"], cwd_joined("build/Helper.app"));
     let (_, params, _) = sent(&["helper", "reload", "My Helper"]);
     assert_eq!(params["helper"], "My Helper");
+    let (_, params, _) = sent(&["helper", "allow-shortcuts", "build/Helper.app"]);
+    assert_eq!(params["helper"], cwd_joined("build/Helper.app"));
+    let (_, params, _) = sent(&["helper", "revoke-shortcuts", "./Helper.app"]);
+    assert_eq!(params["helper"], cwd_joined("Helper.app"));
+    let (_, params, _) = sent(&["helper", "allow-shortcuts", "My Helper"]);
+    assert_eq!(params["helper"], "My Helper");
     let (_, params, _) = sent(&["helper", "add", "~/Helper.app"]);
     assert_eq!(params["path"], "~/Helper.app");
 }
@@ -197,6 +215,8 @@ fn a_missing_helper_or_tab_is_a_usage_error() {
         (&["helper", "add"][..], "cmux helper add <path>"),
         (&["helper", "remove"][..], "cmux helper remove <helper>"),
         (&["helper", "reload", "--helper", ""][..], "cmux helper reload <helper>"),
+        (&["helper", "allow-shortcuts"][..], "cmux helper allow-shortcuts <helper>"),
+        (&["helper", "revoke-shortcuts"][..], "cmux helper revoke-shortcuts <helper>"),
         (&["helper", "tree"][..], "cmux helper tree <tab>"),
         (&["helper", "restart"][..], "cmux helper restart <tab>"),
         (&["helper", "quit"][..], "cmux helper quit <tab>"),
@@ -220,9 +240,10 @@ fn another_helper_word_runs_the_app_action_of_that_name() {
     assert_eq!(params["action"], "helper frobnicate");
 }
 
-/// Open and Add wait for the person's answer on the approval card: the CLI waits for the app's
-/// answer with no deadline of its own (the card ends itself), and `cmux mcp`'s `action.run` of the
-/// two rows gets the person deadline, as every row the catalog marks `waits_for_person` does.
+/// Open, Add and Allow Shortcuts wait for the person's answer on cmux's card: the CLI waits for the
+/// app's answer with no deadline of its own (the card ends itself), and `cmux mcp`'s `action.run`
+/// of the three rows gets the person deadline, as every row the catalog marks `waits_for_person`
+/// does. Revoking asks nothing, so it gets the read deadline.
 #[test]
 fn the_approval_verbs_wait_for_the_person() {
     let rows: Vec<_> = cmux_action_catalog::actions()
@@ -230,7 +251,7 @@ fn the_approval_verbs_wait_for_the_person() {
         .collect();
     assert_eq!(
         rows.iter().map(|action| action.id).collect::<Vec<_>>(),
-        ["helper.open", "helper.add"]
+        ["helper.open", "helper.add", "helper.allowShortcuts"]
     );
     for action in rows {
         assert_eq!(waiting_run_timeout(action.id), PERSON_RUN_TIMEOUT, "{}", action.id);
@@ -238,6 +259,8 @@ fn the_approval_verbs_wait_for_the_person() {
     }
     assert_eq!(sent(&["helper", "open", "/h"]).2, None);
     assert_eq!(sent(&["helper", "add", "/h"]).2, None);
+    assert_eq!(sent(&["helper", "allow-shortcuts", "hlp_1"]).2, None);
+    assert_eq!(sent(&["helper", "revoke-shortcuts", "hlp_1"]).2, Some(READ_TIMEOUT));
     assert_eq!(waiting_run_timeout("helper list"), WAITING_RUN_TIMEOUT);
 }
 

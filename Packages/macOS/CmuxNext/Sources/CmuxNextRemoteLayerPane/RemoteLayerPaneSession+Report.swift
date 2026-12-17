@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 
 extension RemoteLayerPaneSession {
     /// State for `remoteLayer.state` (tests, the report). Never an `error` key: a reply with one is a refusal
@@ -24,8 +25,13 @@ extension RemoteLayerPaneSession {
                 "frames_seen": view.frameNudge.framesSeen, "frame_steps": view.frameNudge.steps,
                 "frame_waits": view.frameNudge.waits, "frame_waits_in_live_resize": view.frameNudge.waitsInLiveResize,
                 "sizes_sent": view.sizePacer.sent, "sizes_skipped": view.sizePacer.skipped, "live_pacing": view.sizePacer.pacesLiveResize,
-                "preview": previewing]
+                "preview": previewing, "shortcuts": shortcutsState.rawValue, "takes_shortcuts": takesShortcuts]
         return state.merging(resizing.report) { mine, _ in mine }
+    }
+
+    /// SIGSTOP / SIGCONT to the helper (the hang check without a helper that hangs on purpose).
+    public func suspendForTesting(_ suspend: Bool) {
+        if pid > 0 { Darwin.kill(pid, suspend ? SIGSTOP : SIGCONT) }
     }
 
     /// Shows `build` in Preview, or ends Preview (nil).
@@ -33,6 +39,7 @@ extension RemoteLayerPaneSession {
         preview = build
         if build != nil { previewShownAt = ProcessInfo.processInfo.systemUptime }
         view.showPreview(build != nil)
+        showShortcuts()  // a build in Preview takes no shortcuts
     }
 
     /// The person's Use This Build: from now on the build gets their input.

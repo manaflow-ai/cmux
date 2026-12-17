@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { compileFunction } from "node:vm";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -163,7 +164,7 @@ test("deterministic 120 Hz artifact sizing benchmark: rAF coalescing, dedupe, an
       observe() {}
     }
 
-    const runner = new Function(
+    const runner = compileFunction(bootstrapScript, [
       "window",
       "parent",
       "document",
@@ -172,8 +173,7 @@ test("deterministic 120 Hz artifact sizing benchmark: rAF coalescing, dedupe, an
       "requestAnimationFrame",
       "addEventListener",
       "removeEventListener",
-      bootstrapScript,
-    );
+    ]);
     runner(
       fakeWindow,
       parentHost,

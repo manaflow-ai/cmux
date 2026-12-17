@@ -130,9 +130,10 @@ import Testing
         // Classic magnified terminals too; next's UI scale is chrome only.
         #expect(try await settings.file.value(at: ["app", "uiScale"]) == nil)
         #expect(try await settings.file.value(at: ["app", "globalFontMagnification"]) == .number(200))
-        // A custom engine without its template would search with Google.
-        #expect(try await settings.file.value(at: ["browser", "searchEngine"]) == nil)
-        #expect(try await settings.file.value(at: ["browser", "defaultSearchEngine"]) == .string("custom"))
+        // A custom engine comes over with its template, `{query}` spelled `%s`.
+        #expect(try await settings.file.value(at: ["browser", "searchEngine"]) == .string("custom"))
+        #expect(try await settings.file.value(at: ["browser", "customSearchEngine", "search"]) == .string("https://search.example/?q=%s"))
+        #expect(try await settings.file.value(at: ["browser", "defaultSearchEngine"]) == nil)
         // Classic's ring off kept the flash.
         #expect(try await settings.file.value(at: ["notifications", "attention", "persist"]) == .bool(false))
         #expect(try await settings.file.value(at: ["notifications", "attention", "style"]) == nil)

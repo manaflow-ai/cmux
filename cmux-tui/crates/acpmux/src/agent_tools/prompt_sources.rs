@@ -1,38 +1,21 @@
 //! Canonical cmux MCP instruction bytes and compact launch-source inventory.
 //! Full tool schemas and skill bodies stay out of persisted session metadata.
 
-use super::{ASKING_RULE, AgentTools, MCP_TOOLS_ENV, PLUGIN_NAME, SKILL_FILES};
+use super::{AgentTools, MCP_TOOLS_ENV, PLUGIN_NAME, SKILL_FILES};
 use crate::context_inventory::{ContextPart, estimated_tokens};
 
-pub const BASE_INSTRUCTIONS: &str = "These tools drive the cmux terminal app and its session daemon. \
-    This chat runs in cmux: a terminal, tab or workspace the person asks for is a cmux one, \
-    made with these tools, not your own shell. \
-    Objects have stable public ids (ws_…, screen_…, pane_…, tab_…, term_…, win_…) that the \
-    *_list tools report; a unique prefix works, and <session>:<id> reaches another session. \
-    `current` is this chat's own workspace or pane; `focused` is the one the person looks at. \
-    A change takes idempotency_key: when a call fails with state in_progress, retry it with the \
-    key from the error so it cannot apply twice. Tools never move the user's focus unless the \
-    call passes focus: true or the tool's purpose is focus. \
-    Name workspaces and tabs to the person by their titles, never by an id they cannot see. \
-    When the person must act in a tab (log in, confirm, approve, pick), mark it: tab_update \
-    {tab, attention: \"reason\"}; when they ask to go there, tab_focus it. \
-    In a cmux chat reply, show UI rather than describe it: ![alt](/abs/path.png), a bare image \
-    path or an https image address draws as a thumbnail, and two in one paragraph sit side by side.";
+pub const BASE_INSTRUCTIONS: &str = "These tools control the cmux app and its session daemon (workspaces, screens, panes, tabs, terminals, browsers). \
+    Objects have stable public ids (ws_…, screen_…, pane_…, tab_…, term_…, win_…) reported by the *_list tools; a unique prefix works, and <session>:<id> targets another session. \
+    `current` is this chat's own workspace or pane; `focused` is the one the user currently has focused. \
+    On in_progress, retry with the same idempotency_key if the error returns one. Without a key the call may have run, so check its effect first. \
+    Tools do not change focus unless focus: true is passed or the tool's purpose is focus.";
 
-/// It does not open with "This chat runs in cmux": `cmux_exec`'s description, always loaded,
-/// says that once.
-pub const CODE_MODE_INSTRUCTIONS: &str = "cmux tools run through cmux_exec scripts; its \
-    description lists the common ones and what \"a terminal\" or \"this workspace\" means here. Selectors take a public id (ws_…, pane_…, tab_…, \
-    term_…), a unique prefix, <session>:<id> or an exact name; workspace, screen, pane and tab \
-    also take `current` (this chat's own) or `focused` (the one the person looks at). Tools of the chat's \
-    other cmux servers (cu_*: cmux Computer Use, built in, nothing to \
-    install, prefer it over other computer-use drivers; secrets_*, sessions_*, subsessions_*, forum_*) come with their \
-    rules in `servers` of a cmux.docs answer: follow them. A change takes idempotency_key: on \
-    in_progress, retry with the key from the error; another server's call that fails \
-    in_progress has no key and may have run, so check its effect first. Tools never move the \
-    person's focus unless the call passes focus: true or the tool's purpose is focus. Name workspaces and tabs to the person \
-    by title, never by id. When they must act in a tab (log in, confirm), tab_update {tab, \
-    attention: \"reason\"} marks it. In a reply, ![alt](/abs/path.png) shows an image.";
+/// Pure tool mechanics for code mode (without behavioral directives).
+pub const CODE_MODE_INSTRUCTIONS: &str = "cmux tools run through cmux_exec scripts (`await cmux.<tool>({...})`, `await cmux.docs(\"query\")`). \
+    Selectors take a public id (ws_…, screen_…, pane_…, tab_…, term_…, win_…), a unique prefix, <session>:<id>, or an exact name; workspace, screen, pane, and tab also take `current` (this chat's own) or `focused` (the one currently focused). \
+    Folded servers (cu_*, secrets_*, sessions_*, subsessions_*, forum_*) expose their tool schemas and server notes via cmux.docs. \
+    Mutating calls accept idempotency_key: on in_progress, retry with the key from the error; an upstream call that fails in_progress has no key and may have run, so check its effect first. \
+    Tools do not change focus unless focus: true is passed or the tool's purpose is focus.";
 
 fn source(id: String, kind: &str, label: String, channel: &str) -> ContextPart {
     ContextPart {
@@ -82,10 +65,10 @@ impl AgentTools {
                 source(
                     "mcp-base".into(),
                     "mcp-instructions",
-                    format!("cmux MCP instructions ({mode}; prompt_sources.rs + ASKING_RULE)"),
+                    format!("cmux MCP instructions ({mode}; prompt_sources.rs)"),
                     "mcp-instructions",
                 ),
-                &format!("{instructions} {ASKING_RULE}"),
+                instructions,
                 true,
             ));
         }

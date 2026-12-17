@@ -86,6 +86,7 @@ fn context_len(output: &Value) -> u64 {
 #[derive(Default)]
 pub(super) struct HookBytes {
     turn: Mutex<BTreeMap<String, u64>>,
+    pub(super) failures: super::hook_runs::HookFailureDeduper,
 }
 
 impl HookBytes {

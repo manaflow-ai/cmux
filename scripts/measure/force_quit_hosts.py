@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Force quit with agents at work: quit_gamut_check.py with one more quit path, `forcequit`.
 
-`forcequit` is the force quit a person gives from the Dock or the Force Quit window: NSRunningApplication
-forceTerminate on the app, which macOS also carries to every process the app is responsible for. Before the
+`forcequit` is NSRunningApplication forceTerminate on the app. `forcequit-dock` is the Dock's Force Quit as it
+was seen on 2026-12-15: the same, plus SIGTERM to every process macOS attributes to the app. Before the
 quit, each round records which of the run's processes macOS attributes to the app (`responsible_to_app`), so a
 base whose agent hosts are attributed to it and a head whose hosts are their own show apart.
 
@@ -36,7 +36,8 @@ import relaunch_restore_check as l5  # noqa: E402
 RECORD_MAX_S = 300  # the recorder's own bound; a round stops it once its checks are done
 RECORD_READY_S = 60
 
-q.PATHS = q.PATHS + ("forcequit",)
+FORCE_PATHS = ("forcequit", "forcequit-dock")
+q.PATHS = q.PATHS + FORCE_PATHS
 _libc = ctypes.CDLL(None)
 
 
@@ -57,7 +58,11 @@ def command_of(pid: int) -> str:
 def launch(app: Path, env: dict, out_log: Path):
     """l5.launch, the app its own responsible process (the launch marks pipe kept: the exec is in place)."""
     marks_read, marks_write = os.pipe()
-    env = {**env, "CMUX_NEXT_LAUNCH_MARKS_FD": str(marks_write)}
+    # CMUX_DEV_KEEP_HELPERS=1: a tagged DEV build starts `cmux-tui __dev-reaper` (DevBuildReaper.swift), which SIGTERMs
+    # every host the build started once the app exits. A shipped app has no reaper, and the proof measures a shipped
+    # app's force quit: with it on, every forcequit round of fleet step 377aa3af (2026-12-16) lost its agent to the
+    # reaper 40 ms after the app, on base and head alike.
+    env = {**env, "CMUX_NEXT_LAUNCH_MARKS_FD": str(marks_write), "CMUX_DEV_KEEP_HELPERS": "1"}
     _, executable = smoke.bundle_info(app)
     argv = smoke.self_responsible([str(app / "Contents" / "MacOS" / executable), "-ApplePersistenceIgnoreState", "YES"])
     with open(out_log, "ab") as handle:
@@ -72,13 +77,49 @@ l5.launch = launch
 
 _quit_app = q.quit_app
 _attribution: dict = {}
+_before_quit: dict[int, str] = {}  # pid -> "ppid pgid command" of the run's processes just before the force quit
+LOG_FILE_MAX = 20 * 1024 * 1024
+LOG_TOTAL_MAX = 120 * 1024 * 1024
+
+
+def process_rows(pids) -> dict[int, str]:
+    """pid -> "ppid pgid command" of each of PIDS still running (one ps call)."""
+    if not pids:
+        return {}
+    done = subprocess.run(["ps", "-o", "pid=,ppid=,pgid=,comm=", "-p", ",".join(map(str, pids))],
+                          capture_output=True, text=True, timeout=10)
+    rows = {}
+    for line in done.stdout.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) == 4 and parts[0].isdigit():
+            rows[int(parts[0])] = f"{parts[1]} {parts[2]} {os.path.basename(parts[3])}"
+    return rows
+
+
+def sigterm_attributed(owners: dict[int, int | None], app_pid: int) -> list[int]:
+    """`forcequit-dock`: SIGTERM to each process OWNERS attributes to APP_PID, as the Dock's Force Quit sent on
+    2026-12-15 (nine SIGTERMs in 1.7 s to the app's responsible processes, the agent hosts among them). The pids
+    sent to, in order."""
+    sent = []
+    for p, owner in sorted(owners.items()):
+        # Asked again now: a pid that ended since `owners` was read and was reused is no longer attributed to the app.
+        if owner != app_pid or p == app_pid or responsible_for(p) != app_pid:
+            continue
+        try:
+            os.kill(p, signal.SIGTERM)
+        except OSError:
+            continue
+        sent.append(p)
+    return sent
 
 
 def quit_app(app, path: str):
-    if path != "forcequit":
+    if path not in FORCE_PATHS:
         return _quit_app(app, path)
     pid = app.process.pid
     pids = [p for p in smoke.own_pids(app.root) if p != pid]
+    _before_quit.clear()
+    _before_quit.update(process_rows(pids))
     owners = {p: responsible_for(p) for p in pids}
     own = responsible_for(pid)
     _attribution.clear()
@@ -92,8 +133,18 @@ def quit_app(app, path: str):
     done = subprocess.run(["osascript", "-l", "JavaScript", "-e", script], capture_output=True, text=True, timeout=20)
     if "sent" not in done.stdout:
         return f"the force quit was not sent: {(done.stdout + done.stderr).strip()[:200]}", None
+    if path == "forcequit-dock":
+        # forceTerminate alone was measured not to reach the app's responsible processes (run 4: the agent alive
+        # after the app ended, base and head); the Dock's own Force Quit of 12-15 did. Send what it sent.
+        _attribution["dock_sigterm"] = [f"{p} {command_of(p)}" for p in sigterm_attributed(owners, pid)]
     why, _ = _quit_app(app, path)  # an unknown path only waits for the app's end (QuitFailed past 20 s)
-    return why, round((time.monotonic() - asked) * 1000)
+    quit_ms = round((time.monotonic() - asked) * 1000)
+    # Which of the run's processes the force quit itself ended: gone 1 s after the app was.
+    if not why:
+        time.sleep(1)  # sleep-ok: macOS signals the app's responsible processes as the app ends
+    alive_now = process_rows(list(_before_quit))
+    _attribution["ended_by_quit"] = [f"{p} {row}" for p, row in _before_quit.items() if p not in alive_now]
+    return why, quit_ms
 
 
 q.quit_app = quit_app
@@ -161,7 +212,9 @@ _round = q.Gamut.round
 
 def round_(self, path: str, state: str, update_bundle, staged=None) -> dict:
     self._recorder = None
+    # This round's quit fills these; a round that never quit (not run, another path) reports none, not the last one's.
     _attribution.clear()
+    _before_quit.clear()
     row: dict = {}
     try:
         row = _round(self, path, state, update_bundle, staged)
@@ -178,10 +231,47 @@ def round_(self, path: str, state: str, update_bundle, staged=None) -> dict:
             else:
                 row["video"] = f"none: {recorder.note}"
     row.update(_attribution)
+    # The run's processes of before the quit that ended later, by the round's end: the reopen's doing. A ps or
+    # copy failure is this round's note, never the end of the run's other rounds.
+    try:
+        still = process_rows(list(_before_quit))
+        by_quit = {r.split(" ", 1)[0] for r in row.get("ended_by_quit") or []}
+        row["ended_after_quit"] = [f"{p} {r}" for p, r in _before_quit.items()
+                                   if p not in still and str(p) not in by_quit]
+    except (OSError, subprocess.SubprocessError) as error:
+        row["ended_after_quit"] = f"unread: {error}"
+    try:
+        row["logs"] = keep_logs(Path(self.root), self.out / f"logs-{path}-{state}-{row.get('round')}")
+    except OSError as error:
+        row["logs"] = f"not kept: {error}"
+    print("FQH-PROCS " + q.json.dumps({k: row.get(k) for k in (
+        "path", "state", "round", "agent_pid_before", "ended_by_quit", "ended_after_quit", "logs")}, default=str), flush=True)
     print("FQH-ROUND " + q.json.dumps({k: row.get(k) for k in (
-        "path", "state", "not_run", "quit_ms", "app_responsible_for_itself", "responsible_to_app",
+        "path", "state", "not_run", "quit_ms", "app_responsible_for_itself", "responsible_to_app", "dock_sigterm",
         "responsible_unknown", "agent_pid_before", "agent_alive_while_quit", "agent_alive_after", "video", "failures")}, default=str), flush=True)
     return row
+
+
+def keep_logs(root: Path, dest: Path) -> int:
+    """Copies of the round home's log files (acpmux's daemon and host logs among them) into DEST; how many."""
+    kept = total = 0
+    for path in sorted(root.rglob("*")):
+        try:
+            if not path.is_file() or path.is_symlink() or ".log" not in path.name:
+                continue
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if size > LOG_FILE_MAX or total + size > LOG_TOTAL_MAX:
+            continue
+        target = dest / path.relative_to(root)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copyfile(path, target)
+        except OSError:
+            continue
+        kept, total = kept + 1, total + size
+    return kept
 
 
 q.Gamut.record_start = record_start

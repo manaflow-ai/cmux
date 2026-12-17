@@ -4,6 +4,7 @@ import CmuxNextBrowser
 import CmuxNextFocus
 import CmuxNextFocusUI
 import CmuxNextPages
+import CmuxNextRemoteLayerPane
 
 // cmux shortcuts win over a web page unless browser focus mode is on (Lawrence 2026-11-11: "we should only
 // direct keyboard shortcuts into the website itself if focus mode for website is on, else all keyboard shortcuts
@@ -31,7 +32,10 @@ extension KeyRouter {
     /// Whether `candidate` goes to the helper app a focused any-content pane shows instead of running: one of
     /// ``pageOwnableActions`` (Find and its neighbors), as a web page may own them. cmux's Find has nothing to search
     /// in a helper's pane (it refused, "not a terminal"), and an app's own search takes Cmd-F as in any Mac app.
+    /// A helper app the person lets take cmux's shortcuts (``KeyFacts/helperTakesShortcuts``) gets every one but
+    /// ``helperKeptActions``, whatever its tier or source.
     nonisolated static func helperPaneTakes(_ candidate: Candidate, focus: FocusState, facts: Facts) -> Bool {
+        if facts.helperTakesShortcuts { return !helperKeptActions.contains(candidate.id) }
         guard case .page(_, let tab) = focus.resolved, internalPageKind(tab, page: facts.internalPage) == InternalPageID.remoteLayer.rawValue,
               case .registry = candidate.source else { return false }
         return candidate.tier != .system && pageOwnableActions.contains(candidate.id)
@@ -63,6 +67,44 @@ extension KeyRouter {
     func runUnhandledPageKey(_ event: NSEvent, from tab: ObjectIdentifier) -> Bool {
         guard let held = pageFirstOffer.take(event, from: tab) else { return false }
         run(held.candidate, context: held.context, window: held.window)
+        return true
+    }
+}
+
+// A helper app in an any-content pane takes cmux's shortcuts only when the person said so for that app, on cmux's
+// card (RemoteLayerPanes+Shortcuts, off by default), and only while its pane's view has the keyboard: the same hand-over
+// as browser focus mode's to a web page, with its own way back. The pane decides (`takesShortcuts`, read at each key);
+// the router only asks it, here and in ``helperPaneTakes(_:focus:facts:)``.
+/// A pane whose app may take cmux's shortcuts (an any-content pane's view): the router asks it at each key.
+@MainActor protocol ShortcutsTakingPane: NSView {
+    /// Whether a key bound to a cmux action goes to the pane's app now instead of running.
+    var takesShortcuts: Bool { get }
+    /// cmux has its shortcuts again in this pane; whether the key that says so was the pane's to take (its app had
+    /// them, or just gave them back).
+    func returnShortcuts() -> Bool
+}
+
+extension RemoteLayerPaneView: ShortcutsTakingPane {}
+
+extension KeyRouter {
+    /// The actions no helper app takes: Quit, and the window's own state (full screen, show or hide every window),
+    /// which no app in a pane can stand in for. The way back to cmux is no action at all
+    /// (``returnsHelperShortcuts(_:in:)``), so no binding moves or removes it.
+    nonisolated static let helperKeptActions: Set<ActionID> = ["quit", "toggleFullScreen", "showHideAllWindows"]
+
+    /// The any-content pane that has `window`'s keyboard and whose helper app takes cmux's shortcuts now.
+    static func helperTakingShortcuts(in window: NSWindow?) -> (any ShortcutsTakingPane)? {
+        guard let pane = window?.firstResponder as? any ShortcutsTakingPane, pane.takesShortcuts else { return nil }
+        return pane
+    }
+
+    /// Option-Command-Return (`RemoteLayerShortcutsReturnKey`) while a helper app has cmux's shortcuts: cmux has them
+    /// again in that pane, and the key is consumed. It runs before the chord, the binding table and the pane's view, so
+    /// the helper never sees the key and nothing it does keeps the shortcuts. Elsewhere the key routes as always.
+    func returnsHelperShortcuts(_ event: NSEvent, in window: NSWindow?) -> Bool {
+        guard RemoteLayerShortcutsReturnKey.matches(keyCode: event.keyCode, modifiers: event.modifierFlags),
+              let pane = window?.firstResponder as? any ShortcutsTakingPane, pane.returnShortcuts() else { return false }
+        cancelChord()
         return true
     }
 }

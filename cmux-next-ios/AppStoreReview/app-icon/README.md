@@ -7,15 +7,21 @@ Don't edit these files by hand: change the icon, then run the script again.
 ## The icon
 
 `AppIcon.icon` is the cmux chevron, the artwork in
-[`design/cmux-icon-chevron.png`](../../../design/cmux-icon-chevron.png), in two layers:
+[`design/cmux-icon-chevron.png`](../../../design/cmux-icon-chevron.png), in two layers, each with a
+second image for the tinted and clear looks:
 
 | Group | Layer | Pixels | Material |
 | --- | --- | --- | --- |
 | Chevron | `chevron.png` | alpha >= 200 of the shared artwork | Liquid Glass, opaque (no translucency, so the gradient keeps its colors); specular highlight in light, off in dark so the chevron stays the artwork's vivid cyan |
-| Glow | `glow.png` | the rest: the soft glow | flat; hidden in the tinted and clear looks, where it would read as a smudge |
+| | `chevron-tinted.png` (tinted and clear) | `chevron.png`'s alpha; its luminance stretched to 0.55..1 | Tinted and clear draw a layer's luminance, and the cyan-to-blue gradient spans little of it, so drawn from `chevron.png` those looks were nearly flat. This keeps the same gradient, in the same direction, legible |
+| Glow | `glow.png` | the rest: the soft glow | flat |
+| | `glow-tinted.png` (tinted and clear) | `glow.png`'s alpha, in white | the same halo, shown in every look |
 
-Laid back over each other the two layers are that artwork, pixel for pixel
-(`export-app-icon.sh check`). The background is the system's automatic fill. A vector of the
+Laid back over each other the two layers are that artwork, pixel for pixel, and the tinted images
+are made from them (`export-app-icon.sh layers` writes all four; `check` verifies them). In
+`icon.json` each layer names its images in `image-name-specializations` (plain, then `tinted`, which
+the clear looks use too) and has no plain `image-name`: Icon Composer ignores the specialization when
+one is present. The background is the system's automatic fill. A vector of the
 chevron for the web, print or slides is [`design/cmux-icon-chevron.svg`](../../../design/cmux-icon-chevron.svg)
 (within 1/255 of the artwork on the solid chevron; the glow is a fitted blur).
 
@@ -24,7 +30,7 @@ chevron for the web, print or slides is [`design/cmux-icon-chevron.svg`](../../.
 The Mac app compiles four Icon Composer icons (each in the Resources phase of `cmux.xcodeproj`):
 `AppIcon.icon` (Release, and cmux NEXT Stable) and the badged `AppIcon-Nightly.icon`,
 `AppIcon-Debug.icon` (DEV, every tagged dev build) and `AppIcon-RC.icon`. A badged icon is
-`AppIcon.icon`'s layers with one flat layer on top, the band and its white text, rebuilt by
+`AppIcon.icon`'s layers (tinted images included) with one flat layer on top, the band and its white text, rebuilt by
 `export-app-icon.sh badges` from the flat icon set of the same name: the band in its exact colour,
 the text's coverage recovered from the band. The flat icon sets in `Assets.xcassets` stay; macOS
 before 26 and each `.icns` use them.

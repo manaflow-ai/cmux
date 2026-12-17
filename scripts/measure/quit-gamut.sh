@@ -55,16 +55,26 @@ ab() {
   local here want side i rc=0 sides=(base head)
   # The failed measurement 02407e5c47eac74b234e6611 never reached the build marker.
   # Name and bound fetches, preserving progress and a log instead of waiting silently for the controller.
+  # Fleet step 90a46598 (2026-12-16) fetched the head only from GitHub, at ~900 KiB/s, hit the 300 s cap and exited 3
+  # before any build, while the Mac's own mirror sat on local disk. So each commit tries fetch-commit.sh's remotes in
+  # its order (origin, the Mac's mirror, GitHub, the controller's git proxy), each fetch bounded on its own.
+  # The bound is 900 s, not 300: a fetch that still moves is slow, not dead (http.lowSpeedTime ends a dead one in 20 s).
+  source scripts/measure/fetch-commit.sh || exit 3
   fetch_commit() {
-    local sha="$1" rc depth=()
+    local sha="$1" rc=1 depth=() remote remotes=()
     local log="$out/fetch-${sha:0:12}.log"
     [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=1)
-    echo "GAMUT fetch $sha start"
-    GIT_TERMINAL_PROMPT=0 "$out/timeout.sh" --kill-after=15 "${GAMUT_FETCH_TIMEOUT_S:-300}" \
-      git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20 fetch --no-tags --recurse-submodules=no \
-      ${depth[@]+"${depth[@]}"} --progress https://github.com/manaflow-ai/cmux.git "$sha" 2>&1 | tee "$log"
-    rc=${PIPESTATUS[0]}
-    echo "GAMUT fetch $sha finished rc=$rc"
+    while IFS= read -r remote; do remotes+=("$remote"); done < <(measure_fetch_remotes "$PWD") # no mapfile: bash 3.2
+    : >"$log"
+    for remote in ${remotes[@]+"${remotes[@]}"}; do
+      echo "GAMUT fetch $sha from $remote start"
+      GIT_TERMINAL_PROMPT=0 "$out/timeout.sh" --kill-after=15 "${GAMUT_FETCH_TIMEOUT_S:-900}" \
+        git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20 fetch --no-tags --recurse-submodules=no \
+        ${depth[@]+"${depth[@]}"} --progress "$remote" "$sha" 2>&1 | tee -a "$log"
+      rc=${PIPESTATUS[0]}
+      echo "GAMUT fetch $sha from $remote finished rc=$rc"
+      [[ $rc == 0 ]] && return 0
+    done
     return "$rc"
   }
   echo "GAMUT setup build helpers"
