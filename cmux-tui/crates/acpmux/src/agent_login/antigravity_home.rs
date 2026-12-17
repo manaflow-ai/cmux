@@ -4,11 +4,15 @@
 //! `antigravity`) whatever `--gemini-dir` names, so every added account's sign-in replaced the
 //! last one there and wrote nothing into the account's folder: acpmux then read the new account
 //! as signed out and removed it (cmux-next 2026-12-15, "The sign-in didn't finish"). `agy` finds
-//! that keychain through `$HOME/Library/Keychains`; with no item there it reads and writes
-//! `$HOME/.gemini/antigravity-cli/antigravity-oauth-token` instead.
+//! that keychain through `$HOME/Library/Keychains`.
+//!
+//! Every `agy` of an added account also runs with [`FILE_TOKENS`]: `agy` then reads and writes
+//! only `$HOME/.gemini/antigravity-cli/antigravity-oauth-token`, the file acpmux reads to know the
+//! account signed in and as whom. An account signed in before that switch can still hold its
+//! token only in the private keychain below (antigravity_keychain.rs reads that one).
 //!
 //! So an added account runs with `HOME` set to a folder of its own beside its store: `.gemini`
-//! there is the account's store, `Library/Keychains` holds an empty, unlocked keychain of its own
+//! there is the account's store, `Library/Keychains` holds an unlocked keychain of its own
 //! (no keychain at all makes macOS ask about a missing one), and every other entry of the
 //! person's home is linked in, so git, ssh and the shell tools an agent runs still find their
 //! files. The person's own keychain is never in it, so an added account never reads or replaces
@@ -16,6 +20,17 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+
+/// Makes `agy` keep its token in the account's store file and never in a keychain: its own
+/// switch, which `agy login --status` honours (a keychain item alone reads as signed out).
+pub const FILE_TOKENS: (&str, &str) = ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1");
+
+/// What every `agy` of the account stored at `store` runs with: its [`private_home`] as `HOME`
+/// and [`FILE_TOKENS`].
+pub fn account_env(store: &Path) -> io::Result<[(&'static str, String); 2]> {
+    let home = private_home(store)?.display().to_string();
+    Ok([("HOME", home), (FILE_TOKENS.0, FILE_TOKENS.1.to_owned())])
+}
 
 /// The folder of the private homes, beside the account stores (`~/.cmux/accounts`).
 const HOMES: &str = ".agy-homes";
@@ -27,6 +42,8 @@ const LIBRARY: &str = "Library";
 const KEYCHAINS: &str = "Keychains";
 /// The private home's own keychain, the one `security` opens as the login keychain.
 const KEYCHAIN: &str = "login.keychain-db";
+/// How long one `security` call that makes the private keychain has.
+const SECURITY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Where the private home of the account stored at `store` is: `<accounts>/.agy-homes/<id>`.
 pub fn private_home_of(store: &Path) -> PathBuf {
@@ -115,19 +132,17 @@ fn restrict(_dir: &Path) -> io::Result<()> {
 }
 
 /// The private home's own empty keychain, made once, with no password and no auto-lock, so
-/// `agy`'s keychain read finds no item there (and no missing keychain to ask about) and falls
-/// back to the account's token file. `security` runs with `HOME` set to the private home, so the
+/// `agy` can use it without a missing-keychain prompt. `security` runs with `HOME` set to the private home, so the
 /// person's keychain search list never names it.
 fn make_keychain(home: &Path, path: &Path) -> io::Result<()> {
     if path.is_file() {
         return Ok(());
     }
     let run = |args: &[&std::ffi::OsStr]| -> io::Result<()> {
-        let out = std::process::Command::new("/usr/bin/security")
+        let out = cmux_process::Command::new("/usr/bin/security")
             .args(args)
             .env("HOME", home)
-            .stdin(std::process::Stdio::null())
-            .output()?;
+            .output_within(SECURITY_WAIT)?;
         if out.status.success() {
             Ok(())
         } else {
@@ -143,6 +158,6 @@ fn make_keychain(home: &Path, path: &Path) -> io::Result<()> {
     run(&["set-keychain-settings".as_ref(), path])
 }
 
-#[cfg(all(test, unix, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "antigravity_home_tests.rs"]
 mod tests;

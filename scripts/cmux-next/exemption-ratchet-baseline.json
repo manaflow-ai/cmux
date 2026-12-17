@@ -51,18 +51,12 @@
  },
  "scroll-writer-ok": {
   "check": "webviews scroll-writer check",
-  "files": {
-   "webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx": 4,
-   "webviews/src/agent-session/acpmux/transcript/findReveal.ts": 1
-  },
-  "total": 5
+  "files": {},
+  "total": 0
  },
  "whole-list-ok": {
   "check": "webviews/scripts whole-list-rows check",
-  "files": {
-   "webviews/src/agent-session/acpmux/conversation/WhoElseCard.tsx": 2,
-   "webviews/src/agent-session/acpmux/permissions/Panel.tsx": 2
-  },
-  "total": 4
+  "files": {},
+  "total": 0
  }
 }

@@ -215,6 +215,8 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
 pub(super) fn always_identified() -> Vec<&'static str> {
     let mut capabilities = advertised_capabilities(cfg!(unix));
     capabilities.push("machine-identity-v1");
+    capabilities.push(cmd_server::describe_api::API_DESCRIBE_CAPABILITY);
+    capabilities.push(cmd_server::api_list::API_LIST_CAPABILITY);
     // Receipts can outlive the acpmux configuration that prepared them.
     #[cfg(unix)]
     capabilities.push(agent_cli_job::CAPABILITY);
@@ -339,6 +341,7 @@ pub(super) fn advertised_capabilities(
         crate::LAYOUT_REVISION_FENCE_CAPABILITY,
         creating_input::TERMINAL_INPUT_WHILE_CREATING_CAPABILITY,
         creating_input::CREATING_INPUT_CANCEL_CAPABILITY,
+        cmd_terminal_io::SEND_INPUT_ID_CAPABILITY,
         cmd_terminal_io::SEND_EXPECT_FOREGROUND_CAPABILITY,
         cmd_terminal_io::SEND_EXPECT_AGENT_CAPABILITY,
         cmd_terminal_io::SEND_TYPED_SUBMIT_CAPABILITY,
@@ -527,6 +530,9 @@ pub(super) fn advertised_capabilities(
         LIST_WORKSPACES_PAGE_CAPABILITY,
         LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY,
         LIST_WORKSPACES_SLIM_CAPABILITY,
+        LIST_WORKSPACES_SLIM_V2_CAPABILITY,
+        TERMINAL_BY_TAB_CAPABILITY,
+        LIST_WORKSPACES_HAVE_CAPABILITY,
         LIST_WORKSPACES_SNAPSHOT_CAPABILITY,
         WORKSPACE_LIST_DELTA_CAPABILITY,
         STATE_RESOURCES_CAPABILITY,

@@ -1671,6 +1671,12 @@ export function ModelPicker(given: ModelPickerProps) {
       const startEffort = cloudServed
         ? undefined
         : catalog.find((candidate) => candidate.id === entry.id)?.start?.effort;
+      // No model yet while its check is pending or never answered (an answer of no model reads the same).
+      const awaitsModels =
+        (status === "checking" || (status === undefined && !cloudServed && !ownModelless && !launchSuffix(entry.id))) &&
+        !shown.length &&
+        !more.length;
+      const offersRefresh = !signInAction && (status === "unavailable" || awaitsModels) && !!catalogRefresh;
       const loginCommand =
         !cloudServed && !missing && !entry.accountName
           ? (entry.login ?? terminalLoginFor([], catalog, entry.acpmuxHarness ?? entry.id))
@@ -1692,17 +1698,15 @@ export function ModelPicker(given: ModelPickerProps) {
         // Refresh models also follows a check that answered with no model at all: Antigravity's
         // `agy` answers an empty list while its keychain read waits on macOS (2026-12-16: the tab
         // read "No models yet" with nothing to press), and a new check lists them.
-        ...(!signInAction &&
-        (status === "unavailable" ||
-          ((status === "checking" || (status === undefined && !cloudServed && !ownModelless && !launchSuffix(entry.id))) &&
-            !shown.length &&
-            !more.length)) &&
-        catalogRefresh
+        ...(offersRefresh
           ? {
               logIn: refreshCatalog,
               logInLabel: t(refreshStatus === "fetching" ? "picker.catalogRefreshing" : "picker.refreshCatalog"),
               // Refresh shows its result in this tab: the menu stays open (it closed on every press).
               logInKeepsOpen: true as const,
+              // Its tab shown runs that check at once, as a person's ask (no background queue slot;
+              // Antigravity's waited 7 min there, 2026-12-16). Never a Cloud harness or launch setup.
+              ...(awaitsModels && !cloudServed && !launchSuffix(entry.id) ? { checksOnShow: true as const } : {}),
             }
           : {}),
         ...(missing ? { notInstalled: true } : {}),

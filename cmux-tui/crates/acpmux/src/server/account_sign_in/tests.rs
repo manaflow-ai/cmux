@@ -728,6 +728,8 @@ case " $* " in
     store="$4"
     if [ "$code" = second ]; then
         test -L "$HOME/.gemini" || exit 5
+        # Real agy keeps the token in a keychain unless told to use the file.
+        test "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = 1 || exit 6
         store="$HOME/.gemini"
     fi
     mkdir -p "$store/antigravity-cli" || exit 3
