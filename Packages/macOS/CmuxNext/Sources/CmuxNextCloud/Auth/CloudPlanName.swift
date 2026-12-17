@@ -3,7 +3,8 @@
 /// sells them under (`go` is Plus) and read by their tier; cmux NEXT's own plans read "NEXT <tier>". A classic
 /// subscriber's plan (`go`, `pro`, `max`, `team`, `founders`) is never read as another plan or as Free.
 /// Product names: never translated.
-public nonisolated enum CloudPlanName {
+public nonisolated struct CloudPlanName {
+    public nonisolated init() {}
     /// The tier's name: `go` "Plus", `pro` "Pro", `founders` "Founders", `next_pro` "NEXT Pro"; an id this build does
     /// not know reads as its words, capitalized (`company_max` "Company Max").
     public static func tier(_ id: String) -> String {

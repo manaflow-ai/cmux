@@ -6,7 +6,8 @@ import os
 /// Cloud results as toasts and Cloud questions as cmux dialogs, on the
 /// active window (Lawrence 2026-10-07: results are toasts, never dialogs);
 /// with no window a result is only logged and a question answers cancel.
-public enum CloudPresenter {
+public struct CloudPresenter {
+    public init() {}
     public static let resultToastID = "cloud-result"
     /// A failure's own toast: a later success replaces the last success, never the failure.
     public static let failureToastID = "cloud-result.failure"
