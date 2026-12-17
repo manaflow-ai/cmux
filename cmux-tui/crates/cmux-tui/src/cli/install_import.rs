@@ -16,7 +16,7 @@ use cmux_install_import::{apply, ghostty, install, ledger, settings, workspaces}
 use serde_json::{Value, json};
 
 use crate::cli::cloud_start_chat::{Ran, Runner, SelfRunner};
-use crate::cli::{GlobalArgs, OutputMode};
+use crate::cli::OutputMode;
 
 pub(in crate::cli) const USAGE: &str = "\
 usage: cmux import [list] [--all] [--json]
@@ -146,8 +146,8 @@ pub(super) fn parse(words: &[String]) -> Result<Command, String> {
         ([], false) | (["list"], false) => Verb::List,
         ([], true) => Verb::Plan,
         (["offer"], false) => Verb::Offer,
-        ([other, ..], _) => return Err(format!("unexpected {other}")),
         (_, true) => return Err("--from takes no other words".into()),
+        ([other, ..], false) => return Err(format!("unexpected {other}")),
     };
     if command.replace && !command.apply {
         return Err("--replace goes with --apply".into());
