@@ -52,3 +52,4 @@ nightly.yml carries one `# Why:` line per job, pointing here; each step's notes 
 - step `Bundle size budget`: [2026-12-13-nightly-next-one-l7710.md](../2026-12-13-nightly-next-one-l7710.md)
 - step `Bundle size budget`: [2026-12-10-the-bundle-size-budget-reads-only-the-fi-l7289.md](../2026-12-10-the-bundle-size-budget-reads-only-the-fi-l7289.md)
 - step `Bundle size budget`: [2026-12-13-bundle-size-report-runs-on-a-busy-train.md](../2026-12-13-bundle-size-report-runs-on-a-busy-train.md)
+- step `Retain the encrypted Nightly checkpoint`: [2026-12-16-checkpoint-retain-bound.md](../2026-12-16-checkpoint-retain-bound.md)

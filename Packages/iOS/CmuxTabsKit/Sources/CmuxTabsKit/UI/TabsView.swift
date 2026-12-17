@@ -18,8 +18,16 @@ public struct TabsView<Source: TabsDataSource>: View {
     @Environment(\.tabsKitTheme) private var theme
     /// UIKit's room for the window's top-leading corner (`onLeadingCornerRoomChange`); nil until read.
     @State private var cornerRoom: CGFloat?
-    /// The top inset for the host bar's row (`TabsKitTheme.Metrics.hostBar`); nil until read.
-    @State private var windowTop: CGFloat?
+    /// The top inset for the host bar's row (`TabsKitTheme.Metrics.hostBar`). On iPhone it starts at
+    /// the window's status bar inset, read as the view is made (`WindowTopInsetProbe.seed`): left nil
+    /// until the probe's first report, a pushed page's first layout passes took the safe area's top,
+    /// which includes the navigation bar, as the page's top, and its content moved up 54 pt a few
+    /// frames into the push. Inside the push's animation that drew the new-chat prompt sliding 27 pt
+    /// down and snapping back up as the push ended (Aziz, 2026-12-15). On iPad it stays nil until read.
+    @State private var windowTop: CGFloat? = WindowTopInsetProbe.seed()
+    /// The window's own bottom inset, for a host that owns the bottom edge
+    /// (`TabsKitTheme.Metrics.ownsBottomEdge`): read as the view is made, then from the probe.
+    @State private var windowBottom: CGFloat? = WindowTopInsetProbe.seedBottom()
 
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
@@ -46,10 +54,14 @@ public struct TabsView<Source: TabsDataSource>: View {
                     // Under a host bar the safe area's top is the bar's bottom; the kit's row is in
                     // the bar's row, measured in this column on iPad and from the status bar on iPhone.
                     let hostBarTop = theme.metrics.hostBar && theme.metrics.barEdge == .top ? windowTop : nil
+                    // A host that hides the bars under the kit: the window's bottom inset, never more.
+                    let safeBottom = theme.metrics.ownsBottomEdge
+                        ? windowBottom.map { min($0, outer.safeAreaInsets.bottom) } ?? outer.safeAreaInsets.bottom
+                        : outer.safeAreaInsets.bottom
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, isRequestingCloseAll: isRequestingCloseAll, size: full.size,
                                safeTop: hostBarTop.map { min($0, outer.safeAreaInsets.top) } ?? outer.safeAreaInsets.top,
                                hostBarBottom: hostBarTop == nil ? 0 : outer.safeAreaInsets.top,
-                               safeBottom: outer.safeAreaInsets.bottom,
+                               safeBottom: safeBottom,
                                safeLeading: outer.safeAreaInsets.leading, safeTrailing: outer.safeAreaInsets.trailing,
                                keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
                         // The window controls' corner on iPad: the top
@@ -60,6 +72,8 @@ public struct TabsView<Source: TabsDataSource>: View {
                         .onLeadingCornerRoomChange { cornerRoom = $0 }
                         .onToolbarTopInsetChange(metrics: theme.metrics) { top in
                             if theme.metrics.hostBar { windowTop = top }
+                        } bottom: { bottom in
+                            if theme.metrics.ownsBottomEdge { windowBottom = bottom }
                         }
                 }
                 .ignoresSafeArea()

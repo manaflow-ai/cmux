@@ -21,7 +21,9 @@ import Testing
 /// Limits:
 /// - No row sleeps, polls or reads a clock. A row whose wait must not end by its limit passes a limit of 10 minutes and
 ///   asserts that the timer did not fire. A row that needs the end of the limit passes a limit of 0. The last row
-///   passes a limit of 20 seconds, so that its red comes inside the suite's time limit; no expect reads that time.
+///   passes 10 minutes too: with 20 seconds, other suites holding the main actor (the shared test process) let the
+///   limit run out before the work reached its turn, and the row read no second wait (0, after 32 s, on
+///   feat-cmux-next 2026-12-15). A second wait that does not end at the event is stopped by the suite's time limit.
 /// - The function asks if the thing can come back at the turn, and again inside the second wait (each time the
 ///   Observation reads the wait's condition). So a row counts at least one question, not one.
 /// - The suite's time limit of 1 minute stops a row whose wait does not end. It is no verdict of a row.
@@ -135,7 +137,7 @@ struct WorkLineWaitForTargetTests {
             asked.count += 1
             if asked.count == 1 { Task { @MainActor in thing.canReturn = false } } // runs when the function is in its second wait
             return thing.canReturn
-        }, limit: .seconds(20), owner: owner)
+        }, limit: Self.long, owner: owner)
         #expect(found && !thing.shown, "found \(found), shown \(thing.shown) (want found, as the thing was listed inside the limit, and not shown)")
         #expect(line.targetsHiddenAtTheirTurn == 1, "\(line.targetsHiddenAtTheirTurn) second waits (want 1: the thing could come back at its turn)")
         #expect(Self.fires(owner) == before, "the limit's timer fired \(Self.fires(owner) - before) times (want 0: the second wait ends when the thing can no longer come back, not at its limit)")

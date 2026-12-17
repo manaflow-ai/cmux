@@ -6,7 +6,8 @@
 // into rows. The person's choices the page's sections kept in their own state (a fold, Show more, a
 // Reconnect under way) are kept here, since the App's rows have none.
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { OpenBackgroundTasks } from "../../backgroundTasks/openBackgroundTasks";
 import { usePaneLanguage, useT } from "../../i18n";
 import { useConnectionQuietKeys, useConnectionQuiet } from "../../../../ui/lasting";
 import type { AcpmuxRow } from "../../model";
@@ -215,6 +216,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   // A subagent's retry waits out the shared bound before its line says so (retryState.ts ``retryWords``).
   const connectionQuiet = useConnectionQuietKeys();
   const language = usePaneLanguage();
+  const openBackgroundTask = useContext(OpenBackgroundTasks);
   const state = useSessionInfoState();
   const { shown, onShowUsage } = props;
   // A usage update reaches the panel without the pane (liveSummary.ts).
@@ -575,6 +577,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           local,
           calls,
           onShowCall: props.onShowCall,
+          onOpenBackgroundTask: openBackgroundTask,
           onStopProcess:
             props.onStopProcess &&
             ((id) => stops.run(`process:${id}`, () => props.onStopProcess!(id)) ?? Promise.resolve()),

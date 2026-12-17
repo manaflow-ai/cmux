@@ -232,6 +232,65 @@ import UIKit
         #expect(chat.source.firstPageAsks == 0)
     }
 
+    // MARK: Jump to top asked again and again
+
+    /// Aziz, 2026-12-15: "hitting jump to top in consecutive fashion in chief makes the app hang and crash".
+    /// Ten asks a frame or two apart (a status bar tapped again and again), while the first is still moving
+    /// the oldest page held off disk and after: an ask while a jump lands joins it, and none piles work on
+    /// it. Every ask returns at once, the reader ends on the oldest turn held, every turn read is still held
+    /// once, in order, and nothing waits after.
+    @Test(arguments: [ChatJumpTop.Route.pages, .swap])
+    func jumpToTopAskedAgainAndAgainLandsOnceAndKeepsEveryTurn(route: ChatJumpTop.Route) async throws {
+        try await onTheSteadyList(route) { try await asksAgainAndAgain(fromDisk: true) }
+    }
+
+    @Test(arguments: [ChatJumpTop.Route.pages, .swap])
+    func jumpToTopAskedAgainAndAgainFromTurnsInMemoryLandsOnce(route: ChatJumpTop.Route) async throws {
+        try await onTheSteadyList(route) { try await asksAgainAndAgain(fromDisk: false) }
+    }
+
+    private func asksAgainAndAgain(fromDisk: Bool) async throws {
+        let chat = try await chat()
+        defer { chat.window.isHidden = true }
+        var oldest = "t60"
+        if fromDisk {
+            let directory = FileManager.default.temporaryDirectory.appending(path: "jumprapid-\(UUID().uuidString)")
+            chat.store.makeSpill = { RowSpill(directory: directory, pageSize: 20, maxRows: 100_000) }
+            chat.store.makeNewerSpill = { RowSpill(directory: directory.appending(path: "newer"), pageSize: 20, maxRows: 100_000) }
+            chat.store.apply(.earlierPage((30..<60).flatMap { SmoothChatTests.turn($0) }, hasEarlier: true))
+            await chat.frames(20)
+            try #require(chat.store.spillOlder(keeping: 20) > 0)
+            await chat.frames(20)
+            try #require(chat.store.oldestOnDisk, "t30 went to disk: \(chat.store.turnsOnDisk)")
+            oldest = "t30"
+        }
+        let seen = chat.store.turnsSeen
+        let asksBefore = chat.source.asks
+        var slowestAskMs = 0.0
+        for ask in 0 ..< 10 {
+            let began = CACurrentMediaTime()
+            chat.controller.scrollTranscript(toTop: true, animated: true)
+            slowestAskMs = max(slowestAskMs, (CACurrentMediaTime() - began) * 1000)
+            // 16 to 48 ms between asks: inside the first ask's page move and its motion, and after.
+            await chat.frames(1 + ask % 3)
+        }
+        await until(chat) {
+            chat.store.shownTurns.first?.id == oldest && chat.fromTopRest < 2 && !chat.store.isLoadingNewer
+                && !chat.controller.surface.topHolds && chat.controller.transcriptList.steadyWaitingTurns == 0
+        }
+        await chat.frames(60)
+        let ids = chat.store.turns.map(\.id)
+        #expect(chat.store.shownTurns.first?.id == oldest, "the list starts at \(chat.store.shownTurns.first?.id ?? "-"), not \(oldest)")
+        #expect(chat.fromTopRest < 2, "the reader is \(chat.fromTop) pt below the top, the list rests at \(chat.controller.transcriptList.topRest)")
+        #expect(!chat.controller.surface.topHolds, "a jump still holds the reader")
+        #expect(!chat.following, "the chat took up following after the jumps")
+        #expect(chat.store.turnsSeen == seen, "turns held went from \(seen) to \(chat.store.turnsSeen)")
+        #expect(Set(ids).count == ids.count, "a turn is in memory twice: \(ids)")
+        #expect(ids == ids.sorted { Int($0.dropFirst())! < Int($1.dropFirst())! }, "the turns in memory are out of order: \(ids)")
+        #expect(chat.source.asks == asksBefore, "the jumps asked the Mac for an older page")
+        #expect(slowestAskMs < 100, "an ask held the main thread \(slowestAskMs) ms")
+    }
+
     // MARK: The reader's page: a reader waiting for the older page stays where they are
 
     /// TestFlight 20261209140028.1 (Aziz, 2026-12-09): "when I scroll up to wait for a new page, it

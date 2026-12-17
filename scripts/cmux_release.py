@@ -7,8 +7,7 @@ Subcommands:
          catches any stale unpublished tag (prints exact delete command or deletes it with
          --replace-unpublished-tag).
       2. Runs fast read-only release_publish_preflight.py before dispatching any runner.
-      3. Reuses an exact-SHA rc/<tag> branch (avoiding duplicate RC builds) or plans
-         scripts/release/cut-rc.sh.
+      3. Dispatches release.yml on feat-cmux-next pinned to the SHA (no rc/* branch is cut).
       4. Reuses or creates the exact-SHA private draft release so prepare_draft_id is
          always populated (eliminating unpinned prepare runs).
       5. Prints (dry-run by default) or dispatches release.yml with --execute.
@@ -36,6 +35,7 @@ from typing import Any, Callable, Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "manaflow-ai/cmux"
+RELEASE_REF = "feat-cmux-next"  # releases and RCs run here, pinned by SHA; there is no rc/* branch
 TAG_RE = re.compile(r"^v[0-9]+(?:\.[0-9]+){2,3}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 VALID_VARIANTS = ("all", "universal", "split", "arm64", "x86_64")
@@ -232,7 +232,8 @@ def plan_prepare(
     commands: list[list[str]] = []
     existing_tag_sha = _resolve_tag_commit_sha(tag, api_call)
     tag_deleted = False
-    if existing_tag_sha is not None and existing_tag_sha != target_sha:
+    stale_tag = existing_tag_sha is not None and existing_tag_sha != target_sha
+    if stale_tag:
         delete_cmd = ["git", "push", "origin", f":refs/tags/{tag}"]
         if not replace_unpublished_tag:
             return ReleasePlan(
@@ -247,18 +248,6 @@ def plan_prepare(
                 details={"tag": tag, "existing_tag_sha": existing_tag_sha, "target_sha": target_sha},
                 exit_code=2,
             )
-        commands.append(["gh", "api", "--method", "DELETE", f"repos/{REPO}/git/refs/tags/{tag}"])
-        if execute:
-            drc, derr = api_call(f"git/refs/tags/{tag}", method="DELETE")
-            if drc != 0:
-                return ReleasePlan(
-                    action="prepare",
-                    status="FAIL",
-                    execute=execute,
-                    summary=f"failed to delete stale unpublished tag {tag}: {derr}",
-                    exit_code=2,
-                )
-            tag_deleted = True
 
     # 3. Check existing draft releases for this tag (reuse exact-SHA draft, block mismatched drafts).
     drafts = [r for r in matching_releases if r.get("draft")]
@@ -274,14 +263,8 @@ def plan_prepare(
         )
 
     # 4. Check whether rc/<tag> already points to target_sha so we avoid pushing a duplicate RC build.
-    rc_branch = f"rc/{tag}"
-    rc_ref_code, rc_ref_obj = api_call(f"git/ref/heads/{rc_branch}", method="GET")
-    rc_head_sha = (
-        str(((rc_ref_obj or {}).get("object") or {}).get("sha", ""))
-        if rc_ref_code == 0 and isinstance(rc_ref_obj, dict)
-        else ""
-    )
-    need_cut_rc = rc_head_sha != target_sha
+    # No rc/* branch (Leo, 2026-12-16): the release runs on feat-cmux-next, pinned to target_sha by prepare_sha.
+    rc_branch = RELEASE_REF
     prepare_sha = target_sha
 
     if drafts:
@@ -310,7 +293,7 @@ def plan_prepare(
     preflight_summary = "skipped"
     if not skip_preflight:
         build_num = target_build or _read_bundle_build_number(repo_root)
-        existing_tags = [tag] if (existing_tag_sha is not None and not tag_deleted and not replace_unpublished_tag) else []
+        existing_tags = [tag] if (existing_tag_sha is not None and not replace_unpublished_tag) else []
         existing_rels = [
             {
                 "tag_name": r.get("tag_name", ""),
@@ -349,35 +332,20 @@ def plan_prepare(
                 exit_code=2,
             )
 
-    # 6. Cut rc/<tag> only when needed (reusing exact-SHA rc/<tag> avoids triggering a duplicate RC build).
-    if need_cut_rc:
-        cut_cmd = [str(repo_root / "scripts/release/cut-rc.sh"), tag, target_sha]
-        commands.append(cut_cmd)
+    # Finish all read-only checks before any requested stale tag replacement.
+    if stale_tag and replace_unpublished_tag:
+        commands.append(["gh", "api", "--method", "DELETE", f"repos/{REPO}/git/refs/tags/{tag}"])
         if execute:
-            cut_res = runner(cut_cmd, timeout=60)
-            if cut_res.returncode != 0:
+            drc, derr = api_call(f"git/refs/tags/{tag}", method="DELETE")
+            if drc != 0:
                 return ReleasePlan(
                     action="prepare",
                     status="FAIL",
                     execute=execute,
-                    summary=f"cut-rc.sh failed: {cut_res.stderr.strip() or cut_res.stdout.strip()}",
+                    summary=f"failed to delete stale unpublished tag {tag}: {derr}",
                     exit_code=2,
                 )
-            rc_code2, rc_obj2 = api_call(f"git/ref/heads/{rc_branch}", method="GET")
-            new_sha = (
-                str(((rc_obj2 or {}).get("object") or {}).get("sha", ""))
-                if rc_code2 == 0 and isinstance(rc_obj2, dict)
-                else ""
-            )
-            if not SHA_RE.fullmatch(new_sha):
-                return ReleasePlan(
-                    action="prepare",
-                    status="FAIL",
-                    execute=execute,
-                    summary=f"cut-rc.sh succeeded but could not read refs/heads/{rc_branch}",
-                    exit_code=2,
-                )
-            prepare_sha = new_sha
+            tag_deleted = True
 
     # 7. Create exact-SHA private draft if one does not already exist.
     if draft_action == "create":
@@ -471,7 +439,7 @@ def plan_prepare(
             "prepare_sha": prepare_sha,
             "prepare_draft_id": draft_id,
             "draft_action": draft_action,
-            "reused_rc_branch": not need_cut_rc,
+            "reused_rc_branch": False,
             "deleted_stale_tag": tag_deleted,
             "variants": variants,
             "reuse_rc_helper": reuse_rc_helper,
