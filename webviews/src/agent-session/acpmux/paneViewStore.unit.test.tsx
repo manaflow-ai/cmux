@@ -25,11 +25,19 @@ test("explicit default-valued views retain membership without waking snapshot re
   expect(seen).toEqual([["b", -0]]);
   store.reset();
   expect(store.views()).toEqual([]);
-  expect(seen).toEqual([["b", -0], ["b", 0]]);
+  expect(seen).toEqual([
+    ["b", -0],
+    ["b", 0],
+  ]);
   store.set(1, "a");
   store.set(0, "a");
   store.drop("a");
-  expect(seen).toEqual([["b", -0], ["b", 0], ["a", 1], ["a", 0]]);
+  expect(seen).toEqual([
+    ["b", -0],
+    ["b", 0],
+    ["a", 1],
+    ["a", 0],
+  ]);
 });
 
 test("parent renders keep the subscription and switching views rebinds it", async () => {

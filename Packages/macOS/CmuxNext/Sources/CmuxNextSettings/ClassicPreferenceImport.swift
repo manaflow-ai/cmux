@@ -5,46 +5,40 @@ public import Foundation
 /// (UserDefaults), never in `cmux.json`, so adopting the classic file misses
 /// them (hq#1870 parity audit). Next ships under classic's bundle IDs, so the
 /// app's defaults are classic's preferences on the same channel.
+///
+/// Which keys are read and the next setting each lands on is Rust's table
+/// (cmux-config `migrations/classic.rs`, `import.classic_preferences`); this
+/// reads the domains and writes what Rust decides.
 nonisolated enum ClassicPreferenceImport {
-    nonisolated struct Entry: Sendable {
-        let next: [String]
-        /// An older next key for the same value: imported under it already, or set in `cmux.json`, counts.
-        var legacy: [String]? = nil
-        /// The value one classic domain holds, nil when it holds none.
-        let read: @Sendable (UserDefaults) -> JSONValue?
-
-        func wasImported(in done: Set<String>) -> Bool {
-            done.contains(next.joined(separator: ".")) || legacy.map { done.contains($0.joined(separator: ".")) } == true
-        }
-    }
-
     /// The `cmux.json` paths already imported, so each is read once and a
     /// value the person later removes from `cmux.json` stays removed.
     static let importedKey = "classicPreferencesImported"
 
-    static let entries: [Entry] = [
-        // Classic's effective value: a disabled browser opened every link outside.
-        Entry(next: LinkRouting.openPath, legacy: LinkRouting.legacyOpenPath) { defaults in
-            if defaults.bool(forKey: "browserDisabledOverride") { return .bool(false) }
-            return (defaults.object(forKey: "browserOpenTerminalLinksInCmuxBrowser") as? Bool).map(JSONValue.bool)
-        },
-        // Classic's Disable cmux Browser switch.
-        Entry(next: LinkRouting.enabledPath) { defaults in
-            (defaults.object(forKey: "browserDisabledOverride") as? Bool).map { JSONValue.bool(!$0) }
-        },
-        Entry(next: LinkRouting.hostsPath) { lines(defaults: $0, key: "browserHostWhitelist") },
-        Entry(next: LinkRouting.rulesPath) { lines(defaults: $0, key: "browserExternalOpenPatterns") },
-    ]
+    /// The keys Rust reads from each domain, or nil when every one is imported.
+    static func pendingKeys(done: [String]) throws -> [String]? {
+        let reply = try SettingsRust.call("import.classic_preferences_pending", .object(["done": .array(done.map(JSONValue.string))]))
+        guard reply["pending"]?.boolValue == true else { return nil }
+        return (reply["keys"]?.arrayValue ?? []).compactMap(\.stringValue)
+    }
 
-    /// Classic's one-per-line text, or the array older releases left.
-    static func lines(defaults: UserDefaults, key: String) -> JSONValue? {
-        let raw: JSONValue
-        switch defaults.object(forKey: key) {
-        case let text as String: raw = .string(text)
-        case let items as [String]: raw = .array(items.map(JSONValue.string))
-        default: return nil
+    /// One domain's values for `keys`, as Rust reads them.
+    static func source(_ defaults: UserDefaults, keys: [String]) -> JSONValue {
+        var members: [String: JSONValue] = [:]
+        for key in keys {
+            if let value = defaults.object(forKey: key).flatMap(json) { members[key] = value }
         }
-        return LinkRouting.lines(raw).map { .array($0.map(JSONValue.string)) }
+        return .object(members)
+    }
+
+    /// A preference value as JSON: a bool stays a bool, not the number NSNumber also is.
+    static func json(_ value: Any) -> JSONValue? {
+        switch value {
+        case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID(): .bool(number.boolValue)
+        case let number as NSNumber: .number(number.doubleValue)
+        case let text as String: .string(text)
+        case let items as [Any]: .array(items.compactMap(json))
+        default: nil
+        }
     }
 }
 
@@ -54,34 +48,35 @@ extension SettingsController {
     @discardableResult
     public func importClassicPreferences(marker: UserDefaults, bundleIdentifier: String? = Bundle.main.bundleIdentifier)
         async throws -> Bool {
-        let done = Set(marker.stringArray(forKey: ClassicPreferenceImport.importedKey) ?? [])
-        guard ClassicPreferenceImport.entries.contains(where: { !$0.wasImported(in: done) }) else { return false }
+        let done = marker.stringArray(forKey: ClassicPreferenceImport.importedKey) ?? []
+        guard try ClassicPreferenceImport.pendingKeys(done: done) != nil else { return false }
         // A DEV build never derives its settings from another build's preferences (BuildStatePaths): its own only.
         let others = BuildIdentity(bundleID: bundleIdentifier, bundledTag: nil).isolatesSharedState ? []
             : ClassicShortcutImport.domains.filter { $0 != bundleIdentifier }.compactMap { UserDefaults(suiteName: $0) }
         return try await importClassicPreferences(from: [marker] + others, marker: marker)
     }
 
-    /// Writes each `ClassicPreferenceImport` value to `cmux.json` from the
-    /// first of `sources` that holds one, once per key (`marker` records it).
-    /// A value `cmux.json` already has wins, and a value equal to next's
+    /// Writes each classic preference Rust's table names to `cmux.json` from
+    /// the first of `sources` that holds one, once per key (`marker` records
+    /// it). A value `cmux.json` already has wins, and a value equal to next's
     /// default isn't written. Returns whether it wrote.
     @discardableResult
     public func importClassicPreferences(from sources: [UserDefaults], marker: UserDefaults) async throws -> Bool {
-        var done = Set(marker.stringArray(forKey: ClassicPreferenceImport.importedKey) ?? [])
-        var edits: [(path: [String], value: JSONValue)] = []
-        for entry in ClassicPreferenceImport.entries {
-            guard !entry.wasImported(in: done) else { continue }
-            done.insert(entry.next.joined(separator: "."))
-            if let legacy = entry.legacy, try await file.value(at: legacy) != nil { continue }
-            guard let value = sources.lazy.compactMap(entry.read).first, try await file.value(at: entry.next) == nil,
-                  let descriptor = SettingsSchema.all.first(where: { $0.path == entry.next }),
-                  descriptor.accepts(value), value != descriptor.defaultValue else { continue }
-            edits.append((entry.next, value))
+        let done = marker.stringArray(forKey: ClassicPreferenceImport.importedKey) ?? []
+        guard let keys = try ClassicPreferenceImport.pendingKeys(done: done) else { return false }
+        let root = try await file.value(at: []) ?? .object([:])
+        let reply = try SettingsRust.call("import.classic_preferences", .object([
+            "done": .array(done.map(JSONValue.string)),
+            "file": root,
+            "sources": .array(sources.map { ClassicPreferenceImport.source($0, keys: keys) }),
+        ]))
+        let edits: [(path: [String], value: JSONValue)] = (reply["edits"]?.arrayValue ?? []).compactMap { edit in
+            guard let value = edit["value"] else { return nil }
+            return ((edit["path"]?.arrayValue ?? []).compactMap(\.stringValue), value)
         }
         let applied = edits.isEmpty ? [] : try await file.setUnset(edits)
         if !applied.isEmpty { await reloadAfterWrite() }
-        marker.set(done.sorted(), forKey: ClassicPreferenceImport.importedKey)
+        marker.set((reply["done"]?.arrayValue ?? []).compactMap(\.stringValue), forKey: ClassicPreferenceImport.importedKey)
         return !applied.isEmpty
     }
 }

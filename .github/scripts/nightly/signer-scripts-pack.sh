@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# nightly.yml find-nightly-next-recovery and the live code variant: "Pack the signer's scripts and license source facts". Moved out of
-# the workflow to keep nightly.yml under its size budget (tests/test_ci_workflow_file_size.py). Why: 2026-12-14-signer-license-facts.md
+# nightly.yml find-nightly-next-recovery and prepare-live-code-variant, "Pack the signer's scripts and license source facts".
+# Moved verbatim out of the workflow to keep nightly.yml under its size budget (tests/test_ci_workflow_file_size.py). It sits
+# in cmux-owned .github/scripts, not the cmux-infra copy under scripts/ci, so it runs at github.sha as the inline
+# block did (shell: bash, so set -eo pipefail first, as GitHub ran it).
+set -eo pipefail
+# Why: 2026-12-14-signer-license-facts.md
 set -euo pipefail
 [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] || { echo "::error title=Signer scripts::checkout is $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
 ! git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null 2>&1 || bash scripts/ci/init-submodule.sh ghostty-next
