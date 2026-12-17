@@ -275,14 +275,15 @@ impl Hub {
         // Whether the attempt reached the chat (its turn started): one refused before that
         // (its folder gone, a dispatch check) leaves no record a watcher hears but this skip.
         let accepted = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let make_opts = || {
+        let make_opts = |retry_new_attempt| {
             let accepted = accepted.clone();
             PromptOptions {
                 on_accepted: Some(Box::new(move |_: Value| {
                     accepted.store(true, std::sync::atomic::Ordering::SeqCst)
                 })),
                 prompt_id: Some(format!("{root}{SUFFIX}{attempt}")),
-                resend: true,
+                resend: !retry_new_attempt,
+                retry_new_attempt,
                 control: cut.control,
                 trust_gate: cut.trust_gate,
                 full_access_device: cut.device.map(str::to_owned),
@@ -351,7 +352,7 @@ impl Hub {
             None
         };
         let mut result =
-            self.prompt_with(session, blocks.clone(), "acpmux", false, make_opts()).await;
+            self.prompt_with(session, blocks.clone(), "acpmux", false, make_opts(false)).await;
         let codex_busy = match &result {
             Err(error) => {
                 super::super::turn_errors::is_codex_turn_already_running(error.code, &error.message)
@@ -364,7 +365,7 @@ impl Hub {
                 None => Err(RpcError::internal("Codex turn reconciliation has no active agent")),
             };
             result = match reconciliation {
-                Ok(()) => self.prompt_with(session, blocks, "acpmux", false, make_opts()).await,
+                Ok(()) => self.prompt_with(session, blocks, "acpmux", false, make_opts(true)).await,
                 Err(error) => Err(error),
             };
         }
