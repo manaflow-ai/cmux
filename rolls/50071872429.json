@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50071872429",
+  "recorded_at": "2026-12-17T14:38:04Z",
+  "reason": "cmux-tui b0920000c1f2 changes the image's cmux-tui (pinned 5e57e9989294)",
+  "dry_run": false,
+  "cmux_tui": "b0920000c1f2a3adb46a3ae3e289925b8bebf52d",
+  "fixes": [
+    {
+      "sha": "b0920000c1f2a3adb46a3ae3e289925b8bebf52d",
+      "mergedAt": "2026-12-17T05:47:52-08:00",
+      "subject": "wg: the repair log's still-on lines say what was resent, lost and held (#84815)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T14:38:04Z",
+    "snapshot_id": "sh-2d93007211784d758cedc0ef1087f0ab",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50071872429): 34 checks passed"
+  },
+  "promotion": {
+    "result": "failed",
+    "job": "failure",
+    "commit": "",
+    "image": "",
+    "revision": "ci-50071872429-1",
+    "at": null
+  },
+  "rolled_back": false
+}
