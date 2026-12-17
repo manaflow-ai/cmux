@@ -8151,13 +8151,12 @@
     },
     "tabs.newTabTemplate" : {
       "default" : "minimal",
-      "description" : "The layout of the New Tab page. Terminal opens a terminal instead.",
+      "description" : "Choose whether ⌘N opens a New Tab page with a composer or a terminal.",
       "enum" : [
         "minimal",
-        "classic",
         "terminal"
       ],
-      "title" : "New Tab Template",
+      "title" : "Work Style",
       "type" : "string"
     },
     "tabs.overflow" : {
