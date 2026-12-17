@@ -167,9 +167,9 @@ struct ClassicMigrationTests {
 
     private static let classicNames = ["split api", "pinned one", "second window"]
 
-    /// Cancel on the launch's preview makes nothing and is kept: a relaunch does not ask again, even after
-    /// classic saved again. Import Workspaces from Classic cmux still brings everything, and clears the No.
-    @Test func aCancelledLaunchPreviewIsKeptAndTheActionStillImports() async throws {
+    /// A Skip an earlier build recorded at launch makes nothing then, but no longer holds later launches back:
+    /// the next launch brings everything over without asking (Aziz, 2026-12-17), and clears the No.
+    @Test func anEarlierBuildsSkipNoLongerHoldsTheNextLaunchBack() async throws {
         let mac = try Mac()
         let tree = try await launch(mac, answer: .declined) { services in
             #expect(Self.read(services).names.allSatisfy { !Self.classicNames.contains($0) })
@@ -180,15 +180,10 @@ struct ClassicMigrationTests {
             #expect(declined.source == nil && declined.workspaces.isEmpty, "\(declined.workspaces)")
             #expect(!FileManager.default.fileExists(atPath: mac.migration.appendingPathComponent("backups").path))
             #expect(services.onboarding.classicImportNotice == ClassicImportPreviewStrings.notImported)
-            try mac.write { root in root["createdAt"] = 1_891_728_605.0 }
-            let again = try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.automatic) { _ in
-                Issue.record("a declined preview was asked again")
-                return .accepted
-            }
-            #expect(again.decision == .skip("declined") && again.opened.isEmpty, "\(again)")
-            let manual = try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.manual) { _ in .accepted }
+            let again = try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.automatic) { _ in .accepted }
+            #expect(again.decision?.skips == false, "\(again)")
             #expect(mac.settingsImportCalls == 1)
-            #expect(manual.opened.count >= Self.classicNames.count, "\(manual)")
+            #expect(again.opened.count >= Self.classicNames.count, "\(again)")
         }
         for name in Self.classicNames { #expect(tree.names.contains(name), "\(tree.names)") }
         let imported = try mac.readLedger()

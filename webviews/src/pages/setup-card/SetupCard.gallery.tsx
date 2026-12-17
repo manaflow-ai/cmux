@@ -180,7 +180,7 @@ export default componentEntry<Props>({
       props: { look: "rows", fixture: "classicOpen" },
     },
     "rows-classic-declined": {
-      note: "An earlier launch's Skip, kept by the migration: the row says where to import later. A launch no longer asks, so no new Skip is made.",
+      note: "No longer shown: a launch neither asks nor honors an earlier build's Skip; it imports everything.",
       props: { look: "rows", fixture: "classicDeclined" },
     },
     "rows-classic-importing": {

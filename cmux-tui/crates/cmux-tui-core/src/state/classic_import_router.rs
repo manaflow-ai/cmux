@@ -23,8 +23,8 @@
 //!   `baseline` are a launch's first contact (nothing made); `begin` backs up
 //!   the classic files read and marks the run in progress; `workspace` and
 //!   `group` record what was made; `finish` marks it completed. `decline`
-//!   keeps a launch's No (`declinedAt`): later launches skip with
-//!   `declined` until a run begins or finishes, which clears it.
+//!   stores a launch's No (`declinedAt`), which a launch no longer honors:
+//!   it imports anyway, and a run that begins or finishes clears it.
 //!
 //! A caller names a bundle id, never a path: the daemon reads only classic's
 //! inputs selected by the verified app's confirmed import. A newer build's
@@ -551,9 +551,6 @@ impl Mux {
                     Decision::Skip(SkipReason::LedgerNotUsable)
                 }
                 Load::Ledger(ledger) if ledger.state == State::InProgress => Decision::Resume,
-                Load::Ledger(ledger) if ledger.declined_at.is_some() => {
-                    Decision::Skip(SkipReason::Declined)
-                }
                 _ if !available => Decision::Skip(SkipReason::NoClassicSession),
                 Load::Ledger(ledger)
                     if ledger.observed_classic_files.as_ref() == Some(&observed)

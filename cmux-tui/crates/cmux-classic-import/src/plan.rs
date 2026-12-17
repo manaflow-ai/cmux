@@ -43,8 +43,8 @@ pub enum SkipReason {
     /// cmux NEXT held workspaces before its first migration: classic's were
     /// recorded as seen ([`baseline`]), none made.
     InUseBefore,
-    /// The person cancelled the launch's import preview
-    /// ([`Ledger::declined_at`]); a manual run still imports.
+    /// The person cancelled the launch's import preview ([`Ledger::declined_at`]).
+    /// No longer decided: a launch imports anyway. Kept so older replies decode.
     Declined,
 }
 
@@ -82,10 +82,8 @@ pub fn decision(load: &Load, source: Option<&Source>, classic_running: bool) -> 
     if ledger.state == State::InProgress {
         return Decision::Resume;
     }
-    // A No stands until the person imports by hand.
-    if ledger.declined_at.is_some() {
-        return Decision::Skip(SkipReason::Declined);
-    }
+    // An earlier launch's Skip (`declined_at`) no longer holds a launch back: the
+    // launch brings every classic workspace over without asking (Aziz, 2026-12-17).
     if ledger.source.as_ref().is_some_and(|last| last.is_same_save(source)) {
         return Decision::Skip(SkipReason::Unchanged);
     }
