@@ -17,7 +17,7 @@ struct ChatLongBody: View {
     @Environment(\.transcriptFoldHold) private var hold
     @State private var localLevel = 0
 
-    private var folds: Bool { ChatLongFold.folds(text) }
+    private var folds: Bool { ChatLongFold.foldsNotice(text) }
 
     private var level: Int {
         guard let rowID, disclosures != nil else { return localLevel }
@@ -25,10 +25,12 @@ struct ChatLongBody: View {
     }
 
     var body: some View {
-        if !folds {
+        let level = self.level
+        // A notice short of the long fold draws whole; opened from its line (`NoticeFoldLine`, any notice
+        // of more than one line) it draws whole too, with Show less to fold it back.
+        if !folds || (level == 0 && !ChatLongFold.folds(text)) {
             MarkdownView(markdown: text, margin: 0)
         } else {
-            let level = self.level
             let shown = ChatLongFold.shown(text, level: level)
             VStack(alignment: .leading, spacing: 6) {
                 // Its text swapped with no animation: two bodies cross-faded, and the one going drew over the

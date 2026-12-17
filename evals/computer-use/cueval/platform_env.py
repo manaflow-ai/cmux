@@ -150,6 +150,11 @@ MAC_APPS = {  # harness app name: (app bundle name for `open -a`, process name, 
 MAC_MULTI_INSTANCE = {"calculator", "editor"}
 
 
+def _applescript_text(text: str) -> str:
+    """TEXT inside an AppleScript string literal."""
+    return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def app_command(app: str, arg, already_running: bool = False) -> list[str]:
     """The command that opens a built-in app without raising it where the OS allows."""
     plat = platform_name()
@@ -159,6 +164,12 @@ def app_command(app: str, arg, already_running: bool = False) -> list[str]:
         # -g: do not bring it to the front; -F: do not restore old windows;
         # -n: a fresh copy when the app is already running (a shared test Mac)
         flags = ["-g", "-F"] + (["-n"] if already_running and app in MAC_MULTI_INSTANCE else [])
+        if app == "browser" and already_running and len(args) == 1 and "://" in str(args[0]):
+            # `open` hands a running Safari the URL as a tab of its front window, whatever its
+            # TabCreationPolicy says (that pref governs links, not Apple Events), and multi-agent's second
+            # form then has no window of its own. A new document is always a new window, opened in the back.
+            return ["osascript", "-e", f'tell application "{bundle}" to make new document with properties '
+                    f'{{URL:"{_applescript_text(str(args[0]))}"}}']
         return ["open", *flags, "-a", bundle] + args
     if plat == "windows":
         exe = {"browser": "msedge", "editor": "notepad", "calculator": "calc"}[app]

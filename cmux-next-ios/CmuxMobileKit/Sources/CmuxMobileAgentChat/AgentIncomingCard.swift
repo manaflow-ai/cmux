@@ -23,18 +23,18 @@ struct AgentIncomingCard: View {
         if incoming.chief != nil, let message = incoming.messages.first {
             chiefBubble(message)
         } else if let rowID = foldedNoticeRow {
-            // A long notice, folded: one line; opened, the card below with Show less.
+            // A notice of more than one line, folded: one line; opened, the card below with Show less.
             NoticeFoldLine(summary: ChatLongFold.summary(incoming.messages[0].text), rowID: rowID, text: incoming.messages[0].text)
         } else {
             card
         }
     }
 
-    /// The row of a long notice that is folded in the transcript (nil anywhere else: a short notice, an
-    /// opened one, or no transcript around it, where `ChatLongBody` folds it in the card).
+    /// The row of a notice that is folded to its line in the transcript (`ChatLongFold.foldsLine`; nil
+    /// anywhere else: a one-line notice, an opened one, or no transcript around it, where `ChatLongBody`
+    /// folds a long one in the card).
     private var foldedNoticeRow: String? {
-        guard incoming.isNotice, incoming.messages.count == 1, let foldRowID, disclosures != nil,
-              ChatLongFold.folds(incoming.messages[0].text),
+        guard ChatLongFold.foldsLine(incoming), let foldRowID, disclosures != nil,
               ChatLongFold.level(rowID: foldRowID, in: disclosures) == 0 else { return nil }
         return foldRowID
     }
