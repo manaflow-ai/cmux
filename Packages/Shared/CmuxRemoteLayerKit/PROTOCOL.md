@@ -87,7 +87,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 | `axAction` | `seq`, `id`, `verb` | An assistive app acted on node `id` of your last `axTree`. `verb` is `press`, `focus`, `increment` or `decrement`. |
 | `ping` | `seq` | A liveness check. Answer with `ack` from your main thread. |
 | `snapshot` | `id` | cmux wants an image of your view for a screenshot of its window (the window server leaves a hosted context out of a window's image), or for `remoteLayer.shot`. Answer `picture` with the same `id`. Not input: no `ack`, no hang check. A helper that ignores it shows as not captured in the screenshot. |
-| `access` | `access`, `blocked`, `socket`, `cli`, `env`, `request`, `answer` (all but `access` optional) | Your access to cmux changed: the fields of `hello.cmux` without `api`, replacing all of what you knew (see [Using cmux from a helper](#using-cmux-from-a-helper)). Not input: no `ack`. |
+| `access` | `access`, `blocked`, `socket`, `cli`, `env`, `request`, `answer` (all but `access` optional) | Your access to cmux changed, or the answer to your `accessRequest` `request`: the fields of `hello.cmux` without `api`, replacing all of what you knew (see [Using cmux from a helper](#using-cmux-from-a-helper)). Not input: no `ack`. |
 | `quit` | none | The pane is closing. cmux closes the socket right after sending it. |
 
 ### Helper to cmux
@@ -106,6 +106,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 | `title` | `text` | The tab's title. An empty string goes back to `ready.name`. |
 | `error` | `message`, `fatal` | cmux shows `message` in a banner over the pane. With `fatal` true, cmux ends the helper and shows the pane as crashed. |
 | `picture` | `id`, `png`, `scale` | Your view as a PNG (base64) at `scale` pixels per point, answering `snapshot`. Keep it under 3 MiB encoded (render smaller if needed): a line the peer cannot take within cmux's 4 MiB queue ends the connection. An empty `png` means none, and so does anything but a PNG no larger than the pane in pixels (see [Limits](#limits)). |
+| `accessRequest` | `id`, `access` | Asks cmux to show the person its card for `access` (`see` or `control`). cmux answers with an `access` message whose `request` is `id` (see [Using cmux from a helper](#using-cmux-from-a-helper)). It asks and nothing more: no message of yours sets a level. |
 | `frame` | none | Your context committed a change: cmux commits its window, so the window server shows it (see [Showing each frame](#showing-each-frame)). Send it after each commit that changed your picture; an idle helper sends none. |
 
 ## The context
@@ -544,6 +545,8 @@ Hooks and calls:
 | `cmux.onAccess: (Access) -> Void` | The level or the blocked reason changed. |
 | `cmux.call(_:_:)` | Calls one of cmux's control methods and returns its result. |
 | `cmux.run(_:)` | Runs cmux's command line and returns its output. |
+| `cmux.events(_:)` | cmux's change events, as a stream. |
+| `cmux.requestAccess(_:)` | Asks the person for more access on cmux's card. |
 | `start(listen:admitting:)` | `run()` without the event loop, for an app that runs its own: it connects as `run()` does, or listens at the path given. False when there is nothing to reach. `admitting` (optional): who may connect when it listens, asked off the main thread with the peer's audit token; a connection it refuses is closed (see [Connecting](#connecting)). |
 
 `RemoteLayerApplication` is the SDK's `NSApplication` subclass; creating a `RemoteLayerHelper` makes it the shared
@@ -615,12 +618,20 @@ accepted with Use This Build), or `not_sealed` (the helper's code is not sealed)
 
 cmux sends `access` whenever any of these change: the person granted access, widened it, narrowed it, removed it, or
 accepted a build. It has the same fields without `api`. Each one replaces everything you knew: a field it leaves out
-is gone. `request` and `answer` are for a later cmux; ignore them.
+is gone.
+
+A helper may ask for more while it runs. It sends `accessRequest` with an `id` of its own and the level it wants.
+cmux shows the person its card and answers with an `access` message: `request` is that `id`, and `answer` is
+`granted`, `declined`, `timed_out` (no one answered), or `refused` (cmux did not ask). The message's `access` is the
+level in effect after the answer. A later cmux answers it: this one may skip the message, so do not wait on the
+answer forever. Narrowing is never asked for this way.
 
 ```json
 {"t":"hello","version":1,"geometry":{},"appearance":{},"focused":true,"active":true,"cmux":{"api":1,"access":"none"}}
 {"t":"access","access":"see","socket":"/path/to/cmux.sock","cli":"/path/to/cmux","env":{"CMUX_SOCKET_PATH":"/path/to/cmux.sock"}}
 {"t":"access","access":"none"}
+{"t":"accessRequest","id":1,"access":"control"}
+{"t":"access","access":"none","request":1,"answer":"declined"}
 ```
 
 ### The Swift API
@@ -635,6 +646,8 @@ is gone. `request` and `answer` are for a later cmux; ignore them.
 | `onAccess: ((Access) -> Void)?` | Called when `access` or `blocked` changed. |
 | `call(_ method: String, _ params: [String: CmuxJSON] = [:]) async throws -> CmuxJSON` | Calls a control method and returns its `result`. |
 | `run(_ arguments: String...) async throws -> String` | Runs `cmux ARGUMENTS` and returns its standard output. Also takes an array. Cancelling the task ends the command. |
+| `events(_ categories: [String] = []) -> AsyncThrowingStream<CmuxJSON, any Error>` | cmux's change events as they happen. Empty `categories` takes every category the level may see. |
+| `requestAccess(_ access: Access) async -> Access` | Sends `accessRequest` and returns the level in effect once cmux answered. |
 
 ```swift
 let helper = RemoteLayerHelper(name: "Overview", view: view)
@@ -657,6 +670,24 @@ Task { @MainActor in
 (`["workspace": "w1", "focus": false]`). Read it with `value["key"]`, `value[0]` and `stringValue`, `intValue`,
 `boolValue`, `doubleValue`, `arrayValue`, `objectValue`. A missing key reads as `.null`.
 
+`events` opens a connection of its own and sends `events.stream`. Each element is one event object, as `cmux events`
+prints it: `type` is `event`, `name` and `category` say what happened, `seq` counts up, `occurred_at` is the time, and
+`payload` holds the details. cmux's first frame, the acknowledgement (`type` is `ack`), is left out, and no heartbeats
+are asked for. The stream ends by throwing: cmux's own code when it refuses the stream, and `closed` when cmux hangs
+up, which it does when the helper's access is taken away. Cancelling the task that reads the stream closes the
+connection. A reader that falls more than 1,024 events behind loses the oldest; `seq` shows the gap.
+
+```swift
+for try await event in helper.cmux.events(["workspace"]) {
+    view.note(event["name"].stringValue ?? "", event["payload"])
+}
+```
+
+`requestAccess` returns at once when the helper already has that much, when no pane is connected, and with an older
+cmux. Otherwise it waits for cmux's answer and returns the level in effect then: a declined request returns the level
+as it was. It also returns when the pane closes, when cmux gives that much another way, and after about three minutes
+without an answer (a cmux that does not answer the message yet). It never changes the level itself.
+
 `call` and `run` never block the main thread. Both pass through to this cmux's control methods and command line, and
 are exactly as stable as those are: the SDK versions how a helper reaches cmux, not the commands. Revoking takes
 effect at once: after an `access` message with `none`, the next call fails without reaching cmux.
@@ -666,7 +697,7 @@ anyone can have written it.
 
 ### Errors
 
-Both calls throw `CmuxError`, with a `code` for code and a `message` for a person.
+`call`, `run` and `events` throw `CmuxError`, with a `code` for code and a `message` for a person.
 
 | `code` | Meaning |
 | --- | --- |
@@ -674,6 +705,7 @@ Both calls throw `CmuxError`, with a `code` for code and a `message` for a perso
 | `person_only` | Only the person may do this, at any level. |
 | `unavailable` | This cmux offers helpers nothing (an older cmux), no pane is connected, or cmux could not be reached. |
 | `failed` | The command line exited with an error and named no code. The message is what it printed. |
+| `closed` | cmux ended an event stream. |
 
 Any other code is the control method's own, passed through unchanged.
 
@@ -712,6 +744,8 @@ method:
 
 A line that is not JSON, such as `ERROR: Access denied ...`, means cmux refused the connection: treat it as
 `helper_access`. To run the command line, start `cli` with the variables of `env` added to your own environment.
+For events, send `{"id":1,"method":"events.stream","params":{"include_heartbeats":false}}` and keep reading: one
+JSON object a line, the first an acknowledgement, until cmux closes the socket.
 Stop both the moment an `access` message says `none`.
 
 ## Writing a helper in another language
@@ -746,7 +780,7 @@ from the text field when you press Return in it, and at no other time: cmux roll
 
 Its "cmux" row shows the access to cmux the person gave it (see [Using cmux from a helper](#using-cmux-from-a-helper)).
 "List Workspaces" runs `cmux workspace list` through `helper.cmux.run` and logs the first lines, or the refusal as
-`code: message`.
+`code: message`. "Request Access" asks for `control` through `helper.cmux.requestAccess` and logs the level it gets.
 
 It can also misbehave on purpose, for the pane's states. The three buttons sit alone in a row at the bottom, away from
 the other controls:

@@ -3,7 +3,8 @@ import Foundation
 
 /// cmux itself, as a helper may use it: ``RemoteLayerHelper/cmux``. A helper the person gave access can call cmux's
 /// control methods (``call(_:_:)``) and run its command line (``run(_:)-(String...)``), as far as its level goes
-/// (PROTOCOL.md, "Using cmux from a helper").
+/// (PROTOCOL.md, "Using cmux from a helper"). It can follow cmux's change events (``events(_:)``) and ask the person
+/// for more access (``requestAccess(_:)``).
 ///
 /// ```swift
 /// helper.cmux.onAccess = { level in list.isEnabled = level >= .see }
@@ -40,6 +41,13 @@ public final class RemoteLayerCmux {
     private var cli: String?
     private var env: [String: String] = [:]
     private var nextCall = 0
+    /// Sends a message to cmux on the pane's connection; nil while no pane is connected.
+    var send: ((RemoteLayerMessage) -> Void)?
+    /// ``requestAccess(_:)`` calls waiting for cmux, by request id (RemoteLayerCmuxRequest.swift).
+    var requests: [Int: Request] = [:]
+    var nextRequest = 0
+    /// How long a request waits for an answer: a little longer than cmux leaves a card up (three minutes).
+    var requestTimeout: DispatchTimeInterval = .seconds(200)
     /// The process's own variables, read for the paths cmux started the app with (tests give their own).
     var environment: [String: String] = ProcessInfo.processInfo.environment
 
@@ -56,10 +64,7 @@ public final class RemoteLayerCmux {
     ///   `helper_access`: the app has no access (thrown at once, nothing is sent), or the method needs a higher level.
     ///   `person_only`: only the person may do this. Any other code is the method's own.
     public func call(_ method: String, _ params: [String: CmuxJSON] = [:]) async throws -> CmuxJSON {
-        try checkAccess()
-        guard let socket = self.socket ?? environment["CMUX_SOCKET_PATH"] else {
-            throw CmuxError(code: "unavailable", message: "cmux gave this app no control socket")
-        }
+        let socket = try controlSocketPath()
         nextCall += 1
         let id = nextCall
         let interrupt = RemoteLayerCmuxTransport.Interrupt()
@@ -100,6 +105,15 @@ public final class RemoteLayerCmux {
         }
     }
 
+    /// cmux's control socket, for an app that may reach it now.
+    func controlSocketPath() throws -> String {
+        try checkAccess()
+        guard let socket = self.socket ?? environment["CMUX_SOCKET_PATH"] else {
+            throw CmuxError(code: "unavailable", message: "cmux gave this app no control socket")
+        }
+        return socket
+    }
+
     /// Fails when the app may not reach cmux now, before anything is sent: cmux checks every call too, this only
     /// saves the trip and gives a clear message.
     func checkAccess() throws {
@@ -114,25 +128,35 @@ public final class RemoteLayerCmux {
 
     // MARK: What cmux says (the pane's connection, RemoteLayerHelper)
 
+    /// A pane connected: `send` reaches cmux on its connection.
+    func connected(_ send: @escaping (RemoteLayerMessage) -> Void) {
+        self.send = send
+    }
+
     /// `hello.cmux`: nil from an older cmux, which offers nothing.
     func apply(_ facts: RemoteLayerMessage.CmuxAccess?) {
         guard let facts else {
             reset()
+            finishAllRequests()
             return
         }
         isAvailable = true
         replace(access: facts.access, blocked: facts.blocked, socket: facts.socket, cli: facts.cli, env: facts.env)
+        finishRequests(answered: nil)
     }
 
     /// An `access` message: the facts changed.
     func apply(_ message: RemoteLayerMessage.Access) {
         isAvailable = true
         replace(access: message.access, blocked: message.blocked, socket: message.socket, cli: message.cli, env: message.env)
+        finishRequests(answered: message.request)
     }
 
     /// The pane closed: nothing is known until the next one connects.
     func disconnected() {
+        send = nil
         reset()
+        finishAllRequests()
     }
 
     private func reset() {

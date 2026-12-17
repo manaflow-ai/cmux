@@ -43,6 +43,8 @@ public enum RemoteLayerMessage: Equatable, Sendable {
     case picture(Picture)
     /// The helper's context committed: cmux commits its window, so the window server shows the helper's new picture.
     case frame
+    /// Asks cmux to show the person its card for an access level (RemoteLayerAccessRequestMessage.swift).
+    case accessRequest(AccessRequest)
 
     case unknown(String)
 }
@@ -81,6 +83,7 @@ extension RemoteLayerMessage {
         case .error: "error"
         case .picture: "picture"
         case .frame: "frame"
+        case .accessRequest: "accessRequest"
         case .unknown(let type): type
         }
     }

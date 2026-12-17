@@ -93,7 +93,8 @@ struct RemoteLayerCmuxTests {
         #expect(result["count"].intValue == 2)
         #expect(result["missing"].isNull)
         #expect(socket.connections == 1)
-        let request = try #require(CmuxJSON(json: Data(try #require(socket.requests.first).utf8)))
+        let requestLine = try #require(socket.requests.first)
+        let request = try #require(CmuxJSON(json: Data(requestLine.utf8)))
         #expect(request["method"].stringValue == "workspace.list")
         #expect(request["id"].intValue == 1)
         let params: CmuxJSON = ["window": "w1", "limit": 5, "all": false]

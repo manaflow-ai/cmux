@@ -214,6 +214,7 @@ public final class RemoteLayerHelper {
             if exitWhenClosed { exit(0) }
         })
         self.channel = channel
+        cmux.connected { [weak self] in self?.send($0) }
         sentContext = 0
         lastTextState = nil
         pendingGeometry = nil

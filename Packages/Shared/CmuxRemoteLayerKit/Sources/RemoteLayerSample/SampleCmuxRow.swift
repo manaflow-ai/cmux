@@ -8,6 +8,9 @@ final class SampleCmuxRow: NSView {
     var log: ((String) -> Void)?
     private let status = NSTextField(labelWithString: "cmux: no access")
     private let list = NSButton(title: "List Workspaces", target: nil, action: nil)
+    private let request = NSButton(title: "Request Access", target: nil, action: nil)
+    /// The request under way: cmux shows one card at a time.
+    private var requesting: Task<Void, Never>?
     private var cmux: RemoteLayerCmux?
     /// The listing under way, so a second press does not start another.
     private var listing: Task<Void, Never>?
@@ -20,8 +23,12 @@ final class SampleCmuxRow: NSView {
         list.bezelStyle = .push
         list.target = self
         list.action = #selector(listWorkspaces)
+        request.bezelStyle = .push
+        request.target = self
+        request.action = #selector(requestAccess)
         addSubview(status)
         addSubview(list)
+        addSubview(request)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -30,9 +37,10 @@ final class SampleCmuxRow: NSView {
 
     override func layout() {
         super.layout()
-        let buttonWidth = min(150, bounds.width * 0.45)
-        list.frame = NSRect(x: bounds.width - buttonWidth, y: 0, width: buttonWidth, height: bounds.height)
-        status.frame = NSRect(x: 0, y: (bounds.height - 18) / 2, width: max(bounds.width - buttonWidth - 8, 0), height: 18)
+        let buttonWidth = min(140, bounds.width * 0.3)
+        request.frame = NSRect(x: bounds.width - buttonWidth, y: 0, width: buttonWidth, height: bounds.height)
+        list.frame = NSRect(x: bounds.width - buttonWidth * 2 - 8, y: 0, width: buttonWidth, height: bounds.height)
+        status.frame = NSRect(x: 0, y: (bounds.height - 18) / 2, width: max(bounds.width - buttonWidth * 2 - 16, 0), height: 18)
     }
 
     /// Shows `cmux`'s access and follows its changes.
@@ -61,6 +69,17 @@ final class SampleCmuxRow: NSView {
         guard let cmux, cmux.isAvailable else { return "not offered by this cmux" }
         let level = cmux.access.rawValue == "none" ? "no access" : "\(cmux.access.rawValue) access"
         return cmux.blocked.map { "\(level) (blocked: \($0))" } ?? level
+    }
+
+    @objc private func requestAccess() {
+        guard let cmux, requesting == nil else { return }
+        log?("cmux: asking for control access...")
+        requesting = Task { @MainActor [weak self] in
+            let level = await cmux.requestAccess(.control)
+            guard let self else { return }
+            self.log?("cmux: access is \(level.rawValue)")
+            self.requesting = nil
+        }
     }
 
     @objc private func listWorkspaces() {
