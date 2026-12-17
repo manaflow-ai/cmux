@@ -93,6 +93,13 @@ extension ImportSuggestionsCenter {
         saveLedger()
     }
 
+    /// Classic cmux left workspaces that are not here yet and its card is not dismissed: Home's first-run panel
+    /// offers Import Workspaces from Classic cmux while this holds (an upgrade never shows an empty list without it).
+    public var offersClassicWorkspaces: Bool {
+        list().cards.contains { $0.id == "cmux.classic" && !$0.dismissed }
+            && findings.contains { $0.id == "cmux.classic" && $0.count != 0 }
+    }
+
     /// Runs Import Workspaces from Classic cmux as card `id`'s job, through the same run as the
     /// `workspace.importClassic` action (its preview and confirmation, its toast). The job's
     /// progress is the share of classic workspaces handled; it ends done with how many opened
