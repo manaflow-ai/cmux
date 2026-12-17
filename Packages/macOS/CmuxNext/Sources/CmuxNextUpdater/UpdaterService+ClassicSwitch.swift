@@ -223,9 +223,9 @@ nonisolated struct ClassicDownload: Sendable {
             .appending(path: "\(Self.stagedPrefix)\(UUID().uuidString)-\(current.lastPathComponent)", directoryHint: .isDirectory)
         do {
             let app = try checkedApp(in: volume, release: release)
-            try FileManager.default.copyItem(at: app, to: staged)
+            try FileManager.checked.copyItem(at: app, to: staged)
         } catch {
-            try? FileManager.default.removeItem(at: staged)
+            try? FileManager.checked.removeItem(at: staged)
             await mounter.detach(volume)
             throw error
         }
@@ -235,9 +235,9 @@ nonisolated struct ClassicDownload: Sendable {
 
     /// Throws unless `image` has the release's size and SHA-256.
     static func check(_ image: URL, against release: ClassicRelease) throws {
-        let size = (try FileManager.default.attributesOfItem(atPath: image.path)[.size] as? NSNumber)?.int64Value
+        let size = (try FileManager.checked.attributesOfItem(atPath: image.path)[.size] as? NSNumber)?.int64Value
         guard size == release.length else { throw ClassicSwitchError("the disk image is \(size ?? -1) bytes, not \(release.length)") }
-        let digest = try ArchiveSignaturePQ.sha256Hex(Data(contentsOf: image, options: .mappedIfSafe))
+        let digest = try ArchiveSignaturePQ.sha256Hex(Data(blockingContentsOf: image, options: .mappedIfSafe))
         guard digest == release.sha256 else { throw ClassicSwitchError("the disk image's SHA-256 is \(digest), not the release's") }
     }
 
@@ -300,9 +300,9 @@ struct ClassicSwap: Sendable {
     /// rename). Returns what it removed.
     nonisolated static func recover(current: URL) -> [String] {
         let folder = current.deletingLastPathComponent()
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
+        guard let names = try? FileManager.checked.contentsOfDirectory(atPath: folder.path) else { return [] }
         return names.filter { $0.hasPrefix(ClassicDownload.stagedPrefix) && $0.hasSuffix("-\(current.lastPathComponent)") }.compactMap { name in
-            (try? FileManager.default.removeItem(at: folder.appending(path: name, directoryHint: .isDirectory))) == nil ? nil : "removed \(name)"
+            (try? FileManager.checked.removeItem(at: folder.appending(path: name, directoryHint: .isDirectory))) == nil ? nil : "removed \(name)"
         }
     }
 }
