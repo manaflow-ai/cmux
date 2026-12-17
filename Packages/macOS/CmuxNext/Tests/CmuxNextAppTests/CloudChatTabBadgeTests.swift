@@ -60,11 +60,16 @@ import Testing
         #expect(cell.machineLayer == nil, "the word still draws")
     }
 
-    @Test func theStripStillDrawsAMachineNameAsText() throws {
-        let (cell, close) = try Self.cell(Self.item(cloud: false))
+    /// Since cmux#79014 the strip draws an SSH or other remote machine as a computer glyph, not its truncated
+    /// name as text (``nonCloudRemoteTabsShowAComputerNamedInTheHoverCard``): the name stays the badge's text
+    /// for VoiceOver and the hover card.
+    @Test func theStripDrawsARemoteMachineAsAComputerNotItsName() throws {
+        let item = Self.item(cloud: false)
+        let (cell, close) = try Self.cell(item)
         defer { close() }
-        #expect(cell.machineIconLayer == nil)
-        #expect(cell.machineLayer?.string as? String == Self.lease)
+        #expect(cell.machineIconLayer != nil, "no computer glyph drawn")
+        #expect(cell.machineLayer == nil, "the machine's name still draws as text")
+        #expect(item.machineBadge == Self.lease)
     }
 
     /// A Cloud machine's desktop tab draws the cloud like a Cloud chat, not the word "Cloud"
@@ -96,7 +101,8 @@ import Testing
         #expect(cell.machineIconLayer != nil)
         #expect(cell.machineLayer == nil)
         cell.update(item: Self.item(cloud: false))
-        #expect(cell.machineIconLayer == nil)
-        #expect(cell.machineLayer?.string as? String == Self.lease)
+        // Back to the remote machine: its computer glyph (cmux#79014), never the lease's name as text.
+        #expect(cell.machineIconLayer != nil)
+        #expect(cell.machineLayer == nil)
     }
 }

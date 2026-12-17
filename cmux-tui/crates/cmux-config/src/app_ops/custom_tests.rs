@@ -224,13 +224,13 @@ fn motion_categories_list_the_switched_off() {
 
 #[test]
 fn retired_new_tab_templates_read_as_minimal() {
-    for retired in RETIRED_TEMPLATES {
+    for retired in RETIRED {
         let answer = read("new_tab_template", json!({"tabs": {"newTabTemplate": retired}}));
         assert_eq!(answer["values"]["template"], "minimal");
         assert!(messages(&answer).is_empty());
     }
     let bad = read("new_tab_template", json!({"tabs": {"newTabTemplate": "nope"}}));
-    assert_eq!(messages(&bad)[0].1, "expected one of \"minimal\", \"classic\", \"terminal\"");
+    assert_eq!(messages(&bad)[0].1, "expected one of \"minimal\", \"terminal\"");
 }
 
 #[test]

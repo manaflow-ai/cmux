@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_release_real_binary_canary.py"
+lane = "linux-guard"

@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_infra_lay_checkout_sparse.py"
+lane = "linux-guard"

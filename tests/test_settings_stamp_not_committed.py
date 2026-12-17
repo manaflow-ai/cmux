@@ -108,6 +108,7 @@ class OneListOfTheExports(unittest.TestCase):
         "scripts/cmux-next/export-settings-linux.sh",         # the Linux export's entry point
         "scripts/cmux-next/tests/export-settings-linux.test.sh",     # its fixture copies the list
         "scripts/cmux-next/tests/regenerate-exports-linux.test.sh",  # its fixture writes a short list
+        "scripts/cmux-next/settings-export-key-drift.py",     # compares their keys with the base's
     )
 
     # A test's own fixture may name the exports it drives: a short copy there weakens that test,
@@ -150,12 +151,51 @@ class OneListOfTheExports(unittest.TestCase):
                             f"{script} keeps its own copy of the exports ({named}); it must read "
                             "scripts/cmux-next/settings-exports.txt and join READERS")
 
+    @staticmethod
+    def names_the_list_only_as_a_route(path: str) -> bool:
+        """True when a file names the list only where it cannot read it: in a comment, or as one
+        whole path in a table row's list of paths (a job's inputs, a route's globs). Every string
+        that names it has to be such an item, so a file that also builds a path to it, assigns it,
+        or passes it to a call is still a reader. A shell file is code past its comments."""
+        name = "settings-exports.txt"
+        text = (ROOT / path).read_text(encoding="utf-8")
+        if path.endswith(".json"):
+            import json
+
+            def route_only(node, row=None) -> bool:
+                if isinstance(node, dict):
+                    return all(route_only(value, node) for value in node.values())
+                if isinstance(node, list):
+                    return all(route_only(item) if not isinstance(item, str)
+                               else name not in item or (row is not None and all(isinstance(i, str) for i in node))
+                               for item in node)
+                return not (isinstance(node, str) and name in node)
+            return route_only(json.loads(text))
+        if path.endswith(".py") or text.startswith("#!/usr/bin/env python3"):
+            import ast
+            tree = ast.parse(text)
+            parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+            for node in ast.walk(tree):
+                if not (isinstance(node, ast.Constant) and isinstance(node.value, str) and name in node.value):
+                    continue
+                items = parents.get(node)
+                row = parents.get(items)
+                if not (isinstance(items, ast.List) and isinstance(row, ast.Dict) and items in row.values
+                        and all(isinstance(i, ast.Constant) and isinstance(i.value, str) for i in items.elts)):
+                    return False
+            return True
+        return not any(name in line for line in text.splitlines() if not line.lstrip().startswith("#"))
+
     def test_every_script_that_reads_the_list_is_named_here(self):
         """A new reader has to join READERS, so the check above covers it. The workflows and the
-        router only name the path (a trigger, a route), so they are not readers."""
-        found = set(git("grep", "-l", "-F", "settings-exports.txt", "--", "scripts", ".github",
+        router only name the path (a trigger, a route), so they are not readers, and neither is a
+        file that names it only in a comment or as one path of a table row's inputs: the job-input
+        table, the head-minutes routes and generated_merge.py's prose cannot open it."""
+        named = set(git("grep", "-l", "-F", "settings-exports.txt", "--", "scripts", ".github",
                         ":!scripts/cmux-next/settings-exports.txt", ":!scripts/ci/cmux_next_route.py",
                         ":!.github").stdout.split())
+        found = {path for path in named
+                 if path in self.READERS or not self.names_the_list_only_as_a_route(path)}
         self.assertEqual(found, set(self.READERS))
 
     def test_the_checker_is_executable_and_routed_to_the_generated_files_job(self):

@@ -136,7 +136,10 @@ fn a_fresh_probe_after_exhaustion_reads_checking_with_the_full_budget() {
     let mut state = ProbeState::default();
     while !matches!(fail(&mut state), AfterFailure::Stands { .. }) {}
     assert_eq!(state.view("codex"), (Some("timed out".into()), false, false));
-    assert!(state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Fresh).0, "announced");
+    assert!(
+        state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Fresh).0,
+        "announced"
+    );
     assert_eq!(state.view("codex"), (None, false, true), "Checking until its result");
     assert_eq!(state.attempts("codex", ProbeKind::Acp), 0);
     let token = match state.failed("codex", ProbeKind::Acp, "timed out") {

@@ -147,3 +147,18 @@ async fn grok_and_cursor_ask_start_mode_uses_agent_not_readonly_qa_ask() {
     }
     hub.shutdown_all().await;
 }
+
+/// Antigravity's Full access never runs on its Auto while the agent offers Accept edits or
+/// Default: `agy` 1.5.31's Auto runs every command in its OS terminal sandbox (no reads or writes
+/// outside the workspace), which made a Full access chat's `git grep` on a partial clone fail
+/// after two minutes each where a terminal `agy` took seconds. Auto backs it only when nothing
+/// else is offered.
+#[test]
+fn antigravity_full_access_runs_unsandboxed() {
+    let all = owned(&["default", "accept-edits", "auto", "plan"]);
+    assert_eq!(full_access_standin("antigravity", &all).as_deref(), Some("accept-edits"));
+    let no_edits = owned(&["default", "auto", "plan"]);
+    assert_eq!(full_access_standin("antigravity", &no_edits).as_deref(), Some("default"));
+    let only_auto = owned(&["auto", "plan"]);
+    assert_eq!(full_access_standin("antigravity", &only_auto).as_deref(), Some("auto"));
+}

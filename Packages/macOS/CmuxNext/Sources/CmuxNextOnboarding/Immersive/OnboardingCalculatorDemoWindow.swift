@@ -5,15 +5,17 @@ import QuartzCore
 
 /// Pixel-faithful macOS Tahoe Dark Calculator floating demo window for Beat 3 (`@computer-use`),
 /// driven by the shared `AgentCursorKite` (`CmuxAgentCursorKit`) pointer used by Browser Use and
-/// desktop Computer Use, with critically damped CoreAnimation glides, comet trail, click ripples,
+/// desktop Computer Use, with critically damped CoreAnimation motion, click ripples,
 /// tactile key presses, live readout updates, and synced `mouse-click.wav` SFX. Completely
 /// self-contained (zero real OS permissions or real Calculator.app side effects).
 @MainActor
 final class OnboardingCalculatorDemoController {
-    private var window: NSWindow?
+    var window: ImmersiveStageWindow?
     private var cardView: OnboardingCalculatorDemoCardView?
     private var cursorOverlay: CalculatorCursorOverlayView?
     private var runTask: Task<Void, Never>?
+
+    var demoWindow: NSWindow? { window }
 
     static let cardWidth: CGFloat = 254
     static let cardHeight: CGFloat = 436
@@ -63,27 +65,17 @@ final class OnboardingCalculatorDemoController {
         onClick: @escaping @MainActor () -> Void
     ) async -> Bool {
         dismiss(animated: false)
-
         let winSize = Self.windowSize
-        // Place the Calculator gracefully over the right-side workspace area of the showcase window
-        // so the user watches Agent Chat on the left and native macOS Calculator on the right side by side.
-        let cardTargetX = round(appRect.minX + appRect.width * 0.69 - Self.cardWidth * 0.5)
-        let cardTargetY = round(appRect.midY - Self.cardHeight * 0.5 + 4)
-        let frame = NSRect(
-            x: cardTargetX - Self.padX,
-            y: cardTargetY - Self.padY,
-            width: winSize.width,
-            height: winSize.height
-        )
+        let frame = Self.targetFrame(anchoredTo: appRect)
 
-        let win = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let win = ImmersiveStageWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false, acceptsKey: false)
         win.isOpaque = false
         win.backgroundColor = .clear
         win.hasShadow = false
         win.ignoresMouseEvents = true
         win.isReleasedWhenClosed = false
         win.level = level
-        win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        win.collectionBehavior = OnboardingWindowLock.collectionBehavior
 
         let bounds = NSRect(origin: .zero, size: winSize)
         let container = CalculatorFlippedContainerView(frame: bounds)
@@ -444,7 +436,7 @@ private final class CalculatorCursorOverlayView: NSView {
         host.contentsScale = scale
         layer = host
 
-        kite.label = "cmux"
+        kite.label = ""
         kite.root.opacity = 0
         host.addSublayer(kite.root)
     }
@@ -473,7 +465,7 @@ private final class CalculatorCursorOverlayView: NSView {
 
     @discardableResult
     func glide(to target: CGPoint, animated: Bool, speed: Double) -> CFTimeInterval {
-        kite.glide(to: target, animated: animated, speed: speed)
+        kite.glide(to: target, animated: animated, speed: speed, trail: false)
     }
 
     func pulseClick(animated: Bool) {

@@ -110,11 +110,13 @@ import CmuxNextWakeupsTestSupport
         let (list, window, coordinator, rows) = Self.sidebar(clock: clock)
         defer { window.closeAfterTest(); coordinator.panel?.closeAfterTest() }
         let (row, card) = try await Self.showSecondRowCard(list, coordinator, clock, rows)
-        coordinator.pointerMoved(to: CGPoint(x: row.maxX - 2, y: row.minY + 3))
+        // The right end of the fill the row draws: the margin beside it releases the hover (#78894, `SidebarLayout.hoverRow`).
+        let end = row.maxX - SidebarStyle.horizontalInset - 2
+        coordinator.pointerMoved(to: CGPoint(x: end, y: row.minY + 3))
         let shown = try #require(coordinator.machine.shownTarget, "the card went on the row itself")
         // Stay on the list side of the row's edge: with a flush preview, a point to its right
         // is on the preview itself and correctly keeps it open.
-        let below = CGPoint(x: row.maxX - 2, y: row.minY - 14)
+        let below = CGPoint(x: end, y: row.minY - 14)
         try #require(!card.contains(below), "the dismissal path must not enter the preview")
         coordinator.pointerMoved(to: below)
         // Gone, or handed to the row below (the sidebar's margin can still hit-test as that row).
