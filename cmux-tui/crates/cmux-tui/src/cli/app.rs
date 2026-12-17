@@ -1327,7 +1327,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
             let code = super::wire::print_local_success(&value, global.output);
             // Explain grey areas of a masked capture.
             if global.output == OutputMode::Human
-                && let Some(note) = page::masked_note(&params, &value)
+                && let Some(note) = human_reply::note(method, &params, &value)
             {
                 println!("{note}");
             }

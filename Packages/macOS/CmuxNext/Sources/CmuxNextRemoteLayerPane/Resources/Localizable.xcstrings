@@ -5781,6 +5781,137 @@
         }
       }
     },
+    "remoteLayer.preview.noticeNotSealed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview of a new build. Your typing and clicks don’t reach it. macOS doesn’t check the code it loads, so cmux asks each time it starts."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "معاينة لإصدار جديد. لا تصل إليه كتابتك ونقراتك. لا يتحقق macOS من الشيفرة التي يحمّلها، لذا يسأل cmux في كل مرة يبدأ فيها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pregled nove verzije. Vaše kucanje i klikovi ne stižu do nje. macOS ne provjerava kod koji učitava, pa cmux pita svaki put kad se pokrene."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Forhåndsvisning af en ny version. Det, du skriver og klikker, når ikke frem til den. macOS kontrollerer ikke den kode, den indlæser, så cmux spørger, hver gang den starter."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vorschau eines neuen Builds. Deine Eingaben und Klicks erreichen ihn nicht. macOS prüft den Code nicht, den sie lädt, daher fragt cmux bei jedem Start."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vista previa de una nueva compilación. Lo que escribes y tus clics no le llegan. macOS no comprueba el código que carga, así que cmux pregunta cada vez que se inicia."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aperçu d’une nouvelle version. Vos saisies et vos clics ne lui parviennent pas. macOS ne vérifie pas le code qu’elle charge, donc cmux demande à chaque démarrage."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Anteprima di una nuova build. Ciò che digiti e i tuoi clic non la raggiungono. macOS non controlla il codice che carica, quindi cmux chiede a ogni avvio."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "新しいビルドのプレビューです。入力やクリックはこのビルドに届きません。macOSはこのアプリが読み込むコードを確認しないため、起動するたびにcmuxが確認します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ការមើលជាមុននៃកំណែថ្មី។ ការវាយ និងការចុចរបស់អ្នកមិនទៅដល់វាទេ។ macOS មិនពិនិត្យកូដដែលវាផ្ទុកទេ ដូច្នេះ cmux សួររាល់ពេលវាចាប់ផ្ដើម។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "새 빌드의 미리보기입니다. 입력과 클릭은 이 빌드에 전달되지 않습니다. macOS가 이 앱이 불러오는 코드를 확인하지 않으므로 cmux는 시작할 때마다 묻습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Forhåndsvisning av en ny versjon. Det du skriver og klikker på, når ikke frem til den. macOS kontrollerer ikke koden den laster inn, så cmux spør hver gang den starter."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Podgląd nowej wersji. Wpisywany tekst i kliknięcia do niej nie docierają. macOS nie sprawdza kodu, który wczytuje, więc cmux pyta przy każdym uruchomieniu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Prévia de uma nova versão. O que você digita e seus cliques não chegam a ela. O macOS não verifica o código que ele carrega, então o cmux pergunta sempre que ele inicia."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Предварительный просмотр новой сборки. Ваш ввод и щелчки до нее не доходят. macOS не проверяет код, который она загружает, поэтому cmux спрашивает при каждом запуске."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ตัวอย่างของบิลด์ใหม่ สิ่งที่คุณพิมพ์และคลิกจะไม่ถูกส่งไปยังบิลด์นี้ macOS ไม่ตรวจสอบโค้ดที่แอปนี้โหลด cmux จึงถามทุกครั้งที่เริ่ม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Yeni bir derlemenin önizlemesi. Yazdıklarınız ve tıklamalarınız ona ulaşmaz. macOS yüklediği kodu denetlemiyor, bu yüzden cmux her başlatıldığında soruyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Попередній перегляд нової збірки. Ваше введення й клацання до неї не доходять. macOS не перевіряє код, який вона завантажує, тому cmux питає під час кожного запуску."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bản xem trước của một bản dựng mới. Thao tác nhập và nhấp chuột của bạn không đến được bản dựng này. macOS không kiểm tra mã mà ứng dụng tải, nên cmux hỏi mỗi lần ứng dụng khởi động."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "新构建版本的预览。你的输入和点按不会传送到它。macOS 不会检查它加载的代码，因此每次启动时 cmux 都会询问。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "新建置版本的預覽。你的輸入和點按不會傳送到它。macOS 不會檢查它載入的程式碼，因此每次啟動時 cmux 都會詢問。"
+          }
+        }
+      }
+    },
     "remoteLayer.preview.use": {
       "comment": "Button: switches the pane to the previewed build.",
       "extractionState": "manual",

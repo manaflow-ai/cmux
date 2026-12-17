@@ -77,5 +77,10 @@ nonisolated enum RemoteLayerStrings {
     static var approvalShowOnce: String { t("remoteLayer.approval.showOnce", "Show Once") }
     // Preview: a new build of a helper built on this Mac, before the person uses it.
     static var previewNotice: String { t("remoteLayer.preview.notice", "Preview of a new build. Your typing and clicks don’t reach it.") }
+    /// The same, for a build whose code is not sealed: using it does not end cmux's question at each start.
+    static var previewNoticeNotSealed: String {
+        t("remoteLayer.preview.noticeNotSealed",
+          "Preview of a new build. Your typing and clicks don’t reach it. macOS doesn’t check the code it loads, so cmux asks each time it starts.")
+    }
     static var previewUse: String { t("remoteLayer.preview.use", "Use This Build") }
 }

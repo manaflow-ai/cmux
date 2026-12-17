@@ -35,7 +35,8 @@ shown in a tab of a pane. Opening or adding one that is not added yet shows
 cmux's approval card, and the command waits for the answer (up to 3 minutes).
 <helper> is an added helper's id, name or path (`cmux helper list`); <tab> is a
 helper tab's key, as `helper open` and `helper state` print it. `open` leaves
-your focus alone unless --focus. `remove` asks nothing; the helper's tabs stop
+your focus alone unless --focus; into a pane of a workspace no window shows it
+opens the tab unselected and says `parked` (--focus then moves nothing). `remove` asks nothing; the helper's tabs stop
 showing it. `reload` restarts a helper's tabs on the build you just made on
 this Mac (it grants nothing: a new build shows in Preview, which none of your
 input reaches, until you choose Use This Build). `quit` ends a tab's helper and keeps the tab. `tree` prints the tab's
@@ -149,6 +150,17 @@ pub(super) fn human_line(method: &str, result: &Value) -> Option<String> {
     let empty = result.get("helpers").and_then(Value::as_array).is_some_and(Vec::is_empty);
     (method == "remoteLayer.helpers.list" && empty).then(|| {
         "No helpers added. `cmux helper add <path>` asks you to add one on cmux's card.\n"
+            .to_owned()
+    })
+}
+
+/// The note after `helper open`'s reply when the app parked the tab (`parked: true`): the pane is
+/// in a workspace no window shows, so the tab opened unselected and a `--focus` moved nothing.
+pub(super) fn parked_note(method: &str, result: &Value) -> Option<String> {
+    let parked = result.get("parked").and_then(Value::as_bool) == Some(true);
+    (method == "remoteLayer.open" && parked).then(|| {
+        "Parked: the pane's workspace is in no window, so the tab opened unselected and no focus \
+         moved. It shows when that workspace does."
             .to_owned()
     })
 }

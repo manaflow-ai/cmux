@@ -34,6 +34,59 @@ struct RemoteLayerPanePreviewTests {
         #expect(status.previewUse.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua)
     }
 
+    /// Use This Build on a build whose code is not sealed does not end cmux's question at each start. The strip says
+    /// so before the person chooses, whole at every width, and `remoteLayer.state` reports it; a sealed build's
+    /// strip keeps the plain notice.
+    @Test(arguments: [CGFloat(300), 520, 1100])
+    func theStripSaysWhenTheBuildIsNotSealed(width: CGFloat) throws {
+        let status = RemoteLayerStatusView(frame: NSRect(x: 0, y: 0, width: width, height: 300))
+        status.showPreview(true, notSealed: true)
+        status.layoutSubtreeIfNeeded()
+        let label = status.previewLabel
+        #expect(label.stringValue == RemoteLayerStrings.previewNoticeNotSealed)
+        #expect(label.stringValue.hasPrefix(RemoteLayerStrings.previewNotice), "the notice of every Preview, then the disclosure")
+        #expect(label.stringValue.contains("cmux asks each time it starts"))
+        let needed = try #require(label.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: label.frame.width, height: 10_000)).height
+        #expect(label.frame.height + 0.5 >= needed, "the disclosure is never cut short")
+        #expect(label.frame.maxX <= status.previewUse.frame.minX)
+        #expect(status.previewUse.frame.width + 0.5 >= status.previewUse.intrinsicContentSize.width)
+        // The button says the same to an assistive app, which reads it apart from the strip's text.
+        #expect(status.previewUse.accessibilityLabel() == RemoteLayerStrings.previewUse)
+        #expect(status.previewUse.accessibilityHelp() == RemoteLayerStrings.previewNoticeNotSealed)
+
+        status.showPreview(true)
+        #expect(label.stringValue == RemoteLayerStrings.previewNotice)
+        #expect(status.previewUse.accessibilityHelp() == RemoteLayerStrings.previewNotice)
+    }
+
+    @Test func aBuildInPreviewThatIsNotSealedSaysSoUntilItIsUsed() async throws {
+        let launcher = Session.StandInLauncher(preview: Self.build, previewNotSealed: true)
+        let (session, _, window) = try await Session.running(launcher)
+        #expect(session.view.status.previewLabel.stringValue == RemoteLayerStrings.previewNoticeNotSealed)
+        #expect(session.report["preview_sealed"] as? Bool == false)
+        session.usePreviewedBuild()
+        #expect(session.view.status.previewStrip.isHidden)
+        #expect(session.report["preview_sealed"] is NSNull)
+        window.close()
+
+        let sealed = Session.StandInLauncher(preview: Self.build)
+        let (plain, _, other) = try await Session.running(sealed)
+        #expect(plain.view.status.previewLabel.stringValue == RemoteLayerStrings.previewNotice)
+        #expect(plain.report["preview_sealed"] as? Bool == true)
+        other.close()
+    }
+
+    /// The launcher reports a build in Preview as not sealed by the same read of the code that admitted it, and
+    /// nothing of code that is not in Preview.
+    @Test func theLauncherReportsWhetherThePreviewedBuildIsSealed() throws {
+        var code = try RemoteLayerCode.file("/bin/sleep").get()
+        code.sealed = false
+        #expect(RemoteLayerHelperLauncher.notSealed(code.signer, .success(code)))
+        #expect(!RemoteLayerHelperLauncher.notSealed(nil, .success(code)), "added code that is not in Preview")
+        code.sealed = true
+        #expect(!RemoteLayerHelperLauncher.notSealed(code.signer, .success(code)))
+    }
+
     @Test func thePersonsInputNeverReachesABuildInPreview() async throws {
         let launcher = Session.StandInLauncher(preview: Self.build)
         let (session, helper, window) = try await Session.running(launcher)

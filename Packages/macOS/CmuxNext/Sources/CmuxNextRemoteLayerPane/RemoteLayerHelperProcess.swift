@@ -70,6 +70,9 @@ public nonisolated struct RemoteLayerHelperHandle: Sendable {
     /// A new build of a helper built on this Mac that the person has not looked at: it runs in Preview, where none of
     /// the person's input reaches it, until they choose Use This Build (PROTOCOL.md, "Which helpers cmux shows").
     public var preview: RemoteLayerHelperSigner?
+    /// That build's code is not sealed (``RemoteLayerCode/sealed``): once the person uses it, cmux still asks about each
+    /// of its starts, and the Preview strip says so before they choose.
+    public var previewNotSealed = false
     /// The app the helper's code is (``RemoteLayerHelperLook/app(containing:)``): the tab shows its icon. Nil for a
     /// bare executable.
     public var app: String?
@@ -183,6 +186,13 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         }
     }
 
+    /// Whether the build in Preview (`preview`, nil: none) runs as code that is not sealed, by the same read of the
+    /// running code that admitted it.
+    static func notSealed(_ preview: RemoteLayerHelperSigner?, _ read: Result<RemoteLayerCode, RemoteLayerSignatureProblem>) -> Bool {
+        guard preview != nil, case .success(let code) = read else { return false }
+        return !code.sealed
+    }
+
     /// Whether the person's word for one start, about `once`, covers `code`: the same helper's code, by the rule the
     /// list keeps.
     private static func allows(_ once: RemoteLayerHelperSigner?, _ code: RemoteLayerCode) -> Bool {
@@ -229,15 +239,21 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             // sends it a key. It is checked stopped, before any of its code runs: started running, other code could
             // pass the socket on and exec the added helper's in its place before this check.
             var preview: RemoteLayerHelperSigner?
+            var notSealed = false
             do {
-                if approvals != nil { preview = try admit(RemoteLayerCode.process(pid), once: once) }
+                if approvals != nil {
+                    let code = RemoteLayerCode.process(pid)
+                    preview = try admit(code, once: once)
+                    notSealed = Self.notSealed(preview, code)
+                }
             } catch {
                 Darwin.kill(pid, SIGKILL)
                 watchExit(of: pid) { _ in }
                 throw error
             }
             Darwin.kill(pid, SIGCONT)
-            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, app: RemoteLayerHelperLook.app(containing: path))
+            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, previewNotSealed: notSealed,
+                                           app: RemoteLayerHelperLook.app(containing: path))
         } catch let refused as Failure {
             Darwin.close(pair[0])
             throw refused
@@ -293,7 +309,8 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             throw error
         }
         let signed = try? code.get().signer.path
-        return RemoteLayerHelperHandle(fd: fd, pid: 0, preview: preview, app: signed.flatMap(RemoteLayerHelperLook.app(containing:)))
+        return RemoteLayerHelperHandle(fd: fd, pid: 0, preview: preview, previewNotSealed: Self.notSealed(preview, code),
+                                       app: signed.flatMap(RemoteLayerHelperLook.app(containing:)))
     }
 
     /// The code of the process listening on connected socket `fd`, by the kernel's audit token for it.
