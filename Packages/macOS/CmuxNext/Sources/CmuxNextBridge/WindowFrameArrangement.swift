@@ -27,7 +27,7 @@ public nonisolated struct WindowFrameArrangement: Sendable {
     @MainActor public func frame(of id: String, docks: WindowDocks, panel: ChiefPanel?, in bounds: CGRect, gap: CGFloat,
                                  motion: RightDockMotion) -> CGRect? {
         guard set != nil || !docks.visible.isEmpty || panel != nil else { return nil }
-        let area = panel.map { ChiefPanelView.stageArea(beside: $0, in: bounds.size, gap: gap) } ?? CGRect(origin: .zero, size: bounds.size)
+        let area = panel.map { $0.stageArea(in: bounds.size, gap: gap) } ?? CGRect(origin: .zero, size: bounds.size)
         let placement = motion.placement(docks, geometry: WindowFrameGeometry(gap: gap), in: area)
         return placement.viewFrames(stageID: stage, stageFrames: set?.frames(in: placement.stage, gap: gap), hostHeight: bounds.height)
             .first { $0.id == id }?.frame

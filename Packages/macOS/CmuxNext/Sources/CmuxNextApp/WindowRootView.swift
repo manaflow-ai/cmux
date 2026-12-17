@@ -272,9 +272,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     /// A workspace's view is about to hide while still on screen (`AgentPanePictures.willHide`, #56159).
     var willHideWorkspace: ((NSView) -> Void)?
     var keepsVisible: ((NSView) -> Bool)? // views staying on screen in a dock/stage must not be withdrawn (#74660)
-    /// Where the window's arrangement places a workspace view `show(_:)` is about to show (beside open docks, the Chief
-    /// panel or a `sidebar.multiView` set; `WindowController.arrangedFrame(of:)`); nil: it fills the content area.
-    var arrangedFrame: ((NSView) -> CGRect?)?
+    var arrangedFrame: ((NSView) -> CGRect?)? // where the arrangement puts a view `show` shows beside a Dock; nil: the whole area
 
     /// Keeps the outgoing content until its unpainted pages paint, or show their pictures after two frames of its screen.
     let paintHold = PanePaintHold(owner: "window.paint-hold", frames: 2)
@@ -289,8 +287,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
         let previous = content
         // While an earlier swap waits, the view on screen is the one it keeps.
         let outgoing = paintHold.kept ?? previous
-        // Sized where it will stay before anything lays it out: a frame at the full width with a Dock open draws its
-        // panes, terminals and pages there for a frame, then shifts them aside when the arrangement runs.
+        // Sized where it stays before anything lays it out: never a full-width frame that then shifts beside a Dock.
         let arranged = arrangedFrame?(view), frame = arranged ?? contentHost.bounds
         let targetScale = PaneTargetGeometry.resolvedScale(windowScale: window?.backingScaleFactor)
         let workspaceView = view as? WorkspaceContentView

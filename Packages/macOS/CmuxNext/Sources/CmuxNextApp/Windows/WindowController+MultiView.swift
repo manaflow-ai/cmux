@@ -115,8 +115,7 @@ extension WindowController {
         setOnScreen(Set(views.keys))
     }
 
-    /// Where the arrangement puts the shown workspace's `view` (`WindowFrameArrangement`), read before the root's
-    /// swap (`WindowRootView.show`) so a switch with a Dock open never draws it full width first; changes no state.
+    /// Where the arrangement puts the shown workspace's `view`, read by `WindowRootView.show` before it reveals it.
     func arrangedFrame(of view: NSView) -> CGRect? {
         guard let content, view === content.contentView else { return nil }
         let shown = content.workspace.id, multi = SidebarTunables.multiViewOn, docking = LayoutTunables.dockedWorkspaces.value
