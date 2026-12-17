@@ -18,7 +18,6 @@ cli = [
     "run_ask",
     "test_stack",
     "tui_entry",
-    "mcp_args",
     "pr_poller",
 ]
 
@@ -57,7 +56,6 @@ hub = [
     "resolve",
     "send_relay",
     "abi_compat",
-    "abi_hello",
     "agent_text",
     "attach",
     "caller_stats",

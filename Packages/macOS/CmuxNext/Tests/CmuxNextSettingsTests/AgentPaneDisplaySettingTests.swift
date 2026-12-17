@@ -239,7 +239,8 @@ struct AgentPaneDisplaySettingTests {
         let path = ["agentPane", "display", "minimap"]
         let descriptor = try #require(SettingsSchema.descriptor(for: path))
         let root: JSONValue = .object(["agentPane": .object(["display": .object(["minimap": .bool(on)])])])
-        let expected: JSONValue = .string(on ? "full" : "compact")
+        // Both read as the rail: on was the Full Map, removed on 2026-12-08 (#77265), and off is no value.
+        let expected: JSONValue = .string("compact")
         // Settings and the palette read this descriptor value.
         #expect(descriptor.effectiveValue(in: root) == expected)
         let chat = AgentPaneDisplaySetting(fileRoot: root).values[descriptor.id] ?? descriptor.defaultValue

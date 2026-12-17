@@ -76,20 +76,19 @@
 //!
 //! Nothing here logs, traces, records or answers a code, key or token.
 
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
-
+pub(crate) mod account;
 #[path = "agent_login/antigravity.rs"]
 mod antigravity;
 pub mod antigravity_home;

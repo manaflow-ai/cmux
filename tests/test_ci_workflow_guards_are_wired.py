@@ -176,10 +176,6 @@ UNWIRED: set[str] = {
     # lane = "manual" for the same rule. It checks that the nightly-next tail jobs run in the dispatched
     # post-publish run, off the push group; run it by hand after changing those jobs or their dispatch.
     "tests/test_nightly_next_tail_off_push_group.py",
-    # lane = "manual" for the same rule. It checks that a nightly-next loop run holds the push slot only in
-    # nightly-next-one, that the next notes start from the live feed, and the tick wake; run it by hand after
-    # changing nightly.yml's concurrency, nightly-next-one or wake-nightly-next-tick.
-    "tests/test_nightly_next_push_slot_at_build.py",
     # lane = "manual" for the same rule. It checks that retry-nightly-next's third failure in a row comments on the
     # nightly-next-feed-stale issue (nightly_next_retry_exhausted.py) and that the job may write issues; run it by hand
     # after changing retry-ask-push-group.sh, that script or the job's permissions.

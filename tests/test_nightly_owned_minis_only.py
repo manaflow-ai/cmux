@@ -103,7 +103,6 @@ HOSTED_RESTORE_JOBS = {
 # persistent Linux runners. They run in the push run too (after nightly-next-one or publish), so a slow JIT start
 # delays the push group's end: the stated cost, as for HOSTED_LOOP_JOBS. They hold only the dispatch keys. job -> why.
 HOSTED_DISPATCH_JOBS = {
-    "wake-nightly-next-tick": "asks main's nightly-next tick; a refused dispatch moves to another App's hour",
     "dispatch-published-in": "asks for the post-publication run; a refused dispatch moves to another App's hour",
 }
 # supersede-queued-nightly-next (#78082) left the JIT label for the nightly-only Mac pool: no secret, an actions:
