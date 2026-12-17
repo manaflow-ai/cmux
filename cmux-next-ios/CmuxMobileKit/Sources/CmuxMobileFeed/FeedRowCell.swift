@@ -443,14 +443,14 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
             name.attributedText = NSAttributedString(string: item.agentName, attributes: [.font: semibold, .foregroundColor: UIColor.label])
             source.attributedText = NSAttributedString(string: "\(item.place) · \(stamp)", attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel])
             time.isHidden = true
-            source.accessibilityLabel = item.place.isEmpty ? date : "in \(item.place), \(date)"
+            source.accessibilityLabel = item.place.isEmpty ? date : FeedText.inPlaceAt(item.place, date)
             let line = ceil(font.lineHeight)
             name.frame = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: line)
             source.frame = CGRect(x: frame.minX, y: frame.minY + line + 2, width: frame.width, height: line)
             return
         }
         time.isHidden = false
-        source.accessibilityLabel = item.place.isEmpty ? nil : "in \(item.place)"
+        source.accessibilityLabel = item.place.isEmpty ? nil : FeedText.inPlace(item.place)
         name.attributedText = NSAttributedString(string: item.agentName, attributes: [.font: semibold, .foregroundColor: UIColor.label])
         source.attributedText = NSAttributedString(string: "· \(item.place)", attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel])
         time.attributedText = NSAttributedString(string: "· \(stamp)", attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel])

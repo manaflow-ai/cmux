@@ -102,6 +102,14 @@ enum FeedText {
     static func earlierUpdatesFrom(_ updates: String, _ agent: String) -> String {
         String(localized: "mobile.feed.earlierUpdatesFrom", defaultValue: "\(updates) from \(agent)", bundle: .module)
     }
+    /// VoiceOver's reading of a row's place: "in cmux".
+    static func inPlace(_ place: String) -> String {
+        String(localized: "mobile.feed.ax.inPlace", defaultValue: "in \(place)", bundle: .module)
+    }
+    /// VoiceOver's reading of a row's place and date at accessibility sizes: "in cmux, Today at 2:05 PM".
+    static func inPlaceAt(_ place: String, _ date: String) -> String {
+        String(localized: "mobile.feed.ax.inPlaceAt", defaultValue: "in \(place), \(date)", bundle: .module)
+    }
     static func showAllLines(_ lines: Int) -> String {
         String(localized: "mobile.feed.showAllLines", defaultValue: "Show all \(lines) lines", bundle: .module)
     }
