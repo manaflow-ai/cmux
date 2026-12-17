@@ -27,18 +27,8 @@ extension WindowRules.NewTabKind {
         case nil: nil
         default: "other"
         }
-        return WindowRules.NewTabFacts(selectedKind: kind, engine: tab?.browserEngine, localBrowser: id?.hasPrefix(LocalBrowserTab.prefix) == true,
-                                       agent: agent, newTabPage: newTabPage, user: user, followsSetting: followsSetting, canHostAgent: canHostAgent,
-                                       terminalFirst: terminalFirst)
-    }
-
-    /// What a person's new tab with nothing beside it opens: a new or empty workspace's first tab (Cmd-N, the sidebar's +
-    /// and double-click, New Window, Cmd-T in an empty workspace, the empty-workspace repair). The same Rust rule as Cmd-T
-    /// on a pane (`tabs::new_tab_kind`, a person's run that follows the setting), so `tabs.newTabTemplate` `terminal` gives
-    /// every one of them a terminal, read at each call (no relaunch); the New Tab page needs a pane that hosts agent tabs.
-    static func personsFirstTab(canHostAgent: Bool, terminalFirst: Bool) -> NewTabKind {
-        WindowRules().newTabKind(facts(nil, id: nil, agent: false, newTabPage: false, user: true, followsSetting: true,
-                                       canHostAgent: canHostAgent, terminalFirst: terminalFirst))?.kind ?? .terminal
+        return WindowRules.NewTabFacts(selectedKind: kind, engine: tab?.browserEngine, localBrowser: id?.hasPrefix(LocalBrowserTab.prefix) == true, agent: agent,
+                                       newTabPage: newTabPage, user: user, followsSetting: followsSetting, canHostAgent: canHostAgent, terminalFirst: terminalFirst)
     }
 
     /// The kind New <Kind> Tab opens next to tab `id`, as the user sees it:

@@ -9,6 +9,7 @@ import CmuxNextDaemonService
 import CmuxNextFloating
 import CmuxNextHomeEngine
 import CmuxNextTabs
+import CmuxNextWindowRules
 import enum CmuxNextLayout.ChatColumnPlacement
 import struct CmuxNextLayout.MainPaneLayout
 import Foundation
@@ -80,14 +81,8 @@ extension AgentTabStore {
         return response.surface
     }
 
-    /// Whether a new or empty workspace of `daemon` opens with an agent tab: a chat it asked for wherever it runs; else
-    /// what a person's first tab opens (``NewTabKind/personsFirstTab(canHostAgent:terminalFirst:)``): this Mac's the
-    /// New Tab page, unless the person works terminal-first (`tabs.newTabTemplate` `terminal`); another machine's a terminal.
-    func opensFirstPage(on daemon: DaemonService, chat: Bool = false) -> Bool {
-        let hosts = canHost(on: daemon) && (daemon.isLocal || chat)
-        if chat { return hosts }
-        return NewTabKind.personsFirstTab(canHostAgent: hosts, terminalFirst: terminalFirst()) == .page
-    }
+    /// Whether a new or empty workspace of `daemon` opens with an agent tab: a chat it asked for, else what `WindowRules.personsFirstTab` gives (`tabs.newTabTemplate`) on this Mac.
+    func opensFirstPage(on daemon: DaemonService, chat: Bool = false) -> Bool { canHost(on: daemon) && (daemon.isLocal || chat) && (chat || WindowRules().personsFirstTab(canHostAgent: true, terminalFirst: terminalFirst()) == .page) }
 
     /// The chat seed of new `workspace`, held before its tab is known: the
     /// tree can list the tab before new-conversation-tab replies, and a view
@@ -265,8 +260,7 @@ extension AgentTabStore {
                 guard kind == .browser else { guard target.daemon.connection != nil else { return false }; target.newTerminalTab(cwd: start, daemonResolvesCwd: true, placementOwner: placed != nil, then: placed); return true }
                 return target.newBrowserTab(placementOwner: placed != nil, then: placed)
             }
-        }
-        tabs.terminalFirst = { [weak services] in services?.settings?.snapshot.newTabTemplate == .terminal }
+        }; tabs.terminalFirst = { [weak services] in services?.settings?.snapshot.newTabTemplate == .terminal }
         tabs.lookupScoped = { [weak services] key in
             guard let services, let (tab, _) = services.locateTab(key.key, onMachine: key.machine), let record = tab.agentSession else { return nil }
             return (record: record, store: services.machines.daemon(forTab: tab).store)
