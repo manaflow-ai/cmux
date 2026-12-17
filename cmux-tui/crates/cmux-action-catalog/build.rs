@@ -26,6 +26,7 @@ fn literal(text: &str) -> String {
 }
 
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=strings.json");
     let source = std::fs::read_to_string("strings.json").expect("strings.json");
     let root: serde_json::Value = serde_json::from_str(&source).expect("strings.json is JSON");
@@ -49,5 +50,7 @@ fn main() {
     }
     out.push_str("];\n");
     let path = std::path::Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("strings.rs");
-    std::fs::write(path, out).expect("write strings.rs");
+    if std::fs::read(&path).ok().as_deref() != Some(out.as_bytes()) {
+        std::fs::write(path, out).expect("write strings.rs");
+    }
 }

@@ -52,13 +52,16 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(len(notes), 1, "a red check leaves a stale-part note")
 
     def test_one_job_webview_join_does_not_fail_the_build(self) -> None:
-        job = self.jobs["nightly-next-one"]
-        self.assertEqual(self.step("nightly-next-one", id="webview-checks").get("continue-on-error"), DECOUPLED)
+        # The signer only signs: the one-job webview checks run in nightly-next-one-presign, off the signer.
+        job = self.jobs["nightly-next-one-presign"]
+        self.assertEqual(self.step("nightly-next-one-presign", id="webview-checks").get("continue-on-error"), DECOUPLED)
         self.assertIn("vars.NIGHTLY_COMPONENT_GATES == 'block'", one_line(job["outputs"]["webview_red"]))
         # continue-on-error leaves failure() false, so the fixit hand-off reads the step's outcome.
-        self.assertEqual(one_line(self.step("nightly-next-one", id="fixit-nofix")["if"]),
+        self.assertEqual(one_line(self.step("nightly-next-one-presign", id="fixit-nofix")["if"]),
                          "${{ !cancelled() && steps.webview-checks.outcome == 'failure' }}")
-        self.assertEqual(job["env"].get("NIGHTLY_COMPONENT_GATES"), "${{ vars.NIGHTLY_COMPONENT_GATES }}")
+        self.assertIn("needs.nightly-next-one-presign.result != 'failure'", one_line(self.jobs["nightly-next-one"]["if"]))
+        self.assertEqual(self.jobs["nightly-next-one"]["env"].get("NIGHTLY_COMPONENT_GATES"),
+                         "${{ vars.NIGHTLY_COMPONENT_GATES }}")
 
     def test_both_publication_gates_read_the_switch(self) -> None:
         for job in ("publish-nightly", "nightly-next-one"):
@@ -134,15 +137,26 @@ class ScriptTests(unittest.TestCase):
             % (host_status, screen_status))
         for name in ("bundle-optchat-chief.sh", "bundle-mobile-host.sh", "bundle-screen-sharing-helper.sh"):
             stub = tree / "scripts/cmux-next" / name
-            stub.write_text(f'#!/usr/bin/env bash\necho "{name} ${{CMUX_NEXT_MOBILE_HOST_BIN:-}}" >> "$RUNNER_TEMP/bundled"\n')
+            stub.write_text(
+                f'#!/usr/bin/env bash\n'
+                f'echo "{name} arch=$ARCHS ${{CMUX_NEXT_MOBILE_HOST_BIN:-}}" >> "$RUNNER_TEMP/bundled"\n'
+            )
             stub.chmod(0o755)
         return tree
 
-    def bundle(self, tree: Path, **extra) -> subprocess.CompletedProcess:
-        env = {**self.env, "NIGHTLY_COMPILE_ARCHS": "arm64", "CMUX_NEXT_OPTCHAT_CHIEF_PENDING_BIN": "/chief",
+    def bundle(self, tree: Path, compile_archs="arm64", **extra) -> subprocess.CompletedProcess:
+        env = {**self.env, "NIGHTLY_COMPILE_ARCHS": compile_archs, "CMUX_NEXT_OPTCHAT_CHIEF_PENDING_BIN": "/chief",
                "CMUX_NEXT_MOBILE_HOST_PENDING_BIN": "/host", "CMUX_NEXT_SCREEN_HELPER_PENDING_BIN": "/screen",
                "CMUX_NEXT_MOBILE_HOST_CACHE": str(self.tmp / "cache"), "NIGHTLY_COMPONENT_GATES": "", **extra}
         return run(["bash", "scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh"], tree, env)
+
+    def test_x86_bundle_requests_only_the_x86_slice(self) -> None:
+        out = self.bundle(self.bundle_tree(0), compile_archs="x86_64")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        bundled = self.bundled()
+        self.assertIn("bundle-optchat-chief.sh arch=x86_64", bundled)
+        self.assertIn("bundle-mobile-host.sh arch=x86_64", bundled)
+        self.assertIn("bundle-screen-sharing-helper.sh arch=x86_64", bundled)
 
     def bundled(self) -> str:
         return (self.tmp / "bundled").read_text()
@@ -150,14 +164,14 @@ class ScriptTests(unittest.TestCase):
     def test_a_built_host_bundles_as_before(self) -> None:
         out = self.bundle(self.bundle_tree(0))
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("bundle-mobile-host.sh /host", self.bundled())
+        self.assertIn("bundle-mobile-host.sh arch=arm64 /host", self.bundled())
         self.assertNotIn("stale part", out.stdout)
 
     def test_a_failed_host_bundles_the_last_good_one(self) -> None:
         cached = self.make_host("prev", "arm64", 5)
         out = self.bundle(self.bundle_tree(1))
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn(f"bundle-mobile-host.sh {cached}", self.bundled())
+        self.assertIn(f"bundle-mobile-host.sh arch=arm64 {cached}", self.bundled())
         self.assertIn("::warning title=Nightly stale part::cmux-mobile-host: the iPhone host failed to build; "
                       "bundled the last good one", out.stdout)
         self.assertIn("bundle-screen-sharing-helper.sh", self.bundled(), "the steps after it still run")
@@ -178,7 +192,7 @@ class ScriptTests(unittest.TestCase):
         out = self.bundle(self.bundle_tree(0, screen_status=1))
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertNotIn("bundle-screen-sharing-helper.sh", self.bundled())
-        self.assertIn("bundle-mobile-host.sh /host", self.bundled())
+        self.assertIn("bundle-mobile-host.sh arch=arm64 /host", self.bundled())
         self.assertIn("::warning title=Nightly stale part::cmux-screen-sharing: the Screen Sharing helper failed "
                       "to build; the nightly uses the app's in-process Screen Sharing fallback", out.stdout)
         self.assertEqual((self.tmp / "nightly-stale-parts").read_text().split("\t")[0], "cmux-screen-sharing")

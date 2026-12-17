@@ -42,7 +42,7 @@ pub(super) const DECIDE: &str = "inside this done-when, without waiting on whoev
 
 /// The typed done-when a start names (`--done-*`); an empty clause is unset.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct DoneWhen {
+pub(in crate::cli) struct DoneWhen {
     pub merged: Option<String>,
     pub in_nightly: Option<String>,
     pub readback: Option<String>,

@@ -394,7 +394,7 @@ import CmuxPagePushBound
     var queuedFrames: Int { socket?.queuedFrames ?? 0 }
 
     /// Opens a new socket (closing the current one) and returns its id once it is open.
-    public func open(_ connection: AcpmuxConnection) async throws(AgentPaneTransportError) -> Int {
+    public func open(_ connection: AcpmuxConnection) async throws(AgentPaneTransportError) -> Int { try await open(connection, scanCache: nil) }; func open(_ connection: AcpmuxConnection, scanCache: AcpmuxServerPeer.TCPSocketScanCache?) async throws(AgentPaneTransportError) -> Int {
         close(connection: current)
         pacer.reset()
         // The old connection's push is forgotten with the pacer's state, never completed.
@@ -459,7 +459,7 @@ import CmuxPagePushBound
         onQuestionStateChanged?()
         // cx-fcaq: the local WebSocket goes only to a port the acpmux this app runs listens on.
         if connection.remote == nil, let executable = connection.executable, let port = connection.url.port,
-           !(await AcpmuxServerPeer.verifyListener(port: port, executable: executable)) {
+           !(await AcpmuxServerPeer.verifyListener(port: port, executable: executable, scanCache: scanCache)) {
             if self.socket === socket { self.socket = nil; localAppToken = nil; trustDaemon = nil }
             throw .connectFailed
         }
@@ -475,7 +475,7 @@ import CmuxPagePushBound
         // cx-fcaq: the accepted end of this connection is the acpmux this app runs too (or another
         // cmux install's, under AcpmuxServerPeer's rules; its allows stay with that app).
         if connection.remote == nil, let executable = connection.executable, let port = connection.url.port {
-            guard let match = await AcpmuxServerPeer.verifyAccepted(port: port, executable: executable) else {
+            guard let match = await AcpmuxServerPeer.verifyAccepted(port: port, executable: executable, scanCache: scanCache) else {
                 close(connection: id)
                 throw .connectFailed
             }

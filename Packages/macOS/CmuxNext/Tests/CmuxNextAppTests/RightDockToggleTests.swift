@@ -1,8 +1,11 @@
+import CmuxNextAppCore
 import AppKit
 import CmuxNextActions
+import CmuxNextBridge
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextDesign
 import CmuxNextLayout
 import CmuxNextTestSupport
 import Foundation
@@ -14,6 +17,10 @@ import Testing
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct RightDockToggleTests {
     typealias Fixture = SidebarMultiViewWindowTests.Fixture
+
+    private func rim(of view: NSView) -> NSView? {
+        view.subviews.first { $0.identifier?.rawValue == "cmux.dock.rim" }
+    }
 
     // MARK: - Default shortcut, keybinding wiring & View menu item
 
@@ -61,6 +68,42 @@ struct RightDockToggleTests {
 
     // MARK: - Toggle state transitions
 
+    @Test func rightDockSlidesAtFullWidthAndReversesFromItsCurrentFrame() async throws {
+        try await WindowDockWindowTests.withDocks {
+            let f = try await Fixture(keys: WindowDockWindowTests.keys, tree: WindowDockWindowTests.tree())
+            defer { f.close() }
+            f.services.windows.show(workspaceID: "k1", in: f.state, from: .thisWindow)
+            f.frame()
+            f.controller.dockWorkspace("k0", at: .right)
+            let dock = try #require(f.controller.parked["k0"]?.contentView)
+            let open = dock.frame
+            let host = f.controller.root.contentHost
+            let animation = f.controller.root.rightDockMotion.animation
+            f.controller.toggleDock(.right, cwd: nil)
+            guard Motion.sidebar.canAnimate(in: host), Motion.sidebar.duration(.disappear, in: host.window) > 0 else {
+                #expect(dock.isHidden && !animation.isRunning)
+                return
+            }
+            try #require(animation.isRunning)
+            _ = animation.motionStep(Motion.sidebar.duration(.disappear, in: host.window) / 2)
+            let halfway = dock.frame
+            #expect(!dock.isHidden && halfway.width == open.width)
+            #expect(halfway.minX > open.minX && halfway.minX < host.bounds.maxX)
+            // Placement rounds both edges to whole points, while the design gap can be fractional.
+            let stage = try #require(f.controller.content?.contentView)
+            #expect(abs(halfway.minX - stage.frame.maxX - WindowController.multiViewGap) <= 0.5)
+            f.controller.toggleDock(.right, cwd: nil)
+            #expect(dock.frame == halfway)
+            _ = animation.motionStep(Motion.sidebar.duration(.appear, in: host.window) / 2)
+            #expect(dock.frame.minX < halfway.minX && dock.frame.minX > open.minX)
+            animation.motionSettle()
+            #expect(dock.frame == open && !dock.isHidden)
+            f.controller.toggleDock(.right, cwd: nil)
+            animation.motionSettle()
+            #expect(dock.isHidden && f.controller.content?.contentView.frame == host.bounds)
+        }
+    }
+
     /// A Classic Dock restored hidden by default on the right edge stays off screen until Cmd-Opt-B opens it,
     /// then opens and closes reliably on repeated toggles (cmux#74660).
     @Test func hiddenRightDockOpensAndClosesReliablyOnToggle() async throws {
@@ -74,6 +117,7 @@ struct RightDockToggleTests {
             f.services.windows.show(workspaceID: "k1", in: f.state, from: .thisWindow)
             f.controller.frameDockWhenReported("k0", at: .right, hidden: true)
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
 
             #expect(f.state.docks.dock(at: .right)?.workspace == "k0")
             #expect(f.state.docks.dock(at: .right)?.hidden == true)
@@ -83,6 +127,7 @@ struct RightDockToggleTests {
             // First Cmd-Opt-B opens the right dock on the right edge beside the stage.
             #expect(registry.perform("window.toggleDockRight", invocation: ActionInvocation(origin: .user)))
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
             #expect(f.state.docks.dock(at: .right)?.hidden == false)
             #expect(f.shown == ["k0", "k1"])
             #expect(registry.action(for: "window.toggleDockRight")?.paletteState?() == true)
@@ -111,6 +156,7 @@ struct RightDockToggleTests {
             // Second Cmd-Opt-B closes it cleanly.
             #expect(registry.perform("window.toggleDockRight", invocation: ActionInvocation(origin: .user)))
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
             #expect(f.state.docks.dock(at: .right)?.hidden == true)
             #expect(f.shown == ["k1"])
             #expect(registry.action(for: "window.toggleDockRight")?.paletteState?() == false)
@@ -120,6 +166,7 @@ struct RightDockToggleTests {
             // Third Cmd-Opt-B opens it again.
             #expect(registry.perform("window.toggleDockRight", invocation: ActionInvocation(origin: .user)))
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
             #expect(f.windowFrame("k0") == resized)
             #expect(f.state.docks.dock(at: .right)?.hidden == false)
             #expect(f.shown == ["k0", "k1"])
@@ -138,13 +185,16 @@ struct RightDockToggleTests {
             f.services.windows.show(workspaceID: "k1", in: f.state, from: .thisWindow)
             f.controller.dockWorkspace("k0", at: .right)
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
             #expect(registry.perform("window.focusDock", invocation: ActionInvocation(origin: .user)))
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
             try #require(f.state.workspaceID == "k0")
 
             // 1. Keyboard/user close while focused on the right dock.
             #expect(registry.perform("window.toggleDockRight", invocation: ActionInvocation(origin: .user)))
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
             #expect(f.state.docks.dock(at: .right)?.hidden == true)
             #expect(f.state.workspaceID == "k1")
             #expect(f.shown == ["k1"])
@@ -153,11 +203,13 @@ struct RightDockToggleTests {
             #expect(registry.perform("window.toggleDockRight", invocation: ActionInvocation(origin: .user)))
             #expect(registry.perform("window.focusDock", invocation: ActionInvocation(origin: .user)))
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
             try #require(f.state.workspaceID == "k0")
             ActionRunScope.$current.withValueInTask(ActionRunScope(origin: .cli, allowsViewChange: false)) {
                 #expect(registry.perform("window.toggleDockRight", invocation: ActionInvocation(origin: .cli)))
             }
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
             #expect(f.state.docks.dock(at: .right)?.hidden == true, "CLI toggle did not hide focused right dock")
             #expect(f.state.workspaceID == "k1")
             #expect(f.shown == ["k1"])
@@ -167,9 +219,11 @@ struct RightDockToggleTests {
             #expect(registry.perform("window.toggleDockRight", invocation: ActionInvocation(origin: .user)))
             #expect(registry.perform("window.focusDock", invocation: ActionInvocation(origin: .user)))
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
             f.state.stageWorkspaceID = nil
             #expect(registry.perform("window.toggleDockRight", invocation: ActionInvocation(origin: .user)))
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
             #expect(f.state.docks.dock(at: .right)?.hidden == true, "nil stageWorkspaceID trapped right dock open")
             #expect(f.state.workspaceID != "k0")
             #expect(!f.shown.contains("k0"))
@@ -184,15 +238,37 @@ struct RightDockToggleTests {
             defer { f.close() }
             f.services.windows.show(workspaceID: "k1", in: f.state, from: .thisWindow)
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
+
+            @MainActor func listed() -> Set<String> {
+                SidebarRowSection.listed(["k0", "k1"], in: SidebarBridge.passSections(f.services, window: f.state).0)
+            }
+            #expect(listed() == ["k0", "k1"])
 
             // First toggle begins creation; second toggle while in flight does not start a duplicate create.
             #expect(f.controller.frameBeginDockCreation(at: .right) == true)
             #expect(f.controller.frameBeginDockCreation(at: .right) == false)
             f.controller.frameFinishDockCreation(at: .right, workspace: "k0")
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
             #expect(f.state.docks.dock(at: .right)?.workspace == "k0")
             #expect(f.state.docks.dock(at: .right)?.hidden == true, "second toggle during create should land hidden")
             #expect(f.shown == ["k1"])
+            #expect(listed() == ["k1"])
+            _ = f.controller.toggleDock(.right, cwd: nil)
+            f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
+            #expect(f.shown == ["k0", "k1"])
+            #expect(listed() == ["k1"])
+
+            let record = try #require(f.services.windows.registry.value.record(f.state.id, state: f.state, order: 0))
+            let saved = try JSONEncoder().encode(record)
+            f.state.docks = WindowDocks(record: try JSONDecoder().decode(WindowRecord.self, from: saved))
+            #expect(listed() == ["k1"])
+            #expect(f.controller.undockWorkspace("k0", show: false))
+            #expect(listed() == ["k0", "k1"])
+            f.controller.dockWorkspace("k0", at: .right)
+            #expect(listed() == ["k0", "k1"], "manually docked workspaces keep their rows")
         }
     }
 
@@ -205,6 +281,7 @@ struct RightDockToggleTests {
             f.services.windows.show(workspaceID: "k1", in: f.state, from: .thisWindow)
             f.controller.dockWorkspace("k0", at: .right)
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
 
             let dockView = try #require(f.controller.parked["k0"]?.contentView)
             let stageView = try #require(f.controller.content?.contentView)
@@ -213,6 +290,7 @@ struct RightDockToggleTests {
 
             f.controller.toggleDock(.right, cwd: nil)
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
             #expect(!f.controller.keepsWorkspaceViewVisible(dockView))
         }
     }
@@ -252,15 +330,18 @@ struct RightDockToggleTests {
         let view = NSView()
         view.applyDockedWorkspaceChrome(floating: false, docked: true)
         let layer = try #require(view.layer)
-        #expect(layer.borderWidth == 1)
+        #expect(layer.borderWidth == 0)
+        #expect(rim(of: view) != nil)
         #expect(layer.cornerRadius > 0)
         #expect(layer.shadowOpacity == 0)
 
         view.applyDockedWorkspaceChrome(floating: true)
-        #expect(layer.borderWidth == 1)
+        #expect(layer.borderWidth == 0)
+        #expect(rim(of: view) != nil)
         #expect(layer.shadowOpacity > 0)
 
         view.applyDockedWorkspaceChrome(floating: false)
+        #expect(rim(of: view) == nil)
         #expect(layer.borderWidth == 0)
         #expect(layer.cornerRadius == 0)
         #expect(layer.shadowOpacity == 0)
@@ -279,8 +360,8 @@ struct RightDockToggleTests {
         right.applyDockedWorkspaceChrome(workspace: "right", in: docks)
         float.applyDockedWorkspaceChrome(workspace: "float", in: docks)
         stage.applyDockedWorkspaceChrome(workspace: "stage", in: docks)
-        #expect(right.layer?.borderWidth == 1 && right.layer?.shadowOpacity == 0)
-        #expect(float.layer?.borderWidth == 1 && (float.layer?.shadowOpacity ?? 0) > 0)
-        #expect(stage.layer?.borderWidth == 0)
+        #expect(right.layer?.borderWidth == 0 && right.layer?.shadowOpacity == 0 && rim(of: right) != nil)
+        #expect(float.layer?.borderWidth == 0 && (float.layer?.shadowOpacity ?? 0) > 0 && rim(of: float) != nil)
+        #expect(stage.layer?.borderWidth == 0 && rim(of: stage) == nil)
     }
 }

@@ -98,33 +98,34 @@ on:
 
 permissions: {}
 
+# A newer push to a pull request cancels its older run (the ci-infra-overlay job runs on every push; the request job
+# keeps its own per-PR group below). A label other than full-ci/ready-to-land takes a group of its own, as the request
+# job's does, so it never cancels the land's labeled run. Push, check_run, schedule and dispatch runs each take a group
+# of their own and never cancel: their jobs' own groups serialize them (resume per head, requeue, verify per PR).
+concurrency:
+  group: cmux-ios-verify-auto-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.run_id) }}${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id)) || '' }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
+
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-ios-verify-auto
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   request:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: request cmux ios verify
     # Heavy-at-land (the header): with CI_HEAVY_AT_LAND and CI_IOS_VERIFY_AT_LAND on (unset is on), only a non-draft
     # head's ready-to-land or full-ci labeled event requests; with either 0, opened and synchronize do, as before.
     if: ${{ github.event_name == 'pull_request' && github.repository == 'manaflow-ai/cmux' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && format('{0}', vars.CI_IOS_VERIFY_PROOF) != '0' && ((github.event.action == 'labeled' && github.event.pull_request.draft != true && (vars.CI_HEAVY_AT_LAND || '1') != '0' && (vars.CI_IOS_VERIFY_AT_LAND || '1') != '0') || (github.event.action != 'labeled' && ((vars.CI_HEAVY_AT_LAND || '1') == '0' || (vars.CI_IOS_VERIFY_AT_LAND || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next-ios-verify-auto/request'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     # A spent pool parks the head (below) instead of holding this runner until its reset, so 10.
     timeout-minutes: 10
     permissions:
       actions: write
     concurrency:
       group: cmux-ios-verify-auto-request-${{ github.event.pull_request.number }}${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id)) || '' }}
-      cancel-in-progress: ${{ github.event_name != 'push' }}
+      # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+      cancel-in-progress: ${{ ((startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/')))) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
     steps:
       - name: Record the job's deadline for rate-limit waits
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
@@ -271,9 +272,9 @@ jobs:
 
   # -fleet: the gateway runner's hook takes only job ids ending in it.
   verify-fleet:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: cmux ios verify
-    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
+    if: "${{ (github.event_name != 'pull_request' && ((github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0') || (github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0'))) && (github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0') }}"
     # It fetches the fleet client, and the cmux-linux pool has no route to the tailnet-only controller (#64245).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     container: ubuntu:24.04
@@ -286,8 +287,8 @@ jobs:
       id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     concurrency:
       group: cmux-ios-verify-auto-verify-${{ inputs.pr || github.event.pull_request.number }}
-      cancel-in-progress: ${{ github.event_name != 'push' }}
-    needs: ci-infra-overlay
+      # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+      cancel-in-progress: ${{ ((startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/')))) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
     steps:
       - name: Record the job's deadline
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now. ios_verify.py stops a slot
@@ -407,16 +408,15 @@ jobs:
             echo "go=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         if: ${{ steps.resolve.outputs.go == 'true' }}
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.resolve.outputs.go == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Mint the CI pool's tokens
         if: ${{ steps.resolve.outputs.go == 'true' }}
@@ -632,10 +632,10 @@ jobs:
   # failed request of each pull request from the last hours on the bot App's own hour (hq
   # docs/handbook/cron-dispatch-on-job-token.md). Three attempts a run at most, so no request loops.
   catch-up:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: rerun refused ios verify requests
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next-ios-verify-auto/catch-up'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
@@ -643,7 +643,8 @@ jobs:
       actions: write
     concurrency:
       group: cmux-ios-verify-auto-catch-up
-      cancel-in-progress: ${{ github.event_name != 'push' }}
+      # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+      cancel-in-progress: ${{ ((startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/')))) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
     steps:
       - name: Mint the cmux-bot rerun token
         id: bot-token
@@ -699,7 +700,7 @@ jobs:
           done <<< "$runs"
           echo "reran $n refused request(s)" >> "$GITHUB_STEP_SUMMARY"
           # A dispatched verify that went red before it verified anything (a runner refusing at "Set up runner": run
-          # 46272706316 on #54206 at 514f6cb4, 11-29 14:25Z, cmux18-glaeda-15 short of disk) was rerun by nothing, so
+          # 46272706316 on #54206 at 514f6cb4, 11-29 14:25Z, an owned runner short of disk) was rerun by nothing, so
           # cmux/ios-fast sat pending with both simulator steps passed. The verify ends green on every PR outcome
           # (a posted record, a park, a detach, a base-merge-first), so a red one is infrastructure: rerun the newest
           # red verify of each pull request head, three attempts at most. A rerun at a moved head skips itself.
@@ -805,14 +806,13 @@ jobs:
     concurrency:
       group: cmux-ios-verify-requeue
       cancel-in-progress: false
-    if: ${{ github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
+    if: "${{ (github.event_name != 'pull_request' && ((github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0') || (github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0'))) && (github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0') }}"
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it off hosted overflow
     timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
       actions: write
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -821,6 +821,8 @@ jobs:
           sparse-checkout: |
             /.gitmodules
             scripts/ci/ios_verify_requeue.py
+            scripts/ci/ci_process_tree.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       # The repository GITHUB_TOKEN hour is shared by every workflow; under its floor this recurring pass sends
       # nothing on it and the next tick looks again (scripts/ci/job_token_floor.py; GET /rate_limit is free). The
@@ -834,13 +836,14 @@ jobs:
             /.gitmodules
             scripts/ci/job_token_floor.py
             scripts/ci/app_spend_mark.py
+            scripts/ci/ios_verify_requeue.py
+            scripts/ci/ci_process_tree.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: main-floor/scripts/ci
+          path: "main-floor/scripts/ci"
       - name: Read the GITHUB_TOKEN floor
         id: job-floor
         continue-on-error: true

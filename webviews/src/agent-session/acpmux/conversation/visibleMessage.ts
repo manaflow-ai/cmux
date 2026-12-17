@@ -6,8 +6,12 @@ const ZERO_WIDTH_MESSAGE_CHARS = new Set(["\u200B", "\u200C", "\u200D", "\uFEFF"
 
 export function isVisiblyEmptyText(text: string | undefined): boolean {
   if (text === undefined || text.length === 0) return true;
-  for (const character of text) {
-    if (character.trim() !== "" && !ZERO_WIDTH_MESSAGE_CHARS.has(character)) return false;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code > 0x20 && code < 0x7f) return false;
+    if (code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d || code === 0x0b || code === 0x0c) continue;
+    if (code === 0x200b || code === 0x200c || code === 0x200d || code === 0xfeff || code === 0x2060) continue;
+    if (text[i]!.trim() !== "" && !ZERO_WIDTH_MESSAGE_CHARS.has(text[i]!)) return false;
   }
   return true;
 }
@@ -19,7 +23,15 @@ export function isVisiblyEmptyText(text: string | undefined): boolean {
 /// it (`answersPerson`, turns.ts; Leo, 2026-11-03: "well there are cases (rare) that you would want
 /// to see it...").
 export function isBareAgentText(text: string | undefined): boolean {
-  return isVisiblyEmptyText(text) || text!.trim() === ".";
+  if (text === undefined || text.length === 0) return true;
+  const first = text.charCodeAt(0);
+  if (first > 0x20 && first < 0x7f) {
+    if (first !== 46) return false;
+    if (text.length === 1) return true;
+    const second = text.charCodeAt(1);
+    if (second > 0x20 && second < 0x7f) return false;
+  }
+  return isVisiblyEmptyText(text) || text.trim() === ".";
 }
 
 /// Whether a message row has no drawn content. Attachments, incoming cards, status metadata and

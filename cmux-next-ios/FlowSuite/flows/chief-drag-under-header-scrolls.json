@@ -1,0 +1,17 @@
+{
+  "id": "chief-drag-under-header-scrolls",
+  "title": "A drag that starts just under the Chief header scrolls the transcript, and the transcript keeps no room under the header while Chief's bar shows nothing",
+  "source": ["regression:79248"],
+  "kit": ["CmuxMobileChiefTests/ChiefQuestionBarRoomTests"],
+  "ui": ["ChiefDragUnderHeaderUITests"],
+  "swift": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefConversationScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefQuestionViews.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/Bench/**",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationHeaderView.swift",
+    "cmux-next-ios/UITests/ChiefDragUnderHeaderUITests.swift",
+    "cmux-next-ios/UITests/ChiefBenchUITests.swift"
+  ]
+}

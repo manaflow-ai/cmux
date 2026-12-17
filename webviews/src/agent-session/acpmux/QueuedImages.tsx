@@ -91,6 +91,10 @@ export function QueuedImages({
   const capped = !editing && tiles.length > QUEUED_TILES_SHOWN;
   const shown = capped ? tiles.slice(0, QUEUED_TILES_SHOWN - 1) : tiles;
   const more = tiles.length - shown.length;
+  // Files are capped like the tiles: a message queued with a folder's worth of files draws a few and a count.
+  const filesCapped = files.length > QUEUED_TILES_SHOWN;
+  const shownFiles = filesCapped ? files.slice(0, QUEUED_TILES_SHOWN - 1) : files;
+  const moreFiles = files.length - shownFiles.length;
   return (
     <span
       className="acpmux-queued-images"
@@ -134,9 +138,12 @@ export function QueuedImages({
       {more > 0 && <span className="acpmux-queued-images-more">{signed(t("multiplayer.more", { count: more }))}</span>}
       {files.length > 0 && (
         <span className="acpmux-queued-files">
-          {files.map((file) => (
+          {shownFiles.map((file) => (
             <QueuedFileChip key={file.key} file={file} />
           ))}
+          {moreFiles > 0 && (
+            <span className="acpmux-queued-images-more">{signed(t("multiplayer.more", { count: moreFiles }))}</span>
+          )}
         </span>
       )}
     </span>

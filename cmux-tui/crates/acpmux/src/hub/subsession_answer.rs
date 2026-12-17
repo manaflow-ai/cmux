@@ -61,7 +61,7 @@ fn answers_on() -> bool {
 }
 
 /// The `allow_once` option of a question request, the one an ancestor answers with.
-fn answer_option(request: &Value) -> Option<String> {
+pub(super) fn answer_option(request: &Value) -> Option<String> {
     request["options"].as_array()?.iter().find(|o| o["kind"] == "allow_once")?["optionId"]
         .as_str()
         .map(str::to_owned)
@@ -71,7 +71,7 @@ fn answer_option(request: &Value) -> Option<String> {
 /// (Claude Code and the Chief, one string) or its id (Codex, `{answers:
 /// [..]}`). The caller may key an item by either and give a string or a
 /// list of strings; anything else passes through for `check_answers` to refuse.
-fn harness_answers(question: &Value, answers: Value) -> Value {
+pub(super) fn harness_answers(question: &Value, answers: Value) -> Value {
     let Value::Object(given) = answers else { return answers };
     let codex = question["harness"] == "codex";
     let items = question["items"].as_array().cloned().unwrap_or_default();

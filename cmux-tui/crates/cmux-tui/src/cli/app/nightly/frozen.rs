@@ -311,10 +311,10 @@ pub(super) fn swap(
         return Err(put_back(error.to_string()));
     }
     // An earlier copy of this same build in the store gives way to the one that ran.
-    if kept_running.exists() {
-        if let Err(error) = std::fs::remove_dir_all(&kept_running) {
-            return Err(put_back(error.to_string()));
-        }
+    if kept_running.exists()
+        && let Err(error) = std::fs::remove_dir_all(&kept_running)
+    {
+        return Err(put_back(error.to_string()));
     }
     swap_in(current, &staged, &kept_running).map_err(put_back)?;
     let record = json!({ "build": running_build, "keptAt": now });

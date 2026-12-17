@@ -212,7 +212,7 @@ fn a_thread_is_unloaded_when_its_connection_unsubscribes_or_goes() {
     // A connection that just goes (the chat was hibernated or ended) frees its threads too.
     drop(b);
     a.until("thread/closed", |m| m["method"] == "thread/closed" && about(m, &tb));
-    assert_eq!(keeper.loaded("k2"), vec![ta.clone()]);
+    assert_eq!(keeper.loaded("k2"), vec![ta]);
 
     // Waking: another connection resumes the thread and takes a turn on it.
     let mut woken = shared.connect();

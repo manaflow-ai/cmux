@@ -2,8 +2,8 @@
 """The warm nightly-next builder's checkout gives the whole tree, whatever the job before it left.
 
 On the one-mini nightly (vars.CI_NIGHTLY_MINI) one runner has the builder label and the signing
-label, so build-nightly-app, the signer and the deltas jobs share one kept workspace. The signer
-and the deltas jobs check out sparse with actions/checkout. The step "Checkout build ref (warm
+label, so build-nightly-app, the signer and the deltas jobs share one kept workspace. The signer once checked out sparse,
+as the deltas jobs did with actions/checkout. The step "Checkout build ref (warm
 nightly-next builder)" then ran `checkout --force`, `clean` and `reset --hard` and never turned the
 sparse checkout off, so the build tree had only the files the last sparse job kept.
 
@@ -71,6 +71,9 @@ OLD_TREE = {
     ".xcode-version": "26.6\n",
     "scripts/select-ci-xcode.sh": "#!/usr/bin/env bash\n",
     "scripts/ci/git_fetch_retry.py": (ROOT / "scripts/ci/git_fetch_retry.py").read_text(),
+    # ci-infra/stable's git_fetch_retry.py imports run_bounded from its sibling ci_process_tree.py.
+    **({"scripts/ci/ci_process_tree.py": (ROOT / "scripts/ci/ci_process_tree.py").read_text()}
+       if (ROOT / "scripts/ci/ci_process_tree.py").is_file() else {}),
     "Sources/App.swift": "let build = 1\n",
     "webviews/scripts/build.mjs": "export {}\n",
     "cmux-next-ios/verify/evidence.txt": "evidence\n",
@@ -150,9 +153,9 @@ class WarmCheckoutTest(unittest.TestCase):
         self.git(self.ws, "checkout", "--force", sha)
 
     def after_the_signer(self) -> None:
-        options = step("build-sign-notarize-nightly", "Checkout build ref")["with"]
-        self.assertEqual(options["sparse-checkout"].split(), LEAN_PATTERNS)
-        self.actions_checkout(options, self.old)
+        # Reproduce the historical non-cone checkout even though the signer now takes an artifact.
+        self.actions_checkout({"sparse-checkout": "\n".join([*LEAN_PATTERNS, "/scripts/ci/"]),
+                               "sparse-checkout-cone-mode": False}, self.old)
 
     def after_the_deltas_job(self) -> None:
         self.actions_checkout(step("republish-nightly-deltas", "Checkout build ref")["with"], self.old)
@@ -274,13 +277,16 @@ class WarmCheckoutTest(unittest.TestCase):
     def test_the_deltas_jobs_cone_checkout_keeps_the_root_files_after_the_signer(self) -> None:
         """Runs 42819750253 and 42829570644: generate-nightly-deltas itself had no .xcode-version."""
         forget = "Forget the kept clone's sparse-checkout mode"
-        for job in ("generate-nightly-deltas", "republish-nightly-deltas"):
-            names = [s.get("name") for s in JOBS[job]["steps"]]
-            self.assertIn(forget, names, job)
-            self.assertLess(names.index(forget), names.index("Checkout build ref"), job)
+        # #83643 (RFD 0217): generate-nightly-deltas admits its scripts by digest and checks nothing out, so it
+        # cannot leave the kept clone sparse. Should it check out again, it needs the forget step first.
+        generate = JOBS["generate-nightly-deltas"]["steps"]
+        self.assertEqual([s.get("name") for s in generate if "checkout" in str(s.get("uses", ""))], [])
+        names = [s.get("name") for s in JOBS["republish-nightly-deltas"]["steps"]]
+        self.assertIn(forget, names)
+        self.assertLess(names.index(forget), names.index("Checkout build ref"))
         self.kept_workspace()
         self.after_the_signer()
-        done = subprocess.run(["bash", "-e", "-c", step("generate-nightly-deltas", forget)["run"]], cwd=self.ws,
+        done = subprocess.run(["bash", "-e", "-c", step("republish-nightly-deltas", forget)["run"]], cwd=self.ws,
                               text=True, capture_output=True, env={**os.environ, "GITHUB_WORKSPACE": str(self.ws)})
         self.assertEqual(done.returncode, 0, done.stderr)
         self.after_the_deltas_job()

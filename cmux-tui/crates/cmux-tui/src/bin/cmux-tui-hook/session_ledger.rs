@@ -204,11 +204,86 @@ fn payload_str<'a>(native: &'a Value, keys: &[&str]) -> Option<&'a str> {
     keys.iter().find_map(|key| native.get(*key).and_then(Value::as_str)).filter(|s| !s.is_empty())
 }
 
+const SESSION_KEYS: &[&str] =
+    &["session_id", "sessionId", "conversation_id", "conversationId", "thread_id"];
+const CWD_KEYS: &[&str] = &["cwd", "workspace_root", "project_dir", "directory", "worktree"];
+
+fn has_parent_session(native: &Value) -> bool {
+    native
+        .get("context")
+        .and_then(|ctx| ctx.get("parent_session_id"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty())
+}
+
+/// Extracts the resumable top-level session id from a one-shot hook payload or a plugin-stream
+/// payload (`{ event, context: { session_id, root_session_id, parent_session_id, ... } }`).
+pub(crate) fn payload_session(native: &Value) -> Option<&str> {
+    if let Some(id) = payload_str(native, SESSION_KEYS) {
+        return Some(id);
+    }
+    let ctx = native.get("context")?;
+    if has_parent_session(native)
+        && let Some(root) = payload_str(ctx, &["root_session_id"])
+    {
+        return Some(root);
+    }
+    payload_str(ctx, SESSION_KEYS).or_else(|| payload_str(ctx, &["root_session_id"]))
+}
+
+/// Extracts the working directory from a hook or plugin-stream payload.
+pub(crate) fn payload_cwd(native: &Value) -> Option<&str> {
+    payload_str(native, CWD_KEYS)
+        .or_else(|| native.get("context").and_then(|ctx| payload_str(ctx, CWD_KEYS)))
+}
+
 /// What one hook event is to the ledger.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum LedgerEvent {
     Start,
     End,
+}
+
+/// Classifies one streaming plugin event (`opencode`, `pi`, `amp`), deduplicating `Start` per
+/// session so both fresh sessions (`session.created`) and resumed sessions (first `session.status`
+/// / `session.updated` / `session.idle` carrying a session id) record once without spamming.
+pub(crate) fn classify_plugin_event<'a>(
+    cli: &AgentCli,
+    event: &str,
+    native: &'a Value,
+    started_session: &mut Option<String>,
+) -> Option<(LedgerEvent, &'a str)> {
+    let session = payload_session(native).filter(|id| usable_session_id(id))?;
+    if cli.end_events.contains(&event) {
+        if has_parent_session(native) {
+            return None;
+        }
+        if started_session.as_deref() == Some(session) {
+            *started_session = None;
+        }
+        return Some((LedgerEvent::End, session));
+    }
+    if started_session.as_deref() == Some(session) {
+        return None;
+    }
+    *started_session = Some(session.to_string());
+    Some((LedgerEvent::Start, session))
+}
+
+/// Record one plugin-stream event (`opencode`, `pi`, `amp`) in the session ledger and emit its
+/// OSC 7577 resume record once per session.
+pub(crate) fn record_plugin_event(
+    source: &str,
+    event: &str,
+    native: &Value,
+    started_session: &mut Option<String>,
+    own_terminal: bool,
+) {
+    let Some(cli) = agent_cli(source) else { return };
+    let Some((kind, session)) = classify_plugin_event(cli, event, native, started_session) else {
+        return;
+    };
+    record_classified(cli, kind, session, native, own_terminal);
 }
 
 /// Record hook `event` of CLI `source` with payload `native`: the ledger
@@ -222,18 +297,27 @@ pub(crate) fn record_hook_event(source: &str, event: &str, native: &Value, own_t
     let kind = if cli.start_events.contains(&event) {
         LedgerEvent::Start
     } else if cli.end_events.contains(&event) {
+        if has_parent_session(native) {
+            return;
+        }
         LedgerEvent::End
     } else {
         return;
     };
-    let Some(session) = payload_str(
-        native,
-        &["session_id", "sessionId", "conversation_id", "conversationId", "thread_id"],
-    )
-    .filter(|id| usable_session_id(id)) else {
+    let Some(session) = payload_session(native).filter(|id| usable_session_id(id)) else {
         return;
     };
-    let cwd = payload_str(native, &["cwd", "workspace_root", "project_dir"])
+    record_classified(cli, kind, session, native, own_terminal);
+}
+
+fn record_classified(
+    cli: &AgentCli,
+    kind: LedgerEvent,
+    session: &str,
+    native: &Value,
+    own_terminal: bool,
+) {
+    let cwd = payload_cwd(native)
         .map(str::to_string)
         .or_else(|| std::env::current_dir().ok().map(|dir| dir.to_string_lossy().into_owned()));
     let reason = payload_str(native, &["reason", "source", "end_reason"]).map(str::to_string);
@@ -253,7 +337,7 @@ pub(crate) fn record_hook_event(source: &str, event: &str, native: &Value, own_t
         "at_ms": now_ms(),
         "pid": pid,
         "cwd": cwd,
-        "tty": tty_name(),
+        "tty": tty_name().or_else(|| agent_tty().map(|path| path.to_string_lossy().into_owned())),
         "machine": machine(),
         "cmux": terminal.map(|terminal| json!({"terminal": terminal})),
         "source": "hook",
@@ -319,11 +403,52 @@ pub(crate) fn signed_report(body: &str, token: &str) -> Option<Vec<u8>> {
     Some(format!("\u{1b}]7577;{body}:mac={mac}\u{1b}\\").into_bytes())
 }
 
-/// Write `bytes` to the controlling terminal, in one write; nothing when
-/// there is none.
+/// The agent's terminal as its cmux wrapper saw it (`CMUX_TUI_AGENT_TTY`,
+/// agent_terminal_identity.rs): Claude Code runs its hooks in a new session,
+/// with no controlling terminal, so `/dev/tty` cannot be opened there.
+fn agent_tty() -> Option<std::ffi::OsString> {
+    std::env::var_os("CMUX_TUI_AGENT_TTY").filter(|path| !path.is_empty())
+}
+
+/// Write `bytes` to the terminal, in one write: this helper's controlling
+/// terminal, else the agent's (`agent_tty`), opened without becoming its
+/// controlling terminal and used only when it is a terminal. The open does
+/// not block (a FIFO named there has no reader); the write does, so a full
+/// output queue never cuts the report short. Nothing when there is neither.
 fn write_tty(bytes: &[u8]) {
     use std::io::Write as _;
-    if let Ok(mut tty) = std::fs::OpenOptions::new().write(true).open("/dev/tty") {
+    let tty: std::io::Result<std::fs::File> =
+        std::fs::OpenOptions::new().write(true).open("/dev/tty").or_else(|_| {
+            let Some(path) = agent_tty() else {
+                return Err(std::io::ErrorKind::NotFound.into());
+            };
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::custom_flags(
+                &mut options,
+                libc::O_NOCTTY | libc::O_NONBLOCK,
+            );
+            let file = options.open(path)?;
+            #[cfg(unix)]
+            {
+                use std::os::fd::AsRawFd as _;
+                let fd = file.as_raw_fd();
+                // SAFETY: isatty and fcntl only read and set the open fd's
+                // own state.
+                let blocking = unsafe {
+                    libc::isatty(fd) == 1 && {
+                        let flags = libc::fcntl(fd, libc::F_GETFL);
+                        flags >= 0 && libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) == 0
+                    }
+                };
+                if !blocking {
+                    return Err(std::io::ErrorKind::InvalidInput.into());
+                }
+            }
+            Ok(file)
+        });
+    if let Ok(mut tty) = tty {
         let _ = tty.write_all(bytes);
     }
 }
@@ -348,3 +473,7 @@ fn tty_name() -> Option<String> {
         None
     }
 }
+
+#[cfg(test)]
+#[path = "session_ledger_tests.rs"]
+mod tests;

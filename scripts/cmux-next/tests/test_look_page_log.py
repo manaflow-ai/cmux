@@ -26,9 +26,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import look_page_log as plog  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("hot_verify_page_log_under_test", HERE.parent / "hot-verify.py")
-hv = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(hv)
+hv = sys.modules.get('hot_verify')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+if hv is None:
+    _spec = importlib.util.spec_from_file_location('hot_verify', HERE.parent / "hot-verify.py")
+    hv = importlib.util.module_from_spec(_spec)
+    sys.modules['hot_verify'] = hv
+    _spec.loader.exec_module(hv)
 
 TOKEN = "t" * 40
 INDEX = ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8" />\n'
@@ -213,9 +216,9 @@ class ApplyWebTest(unittest.TestCase):
             ran = []
 
             def run(argv, **_kw):
-                ran.append([Path(argv[0]).name, *argv[1:]])
-                if argv[1:2] == ["install"]:
-                    html = (Path(argv[2]) / plog.PANE / "index.html").read_text()
+                ran.append([Path(argv[1]).name, *argv[2:]])
+                if argv[2:3] == ["install"]:
+                    html = (Path(argv[3]) / plog.PANE / "index.html").read_text()
                     ran[-1].append("probe" if plog.PROBE_NAME in html else "no probe")
                 return subprocess.CompletedProcess(argv, 0, "", "")
 
@@ -240,7 +243,7 @@ class ApplyWebTest(unittest.TestCase):
             ran = []
 
             def run(argv, **_kw):
-                ran.append([Path(argv[0]).name, *argv[1:3]])
+                ran.append([Path(argv[1]).name, *argv[2:4]] if argv[0] == "bash" else argv)
                 return subprocess.CompletedProcess(argv, 0, "", "")
 
             with unittest.mock.patch.object(hv, "published_web_key", return_value=self.KEY), \

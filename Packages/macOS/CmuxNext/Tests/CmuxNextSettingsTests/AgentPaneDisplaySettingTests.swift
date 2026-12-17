@@ -11,6 +11,8 @@ struct AgentPaneDisplaySettingTests {
         let fallback: JSONValue?
         let accepted: [JSONValue]
         let refused: [JSONValue]
+        /// False for a row only the person sets (its agent-policy file says `userOnly`).
+        var agentSettable = true
         var testDescription: String { key }
     }
 
@@ -84,8 +86,9 @@ struct AgentPaneDisplaySettingTests {
         Row(key: "agentPane.display.changesPill", fallback: .bool(false), accepted: [.bool(true)],
             refused: [.string("on")]),
         // The floating turn Preview window (webviews liveFrames/FramesDock.tsx): off by default (issue 73995).
+        // Only the person turns it on, never an agent (agent-policy/agentPane.display.framesPreview.json, #74040).
         Row(key: "agentPane.display.framesPreview", fallback: .bool(false), accepted: [.bool(true)],
-            refused: [.string("on")]),
+            refused: [.string("on")], agentSettable: false),
         Row(key: "agentPane.display.minimap", fallback: .string("compact"), accepted: [.string("off")],
             refused: [.bool(true), .string("left"), .string("full")]),
         // The chat detail ladder (Messages, Normal, Thinking, Verbose) of a chat without its own level.
@@ -161,7 +164,8 @@ struct AgentPaneDisplaySettingTests {
         #expect(descriptor.defaultValue == row.fallback)
         for value in row.accepted { #expect(descriptor.accepts(value), "\(row.key) accepts \(value)") }
         for value in row.refused { #expect(!descriptor.accepts(value), "\(row.key) refuses \(value)") }
-        #expect(SettingsSchema.agentSettableKeys.contains(row.key))
+        #expect(SettingsSchema.agentSettableKeys.contains(row.key) == row.agentSettable,
+                "\(row.key): an agent \(row.agentSettable ? "may" : "may not") set it")
     }
 
     @Test func harnessPlacementPreservesAbsenceAndForwardsManagedValueSeparately() {

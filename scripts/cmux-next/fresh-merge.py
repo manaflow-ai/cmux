@@ -28,7 +28,7 @@ counts as the branch moving. A fetch that races another worktree's fetch is
 retried a few times.
 
 With --wait-checks it also waits for every pull request check on the head it
-merges (glaeda-gh wait pr --until done --sha) and refuses on any check that is
+merges (cmux-gh wait pr --until done --sha) and refuses on any check that is
 not green, except report-only jobs (macOS 27), Tour the app and cancelled
 autofix or bot jobs.
 
@@ -159,13 +159,14 @@ def waived(check: dict) -> bool:
 
 def wait_for_checks(number: int, sha: str) -> None:
     """Waits for every check on sha to finish; refuses on any red that is not waived."""
-    say(f"waiting for every check on {sha[:12]} (glaeda-gh, up to {CHECKS_SECONDS // 60} min)")
+    client = shutil.which("cmux-gh") or shutil.which("glaeda-gh") or "cmux-gh"
+    say(f"waiting for every check on {sha[:12]} (cmux-gh, up to {CHECKS_SECONDS // 60} min)")
     try:
-        result = subprocess.run(["glaeda-gh", "wait", "pr", f"{REPO}#{number}", "--until", "done",
+        result = subprocess.run([client, "wait", "pr", f"{REPO}#{number}", "--until", "done",
                                  "--sha", sha, "--timeout", str(CHECKS_SECONDS)],
                                 stdout=subprocess.DEVNULL)
     except FileNotFoundError:
-        raise Refused("--wait-checks needs glaeda-gh on PATH; not merging")
+        raise Refused("--wait-checks needs cmux-gh on PATH; not merging")
     if result.returncode == 2:
         raise Refused(f"the checks on {sha[:12]} did not finish in {CHECKS_SECONDS // 60} min")
     if result.returncode == 4:
@@ -328,7 +329,7 @@ def main() -> int:
     parser.add_argument("--rounds", type=int, default=3, help="tip merges before giving up (default 3)")
     parser.add_argument("--dry-run", action="store_true", help="say what it would do; push and merge nothing")
     parser.add_argument("--wait-checks", action="store_true",
-                        help="before merging, wait for every check on the head (glaeda-gh) and refuse on "
+                        help="before merging, wait for every check on the head (cmux-gh) and refuse on "
                              "a red other than report-only, Tour the app or a cancelled autofix/bot job")
     args = parser.parse_args()
     try:

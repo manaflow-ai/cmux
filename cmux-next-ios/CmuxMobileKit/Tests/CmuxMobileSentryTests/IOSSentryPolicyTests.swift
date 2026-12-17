@@ -63,7 +63,7 @@ import Testing
     @Test func anAppStoreBuildWithNoChoiceFollowsTheOneDefaultConstant() throws {
         let defaults = try #require(UserDefaults(suiteName: "IOSSentryPolicyTests.\(UUID().uuidString)"))
         #expect(TelemetryPreference.userChoice(defaults) == nil)
-        #expect(TelemetryPreference.appStoreShares(defaults) == TelemetryPreference.appStoreDefaultOn)
+        #expect(!TelemetryPreference.appStoreShares(defaults))
         TelemetryPreference.setUserChoice(true, defaults: defaults)
         #expect(TelemetryPreference.appStoreShares(defaults))
         TelemetryPreference.setUserChoice(false, defaults: defaults)
