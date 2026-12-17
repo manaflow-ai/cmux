@@ -79,7 +79,7 @@ extension WindowController {
         }
         let host = root.contentHost
         // Companions that left the frame go off screen; the ones in it come on.
-        for (id, controller) in parked where views[id] == nil && controller.contentView.superview === host && !controller.contentView.isHidden && id != state.workspaceID {
+        for (id, controller) in parked where views[id] == nil && controller.contentView.superview === host && !controller.contentView.isHidden && id != state.workspaceID && controller.contentView !== root.paintHold.kept { // the hold takes the view it keeps away
             controller.contentView.isHidden = true
             controller.park(serial: controller.parkedSerial)
         }
@@ -237,12 +237,8 @@ extension WindowController {
         if !keepDockState { root.rightDockMotion.reset() }
         root.syncRightDockMotion()
         let host = root.contentHost, shown = (content ?? state.workspaceID.flatMap { parked[$0] })?.contentView
-        // The shown workspace (or the one a page covers) fills the content area, also when the root sized it beside a
-        // panel that did not mount (`arrangedFrame(of:)`), so a page closing shows no half-size frame.
-        if let view = shown, view.superview === host, view.frame != host.bounds || !view.autoresizingMask.contains(.width) {
-            view.frame = host.bounds
-            view.autoresizingMask = [.width, .height]
-        }
+        // The shown workspace (or the one a page covers) fills the area, also when sized beside a panel that did not mount.
+        if let view = shown, view.superview === host, view.frame != host.bounds || !view.autoresizingMask.contains(.width) { view.frame = host.bounds; view.autoresizingMask = [.width, .height] }
         guard host.arrangeContent != nil else { return }
         WindowDockDivider.remove(from: host)
         host.arrangeContent = nil
