@@ -1,5 +1,6 @@
 public import CmuxUpdater
 public import CmuxNextWakeups
+public import CmuxNextDesign
 import CmuxNextSettings
 import Network
 public import Foundation
@@ -308,6 +309,10 @@ public final class UpdaterService {
     @ObservationIgnored public var presentUpdateUI: (() -> Void)?
     /// Sparkle is about to relaunch into the update (set by the App: the quit keeps every terminal).
     @ObservationIgnored public var willRelaunch: (() -> Void)?
+    /// Asks before Switch to cmux Classic (set by the App: the dialog on the active window); nil refuses.
+    @ObservationIgnored public var confirmClassicSwitch: (@MainActor (CmuxDialogSpec) async -> Bool)?
+    /// Runs as Switch to cmux Classic quits (set by the App: the quit ends sessions and keeps the layout).
+    @ObservationIgnored public var willSwitchToClassic: (() -> Void)?
     /// Quits and reopens the app behind once it exits (``UpdateRelaunchBehind``): the first closure
     /// runs just before the quit (false: the user came into the app, so no quit), the second when
     /// the app did not quit, the third when the first said no. Nil (tests, hosts without it) lets
