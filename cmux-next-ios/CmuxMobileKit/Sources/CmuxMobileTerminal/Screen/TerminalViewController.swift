@@ -1152,6 +1152,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// for the document and insets as they are now. Called after layout and
     /// after each processed output batch, so at most once per display frame.
     private func applyScroll(fromOutput: Bool = false) {
+        defer { readerHoldMayEnd() }
         if placingRebuild { return }
         // A deceleration stopped by a touch that never became a drag ends no
         // gesture: settle it here.
@@ -1872,6 +1873,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 // and whether it is full is learned again (a reattach's replay can hold far fewer rows).
                 reportAcrossReset = true
                 mirrorFull = nil
+                prunePage = nil
+                readerHoldSpent = false
                 pruneWitnesses = []
                 totalsLately = []
                 rebuildAwaitsReport = false
@@ -1990,6 +1993,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // Not sized yet: its first size schedules again (`pumpOutput`).
         if !surface.hasSize { return }
         if feedsHidden { return armHiddenFeed() }
+        // Held for a reader on the mirror's oldest rows: no display link meanwhile (`readerHoldMayEnd`).
+        if !feedInFlight, holdsForReader() { return readerHoldBegan() }
         if pacer.canFeed(at: CACurrentMediaTime()) {
             pumpOutput()
         } else {
@@ -2077,18 +2082,30 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         // The Mac's redraw waits for the keyboard to stop (`replayHold`).
         if replayHold.holding { return }
+        // What waits would take the rows a reader is on (`holdsForReader`).
+        if !feedInFlight, holdsForReader() {
+            readerHoldBegan()
+            stopOutputLink()
+            return
+        }
         if !catchUp, !pacer.canFeed(at: CACurrentMediaTime()) {
             armBurstWake()
             return
         }
-        let budget = catchUp
+        // A reader above the end of a full mirror: each batch appends less than the mirror
+        // drops at once, so the hold above is judged again before the reader's rows can go.
+        let guarded = guardsReader()
+        let lineFeeds: Int? = guarded ? max(32, prunePageLeast / 2) : nil
+        let budget = guarded
+            ? min(TerminalOutputQueue.interactingBudget, max(1024, prunePageLeast * max(1, surface.grid.columns) / 2))
+            : catchUp
             ? Self.hiddenFeedBudget
             // A pull on the composer is a finger on the page too: each of its frames moves the page's insets and
             // asks Ghostty for the viewport under the terminal lock a batch's parse holds (a full batch held the
             // main thread for 300 to 1000 ms per pull, ComposerPullDownFramesUITests).
             : TerminalOutputQueue.budget(interacting: (scroll.isInteracting || composerPull?.isPulling == true)
                                          && !Self.legacyInteraction && !replayGate.isReplaying)
-        while !feedInFlight, !holdsAtGrid(), let step = output.next(budget: budget) {
+        while !feedInFlight, !holdsAtGrid(), let step = output.next(budget: budget, lineFeeds: lineFeeds) {
             switch step {
             case .alternateScreen(let on):
                 model.ingest(.alternateScreen(on))
@@ -2149,12 +2166,74 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if output.isEmpty, !feedInFlight {
             pacer.drained()
             stopOutputLink()
+            readerHoldSpent = false
         }
     }
 
     private func stopOutputLink() {
         outputLink?.invalidate()
         outputLink = nil
+    }
+
+    // MARK: Output held for a reader on a full mirror's oldest rows
+
+    /// A full mirror drops its oldest page of rows (about 880 at 53 columns) for each page of new
+    /// ones. A reader at rest on those rows saw every row on screen replaced, once per page of
+    /// output, with no touch (Aziz, 2026-12-17: "isn't there a viewport jump in the terminal?").
+    /// Rows the mirror dropped cannot be shown again, so the output that would drop them waits
+    /// here instead, for as long as the reader stays on them and at most `readerHoldLimit` bytes:
+    /// the session is never paused for it (a channel left unread for seconds is closed by the
+    /// link, and the reattach resets the mirror and lets go of the phone's size on the Mac).
+    /// Past the limit the output goes, the rows with it, and the hold starts again once the
+    /// queue is empty. Following, a Jump to bottom's glide, a reset or a full-screen app end it.
+    static let readerHoldLimit = 4 << 20
+    /// The fewest and the most rows the mirror dropped at once, since its last reset.
+    private var prunePage: (least: Int, most: Int)?
+    private var prunePageLeast: Int { prunePage?.least ?? 1024 }
+    /// The held output went over `readerHoldLimit`: it is fed until the queue is empty.
+    private var readerHoldSpent = false
+    /// Output waits for the reader (the display link is stopped; `readerHoldMayEnd` starts it).
+    private var readerHolding = false
+    /// Rows from the mirror's oldest in which a reader holds the output: three of the pages it
+    /// drops (one may be dropped by the batch in flight, one by a row count still to come).
+    private var readerHoldRows: Int {
+        min(3 * (prunePage?.most ?? 1024), max(surfaceRows, scrollbar.total / 3))
+    }
+
+    /// A reader is above the end of a mirror that drops rows as it takes new ones, and the
+    /// output waiting is still within what is held for them.
+    private func guardsReader() -> Bool {
+        guard mirrorIsFull, !readerHoldSpent, !model.isTUI, !scroll.isFollowing, glide == nil,
+              !replayGate.isReplaying, rebuild == nil, document != nil, viewportTop >= 0 else { return false }
+        if output.pendingBytes > Self.readerHoldLimit {
+            readerHoldSpent = true
+            readerHolding = false
+            probeCount("reader-hold-spent")
+            probeNote("output held for the reader is over \(Self.readerHoldLimit) bytes: it goes, and the oldest rows with it; \(probeTopRow)")
+            return false
+        }
+        return true
+    }
+
+    /// The reader's rows are among the next the mirror drops: what waits is not fed.
+    private func holdsForReader() -> Bool {
+        guardsReader() && min(viewportTop, max(0, presentedTop)) < readerHoldRows
+    }
+
+    private func readerHoldBegan() {
+        guard !readerHolding else { return }
+        readerHolding = true
+        probeCount("reader-hold")
+        probeNote("output is held for a reader on the mirror's oldest rows (within \(readerHoldRows) of the first, \(scrollbar.total) rows); \(probeTopRow)")
+    }
+
+    /// The page moved, follows again or the mirror changed: output held for the reader goes on.
+    private func readerHoldMayEnd() {
+        guard readerHolding, !holdsForReader() else { return }
+        readerHolding = false
+        probeCount("reader-hold-ended")
+        probeNote("output held for the reader goes on (\(output.pendingBytes) bytes waited); \(probeTopRow)")
+        scheduleOutput()
     }
 
     // MARK: Output of a page nobody can see
@@ -2248,7 +2327,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #endif
         // Not a reflow's shrink (the grid's columns changed since the last report).
         // Nor a clear and reprint (`ESC[3J`: most of the rows go; a prune for newer rows takes a page of them).
-        if reportColumns == surface.grid.columns, rows < scrollbar.total { mirrorFilled("its oldest \(rows) rows were pruned for newer ones") }
+        if reportColumns == surface.grid.columns, rows < scrollbar.total {
+            mirrorFilled("its oldest \(rows) rows were pruned for newer ones")
+            if rows > 0 { prunePage = (min(prunePage?.least ?? rows, rows), max(prunePage?.most ?? rows, rows)) }
+        }
         scroll.shiftRows(by: -rows)
         presentedTop -= rows
         viewportTop = max(0, viewportTop - rows)
@@ -4224,6 +4306,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         defer { scrollMeter.step(start: stepStart, end: CACurrentMediaTime(), active: scroll.isInteracting) }
         #endif
         updateBottomFade()
+        defer { readerHoldMayEnd() }
         guard !model.isTUI else { return }
         // The letterbox note moves with the rows above it (O(1), no text built).
         positionHostGridNote()
@@ -4541,6 +4624,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // so the glide aims at the bottom without it.
         setScrollButton(visible: false)
         animator.start()
+        // Output held for a reader goes on under the glide: the page is on its way to the end.
+        readerHoldMayEnd()
         #if DEBUG
         sizingLog.notice("scroll: jump to bottom, glide from \(Int(self.scrollView.contentOffset.y), privacy: .public) to \(Int(self.maxOffsetY), privacy: .public)")
         #endif

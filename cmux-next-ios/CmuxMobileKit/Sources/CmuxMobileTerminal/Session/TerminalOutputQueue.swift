@@ -95,9 +95,15 @@ public struct TerminalOutputQueue: Sendable {
     }
 
     /// The next step for this frame: up to `budget` bytes joined into one
-    /// piece, or the alternate screen switch at the front.
-    public mutating func next(budget: Int = frameBudget) -> Step? {
+    /// piece, or the alternate screen switch at the front. `lineFeeds` ends the
+    /// piece after that many line feeds too (a piece that appends a bounded
+    /// number of rows, for a mirror that drops its oldest rows as it takes new ones).
+    public mutating func next(budget: Int = frameBudget, lineFeeds: Int? = nil) -> Step? {
         guard let first = items.first else { return nil }
+        var budget = budget
+        if let lineFeeds, case .bytes(let chunks) = first {
+            budget = Self.bytes(in: chunks, from: headOffset, through: max(1, lineFeeds), limit: max(1, budget))
+        }
         switch first {
         case .alternateScreen(let on):
             items.removeFirst()
@@ -136,6 +142,24 @@ public struct TerminalOutputQueue: Sendable {
             pendingBytes -= out.count
             return .bytes(out)
         }
+    }
+
+    /// The bytes from `offset` into the first chunk through the `count`th line feed, at most `limit`.
+    private static func bytes(in chunks: [Data], from offset: Int, through count: Int, limit: Int) -> Int {
+        var taken = 0, left = count, skip = offset
+        for chunk in chunks {
+            let start = chunk.startIndex + skip
+            skip = 0
+            for index in start..<chunk.endIndex {
+                taken += 1
+                if chunk[index] == 0x0A {
+                    left -= 1
+                    if left == 0 { return taken }
+                }
+                if taken >= limit { return limit }
+            }
+        }
+        return max(1, taken)
     }
 
     /// The grid change at the front answers a resize older than the
