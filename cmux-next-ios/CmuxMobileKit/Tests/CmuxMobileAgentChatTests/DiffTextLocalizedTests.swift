@@ -41,7 +41,9 @@ import Testing
                 let word = table.localizedString(forKey: key, value: "-", table: nil)
                 let base = english.localizedString(forKey: key, value: "-", table: nil)
                 #expect(word != "-" && word != key, "\(language) has no \(key)")
-                #expect(word != base, "\(language) \(key) is still English")
+                // A plural entry's raw value is its format ("%#@value@") in every language: compare the text it formats.
+                #expect(String.localizedStringWithFormat(word, 3) != String.localizedStringWithFormat(base, 3),
+                        "\(language) \(key) is still English")
             }
         }
     }
