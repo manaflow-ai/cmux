@@ -28,7 +28,8 @@ pub(super) async fn run(
     let dst_init = dst
         .request(
             method::INITIALIZE,
-            json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-transfer"}}),
+            json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-transfer"},
+                   "_meta": crate::abi_hello::meta()}),
         )
         .await?;
     let id = resolve_id(&src, session).await?;
@@ -808,7 +809,8 @@ pub(super) async fn connect_target(
         let dst = Client::connect(&forward.local).await?;
         (Some(forward), dst)
     };
-    let init = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-move"}});
+    let init = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-move"},
+                      "_meta": crate::abi_hello::meta()});
     let dst_init = dst.request(method::INITIALIZE, init).await?;
     Ok((forward, dst, dst_init))
 }
