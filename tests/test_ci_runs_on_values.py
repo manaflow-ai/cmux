@@ -83,6 +83,8 @@ class Expressions(unittest.TestCase):
         for value in ("glaeda-runner-cmux15-glaeda", "GLAEDA-RUNNER-cmux7s-mac-mini-nightly-next", "cmux22",
                       "cmuxs-mac-mini-6", " glaeda-runner-x "):
             self.assertTrue(check.single_host(value), value)
+        # The plain twin of a runner name label (cmux#85861).
+        self.assertTrue(check.single_host("cmux-runner-test-host-1-trusted-main"))
         for value in ("", "glaeda-trusted-next-nightly", "glaeda-std-xcode-26.6", "blacksmith-6vcpu-macos-26",
                       "1", '{"probe": ""}', "glaeda-ios-internal-next-pool"):
             self.assertFalse(check.single_host(value), value)
