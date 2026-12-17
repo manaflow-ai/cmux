@@ -68,11 +68,7 @@ public nonisolated struct HomeChiefAvatars: Sendable {
         do { refs = try await registry?.pictureRefs() } catch { refs = nil }
         var avatars: [String: HomeChiefAvatar] = [:]
         for chief in chiefs {
-            if refs == nil, let face = cached[chief] {
-                avatars[chief] = face
-            } else if let avatar = await read(chief: chief, refs: refs) {
-                avatars[chief] = avatar
-            }
+            avatars[chief] = await read(chief: chief, refs: refs, retaining: cached[chief])
         }
         return avatars
     }
@@ -102,12 +98,17 @@ public nonisolated struct HomeChiefAvatars: Sendable {
     }
 
     /// `refs`: the registry's pictures (nil: no registry, or it cannot be reached).
-    private func read(chief: String, refs: [String: String]?) async -> HomeChiefAvatar? {
+    private func read(chief: String, refs: [String: String]?, retaining last: HomeChiefAvatar?) async -> HomeChiefAvatar? {
+        if registry != nil, refs == nil, let last { return last }
         let files = files(chief)
         if let registry, let refs {
             if let sha = refs[chief] {
                 if let cached = await cached(sha) { return cached }
-                if let picture = try? await registry.picture(of: chief) { return await show(picture) }
+                do {
+                    if let picture = try await registry.picture(of: chief) { return await show(picture) ?? last }
+                } catch {
+                    if let last { return last }
+                }
             } else if let moved = await move(files, chief: chief, to: registry) {
                 return await show(moved)
             }

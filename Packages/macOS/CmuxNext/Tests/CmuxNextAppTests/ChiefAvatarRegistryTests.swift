@@ -15,6 +15,9 @@ import UniformTypeIdentifiers
         var pictures: [String: ChiefAvatarPicture] = [:]
         var sets = 0
         var reachable = true
+        var downloadsFail = false
+
+        func failDownloads() { downloadsFail = true }
 
         func unreachable() { reachable = false }
 
@@ -24,7 +27,7 @@ import UniformTypeIdentifiers
         }
 
         func picture(of chief: String) async throws -> ChiefAvatarPicture? {
-            guard reachable else { throw CocoaError(.fileReadUnknown) }
+            guard reachable, !downloadsFail else { throw CocoaError(.fileReadUnknown) }
             return pictures[chief]
         }
 
@@ -66,6 +69,10 @@ import UniformTypeIdentifiers
         try await registry.setPicture(picture, of: "agent_mux")
         let cached = await avatars.read(chiefs: ["agent_mux"])
         try #require(cached["agent_mux"] != nil)
+        try await registry.setPicture(.init(mediaType: "image/png", data: try Self.png(side: 128)), of: "agent_mux")
+        await registry.failDownloads()
+        let interrupted = await avatars.read(chiefs: ["agent_mux"], retaining: cached)
+        #expect(interrupted == cached)
         try await registry.clearPicture(of: "agent_mux")
         let cleared = await avatars.read(chiefs: ["agent_mux"], retaining: cached)
         #expect(cleared.isEmpty)
