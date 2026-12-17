@@ -149,7 +149,9 @@ describe("plan", () => {
     const r = await run(["plan", "--user", ALICE, "--source", "fixture", FIXTURE_PATH, "--out", out])
     expect(r.code).toBe(0)
     expect(r.stdout).toContain("counts: carried 6, copy 1, link 1, not-migrated 8")
-    const plan = JSON.parse(readFileSync(join(out, "plan.json"), "utf8")) as Plan
+    // plan.json also carries the billing audit of the same read (entitlement.test.ts covers it).
+    const { billing, ...plan } = JSON.parse(readFileSync(join(out, "plan.json"), "utf8")) as Plan & { billing: unknown }
+    expect(billing).toBeDefined()
     expect(plan).toEqual({ ...(await planFor({ kind: "user", id: ALICE })), source: `fixture ${FIXTURE_PATH}` })
     expect(readFileSync(join(out, "plan.md"), "utf8")).toContain("| cloud_vm | `" + VM_LIVE + "` | copy |")
   })

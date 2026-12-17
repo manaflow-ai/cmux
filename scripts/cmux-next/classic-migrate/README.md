@@ -11,7 +11,10 @@ bun scripts/cmux-next/classic-migrate/main.ts apply    --plan plan.json --ledger
 bun scripts/cmux-next/classic-migrate/main.ts verify   --ledger ledger.jsonl [--json]
 bun scripts/cmux-next/classic-migrate/main.ts rollback --ledger ledger.jsonl [--json]
 bun scripts/cmux-next/classic-migrate/main.ts status   --ledger ledger.jsonl [--plan plan.json] [--json]
+bun scripts/cmux-next/classic-migrate/main.ts cohort   [--source postgres | --source fixture FILE] [--out DIR]
 ```
+
+The whole plan (data model mapping, what a customer keeps, rollback) is in [MIGRATION-PLAN.md](MIGRATION-PLAN.md).
 
 ## 1. Dry run: `plan`
 
@@ -54,6 +57,31 @@ platform resolves the team's VM API tenant itself in both cases. `--user` copies
 later runbook step; the read stays read only. Each read is one connection: `BEGIN READ ONLY`,
 `SET TRANSACTION READ ONLY`, `SET LOCAL statement_timeout = 15000`, a check that `transaction_read_only` is `on`,
 then SELECT statements only (anything else is refused in code before it is sent), then `ROLLBACK`.
+
+### The billing audit
+
+`plan` also prints, and writes into `plan.json` and `plan.md`, the billing audit of the same read
+(`entitlement.ts`): the plan values of the sign-in record, the plan NEXT must answer for them (where billing
+plans count, and where only operator grants count), the paid source, and findings. The migration writes no
+billing state, so the audit is a check: a `blocker` finding is a state in which the customer would lose a paid
+plan on NEXT or is charged twice today, and `apply` refuses such a plan (`--accept-billing-blockers` overrides).
+
+Classic's database holds a copy of the sign-in record only for accounts it has seen. For an account with no
+copy the expected plan is `unknown`; `plan --read-sign-in-record` (with `STACK_SECRET_SERVER_KEY`) reads the
+record itself with one GET and settles it.
+
+### Every account at once: `cohort`
+
+```
+CLASSIC_DATABASE_URL=… CLASSIC_DB_HOST_ALLOW=HOST \
+  bun scripts/cmux-next/classic-migrate/main.ts cohort --stack-project PROJECT --out /tmp/cohort
+```
+
+Plans every subject with Cloud or billing state in one READ ONLY transaction and prints **counts only**: subjects
+by readiness (`blocked`, `needs_decision`, `copy`, `nothing_to_copy`), machines by status and size, plan entries
+by kind and action, reasons by class, expected NEXT plans, billing findings. No id, email, name or host is read
+into the report. It exits 1 unless the cohort is `covered`: no value without a rule and no subject that failed to
+plan. Run it on staging, then on production with `--allow-production-read`, before any wave.
 
 ## 2. `apply`
 
@@ -136,6 +164,27 @@ VM's own scope; a team is deleted only once no VM under it is left, and the owne
 `PLATFORM_STAGING_INTERNAL_TOKEN` MIGRATE and ROLLBACK are reported not-run and the run passes with a notice. The
 job summary has each step's seconds and result; the artifact has `proof.json` and the ledgers.
 
+## 5. The account proof
+
+`staging-proof.ts` proves the copy. `account-proof.ts` proves what a customer sees, with new tagged accounts
+(`migration-test-<label>`) on staging only:
+
+```
+bun scripts/cmux-next/classic-migrate/account-proof.ts prepare-paid --label NAME --out DIR --classic-billing-url ORIGIN
+# pay the test-mode checkout link in DIR/checkout-url.txt with a test card, then:
+bun scripts/cmux-next/classic-migrate/account-proof.ts run --label NAME --out DIR --classic-billing-url ORIGIN
+bun scripts/cmux-next/classic-migrate/account-proof.ts teardown --label NAME --out DIR   # after --keep or a crash
+```
+
+Checks: sign-in on classic and on NEXT with the derived ids; Pro by a test-mode purchase and Pro by a comp grant
+each read as Pro on NEXT, a free account as no paid plan; a classic machine with a marker file; the dry run and
+its billing audit; the copy, the marker read back on NEXT, a second apply that sends nothing; billing facts
+byte-equal before and after; classic still running its machine; a new account after the migration on both
+sides, its checkout and its upgrade; rollback; teardown. The first line is `verified end to end` only when
+every check ran and passed; a check that did not run is named. `--classic-billing-url` is a classic deployment
+with test-mode checkout (it may differ from `--classic-url`, the one with machines). Env: the staging-proof
+ones. Without `INTERNAL_TOKEN` the copy and rollback checks are `NOT RUN` (exit 3).
+
 ## Layout and tests
 
 | file | what |
@@ -147,6 +196,10 @@ job summary has each step's seconds and result; the artifact has `proof.json` an
 | `ledger.ts` | the append-only ledger and its attempts |
 | `apply.ts` | apply, rollback, status, verify |
 | `staging-proof.ts` | the staging proof (step order and teardown are pure and unit-tested) |
+| `entitlement.ts` | the plan NEXT answers for a sign-in record, and the billing audit (pure) |
+| `cohort.ts` | the counts-only dry run of every subject |
+| `account-proof.ts` | the account-level staging proof (its verdict and guards are pure and unit-tested) |
+| `MIGRATION-PLAN.md` | the plan: mapping, what a customer keeps, safety, rollback |
 | `ids.ts` | NEXT id derivation (same as backend/apps/api domains/user.ts) |
 | `fixtures/staging-test.json` | a user with two VMs (one destroyed), a team with one VM, Stripe customers, a `crk_` key, a publication |
 
