@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50098654827",
+  "recorded_at": "2026-12-17T16:27:27Z",
+  "reason": "cmux-tui e203c93e7196 changes the image's cmux-tui (pinned 64c0f923b43b)",
+  "dry_run": false,
+  "cmux_tui": "e203c93e7196cf1c12542d6bd0eebd4f949802c2",
+  "fixes": [
+    {
+      "sha": "e203c93e7196cf1c12542d6bd0eebd4f949802c2",
+      "mergedAt": "2026-12-17T07:52:34-08:00",
+      "subject": "refactor(acpmux): abi_hello to base, two names down, three hub-needing tests up (RFD 0280, base->hub -9) (#80443)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T16:27:27Z",
+    "snapshot_id": "sh-39caae63e1984869a8c799fffde8d109",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50098654827): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "539011abf8f74bee98bc37534c2ad9b03cb55f55",
+    "image": "cloud-native-auto-e203c93e-50098654827-1",
+    "revision": "ci-50098654827-1",
+    "at": "2026-12-17T16:27:27Z"
+  },
+  "rolled_back": false
+}
