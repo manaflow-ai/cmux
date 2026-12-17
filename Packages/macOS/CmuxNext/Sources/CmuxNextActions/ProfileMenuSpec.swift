@@ -30,8 +30,9 @@ public nonisolated struct ProfileMenuSpec: Sendable {
     /// Settings…: the one settings area. How cmux looks is its Appearance page;
     /// the menu has no second Personalization… row (David Beyer 2026-11-20).
     public var settings: Row
-    /// cmux Cloud, alongside Settings… (PRIORITIES 1.14). No Usage row (#77827, #86137): Leo, 2026-12-17,
-    /// "a lot is no longer an ask!"; nothing opens a Usage & Billing tab.
+    /// cmux Cloud, alongside Settings… (PRIORITIES 1.14). No Usage row (#77827, #86137): Leo, 2026-12-07,
+    /// "the bottom left menu the usage should be directing to the more encompassing model usage/cloud billing maybe."
+    /// Leo reversed that direction on 2026-12-17: "a lot is no longer an ask!" Nothing opens a Usage & Billing tab.
     public var cloud: Row
     /// Appearance ›: quick Match System / Light / Dark mode switcher right in the footer menu.
     public var appearance: [Row]
