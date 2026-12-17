@@ -97,6 +97,10 @@ The posted path's keys time the chat too, and a build whose chat pages do not po
 Every measured launch runs without CMUX_NEXT_NO_ACTIVATE (fresh_home_launch_smoke.fresh_env sets it for its own
 launch): under it the app refuses every activation and no window ever takes key (WindowActivation orders them in
 behind, NoActivateKeyboardGuard gives the front back), so no key, posted or the app's own, could reach a window.
+Without it a shipping build (NIGHTLY) would open the first-launch onboarding walk on the first measured launch
+(FirstLaunchOnboarding.opensAtLaunch: the smoke's DefaultsAside empties the domain and its own launch skips the walk
+under the variable) and hold every action behind it, so before the first round the run marks the walk finished in the
+bundle's defaults (mark_onboarding_seen), as the seeded fixture's person finished it long ago.
 """
 from __future__ import annotations
 
@@ -708,6 +712,33 @@ def round_failures(which: str, path: str, row: dict, marks: dict, settle: float)
     return out
 
 
+ONBOARDING_FINISHED_KEY = "onboarding.v2.finished"  # FirstLaunchOnboarding.finishedKey
+
+
+def onboarding_seen_argv(tool: str, bundle_id: str) -> list[str]:
+    """The `defaults write` that marks the first-launch onboarding walk finished for BUNDLE_ID (pure)."""
+    return [tool, "write", bundle_id, ONBOARDING_FINISHED_KEY, "-bool", "true"]
+
+
+def mark_onboarding_seen(bundle_id: str) -> str | None:
+    """Mark the onboarding walk finished in BUNDLE_ID's defaults, inside the smoke's DefaultsAside (which puts the
+    domain back after the run). A shipping build opens the walk at a launch that may activate and, while it is open,
+    refuses every action but its own (AppOnboardingServices.setActionLock): job 153268514214 (2026-12-16)
+    measured round 1, then every later round failed at put_front with "goToWorkspace is disabled right now".
+    scripts/fuzz/macos-matrix/basics.py writes the same key for the same reason. None, or why the write failed (the
+    run fails on it, as every round would)."""
+    tool = os.environ.get("CMUX_FRESH_SMOKE_DEFAULTS_TOOL") or shutil.which("defaults")
+    if not tool:
+        return "no defaults tool"
+    try:
+        done = run_bounded(onboarding_seen_argv(tool, bundle_id), capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"defaults write: {error}"
+    if done.returncode != 0:
+        return f"defaults write exited {done.returncode}: {(done.stderr or '').strip()[:200]}"
+    return None
+
+
 def bundle_has_input_mark(app: Path) -> bool:
     """Whether any page script the app ships posts the composer's input mark (INPUT_MARK_MESSAGE): read once per run,
     so a chat round on a build without it is `no_mark` and a slow composer on a build with it is a failure."""
@@ -1292,6 +1323,10 @@ def check(args) -> int:
             result["seed_error"] = str(error)
             return [f"seed: {error}"]
         result["seed"] = {**made["list"], "seed_s": round(time.monotonic() - started, 1)}
+        unmarked = mark_onboarding_seen(smoke.bundle_info(app)[0])
+        if unmarked:
+            result["onboarding_error"] = unmarked
+            return [f"marking the onboarding walk finished: {unmarked}"]
         args.has_input_mark = bundle_has_input_mark(app)
         result["has_input_mark"] = args.has_input_mark
         args.has_browser_mark = bundle_has_browser_mark(app)

@@ -319,5 +319,28 @@ class FrontStillRunning(unittest.TestCase):
         self.assertIn("putting chat in front failed", self.make({"error": "cmux: no such tab"}, True))
 
 
+class OnboardingSeen(unittest.TestCase):
+    """Job 153268514214: a shipping NIGHTLY opened its onboarding walk on round 1's launch and refused every later
+    round's workspace focus ("goToWorkspace is disabled right now"). The run marks the walk finished first."""
+
+    def test_the_write_is_the_app_s_finished_key_as_a_bool(self):
+        self.assertEqual(M.onboarding_seen_argv("/usr/bin/defaults", "com.cmuxterm.app.nightly"),
+                         ["/usr/bin/defaults", "write", "com.cmuxterm.app.nightly", "onboarding.v2.finished",
+                          "-bool", "true"])
+
+    def test_a_failed_write_is_named(self):
+        done = subprocess.CompletedProcess([], 1, "", "Could not write domain")
+        with mock.patch.dict(os.environ, {"CMUX_FRESH_SMOKE_DEFAULTS_TOOL": "/bin/false"}), \
+                mock.patch.object(M, "run_bounded", return_value=done):
+            self.assertIn("Could not write domain", M.mark_onboarding_seen("com.cmuxterm.app.nightly"))
+
+    def test_a_written_key_reads_none(self):
+        done = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.dict(os.environ, {"CMUX_FRESH_SMOKE_DEFAULTS_TOOL": "/bin/false"}), \
+                mock.patch.object(M, "run_bounded", return_value=done) as run:
+            self.assertIsNone(M.mark_onboarding_seen("com.cmuxterm.app.nightly"))
+        self.assertEqual(run.call_args.args[0][1:4], ["write", "com.cmuxterm.app.nightly", "onboarding.v2.finished"])
+
+
 if __name__ == "__main__":
     unittest.main()
