@@ -1,0 +1,52 @@
+{
+ "title": "A paired render card in the real app (Leo 2026-12-16: \"we need to have those generated interacctive things to be able to pair up as either those actual display things or as screenshots/vids and for you to be able to just in a snap render it in this chat\"). The fake agent calls render({ pair }) with a Before and an After page; the card draws both live side by side after Run. Record with: cmux-ci hot-verify PR --look --record --video --state scripts/cmux-next/media/states/render-pair.json",
+ "fakeHarness": {
+  "id": "fake",
+  "name": "Fake",
+  "env": {
+   "FAKE_STABLE_IDS": "look"
+  }
+ },
+ "steps": [
+  {
+   "wait": 3
+  },
+  {
+   "recording": "start",
+   "clip": "render-pair"
+  },
+  {
+   "chat": {
+    "prompt": "render-pair:",
+    "expect": "side by side",
+    "harness": "fake",
+    "show": true,
+    "timeout": 60
+   }
+  },
+  {
+   "wait": 2
+  },
+  {
+   "shot": "pair-card"
+  },
+  {
+   "click": {
+    "element": {
+     "role": "AXButton",
+     "label": "Run"
+    },
+    "press": true
+   }
+  },
+  {
+   "wait": 5
+  },
+  {
+   "shot": "pair-live"
+  },
+  {
+   "recording": "stop"
+  }
+ ]
+}

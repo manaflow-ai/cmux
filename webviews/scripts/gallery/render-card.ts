@@ -27,6 +27,7 @@ import { jsonDevSourceMap } from "../../dev-server/jsonDevSourceMap.mjs";
 import { packedShikiData } from "../packed-shiki-data.mjs";
 import { DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, type GhosttyTheme } from "../../src/gallery/theme/ghostty";
 import type { GalleryEntry } from "../../src/gallery/format";
+import { captureGalleryCard, parseViewport, type CaptureStep } from "./capture-card";
 import { loadEntrySources } from "./entries";
 
 export const DEFAULT_MAX_HTML_BYTES = 1 << 20; // 1 MiB, matching render_tool.rs MAX_HTML_BYTES
@@ -53,6 +54,15 @@ export type GalleryHostKind = GalleryEntry["host"];
 export type RenderCardOptions = {
   entry: string;
   variant?: string;
+  /** Pair two variants of the same entry: two independent single-card builds, one per side. */
+  pairVariants?: [string, string];
+  /** Pair Dark and Light: the same entry built once per scheme, each side its own document. */
+  pairSchemes?: boolean;
+  /** Custom labels for the two paired panes (`[left, right]`). */
+  labels?: [string, string];
+  /** Discovery mode: list all entries or match entries covering the given file paths. */
+  list?: boolean;
+  forFiles?: string[];
   locale: string;
   scheme: "auto" | "dark" | "light";
   darkTheme: string;
@@ -60,6 +70,12 @@ export type RenderCardOptions = {
   width?: string;
   bare: boolean;
   out?: string;
+  /** Snap screenshot (.png) and/or interaction video (.mp4) of the built card. */
+  screenshot?: string;
+  video?: string;
+  viewport?: { width: number; height: number };
+  fps?: number;
+  steps?: CaptureStep[];
   json: boolean;
   compress: "auto" | "always" | "never";
   maxBytes: number;
@@ -95,6 +111,26 @@ export type RenderCardResult = {
   compressed: boolean;
   buildMs: number;
   out?: string;
+  screenshot?: string;
+  video?: string;
+  captureMs?: number;
+  paired?: { kind: "variants" | "schemes"; labels: [string, string] };
+  /**
+   * A paired build's two sides, each an independent single-card build (its own document, chip
+   * host, experiment overrides and color scheme): pass the paths to `render({ pair })`.
+   */
+  pair?: [PairedSide, PairedSide];
+};
+
+export type PairedSide = { label: string; sha256: string; bytes: number; path?: string };
+
+export type DiscoveredGalleryEntry = {
+  id: string;
+  path: string;
+  host: GalleryHostKind;
+  title: string;
+  covers: string[];
+  variants: string[];
 };
 
 const webviewsRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -132,6 +168,11 @@ export function detectGalleryHost(source: string): GalleryHostKind | undefined {
 export function parseRenderCardArgs(argv: readonly string[]): RenderCardOptions {
   let target = "";
   let variant: string | undefined;
+  let pairVariants: [string, string] | undefined;
+  let pairSchemes = false;
+  let labels: [string, string] | undefined;
+  let list = false;
+  const forFiles: string[] = [];
   let locale = "en";
   let scheme: "auto" | "dark" | "light" = "auto";
   let darkTheme = DEFAULT_DARK_THEME;
@@ -139,6 +180,11 @@ export function parseRenderCardArgs(argv: readonly string[]): RenderCardOptions 
   let width: string | undefined;
   let bare = false;
   let out: string | undefined;
+  let screenshot: string | undefined;
+  let video: string | undefined;
+  let viewport: { width: number; height: number } | undefined;
+  let fps: number | undefined;
+  let steps: CaptureStep[] | undefined;
   let json = false;
   let compress: "auto" | "always" | "never" = "auto";
   let maxBytes = DEFAULT_MAX_HTML_BYTES;
@@ -148,6 +194,34 @@ export function parseRenderCardArgs(argv: readonly string[]): RenderCardOptions 
     if (arg === "--variant") {
       variant = argv[++i];
       if (!variant) throw new Error("--variant requires a value");
+    } else if (arg === "--pair-variants") {
+      const raw = argv[++i] ?? "";
+      const parts = raw
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (parts.length !== 2) throw new Error("--pair-variants requires two comma-separated variant names (a,b)");
+      pairVariants = [parts[0]!, parts[1]!];
+    } else if (arg === "--pair-schemes") {
+      pairSchemes = true;
+    } else if (arg === "--labels") {
+      const raw = argv[++i] ?? "";
+      const parts = raw
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (parts.length !== 2) throw new Error("--labels requires two comma-separated labels (left,right)");
+      labels = [parts[0]!, parts[1]!];
+    } else if (arg === "--list") {
+      list = true;
+    } else if (arg === "--for") {
+      const raw = argv[++i] ?? "";
+      if (!raw) throw new Error("--for requires a file path");
+      for (const piece of raw
+        .split(",")
+        .map((p) => p.trim())
+        .filter(Boolean))
+        forFiles.push(piece);
     } else if (arg === "--locale") {
       locale = argv[++i] ?? "";
       if (!locale) throw new Error("--locale requires a locale code");
@@ -176,6 +250,28 @@ export function parseRenderCardArgs(argv: readonly string[]): RenderCardOptions 
     } else if (arg === "--out" || arg === "-o") {
       out = argv[++i];
       if (!out) throw new Error(`${arg} requires a file path`);
+    } else if (arg === "--screenshot") {
+      screenshot = argv[++i];
+      if (!screenshot) throw new Error("--screenshot requires a .png output path");
+    } else if (arg === "--video") {
+      video = argv[++i];
+      if (!video) throw new Error("--video requires a .mp4 output path");
+    } else if (arg === "--viewport") {
+      viewport = parseViewport(argv[++i] ?? "");
+    } else if (arg === "--fps") {
+      const parsed = Number(argv[++i]);
+      if (!Number.isFinite(parsed) || parsed < 1 || parsed > 60) throw new Error("--fps must be between 1 and 60");
+      fps = Math.round(parsed);
+    } else if (arg === "--steps") {
+      const raw = argv[++i] ?? "";
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (err) {
+        throw new Error(`--steps must be valid JSON array: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      if (!Array.isArray(parsed)) throw new Error("--steps must be a JSON array of capture steps");
+      steps = parsed as CaptureStep[];
     } else if (arg === "--json") {
       json = true;
     } else if (arg === "--compress") {
@@ -197,13 +293,22 @@ export function parseRenderCardArgs(argv: readonly string[]): RenderCardOptions 
     }
   }
 
-  if (!target) throw new Error(`Missing gallery entry id.\n${usage()}`);
+  if (pairVariants && pairSchemes) {
+    throw new Error("Pass either --pair-variants or --pair-schemes, not both.");
+  }
+  const discovery = list || forFiles.length > 0;
+  if (!discovery && !target) throw new Error(`Missing gallery entry id.\n${usage()}`);
   const slash = target.indexOf("/");
   const entry = slash >= 0 ? target.slice(0, slash) : target;
   const inlineVariant = slash >= 0 ? target.slice(slash + 1) : undefined;
   return {
     entry,
     variant: variant ?? inlineVariant,
+    ...(pairVariants ? { pairVariants } : {}),
+    ...(pairSchemes ? { pairSchemes } : {}),
+    ...(labels ? { labels } : {}),
+    ...(list ? { list } : {}),
+    ...(forFiles.length > 0 ? { forFiles } : {}),
     locale,
     scheme,
     darkTheme,
@@ -211,6 +316,11 @@ export function parseRenderCardArgs(argv: readonly string[]): RenderCardOptions 
     width,
     bare,
     out,
+    ...(screenshot ? { screenshot } : {}),
+    ...(video ? { video } : {}),
+    ...(viewport ? { viewport } : {}),
+    ...(fps ? { fps } : {}),
+    ...(steps ? { steps } : {}),
     json,
     compress,
     maxBytes,
@@ -220,18 +330,84 @@ export function parseRenderCardArgs(argv: readonly string[]): RenderCardOptions 
 function usage(): string {
   return [
     "Usage: bun run gallery:card <entry>[/<variant>] [options]",
-    "  --variant <name>      initial variant (or pass <entry>/<variant>)",
+    "       bun run gallery:card --list [--json]",
+    "       bun run gallery:card --for <file> [--for <file2> ...] [--json]",
+    "  --variant <name>            initial variant (or pass <entry>/<variant>)",
+    "  --pair-variants <a,b>       build variants a and b as two independent cards (--out X.html writes X.left/right.html for render({pair}))",
+    "  --pair-schemes              build the entry once in Dark and once in Light, as two independent cards",
+    "  --labels <left,right>       labels for paired panes (default: variant names or Dark,Light)",
     "  --scheme <auto|dark|light>  initial appearance (default: auto, follows chat pane)",
-    "  --dark-theme <name>   Ghostty dark theme name",
-    "  --light-theme <name>  Ghostty light theme name",
+    "  --dark-theme <name>         Ghostty dark theme name",
+    "  --light-theme <name>        Ghostty light theme name",
     "  --width <px|narrow|normal|wide|full>  optional stage width constraint",
-    "  --bare                omit the interactive variant/theme preview bar",
-    "  --out, -o <file.html> write self-contained HTML to a file",
-    "  --json                print JSON metadata to stdout",
-    "  --compress            always gzip+DecompressionStream the JS payload",
-    "  --no-compress         never gzip-wrap the JS payload",
-    "  --max-bytes <N>       size cap in UTF-8 bytes (default: 1048576)",
+    "  --bare                      omit the interactive variant/theme preview bar",
+    "  --out, -o <file.html>       write self-contained HTML to a file (pass to cmux.render({ path }))",
+    "  --screenshot <file.png>     snap a PNG of the rendered card via cmux-browser-host",
+    "  --video <file.mp4>          snap an H.264 MP4 walkthrough of the rendered card via cmux-browser-host",
+    "  --viewport <WxH>            capture viewport size (default: 720x420, or 1120x440 when paired)",
+    "  --fps <N>                   video framerate 1..60 (default: 10)",
+    "  --steps <json>              JSON array of capture steps [{click?, fill?, select?, waitMs?}]",
+    "  --list                      list available web gallery entries",
+    "  --for <file>                find gallery entries covering the given source file(s)",
+    "  --json                      print JSON metadata to stdout",
+    "  --compress                  always gzip+DecompressionStream the JS payload",
+    "  --no-compress               never gzip-wrap the JS payload",
+    "  --max-bytes <N>             size cap in UTF-8 bytes (default: 1048576)",
   ].join("\n");
+}
+
+function normalizeCoverPath(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/#.*$/, "")
+    .replace(/^.*\/webviews\/src\//, "")
+    .replace(/^webviews\/src\//, "")
+    .replace(/^src\//, "")
+    .replace(/^\.\//, "");
+}
+
+function parseEntryMetaFromSource(id: string, relPath: string, source: string): DiscoveredGalleryEntry {
+  const host = detectGalleryHost(source) ?? "component";
+  const exportedAt = source.indexOf("export default");
+  const tail = exportedAt >= 0 ? source.slice(exportedAt) : source;
+  const title = /\btitle\s*:\s*"([^"]+)"/.exec(tail)?.[1] ?? id;
+  const coversMatch = /\bcovers\s*:\s*\[([^\]]*)\]/s.exec(tail)?.[1] ?? "";
+  const covers = Array.from(coversMatch.matchAll(/["']([^"']+)["']/g), (m) => m[1]!);
+  const variantsBlock = /\bvariants\s*:\s*\{([\s\S]*)\}/.exec(tail)?.[1] ?? "";
+  const variants = Array.from(
+    variantsBlock.matchAll(/^\s{4}(?:"([a-z0-9-]+)"|([a-z0-9-]+))\s*:/gm),
+    (m) => m[1] ?? m[2]!,
+  );
+  return { id, path: relPath, host, title, covers, variants };
+}
+
+/** Lists web gallery entries from the index, optionally filtered to those covering `forFiles`. */
+export function discoverGalleryEntries(forFiles?: readonly string[]): DiscoveredGalleryEntry[] {
+  const index = readEntryIndex();
+  const wanted = (forFiles ?? []).map(normalizeCoverPath).filter(Boolean);
+  const entries: DiscoveredGalleryEntry[] = [];
+  for (const [id, relPath] of Object.entries(index)) {
+    const absPath = path.join(webviewsRoot, relPath);
+    if (!fs.existsSync(absPath)) continue;
+    const source = fs.readFileSync(absPath, "utf8");
+    const meta = parseEntryMetaFromSource(id, relPath, source);
+    if (meta.host === "native") continue;
+    if (wanted.length === 0) {
+      entries.push(meta);
+      continue;
+    }
+    const normalizedCovers = meta.covers.map(normalizeCoverPath);
+    const normalizedRel = normalizeCoverPath(relPath);
+    const matched = wanted.some((file) => {
+      if (file === normalizedRel) return true;
+      return normalizedCovers.some(
+        (cover) => cover === file || file.endsWith(`/${cover}`) || cover.endsWith(`/${file}`),
+      );
+    });
+    if (matched) entries.push(meta);
+  }
+  return entries.sort((a, b) => a.id.localeCompare(b.id));
 }
 
 function escapeHtmlText(text: string): string {
@@ -500,6 +676,7 @@ function sha256(text: string): string {
 
 /** Builds one real gallery entry into a self-contained offline interactive HTML card. */
 export async function buildGalleryCard(options: RenderCardOptions): Promise<RenderCardResult> {
+  if (options.pairVariants || options.pairSchemes) return buildPairedGalleryCard(options);
   const started = performance.now();
   const checkout = readCardSourceState(webviewsRoot);
   ensureGeneratedStrings();
@@ -589,6 +766,18 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
     fs.writeFileSync(options.out, assembled.html, "utf8");
   }
 
+  let captured: { screenshot?: string; video?: string; captureMs?: number } | undefined;
+  if (options.screenshot || options.video) {
+    captured = await captureGalleryCard({
+      html: assembled.html,
+      screenshot: options.screenshot,
+      video: options.video,
+      viewport: options.viewport ?? { width: 720, height: 420 },
+      fps: options.fps,
+      steps: options.steps,
+    });
+  }
+
   return {
     entry: options.entry,
     variant: options.variant ?? "(default)",
@@ -610,21 +799,146 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
     compressed: assembled.compressed,
     buildMs: Math.round(performance.now() - started),
     ...(options.out ? { out: path.resolve(options.out) } : {}),
+    ...(captured?.screenshot ? { screenshot: captured.screenshot } : {}),
+    ...(captured?.video ? { video: captured.video } : {}),
+    ...(captured?.captureMs !== undefined ? { captureMs: captured.captureMs } : {}),
+  };
+}
+
+/** `card.html` -> `card.<side>.html`: where a paired build writes each side. */
+export function pairedSidePath(out: string, side: "left" | "right"): string {
+  const ext = path.extname(out);
+  return `${ext ? out.slice(0, -ext.length) : out}.${side}${ext || ".html"}`;
+}
+
+/**
+ * A review/capture page showing two built cards side by side, each in its own sandboxed frame.
+ * Only the trusted capture layer and a person's browser load it; a chat card gets the two side
+ * files through `render({ pair })`, whose renderer gives each its own frame.
+ */
+export function composePairReviewHtml(title: string, labels: [string, string], sides: [string, string]): string {
+  const pane = (label: string, html: string) =>
+    `<section><div class="label">${escapeHtmlText(label)}</div><iframe sandbox="allow-scripts" srcdoc="${html
+      .replace(/&/g, "&amp;")
+      .replace(/"/g, "&quot;")}"></iframe></section>`;
+  return [
+    `<!doctype html><html data-gallery-card-ready="1"><head><meta charset="utf-8"><title>${escapeHtmlText(title)}</title>`,
+    "<style>body{margin:0;font:12px -apple-system,system-ui,sans-serif;background:Canvas;color:CanvasText}",
+    "main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:12px}",
+    "@media (max-width:560px){main{grid-template-columns:minmax(0,1fr)}}",
+    ".label{font-weight:600;opacity:.7;padding:0 0 6px}iframe{display:block;width:100%;height:380px;border:0}</style>",
+    `</head><body><main id="root">${pane(labels[0], sides[0])}${pane(labels[1], sides[1])}</main></body></html>`,
+  ].join("");
+}
+
+/**
+ * A pair is two single-card builds, never two React roots in one document (HQ#57760): each
+ * side keeps its own chip host, experiment overrides, `matchMedia` and color-scheme rules, so
+ * each side is byte-for-byte the card a single build of it makes, in either order.
+ */
+async function buildPairedGalleryCard(options: RenderCardOptions): Promise<RenderCardResult> {
+  const started = performance.now();
+  const kind = options.pairVariants ? ("variants" as const) : ("schemes" as const);
+  const labels: [string, string] = options.labels ?? options.pairVariants ?? ["Dark", "Light"];
+  const {
+    pairVariants: _pairVariants,
+    labels: _labels,
+    out: _out,
+    screenshot: _screenshot,
+    video: _video,
+    ...single
+  } = options;
+  const sideOptions = ([0, 1] as const).map((index): RenderCardOptions => ({
+    ...single,
+    pairSchemes: false,
+    ...(options.pairVariants
+      ? { variant: options.pairVariants[index] }
+      : { scheme: index === 0 ? ("dark" as const) : ("light" as const) }),
+  }));
+  const left = await buildGalleryCard(sideOptions[0]!);
+  const right = await buildGalleryCard(sideOptions[1]!);
+  const baseTitle = options.pairVariants ? left.title.slice(0, -` — ${options.pairVariants[0]}`.length) : left.title;
+  const title = `${baseTitle} — ${labels[0]} vs ${labels[1]}`;
+  const html = composePairReviewHtml(title, labels, [left.html, right.html]);
+  const paths = options.out
+    ? ([pairedSidePath(options.out, "left"), pairedSidePath(options.out, "right")] as const)
+    : undefined;
+  if (paths) {
+    fs.mkdirSync(path.dirname(path.resolve(paths[0])), { recursive: true });
+    fs.writeFileSync(paths[0], left.html, "utf8");
+    fs.writeFileSync(paths[1], right.html, "utf8");
+  }
+  let captured: { screenshot?: string; video?: string; captureMs?: number } | undefined;
+  if (options.screenshot || options.video) {
+    captured = await captureGalleryCard({
+      html,
+      screenshot: options.screenshot,
+      video: options.video,
+      viewport: options.viewport ?? { width: 1120, height: 440 },
+      fps: options.fps,
+      steps: options.steps,
+    });
+  }
+  const side = (result: RenderCardResult, index: 0 | 1): PairedSide => ({
+    label: labels[index],
+    sha256: result.sha256,
+    bytes: result.bytes,
+    ...(paths ? { path: path.resolve(paths[index]) } : {}),
+  });
+  const { out: _leftOut, ...leftSummary } = left;
+  return {
+    ...leftSummary,
+    variant: options.pairVariants ? `${options.pairVariants[0]},${options.pairVariants[1]}` : left.variant,
+    title,
+    html,
+    sha256: sha256(html),
+    presentation: { ...left.presentation, requestedScheme: options.scheme },
+    bytes: left.bytes + right.bytes,
+    rawBytes: left.rawBytes + right.rawBytes,
+    compressed: left.compressed || right.compressed,
+    buildMs: Math.round(performance.now() - started),
+    ...(captured?.screenshot ? { screenshot: captured.screenshot } : {}),
+    ...(captured?.video ? { video: captured.video } : {}),
+    ...(captured?.captureMs !== undefined ? { captureMs: captured.captureMs } : {}),
+    paired: { kind, labels },
+    pair: [side(left, 0), side(right, 1)],
   };
 }
 
 if (import.meta.main) {
   try {
     const options = parseRenderCardArgs(process.argv.slice(2));
+    if (options.list || options.forFiles?.length) {
+      const found = discoverGalleryEntries(options.forFiles);
+      if (options.json) {
+        process.stdout.write(`${JSON.stringify(found, null, 2)}\n`);
+      } else if (found.length === 0) {
+        process.stdout.write("No matching web gallery entries found.\n");
+      } else {
+        for (const item of found) {
+          const vars = item.variants.length ? ` [${item.variants.join(", ")}]` : "";
+          process.stdout.write(`${item.id} (${item.host})${vars} — ${item.title}\n`);
+        }
+      }
+      process.exit(0);
+    }
     const result = await buildGalleryCard(options);
     if (options.json) {
       const { html: _html, ...summary } = result;
       process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
-    } else if (!options.out) {
+    } else if (!options.out && !options.screenshot && !options.video) {
       process.stdout.write(result.html);
     } else {
+      const parts: string[] = [];
+      if (result.out) parts.push(`card=${result.out}`);
+      if (result.pair?.[0].path && result.pair[1].path)
+        parts.push(
+          `pair=${result.pair[0].path},${result.pair[1].path} (render({ pair: [{ path, label }, { path, label }] }))`,
+        );
+      if (result.screenshot) parts.push(`screenshot=${result.screenshot}`);
+      if (result.video) parts.push(`video=${result.video}`);
       process.stderr.write(
-        `gallery:card built ${result.entry}${options.variant ? `/${options.variant}` : ""} -> ${result.out} (${(result.bytes / 1024).toFixed(1)} KiB${result.compressed ? `, gzipped from ${(result.rawBytes / 1024).toFixed(1)} KiB` : ""}, ${result.buildMs} ms)\n`,
+        `gallery:card ${result.entry}${result.variant !== "(default)" ? `/${result.variant}` : ""} -> ${parts.join(" ")} (${(result.bytes / 1024).toFixed(1)} KiB${result.compressed ? `, gzipped from ${(result.rawBytes / 1024).toFixed(1)} KiB` : ""}, build ${result.buildMs} ms${result.captureMs !== undefined ? `, capture ${result.captureMs} ms` : ""})\n`,
       );
     }
   } catch (error) {

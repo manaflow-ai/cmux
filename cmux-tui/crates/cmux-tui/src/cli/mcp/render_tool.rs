@@ -29,18 +29,35 @@ const MAX_HTML_BYTES: usize = 1 << 20;
 const INLINE_SHOWN_MAX_BYTES: usize = 2048;
 /// The longest card heading, in characters.
 const MAX_TITLE_CHARS: usize = 200;
+/// The longest paired pane label, in characters.
+const MAX_LABEL_CHARS: usize = 60;
 
 pub(super) fn descriptor() -> Value {
     json!({
         "name": NAME,
         "title": "Show a page in the chat",
-        "description": "Show an HTML page live in the cmux chat, above your answer: a chart, a diagram, a small interactive tool, or action buttons (such as opening a dev build or running a shell command). For a static diagram, chart or formula, a fence in your reply is lighter: the chat draws ```mermaid, ```vega-lite, ```chart (small JSON: type, data, x, y) and $...$ or $$...$$ KaTeX math itself. A deck goes to the slides tool, a document or plan to a .md file opened with open (cmux's Markdown page); the cmux-rich-output skill has the rest. Pass one complete, self-contained page in html, with a <title>. Interactive pages run offline in a sandboxed frame (inline scripts and styles; no remote fetches, frames, or forms). To add buttons that run a local shell command or open a URL/dev build (such as http://localhost:3000 or a local dev-build link), use declarative attributes <button data-cmux-run='...'> (optional data-cmux-cwd='...') or <button data-cmux-open='...'>, or call window.cmux.runCommand(cmd, { cwd }) / window.cmux.openUrl(url) inside a click handler; cmux always confirms the exact command or URL with the user natively before executing. Design like a quiet native macOS app: the chat card already frames the page and ships a complete light/dark base stylesheet, so never wrap the page in a second rounded box, never paint an opaque background on html/body, and never repeat the card title as an <h1>. For action cards, plain semantic HTML (<p class='muted'>...</p><div class='actions'><button class='primary' data-cmux-open='...'>...</button><button data-cmux-run='...'>...</button></div>) needs zero custom CSS. Never use gradients, glows, neon colors, emoji icons, hardcoded dark-navy/white hex backgrounds, or #fff text on --cmux-accent. Theme variables: colors --cmux-text, --cmux-muted, --cmux-bg, --cmux-card, --cmux-surface, --cmux-border, --cmux-accent, --cmux-primary, --cmux-primary-text, --cmux-control, --cmux-control-hover; fonts --cmux-font, --cmux-mono; sizes --cmux-size-caption, --cmux-size-detail, --cmux-size-body, --cmux-size-title, --cmux-size-heading; --cmux-radius; spacing --cmux-space-1, --cmux-space-2, --cmux-space-3, --cmux-space-4 (4, 8, 12, 16px). Rely on these instead of hardcoding colors, fonts or sizes. The card takes the page's height, and the user presses Run to start it. The result's id names the page: pass it as id to show a new page in that same card, with the earlier page kept as a previous version.",
+        "description": "Show an HTML page live in the cmux chat, above your answer: a chart, a diagram, a small interactive tool, a 1:1 UI preview (via path, such as a card built by `bun run gallery:card <entry>[/<variant>] --out /tmp/card.html`), a side-by-side Before/After pair (via `pair: [{path|html, label?}, {path|html, label?}]`), or action buttons (such as opening a dev build or running a shell command). For a static diagram, chart or formula, a fence in your reply is lighter: the chat draws ```mermaid, ```vega-lite, ```chart (small JSON: type, data, x, y) and $...$ or $$...$$ KaTeX math itself. A deck goes to the slides tool, a document or plan to a .md file opened with open (cmux's Markdown page); the cmux-rich-output and cmux-ui-preview skills have the rest. Pass one complete, self-contained page in html, a local .html file in path (zero HTML tokens in context), or two pages in pair, with a <title>. Interactive pages run offline in a sandboxed frame (inline scripts and styles; no remote fetches, frames, or forms). To add buttons that run a local shell command or open a URL/dev build (such as http://localhost:3000 or a local dev-build link), use declarative attributes <button data-cmux-run='...'> (optional data-cmux-cwd='...') or <button data-cmux-open='...'>, or call window.cmux.runCommand(cmd, { cwd }) / window.cmux.openUrl(url) inside a click handler; cmux always confirms the exact command or URL with the user natively before executing. Design like a quiet native macOS app: the chat card already frames the page and ships a complete light/dark base stylesheet, so never wrap the page in a second rounded box, never paint an opaque background on html/body, and never repeat the card title as an <h1>. For action cards, plain semantic HTML (<p class='muted'>...</p><div class='actions'><button class='primary' data-cmux-open='...'>...</button><button data-cmux-run='...'>...</button></div>) needs zero custom CSS. Never use gradients, glows, neon colors, emoji icons, hardcoded dark-navy/white hex backgrounds, or #fff text on --cmux-accent. Theme variables: colors --cmux-text, --cmux-muted, --cmux-bg, --cmux-card, --cmux-surface, --cmux-border, --cmux-accent, --cmux-primary, --cmux-primary-text, --cmux-control, --cmux-control-hover; fonts --cmux-font, --cmux-mono; sizes --cmux-size-caption, --cmux-size-detail, --cmux-size-body, --cmux-size-title, --cmux-size-heading; --cmux-radius; spacing --cmux-space-1, --cmux-space-2, --cmux-space-3, --cmux-space-4 (4, 8, 12, 16px). Rely on these instead of hardcoding colors, fonts or sizes. The card takes the page's height, and the user presses Run to start it. The result's id names the page: pass it as id to show a new page in that same card, with the earlier page kept as a previous version.",
         "inputSchema": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "html": {"type": "string", "minLength": 1, "description": "Inline self-contained HTML, at most 1 MiB of UTF-8. Omit when passing path."},
-                "path": {"type": "string", "minLength": 1, "description": "Path to a local self-contained .html/.htm file (at most 1 MiB of UTF-8), absolute or relative to this chat's folder. Omit when passing html."},
+                "html": {"type": "string", "minLength": 1, "description": "Inline self-contained HTML, at most 1 MiB of UTF-8. Omit when passing path or pair."},
+                "path": {"type": "string", "minLength": 1, "description": "Path to a local self-contained .html/.htm file (at most 1 MiB of UTF-8), absolute or relative to this chat's folder. Omit when passing html or pair."},
+                "pair": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "description": "Two self-contained HTML pages shown side-by-side in one card (for example Before and After 1:1 interactive previews). Each entry takes html or path (at most 1 MiB each) and an optional label. Omit top-level html and path when passing pair.",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false, // skew: strict: an MCP tool input schema the model fills in, like the top level; no peer decodes it
+                        "properties": {
+                            "html": {"type": "string", "minLength": 1},
+                            "path": {"type": "string", "minLength": 1},
+                            "label": {"type": "string", "maxLength": MAX_LABEL_CHARS}
+                        }
+                    }
+                },
                 "title": {"type": "string", "maxLength": MAX_TITLE_CHARS},
                 "id": {"type": "string", "description": "The id an earlier render in this session returned: its card shows this page in place. After the cmux server restarts (a resumed chat) an earlier id is refused; leave id out then."}
             }
@@ -55,13 +72,23 @@ pub(super) fn handle<B: super::Backend>(
     server: &mut super::Server<B>,
     arguments: &Map<String, Value>,
 ) -> Value {
-    let resolved = arguments
-        .get("path")
-        .and_then(Value::as_str)
-        .map(str::trim)
+    // Resolve every path the call names before `renders` is borrowed mutably: the resolver must
+    // not hold `server` while `receipt_with_resolver` writes the returned id into it.
+    let resolved: std::collections::HashMap<String, String> = std::iter::once(arguments)
+        .chain(
+            arguments
+                .get("pair")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_object),
+        )
+        .filter_map(|obj| obj.get("path").and_then(Value::as_str).map(str::trim))
         .filter(|p| !p.is_empty())
-        .map(|p| server.chat_path(p));
-    match receipt(arguments, &mut server.renders, resolved.as_deref()) {
+        .map(|p| (p.to_owned(), server.chat_path(p)))
+        .collect();
+    let resolve = |raw: &str| resolved.get(raw).cloned().unwrap_or_else(|| raw.to_owned());
+    match receipt_with_resolver(arguments, &mut server.renders, &resolve) {
         Ok(receipt) => super::success(receipt, false),
         Err(message) => {
             super::tool_error(super::envelope(super::v2_tools::invalid(message), "not_run", None))
@@ -69,27 +96,20 @@ pub(super) fn handle<B: super::Backend>(
     }
 }
 
-pub(super) fn receipt(
-    arguments: &Map<String, Value>,
-    renders: &mut HashSet<String>,
-    resolved_path: Option<&str>,
-) -> Result<Value, String> {
-    if let Some(name) =
-        arguments.keys().find(|name| !matches!(name.as_str(), "html" | "path" | "title" | "id"))
-    {
-        return Err(format!("render has no argument {name:?}"));
-    }
-    let has_html = matches!(arguments.get("html"), Some(v) if !v.is_null());
-    let has_path = matches!(arguments.get("path"), Some(v) if !v.is_null());
+fn load_page(
+    obj: &Map<String, Value>,
+    resolve: &dyn Fn(&str) -> String,
+) -> Result<(String, Option<String>), String> {
+    let has_html = matches!(obj.get("html"), Some(v) if !v.is_null());
+    let has_path = matches!(obj.get("path"), Some(v) if !v.is_null());
     if has_html && has_path {
         return Err("render takes either html or path, not both".into());
     }
     if !has_html && !has_path {
         return Err("render needs html or path: a non-empty HTML page or local .html file".into());
     }
-
-    let (owned_html, resolved_path) = if has_path {
-        let raw_path = arguments
+    if has_path {
+        let raw_path = obj
             .get("path")
             .and_then(Value::as_str)
             .map(str::trim)
@@ -99,7 +119,7 @@ pub(super) fn receipt(
         if !(lower.ends_with(".html") || lower.ends_with(".htm")) {
             return Err("render path must name an .html or .htm file".into());
         }
-        let resolved = resolved_path.unwrap_or(raw_path).to_owned();
+        let resolved = resolve(raw_path);
         let file = Path::new(&resolved);
         let meta = std::fs::metadata(file)
             .map_err(|error| format!("render cannot read {resolved}: {error}"))?;
@@ -117,9 +137,9 @@ pub(super) fn receipt(
         if content.len() > MAX_HTML_BYTES {
             return Err(format!("render html is larger than {} KiB", MAX_HTML_BYTES >> 10));
         }
-        (content, Some(resolved))
+        Ok((content, Some(resolved)))
     } else {
-        let html = arguments
+        let html = obj
             .get("html")
             .and_then(Value::as_str)
             .filter(|html| !html.trim().is_empty())
@@ -127,10 +147,87 @@ pub(super) fn receipt(
         if html.len() > MAX_HTML_BYTES {
             return Err(format!("render html is larger than {} KiB", MAX_HTML_BYTES >> 10));
         }
-        (html.to_owned(), None)
+        Ok((html.to_owned(), None))
+    }
+}
+
+#[cfg(test)]
+pub(super) fn receipt(
+    arguments: &Map<String, Value>,
+    renders: &mut HashSet<String>,
+    resolved_path: Option<&str>,
+) -> Result<Value, String> {
+    let resolve = |raw: &str| resolved_path.unwrap_or(raw).to_owned();
+    receipt_with_resolver(arguments, renders, &resolve)
+}
+
+fn receipt_with_resolver(
+    arguments: &Map<String, Value>,
+    renders: &mut HashSet<String>,
+    resolve: &dyn Fn(&str) -> String,
+) -> Result<Value, String> {
+    if let Some(name) = arguments
+        .keys()
+        .find(|name| !matches!(name.as_str(), "html" | "path" | "pair" | "title" | "id"))
+    {
+        return Err(format!("render has no argument {name:?}"));
+    }
+    let has_html = matches!(arguments.get("html"), Some(v) if !v.is_null());
+    let has_path = matches!(arguments.get("path"), Some(v) if !v.is_null());
+    let has_pair = matches!(arguments.get("pair"), Some(v) if !v.is_null());
+    if has_pair && (has_html || has_path) {
+        return Err("render takes pair or html/path, not both".into());
+    }
+
+    let (hash_seed, total_bytes, single_path, pair_receipt) = if has_pair {
+        let items = arguments
+            .get("pair")
+            .and_then(Value::as_array)
+            .ok_or("render pair must be a 2-item array")?;
+        if items.len() != 2 {
+            return Err("render pair requires exactly 2 items".into());
+        }
+        let mut seed_parts = Vec::with_capacity(2);
+        let mut total = 0usize;
+        let mut pair_meta = Vec::with_capacity(2);
+        for item in items {
+            let obj = item.as_object().ok_or("each render pair item must be an object")?;
+            if let Some(name) =
+                obj.keys().find(|name| !matches!(name.as_str(), "html" | "path" | "label"))
+            {
+                return Err(format!("render pair item has no argument {name:?}"));
+            }
+            let label = match obj.get("label") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(label)) if label.chars().count() > MAX_LABEL_CHARS => {
+                    return Err(format!(
+                        "render pair label is longer than {MAX_LABEL_CHARS} characters"
+                    ));
+                }
+                Some(Value::String(label)) => Some(label.trim()).filter(|s| !s.is_empty()),
+                Some(_) => return Err("render pair label must be a string".into()),
+            };
+            let (content, resolved) = load_page(obj, resolve)?;
+            total += content.len();
+            let mut meta = Map::new();
+            meta.insert("bytes".into(), json!(content.len()));
+            if let Some(path) = resolved {
+                meta.insert("path".into(), json!(path));
+            }
+            if let Some(label) = label {
+                meta.insert("label".into(), json!(label));
+            }
+            pair_meta.push(Value::Object(meta));
+            seed_parts.push(content);
+        }
+        let combined = format!("{}\0{}", seed_parts[0], seed_parts[1]);
+        (combined, total, None, Some(Value::Array(pair_meta)))
+    } else {
+        let (content, resolved) = load_page(arguments, resolve)?;
+        let len = content.len();
+        (content, len, resolved, None)
     };
 
-    let html = owned_html.as_str();
     let title = match arguments.get("title") {
         None | Some(Value::Null) => None,
         Some(Value::String(title)) if title.chars().count() > MAX_TITLE_CHARS => {
@@ -150,7 +247,7 @@ pub(super) fn receipt(
         Some(_) => return Err("render id must be a string".into()),
     };
     // An update keeps its card's id: the chat keys the card by it, not by the new page.
-    let content_id = render_id(html);
+    let content_id = render_id(&hash_seed);
     let id = updated.clone().unwrap_or_else(|| {
         renders.insert(content_id.clone());
         content_id.clone()
@@ -159,9 +256,10 @@ pub(super) fn receipt(
     // `resolveRenderHTML` allows) so `code_mode` records a compact path-backed `shown` entry
     // instead of echoing the full HTML back into the model's tool output. Keyed by `content_id`
     // so in-place updates never clobber an earlier version's file.
-    let resolved_path = resolved_path.or_else(|| {
-        if html.len() > INLINE_SHOWN_MAX_BYTES {
-            persist_inline_html(&content_id, html)
+    // A pair keeps its own per-pane entries; only a single inline page is persisted.
+    let single_path = single_path.or_else(|| {
+        if pair_receipt.is_none() && hash_seed.len() > INLINE_SHOWN_MAX_BYTES {
+            persist_inline_html(&content_id, &hash_seed)
         } else {
             None
         }
@@ -175,10 +273,13 @@ pub(super) fn receipt(
     receipt.insert("rendered".into(), json!(true));
     receipt.insert("id".into(), json!(id));
     receipt.insert("updated".into(), json!(updated.is_some()));
-    receipt.insert("bytes".into(), json!(html.len()));
+    receipt.insert("bytes".into(), json!(total_bytes));
     receipt.insert("title".into(), json!(title));
-    if let Some(path) = resolved_path {
+    if let Some(path) = single_path {
         receipt.insert("path".into(), json!(path));
+    }
+    if let Some(pair) = pair_receipt {
+        receipt.insert("pair".into(), pair);
     }
     receipt.insert("message".into(), json!(message));
     Ok(Value::Object(receipt))
@@ -199,7 +300,33 @@ pub(super) fn shown(arguments: &Map<String, Value>, receipt: Option<&Value>) -> 
         .filter(|s| !s.is_empty());
     let arg_path =
         arguments.get("path").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-    if let Some(path) = receipt_path.or(arg_path) {
+    if let Some(items) = arguments.get("pair").and_then(Value::as_array)
+        && items.len() == 2
+    {
+        let mut shown_items = Vec::with_capacity(2);
+        for item in items {
+            let obj = item.as_object()?;
+            let mut pane = Map::new();
+            if let Some(html) =
+                obj.get("html").and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+            {
+                pane.insert("html".into(), json!(html));
+            } else if let Some(path) =
+                obj.get("path").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+            {
+                pane.insert("path".into(), json!(path));
+            } else {
+                return None;
+            }
+            if let Some(label) =
+                obj.get("label").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+            {
+                pane.insert("label".into(), json!(label));
+            }
+            shown_items.push(Value::Object(pane));
+        }
+        out.insert("pair".into(), Value::Array(shown_items));
+    } else if let Some(path) = receipt_path.or(arg_path) {
         out.insert("path".into(), json!(path));
     } else if let Some(html) =
         arguments.get("html").and_then(Value::as_str).filter(|s| !s.trim().is_empty())
@@ -344,6 +471,54 @@ mod tests {
             let err = receipt(&args(bad.clone()), &mut renders, None);
             assert!(err.is_err(), "expected error for {bad}");
         }
+    }
+
+    #[test]
+    fn receipt_supports_paired_file_backed_cards_without_echoing_html() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = dir.path().join("before.html");
+        let after = dir.path().join("after.html");
+        let before_html = "<!doctype html><title>Before</title><p>old</p>";
+        let after_html = "<!doctype html><title>After</title><p>new</p>";
+        std::fs::write(&before, before_html).unwrap();
+        std::fs::write(&after, after_html).unwrap();
+
+        let mut renders = HashSet::new();
+        let pair_args = args(json!({
+            "pair": [
+                {"path": before.to_string_lossy(), "label": "Before"},
+                {"path": after.to_string_lossy(), "label": "After"},
+            ],
+            "title": "Annotations Overlay",
+        }));
+        let out = receipt(&pair_args, &mut renders, None).unwrap();
+        assert_eq!(out["rendered"], true);
+        assert_eq!(out["bytes"], before_html.len() + after_html.len());
+        assert_eq!(out["pair"].as_array().unwrap().len(), 2);
+        assert_eq!(out["pair"][0]["label"], "Before");
+        assert_eq!(out["pair"][1]["label"], "After");
+        assert!(out["pair"][0].get("html").is_none());
+
+        let meta = shown(&pair_args, Some(&out)).unwrap();
+        assert_eq!(meta["pair"].as_array().unwrap().len(), 2);
+        assert_eq!(meta["pair"][0]["path"], before.to_string_lossy().as_ref());
+        assert_eq!(meta["pair"][1]["label"], "After");
+
+        assert!(
+            receipt(&args(json!({"pair": [{"html": "<p>only one</p>"}]})), &mut renders, None)
+                .is_err()
+        );
+        assert!(
+            receipt(
+                &args(json!({
+                    "html": "<p>top</p>",
+                    "pair": [{"html": "<p>a</p>"}, {"html": "<p>b</p>"}]
+                })),
+                &mut renders,
+                None,
+            )
+            .is_err()
+        );
     }
 
     #[test]

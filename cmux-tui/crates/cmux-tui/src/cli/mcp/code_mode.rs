@@ -198,11 +198,11 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
              {{workspace}}. Several opens with where: right share one column. To make an \
              existing column sticky: column_update {{screen, column, dock: true, edge}} \
              (column: its column_id in screen_layout_export).\n\
-             - render {{html | path, title?, id?}}: show a self-contained HTML page live as a card \
-             above your answer (pass `path` to a local `.html` file such as a `bun run gallery:card` \
-             bundle to avoid repeating large HTML in context, or inline `html` with --cmux-* theme \
-             vars; add action buttons with <button data-cmux-run='...'> or <button \
-             data-cmux-open='...'> — cmux always confirms natively before running).\n\
+             - render {{html | path | pair, title?, id?}}: a self-contained HTML page live above \
+             your answer: inline html, a local .html path (`bun run gallery:card E --out F`), or \
+             `pair: [{{path|html, label?}} x2]` side by side (Before/After); data-cmux-run and \
+             data-cmux-open buttons confirm natively. In a reply, `![a](/a.png) ![b](/b.png)` sit \
+             side by side, two .mp4 links get a Compare player; `acpmux_look {{}}` snaps a frame.\n\
              - workspace_status_set {{workspace, key, text}} (a sidebar status pill); \
              workspace_status_clear {{workspace, key}} removes it (an empty text leaves an empty \
              pill); \

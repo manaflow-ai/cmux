@@ -12,10 +12,20 @@ import { PrefixFlatCache } from "./prefixFlatMap";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
+export type RenderPane = {
+  html: string;
+  /// Local `.html` path for file-backed panes (`render({ pair: [{ path }] })`), loaded via `render.load`.
+  path?: string;
+  /// Optional caption over one pane of a paired render card (for example "Before" / "After").
+  label?: string;
+};
+
 export type RenderCall = {
   html: string;
   /// Local `.html` path for file-backed render calls (`render({ path })`), loaded via `render.load`.
   path?: string;
+  /// Two pages shown side-by-side in one card (`render({ pair: [left, right] })`).
+  pair?: [RenderPane, RenderPane];
   /// The card's heading, when the call names one.
   title?: string;
   /// The page's render id (`renderId`): the id an update named, else the page's own. A fence has none.
@@ -143,11 +153,51 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+function parsePane(item: unknown, outItem?: unknown): RenderPane | undefined {
+  if (!isRecord(item)) return undefined;
+  const label = typeof item.label === "string" && item.label.trim() ? item.label.trim() : undefined;
+  if (typeof item.html === "string" && item.html.trim()) {
+    return { html: item.html, ...(label ? { label } : {}) };
+  }
+  const outRec = isRecord(outItem) ? outItem : undefined;
+  const path =
+    typeof outRec?.path === "string" && outRec.path.trim()
+      ? outRec.path.trim()
+      : typeof item.path === "string" && item.path.trim()
+        ? item.path.trim()
+        : undefined;
+  if (!path) return undefined;
+  return { html: "", path, ...(label ? { label } : {}) };
+}
+
 function buildRenderCall(
   input: Record<string, unknown> | undefined,
   output?: Record<string, unknown>,
 ): RenderCall | undefined {
   const update = typeof input?.id === "string" && input.id ? input.id : undefined;
+  // A persisted inline page is shown by path: its card keeps the id of the html it was persisted from.
+  const outputId =
+    typeof output?.id === "string" && output.id
+      ? output.id
+      : typeof input?.renderId === "string" && input.renderId
+        ? input.renderId
+        : undefined;
+  if (Array.isArray(input?.pair) && input.pair.length === 2) {
+    const outPair = Array.isArray(output?.pair) ? output.pair : undefined;
+    const left = parsePane(input.pair[0], outPair?.[0]);
+    const right = parsePane(input.pair[1], outPair?.[1]);
+    if (!left || !right) return undefined;
+    const title =
+      typeof input.title === "string" && input.title.trim()
+        ? input.title.trim()
+        : left.label && right.label
+          ? `${left.label} vs ${right.label}`
+          : undefined;
+    const seed = `${left.path ?? left.html}\0${right.path ?? right.html}`;
+    return update
+      ? { html: "", pair: [left, right], title, id: update, update: true }
+      : { html: "", pair: [left, right], title, id: outputId ?? renderId(seed) };
+  }
   const html = input?.html;
   if (typeof html === "string" && html.trim()) {
     // A call with no title of its own is named by its page's <title>, as a fence's card is.
@@ -168,12 +218,6 @@ function buildRenderCall(
     typeof input?.title === "string" && input.title.trim()
       ? input.title.trim()
       : path.split(/[\\/]/).pop() || undefined;
-  const outputId =
-    typeof output?.id === "string" && output.id
-      ? output.id
-      : typeof input?.renderId === "string" && input.renderId
-        ? input.renderId
-        : undefined;
   return update
     ? { html: "", path, title, id: update, update: true }
     : { html: "", path, title, id: outputId ?? renderId(path) };
@@ -194,6 +238,18 @@ export function renderId(html: string): string {
   return id;
 }
 const ids = new Map<string, string>();
+
+function sameRenderContent(a: RenderCall, b: RenderCall): boolean {
+  if (a.html !== b.html || a.path !== b.path) return false;
+  if (!a.pair && !b.pair) return true;
+  if (!a.pair || !b.pair) return false;
+  return (
+    a.pair[0].html === b.pair[0].html &&
+    a.pair[0].path === b.pair[0].path &&
+    a.pair[1].html === b.pair[1].html &&
+    a.pair[1].path === b.pair[1].path
+  );
+}
 
 /// A render card: the call that drew it (its key, a tool-call id), the render id it answers to (its
 /// first page's), and every page it showed, oldest first.
@@ -242,7 +298,7 @@ function buildRenderPages(found: readonly [string, RenderCall][]): Map<string, R
     if (card) {
       // The same page again (a new title) replaces the last; another page is the next version.
       const prev = card.calls.at(-1)!;
-      if (prev.html === call.html && prev.path === call.path) card.calls[card.calls.length - 1] = call;
+      if (sameRenderContent(prev, call)) card.calls[card.calls.length - 1] = call;
       else card.calls.push(call);
       pages.set(id, card);
       continue;

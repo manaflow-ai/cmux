@@ -28,13 +28,32 @@ never because it exists. The person's own instructions win.
    - Math: `$e^{i\pi} + 1 = 0$` inline, `$$ ... $$` on its own lines (KaTeX).
    - ```` ```html ```` or ```` ```svg ````: a static picture in the chat; scripts wait for the
      person's Run.
-3. A live page in the chat: the `render` tool (cmux MCP server, called via `cmux.render({ html, title })` inside `cmux_exec`) with one self-contained HTML page, for interactive tools, action buttons (`data-cmux-open`, `data-cmux-run`), charts or demos.
-4. A file beside the chat: a Markdown file, a deck (`slides`), a page or a document the person
+3. A live page in the chat: the `render` tool (cmux MCP server, called via `cmux.render({ html, title })`,
+   `cmux.render({ path, title })` for a zero-token local `.html` file such as one built by
+   `bun run gallery:card`, or `cmux.render({ pair: [{ path|html, label? }, { path|html, label? }], title })`
+   for side-by-side Before/After interactive cards), for interactive UI previews, tools, action
+   buttons (`data-cmux-open`, `data-cmux-run`), charts or demos.
+4. Inline images and videos in your reply (single or side-by-side Before/After pairs):
+   - Single image or video: `![Label](/abs/shot.png)` or `[Demo](/abs/clip.mp4)`.
+   - Side-by-side Before/After pair (put both in one paragraph):
+     `Before: ![Before](/abs/before.png) After: ![After](/abs/after.png)`
+     or for two videos (cmux automatically adds its synchronized **Compare** viewer with speed,
+     frame step and loop): `Before: [Before](/abs/before.mp4) After: [After](/abs/after.mp4)`.
+   - Snap a screenshot or video directly from any cmux gallery entry:
+     `cd webviews && bun run gallery:card <entry>[/<variant>] --screenshot /tmp/after.png --video /tmp/after.mp4`.
+5. A file beside the chat: a Markdown file, a deck (`slides`), a page or a document the person
    keeps, reopens or sends on.
 
 ## Live HTML cards (`render`)
 
-- Design every rendered card like a quiet native macOS surface (Linear / Vercel restraint):
+- For cmux webview components with a `*.gallery.ts(x)` entry, bundle a 1:1 interactive card with
+  `cd webviews && bun run gallery:card <entry>[/<variant>] --out /tmp/card.html` (or `--for <file>` to find the entry) and render it
+  with zero HTML tokens in context via `cmux.render({ path: "/tmp/card.html", title })`.
+  `--pair-variants a,b` or `--pair-schemes` with `--out /tmp/card.html` builds each side as its own
+  independent card (`/tmp/card.left.html`, `/tmp/card.right.html`) for `render({ pair })`. To pair
+  two separate HTML cards (for example Before from base commit vs After from your branch), pass
+  `cmux.render({ pair: [{ path: "/tmp/before.html", label: "Before" }, { path: "/tmp/after.html", label: "After" }], title })`.
+- Design every custom rendered card like a quiet native macOS surface (Linear / Vercel restraint):
   - **No box inside a box:** the chat card already frames the page with a concentric inner well. Never wrap the page in an outer rounded card or paint an opaque background on `html`/`body`.
   - **No duplicate title:** the card header already shows `title`. Do not repeat it in a large `<h1>`.
   - **Zero custom CSS by default:** cmux injects a complete warm light/dark base stylesheet with `.muted`, `.actions`, `button.primary`, secondary `button`, `code`, and `table`. Plain semantic HTML already looks native:

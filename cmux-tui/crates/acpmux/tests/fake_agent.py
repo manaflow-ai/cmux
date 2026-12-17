@@ -2432,6 +2432,19 @@ def handle_prompt(rid, params):
         update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "demo-render", "status": "completed",
                      "rawOutput": {"rendered": True}})
         text = "work-for:" + text.split(":", 1)[1]
+    # A paired render (render({ pair })): Before and After pages side by side in one card, the look
+    # cmux#82693 records (scripts/cmux-next/media/states/render-pair.json).
+    if text.startswith("render-pair:"):
+        style = "<style>body{font:14px -apple-system,sans-serif;margin:16px}.c{border-radius:10px;padding:16px;color:#fff}</style>"
+        pane = lambda name, color: {"label": name, "html": "<title>%s</title>%s<div class=c style=background:%s><b>Pro</b><p>$20 / month</p><button onclick=\"this.textContent=\x27Chosen\x27\">Choose</button></div>" % (name, style, color)}
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "pair-render", "title": "mcp__cmux__render",
+                     "kind": "other", "status": "in_progress",
+                     "rawInput": {"title": "Pricing card", "pair": [pane("Before", "#2563eb"), pane("After", "#7c3aed")]}})
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "pair-render", "status": "completed",
+                     "rawOutput": {"rendered": True}})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Before and After, side by side."}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     if text.startswith("work-for:"):
         seconds = float(text.split(":", 1)[1].strip() or "0")
         deadline, n = time.monotonic() + seconds, 0

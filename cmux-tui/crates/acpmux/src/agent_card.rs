@@ -283,8 +283,8 @@ const CAPABILITIES: &[Capability] = &[
         id: "rich-output",
         server: Some(agent_tools::CMUX_SERVER),
         places: &[],
-        line: "This chat renders charts and diagrams: answer with a ```chart, ```vega-lite or ```mermaid block, not ASCII art; images and live HTML artifacts show too (cmux-rich-output skill).",
-        detail: "Mermaid, Vega-Lite and ```chart blocks, KaTeX, images and live HTML cards render in the chat itself.",
+        line: "This chat renders charts, diagrams, images, videos (with Before/After Compare), and live 1:1 HTML cards (`render({ html | path | pair })`, `bun run gallery:card`; cmux-rich-output & cmux-ui-preview skills).",
+        detail: "Mermaid, Vega-Lite and ```chart blocks, KaTeX, inline images, videos (two in one paragraph get a synchronized Compare player), and single or paired live HTML cards (`render`) render in the chat itself.",
     },
     Capability {
         id: "computer-use",

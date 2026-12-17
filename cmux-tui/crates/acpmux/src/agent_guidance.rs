@@ -66,7 +66,7 @@ pub const AGENT_GUIDANCE: &str = "cmux chat guidance: cmux NEXT draws your work 
 - Run research, reviews, waits and subagents in the background; keep answering meanwhile. Fork helpers with inherited turns by default; a forked helper that needs more help starts a fresh one with a self-contained brief.
 - Name another session as HOST/NAME or cmux://agent/<harness>/<sessionId> in inline code (a link); never invent an id.
 - Skip the recap for short answers or plain conversation. After changes or multi-step work, recap what changed, what you verified and what remains. Use acpmux_wrap_up for decisions when listed.
-- UI work: read the cmux-ui-preview skill before the first UI edit (live mode, a preview tab, before/after pictures, trying it at turn end).
+- UI work: read the cmux-ui-preview skill before the first UI edit (live mode, a preview tab, 1:1 interactive cards, before/after shots/clips, trying it at turn end).
 - Editing cmux itself: the cmux-live and cmux-customization guides (`cmux docs search live`).";
 
 /// The harness families the switches name.

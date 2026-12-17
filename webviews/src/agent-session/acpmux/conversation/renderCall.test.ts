@@ -88,6 +88,59 @@ describe("renderCall", () => {
     expect(pages.get("call-1")?.calls.map((c) => c.path)).toEqual(["/tmp/v1.html", "/tmp/v2.html"]);
   });
 
+  test("reads paired path-backed render tool calls (direct and via cmux_exec shown)", () => {
+    const call = renderCall(
+      tool({
+        inputSummary: JSON.stringify({
+          pair: [
+            { path: "/tmp/before.html", label: "Before" },
+            { path: "/tmp/after.html", label: "After" },
+          ],
+          title: "Annotations Overlay",
+        }),
+        output: JSON.stringify({
+          rendered: true,
+          id: "rpair00010",
+          pair: [
+            { path: "/tmp/before.html", label: "Before", bytes: 100 },
+            { path: "/tmp/after.html", label: "After", bytes: 120 },
+          ],
+        }),
+      }),
+    );
+    expect(call).toEqual({
+      html: "",
+      pair: [
+        { html: "", path: "/tmp/before.html", label: "Before" },
+        { html: "", path: "/tmp/after.html", label: "After" },
+      ],
+      title: "Annotations Overlay",
+      id: "rpair00010",
+    });
+
+    const fromExec = renderCall(
+      tool({
+        title: "cmux_exec",
+        output: JSON.stringify({
+          call_log: [
+            {
+              name: "render",
+              ok: true,
+              shown: {
+                pair: [
+                  { path: "/tmp/before.html", label: "Before" },
+                  { path: "/tmp/after.html", label: "After" },
+                ],
+              },
+            },
+          ],
+        }),
+      }),
+    );
+    expect(fromExec?.title).toBe("Before vs After");
+    expect(fromExec?.pair?.map((p) => p.path)).toEqual(["/tmp/before.html", "/tmp/after.html"]);
+  });
+
   test("ignores refused render calls", () => {
     const call = renderCall(
       tool({

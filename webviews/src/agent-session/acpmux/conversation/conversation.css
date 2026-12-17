@@ -8131,6 +8131,29 @@ a.cv-sha:focus-visible {
   );
   box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border);
 }
+.acpmux-render-card-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ds-space-2);
+  margin-top: var(--grid-half-step);
+}
+.acpmux-render-card-pair > .acpmux-render-card-well {
+  margin-top: 0;
+  min-width: 0;
+}
+.acpmux-render-card-pane-label {
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border-bottom: var(--cmux-hairline, 0.5px) solid var(--agent-border);
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: var(--text-caption--line-height);
+}
+@media (max-width: 560px) {
+  .acpmux-render-card-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .acpmux-render-card-frame {
   display: block;
   width: 100%;

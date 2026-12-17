@@ -16,11 +16,87 @@ import { ArtifactContext } from "./artifactPreview";
 import { ChevronDown, Expand, PlayTriangle } from "./icons";
 import "./cardFit.css";
 import type { AcpmuxActivity } from "../model";
-import { ranRenders, rememberRanRender, renderRunKey, RenderActionContext, useRenderFrame } from "./renderFrame";
-import { RenderPages, renderCall, type RenderCall } from "./renderCall";
+import {
+  ranRenders,
+  rememberRanRender,
+  renderRunKey,
+  RenderActionContext,
+  useRenderFrame,
+  type RenderActionPayload,
+} from "./renderFrame";
+import { RenderPages, renderCall, type RenderCall, type RenderPane } from "./renderCall";
 import { renderFrameURL } from "./renderCardModel";
 /// The tallest a card draws until the reader expands it.
 const COLLAPSED_MAX_HEIGHT = 560;
+
+function paneContentKey(call: RenderCall): string {
+  if (call.pair) {
+    return `pair:${call.pair[0].path ?? call.pair[0].html}\0${call.pair[1].path ?? call.pair[1].html}`;
+  }
+  return call.path ? `path:${call.path}` : call.html;
+}
+
+function RenderPaneWell({
+  pane,
+  title,
+  endpoint,
+  running,
+  expanded,
+  onAction,
+  onHeight,
+}: {
+  pane: RenderPane;
+  title: string;
+  endpoint: string;
+  running: boolean;
+  expanded: boolean;
+  onAction?: (payload: RenderActionPayload) => Promise<void>;
+  onHeight(height: number): void;
+}) {
+  const [loadedHtml, setLoadedHtml] = useState<string | undefined>(() => (pane.html ? pane.html : undefined));
+  const [left, setLeft] = useState(false);
+  const loads = useRef(0);
+  const effectiveHtml = pane.html || loadedHtml || "";
+  const { frame, height } = useRenderFrame(effectiveHtml, onAction ? { onAction } : undefined);
+  useEffect(() => {
+    setLoadedHtml(pane.html ? pane.html : undefined);
+    setLeft(false);
+    loads.current = 0;
+  }, [pane.html, pane.path]);
+  useEffect(() => {
+    if (!running || effectiveHtml || !pane.path) return;
+    let cancelled = false;
+    void readRenderPage(pane.path).then((html) => {
+      if (!cancelled && html) setLoadedHtml(html);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [running, effectiveHtml, pane.path]);
+  useEffect(() => {
+    onHeight(height);
+  }, [height, onHeight]);
+  if (!running || left || !effectiveHtml) return null;
+  return (
+    <div className="acpmux-render-card-well">
+      {pane.label ? <div className="acpmux-render-card-pane-label">{pane.label}</div> : null}
+      <iframe
+        ref={frame}
+        className="acpmux-render-card-frame"
+        src={endpoint}
+        title={pane.label ? `${title} — ${pane.label}` : title}
+        sandbox="allow-scripts"
+        allow=""
+        referrerPolicy="no-referrer"
+        onLoad={() => {
+          loads.current += 1;
+          if (loads.current > 2) setLeft(true);
+        }}
+        style={{ height: expanded ? height : Math.min(height, COLLAPSED_MAX_HEIGHT) }}
+      />
+    </div>
+  );
+}
 
 /// `card` is a render tool call's card key (renderCall.ts `renderPages`): Open hands it with the page.
 export function RenderCard({ call, card, actions }: { call: RenderCall; card?: string; actions?: ReactNode }) {
@@ -28,11 +104,15 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   const endpoint = renderFrameURL();
   const open = useContext(ArtifactContext);
   const { sessionId, onAction } = useContext(RenderActionContext);
-  const contentKey = call.path ? `path:${call.path}` : call.html;
+  const contentKey = paneContentKey(call);
   const runKey = renderRunKey(sessionId, contentKey);
   const [loadedHtml, setLoadedHtml] = useState<string | undefined>(() => (call.html ? call.html : undefined));
   const effectiveHtml = call.html || loadedHtml || "";
-  const { frame, height } = useRenderFrame(effectiveHtml, onAction ? { onAction } : undefined);
+  const { frame, height: singleHeight } = useRenderFrame(
+    call.pair ? "" : effectiveHtml,
+    onAction ? { onAction } : undefined,
+  );
+  const [pairHeights, setPairHeights] = useState<[number, number]>([0, 0]);
   const [expanded, setExpanded] = useState(false);
   const [running, setRunning] = useState(() => ranRenders.has(runKey));
   const [left, setLeft] = useState(false);
@@ -44,7 +124,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
     loads.current = 0;
   }, [runKey, call.html]);
   useEffect(() => {
-    if (!endpoint || !running || effectiveHtml || !call.path) return;
+    if (call.pair || !endpoint || !running || effectiveHtml || !call.path) return;
     let cancelled = false;
     void readRenderPage(call.path).then((html) => {
       if (!cancelled && html) setLoadedHtml(html);
@@ -52,17 +132,18 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
     return () => {
       cancelled = true;
     };
-  }, [endpoint, running, effectiveHtml, call.path]);
+  }, [call.pair, endpoint, running, effectiveHtml, call.path]);
   const openArtifact = () => {
     if (!open) return;
-    if (effectiveHtml) {
-      open({ kind: "html", lang: "html", code: effectiveHtml, ...(card && { render: card }) });
+    const primary = call.pair ? call.pair[1] : { html: effectiveHtml, path: call.path };
+    if (primary.html) {
+      open({ kind: "html", lang: "html", code: primary.html, ...(card && { render: card }) });
       return;
     }
-    if (!endpoint || !call.path) return;
-    void readRenderPage(call.path).then((html) => {
+    if (!endpoint || !primary.path) return;
+    void readRenderPage(primary.path).then((html) => {
       if (!html) return;
-      setLoadedHtml(html);
+      if (!call.pair) setLoadedHtml(html);
       open({ kind: "html", lang: "html", code: html, ...(card && { render: card }) });
     });
   };
@@ -74,12 +155,30 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
     setRunning(true);
   };
   const title = call.title ?? t("render.untitled");
+  const height = call.pair ? Math.max(pairHeights[0], pairHeights[1]) : singleHeight;
   const tall = height > COLLAPSED_MAX_HEIGHT;
   const active = !!endpoint && running && !left;
   // Only the gallery supports passive HTML outside the native pane. Other replays
   // keep the original card and escaped source without granting Run or reading files.
   if (!endpoint && call.html && artifactGallery())
     return <InlinePreview key={call.html} kind="html" code={call.html} lang="html" label={title} actions={actions} />;
+  // A paired page in the gallery draws as two passive previews side by side, as a single one does above,
+  // so `gallery:card` and the gallery's looks show the pair instead of a Run that cannot start.
+  if (!endpoint && call.pair && call.pair.every((pane) => pane.html) && artifactGallery())
+    return (
+      <div className="acpmux-render-card-pair">
+        {call.pair.map((pane, index) => (
+          <InlinePreview
+            key={`${index}:${pane.html}`}
+            kind="html"
+            code={pane.html}
+            lang="html"
+            label={pane.label ?? title}
+            actions={index === 1 ? actions : undefined}
+          />
+        ))}
+      </div>
+    );
   return (
     <div className="acpmux-render-card cv-fit" data-running={active ? "true" : "false"}>
       <div className="acpmux-render-card-head cv-fit-row">
@@ -135,10 +234,31 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
       </div>
       {!endpoint && (
         <div className="cv-codeblock__body">
-          <pre className="cv-code-plain selectable">{call.html || call.path}</pre>
+          <pre className="cv-code-plain selectable">
+            {call.html || call.path || call.pair?.map((pane) => pane.path ?? pane.html).join("\n\n")}
+          </pre>
         </div>
       )}
-      {active && endpoint && effectiveHtml && (
+      {active && endpoint && call.pair ? (
+        <div className="acpmux-render-card-pair">
+          {call.pair.map((pane, index) => (
+            <RenderPaneWell
+              key={`${index}:${pane.path ?? pane.html.length}`}
+              pane={pane}
+              title={title}
+              endpoint={endpoint}
+              running={active}
+              expanded={expanded}
+              onAction={onAction}
+              onHeight={(next) =>
+                setPairHeights((prev) =>
+                  prev[index] === next ? prev : index === 0 ? [next, prev[1]] : [prev[0], next],
+                )
+              }
+            />
+          ))}
+        </div>
+      ) : active && endpoint && effectiveHtml ? (
         <div className="acpmux-render-card-well">
           <iframe
             ref={frame}
@@ -157,7 +277,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
             style={{ height: expanded ? height : Math.min(height, COLLAPSED_MAX_HEIGHT) }}
           />
         </div>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -172,6 +292,6 @@ export function RenderToolCard({ tool }: { tool: NonNullable<AcpmuxActivity["too
   if (page && page.first !== tool.id) return null;
   const shown = page?.calls.at(-1) ?? renderCall(tool);
   return shown ? (
-    <RenderCard key={`${sessionId ?? ""}:${shown.path ?? shown.html}`} call={shown} card={page?.first} />
+    <RenderCard key={`${sessionId ?? ""}:${paneContentKey(shown)}`} call={shown} card={page?.first} />
   ) : null;
 }

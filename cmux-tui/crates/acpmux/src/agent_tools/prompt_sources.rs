@@ -8,14 +8,16 @@ pub const BASE_INSTRUCTIONS: &str = "These tools control the cmux app and its se
     Objects have stable public ids (ws_…, screen_…, pane_…, tab_…, term_…, win_…) reported by the *_list tools; a unique prefix works, and <session>:<id> targets another session. \
     `current` is this chat's own workspace or pane; `focused` is the one the user currently has focused. \
     On in_progress, retry with the same idempotency_key if the error returns one. Without a key the call may have run, so check its effect first. \
-    Tools do not change focus unless focus: true is passed or the tool's purpose is focus.";
+    Tools do not change focus unless focus: true is passed or the tool's purpose is focus. \
+    In a cmux chat reply, ![alt](/abs/path.png) draws an image and [clip](/abs/path.mp4) a video player (two in one paragraph sit side by side); render({ path | pair }) draws live 1:1 HTML cards.";
 
 /// Pure tool mechanics for code mode (without behavioral directives).
 pub const CODE_MODE_INSTRUCTIONS: &str = "cmux tools run through cmux_exec scripts (`await cmux.<tool>({...})`, `await cmux.docs(\"query\")`). \
     Selectors take a public id (ws_…, screen_…, pane_…, tab_…, term_…, win_…), a unique prefix, <session>:<id>, or an exact name; workspace, screen, pane, and tab also take `current` (this chat's own) or `focused` (the one currently focused). \
     Folded servers (cu_*, secrets_*, sessions_*, subsessions_*, forum_*) expose their tool schemas and server notes via cmux.docs. \
     Mutating calls accept idempotency_key: on in_progress, retry with the key from the error; an upstream call that fails in_progress has no key and may have run, so check its effect first. \
-    Tools do not change focus unless focus: true is passed or the tool's purpose is focus.";
+    Tools do not change focus unless focus: true is passed or the tool's purpose is focus. \
+    In a cmux chat reply, ![alt](/abs/path.png) draws an image and [clip](/abs/path.mp4) a video player (two in one paragraph sit side by side); cmux.render({ path | pair }) draws live 1:1 HTML cards.";
 
 fn source(id: String, kind: &str, label: String, channel: &str) -> ContextPart {
     ContextPart {
