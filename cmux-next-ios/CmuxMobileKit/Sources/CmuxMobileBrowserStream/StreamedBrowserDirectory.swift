@@ -250,7 +250,8 @@ public final class StreamedBrowserDirectory {
 
     /// The tab closed on the phone (`macID`: its Mac; nil: the tab on any Mac).
     public func drop(tab: String, macID: String? = nil) {
-        for key in models.keys where Self.parts(key).tab == tab && (macID == nil || Self.parts(key).macID == nil || Self.parts(key).macID == macID) {
+        for key in models.keys where Self.parts(key).tab == tab &&
+            (macID == nil || Self.parts(key).macID == macID) {
             log.notice("browser drop \(tab, privacy: .public)")
             models.removeValue(forKey: key)?.close()
         }
