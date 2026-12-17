@@ -103,7 +103,8 @@ class HelpersJoinedBeforeStrayFenceTests(unittest.TestCase):
         # Run 49525869914 timed out the whole action. Its tracked wait client was still
         # alive at the pre-Sparkle fence despite the client having a five-second deadline.
         action = yaml.safe_load((ROOT / ".github/actions/nightly-sign-shadow/action.yml").read_text())
-        compare = next(step["run"] for step in action["runs"]["steps"] if "LIVE_APP" in step.get("env", {}))
+        compare = next(step["run"] for step in action["runs"]["steps"]
+                       if step.get("name") == "Wait for the signer shadow and compare it with the live signed app")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "signer-shadow.json").write_text('{"id":"fixture"}')
@@ -120,7 +121,8 @@ sys.exit(1)
             client.chmod(0o755)
             summary = root / "summary"
             env = dict(PATH=os.environ["PATH"], RUNNER_TEMP=directory, LIVE_APP=directory,
-                       GITHUB_STEP_SUMMARY=str(summary), CMUX_CI_CLIENT=str(client), DEADLINE="1s")
+                       GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(root / "output"),
+                       CMUX_CI_CLIENT=str(client), DEADLINE="1s")
             result = subprocess.run(["bash", "-c", compare], cwd=ROOT, env=env, timeout=10,
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
