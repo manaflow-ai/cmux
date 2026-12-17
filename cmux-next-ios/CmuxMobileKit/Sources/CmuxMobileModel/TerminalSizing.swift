@@ -114,20 +114,20 @@ public enum HostSizeMode: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .smallest: "Fit the Smallest Viewer"
-        case .mac: "Prefer This Mac"
-        case .latest: "Prefer the Active Device"
-        case .priority: "Priority Order"
+        case .smallest: String(localized: "mobile.terminalSizing.mode.smallest", defaultValue: "Fit the Smallest Viewer", bundle: .module)
+        case .mac: String(localized: "mobile.terminalSizing.mode.mac", defaultValue: "Prefer This Mac", bundle: .module)
+        case .latest: String(localized: "mobile.terminalSizing.mode.latest", defaultValue: "Prefer the Active Device", bundle: .module)
+        case .priority: String(localized: "mobile.terminalSizing.mode.priority", defaultValue: "Priority Order", bundle: .module)
         }
     }
 
     /// One line under the picker, as in the classic app's size sheet.
     public var explanation: String {
         switch self {
-        case .smallest: "Every device showing the terminal sees all of it. A phone makes the Mac's pane smaller while it shows the terminal."
-        case .mac: "The Mac keeps its size. Phones scroll sideways or leave space below the terminal."
-        case .latest: "The device you typed on or tapped last sets the size."
-        case .priority: "The first device in this list that shows the terminal sets the size. Drag to reorder."
+        case .smallest: String(localized: "mobile.terminalSizing.explain.smallest", defaultValue: "Every device showing the terminal sees all of it. A phone makes the Mac's pane smaller while it shows the terminal.", bundle: .module)
+        case .mac: String(localized: "mobile.terminalSizing.explain.mac", defaultValue: "The Mac keeps its size. Phones scroll sideways or leave space below the terminal.", bundle: .module)
+        case .latest: String(localized: "mobile.terminalSizing.explain.latest", defaultValue: "The device you typed on or tapped last sets the size.", bundle: .module)
+        case .priority: String(localized: "mobile.terminalSizing.explain.priority", defaultValue: "The first device in this list that shows the terminal sets the size. Drag to reorder.", bundle: .module)
         }
     }
 
@@ -267,7 +267,7 @@ public struct TerminalSizingPresentation: Equatable, Sendable {
     public var macParticipants: Set<String>
     public var thisDeviceID: String?
     public var thisDeviceIsPad: Bool
-    private var thisDeviceTitle: String { thisDeviceIsPad ? "This iPad" : "This iPhone" }
+    private var thisDeviceTitle: String { thisDeviceIsPad ? String(localized: "mobile.terminalSizing.device.thisIPad", defaultValue: "This iPad", bundle: .module) : String(localized: "mobile.terminalSizing.device.thisIPhone", defaultValue: "This iPhone", bundle: .module) }
     private var thisDeviceSymbol: String { thisDeviceIsPad ? "ipad" : "iphone" }
 
     public init(state: TerminalSizeState?, selfParticipant: String?, macParticipants: Set<String>, thisDeviceID: String?,
@@ -288,15 +288,15 @@ public struct TerminalSizingPresentation: Equatable, Sendable {
     }
 
     public func title(of participant: TerminalSizeParticipant) -> String {
-        if isThisMac(participant) { return "This Mac" }
+        if isThisMac(participant) { return String(localized: "mobile.terminalSizing.device.thisMac", defaultValue: "This Mac", bundle: .module) }
         if isThisDevice(participant) { return thisDeviceTitle }
         if let name = participant.deviceName ?? participant.displayName { return name }
         switch participant.deviceKind {
-        case "mac": return "Another Mac"
-        case "iphone": return "An iPhone"
-        case "ipad": return "An iPad"
-        case "tui": return "A terminal"
-        default: return "Another device"
+        case "mac": return String(localized: "mobile.terminalSizing.device.anotherMac", defaultValue: "Another Mac", bundle: .module)
+        case "iphone": return String(localized: "mobile.terminalSizing.device.anIPhone", defaultValue: "An iPhone", bundle: .module)
+        case "ipad": return String(localized: "mobile.terminalSizing.device.anIPad", defaultValue: "An iPad", bundle: .module)
+        case "tui": return String(localized: "mobile.terminalSizing.device.aTerminal", defaultValue: "A terminal", bundle: .module)
+        default: return String(localized: "mobile.terminalSizing.device.another", defaultValue: "Another device", bundle: .module)
         }
     }
 
@@ -315,7 +315,7 @@ public struct TerminalSizingPresentation: Equatable, Sendable {
         guard let state else { return [] }
         return state.participants.map { participant in
             Row(id: participant.id, title: title(of: participant),
-                detail: participant.viewport?.label ?? "Not showing it",
+                detail: participant.viewport?.label ?? String(localized: "mobile.terminalSizing.notShowing", defaultValue: "Not showing it", bundle: .module),
                 setsSize: state.owners.contains(participant.id),
                 symbol: isThisDevice(participant) ? thisDeviceSymbol : Self.symbol(kind: participant.deviceKind))
         }
@@ -332,13 +332,13 @@ public struct TerminalSizingPresentation: Equatable, Sendable {
         let owners = state.participants.filter { state.owners.contains($0.id) }.map(title(of:))
         let named = owners.isEmpty ? nil : Self.joinedList(owners)
         switch state.reason {
-        case "smallest": return "Fits the smallest viewer" + (named.map { ": \($0)" } ?? "")
-        case "largest": return "Fits the largest viewer" + (named.map { ": \($0)" } ?? "")
-        case "fixed": return "Fixed size"
-        case "held": return "Kept from the last viewer"
-        case "priority-fallback": return named.map { "Set by \($0), active last" } ?? "Set by the device active last"
-        case "priority": return named.map { "Set by \($0), first in order" } ?? "Set by the first device in order"
-        default: return named.map { "Set by \($0)" } ?? "Set by the device active last"
+        case "smallest": return named.map { String(localized: "mobile.terminalSizing.reason.smallestNamed", defaultValue: "Fits the smallest viewer: \($0)", bundle: .module) } ?? String(localized: "mobile.terminalSizing.reason.smallest", defaultValue: "Fits the smallest viewer", bundle: .module)
+        case "largest": return named.map { String(localized: "mobile.terminalSizing.reason.largestNamed", defaultValue: "Fits the largest viewer: \($0)", bundle: .module) } ?? String(localized: "mobile.terminalSizing.reason.largest", defaultValue: "Fits the largest viewer", bundle: .module)
+        case "fixed": return String(localized: "mobile.terminalSizing.reason.fixed", defaultValue: "Fixed size", bundle: .module)
+        case "held": return String(localized: "mobile.terminalSizing.reason.held", defaultValue: "Kept from the last viewer", bundle: .module)
+        case "priority-fallback": return named.map { String(localized: "mobile.terminalSizing.reason.activeLastNamed", defaultValue: "Set by \($0), active last", bundle: .module) } ?? String(localized: "mobile.terminalSizing.reason.activeLast", defaultValue: "Set by the device active last", bundle: .module)
+        case "priority": return named.map { String(localized: "mobile.terminalSizing.reason.firstInOrderNamed", defaultValue: "Set by \($0), first in order", bundle: .module) } ?? String(localized: "mobile.terminalSizing.reason.firstInOrder", defaultValue: "Set by the first device in order", bundle: .module)
+        default: return named.map { String(localized: "mobile.terminalSizing.reason.setByNamed", defaultValue: "Set by \($0)", bundle: .module) } ?? String(localized: "mobile.terminalSizing.reason.activeLast", defaultValue: "Set by the device active last", bundle: .module)
         }
     }
 
@@ -390,10 +390,10 @@ public struct TerminalSizingPresentation: Equatable, Sendable {
     }
 
     private func orderTitle(_ token: String) -> String {
-        if token == HostSizePolicy.macToken { return "This Mac" }
+        if token == HostSizePolicy.macToken { return String(localized: "mobile.terminalSizing.device.thisMac", defaultValue: "This Mac", bundle: .module) }
         if let id = HostSizePolicy.deviceID(fromToken: token), id == thisDeviceID { return thisDeviceTitle }
         if let participant = participant(for: token) { return title(of: participant) }
-        return "Another device"
+        return String(localized: "mobile.terminalSizing.device.another", defaultValue: "Another device", bundle: .module)
     }
 
     private func orderSymbol(_ token: String) -> String {
