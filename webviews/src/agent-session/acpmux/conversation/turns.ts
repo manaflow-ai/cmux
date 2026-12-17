@@ -3085,7 +3085,10 @@ function shapeTurn(
           style.runs,
           !style.conclusion,
         );
-      if (open && !promptOnly)
+      // A turn of only dialogue draws each reply in place beside the fold (`outside`), open or closed:
+      // drawn here too, every reply drew twice, folded and then as it ran (cmux#86064; the end held a
+      // scrolled-up reader's Worked for open and the turn's calls out, turnEndHold.ts `rowsToHold`).
+      if (open && !promptOnly && !dialogue)
         shaped.push(
           // The answer between `before` and `after` is a seam: runs on either side stay apart.
           ...[...merge(before), ...(inPlace ? [said] : []), ...merge(after)].flatMap(withoutDrafts).map((row) => ({

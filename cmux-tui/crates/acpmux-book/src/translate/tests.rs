@@ -1808,7 +1808,9 @@ fn each_thought_stretch_is_its_own_row_ended_by_the_next_row() {
         lines.push(said(next(), &format!("Said {i}."), &format!("msg{i}"), &format!("t.1.{i}")));
         lines.push(update(
             next(),
-            &format!(r#"{{"sessionUpdate":"tool_call","toolCallId":"c{i}","status":"in_progress"}}"#),
+            &format!(
+                r#"{{"sessionUpdate":"tool_call","toolCallId":"c{i}","status":"in_progress"}}"#
+            ),
         ));
         // A thought between a call and its result is a stretch of its own too.
         if i == 2 {
@@ -1849,7 +1851,12 @@ fn each_thought_stretch_is_its_own_row_ended_by_the_next_row() {
         .collect();
     assert_eq!(
         thoughts,
-        ["Thinking 0 further.", "Thinking 1 further.", "Thinking 2 further.", "Waiting on the call."]
+        [
+            "Thinking 0 further.",
+            "Thinking 1 further.",
+            "Thinking 2 further.",
+            "Waiting on the call."
+        ]
     );
     // Each thought sits above the words it led to, never above an earlier step's.
     let order: Vec<_> = m
