@@ -3158,8 +3158,7 @@ jobs:
           DOWNLOADED: ${{ steps.signing-download.outcome }}
         run: |
           set -euo pipefail
-          # No checkout cleans a reused workspace. Even a failed download must leave no old keychain script.
-          # A runner's _work can point to a mounted volume. Compare directory identities and stay in cwd.
+          # Why: 2026-12-17-signer-cleans-a-reused-workspace.md
           ws="${GITHUB_WORKSPACE:?}"
           if [[ "$ws" != /* || ! "$ws" -ef . || . -ef / || ! -d "${HOME:?}" || . -ef "$HOME" ]]; then
             echo "::error::Refusing signer cleanup (workspace=$ws, cwd=$(pwd -P))"
