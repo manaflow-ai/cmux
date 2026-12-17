@@ -52,6 +52,24 @@ pub(super) fn send_cloud_mode(meta: &SessionMeta, params: &mut Value) {
     }
 }
 
+/// The session's own env last, over the preset, never expanded: its
+/// values were checked as given (session_env.rs).
+pub(super) fn apply_env(
+    meta: &SessionMeta,
+    requested_claude_team: bool,
+    profile: &mut HarnessProfile,
+) {
+    for (k, v) in &meta.session_env {
+        if k == inference::KEY
+            || k == inference::HISTORY
+            || (requested_claude_team && k == "CMUX_CLAUDE_AUTH")
+        {
+            continue;
+        }
+        profile.env.insert(k.clone(), v.clone());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,23 +95,5 @@ mod tests {
         let old = json!({"protocolVersion": 1});
         require_cloud_mode_feature_for(crate::config::CLOUD_V2_PROFILE, None, &old).unwrap();
         require_cloud_mode_feature_for("claude", Some("free"), &old).unwrap();
-    }
-}
-
-/// The session's own env last, over the preset, never expanded: its
-/// values were checked as given (session_env.rs).
-pub(super) fn apply_env(
-    meta: &SessionMeta,
-    requested_claude_team: bool,
-    profile: &mut HarnessProfile,
-) {
-    for (k, v) in &meta.session_env {
-        if k == inference::KEY
-            || k == inference::HISTORY
-            || (requested_claude_team && k == "CMUX_CLAUDE_AUTH")
-        {
-            continue;
-        }
-        profile.env.insert(k.clone(), v.clone());
     }
 }
