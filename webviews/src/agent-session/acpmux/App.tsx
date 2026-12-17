@@ -288,7 +288,7 @@ import { SecretCard } from "./SecretCard";
 import { ToolCards } from "./toolCards/ToolCards";
 import { type UploadCancelled, type UploadProgressReport, uploadToMachine } from "./cloudUploads";
 import { droppedPaths } from "./composer/intakeFiles";
-import { pushedDropPaths, uploadDropped } from "./composer/dropPush";
+import { pushedDropPaths, pushedPastePaths, uploadDropped } from "./composer/dropPush";
 import { useToolCards } from "./toolCards/toolCardStore";
 import { useComputerUsePreview, useComputerUsePreviewRoom } from "./computerUse/computerUsePreview";
 import {
@@ -2757,7 +2757,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (kind: DroppedKind, files: File[], gestureAt?: number) =>
       kind === "drop"
         ? pushedDropPaths(files, () => droppedPaths(kind, files, callNative, gestureAt))
-        : droppedPaths(kind, files, callNative, gestureAt),
+        : kind === "paste"
+          ? pushedPastePaths(files, () => droppedPaths(kind, files, callNative, gestureAt))
+          : droppedPaths(kind, files, callNative, gestureAt),
     [],
   );
   const searchFiles = useCallback<FileSearchSource>(
