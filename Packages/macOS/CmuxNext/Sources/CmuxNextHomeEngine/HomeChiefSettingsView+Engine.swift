@@ -57,13 +57,19 @@ extension HomeChiefSettingsView {
         let home = muxHome
         changeFailed = false
         engineReadID = UUID()
-        // task-owner: one write off the main actor; ends when its result is shown
-        return Task { [weak self] in
+        let previous = engineWrite
+        let writeID = UUID()
+        engineWriteID = writeID
+        // task-owner: the pick follows the previous write and releases its handle on completion
+        let write = Task { [weak self] in
+            await previous?.value
             let result = await Task.detached { () async -> Result<HomeChiefSnapshot, HomeChiefEngineError> in
                 do { return .success(try await source.set(fields)) } catch let error as HomeChiefEngineError { return .failure(error) } catch { return .failure(.other(String(describing: error))) }
             }.value
             // A pick for the Chief shown before (another conversation, or its other host) is not shown.
-            guard let self, muxHome == home, self.source.isLocal == source.isLocal, self.source.place == source.place else { return }
+            guard let self, engineWriteID == writeID, muxHome == home, self.source.isLocal == source.isLocal,
+                  self.source.place == source.place else { return }
+            engineWrite = nil
             switch result {
             case .success(let snapshot):
                 engineReadID = UUID()
@@ -74,6 +80,8 @@ extension HomeChiefSettingsView {
                 say(error, readable: true)
             }
         }
+        engineWrite = write
+        return write
     }
 
     /// Says `error`; the pickers stay usable only when the brain answered before. A pick's error

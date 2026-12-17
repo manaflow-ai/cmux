@@ -112,6 +112,9 @@ public final class HomeChiefSettingsView: NSView {
     var shownEngine: HomeChiefSnapshot?
     /// An older read must not replace a newer result or a pick made while it waited.
     var engineReadID = UUID()
+    /// Apply picks in click order. Only the last write can update the controls.
+    var engineWrite: Task<Void, Never>?
+    var engineWriteID = UUID()
     /// The note says why the person's own change did not take (a pick, a picture): it stays
     /// through refreshes until their next change or another Chief.
     var changeFailed = false
@@ -267,6 +270,8 @@ public final class HomeChiefSettingsView: NSView {
     @discardableResult
     public func use(_ source: any HomeChiefEngineSource) -> Task<Void, Never> {
         self.source = source
+        engineWriteID = UUID()
+        engineWrite = nil
         shownEngine = nil
         changeFailed = false
         // A named Chief's panel keeps its own files (cx-327wl), never the default's.
