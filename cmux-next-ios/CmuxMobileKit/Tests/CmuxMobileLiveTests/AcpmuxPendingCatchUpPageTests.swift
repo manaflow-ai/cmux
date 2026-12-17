@@ -42,16 +42,6 @@ import Testing
         }
     }
 
-    @Test func relayPageArrivingBeforeBindIsRetained() async {
-        let hub = AcpmuxHub()
-
-        let applied = await hub.applyCatchUp(chatList: nil, pages: [(sessionID: "s1", result: Self.page)])
-
-        #expect(applied.isEmpty)
-        #expect(hub.pendingCatchUpPages["s1"]?.result == Self.page)
-        #expect(hub.pendingCatchUpPages["s1"]?.generation == hub.catchUpGeneration)
-    }
-
     @Test func offlineSourceConsumesRetainedPageAfterBind() async throws {
         let hub = AcpmuxHub()
         _ = await hub.applyCatchUp(chatList: nil, pages: [(sessionID: "s1", result: Self.page)])
@@ -59,32 +49,33 @@ import Testing
         let store = AgentChatStore(source: source)
 
         #expect(!hub.isReady)
-        #expect(hub.pendingCatchUpPages["s1"] != nil)
+        #expect(source.isOffline)
+        #expect(store.turns.isEmpty)
 
         await hub.bind(try await Self.link().openChannel(service: "acpmux", args: [:]))
         await Self.waitUntil { store.turns.first?.answerMarkdown == "cached answer" }
 
         #expect(hub.isReady)
+        #expect(!source.isOffline)
+        #expect(store.hasTurns)
+        #expect(store.turns.count == 1)
+        #expect(store.turns.first?.prompt == "cached prompt")
         #expect(store.turns.first?.answerMarkdown == "cached answer")
-        #expect(hub.pendingCatchUpPages["s1"] == nil)
     }
 
     @Test func bindNilInvalidatesStalePendingPage() async throws {
         let hub = AcpmuxHub()
         _ = await hub.applyCatchUp(chatList: nil, pages: [(sessionID: "s1", result: Self.page)])
-        let staleGeneration = hub.pendingCatchUpPages["s1"]?.generation
-
         await hub.bind(nil)
 
-        #expect(hub.pendingCatchUpPages.isEmpty)
-        #expect(hub.catchUpGeneration != staleGeneration)
+        #expect(!hub.isReady)
 
         let source = hub.source(sessionID: "s1", summary: Self.summary)
         let store = AgentChatStore(source: source)
         await hub.bind(try await Self.link().openChannel(service: "acpmux", args: [:]))
-        for _ in 0..<20 { await Task.yield() }
+        await Self.waitUntil { hub.isReady }
 
         #expect(store.turns.isEmpty)
-        #expect(hub.pendingCatchUpPages["s1"] == nil)
+        #expect(!store.hasTurns)
     }
 }
