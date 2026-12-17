@@ -47,7 +47,7 @@ public enum PushReplyPlan: Equatable, Sendable {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return .delivered }
         if object["error"] != nil || object["ok"] as? Bool == false {
             let message = ((object["error"] as? [String: Any])?["message"] as? String) ?? (object["error"] as? String)
-            return .refused(message ?? String(localized: "The terminal didn't take the reply."))
+            return .refused(message ?? String(localized: "mobile.live.reply.terminalRefused", defaultValue: "The terminal didn't take the reply.", bundle: .module))
         }
         return .delivered
     }
@@ -67,23 +67,23 @@ public enum PushReplyPlan: Equatable, Sendable {
         case .text(let text, let attachments):
             if reply.kind == .chief { return .chief(text: text, attachments: attachments) }
             if reply.kind == .terminal {
-                guard let notification = reply.notificationId else { throw Refusal(String(localized: "This notification takes no reply.")) }
-                guard attachments.isEmpty else { throw Refusal(String(localized: "A terminal takes text only.")) }
-                guard text.utf8.count <= MailboxReply.maxTextBytes else { throw Refusal(String(localized: "That reply is too long for a terminal.")) }
+                guard let notification = reply.notificationId else { throw Refusal(String(localized: "mobile.live.reply.noReply", defaultValue: "This notification takes no reply.", bundle: .module)) }
+                guard attachments.isEmpty else { throw Refusal(String(localized: "mobile.live.reply.textOnly", defaultValue: "A terminal takes text only.", bundle: .module)) }
+                guard text.utf8.count <= MailboxReply.maxTextBytes else { throw Refusal(String(localized: "mobile.live.reply.tooLongForTerminal", defaultValue: "That reply is too long for a terminal.", bundle: .module)) }
                 return .terminal(notification: notification, text: text)
             }
-            guard let session = reply.sessionId else { throw Refusal(String(localized: "This notification names no chat.")) }
+            guard let session = reply.sessionId else { throw Refusal(String(localized: "mobile.live.reply.noChat", defaultValue: "This notification names no chat.", bundle: .module)) }
             return .prompt(sessionID: session, text: text, attachments: attachments, promptID: reply.id.uuidString.lowercased())
         case .option, .answers, .allow, .deny:
             break
         }
-        guard let pending else { throw Refusal(String(localized: "This was already answered.")) }
+        guard let pending else { throw Refusal(String(localized: "mobile.live.reply.alreadyAnswered", defaultValue: "This was already answered.", bundle: .module)) }
         switch (pending, reply.action) {
         case (.question(let question), .option(let index, let label)):
             // The option there must still read as the button did (review M1): never guess another.
             guard let item = question.items.first, item.options.indices.contains(index),
                   PushLabel.matches(sent: label, live: item.options[index].label) else {
-                throw Refusal(String(localized: "That choice is no longer offered. Open the question to answer it."))
+                throw Refusal(String(localized: "mobile.live.reply.choiceGoneOpen", defaultValue: "That choice is no longer offered. Open the question to answer it.", bundle: .module))
             }
             return .answer(question, AgentQuestionAnswer(selections: [item.id: .init(optionIDs: [item.options[index].id])]))
         case (.question(let question), .answers(let selected, let other)):
@@ -95,7 +95,7 @@ public enum PushReplyPlan: Equatable, Sendable {
                 for label in labels {
                     let found = item.options.filter { PushLabel.matches(sent: label, live: $0.label) }
                     guard found.count == 1, let option = found.first else {
-                        throw Refusal(String(localized: "That choice is no longer offered. Open the question to answer it."))
+                        throw Refusal(String(localized: "mobile.live.reply.choiceGoneOpen", defaultValue: "That choice is no longer offered. Open the question to answer it.", bundle: .module))
                     }
                     if !ids.contains(option.id) { ids.append(option.id) }
                 }
@@ -103,23 +103,23 @@ public enum PushReplyPlan: Equatable, Sendable {
                 selections[item.id] = .init(optionIDs: ids, other: i < other.count && item.allowsOther ? other[i] : nil)
             }
             let answer = AgentQuestionAnswer(selections: selections)
-            if !answer.problems(for: question).isEmpty { throw Refusal(String(localized: "Answer every question first.")) }
+            if !answer.problems(for: question).isEmpty { throw Refusal(String(localized: "mobile.live.reply.answerAll", defaultValue: "Answer every question first.", bundle: .module)) }
             return .answer(question, answer)
         case (.question(let question), .deny):
             return .decline(question)
         case (.permissionRequest(let request), .allow(let optionID)):
             guard request.options.contains(where: { $0.id == optionID && $0.isAllow }) else {
-                throw Refusal(String(localized: "That choice is no longer offered."))
+                throw Refusal(String(localized: "mobile.live.reply.choiceGone", defaultValue: "That choice is no longer offered.", bundle: .module))
             }
             return .respond(sessionID: reply.sessionId ?? "", permissionID: request.id, optionID: optionID)
         case (.permissionRequest(let request), .deny(let optionID)):
             let rejects = request.options.filter { !$0.isAllow }
             guard let option = rejects.first(where: { $0.id == optionID }) ?? rejects.first(where: { $0.kind == .rejectOnce }) ?? rejects.first else {
-                throw Refusal(String(localized: "This request can't be denied from a notification."))
+                throw Refusal(String(localized: "mobile.live.reply.cantDeny", defaultValue: "This request can't be denied from a notification.", bundle: .module))
             }
             return .respond(sessionID: reply.sessionId ?? "", permissionID: request.id, optionID: option.id)
         default:
-            throw Refusal(String(localized: "This was already answered."))
+            throw Refusal(String(localized: "mobile.live.reply.alreadyAnswered", defaultValue: "This was already answered.", bundle: .module))
         }
     }
 }

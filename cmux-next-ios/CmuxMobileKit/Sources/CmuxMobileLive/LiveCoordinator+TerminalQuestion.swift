@@ -23,13 +23,13 @@ extension LiveCoordinator {
         }
         // A push that names no question (an older Mac) is answered from the Feed card.
         guard reply.eventId?.hasPrefix("q-") == true else {
-            throw PushReplyFailure(reason: .refused(FeedGate.isEnabled() ? String(localized: "Answer this question from its card in the Feed.")
-                : String(localized: "Answer this question in its terminal.")))
+            throw PushReplyFailure(reason: .refused(FeedGate.isEnabled() ? String(localized: "mobile.live.reply.answerInFeed", defaultValue: "Answer this question from its card in the Feed.", bundle: .module)
+                : String(localized: "mobile.live.reply.answerInTerminal", defaultValue: "Answer this question in its terminal.", bundle: .module)))
         }
         // The card shows once the ledger is read on this link.
         if session.terminalFeed.pendingQuestion(tabID: tabID, eventID: reply.eventId) == nil { await session.terminalFeed.refresh() }
         guard let (item, question) = session.terminalFeed.pendingQuestion(tabID: tabID, eventID: reply.eventId) else {
-            throw PushReplyFailure(reason: .refused(String(localized: "This was already answered.")))
+            throw PushReplyFailure(reason: .refused(String(localized: "mobile.live.reply.alreadyAnswered", defaultValue: "This was already answered.", bundle: .module)))
         }
         let plan: PushReplyPlan
         do {
@@ -48,9 +48,9 @@ extension LiveCoordinator {
             try await terminalAnswer(session.terminalFeed, item: item, question: question) {
                 try await session.terminalFeed.decline(item, question: question)
             }
-            feedStore.resolveElsewhere(item.id, text: String(localized: "Declined"))
+            feedStore.resolveElsewhere(item.id, text: String(localized: "mobile.live.feed.declined", defaultValue: "Declined", bundle: .module))
         default:
-            throw PushReplyFailure(reason: .refused(String(localized: "Answer this one in the terminal.")))
+            throw PushReplyFailure(reason: .refused(String(localized: "mobile.live.reply.answerThisInTerminal", defaultValue: "Answer this one in the terminal.", bundle: .module)))
         }
         log.info("push reply typed into the terminal")
     }

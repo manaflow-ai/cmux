@@ -2024,7 +2024,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             guard let value = value?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
             return value
         }
-        let notReported = String(localized: "Not reported")
+        let notReported = String(localized: "mobile.live.info.notReported", defaultValue: "Not reported", bundle: .module)
         let version = text(agent["version"]) ?? notReported
         let model = text(info["model"]) ?? text(info["models"]?["currentModelId"]) ?? notReported
         let effortOption = info["configOptions"]?.arrayValue?.first { option in
@@ -2037,38 +2037,38 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             if let url = URL(string: base), let scheme = url.scheme, let host = url.host {
                 routing = "\(scheme)://\(host)" + (url.port.map { ":\($0)" } ?? "")
             } else {
-                routing = String(localized: "Reported endpoint")
+                routing = String(localized: "mobile.live.info.reportedEndpoint", defaultValue: "Reported endpoint", bundle: .module)
             }
         }
         let settings = (agent["settingsSources"] ?? info["settingsSources"])?.arrayValue?.compactMap { text($0) } ?? []
         var context = notReported
         if let used = info["usage"]?["used"]?.numberValue, let size = info["usage"]?["size"]?.numberValue, size > 0, used >= 0 {
             let percent = Int((min(1, max(0, used / size)) * 100).rounded())
-            context = String(localized: "\(percent)% (\(Int(used).formatted()) / \(Int(size).formatted()) tokens)")
+            context = String(localized: "mobile.live.info.contextUsage", defaultValue: "\(percent)% (\(Int(used).formatted()) / \(Int(size).formatted()) tokens)", bundle: .module)
         }
         let limits = ((agent["usageLimits"] ?? info["usageLimits"])?["windows"]?.arrayValue ?? []).compactMap { window -> String? in
             guard let id = text(window["id"]), let used = window["usedPercent"]?.numberValue else { return nil }
             let name = switch id {
-            case "session": String(localized: "Session")
-            case "weekly": String(localized: "Weekly")
-            case "weekly_opus": String(localized: "Weekly (Opus)")
-            case "weekly_sonnet": String(localized: "Weekly (Sonnet)")
+            case "session": String(localized: "mobile.live.info.session", defaultValue: "Session", bundle: .module)
+            case "weekly": String(localized: "mobile.live.info.weekly", defaultValue: "Weekly", bundle: .module)
+            case "weekly_opus": String(localized: "mobile.live.info.weeklyOpus", defaultValue: "Weekly (Opus)", bundle: .module)
+            case "weekly_sonnet": String(localized: "mobile.live.info.weeklySonnet", defaultValue: "Weekly (Sonnet)", bundle: .module)
             default: id
             }
             return "\(name) \(Int(min(100, max(0, used)).rounded()))%"
         }
         let fields: [AgentSessionStatus.Field] = [
-            .init(label: String(localized: "Version"), value: version),
-            .init(label: String(localized: "Session"), value: text(info["sessionId"]) ?? notReported),
-            .init(label: String(localized: "CWD"), value: text(info["cwd"]) ?? notReported),
-            .init(label: String(localized: "Host"), value: text(info["host"]) ?? text(info["peer"]) ?? macName),
-            .init(label: String(localized: "Model"), value: model),
-            .init(label: String(localized: "Effort"), value: effort),
-            .init(label: String(localized: "Auth source"), value: auth),
-            .init(label: String(localized: "Routing"), value: routing ?? notReported),
-            .init(label: String(localized: "Settings"), value: settings.isEmpty ? notReported : settings.joined(separator: ", ")),
-            .init(label: String(localized: "Context"), value: context),
-            .init(label: String(localized: "Usage limits"), value: limits.isEmpty ? notReported : limits.joined(separator: ", ")),
+            .init(label: String(localized: "mobile.live.info.version", defaultValue: "Version", bundle: .module), value: version),
+            .init(label: String(localized: "mobile.live.info.session", defaultValue: "Session", bundle: .module), value: text(info["sessionId"]) ?? notReported),
+            .init(label: String(localized: "mobile.live.info.cwd", defaultValue: "CWD", bundle: .module), value: text(info["cwd"]) ?? notReported),
+            .init(label: String(localized: "mobile.live.info.host", defaultValue: "Host", bundle: .module), value: text(info["host"]) ?? text(info["peer"]) ?? macName),
+            .init(label: String(localized: "mobile.live.info.model", defaultValue: "Model", bundle: .module), value: model),
+            .init(label: String(localized: "mobile.live.info.effort", defaultValue: "Effort", bundle: .module), value: effort),
+            .init(label: String(localized: "mobile.live.info.authSource", defaultValue: "Auth source", bundle: .module), value: auth),
+            .init(label: String(localized: "mobile.live.info.routing", defaultValue: "Routing", bundle: .module), value: routing ?? notReported),
+            .init(label: String(localized: "mobile.live.info.settings", defaultValue: "Settings", bundle: .module), value: settings.isEmpty ? notReported : settings.joined(separator: ", ")),
+            .init(label: String(localized: "mobile.live.info.context", defaultValue: "Context", bundle: .module), value: context),
+            .init(label: String(localized: "mobile.live.info.usageLimits", defaultValue: "Usage limits", bundle: .module), value: limits.isEmpty ? notReported : limits.joined(separator: ", ")),
         ]
         return AgentSessionStatus(harness: text(info["harness"]) ?? fallbackHarness, fields: fields)
     }
@@ -2126,7 +2126,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let reply = try await call("_acpmux/permission_chat_revoke", ["sessionId": .string(sessionID)])
         // acpmux answers `{active: false}` and nothing else (the Mac's client checks the same).
         guard reply["active"] == .bool(false) else {
-            throw AgentFeatureUnavailable(String(localized: "\(summary.macName) didn't confirm the revoke. Refresh and try again."))
+            throw AgentFeatureUnavailable(String(localized: "mobile.live.error.revokeUnconfirmed", defaultValue: "\(summary.macName) didn't confirm the revoke. Refresh and try again.", bundle: .module))
         }
     }
 
@@ -2263,7 +2263,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                                                                   clock: ContinuousClock())
         } else { ready = false }
         guard let hub, ready else {
-            throw AgentFeatureUnavailable(String(localized: "Can't reach agents on \(summary.macName) right now. Make sure cmux is open on it, then try again."))
+            throw AgentFeatureUnavailable(String(localized: "mobile.live.error.agentsUnreachable", defaultValue: "Can't reach agents on \(summary.macName) right now. Make sure cmux is open on it, then try again.", bundle: .module))
         }
         do {
             return try await hub.request(method, .object(params))

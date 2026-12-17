@@ -42,10 +42,10 @@ public struct PushSnapshots {
         guard let first = attachments.first else { return nil }
         let count = attachments.count
         return switch first.kind {
-        case .image: count == 1 ? String(localized: "Photo") : String(localized: "\(count) Photos")
-        case .audio: String(localized: "Audio Message")
-        case .file: count == 1 ? String(localized: "Attachment") : String(localized: "\(count) Attachments")
-        case .video: count == 1 ? String(localized: "Video") : String(localized: "\(count) Videos")
+        case .image: count == 1 ? String(localized: "mobile.live.attachment.photo", defaultValue: "Photo", bundle: .module) : String(localized: "mobile.live.attachment.photos", defaultValue: "\(count) Photos", bundle: .module)
+        case .audio: String(localized: "mobile.live.attachment.audio", defaultValue: "Audio Message", bundle: .module)
+        case .file: count == 1 ? String(localized: "mobile.live.attachment.file", defaultValue: "Attachment", bundle: .module) : String(localized: "mobile.live.attachment.files", defaultValue: "\(count) Attachments", bundle: .module)
+        case .video: count == 1 ? String(localized: "mobile.live.attachment.video", defaultValue: "Video", bundle: .module) : String(localized: "mobile.live.attachment.videos", defaultValue: "\(count) Videos", bundle: .module)
         }
     }
 

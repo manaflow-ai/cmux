@@ -1572,7 +1572,7 @@ extension LiveCoordinator {
             let object = try? JSONSerialization.jsonObject(with: probe) as? [String: Any]
             if object?["ok"] as? Bool == false {
                 await channel.close(code: "eof", reason: "chief unavailable")
-                offline(String(localized: "Chief on this Mac: \(object?["error"] as? String ?? "unavailable")"))
+                offline(String(localized: "mobile.live.chief.error", defaultValue: "Chief on this Mac: \(object?["error"] as? String ?? String(localized: "mobile.live.chief.unavailable", defaultValue: "unavailable", bundle: .module))", bundle: .module))
                 return
             }
             // Home shows this Mac's Home list (its owner's `home-inbox`), on a channel of its own.
@@ -1618,7 +1618,7 @@ extension LiveCoordinator {
         // One open at a time: the one running now ends the try.
         guard !chiefStarting else { return }
         guard let owner = chiefHome().flatMap({ sessions[$0] }), let link = owner.servedLink else {
-            ChiefSession.shared.status = String(localized: "Your Mac isn't connected. Chief comes back when it is.")
+            ChiefSession.shared.status = String(localized: "mobile.live.chief.macNotConnected", defaultValue: "Your Mac isn't connected. Chief comes back when it is.", bundle: .module)
             return
         }
         // Try Again opens it again, on the same link too.
@@ -1629,16 +1629,16 @@ extension LiveCoordinator {
     /// The bar's sentence for a refused `chief` channel. hostd's own text
     /// ("cmux-tui session chief: No such file or directory") is for the log.
     static func chiefRefusal(_ reason: String, macName: String?) -> String {
-        let mac = macName ?? String(localized: "your Mac")
+        let mac = macName ?? String(localized: "mobile.live.yourMac", defaultValue: "your Mac", bundle: .module)
         if reason.contains("unknown_service") || reason.contains("no service chief") {
-            return String(localized: "This Mac's cmux is too old for Chief on \(CmuxMobileDevice.name). Update cmux on the Mac.")
+            return String(localized: "mobile.live.chief.macTooOld", defaultValue: "This Mac's cmux is too old for Chief on \(CmuxMobileDevice.name). Update cmux on the Mac.", bundle: .module)
         }
         // hostd closes the channel when the owner's socket is missing ("daemon channel closed").
         if reason.contains("No such file") || reason.contains("not set up") || reason.contains("Connection refused")
             || reason.contains("channel closed") {
-            return String(localized: "Chief isn't running on \(mac). Open cmux on the Mac to start it, then try again.")
+            return String(localized: "mobile.live.chief.notRunning", defaultValue: "Chief isn't running on \(mac). Open cmux on the Mac to start it, then try again.", bundle: .module)
         }
-        return String(localized: "Can't reach Chief on \(mac) right now (\(reason)).")
+        return String(localized: "mobile.live.chief.unreachable", defaultValue: "Can't reach Chief on \(mac) right now (\(reason)).", bundle: .module)
     }
 
     // MARK: Trees and the Feed

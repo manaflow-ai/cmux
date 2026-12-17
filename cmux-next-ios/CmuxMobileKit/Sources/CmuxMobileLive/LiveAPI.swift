@@ -500,7 +500,7 @@ extension LiveAPI {
                 return ServiceFailureMessage(text: "Couldn't reach the cmux service. Try again in a moment.")
             }
         }
-        return ServiceFailureMessage(text: UserFacingError.message(error, fallback: "Couldn't remove it. Try again."))
+        return ServiceFailureMessage(text: UserFacingError.message(error, fallback: String(localized: "mobile.live.error.remove", defaultValue: "Couldn't remove it. Try again.", bundle: .module)))
     }
 }
 
