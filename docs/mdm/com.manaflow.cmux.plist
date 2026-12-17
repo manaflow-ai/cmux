@@ -1985,7 +1985,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<true/>
+			<false/>
 			<key>pfm_description</key>
 			<string>Agents asking for the same git fetch get one, and big searches take turns instead of all running at once.</string>
 			<key>pfm_name</key>
