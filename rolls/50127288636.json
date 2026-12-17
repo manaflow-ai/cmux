@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50127288636",
+  "recorded_at": "2026-12-17T18:52:07Z",
+  "reason": "cmux-tui bf2b3464154e changes the image's cmux-tui (pinned c55e2d421487)",
+  "dry_run": false,
+  "cmux_tui": "bf2b3464154eb1f8a9bc60e1ead70de067c57e4c",
+  "fixes": [],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-17T18:52:07Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
