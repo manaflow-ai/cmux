@@ -74,7 +74,8 @@ extension SettingsController {
                 guard let stroke = ShortcutBindingFormat.parseStroke(row.key) else { continue }
                 var unset = !held.contains(.stroke(stroke))
                 for id in ids where unset {
-                    if bindings[id] != nil || (try await file.value(at: ["shortcuts", id])) != nil { unset = false }
+                    let flatValue = try await file.value(at: ["shortcuts", id])
+                    if bindings[id] != nil || flatValue != nil { unset = false }
                 }
                 // The key's holder is itself a row: it must have moved to its own classic key first.
                 let movable = row.takesFrom.map { from in !ClassicUpgradeDefaults.keys.contains { $0.actionID == from } || rebound.contains(from) } ?? true
