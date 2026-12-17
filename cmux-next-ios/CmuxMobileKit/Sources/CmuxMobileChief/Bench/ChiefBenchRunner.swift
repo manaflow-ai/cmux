@@ -124,6 +124,14 @@ public final class ChiefBenchRunner {
             }
         case "deep":
             await deep(pages: int("pages", 20), newer: flag("newer"))
+        case "toptaps":
+            // Taps on the status bar as fast as a thumb makes them (`benchStatusBarTap`): `count` taps `gapMs` apart,
+            // each on its own turn of the main queue; `gapMs` 0 makes them all in one turn.
+            let count = int("count", 10), gap = int("gapMs", 60)
+            for index in 0..<count {
+                controller?.benchStatusBarTap()
+                if gap > 0, index + 1 < count { try? await Task.sleep(for: .milliseconds(gap)) }
+            }
         case "bottom":
             // The newest message at once, as a send brings the reader there.
             recorder.scriptedScrollUntil = CACurrentMediaTime() + 0.1
@@ -205,7 +213,8 @@ public final class ChiefBenchRunner {
     private func writeState(ack: Int, head: Int? = nil) {
         guard let channel else { return }
         let frame = controller?.benchFrame()
-        var state: [String: Any] = ["ack": ack, "phases": phases.count, "recording": recorder.isRecording]
+        var state: [String: Any] = ["ack": ack, "phases": phases.count, "recording": recorder.isRecording,
+                                    "footprintMB": ChiefBenchRecorder.footprintMB()]
         if let frame {
             state["messages"] = frame.messageCount
             state["rows"] = frame.rows.count

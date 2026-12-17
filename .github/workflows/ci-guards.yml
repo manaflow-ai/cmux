@@ -1667,6 +1667,11 @@ jobs:
           python3 tests/test_ci_no_bare_urlopen.py
           python3 tests/test_ci_gh_http.py
 
+      - name: Validate that no tool states a load figure or decides on a load average
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        # Leo, 2026-12-16: "load " is meaningless we cant keep doing load (verbatim). CPU % idle, RAM GB unused, swap GB used, disk GB free.
+        run: python3 tests/test_ci_no_load_wording.py
+
       - name: Validate that every workflow git fetch aborts a stalled transfer and retries
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         # A fetch at 1000 B/s for 60 s, or an unbounded pool-mirror fetch, was the second-largest false-red
@@ -1926,6 +1931,7 @@ jobs:
           python3 tests/test_ci_runs_on_values.py
           python3 tests/test_ci_runs_on_live_set.py
           python3 tests/test_ci_glaeda_label_ratchet.py
+          python3 tests/test_ci_no_glaeda_names.py
           python3 scripts/cmux-next/check-single-host-fallbacks.py --advisory
 
       - name: Validate the INTERNAL iOS builder What to Test notes
@@ -2456,6 +2462,8 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
           python3 tests/test_nightly_deltas_variant_from_feed.py
+          python3 tests/test_nightly_go_cache_restore.py
+          python3 tests/test_nightly_web_bundles_r2_fastpath.py
           python3 tests/test_accounts_nightly_workflow.py
           python3 tests/test_app_token_admin_mints.py
           python3 tests/test_base_coalesce_failed_lookup.py
@@ -2561,11 +2569,12 @@ jobs:
           python3 tests/test_nightly_steps_before_warm_checkout.py
           python3 tests/test_nightly_workflow_scripts_before_checkout.py
           python3 tests/test_pr_target_trust_gate.py
-          python3 tests/test_rc_cut_own_commit.py
           python3 tests/test_rc_intel_mac_support.py
           python3 tests/test_rc_no_same_sha_owner.py
           python3 tests/test_rc_tui_reuse.py
           python3 tests/test_react_apps_shard_fail_fast.py
+          python3 tests/test_release_from_feat.py
+          python3 tests/test_release_ghostty_r2.py
           python3 tests/test_release_ghostty_stage.py
           python3 tests/test_release_one_command_helper.py
           python3 tests/test_release_publish_preflight.py
@@ -2581,11 +2590,14 @@ jobs:
           python3 tests/test_sync_reviewed_release_producers.py
           python3 tests/test_test_reds_counts_in_units.py
           python3 tests/test_rc_darwin_cargo_cache.py
+          python3 tests/test_tui_binary_cas.py
+          python3 tests/test_tui_intel_prewarm.py
           python3 tests/test_tui_clippy_seed_cargo_home.py
           python3 tests/test_ui_proof_checked_outputs.py
           python3 tests/test_webviews_batch_half.py
           python3 tests/test_workflow_launched_tag_derived_data.py
           python3 tests/test_workflow_mac_nounset_empty_array.py
+          python3 tests/test_ci_workflow_cache_reachability.py
 
       # More guards that read .github/workflows/ but no step ran (Validate every workflow guard is wired was red on
       # feat-cmux-next 5bd3116a with 40 of them); these 31 pass at that tip.
@@ -2600,6 +2612,7 @@ jobs:
           python3 tests/test_ci_decide_skip_unchanged_app.py || status=1
           python3 tests/test_ci_fork_runner_routing.py || status=1
           python3 tests/test_ci_netem_route_owned.py || status=1
+          python3 tests/test_ci_owned_mac_labels.py || status=1
           python3 tests/test_ci_nightly_local_overlay.py || status=1
           python3 tests/test_ci_no_retired_gcp_labels.py || status=1
           python3 tests/test_ci_overlay_not_cleaned.py || status=1
@@ -2628,6 +2641,7 @@ jobs:
           python3 tests/test_nightly_signed_checkpoint.py || status=1
           python3 tests/test_release_signed_checkpoint.py || status=1
           python3 tests/test_release_presign_checkpoint.py || status=1
+          python3 tests/test_release_compile_once_thin.py || status=1
           python3 tests/test_nightly_source_pack.py || status=1
           python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
           python3 tests/test_rc_intel_dry_run_touches_no_channel.py || status=1
@@ -3687,6 +3701,7 @@ jobs:
           python3 tests/test_nightly_trusted_routing.py
           python3 tests/test_nightly_next_signer_admission.py
           python3 tests/test_nightly_build_state.py
+          python3 tests/test_nightly_state_machine.py
           python3 tests/test_ensure_setup_node.py
 
       - name: Validate no nightly job can be routed to Blacksmith

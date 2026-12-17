@@ -159,7 +159,10 @@ def entry_for_out(out_dir: str, suite: str, rev: str | None, run_id: str | None 
         entry = entry_from_rows(rows, carried, suite, rev, note=note)
         entry["run_id"] = run_id
         return entry
-    for name in ("multi-agent.jsonl", "tool-tier.jsonl"):
+    # a tier dir can hold both files: --suite names which one is scored
+    names = {"tools": ("tool-tier.jsonl",), "multi-agent": ("multi-agent.jsonl",)}.get(
+        suite, ("multi-agent.jsonl", "tool-tier.jsonl"))
+    for name in names:
         cases = _read_jsonl(os.path.join(out_dir, name))
         if cases:
             return entry_from_cases(cases, suite, rev, note=note)

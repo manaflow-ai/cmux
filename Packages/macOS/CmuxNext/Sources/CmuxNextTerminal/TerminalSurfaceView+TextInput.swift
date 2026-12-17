@@ -12,15 +12,13 @@ extension TerminalSurfaceView: NSTextInputClient {
         markedText.length > 0
     }
 
-    // The range answers are upstream's (empty NSRange(), not NSNotFound): input
-    // methods are tuned against them, and "better" answers changed what Zhuyin
-    // and Kotoeri do in cmux-classic (#3574).
+    // Empty answers are upstream's NSRange(), not NSNotFound; while composing see TerminalMarkedText.
     public func markedRange() -> NSRange {
         markedText.length > 0 ? NSRange(location: 0, length: markedText.length) : NSRange()
     }
 
     public func selectedRange() -> NSRange {
-        TerminalSelection.read(surface)?.range ?? NSRange()
+        markedText.length > 0 ? markedSelection : (TerminalSelection.read(surface)?.range ?? NSRange())
     }
 
     public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -32,6 +30,7 @@ extension TerminalSurfaceView: NSTextInputClient {
         default:
             return
         }
+        markedSelection = TerminalMarkedText.caret(selectedRange, in: markedText)
         // Outside keyDown (for example switching layouts mid-composition)
         // the preedit must update now; inside keyDown it syncs afterwards.
         if keyTextAccumulator == nil {
@@ -50,6 +49,7 @@ extension TerminalSurfaceView: NSTextInputClient {
     }
 
     public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+        if markedText.length > 0 { return TerminalMarkedText.substring(range, of: markedText, actualRange: actualRange) }
         guard let surface, range.length > 0, let selection = TerminalSelection.read(surface) else { return nil }
         var attributes: [NSAttributedString.Key: Any] = [:]
         if let fontPointer = ghostty_surface_quicklook_font(surface) {
@@ -73,14 +73,14 @@ extension TerminalSurfaceView: NSTextInputClient {
         var height = Double(cell.height)
         // Quick Look asks for the selection, not the cursor.
         var usedSelection = false
-        if range.length > 0, range != selectedRange(), let selection = TerminalSelection.read(surface) {
+        if markedText.length == 0, range.length > 0, range != selectedRange(), let selection = TerminalSelection.read(surface) {
             (x, y, usedSelection) = (selection.topLeft.x - 2, selection.topLeft.y + 2, true)
         }
         if !usedSelection {
             ghostty_surface_ime_point(surface, &x, &y, &width, &height)
         }
-        if range.length == 0, width > 0 {
-            // A zero-width rect places the dictation indicator at the caret.
+        if range.length == 0, width > 0, markedText.length == 0 {
+            // A zero-width rect places the dictation indicator at the caret (composing: ime_point is the preedit's).
             width = 0
             x += Double(cell.width) * Double(range.location)
         }

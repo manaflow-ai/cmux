@@ -250,6 +250,75 @@ func (value *AddTabsToTabGroupOptions) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// APIDescribeRequest is the exact api-describe wire payload.
+type APIDescribeRequest struct {
+	Method string `json:"method"`
+}
+
+func (value *APIDescribeRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode APIDescribeRequest: expected object")
+	}
+	var fields struct {
+		Method *string `json:"method"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode APIDescribeRequest: %w", err)
+	}
+	type wire APIDescribeRequest
+	var decoded wire
+	if fields.Method == nil {
+		return fmt.Errorf("decode APIDescribeRequest: required field method is missing or null")
+	}
+	decoded.Method = *fields.Method
+	*value = APIDescribeRequest(decoded)
+	return nil
+}
+
+type APIDescribeResult = JSONValue
+
+// APIListRequest is the exact api-list wire payload.
+type APIListRequest struct {
+}
+
+func (value *APIListRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode APIListRequest: expected object")
+	}
+	var fields struct {
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode APIListRequest: %w", err)
+	}
+	type wire APIListRequest
+	var decoded wire
+	*value = APIListRequest(decoded)
+	return nil
+}
+
+type APIListResult = JSONValue
+
+// APILlmsRequest is the exact api-llms wire payload.
+type APILlmsRequest struct {
+}
+
+func (value *APILlmsRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode APILlmsRequest: expected object")
+	}
+	var fields struct {
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode APILlmsRequest: %w", err)
+	}
+	type wire APILlmsRequest
+	var decoded wire
+	*value = APILlmsRequest(decoded)
+	return nil
+}
+
+type APILlmsResult = JSONValue
+
 // ApplyLayoutRequest is the exact apply-layout wire payload.
 type ApplyLayoutRequest struct {
 	Cols      Presence[uint16]  `json:"-"`
@@ -13974,6 +14043,27 @@ func (value *DeleteWorkspaceGroupRequest) UnmarshalJSON(data []byte) error {
 }
 
 type DeleteWorkspaceGroupResult = JSONValue
+
+// DescribeAPIRequest is the exact describe-api wire payload.
+type DescribeAPIRequest struct {
+}
+
+func (value *DescribeAPIRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode DescribeAPIRequest: expected object")
+	}
+	var fields struct {
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode DescribeAPIRequest: %w", err)
+	}
+	type wire DescribeAPIRequest
+	var decoded wire
+	*value = DescribeAPIRequest(decoded)
+	return nil
+}
+
+type DescribeAPIResult = JSONValue
 
 // DetachAttachedViewRequest is the exact detach-attached-view wire payload.
 type DetachAttachedViewRequest struct {
@@ -29445,7 +29535,7 @@ type SendRequest struct {
 	ExpectAgent      Presence[SendExpectAgent] `json:"-"`
 	ExpectForeground Presence[string]          `json:"-"`
 	Flow             Presence[uint64]          `json:"-"`
-	Key              Presence[string]          `json:"-"`
+	InputID          Presence[string]          `json:"-"`
 	Paste            *bool                     `json:"paste,omitempty"`
 	Submit           *bool                     `json:"submit,omitempty"`
 	Surface          Presence[ID]              `json:"-"`
@@ -29511,17 +29601,17 @@ func (value SendRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["flow"] = encodedField
 	}
-	if value.Key.IsAbsent() {
-		delete(object, "key")
-	} else if value.Key.IsNull() {
-		object["key"] = json.RawMessage("null")
+	if value.InputID.IsAbsent() {
+		delete(object, "input_id")
+	} else if value.InputID.IsNull() {
+		object["input_id"] = json.RawMessage("null")
 	} else {
-		fieldValue, _ := value.Key.Get()
+		fieldValue, _ := value.InputID.Get()
 		encodedField, err := json.Marshal(fieldValue)
 		if err != nil {
-			return nil, fmt.Errorf("encode SendRequest.Key: %w", err)
+			return nil, fmt.Errorf("encode SendRequest.InputID: %w", err)
 		}
-		object["key"] = encodedField
+		object["input_id"] = encodedField
 	}
 	if value.Surface.IsAbsent() {
 		delete(object, "surface")
@@ -29571,7 +29661,7 @@ func (value *SendRequest) UnmarshalJSON(data []byte) error {
 		ExpectAgent      Presence[SendExpectAgent] `json:"expect_agent"`
 		ExpectForeground Presence[string]          `json:"expect_foreground"`
 		Flow             Presence[uint64]          `json:"flow"`
-		Key              Presence[string]          `json:"key"`
+		InputID          Presence[string]          `json:"input_id"`
 		Paste            optionalNonNullJSON[bool] `json:"paste"`
 		Submit           optionalNonNullJSON[bool] `json:"submit"`
 		Surface          Presence[ID]              `json:"surface"`
@@ -29587,7 +29677,7 @@ func (value *SendRequest) UnmarshalJSON(data []byte) error {
 	decoded.ExpectAgent = fields.ExpectAgent
 	decoded.ExpectForeground = fields.ExpectForeground
 	decoded.Flow = fields.Flow
-	decoded.Key = fields.Key
+	decoded.InputID = fields.InputID
 	if fields.Paste.null {
 		return fmt.Errorf("decode SendRequest: non-nullable field paste is null")
 	}
@@ -29608,7 +29698,8 @@ func (value *SendRequest) UnmarshalJSON(data []byte) error {
 }
 
 type SendResult struct {
-	Queued *bool `json:"queued,omitempty"`
+	Duplicate *bool `json:"duplicate,omitempty"`
+	Queued    *bool `json:"queued,omitempty"`
 }
 
 func (value *SendResult) UnmarshalJSON(data []byte) error {
@@ -29616,13 +29707,20 @@ func (value *SendResult) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode SendResult: expected object")
 	}
 	var fields struct {
-		Queued optionalNonNullJSON[bool] `json:"queued"`
+		Duplicate optionalNonNullJSON[bool] `json:"duplicate"`
+		Queued    optionalNonNullJSON[bool] `json:"queued"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode SendResult: %w", err)
 	}
 	type wire SendResult
 	var decoded wire
+	if fields.Duplicate.null {
+		return fmt.Errorf("decode SendResult: non-nullable field duplicate is null")
+	}
+	if fields.Duplicate.set {
+		decoded.Duplicate = &fields.Duplicate.value
+	}
 	if fields.Queued.null {
 		return fmt.Errorf("decode SendResult: non-nullable field queued is null")
 	}
@@ -39338,6 +39436,27 @@ func (c *Client) AddTabsToTabGroup(ctx context.Context, request AddTabsToTabGrou
 	return result, err
 }
 
+// APIDescribe sends api-describe. Protocol v12; authority control.
+func (c *Client) APIDescribe(ctx context.Context, method string) (APIDescribeResult, error) {
+	var result APIDescribeResult
+	err := c.requestGenerated(ctx, commandMetadata["api-describe"], "api-describe", map[string]any{"method": method}, &result)
+	return result, err
+}
+
+// APIList sends api-list. Protocol v12; authority control.
+func (c *Client) APIList(ctx context.Context) (APIListResult, error) {
+	var result APIListResult
+	err := c.requestGenerated(ctx, commandMetadata["api-list"], "api-list", nil, &result)
+	return result, err
+}
+
+// APILlms sends api-llms. Protocol v12; authority control.
+func (c *Client) APILlms(ctx context.Context) (APILlmsResult, error) {
+	var result APILlmsResult
+	err := c.requestGenerated(ctx, commandMetadata["api-llms"], "api-llms", nil, &result)
+	return result, err
+}
+
 // ApplyLayout sends apply-layout. Protocol v6; authority control.
 func (c *Client) ApplyLayout(ctx context.Context, request ApplyLayoutRequest) (ApplyLayoutResult, error) {
 	var result ApplyLayoutResult
@@ -40391,6 +40510,13 @@ func (c *Client) DeleteTerminalCommands(ctx context.Context, options DeleteTermi
 func (c *Client) DeleteWorkspaceGroup(ctx context.Context, group string) (DeleteWorkspaceGroupResult, error) {
 	var result DeleteWorkspaceGroupResult
 	err := c.requestGenerated(ctx, commandMetadata["delete-workspace-group"], "delete-workspace-group", map[string]any{"group": group}, &result)
+	return result, err
+}
+
+// DescribeAPI sends describe-api. Protocol v12; authority control.
+func (c *Client) DescribeAPI(ctx context.Context) (DescribeAPIResult, error) {
+	var result DescribeAPIResult
+	err := c.requestGenerated(ctx, commandMetadata["describe-api"], "describe-api", nil, &result)
 	return result, err
 }
 

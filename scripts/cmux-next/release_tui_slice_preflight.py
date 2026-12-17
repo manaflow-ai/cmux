@@ -76,6 +76,7 @@ class PreflightResult:
     summary: str
     fix_command: str
     exit_code: int
+    manifest: str = "manifest.json"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -83,6 +84,7 @@ class PreflightResult:
             "status": self.status,
             "commit": self.commit,
             "resolved_commit": self.resolved_commit,
+            "manifest": self.manifest,
             "key": self.key,
             "variants": self.variants,
             "required_targets": self.required_targets,
@@ -279,6 +281,7 @@ def run_preflight(
     variants = expand_variants(variants_raw)
     targets = required_targets_for_variants(variants)
     effective_commit = commit
+    effective_manifest = "manifest.json"
     base = base_url.rstrip("/")
 
     def _fail(
@@ -286,6 +289,7 @@ def run_preflight(
         fix_command: str,
         arch_results: list[ArchCheckResult] | None = None,
         eff_commit: str = commit,
+        eff_manifest: str = "manifest.json",
     ) -> PreflightResult:
         elapsed_s = max(0.0, clock() - started)
         return PreflightResult(
@@ -304,6 +308,7 @@ def run_preflight(
             summary=summary,
             fix_command=fix_command,
             exit_code=2,
+            manifest=eff_manifest,
         )
 
     if not COMMIT_RE.fullmatch(commit):
@@ -357,10 +362,16 @@ def run_preflight(
                 retry_backoff_seconds=retry_backoff_seconds,
             )
             if same_uni and isinstance(same_uni.get("binaries"), Mapping):
+                same_uni_commit = str(same_uni.get("commit") or "").strip()
+                same_uni_commit_ok = (not same_uni_commit) or (same_uni_commit == commit)
                 same_uni_bins = same_uni["binaries"]
-                if _evaluate_target("x86_64-apple-darwin", primary_binaries, same_uni_bins).status == "PASS":
+                if (
+                    same_uni_commit_ok
+                    and _evaluate_target("x86_64-apple-darwin", primary_binaries, same_uni_bins).status == "PASS"
+                ):
                     supplement_binaries = same_uni_bins
                     supplement_label = "manifest-universal.json"
+                    effective_manifest = "manifest-universal.json"
 
             # 2. If still incomplete, follow tree/<key>/universal.json and its pinned "commit" manifest.
             if _evaluate_target("x86_64-apple-darwin", primary_binaries, supplement_binaries).status != "PASS" and key:
@@ -384,7 +395,7 @@ def run_preflight(
                         if (
                             COMMIT_RE.fullmatch(uni_commit)
                             and uni_manifest_name in ALLOWED_MANIFEST_NAMES
-                            and uni_commit != commit
+                            and (uni_commit != commit or uni_manifest_name != "manifest.json")
                         ):
                             uni_manifest = _try_fetch_json(
                                 fetcher,
@@ -408,6 +419,7 @@ def run_preflight(
                                         primary_binaries = uni_manifest_bins
                                         supplement_binaries = {}
                                         effective_commit = uni_commit
+                                        effective_manifest = uni_manifest_name
                                         primary_label = f"universal.json->{uni_commit[:12]}/{uni_manifest_name}"
                                         followed_ok = True
                         if not followed_ok and isinstance(uni_doc.get("binaries"), Mapping):
@@ -438,6 +450,7 @@ def run_preflight(
             "Check files host latency before queueing macOS runners.",
             arch_results=arch_results,
             eff_commit=effective_commit,
+            eff_manifest=effective_manifest,
         )
 
     if arm_res is not None and arm_res.status != "PASS":
@@ -447,6 +460,7 @@ def run_preflight(
             f"gh workflow run cmux-tui-artifacts.yml --ref feat-cmux-next (wait until all 7 arm64 binaries publish for tree {key or commit})",
             arch_results=arch_results,
             eff_commit=effective_commit,
+            eff_manifest=effective_manifest,
         )
 
     arm64_only = False
@@ -463,6 +477,7 @@ def run_preflight(
                 f"Tag or dispatch a commit pushed to main or rc/** so cmux-tui-artifacts.yml builds all 7 x86_64-apple-darwin companions (tree {key or commit}).",
                 arch_results=arch_results,
                 eff_commit=effective_commit,
+                eff_manifest=effective_manifest,
             )
         x64_res.status = "WARN"
         arm64_only = True
@@ -485,6 +500,7 @@ def run_preflight(
             ),
             fix_command="Push the commit to rc/** so cmux-tui-artifacts.yml publishes x86_64-apple-darwin binaries.",
             exit_code=0,
+            manifest=effective_manifest,
         )
 
     redirect_note = f" (redirected from {commit[:12]} via universal.json)" if effective_commit != commit else ""
@@ -503,16 +519,17 @@ def run_preflight(
         arch_results=arch_results,
         summary=(
             f"verified all {len(REQUIRED_BINARIES)} cmux-tui binaries for "
-            f"{', '.join(targets)} (commit {effective_commit[:12]}{redirect_note}) before queueing macOS runners"
+            f"{', '.join(targets)} (commit {effective_commit[:12]}/{effective_manifest}{redirect_note}) before queueing macOS runners"
         ),
         fix_command="",
         exit_code=0,
+        manifest=effective_manifest,
     )
 
 
 def format_report(result: PreflightResult) -> str:
     lines = [
-        f"TUI SLICE PREFLIGHT [{result.status}] commit={result.commit[:12]} variants={','.join(result.variants)} "
+        f"TUI SLICE PREFLIGHT [{result.status}] commit={result.commit[:12]} manifest={result.manifest} variants={','.join(result.variants)} "
         f"elapsed={result.elapsed_ms}ms/{result.budget_ms}ms"
     ]
     for arch in result.arch_results:
@@ -565,6 +582,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         with open(gh_output, "a", encoding="utf-8") as fh:
             fh.write(f"status={result.status}\n")
             fh.write(f"commit={result.commit}\n")
+            fh.write(f"manifest={result.manifest}\n")
             fh.write(f"arm64_only={'1' if result.arm64_only else '0'}\n")
 
     gh_summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -572,7 +590,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         with open(gh_summary, "a", encoding="utf-8") as fh:
             fh.write("### Fast Linux cmux-tui Slice Preflight\n\n")
             fh.write(f"- **Status:** `{result.status}` (`{result.elapsed_ms} ms`)\n")
-            fh.write(f"- **Effective commit:** `{result.commit}`\n")
+            fh.write(f"- **Effective commit:** `{result.commit}` (`{result.manifest}`)\n")
             fh.write(f"- **Variants:** `{', '.join(result.variants)}`\n")
             fh.write(f"- **Summary:** {result.summary}\n")
             if result.fix_command:

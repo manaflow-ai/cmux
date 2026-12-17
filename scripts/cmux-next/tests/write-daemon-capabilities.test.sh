@@ -114,4 +114,15 @@ grep -qx "commit=$adopter" "$bin/cmux-tui.version" && grep -qx "adopted_from=$co
 ! wcv "$adopter" "$other" || fail "an adopted build of another tree was accepted"
 ! wcv "$other" "$tree" || fail "a binary of another commit was accepted for a manifest that adopts nothing"
 grep -q "not commit $other" "$TMP/out" || { cat "$TMP/out" >&2; fail "no reason for the refused binary"; }
+# RC5's binary identifies an earlier publisher. With no adoption or independent
+# producer evidence the version check must fail, even with matching tree inputs.
+mkdir -p "$bin/cmux-tui-ssh"
+cp "$TMP/cdn/$adopter/manifest.json" "$bin/cmux-tui-ssh/manifest.json"
+printf '{"commit":"%s"}\n' "$adopter" > "$TMP/cdn/$adopter/manifest.json"
+wcv "$adopter" "$tree" manifest-universal.json || { cat "$TMP/out" >&2; fail "ignored the installed supplement"; }
+grep -Fxq "url=https://files.cmux.com/cmux-tui/$adopter/manifest-universal.json" "$bin/cmux-tui.version" || fail "wrong URL"
+! wcv "$adopter" "$other" manifest-universal.json || fail "wrong tree"
+! wcv "$adopter" "$tree" ../manifest.json || fail "invalid filename"
+cp "$TMP/cdn/$adopter/manifest.json" "$bin/cmux-tui-ssh/manifest.json"
+! wcv "$adopter" "$tree" manifest.json || fail "missing producer evidence"
 echo "write-daemon-capabilities: ok"

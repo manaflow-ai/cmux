@@ -81,6 +81,60 @@ import Testing
         #expect(try Self.opensInCmux(settings, "https://example.org/"))
     }
 
+    /// A classic user who set things up in classic's Settings window (kept only in its
+    /// preferences) updates: every choice lands on the next setting with the same effect,
+    /// with the bools classic stored as NSNumbers read as switches, not numbers.
+    @Test func classicSettingsWindowChoicesComeOver() async throws {
+        let (settings, home) = try Self.settings(#"{ "notifications": { "dockBadge": true } }"#)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let (own, stable, names) = try Self.domains()
+        defer { names.forEach(UserDefaults().removePersistentDomain(forName:)) }
+        own.set("dark", forKey: "appearanceMode")
+        own.set("end", forKey: "newWorkspacePlacement")
+        own.set(true, forKey: "sidebarShowPorts")
+        own.set(false, forKey: "notificationPaneFlashEnabled")
+        own.set("never", forKey: "confirmQuit")
+        own.set(2, forKey: "fileEditor.tabWidth")
+        own.set("custom", forKey: "browserSearchEngine")
+        own.set("https://s.example/?q={query}", forKey: "browserCustomSearchEngineURLTemplate")
+        own.set(true, forKey: "sendAnonymousTelemetry")
+        // Set here already: the person's own value wins over classic's.
+        own.set(false, forKey: "notificationDockBadgeEnabled")
+        // As classic stores them: reorder off is a bool, a custom sound is `custom_file` and its file.
+        own.set(false, forKey: "workspaceAutoReorderOnNotification")
+        own.set("custom_file", forKey: "notificationSound")
+        own.set("/Users/me/Sounds/ding.aiff", forKey: "notificationSoundCustomFilePath")
+        stable.set("rail", forKey: "sidebarActiveTabIndicatorStyle")
+        await settings.reload()
+
+        #expect(try await settings.importClassicPreferences(from: [own, stable], marker: own))
+        let expected: [([String], JSONValue)] = [
+            (["appearance", "mode"], .string("dark")),
+            (["workspaces", "newPlacement"], .string("bottom")),
+            (["sidebar", "workspaceRow", "ports"], .bool(true)),
+            (["notifications", "attention", "flash"], .bool(false)),
+            (["editor", "tabSize"], .number(2)),
+            (["browser", "searchEngine"], .string("custom")),
+            (["browser", "customSearchEngine", "search"], .string("https://s.example/?q=%s")),
+            (["workspaceColors", "indicatorStyle"], .string("leftRail")),
+            (["notifications", "dockBadge"], .bool(true)),
+            (["notifications", "attention", "moveToTop"], .bool(false)),
+            (["notifications", "sound"], .string("/Users/me/Sounds/ding.aiff")),
+        ]
+        for (path, value) in expected {
+            #expect(try await settings.file.value(at: path) == value, "\(path)")
+        }
+        #expect(try await settings.file.value(at: ["app", "sendAnonymousTelemetry"]) == nil)
+        // Quit confirmation is left to next's default.
+        #expect(try await settings.file.value(at: ["app", "confirmQuit"]) == nil)
+        #expect(settings.snapshot.diagnostics.isEmpty)
+        // Once: a later run reads nothing again.
+        own.set("light", forKey: "appearanceMode")
+        try await settings.setSetting(at: ["appearance", "mode"], to: nil, by: .user)
+        #expect(try await !settings.importClassicPreferences(from: [own, stable], marker: own))
+        #expect(try await settings.file.value(at: ["appearance", "mode"]) == nil)
+    }
+
     /// Someone who set it up in classic stable and updates on another channel keeps it.
     @Test func anotherChannelsClassicPreferencesComeOver() async throws {
         let (settings, home) = try Self.settings("{}")
