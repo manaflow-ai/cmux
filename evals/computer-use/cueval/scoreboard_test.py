@@ -57,6 +57,16 @@ class ScoreboardTest(unittest.TestCase):
             with open(os.path.join(d, "computer-use.jsonl")) as f:
                 self.assertEqual(len(f.readlines()), 2)
 
+    def test_entry_for_out_scores_the_tier_its_suite_names(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "multi-agent.jsonl"), "w") as f:
+                f.write(json.dumps({"case": "m1", "ok": False, "wall_s": 1}) + "\n")
+            with open(os.path.join(d, "tool-tier.jsonl"), "w") as f:
+                f.write(json.dumps({"case": "t1", "ok": True, "wall_s": 1}) + "\n")
+                f.write(json.dumps({"case": "t2", "ok": True, "wall_s": 1}) + "\n")
+            self.assertEqual((sb.entry_for_out(d, "tools", "abc")["ok"], sb.entry_for_out(d, "tools", "abc")["n"]), (2, 2))
+            self.assertEqual((sb.entry_for_out(d, "multi-agent", "abc")["ok"], sb.entry_for_out(d, "multi-agent", "abc")["n"]), (0, 1))
+
     def test_entry_for_out_takes_the_newest_run_with_its_carried_cases(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "results.jsonl"), "w") as f:

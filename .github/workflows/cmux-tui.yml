@@ -1159,6 +1159,14 @@ jobs:
       # about 100 jobs queued for the pool (2026-11-09). The full merge gate still
       # runs every group. With test_filter optchat_chief, the Chief tests run in
       # the Linux optchat-chief job and this job is clippy only.
+      # The generic workspace test matrix is Linux-only. Clippy on macOS
+      # checks these cfg-gated tests compile, but does not execute them.
+      # The live desktop smoke and benchmarks remain ignored by default.
+      - name: Mac Computer Use native unit tests
+        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && inputs.mode == 'full' }}
+        working-directory: cmux-tui
+        run: '../scripts/ci/cargo-test-selected.sh --locked -p cmux-computer-use --lib platform::macos:: -- --test-threads=1'
+
       - name: Mac discovery and socket tests
         if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && inputs.mode == 'full' }}
         working-directory: cmux-tui
@@ -1468,10 +1476,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
-          if dpkg -s clang libclang-dev pkg-config bubblewrap >/dev/null 2>&1; then
-            echo "clang libclang-dev pkg-config bubblewrap: already installed"
+          # neovim: the OSC 7577 Neovim test (terminal_host_recovery program_resume).
+          if dpkg -s clang libclang-dev pkg-config bubblewrap neovim >/dev/null 2>&1; then
+            echo "clang libclang-dev pkg-config bubblewrap neovim: already installed"
           else
-            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config bubblewrap
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config bubblewrap neovim
           fi
           # The runner image grants bwrap userns via its scoped AppArmor profile.
           bwrap --unshare-all --ro-bind / / true

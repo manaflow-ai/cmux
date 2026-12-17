@@ -411,6 +411,10 @@ jobs:
     needs: [due]
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.due.outputs.pools != '' && needs.due.outputs.pools != '[]' && !cancelled() && needs.due.result == 'success' }}
     name: Seed the fast-tier build cache (${{ matrix.pool }})
+    # Cache seeding is opportunistic. A runner can refuse the job before any
+    # step starts (for example while its memory or disk admission is full), and
+    # that must leave the cache a miss rather than red the base workflow.
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:

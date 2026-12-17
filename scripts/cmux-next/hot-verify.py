@@ -88,7 +88,11 @@ live) until `hot-verify.py stop --side NAME`, which stops the copy and everythin
 change's web and Rust put in and left running, and no screenshots, video or steps. A later run reuses the kept copy
 when it came from the same APP and no layer of the last run would stay (reusable_copy); else it clones afresh. Its
 last stdout line is JSON {side, from, copy, copy_reused, socket, pid, plan, applied, errors, edit_to_live_s,
-phases}; exit 0 running, 1 failed (the copy stopped), 3 needs a build (no copy made). `extract --side NAME`
+run_to_socket_s, run_to_apply_complete_s, phases}; exit 0 running, 1 failed (the copy stopped), 3 needs a build
+(no copy made). The two run_to times start on entry to run (after any CLI-side revision resolution): the first
+ends at the child's validated control socket, the second when its planned layer application finishes. Unreached
+milestones are null. Neither measures first visible paint or input readiness; a background dev-server start can
+still be pending. edit_to_live_s keeps its earlier, narrower timing. `extract --side NAME`
 keeps the code a run swapped in: the branch cmux-try/NAME at the commit it ran and a patch of the change (JSON
 {branch, patch, files, ...}).
 `stop --remove` also deletes the copy.
@@ -4918,8 +4922,11 @@ def command_run(args) -> int:
     if the_app is None:
         raise Usage("run needs --app APP: the app the copy is cloned from")
     result = {"schema": 1, "side": side.name, "from": str(the_app), "app": app_info(the_app), "plan": None,
-              "copy": None, "socket": None, "pid": None, "applied": {}, "errors": [], "edit_to_live_s": None}
+              "copy": None, "socket": None, "pid": None, "applied": {}, "errors": [], "edit_to_live_s": None,
+              "run_to_socket_s": None, "run_to_apply_complete_s": None}
     scratch = None
+    # Preparation can fail while an earlier try is still running. Only clean up a copy this run changed.
+    side_mutation_started = False
     golden_held = contextlib.ExitStack()  # the cached golden app's in-use lock, until the copy is made
     # A checkout's published web, looked up and fetched while the plan and side phases run (WebPrefetch).
     prefetch = WebPrefetch(prefetch_source_tree(args.source)) if sys.platform == "darwin" else None
@@ -4978,7 +4985,11 @@ def command_run(args) -> int:
                 if remake is None and layers in ([], ["web"]) and side.running_pid() is not None:
                     result["copy_kept_running"] = True
                 else:
-                    side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
+                    stop_errors = side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
+                    if stop_errors:
+                        raise LookError("could not stop existing copy: " + "; ".join(stop_errors))
+                    # A failed stop must preserve the record for retry, not trigger another stop.
+                    side_mutation_started = True
             if remake is None:
                 golden_held.close()
                 result["copy_reused"] = True
@@ -4986,9 +4997,11 @@ def command_run(args) -> int:
                 result["copy_reused"] = False
                 result["remade_because"] = remake
                 if side.exists():
+                    side_mutation_started = True
                     side.run("remove", "--keep-sign-in", timeout=300)
                 make = ["make", "--from", str(built_app or the_app), "--label", label]
                 try:
+                    side_mutation_started = True
                     side.run(*make, timeout=600)
                 finally:
                     golden_held.close()
@@ -5003,6 +5016,7 @@ def command_run(args) -> int:
                 owner_pid = None
             if owner_pid is not None and not 0 < owner_pid <= 2**31 - 1:
                 owner_pid = None
+            side_mutation_started = True
             side.remember(try_source=args.source, try_repo=str(repo), try_head=planned["head"],
                           try_fork=planned["fork"], try_from=str(the_app),
                           # A copy of a built app never passes for a clone of the golden one (reusable_copy).
@@ -5029,6 +5043,7 @@ def command_run(args) -> int:
                 pid = int(found.group(1))
                 named = side.socket()
                 sock = copy_socket(side, pid, named)
+                result["run_to_socket_s"] = round(time.monotonic() - began, 3)
             result.update(copy=str(side.app()), socket=sock, pid=pid)
             if handed is None:
                 handed = time.monotonic()
@@ -5037,14 +5052,17 @@ def command_run(args) -> int:
                     kept = side.state().get("web_applied") if result.get("copy_reused") else None
                     result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False,
                                                          kept=kept, prefetch=prefetch)
-            result["edit_to_live_s"] = round(time.monotonic() - handed, 3)
+            applied_at = time.monotonic()
+            result["edit_to_live_s"] = round(applied_at - handed, 3)
+            result["run_to_apply_complete_s"] = round(applied_at - began, 3)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         return emit(result, phases, began, EXIT_LOOKED)
     except (LookError, OSError, ValueError, subprocess.SubprocessError) as error:
         result["errors"].append(f"{type(error).__name__}: {str(error)[:error_chars(error)]}")
-        with phases("stop"):
-            result["errors"] += side.stop()
+        if side_mutation_started:
+            with phases("stop"):
+                result["errors"] += side.stop()
         if scratch is not None:
             shutil.rmtree(scratch, ignore_errors=True)
         return emit(result, phases, began, EXIT_FAILED)

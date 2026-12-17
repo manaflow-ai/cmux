@@ -136,6 +136,11 @@ var space = CGColorSpace(name: CGColorSpace.sRGB)!
 // The frame written last is held until the next changed frame, so a run of frames with no change adds to its delay.
 var pending: (flags: UInt8, transparent: UInt8, body: Data, delay: Int)?
 var written = 0
+// Frame indices make-gif-mem.sh has us treat as unreadable, to check their time is kept (MAKE_GIF_UNREADABLE=1,5,9).
+let unreadableForTest = Set((ProcessInfo.processInfo.environment["MAKE_GIF_UNREADABLE"] ?? "")
+    .split(separator: ",").compactMap { Int($0) })
+// Time of unreadable frames before the first written one, which that frame takes on.
+var unwritten = 0
 
 func flush() {
     guard let frame = pending else { return }
@@ -153,7 +158,12 @@ func flush() {
 for index in 0..<count {
     let ok: Bool = autoreleasepool {
         let time = CMTime(seconds: min(Double(index) / fps, max(0, seconds - 0.01)), preferredTimescale: 600)
-        guard let frame = try? generator.copyCGImage(at: time, actualTime: nil) else { return true }
+        guard !unreadableForTest.contains(index),
+              let frame = try? generator.copyCGImage(at: time, actualTime: nil) else {
+            // An unreadable frame keeps its time: the frame on screen stays up for it, so the GIF lasts as the clip.
+            if pending != nil { pending!.delay += delayCS } else { unwritten += delayCS }
+            return true
+        }
         if screenW == 0 {
             screenW = frame.width
             screenH = frame.height
@@ -185,7 +195,8 @@ for index in 0..<count {
         guard let part = drawn.cropping(to: rect),
               let blocks = imageBlocks(part, left: Int(rect.minX), top: Int(rect.minY)) else { return false }
         flush()
-        pending = (blocks.flags, blocks.transparent, blocks.body, delayCS)
+        pending = (blocks.flags, blocks.transparent, blocks.body, delayCS + unwritten)
+        unwritten = 0
         swap(&prev, &cur)
         written += 1
         return true

@@ -480,7 +480,7 @@ fn rs_group(index: [u8; 4], first: u64, lengths: &[usize], m: u8) -> (Vec<Vec<u8
         ciphertexts: sent.iter().map(|d| d[WG_DATA_HEADER..].to_vec()).collect(),
         priority: None,
     };
-    let parities = rs_parity_datagrams(&group, lengths.len() as u8, m, None);
+    let parities = rs_parity_datagrams(&group, lengths.len() as u8, m, None, usize::MAX);
     (sent, parities)
 }
 
@@ -918,9 +918,80 @@ fn a_keystrokes_parity_never_waits_for_the_pacer() {
     ultra.send_classified(&data([3, 3, 3, 3], 0, 1200, 1), Priority::Bulk);
     ultra.flush();
     ultra.send_classified(&data([3, 3, 3, 3], 1, 60, 2), Priority::Interactive);
-    assert_eq!(wire.lock().unwrap().len(), 4, "the bulk group closed when the keystroke came");
+    assert_eq!(wire.lock().unwrap().len(), 2, "the bulk group closed when the keystroke came");
     ultra.flush();
-    assert_eq!(wire.lock().unwrap().len(), 6, "and the keystroke's two parities left in its pass");
+    assert_eq!(wire.lock().unwrap().len(), 4, "and the keystroke's two parities left in its pass");
+}
+
+/// The repair bytes sent beside `data` bytes of bulk datagrams (1216 bytes each): every datagram on the
+/// wire that long or longer, less the data.
+fn bulk_repair_bytes(wire: &Wire, data: usize) -> usize {
+    wire.lock().unwrap().iter().map(Vec::len).filter(|len| *len >= 1200).sum::<usize>() - data
+}
+
+/// Measured on the pair (1.5 Mbit/s and 150 ms, 2026-12-15, #83915's verdict): an upload with
+/// repair on sent 5.07 MB of repair beside 3.57 MB of data, with nothing lost, and took 79.8 s
+/// for 27 s. A group holds consecutive datagrams of one class, so each datagram of another
+/// class that leaves between two of a transfer's (an ACK of what the peer sends, a keystroke)
+/// closes the transfer's group at one or two members, and a short group was sent two parities
+/// whatever its size: twice a lone datagram's bytes. A transfer's repair is now paid from what
+/// its data earned: half its bytes, however its groups are cut.
+#[test]
+fn a_transfer_cut_into_short_groups_sends_repair_for_half_its_bytes_at_most() {
+    for between in [1, 2, 3] {
+        let (mut ultra, wire) = repairing();
+        ultra.hold_bulk(true);
+        let (mut counter, mut data) = (0, 0);
+        for _ in 0..200 {
+            for _ in 0..between {
+                ultra.send_classified(&data_of(counter, 1200), Priority::Bulk);
+                counter += 1;
+                data += 1216;
+            }
+            // The ACK of the peer's data, or a keystroke, in the same pass.
+            ultra.send_classified(&data_of(counter, 60), Priority::Interactive);
+            counter += 1;
+            ultra.flush();
+        }
+        let repair = bulk_repair_bytes(&wire, data);
+        assert!(
+            repair * 2 <= data + 2 * 1216,
+            "{between} between: {repair} repair bytes beside {data} of data"
+        );
+        assert!(repair * 3 >= data, "{between} between: only {repair} repair bytes for {data}");
+    }
+}
+
+/// A transfer that fills its groups pays what it did: two parities per four datagrams.
+#[test]
+fn a_transfer_in_full_groups_still_sends_two_parities_per_four() {
+    let (mut ultra, wire) = repairing();
+    ultra.hold_bulk(true);
+    for counter in 0..400 {
+        ultra.send_classified(&data_of(counter, 1200), Priority::Bulk);
+        ultra.flush();
+    }
+    assert_eq!(ultra.counters.snapshot().parity_sent, 200);
+    assert_eq!(bulk_repair_bytes(&wire, 400 * 1216), 200 * 1216);
+}
+
+/// Input's repair is not paid from a budget: each keystroke's group gets its parities in its
+/// pass, however many transfers' datagrams leave between.
+#[test]
+fn keystrokes_between_a_transfers_datagrams_keep_their_two_parities_each() {
+    let (mut ultra, wire) = repairing();
+    ultra.hold_bulk(true);
+    for round in 0..100 {
+        ultra.send_classified(&data_of(round * 2, 1200), Priority::Bulk);
+        ultra.send_classified(&data_of(round * 2 + 1, 60), Priority::Interactive);
+        ultra.flush();
+    }
+    let small = wire.lock().unwrap().iter().filter(|datagram| datagram.len() < 1200).count();
+    assert_eq!(small, 300, "a hundred keystrokes and two parities each");
+}
+
+fn data_of(counter: u64, len: usize) -> Vec<u8> {
+    data([3, 3, 3, 3], counter, len, 1)
 }
 
 /// A host watching the repair state sees each turn of Auto with its cause and the tunnel's

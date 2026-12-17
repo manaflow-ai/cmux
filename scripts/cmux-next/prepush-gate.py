@@ -5360,43 +5360,64 @@ def start_watchdog(limit: float) -> None:
     timer.start()
 
 
-GATE_LIMIT_MAX_SECONDS = 3600.0  # the most a loaded Mac's gate gets; past it the push goes through another Mac
+GATE_LIMIT_MAX_SECONDS = 3600.0  # the most a busy Mac's gate gets; past it the push goes through another Mac
+BUSY_CPU_PCT = 90.0  # CPU % busy at or past which a host is busy and a check's limit stretches
+BUSY_STRETCH = 10.0  # how much longer a check gets on a busy host
 
 
-def loaded_limit(base: float, load: float, cpus: int) -> float:
-    """BASE on a Mac with a free core, and BASE times the runnable processes per core on a loaded one, up to
-    GATE_LIMIT_MAX_SECONDS. The limit is there to refuse a hang, and a check that shares each core with LOAD/CPUS
-    others is slow, not hung: on 2026-11-10 (load average 300-770 on 18 cores) every push's gate ran to 600 s and
-    was refused with nothing wrong in it, while the same push's gate took 8 s on an idle Mac."""
-    if cpus <= 0 or load <= cpus:
+def loaded_limit(base: float, cpu_busy_pct: float | None) -> float:
+    """BASE on a host with CPU to spare, and BASE times BUSY_STRETCH on one at BUSY_CPU_PCT % busy or more, up to
+    GATE_LIMIT_MAX_SECONDS. The limit is there to refuse a hang, and a check sharing every core is slow, not hung:
+    on 2026-11-10 (every one of 18 cores busy) every push's gate ran to 600 s and was refused with nothing wrong in
+    it, while the same push's gate took 8 s on an idle Mac. Measured CPU, never a load average: Leo, 2026-12-16:
+    "\"load \" is meaningless we cant keep doing load"."""
+    if cpu_busy_pct is None or cpu_busy_pct < BUSY_CPU_PCT:
         return base
-    return max(base, min(base * load / cpus, GATE_LIMIT_MAX_SECONDS))
+    return max(base, min(base * BUSY_STRETCH, GATE_LIMIT_MAX_SECONDS))
+
+
+_CPU_BUSY: list = []
+
+
+def cpu_busy_pct() -> float | None:
+    """This host's CPU % busy, read once a process (a gate runs minutes; its checks ask often): Linux /proc/stat over
+    0.2 s (I/O wait counts idle), macOS the processes' CPU % (`ps`) over the cores. None when unread."""
+    if _CPU_BUSY:
+        return _CPU_BUSY[0]
+    got = None
+    try:
+        def ticks():
+            with open("/proc/stat", encoding="ascii") as f:
+                v = [int(x) for x in f.readline().split()[1:9]]
+            return sum(v), v[3] + v[4]
+        (t1, i1), _, (t2, i2) = ticks(), time.sleep(0.2), ticks()
+        got = round(100.0 * (1 - (i2 - i1) / (t2 - t1)), 1) if t2 > t1 else None
+    except (OSError, ValueError, IndexError):
+        try:
+            out = subprocess.run(["ps", "-A", "-o", "%cpu="], capture_output=True, text=True, timeout=10).stdout
+            got = round(min(100.0, sum(float(x) for x in out.split()) / (os.cpu_count() or 1)), 1)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            got = None
+    _CPU_BUSY.append(got)
+    return got
 
 
 def loaded_timeout(seconds: float) -> float:
-    """One check's SECONDS for this host's load (loaded_limit), so a check refuses a hang, not a busy host: on
-    2026-11-17 a 2-core lane VM at load 26 took 133 s of wall time for the single-host fallback checker's 30 s of
-    CPU, past run()'s fixed 120 s, and refused three pushes in a row with nothing wrong in them."""
-    try:
-        load = os.getloadavg()[0]
-    except OSError:
-        return seconds
-    return loaded_limit(seconds, load, os.cpu_count() or 1)
+    """One check's SECONDS for this host's CPU (loaded_limit), so a check refuses a hang, not a busy host: on
+    2026-11-17 a 2-core lane VM with both cores busy took 133 s of wall time for the single-host fallback checker's
+    30 s of CPU, past run()'s fixed 120 s, and refused three pushes in a row with nothing wrong in them."""
+    return loaded_limit(seconds, cpu_busy_pct())
 
 
 def gate_limit() -> float:
-    """CMUX_NEXT_GATE_LIMIT_SECONDS as given (a set limit is never scaled), else GATE_LIMIT_SECONDS for this load."""
+    """CMUX_NEXT_GATE_LIMIT_SECONDS as given (a set limit is never scaled), else GATE_LIMIT_SECONDS for this CPU."""
     raw = os.environ.get("CMUX_NEXT_GATE_LIMIT_SECONDS", "").strip()
     try:
         if raw:
             return float(raw)
     except ValueError:
         pass
-    try:
-        load = os.getloadavg()[0]
-    except OSError:
-        return GATE_LIMIT_SECONDS
-    return loaded_limit(GATE_LIMIT_SECONDS, load, os.cpu_count() or 1)
+    return loaded_limit(GATE_LIMIT_SECONDS, cpu_busy_pct())
 
 
 # The gate's scratch: the base and head trees it checks out (about 200 MB a run) in the temp dir. A `with
