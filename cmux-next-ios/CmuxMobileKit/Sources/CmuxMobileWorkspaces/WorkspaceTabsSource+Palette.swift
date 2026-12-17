@@ -178,10 +178,10 @@ extension WorkspaceTabsSource {
             return
         }
         guard let destination = store.workspace(id: workspaceID) else {
-            return show("That workspace is no longer listed.")
+            return show(String(localized: "mobile.workspaces.toast.workspaceNotListed", defaultValue: "That workspace is no longer listed.", bundle: .module))
         }
         store.requestOpen(tabID: tabID, in: destination.id)
-        guard let openWorkspace else { return show("Open \(destination.title) from Workspaces.", symbol: ToastSymbol.info) }
+        guard let openWorkspace else { return show(String(localized: "mobile.workspaces.toast.openFromWorkspaces", defaultValue: "Open \(destination.title) from Workspaces.", bundle: .module), symbol: ToastSymbol.info) }
         openWorkspace(destination)
     }
 

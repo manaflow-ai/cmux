@@ -154,7 +154,7 @@ extension WorkspaceTabsSource {
 
     public func equalizeSplits() async {
         await onMac(.fixed(.equalizeSplits)) { backend, workspace in
-            if try await backend.equalizeSplits(in: workspace) == 0 { show("The splits are already equal.", symbol: ToastSymbol.info) }
+            if try await backend.equalizeSplits(in: workspace) == 0 { show(String(localized: "mobile.workspaces.toast.splitsEqual", defaultValue: "The splits are already equal.", bundle: .module), symbol: ToastSymbol.info) }
         }
     }
 
@@ -165,7 +165,7 @@ extension WorkspaceTabsSource {
         await onMac(.fixed(.undoLayoutChange)) { backend, workspace in
             switch try await backend.undoLayout(in: workspace, confirming: confirmation) {
             case .undone:
-                show("Undid the last layout change.", symbol: ToastSymbol.done)
+                show(String(localized: "mobile.workspaces.toast.undidLayout", defaultValue: "Undid the last layout change.", bundle: .module), symbol: ToastSymbol.done)
             case .needsConfirmation(let question):
                 pendingLayoutUndo = question
             }
@@ -202,7 +202,7 @@ extension WorkspaceTabsSource {
         let title = self.title(of: pane)
         await onMac(.move(title: title)) { backend, workspace in
             let created = try await backend.movePaneToNewWorkspace(pane.id, in: workspace)
-            show("Moved \(title) to \(created.title).", symbol: ToastSymbol.done)
+            show(String(localized: "mobile.workspaces.toast.moved", defaultValue: "Moved \(title) to \(created.title).", bundle: .module), symbol: ToastSymbol.done)
             CmuxMobileTheme.standard.haptics.success()
         }
     }
@@ -232,7 +232,8 @@ extension WorkspaceTabsSource {
                 openedTab = copy.id
             } else {
                 let landed = store.workspaces.first { ws in ws.macID == workspace.macID && ws.tabStubs.contains { $0.id == copy.id } }
-                show("Forked \(tab.title) to \(landed?.title ?? "a new workspace").", symbol: ToastSymbol.done)
+                show(landed.map { String(localized: "mobile.workspaces.toast.forked", defaultValue: "Forked \(tab.title) to \($0.title).", bundle: .module) }
+                     ?? String(localized: "mobile.workspaces.toast.forkedToNew", defaultValue: "Forked \(tab.title) to a new workspace.", bundle: .module), symbol: ToastSymbol.done)
                 CmuxMobileTheme.standard.haptics.success()
             }
         }

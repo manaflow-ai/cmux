@@ -819,7 +819,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         closingHere.insert(id)
         defer { closingHere.remove(id) }
         guard let creator else {
-            show("Connect to \(macName) first.")
+            show(String(localized: "mobile.workspaces.toast.connectFirst", defaultValue: "Connect to \(macName) first.", bundle: .module))
             CmuxMobileTheme.standard.haptics.error()
             return false
         }
@@ -1001,6 +1001,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
     public var notice: String? { nil }
     public func clearNotice() { toastText = nil }
 
+    /// The catalog every toast line comes from (tests read its German table).
+    static var catalogBundle: Bundle { .module }
+
     /// `symbol`: ``ToastSymbol/warning`` unless the line reports something done or a plain fact.
     func show(_ text: String, symbol: String = ToastSymbol.warning) {
         toastSymbol = symbol
@@ -1016,7 +1019,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// gesture captures). Never a refusal: a refused tab shows no toast (I37).
     func showDemoToast() {
         toastSymbol = ToastSymbol.done
-        toastText = "Opened in a new tab."
+        toastText = String(localized: "mobile.workspaces.toast.openedNewTab", defaultValue: "Opened in a new tab.", bundle: .module)
     }
     #endif
 
@@ -1048,7 +1051,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         guard let workspace, let creator,
               let reason = creator.backend.unavailableTabKinds(on: workspace.macID).first(where: { $0.kind.family == kind.family })?.reason
         else {
-            show("\(option.title) isn't available on \(macName) right now.")
+            show(String(localized: "mobile.workspaces.toast.kindUnavailable", defaultValue: "\(option.title) isn't available on \(macName) right now.", bundle: .module))
             return
         }
         show(named(reason))
@@ -1124,7 +1127,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     /// The toast a request gets while `pending` opens: one tab at a time (full verify D8).
-    static func stillOpening(_ pending: String) -> String { "Still opening \(pending). Try again once it's open." }
+    static func stillOpening(_ pending: String) -> String {
+        String(localized: "mobile.workspaces.toast.stillOpening", defaultValue: "Still opening \(pending). Try again once it's open.", bundle: .module)
+    }
     /// A tab the Mac just created and this phone made active: the screen leaves the
     /// grid for it, then clears this.
     public var openedTab: TabsKitTab.ID?
@@ -1339,7 +1344,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     func openLinkTab(_ request: RemoteBrowserOpenTab, from tabID: String) async -> String? {
         guard let workspace, let creator, let tab = workspaceTab(tabID) else { return nil }
         guard let url = URL(string: request.url) else {
-            show("This link can't open in a new tab.")
+            show(String(localized: "mobile.workspaces.toast.linkNoNewTab", defaultValue: "This link can't open in a new tab.", bundle: .module))
             return nil
         }
         tabsLog.info("link tab \(request.disposition.rawValue, privacy: .public) from \(tabID, privacy: .public)")
@@ -1354,7 +1359,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if !streamed.isLive, browsers[opened.id] == nil { browsers[opened.id] = BrowserTabModel(url: opened.url) }
             if streamed.isLive { placeNewBrowserTab(opened, announce: !request.opensInBackground) }
             if request.opensInBackground {
-                show("Opened in a new tab.", symbol: ToastSymbol.done)
+                show(String(localized: "mobile.workspaces.toast.openedNewTab", defaultValue: "Opened in a new tab.", bundle: .module), symbol: ToastSymbol.done)
             } else {
                 activate(opened.id)
                 openedTab = opened.id
@@ -2005,7 +2010,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         // this iPhone open tabs): Safari, never nothing. A file is only on the Mac: it says so.
         guard canEditTabs, let workspace, let creator, let tab = workspaceTab(id) else {
             if url.isFileURL {
-                show("Connect to \(macName) to open \(url.lastPathComponent).")
+                show(String(localized: "mobile.workspaces.toast.connectToOpen", defaultValue: "Connect to \(macName) to open \(url.lastPathComponent).", bundle: .module))
             } else {
                 await openOnPhone(url)
             }
@@ -2139,9 +2144,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
     public func move(_ id: TabsKitTab.ID, to destinationID: String?) async {
         movingTab = nil
         guard let workspace, let creator, let tab = workspaceTab(id) else { return }
-        if workspace.isHome, destinationID == nil { return show("Home's tabs stay in Home.") }
+        if workspace.isHome, destinationID == nil { return show(String(localized: "mobile.workspaces.toast.homeTabsStay", defaultValue: "Home's tabs stay in Home.", bundle: .module)) }
         let destination = destinationID.flatMap { store.workspace(id: $0) }
-        if destinationID != nil, destination == nil { return show("That workspace is no longer on \(macName).") }
+        if destinationID != nil, destination == nil { return show(String(localized: "mobile.workspaces.toast.workspaceGone", defaultValue: "That workspace is no longer on \(macName).", bundle: .module)) }
         // The Mac's events for it can come before its answer: this phone's own, nothing to say.
         closingHere.insert(id)
         defer { closingHere.remove(id) }
@@ -2156,7 +2161,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             }
             surfaces[id] = nil
             if selectedTabID == id { selectedTabID = next?.id }
-            show("Moved \(tab.title) to \(landed?.title ?? destination?.title ?? "a new workspace").", symbol: ToastSymbol.done)
+            show((landed?.title ?? destination?.title).map { String(localized: "mobile.workspaces.toast.moved", defaultValue: "Moved \(tab.title) to \($0).", bundle: .module) }
+                 ?? String(localized: "mobile.workspaces.toast.movedToNew", defaultValue: "Moved \(tab.title) to a new workspace.", bundle: .module), symbol: ToastSymbol.done)
             CmuxMobileTheme.standard.haptics.success()
             if self.workspace?.tabs.isEmpty ?? true { exitOnce() }
         } catch let error as WorkspaceCreationError where error.isForPerson {
@@ -2208,11 +2214,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
             }
             if case .moveToWorkspace(let destination) = edit, let group = tab.group {
                 route = nil
-                show("Moved \(group.displayName) to \(store.workspace(id: destination)?.title ?? "the workspace").", symbol: ToastSymbol.done)
+                show(store.workspace(id: destination).map { String(localized: "mobile.workspaces.toast.moved", defaultValue: "Moved \(group.displayName) to \($0.title).", bundle: .module) }
+                     ?? String(localized: "mobile.workspaces.toast.movedToWorkspace", defaultValue: "Moved \(group.displayName) to the workspace.", bundle: .module), symbol: ToastSymbol.done)
                 CmuxMobileTheme.standard.haptics.success()
             } else if edit == .moveToNewWorkspace, let group = tab.group {
                 route = nil
-                show("Moved \(group.displayName) to a new workspace.", symbol: ToastSymbol.done)
+                show(String(localized: "mobile.workspaces.toast.movedToNew", defaultValue: "Moved \(group.displayName) to a new workspace.", bundle: .module), symbol: ToastSymbol.done)
                 CmuxMobileTheme.standard.haptics.success()
             }
         } catch {
@@ -2301,7 +2308,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     func askForkDestination(_ id: TabsKitTab.ID) {
         guard let tab = workspaceTab(id), tab.kind == .agent else { return }
         guard canEditTabs else {
-            show("Connect to \(macName) first.")
+            show(String(localized: "mobile.workspaces.toast.connectFirst", defaultValue: "Connect to \(macName) first.", bundle: .module))
             return
         }
         forkingTab = tab
@@ -2383,7 +2390,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     public func editAndResend(_ id: TabsKitTab.ID, through seq: Int, prompt: String) async -> Bool {
         guard let workspace, let creator, let tab = workspaceTab(id), tab.kind == .agent else { return false }
         guard pendingTabTitle == nil else {
-            show(named("Another tab is opening. Try again in a moment."))
+            show(String(localized: "mobile.workspaces.toast.anotherTabOpening", defaultValue: "Another tab is opening. Try again in a moment.", bundle: .module))
             return false
         }
         pendingTabTitle = "Fork"

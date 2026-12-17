@@ -210,7 +210,7 @@ extension WorkspaceTabsSource {
             CmuxMobileTheme.standard.haptics.selection()
         case .revealTerminal(let harness, let session):
             guard let found = terminalTab(running: session, harness: harness, on: workspace.macID) else {
-                show("The terminal running this chat closed.")
+                show(String(localized: "mobile.workspaces.toast.terminalChatClosed", defaultValue: "The terminal running this chat closed.", bundle: .module))
                 return
             }
             let (home, running) = found
@@ -220,7 +220,7 @@ extension WorkspaceTabsSource {
             } else {
                 // Another workspace: it opens on that terminal next time it shows.
                 store.requestOpen(tabID: running.id, in: home.id)
-                show("The terminal running this chat is in \u{201C}\(home.title)\u{201D}.", symbol: ToastSymbol.info)
+                show(String(localized: "mobile.workspaces.toast.terminalChatIn", defaultValue: "The terminal running this chat is in \u{201C}\(home.title)\u{201D}.", bundle: .module), symbol: ToastSymbol.info)
             }
         }
     }
