@@ -11,7 +11,6 @@ import CmuxNextDaemon
 import CmuxNextHomeEngine
 import CmuxNextHomeModel
 import CmuxNextLayout
-import CmuxNextUpdater
 import CmuxNextWakeups
 import CmuxNextWindowRules
 import Observation
@@ -213,19 +212,7 @@ final class WindowManager {
         defer {
             finishRestoreIfNeeded(); WindowActivation.finishRelaunchToFront(window: nil, ordersWindowsIn: false, noActivate: services.environment.noActivate, stageZeroActive: stageZeroActive?() == true)
             services.notifications.feedDriver?.run() // feed handoff waited for incognito classification (#31210)
-            restoreClosed.restoreEnded(in: registry.value, applied: services.daemon.store.appliedSequence) { self.services.workspace(id: $0) != nil }
-            if let arrival = UpdateHandoffArrival.current { arrival.readPanes(of: services) // an update hand-off's new copy: ready, then `shown` once every pane drew
-                let phase = switch restorePhase { case .restoring: "restoring"; case .waitingLaunch: "waiting_launch"; case .restored: "restored"; case .gaveUp: "gave_up" }
-                let windows = controllers.count, reveal = services.launchReveal
-                // A Home still drawing its first page holds the ready (at most its reveal deadline): the old copy's
-                // window stays until the new one shows Home's page, never an empty Home (RFD 0082).
-                if reveal.isHeld(.home) {
-                    DebugTimings.markLaunch("handoff.ready_waits_home")
-                    reveal.whenReady(.home, orAfter: .milliseconds(1500)) { arrival.restoreEnded(phase: phase, windows: windows) }
-                } else {
-                    arrival.restoreEnded(phase: phase, windows: windows)
-                }
-            }
+            restoreClosed.restoreEnded(in: registry.value, applied: services.daemon.store.appliedSequence) { self.services.workspace(id: $0) != nil }; UpdateHandoffLaunch.restoreEnded(self) // an update hand-off's new copy (RFD 0082)
         }
         // A stale launch snapshot (WindowRules+Launch) is dropped; on a live shown workspace only after the saved windows load (WindowRules+LaunchKeep).
         let isLive = { (id: String) in self.services.machines.workspace(id: id) != nil }; var stale: (id: String, state: WindowState)?
@@ -418,7 +405,7 @@ final class WindowManager {
         let controller = WindowController(state: state, services: services, frame: frame); DebugTimings.markLaunch("window.init_done")
         controller.window?.animationBehavior = Motion.panes.windowOpenBehavior(restoring: restoresSession(window.id)) // REOPEN-F2: a restore shows in place; a new window opens like one (#38128)
         DebugTimings.markLaunch("window.animation_set"); let sidebar = state.sidebarWidth == nil && window.id == launchWindowID ? cached?.sidebar : nil // a record's sidebar always wins
-        controller.sidebar.restore(width: state.sidebarWidth ?? sidebar?.width, hidden: sidebar?.collapsed ?? state.sidebarHidden); DebugTimings.markLaunch("window.sidebar_restored"); if let rows = cached?.sidebar, restoring || !restored { controller.sidebar.container.sidebarView.restoreLaunchLayout(rows) } // rows at drawn heights, open folds, scroll (SidebarView+LaunchLayout)
+        controller.sidebar.restore(width: state.sidebarWidth ?? sidebar?.width, hidden: sidebar?.collapsed ?? state.sidebarHidden); DebugTimings.markLaunch("window.sidebar_restored"); if let rows = cached?.sidebar, restoring || !restored { rows.restore(in: controller.sidebar.container.sidebarView) } // rows at drawn heights, open folds, scroll (SidebarLaunchLayout)
         if registry.value.isIncognito(window.id) { controller.showIncognitoBadge() }
         services.dragSession.installWorkspaceHandoff(on: controller); DebugTimings.markLaunch("window.handoff_installed")
         controllers.append(controller)

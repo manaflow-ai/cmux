@@ -23,8 +23,6 @@ final class CEFRuntime {
         case shutDown
     }
 
-    /// An update hand-off's old copy still holds the profile until this ends (``CEFSecondCopy/waitForProfile(_:)``).
-    static var profileFree: Task<Void, Never>?
     var state: State = .idle, refusedAsSecondCopy = false  // the latter: `CEFSecondCopy`, whatever language `state` says it in
     private(set) var shim: CEFShimLibrary?
     /// Whether first-party pages serve the live web loop (``setLivePages(_:)``), kept until the shim loads.
@@ -414,12 +412,10 @@ final class CEFRuntime {
                                           environment: ProcessInfo.processInfo.environment)
     }
 
-    /// Starts CEF for the first tab without blocking the main thread on the
-    /// library load: `dlopen` of the shim and the 367 MiB framework (seconds
-    /// on a cold disk or after a rebuild, when the code signature is checked
-    /// again) runs on a background thread. Only `CefInitialize`, which Chromium
-    /// requires on the main thread, runs here. Idempotent; concurrent callers
-    /// share one load.
+    /// Starts CEF for the first tab without blocking the main thread on the library load: `dlopen` of the shim and the
+    /// 367 MiB framework (seconds on a cold disk or after a rebuild, when the code signature is checked again) runs on
+    /// a background thread. Only `CefInitialize`, which Chromium requires on the main thread, runs here. Idempotent;
+    /// concurrent callers share one load.
     /// `trigger` names why CEF starts (`tab`, or a warm start reason).
     func start(
         layout candidate: CEFRuntimeLayout? = CEFRuntimeLayout.locate(),
@@ -428,12 +424,7 @@ final class CEFRuntime {
     ) async throws(BrowserEngineError) {
         if let error = startError() { throw error }
         if state == .ready { return }
-        if let free = Self.profileFree {
-            await free.value
-            Self.profileFree = nil
-            if let error = startError() { throw error }
-            if state == .ready { return }
-        }
+        if await CEFSecondCopy.waitedForProfile() { return try await start(layout: candidate, environment: environment, trigger: trigger) } // checks again
         let task: Task<Result<CEFLoadedLibrary, BootError>, Never>
         if let loadTask {
             task = loadTask
@@ -468,7 +459,7 @@ final class CEFRuntime {
     /// initializing CEF, so a later first tab skips the load. For a moment
     /// that predicts a Chromium tab (the "+" menu or palette entry opening).
     func preload(layout candidate: CEFRuntimeLayout? = CEFRuntimeLayout.locate()) {
-        guard state == .idle, loadTask == nil, Self.profileFree == nil else { return }
+        guard state == .idle, loadTask == nil, CEFSecondCopy.profileFree == nil else { return }
         state = .loading
         preloaded = true
         let task = newLoadTask(candidate, priority: .utility)

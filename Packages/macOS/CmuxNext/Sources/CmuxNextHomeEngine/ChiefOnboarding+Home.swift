@@ -80,7 +80,7 @@ extension ChiefOnboarding {
                 // A chat not listed yet (its row or participants still loading) may be the empty Chief chat whose card is
                 // still to come: the launch keeps Home held for it, so the reveal never shows an empty pane (RFD 0082).
                 let listed = store.rows.contains { $0.summary.id == id && !$0.summary.participants.isEmpty }
-                if Self.launchSettles(decided: decided, chatListed: listed) { transcript.launchArrived(.chief) }
+                if Self.launchSettles(decided: decided, chatListed: listed) { transcript.launchHold.arrived(.chief) }
                 // The daemon may not have answered when the chat opened (app launch): read again as the step shows.
                 let harnessShows = spot == .shows && seen?.state?.step == .harness
                 if harnessShows, !onHarness { chief?.readSetups() }

@@ -173,17 +173,10 @@ public final class HomeNativeTranscriptView: NSView {
     public var onHideSwitchKeys: () -> Void = {}
     /// The Switching card's Keyboard Shortcuts… button (the Mission Control note).
     public var onOpenKeyboardShortcutSettings: () -> Void = {}
-    /// The host is still loading the conversation's first page: the
-    /// first-run panel waits, so a Chief conversation with history never
-    /// flashes it before its messages arrive (stability rule).
+    /// The host is still loading the conversation's first page: the first-run panel waits, so a Chief
+    /// conversation with history never flashes it before its messages arrive (stability rule).
     public var holdsFirstRun = false { didSet { if holdsFirstRun != oldValue { updateFirstRun() } } }
-    /// A launch holds this Home behind its still (``LaunchReveal``) until the host marks it ready: Meet Chief, placed
-    /// meanwhile, is already in its place when the still drops, so it shows at once rather than rising in from clear
-    /// under a revealed window (RFD 0082: an update relaunch drew an empty Home for the card's fade).
-    public internal(set) var holdsLaunchReveal = false
-    /// What a held launch still waits for before this Home may show, and what shows it (``holdLaunchReveal``).
-    var launchWaits: Set<HomeLaunchWait> = [], launchReady: () -> Void = {}
-
+    public let launchHold = HomeLaunchHold() // a launch's hold on this Home (RFD 0082)
     /// Chief welcomes the person in the chat itself (`ChiefWelcome`: its typing dots, then its
     /// messages as iMessage bubbles), so the first-run panel (hero, rows and starter buttons) stays
     /// hidden on that empty conversation (user, 2026-10-30: reuse the iMessage code).

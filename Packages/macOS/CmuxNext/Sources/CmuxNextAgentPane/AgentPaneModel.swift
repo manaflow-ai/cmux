@@ -127,12 +127,9 @@ public final class AgentPaneModel {
     /// Cloud VM behind Labs and answers the page's reply (the receipt, or a typed refusal). Nil: no
     /// sandboxes in this app. `incognito` is ``sendIsIncognito``'s answer as the send was issued.
     @ObservationIgnored public var onSandboxRun: (@MainActor (_ task: String, _ agent: String?, _ key: String, _ incognito: Bool) async -> [String: Any])?
-    /// Whether this pane's tab is in an incognito window now, as the App knows it. Read when a
-    /// Sandboxed send is issued, before its send line drains: the tab may close during that wait
-    /// (#31109). Nil: taken as incognito. It also gates the chat's kept copy and render seed
-    /// (AgentPaneView `keepsSnapshots`): the App's tab store sets it for every pane it makes. From
-    /// Cloud v1's removal (#76577) to 2026-12-10 nothing set it, every chat counted as incognito, and a
-    /// relaunch drew no rows in its first frame.
+    /// Whether this pane's tab is in an incognito window now, as the App knows it (its tab store sets it for every pane). Read
+    /// when a Sandboxed send is issued, before its send line drains: the tab may close during that wait (#31109). Nil: taken as
+    /// incognito; it also gates the chat's kept copy and render seed (AgentPaneView `keepsSnapshots`; unset #76577 to 2026-12-10).
     @ObservationIgnored public var sendIsIncognito: (@MainActor () -> Bool)?
     /// The local folder the person picked (`workspace.useFolder`) or chose (`workspace.chooseFolder`)
     /// on this pane, if any.

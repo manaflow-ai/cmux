@@ -73,8 +73,8 @@ public final class UpdateWindowHandoff {
         updater.hidesForRelaunch = { _ = self.hide() }
         updater.installAbandoned = { self.restore() }
         updater.picturesAtClick = { self.clicked() }
-        updater.savesBeforeBeside = { self.saveBeforeBeside(then: $0) }
-        updater.hasUnsavedDocuments = { !self.unsaved.unsaved().isEmpty }
+        updater.beside.savesBeforeBeside = { self.saveBeforeBeside(then: $0) }
+        updater.beside.hasUnsavedDocuments = { !self.unsaved.unsaved().isEmpty }
     }
 
     /// Restart to Update was clicked: the pages on screen are pictured now, so the windows need not wait on screen
@@ -85,7 +85,7 @@ public final class UpdateWindowHandoff {
         clickSave = (Task { await save() }, ContinuousClock.now)
     }
 
-    /// A relaunch beside this copy (``UpdaterService/relaunchInstalled(_:)``): the installed build reads the pages'
+    /// A relaunch beside this copy (``UpdateBesideRelaunch/relaunchInstalled(_:environment:)``): the installed build reads the pages'
     /// pictures as it launches and draws each over its pane until that pane's live page paints, and its Chromium starts
     /// only once this copy has exited. So it opens (`open`) once the click's save of the pages on screen ended (the
     /// relaunch's ``clicked()``, when it is fresh, else one started here), or at ``saveLimit``: opened earlier, it read the

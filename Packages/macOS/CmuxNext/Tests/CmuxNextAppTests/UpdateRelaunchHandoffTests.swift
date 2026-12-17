@@ -137,7 +137,7 @@ import Testing
         handoff.pausesPictures = { paused += 1 }
         handoff.attach(to: updater)
         updater.picturesAtClick?()
-        updater.savesBeforeBeside?({ opened += 1 })
+        updater.beside.savesBeforeBeside?({ opened += 1 })
         for _ in 0..<20 { await Task.yield() }
         #expect(opened == 0, "the installed build opened before the pages' pictures were saved")
         #expect(paused == 1, "the running picture saver kept writing while the relaunch's save ran")
@@ -158,7 +158,7 @@ import Testing
         var saves = 0, opened = 0
         handoff.savesBeforeLeaving = { saves += 1; for await _ in gate { break } }
         handoff.attach(to: updater)
-        updater.savesBeforeBeside?({ opened += 1 })
+        updater.beside.savesBeforeBeside?({ opened += 1 })
         for _ in 0..<20 { await Task.yield() }
         #expect(saves == 1)
         #expect(opened == 0, "the installed build opened before the pages' pictures were saved")
@@ -175,7 +175,7 @@ import Testing
         let handoff = UpdateWindowHandoff(unsaved: QuitUnsavedRegistry())
         handoff.attach(to: updater)
         var opened = 0
-        updater.savesBeforeBeside?({ opened += 1 })
+        updater.beside.savesBeforeBeside?({ opened += 1 })
         #expect(opened == 1)
     }
 }

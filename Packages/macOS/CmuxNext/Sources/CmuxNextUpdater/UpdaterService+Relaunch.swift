@@ -25,7 +25,7 @@ extension UpdaterService {
             self.automaticInstallInFlight = false
             self.installingBuild = installed.build
             self.onNextQuitRefused? { [weak self] in self?.abandonInstall() }
-            self.relaunchInstalled(relaunch)
+            self.beside.relaunchInstalled(relaunch)
         }
         let fields: [String: UpdateAnswerField] = [
             "relaunching": .bool(true), "running_build": .string(running),
@@ -47,7 +47,7 @@ extension UpdaterService {
         installingBuild = identity.build
         onNextQuitRefused? { [weak self] in self?.abandonInstall() }
         _ = whatsNew.debugPretendUpdated(from: "0.0.1")
-        relaunchInstalled(relaunch)
+        beside.relaunchInstalled(relaunch)
         return true
     }
 }

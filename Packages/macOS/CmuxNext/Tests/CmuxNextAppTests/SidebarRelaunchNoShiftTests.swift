@@ -52,7 +52,7 @@ import Testing
         let sidebar = SidebarView(model: model, design: DesignSettings())
         sidebar.list.pointerIsOverList = { _ in false }
         sidebar.list.launch.counts = { true }
-        if let cached { sidebar.restoreLaunchLayout(cached) }
+        if let cached { SidebarLaunchLayout.restore(cached, in: sidebar) }
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 260, height: 700), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -81,7 +81,7 @@ import Testing
         clip.setBoundsOrigin(NSPoint(x: 0, y: 900))
         h.sidebar.scrollView.reflectScrolledClipView(clip)
         h.sidebar.layoutSubtreeIfNeeded()
-        return (frames(h), scrollY(h), h.sidebar.layoutCacheSidebar(width: 260, collapsed: false))
+        return (frames(h), scrollY(h), SidebarLaunchLayout.capture(h.sidebar, width: 260, collapsed: false))
     }
 
     /// Live rows arrive: the stale rows turn live in place.
@@ -146,7 +146,7 @@ import Testing
                      SidebarDoneFoldID(section: .custom("c"), group: nil, kind: .settled, folder: "/src")]
         for fold in folds { #expect(SidebarDoneFoldID(cacheKey: fold.cacheKey) == fold) }
         let model = SidebarModel(sections: Self.sections([]), activeWorkspaceID: nil)
-        model.restoreLaunchLayout(rowHeights: [], openFolds: ["d" + folds[0].cacheKey, "s" + SidebarDoneFoldID.projects.cacheKey])
+        SidebarLaunchLayout.restore(model, rowHeights: [], openFolds: ["d" + folds[0].cacheKey, "s" + SidebarDoneFoldID.projects.cacheKey])
         #expect(model.openDoneFolds == [folds[0]])
         #expect(model.openShowMore == [.projects])
     }

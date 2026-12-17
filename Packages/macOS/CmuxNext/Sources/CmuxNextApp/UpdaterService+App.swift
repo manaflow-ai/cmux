@@ -28,7 +28,7 @@ extension UpdaterService {
         // restore held invisible while these stay on screen, no afterimage. `CMUX_NEXT_UPDATE_HANDOFF=0`, or a hand-off that cannot run
         // or times out, is the plain quit and relaunch: the windows leave as the quit starts; a failed install brings them back (`UpdateWindowHandoff`).
         let handoff = UpdateWindowHandoff(unsaved: services.quitUnsaved)
-        relaunchesBeside = true
+        beside.relaunchesBeside = true
         willRelaunch = { [weak services] in services?.quit.origins.record(.explicit(.keep)); services?.windows.keepsOrder = true; services?.windows.captureGeometry(); services?.windows.recordSaver.layoutCache.flushNow(force: true) }
         handoff.savesBeforeLeaving = { [weak services] in if let services { await services.windows.recordSaver.launchRecord.flush(); services.windows.recordSaver.launchImages.windowsChanged(); await services.windows.recordSaver.launchImages.captureForQuit(); await services.windows.recordSaver.launchRecord.flush(); await AgentQuitFiles.saveImages(services.agentTabs) { AgentQuitFiles.isIncognito($0, in: services) }; await services.cache.savePageFramesForQuit() } }; handoff.pausesPictures = { [weak services] in services?.launchImages.pictures?.stop() }; handoff.cameBack = { [weak services] in services?.windows.keepsOrder = false; services?.launchImages.pictures?.resume() }; handoff.attach(to: self)
         isSheetPresented = { sheet.isPresented }

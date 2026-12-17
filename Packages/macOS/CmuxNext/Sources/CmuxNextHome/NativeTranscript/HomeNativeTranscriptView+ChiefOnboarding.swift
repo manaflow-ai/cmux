@@ -21,8 +21,7 @@ extension HomeNativeTranscriptView {
         transcript.rowsHidden = state != nil
         updateFirstRun()
         needsLayout = true
-        // Placed while a launch still holds Home: no rise, it is in place when the still drops.
-        if appearing, !holdsLaunchReveal { chiefOnboarding.animateIn() }
+        if appearing, !launchHold.held { chiefOnboarding.animateIn() } // held: in place when the still drops
     }
 
     /// A click on the card: the host runs it; Start chatting also puts the keyboard in the message box.
