@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844" viewBox="0 0 390 844" role="img" aria-labelledby="title desc">
+  <title id="title">Phone compatibility state preview</title>
+  <desc id="desc">Illustrative preview of the status shown when the Mac is outside the supported phone link window.</desc>
+  <rect width="390" height="844" rx="42" fill="#f7f7f8"/>
+  <rect x="18" y="18" width="354" height="808" rx="30" fill="#ffffff" stroke="#d7d7dc" stroke-width="2"/>
+  <text x="42" y="86" font-family="-apple-system, sans-serif" font-size="26" font-weight="700" fill="#17171a">Mac connection</text>
+  <line x1="42" y1="112" x2="348" y2="112" stroke="#e4e4e8"/>
+  <circle cx="58" cy="166" r="9" fill="#f0a51a"/>
+  <text x="82" y="174" font-family="-apple-system, sans-serif" font-size="22" font-weight="600" fill="#17171a">Update available</text>
+  <text x="42" y="218" font-family="-apple-system, sans-serif" font-size="17" fill="#5e5e67">Update the Mac to reconnect this phone.</text>
+  <text x="42" y="784" font-family="-apple-system, sans-serif" font-size="13" fill="#8a8a93">Illustrative protocol-state preview</text>
+</svg>

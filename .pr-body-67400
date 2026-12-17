@@ -1,9 +1,9 @@
 What you'll see: When a phone and Mac are outside the supported compatibility window, the status shows “Update available” with the side to update or “Reconnecting” instead of a generic error or endless spinner.
 
 ## UI preview
-Visual: none - this change adds the generated Swift FFI binding for an already-specified compatibility state and does not change layout or add a screenshot surface.
+Illustrative preview (protocol-state copy, not a device capture): ![phone compatibility state](cmux://artifact/art_01a2814ab55c7227)
 
-Try it: https://github.com/manaflow-ai/cmux/actions/runs/49906042210 (the exact-head iOS verification run; no standalone dev build is produced by this generated-binding update).
+Try it: [open the compatibility-state preview](cmux://artifact/art_01a2814ab55c7227) (the generated binding has no standalone desktop dev build).
 
 agreed with Leo: RFD 0246 Rule 7 default-on compatibility state, 2026-12-16; his quote: “well clearly we need to be able to support the multiple versions as it goes”
 
