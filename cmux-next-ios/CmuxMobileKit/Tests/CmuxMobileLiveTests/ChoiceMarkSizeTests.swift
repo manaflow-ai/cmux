@@ -1,5 +1,6 @@
 #if os(iOS) && DEBUG
 import CmuxMobileDesign
+import CmuxMobileMarkdown
 @testable import CmuxMobileFeed
 import Foundation
 import Testing
