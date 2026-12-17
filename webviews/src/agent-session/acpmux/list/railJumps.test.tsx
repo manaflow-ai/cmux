@@ -85,7 +85,7 @@ const { VirtualTranscript } = await import("../VirtualTranscript");
 const { turnView } = await import("../conversation/turns");
 const { bookmarksHeard, setBookmarkTransport } = await import("../threadMinimap/bookmarks");
 const { scrollRunning } = await import("../threadMinimap/scrollMotion");
-const { LANDING_OFFSET, STEP_MS } = await import("../threadMinimap/model");
+const { LANDING_OFFSET, ROW_PITCH, STEP_MS } = await import("../threadMinimap/model");
 const { TRANSCRIPT_ROW } = await import("../transcriptSelectors");
 const { promptIndexOf } = await import("../../../../test/support/promptIndex");
 const { railFrame } = await import("../../../../test/support/railFrame");
@@ -221,6 +221,37 @@ const pointer = (type: string, target: Element, init: Record<string, unknown> = 
     const Event = (dom.window as unknown as { PointerEvent?: typeof MouseEvent }).PointerEvent ?? dom.window.MouseEvent;
     target.dispatchEvent(new Event(type, { bubbles: true, cancelable: true, button: 0, ...init }));
   });
+/// A press and release on row `index` of the rail by its place, as on a prompt not loaded yet, which has
+/// no tick (jsdom lays nothing out: the list's top is 0, so row n spans n*10 to n*10+10).
+const pressRow = async (index: number) => {
+  const target = doc.querySelector<HTMLElement>(".acpmux-minimap__list")!;
+  const clientY = index * ROW_PITCH + ROW_PITCH / 2;
+  await pointer("pointerdown", target, { clientY, pointerId: 9 });
+  await pointer("pointerup", target, { clientY, pointerId: 9 });
+};
+/// What the rail paints, walking its list as drawn: `lists`, the tick columns on the page; `painted`,
+/// each row that shows a tick (a tick of its own, or a gap's resting tick); `rows`, every row the list
+/// holds. A prompt not loaded yet must paint nothing (Leo, 2026-12-13: "maybe we should justnot have
+/// the scrol rail skeleton placeholder drawn").
+const railPaint = () => {
+  const lists = doc.querySelectorAll<HTMLElement>(".acpmux-minimap__list");
+  const painted: number[] = [];
+  let row = 0;
+  for (const item of lists[0]?.children ?? []) {
+    const button = item.querySelector<HTMLElement>("[data-tick]");
+    if (button) {
+      row = Number(button.dataset.tick);
+      painted.push(row);
+      row += 1;
+      continue;
+    }
+    const rows = Math.round(parseFloat((item as HTMLElement).style.height) / ROW_PITCH);
+    if (item.classList.contains("acpmux-minimap__gap") && !item.classList.contains("acpmux-minimap__gap--pending"))
+      for (let at = row; at < row + rows; at += 1) painted.push(at);
+    row += rows;
+  }
+  return { lists: lists.length, painted, rows: row };
+};
 /// The reader wheels the rail's own list to prompt `index`, so its tick is drawn.
 const browseRailTo = async (index: number) => {
   const list = doc.querySelector<HTMLElement>(".acpmux-minimap__list")!;
@@ -748,8 +779,9 @@ test("a pending tick (a prompt the chat's count names, with no index) lands in t
       return new Promise<boolean>((resolve) => (held = resolve));
     },
   });
-  expect(ticks()).toHaveLength(22);
-  await act(async () => tick(3).click());
+  // Only the held prompts have ticks: the ten the count names draw none, and a press on one's place jumps.
+  expect(ticks()).toHaveLength(12);
+  await pressRow(3);
   // No index names the prompt: the page before the oldest held prompt is read.
   expect(asked).toEqual([10]);
   // The read answers before its rows render (a snapshot renders in a later task): the commit that
@@ -774,7 +806,7 @@ test("a pending tick whose rows render before the read answers lands with the an
     canLoadOlder: true,
     loadThrough: () => new Promise<boolean>((resolve) => (held = resolve)),
   });
-  await act(async () => tick(3).click());
+  await pressRow(3);
   await view.render({ rows: rowsOf(22), canLoadOlder: false });
   const before = view.scroller.scrollTop;
   const writers = traceWrites();
@@ -786,4 +818,41 @@ test("a pending tick whose rows render before the read answers lands with the an
   expect(view.scroller.scrollTop).toBe(landed);
   expect(highlighted).toEqual(["user-4"]);
   expect(writers()).toEqual(["anchor"]);
+});
+
+test("a long chat whose history pages land late draws one column of ticks, and none for prompts not loaded yet", async () => {
+  const COUNT = 400;
+  // The newest twelve prompts are held; the count names 388 older ones, whose pages are read late.
+  const view = await mount({
+    rows: rowsOf(12, COUNT - 12),
+    promptCount: COUNT,
+    canLoadOlder: true,
+    loadThrough: () => new Promise<boolean>(noop),
+  });
+  const check = (loaded: number) => {
+    const rail = railPaint();
+    expect(rail.lists).toBe(1);
+    expect(rail.rows).toBe(COUNT);
+    // No row paints twice, and no prompt still to load paints at all.
+    expect(new Set(rail.painted).size).toBe(rail.painted.length);
+    expect(rail.painted.filter((row) => row < COUNT - loaded)).toEqual([]);
+    expect(rail.painted.length).toBeGreaterThan(0);
+  };
+  check(12);
+  // The reader browses the rail up into the history not loaded yet: its rows draw, with no tick.
+  await browseRailTo(COUNT - 40);
+  check(12);
+  await browseRailTo(0);
+  check(12);
+  // An older page lands late: its prompts get their ticks; the rest still have none.
+  await view.render({ rows: rowsOf(112, COUNT - 112) });
+  await settle();
+  check(112);
+  await browseRailTo(COUNT - 120);
+  check(112);
+  // The last page lands: every prompt has its one tick, drawn or at rest.
+  await view.render({ rows: rowsOf(COUNT), canLoadOlder: false });
+  await settle();
+  check(COUNT);
+  expect(railPaint().painted).toHaveLength(COUNT);
 });

@@ -2238,13 +2238,21 @@ const TickList = memo(function TickList({
       for (let index = from; index < to; index++) entering.pending.delete(ticks.at(index)!.key);
   });
   const drawn: React.ReactNode[] = [];
+  // Undrawn rows still in the count-only history paint no resting ticks either: a gap over them is
+  // split at the last pending row, and only the named part draws its ticks at rest.
+  const pendingRows = ticks.pendingCount;
+  const gap = (from: number, to: number) => {
+    const split = Math.min(to, Math.max(from, pendingRows));
+    if (split > from) drawn.push(<Spacer key={`gap-${from}`} rows={split - from} pitch={rowPitch} pending />);
+    if (to > split) drawn.push(<Spacer key={`gap-${split}`} rows={to - split} pitch={rowPitch} />);
+  };
   let next = 0;
   for (const [from, to] of ranges) {
-    if (from > next) drawn.push(<Spacer key={`gap-${next}`} rows={from - next} pitch={rowPitch} />);
+    if (from > next) gap(next, from);
     for (let index = from; index < to; index += 1) drawn.push(tickAt(index));
     next = to;
   }
-  if (ticks.length > next) drawn.push(<Spacer key={`gap-${next}`} rows={ticks.length - next} pitch={rowPitch} />);
+  if (ticks.length > next) gap(next, ticks.length);
   return drawn;
 
   function labelOf(tick: MinimapTickRow, index: number, marked: boolean): string {
@@ -2322,8 +2330,15 @@ const RAIL_KEPT_SCROLL = (() => {
 const NO_RANGES: ReadonlyArray<readonly [number, number]> = [];
 
 /// The rows not drawn, as one block as tall as they are.
-function Spacer({ rows, pitch }: { rows: number; pitch: number }) {
-  return <li className="acpmux-minimap__gap" aria-hidden style={{ height: rows * pitch }} />;
+/// `pending`: rows of count-only history, which have no tick of their own, so the block paints none.
+function Spacer({ rows, pitch, pending = false }: { rows: number; pitch: number; pending?: boolean }) {
+  return (
+    <li
+      className={pending ? "acpmux-minimap__gap acpmux-minimap__gap--pending" : "acpmux-minimap__gap"}
+      aria-hidden
+      style={{ height: rows * pitch }}
+    />
+  );
 }
 
 type TickActions = {
