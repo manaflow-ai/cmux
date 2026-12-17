@@ -48,7 +48,6 @@ public final class HomeAgentMessagePlayground: NSObject, NSWindowDelegate {
     private init(style: HomeAgentFoldStyle, expanded: Bool, team: Bool) {
         state = (style, expanded, team)
         fixture = HomeNativeFixture(playground: state)
-        fixture.store.showsAgentMessageRows = true
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 820),
                           styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         super.init()
