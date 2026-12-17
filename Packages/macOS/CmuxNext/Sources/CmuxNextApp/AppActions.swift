@@ -143,8 +143,7 @@ enum AppActions {
         VoiceRoomHandlers.bind(into: registry, context: context); laps.lap("post_frame.VoiceRoomHandlers"); NowPlayingCardHandlers.bind(into: registry, context: context); laps.lap("post_frame.NowPlayingCardHandlers")
         PictureInPictureHandlers.bind(into: registry, context: context); laps.lap("post_frame.PictureInPictureHandlers"); StatsPageTab.bind(into: registry, context: context); laps.lap("post_frame.StatsPageTab")
         AccountsHandlers.bind(into: registry, context: context); laps.lap("post_frame.AccountsHandlers"); ProfileMenuHandlers.bind(into: registry, context: context); laps.lap("post_frame.ProfileMenuHandlers")
-        AgentHandlers.bind(into: registry, context: context); laps.lap("post_frame.AgentHandlers") // 19-46 ms of a cold launch's binders; chat keys, menus and palette rows run after the frame
-        TerminalHandlers.bind(into: registry, context: context); laps.lap("post_frame.TerminalHandlers") // read only by keys, menus and palette rows opened after the frame; the gate runs this before any input
+        AgentHandlers.bind(into: registry, context: context); laps.lap("post_frame.AgentHandlers"); TerminalHandlers.bind(into: registry, context: context); laps.lap("post_frame.TerminalHandlers") // both read only by keys, menus and palette rows opened after the frame; the gate runs this before any input
         registry.applyTopPageRules(to: registry.actions.map(\.id).filter { !before.contains($0) }); TabSelectionTitles(context: context).install(in: registry) } // the rules `bind` set before these binds (DeferredBindersTests)
 
     static func scope(_ services: AppServices, _ invocation: ActionInvocation = ActionInvocation()) -> ActionScope {
