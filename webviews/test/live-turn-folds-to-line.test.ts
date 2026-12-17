@@ -64,7 +64,9 @@ const ended: AcpmuxRow[] = [
 const runningHeader = (rows: readonly AcpmuxRow[]) =>
   rows.find((shown) => shown.kind === WORKED && shown.turnPhase === "running");
 const calls = (rows: readonly AcpmuxRow[]) =>
-  rows.flatMap((shown) => (shown.kind === "activity" ? (shown.items ?? []) : [])).map((item) => item.tool?.id);
+  rows
+    .flatMap((shown) => (shown.kind === "activity" ? (shown.items ?? []) : []))
+    .flatMap((item) => (item.tool ? [item.tool.id] : []));
 
 test("a running turn keeps every active row under a closed Working for", () => {
   const view = turnView(running, new Set(), { now: START + 30_000, working: true, agentFamily: "claude" });
