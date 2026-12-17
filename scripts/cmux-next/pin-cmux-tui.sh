@@ -228,14 +228,22 @@ read_pin() {
 # walking 24 to 48 of them (nightly-next runs 44990363506, 44992267457,
 # 44993740115). A 4xx returns 22 at once (curl's --retry already retried 408
 # and 429); a transfer that failed with no status (000) or a 2xx is retried.
+# A slow link moves the 280 MB binary at about 0.2 MB/s, so one 600 s attempt never finishes it
+# and four restarts from zero (run 49869922728, scheme compile) failed the job after 40 min. A
+# retry inside one call resumes the partial file (curl -C -); the file is removed first, so a
+# stale one from an earlier call is never continued, and removed again when the server rejects
+# the range (curl 33 or HTTP 416). Published objects are immutable and every caller verifies a
+# checksum or parses the file, so a resumed download is checked as before.
 download() {
   local attempt=1 rc=0 code=""
+  rm -f "$2"
   while :; do
     rc=0
     # --retry-max-time with --max-time bounds each call (Retry-After overrides --retry-delay).
     code="$(curl -fsSL --proto '=https' --retry 4 --retry-delay 2 --connect-timeout 20 --max-time 600 --retry-max-time 300 \
-      -w '%{http_code}' -o "$2" "$1")" || rc=$?
-    if (( rc != 0 )) && [[ "$code" =~ ^4[0-9][0-9]$ ]]; then return 22; fi
+      -C - -w '%{http_code}' -o "$2" "$1")" || rc=$?
+    if (( rc == 33 )) || [[ "$code" == 416 ]]; then rm -f "$2"; rc=33; code=""; fi
+    if (( rc != 0 )) && [[ "$code" =~ ^4[0-9][0-9]$ ]]; then rm -f "$2"; return 22; fi
     (( rc == 0 || rc == 22 || attempt >= ${CMUX_TUI_DOWNLOAD_ATTEMPTS:-4} )) && return "$rc"
     echo "warning: download of $1 failed (curl exit $rc, attempt $attempt); retrying" >&2
     sleep "$(( attempt * ${CMUX_TUI_DOWNLOAD_BACKOFF_SECONDS:-2} ))"

@@ -266,7 +266,7 @@ public final class MacFolderBrowsing {
         access.onChoiceChanged { [weak self] macID, choice in self?.choiceChanged(macID, to: choice) }
     }
 
-    /// A Mac's choice left Allow (Don't Allow or Default, in Settings), or Allow for
+    /// A Mac's choice left Allow (Don't Allow or Ask First, in Settings), or Allow for
     /// every Mac ended: each Mac it covered takes this iPhone's grant back, so its list of allowed
     /// iPhones says what the person chose. Best effort: a Mac out of reach keeps the grant until its
     /// switch or Remove iPhone clears it, and this iPhone still never lists its folders without Allow.

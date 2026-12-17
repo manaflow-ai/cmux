@@ -18,7 +18,7 @@ import { continuesTurn, opensTurn } from "../turnStart";
 import { RowMemo } from "../../shared/rowMemo";
 import { AFTER_SEND, findRowIndex } from "./chatFind";
 import { cutLongRuns } from "./runParts";
-import { keptPrefix, PrefixFilter, noteKeptPrefix } from "./prefixFlatMap";
+import { keptPrefix, keptSuffix, PrefixFilter, noteKeptPrefix, noteKeptSuffix } from "./prefixFlatMap";
 import { renderCall } from "./renderCall";
 import { compactShortTurnsOn } from "./compactShortTurns";
 import { hasTimestamp, showsTimestamp, type TurnTimes } from "./timestamps";
@@ -362,6 +362,24 @@ const firstSummaryFrom = (rows: readonly AcpmuxRow[], from: number) => {
 export function retryScanOf(rows: readonly AcpmuxRow[], last?: RetryScan): RetryScan {
   if (last && last.rows === rows) return last;
   const kept = last ? keptPrefix(last.rows, rows) : 0;
+  if (last && kept === 0) {
+    const suffix = keptSuffix(last.rows, rows);
+    const delta = rows.length - last.rows.length;
+    if (suffix > 0 && delta > 0) {
+      const prevSuffixStart = last.rows.length - suffix;
+      if (last.prompt >= prevSuffixStart) {
+        const nextPrompt = last.prompt + delta;
+        const nextFooter = last.footer >= prevSuffixStart ? last.footer + delta : -1;
+        return retryScanFrom(rows, nextPrompt, nextFooter, last);
+      }
+      if (last.prompt < 0) {
+        const prependEnd = rows.length - suffix;
+        for (let at = prependEnd - 1; at >= 0; at -= 1)
+          if (isRetryablePrompt(rows[at]!)) return retryScanFrom(rows, at, firstSummaryFrom(rows, at + 1), last);
+        return retryScanFrom(rows, -1, -1, last);
+      }
+    }
+  }
   // A retryable prompt in the new rows is the last one; its footer is past it too.
   for (let at = rows.length - 1; at >= kept; at -= 1)
     if (isRetryablePrompt(rows[at]!)) return retryScanFrom(rows, at, firstSummaryFrom(rows, at + 1), last);
@@ -549,6 +567,7 @@ const retainVisibleReplies = (
   heldFromAt = Number.NEGATIVE_INFINITY,
 ): readonly AcpmuxRow[] => {
   if (!previous) return rows;
+  if (rows.length >= previous.length && keptSuffix(previous, rows) === previous.length) return rows;
   const changedAt = Math.max(0, keptPrefix(previous, rows) - 1);
   const changedRows = rows.slice(changedAt);
   if (!changedRows.some((row) => row.kind === "activity")) return rows;
@@ -851,12 +870,64 @@ export function turnViewFrom(
   // Unread messages from other agents go to the end group only in its arm; in `arrival` they draw at
   // their `seq` like the person's steer.
   const groupWaiting = experimentArm(waitingMessagesOrder) === "group";
+  // Check if this is an older-page prepend preserving a trailing suffix of `previous.source`.
+  // When static options match and `reuse === 0`, we only scan and shape the prepended turns up to
+  // the first clean suffix boundary, then splice the untouched suffix turns in O(suffixTurns)
+  // without re-running `shapeTurn` / `foldSegments` / `afterSends` over already-loaded history.
+  let suffixPrependDelta = 0;
+  let suffixPrevTurn0 = -1;
+  let suffixNewSourceStart = -1;
+  let suffixTurnOffset = -1;
+  const canReuseSuffix =
+    reuse === 0 &&
+    previous !== undefined &&
+    previous.starts.length >= 2 &&
+    previous.expanded === expanded &&
+    previous.clockOffset === clockOffset &&
+    previous.turnStartedAtMs === turnStartedAtMs &&
+    previous.agentFamily === agentFamily &&
+    previous.messageBreaks === messageBreaks &&
+    previous.working === working &&
+    previous.waitingSteers === waitingSteers &&
+    previous.trayAgents === trayAgents &&
+    sameIds(foldedBackground, previous.foldedBackground);
+  if (canReuseSuffix) {
+    const suffixLen = keptSuffix(previous!.source, rows);
+    const delta = rows.length - previous!.source.length;
+    if (suffixLen > 0 && delta > 0) {
+      const prevSuffixStart = previous!.source.length - suffixLen;
+      let lo = 0;
+      let hi = previous!.starts.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (previous!.starts[mid]! < prevSuffixStart) lo = mid + 1;
+        else hi = mid;
+      }
+      if (lo < previous!.starts.length) {
+        suffixPrependDelta = delta;
+        suffixPrevTurn0 = lo;
+        suffixNewSourceStart = previous!.starts[lo]! + delta;
+      }
+    }
+  }
+
   // A turn runs from its prompt's index to the next accepted prompt. Unaccepted prompts (sent mid-turn,
   // or refused) sort among its rows by send time and neither end nor fold into it. A steer stays with
   // its turn (``continuesTurn``). Indexes, not arrays: a snapshot copies only changed turns' rows
   // (shapedTurn).
   // ends: each pass takes `index` up by one at least (`start = index++`), to rows.length
   while (index < rows.length) {
+    if (suffixPrevTurn0 >= 0 && index === suffixNewSourceStart) {
+      suffixTurnOffset = starts.length - suffixPrevTurn0;
+      const prevStarts = previous!.starts;
+      const prevTimes = previous!.times;
+      for (let t = suffixPrevTurn0; t < prevStarts.length; t += 1) {
+        starts.push(prevStarts[t]! + suffixPrependDelta);
+        times.push(prevTimes[t]!);
+      }
+      index = rows.length;
+      break;
+    }
     const start = index++;
     let answerAt: number | undefined;
     // ends: `index` rises by one each pass, to rows.length
@@ -909,7 +980,69 @@ export function turnViewFrom(
       previous,
       Math.min(...[retryAt, previous!.retryAt].filter((at) => at >= 0 && at < first)),
     );
+  // Track where a kept suffix of `previous.rows` was spliced into `out` so we can publish `noteKeptSuffix`.
+  let splicedSuffixOutStart = -1;
+  let splicedSuffixPrevStart = -1;
+  const suffixRetryMatches =
+    suffixTurnOffset >= 0 && (retryAt < 0 ? previous!.retryAt < 0 : retryAt === previous!.retryAt + suffixTurnOffset);
+  const endsWithBareWorked = (row: AcpmuxRow | undefined, before: AcpmuxRow | undefined) =>
+    (row?.workedRun !== undefined && !row.foldOpen) ||
+    (row?.kind === "turnSummary" && before?.workedRun !== undefined && !before.foldOpen);
+
   for (let at = first; at < starts.length; at += 1) {
+    if (suffixRetryMatches && at >= suffixTurnOffset + Math.max(1, suffixPrevTurn0)) {
+      const prevTurn = at - suffixTurnOffset;
+      const prevBoundary = previous!.ends[prevTurn - 1];
+      const prevOwnEnd = previous!.ends[prevTurn];
+      if (
+        prevBoundary !== undefined &&
+        prevOwnEnd !== undefined &&
+        prevOwnEnd.visible === prevTurn &&
+        openRun === prevBoundary.openRun &&
+        !endsWithBareWorked(out.at(-1), out.at(-2)) &&
+        !endsWithBareWorked(prevBoundary.row, prevBoundary.before) &&
+        previous!.dated[prevTurn] ===
+          showsTimestamp(times[at]!, visible === undefined ? undefined : times[visible], now, fromStart)
+      ) {
+        const prevOutStart = prevBoundary.count;
+        const outOffset = out.length - prevOutStart;
+        splicedSuffixOutStart = out.length;
+        splicedSuffixPrevStart = prevOutStart;
+        const prevRows = previous!.rows;
+        for (let r = prevOutStart; r < prevRows.length; r += 1) out.push(prevRows[r]!);
+        for (let t = prevTurn; t < previous!.dated.length; t += 1) dated[t + suffixTurnOffset] = previous!.dated[t]!;
+        let carriedWentOn = lastWentOn;
+        for (let t = prevTurn; t < previous!.ends.length; t += 1) {
+          const e = previous!.ends[t]!;
+          if (e.wentOn >= 0) carriedWentOn = Math.max(carriedWentOn, e.wentOn + outOffset);
+          ends.push({
+            count: e.count + outOffset,
+            row: e.row,
+            before: e.before,
+            visible: e.visible !== undefined ? e.visible + suffixTurnOffset : undefined,
+            ...(e.openRun && { openRun: e.openRun }),
+            wentOn: carriedWentOn,
+          });
+        }
+        lastWentOn = carriedWentOn;
+        firstVisible ??= at;
+        visible = ends.at(-1)?.visible;
+        openRun = ends.at(-1)?.openRun;
+        for (const card of previous!.nextSteps) {
+          if (card.at >= prevOutStart) nextSteps.push({ ...card, at: card.at + outOffset });
+        }
+        for (const failAt of previous!.failures) {
+          if (failAt >= prevOutStart) failures.push(failAt + outOffset);
+        }
+        for (const sw of previous!.harnessSwitches) {
+          if (sw.at >= prevOutStart) harnessSwitches.push({ at: sw.at + outOffset, from: sw.from });
+        }
+        if (previous!.pending.length > 0) {
+          for (const pRow of previous!.pending) pending.push(pRow);
+        }
+        break;
+      }
+    }
     const start = starts[at]!;
     const end = at + 1 < starts.length ? starts[at + 1]! : rows.length;
     // Only the last turn can still be running.
@@ -1071,6 +1204,17 @@ export function turnViewFrom(
         break;
       }
     noteKeptPrefix(out, previous!.rows, kept);
+  } else if (splicedSuffixOutStart >= 0 && previous) {
+    let keptStart = splicedSuffixOutStart;
+    const outOffset = splicedSuffixOutStart - splicedSuffixPrevStart;
+    for (const card of nextSteps) {
+      if (card.at >= keptStart && out[card.at] !== previous.rows[card.at - outOffset]) keptStart = card.at + 1;
+    }
+    for (const failAt of failures) {
+      if (failAt >= keptStart && out[failAt] !== previous.rows[failAt - outOffset]) keptStart = failAt + 1;
+    }
+    const suffixCount = out.length - keptStart;
+    if (suffixCount > 0) noteKeptSuffix(out, previous.rows, suffixCount);
   }
   return {
     source: rows,
@@ -1413,7 +1557,16 @@ export function waitingAsks(view: Pick<TurnView, "nextSteps" | "rows">): readonl
     // Answered, or the person spoke after it: nothing pins; its card stays answerable.
     if (step.answer !== undefined || spoke) return NO_ASKS;
     // The newest card counts only once a turn came after it: before that it is the chat's last row.
-    if (index === nextSteps.length - 1 && !rows.slice(at + 1).some((row) => row.kind === "user")) return NO_ASKS;
+    if (index === nextSteps.length - 1) {
+      let hasLaterUser = false;
+      for (let i = at + 1; i < rows.length; i += 1) {
+        if (rows[i]!.kind === "user") {
+          hasLaterUser = true;
+          break;
+        }
+      }
+      if (!hasLaterUser) return NO_ASKS;
+    }
     return [card];
   }
   return NO_ASKS;
@@ -2117,7 +2270,9 @@ function foldStarts(rows: readonly AcpmuxRow[], start: number, end: number): num
 /// as its first entry (Leo, 2026-11-07, on received messages: "fold ... into the worked for as well? Like the nearest one?").
 export function foldSegments(opener: AcpmuxRow, rows: readonly AcpmuxRow[], inOrder = false): FoldSegment[] {
   const drawn = rows.filter((row) => row.kind !== "typing");
-  const pieces: { anchor: AcpmuxRow; rows: AcpmuxRow[] }[] = [{ anchor: opener, rows: [] }];
+  const pieces: { anchor: AcpmuxRow; rows: AcpmuxRow[]; hasReply: boolean }[] = [
+    { anchor: opener, rows: [], hasReply: false },
+  ];
   for (const row of drawn) {
     const piece = pieces.at(-1)!;
     // A compaction that ended under the person's steer (direct.ts puts its note where its live line stood)
@@ -2126,13 +2281,19 @@ export function foldSegments(opener: AcpmuxRow, rows: readonly AcpmuxRow[], inOr
     const parent = pieces.at(-2);
     if (inOrder && parent && row.kind === "compaction" && !piece.rows.length && isOwnSteer(piece.anchor)) {
       parent.rows.push(row);
+      if (!parent.hasReply && repliesInFold(row)) parent.hasReply = true;
       continue;
     }
-    if (!inOrder || !startsFold(row, piece.rows.some(repliesInFold))) piece.rows.push(row);
-    else if (isOwnSteer(row)) {
+    if (!inOrder || !startsFold(row, piece.hasReply)) {
       piece.rows.push(row);
-      pieces.push({ anchor: row, rows: [] });
-    } else pieces.push({ anchor: row, rows: [row] });
+      if (inOrder && !piece.hasReply && repliesInFold(row)) piece.hasReply = true;
+    } else if (isOwnSteer(row)) {
+      piece.rows.push(row);
+      if (!piece.hasReply && repliesInFold(row)) piece.hasReply = true;
+      pieces.push({ anchor: row, rows: [], hasReply: false });
+    } else {
+      pieces.push({ anchor: row, rows: [row], hasReply: repliesInFold(row) });
+    }
   }
   // The turn's answer is read over the whole turn, as one fold reads it: the fold holding it ends on
   // it, and later work in that fold folds with the earlier work.
@@ -2847,7 +3008,7 @@ function shapeTurn(
       summary.status === "completed" &&
       body.some((row) => row.kind === "assistant") &&
       steerDialogue.size === 0 &&
-      work.every(isDialogue);
+      dialogue;
     // Such a line with nothing under it when closed reads as words alone, "Worked for 3s" with no
     // chevron and no toggle (`foldEmpty`, TurnRows.tsx `WorkedFor`), as a failed turn's does: a
     // chevron over nothing promises rows the line never opens to.
@@ -2964,7 +3125,11 @@ function shapeTurn(
             ? [{ ...row, startedEndedLine: true as const, version: row.version * 2 + 1 }]
             : [row]
           : dialogue
-            ? [row]
+            // A reply-only Worked for already draws these rows when open. A second copy
+            // gives the scroll anchor two positions for the same row ID.
+            ? holdsHeader
+              ? []
+              : [row]
             : // An unfolded segment's rows draw as they ran; its edits draw in the card (`editsCard`),
               // and an Agent call whose subagent's row is in sight draws as that row alone.
               unlabeled

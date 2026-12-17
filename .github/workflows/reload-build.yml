@@ -158,7 +158,7 @@ jobs:
     # runners first: attempts 1 and 2 there (ci-owned-pool-rescue.yml re-runs a
     # stuck or refused build, and cmuxterm-hq's reload-cloud follows the
     # re-run), then Blacksmith. iOS builds stay on Blacksmith: the side runners
-    # do not carry the glaeda-ios-sim capability (an iOS Simulator runtime).
+    # do not carry the iOS simulator capability (an iOS Simulator runtime).
     # Any other label is honored.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (contains(fromJSON('["","auto","cmux-mac","cmux-macos-26"]'), inputs.runner) || startsWith(inputs.runner, 'depot-')) && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || needs.resolve-ref.outputs.trusted_ref != 'true' && fromJSON(vars.RUNNER_POOLS).macos_26 || (inputs.platform == 'macos' || true) && 'cmux-mac' || fromJSON(vars.RUNNER_POOLS).macos_26) || inputs.runner }}
     timeout-minutes: 60

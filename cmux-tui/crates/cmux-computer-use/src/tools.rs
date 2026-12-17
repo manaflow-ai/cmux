@@ -6,6 +6,21 @@ use serde_json::{Value, json};
 
 use crate::policy::Access;
 
+/// Reads a non-empty `app_id` argument, falling back to its `app` alias so callers passing
+/// `{"app": "Calculator"}` work identically to `{"app_id": "Calculator"}`.
+pub(crate) fn app_id_arg(args: &Value) -> Option<&str> {
+    args.get("app_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .or_else(|| args.get("app").and_then(Value::as_str).filter(|s| !s.is_empty()))
+}
+
+/// Like [`app_id_arg`], returning the `invalid_arguments` error expected by `launch_app`.
+pub(crate) fn need_app_id(args: &Value) -> Result<&str, crate::engine::ToolOutput> {
+    app_id_arg(args)
+        .ok_or_else(|| crate::engine::ToolOutput::error("invalid_arguments", "app_id is required"))
+}
+
 /// The MCP server name agents see.
 pub const SERVER_NAME: &str = "cmux-computer-use";
 /// Tool names are prefixed with this in the folded `cmux` server (`cu_click`).
@@ -405,7 +420,17 @@ pub static TOOLS: &[Tool] = &[
         name: "launch_app",
         access: Access::Act,
         description: "Start an app by id (bundle id, executable or desktop id; on macOS also its name, such as Notes) without bringing it to the front where the platform allows. Returns its pid and its windows (window_id, title, frame, as list_windows gives them), so act on one next without listing; the list is empty while a cold start's window has not mapped. When the task needs the app in front (shown to the person, frontmost) and the person allowed foreground input, act on one of its windows with delivery foreground, which raises it.",
-        schema: || obj(json!({"app_id": {"type": "string"}}), &["app_id"]),
+        schema: || {
+            obj(
+                json!({
+                    "app_id": {
+                        "type": "string",
+                        "description": "App identifier (bundle id, executable or desktop id; on macOS also its name, such as Calculator or Notes)."
+                    }
+                }),
+                &["app_id"],
+            )
+        },
     },
     Tool {
         name: "request_permission",
@@ -491,17 +516,15 @@ pub fn mcp_list() -> Value {
     json!({ "tools": tools })
 }
 
-/// The instructions an agent gets with the server (MCP `instructions`).
+/// The instructions an agent gets with the server (MCP `instructions`): what the tools are and do,
+/// not how to work (Leo, 2026-12-16: "i dont want to have embarassing useless prompts in our app").
 pub const INSTRUCTIONS: &str = "cmux Computer Use is built in (nothing to install; `machine` reaches \
-your other machines). Tool names here are short: call the listed tool ending in that name. Each call \
-is a model turn: use the fewest. A window_id can be a window title or app name; each action returns \
-what changed and a screenshot: never look to check one. When the task names a window and its \
-controls, first call one batch whose steps name elements by target {role, label}, not get_ui_tree; \
-look first only if you cannot name a control. Menu commands are in the tree's menu bar. \"No change\" \
-means it did nothing: try another way. Act in the background; use delivery foreground only when \
-status says the person allowed it, for a system-wide shortcut or to show them a window. If refused, \
-take the setup step it names, else call status and tell the person which Settings > Computer Use \
-setting allows it; never change it yourself.";
+your other machines). Tool names here are short: call the listed tool ending in that name. A \
+window_id can be a window title or app name. Each action returns what changed and a screenshot; \
+\"No change\" means it did nothing. batch runs several steps in one call and names elements by \
+target {role, label}; get_ui_tree lists them, with menu commands in its menu bar. Actions run in the \
+background; delivery foreground needs the person's permission, which status shows. A refusal names \
+the setup step or the Settings > Computer Use setting that allows it.";
 
 #[cfg(test)]
 #[path = "tools_tests.rs"]

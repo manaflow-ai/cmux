@@ -136,9 +136,15 @@ class Agent:
                 raise RuntimeError(f"type_text: {t.text()[:160]}")
             time.sleep(pause)
         if save:
-            k = c.ad.press_key(w, "Return")
+            # The Save button, not Return: two forms are two windows of one browser and only one is key,
+            # so Return for the other is refused (keys would reach the key window); a click needs no key window.
+            sx, sy = c.point(state, "save")
+            k = c.ad.call("click", {"window_id": str(w.window_id), "x": sx, "y": sy})
+            if leased(k):
+                self.refusals.append(leased(k))
+                return
             if k.is_error:
-                raise RuntimeError(f"press_key: {k.text()[:160]}")
+                raise RuntimeError(f"save click: {k.text()[:160]}")
         self.form, self.done = title, True
 
 
@@ -230,8 +236,12 @@ def _scenario(name: str, arm: dict, arm_kind: str, out_dir: str, fake: bool, set
             a.fill(FORM_A, pause=0.0)
             tb = threading.Thread(target=run_b)
             tb.start()
-            # A keeps its page while B waits for it, then ends its session.
-            time.sleep(0.6)
+            # A keeps its page while B waits for it, then ends its session. Read A's page once B has typed or
+            # finished, or after 3 s: a fixed 0.6 s missed the control's interference on a loaded host, where
+            # B's first call can take longer than that.
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline and not b.done and not env.read_state("form_a").get("answer"):
+                time.sleep(0.05)
             during = env.read_state("form_a")
             ended["a_ended"] = time.monotonic()
             a_client.close()
