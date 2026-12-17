@@ -15,6 +15,8 @@ impl Hub {
         "inbox_answered",
         "inbox_read",
         "inbox_removed",
+        "inbox_acked",
+        "inbox_ack_cleared",
     ];
 
     /// The inbox from the session's log (`restore_queue`): every message, read and noticed as
@@ -56,6 +58,7 @@ impl Hub {
             String,
             std::sync::Arc<super::super::queue::Answer>,
         > = Default::default();
+        let mut acks: std::collections::HashMap<String, InboxAck> = Default::default();
         // The senders read so far, each held once: a chat's messages come from a few senders,
         // and a copy per message held 169 MB of a 709 MB start (heap sample, 2,020 chats).
         let mut senders: Vec<std::sync::Arc<Value>> = Vec::new();
@@ -167,6 +170,42 @@ impl Hub {
                     }
                     removed.insert(id.to_owned());
                 }
+                "inbox_acked" => {
+                    if let Some(condition) = e.msg.get("condition").and_then(Value::as_str) {
+                        acks.insert(
+                            condition.to_owned(),
+                            InboxAck {
+                                condition: condition.to_owned(),
+                                actor: e
+                                    .msg
+                                    .get("actor")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                                why: e.msg.get("why").and_then(Value::as_str).map(str::to_owned),
+                                at: e.msg.get("at").and_then(Value::as_u64).unwrap_or(e.at),
+                                severity: e.msg.get("severity").and_then(Value::as_u64).unwrap_or(0)
+                                    as u8,
+                                causes: e
+                                    .msg
+                                    .get("causes")
+                                    .and_then(Value::as_array)
+                                    .map(|a| {
+                                        a.iter()
+                                            .filter_map(Value::as_str)
+                                            .map(str::to_owned)
+                                            .collect()
+                                    })
+                                    .unwrap_or_default(),
+                            },
+                        );
+                    }
+                }
+                "inbox_ack_cleared" => {
+                    if let Some(condition) = e.msg.get("condition").and_then(Value::as_str) {
+                        acks.remove(condition);
+                    }
+                }
                 _ => {}
             }
             // Moved in once the record is read, not cloned first: a chat's point holds every
@@ -220,6 +259,7 @@ impl Hub {
             inbox.held_evicted.extend(p.held_evicted);
         }
         inbox.removed.extend(removed_held);
+        inbox.acks.extend(acks);
         // The ids the inbox holds: a set, not a walk of the inbox for each restored message.
         let mut held: std::collections::HashSet<String> =
             inbox.items.iter().map(|i| i.prompt_id.clone()).collect();
@@ -508,6 +548,10 @@ impl Hub {
                     "fyi"
                 };
                 let folded_count = inbox.folded.get(*key).copied().unwrap_or(0);
+                let ack = last
+                    .and_then(|item| item_condition(item))
+                    .and_then(|condition| inbox.acks.get(&condition))
+                    .map(|a| json!({"by": a.actor, "at": a.at, "why": a.why}));
                 let (overdue, due_at) = deadline_counts(list.iter().copied(), now, |i| {
                     quiet(&session.id, &meta, lapsed, i)
                 });
@@ -530,6 +574,7 @@ impl Hub {
                     // ones are past theirs (NOW counts those red).
                     "dueAt": due_at,
                     "overdue": overdue,
+                    "ack": ack,
                 })
             })
             .collect();
@@ -558,6 +603,7 @@ impl Hub {
                 .find(|item| thread_matches(item, thread, allow_declared_fallback))
                 .map(|item| item.thread.clone())
                 .unwrap_or_else(|| thread.to_owned());
+            let acks = inbox.acks.clone();
             for item in inbox
                 .items
                 .iter_mut()
@@ -574,6 +620,8 @@ impl Hub {
                     "class": item.class, "kind": kind_of(item.class), "at": item.at,
                     "text": item.text, "read": item.read, "details": item.details,
                     "notice": item.tool_notice, "surgeHeld": item.surge_held,
+                    "ack": item_condition(item).and_then(|condition| acks.get(&condition))
+                        .map(|a| json!({"by": a.actor, "at": a.at, "why": a.why})),
                 }));
                 if mark_read && !item.read {
                     item.read = true;

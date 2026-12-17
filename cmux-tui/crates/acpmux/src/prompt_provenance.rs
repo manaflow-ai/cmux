@@ -519,6 +519,18 @@ pub fn notice_of(params: &Value) -> Result<Option<Value>, RpcError> {
         notice_refused("title", &format!("one line of 1 to {MAX_NOTICE_TITLE_CHARS} characters"))
     })?;
     out.insert("title".to_owned(), json!(title));
+    match raw.get("condition") {
+        None | Some(Value::Null) => {}
+        Some(value) => {
+            let condition = one_line(Some(value), MAX_NOTICE_TITLE_CHARS).ok_or_else(|| {
+                notice_refused(
+                    "condition",
+                    &format!("one line of 1 to {MAX_NOTICE_TITLE_CHARS} characters"),
+                )
+            })?;
+            out.insert("condition".to_owned(), json!(condition));
+        }
+    }
     match raw.get("links") {
         None | Some(Value::Null) => {}
         Some(Value::Array(links)) if links.len() <= MAX_NOTICE_LINKS => {
@@ -616,6 +628,9 @@ pub fn notice_text(notice: &Value, body: &str) -> String {
         .unwrap_or_default();
     if !links.is_empty() {
         head.push_str(&format!("\nLinks: {}", links.join(", ")));
+    }
+    if let Some(condition) = notice.get("condition").and_then(Value::as_str) {
+        head.push_str(&format!("\nCondition: {condition}"));
     }
     head
 }
@@ -748,37 +763,8 @@ fn put_message_meta(provenance: &mut Value, taken: &Value) {
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
-mod message_meta_tests {
-    use super::{MESSAGE_META, marked, recorded};
-    use serde_json::json;
-
-    /// A record's provenance is the sender's alone: its message copies (one of its own, one per
-    /// joined message of a digest) sit beside it, and reading the record puts them back.
-    #[test]
-    fn a_record_keeps_its_message_copies_beside_its_provenance() {
-        let copy =
-            |id: &str| json!({"messageId": id, "sender": {"name": "lane", "sessionId": "s"}});
-        let own = json!({"kind": "agent_message", "from": "acp:s", "to": "acp:t", MESSAGE_META: copy("m-0")});
-        let digest = json!({"kind": "agent_digest", "messages": [
-            {"promptId": "p-1", "from": "lane", "provenance": {"kind": "session_message", MESSAGE_META: copy("m-1")}},
-            {"promptId": "p-2", "from": "person"},
-            {"promptId": "p-3", "from": "lane", "provenance": {"kind": "session_message"}},
-            {"promptId": "p-4", "from": "lane", "provenance": {"kind": "session_message", MESSAGE_META: copy("m-4")}},
-        ]});
-        for provenance in [own, digest] {
-            let record = marked(json!({"promptId": "p"}), Some(&provenance));
-            let shown = record.pointer("/_meta/provenance").unwrap();
-            assert!(!shown.to_string().contains(MESSAGE_META), "{record}");
-            assert!(record.pointer(&format!("/_meta/{MESSAGE_META}")).is_some(), "{record}");
-            assert_eq!(recorded(&record), Some(provenance));
-        }
-        // No copy: the record is as before, and so is what reading it gives.
-        let plain = json!({"kind": "agent_message", "from": "acp:s", "to": "acp:t"});
-        let record = marked(json!({"promptId": "p"}), Some(&plain));
-        assert_eq!(record["_meta"], json!({"provenance": plain}));
-        assert_eq!(recorded(&record), Some(plain));
-    }
-}
+#[path = "prompt_provenance_meta_tests.rs"]
+mod message_meta_tests;
 
 /// `_meta.acpmux.fromSessionId` and `fromHarness`: which session sent an agent's message and on
 /// what harness family (`claude`, `codex`, ...), so a client draws its sender's icon and opens

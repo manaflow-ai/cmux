@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::placement::reach;
+use crate::surge_triage::field;
 use anyhow::Context;
 
 fn peer_add_params(name: &str, url: &str, token: Option<&str>) -> Value {
@@ -331,8 +332,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     print_json(&v);
                 } else if v.pointer("/fleetHold/on").and_then(Value::as_bool) == Some(true) {
                     let now = allow_of(&v);
-                    let set: crate::hub::session_hold::FleetHold =
-                        serde_json::from_value(v["fleetHold"].clone()).unwrap_or_default();
+                    let set: crate::hub::session_hold::FleetHold = v
+                        .get("fleetHold")
+                        .cloned()
+                        .and_then(|h| serde_json::from_value(h).ok())
+                        .unwrap_or_default();
                     println!(
                         "{}",
                         crate::cli::hold_line::fleet_hold_line(
@@ -409,6 +413,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             subscriptions,
             thread,
             unread,
+            ack,
+            why,
         }) => {
             let client = connect(true).await?;
             crate::cli::session_inbox::run(
@@ -421,6 +427,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 subscribe.as_deref(),
                 unsubscribe.as_deref(),
                 subscriptions,
+                ack.as_deref(),
+                why.as_deref(),
                 json_out,
             )
             .await
@@ -1065,7 +1073,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         v.get("pid").and_then(Value::as_u64).unwrap_or(0),
                         age(v.get("startedAt").and_then(Value::as_u64).unwrap_or(0))
                     );
-                    for stuck in v["stuckSessions"].as_array().into_iter().flatten() {
+                    for stuck in field(&v, "/stuckSessions").as_array().into_iter().flatten() {
                         println!(
                             "stuck: {} ({}) since {}: {}",
                             stuck["name"].as_str().unwrap_or(""),
@@ -1099,10 +1107,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     );
                     let url = v.get("webUrl").and_then(Value::as_str);
                     println!("web:      {}", web_line(url, show_token));
-                    if let Some(line) = host_pressure_line(&v["host_pressure"]) {
+                    if let Some(line) = host_pressure_line(field(&v, "/host_pressure")) {
                         println!("host:     {line}");
                     }
-                    if let Some(line) = crate::gauges::carrier::status_line(&v["gauges"]["carrier"])
+                    if let Some(line) =
+                        crate::gauges::carrier::status_line(field(&v, "/gauges/carrier"))
                     {
                         println!("carrier:  {line}");
                     }
@@ -1117,10 +1126,12 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                             crate::cli::hold_line::fleet_hold_line(&hold, held)
                         );
                     }
-                    if let Some(line) = crate::session_budget::budget_line(&v["sessionBudgets"]) {
+                    if let Some(line) =
+                        crate::session_budget::budget_line(field(&v, "/sessionBudgets"))
+                    {
                         println!("budget:   {line}");
                     }
-                    let login = match &v["loginSession"] {
+                    let login = match field(&v, "/loginSession") {
                         Value::Bool(here) => Some(Some(*here)),
                         Value::String(s) if s == "unknown" => Some(None),
                         _ => None,
@@ -1729,7 +1740,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     };
                     let mut reply = reply;
                     if let Some(warning) = warning {
-                        reply["warning"] = warning;
+                        crate::surge_triage::set_key(&mut reply, "warning", warning);
                     }
                     reply
                 }
@@ -1758,7 +1769,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     let work = if build { "build" } else { "agent" };
                     let mut params = json!({"work": work});
                     if !skip.is_empty() {
-                        params["skip"] = json!(skip);
+                        crate::surge_triage::set_key(&mut params, "skip", json!(skip));
                     }
                     let v = client.request("_acpmux/place", params).await?;
                     if json_out {
@@ -1776,7 +1787,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     };
                     let mut p = json!({"on": state.as_deref().map(|s| s == "on")});
                     if let Some(name) = &name {
-                        p["name"] = json!(name);
+                        crate::surge_triage::set_key(&mut p, "name", json!(name));
                     }
                     let v = client.request("_acpmux/vm_host", p).await?;
                     if json_out {
@@ -1986,6 +1997,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
     }
 }
 
+#[path = "extra_echo.rs"]
+mod echo;
+use echo::echo_line;
+
 #[path = "extra_text.rs"]
 mod text;
 use text::{
@@ -1995,23 +2010,6 @@ use text::{
 #[cfg(all(test, acpmux_tests_cli))]
 #[path = "extra_tests.rs"]
 mod tests;
-
-/// `machine echo`'s one line: `NAME: N round trips, p50 X ms, p95 Y ms, p99 Z ms (open W ms, PATHS)`.
-fn echo_line(v: &Value) -> String {
-    let f = |k: &str| v[k].as_f64().map_or("?".to_owned(), |n| format!("{n:.1}"));
-    let paths: Vec<&str> =
-        v["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    format!(
-        "{}: {} round trips, p50 {} ms, p95 {} ms, p99 {} ms (open {} ms, {})",
-        v["machine"].as_str().unwrap_or("?"),
-        v["count"],
-        f("p50Ms"),
-        f("p95Ms"),
-        f("p99Ms"),
-        f("openMs"),
-        if paths.is_empty() { "no kept circuit".to_owned() } else { paths.join(", ") }
-    )
-}
 
 /// The `restart_harness` request for chat `id`. A chat on another machine (`HOST/ID`) is named by
 /// `sessionId`, the key the daemon forwards by (`peer_forward::session_key`), so its owner restarts

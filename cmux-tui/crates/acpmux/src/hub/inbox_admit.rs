@@ -173,6 +173,16 @@ impl Hub {
             .and_then(|n| n.get("title"))
             .and_then(Value::as_str)
             .map(str::to_owned);
+        let notice_condition = tool_notice
+            .as_ref()
+            .and_then(|n| n.get("condition"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let notice_severity = tool_notice
+            .as_ref()
+            .and_then(|n| n.get("severity"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let page_message = page_rule_on.then(|| page_rule::Message {
             class,
             from: sender,
@@ -182,6 +192,8 @@ impl Hub {
                     == Some("authenticated_human"),
             fire: fire_notice(tool_notice.as_ref()) || page_rule::fire_text(&text),
             title: notice_title.as_deref(),
+            condition: notice_condition.as_deref(),
+            severity: notice_severity.as_deref(),
             text: &text,
         });
         let thread = match &tool_notice {
@@ -194,6 +206,7 @@ impl Hub {
         let mut from_log = false;
         // The sender's messages this one replaces under its supersede key (`Item::supersede`).
         let mut replaced: Vec<Item> = Vec::new();
+        let mut cleared_ack = None;
         let fresh = {
             let mut inbox = session.inbox();
             // Read under the inbox's lock: `kill` marks the chat closed before `inbox_closed`
@@ -212,8 +225,17 @@ impl Hub {
                 return Err(super::super::queue::moving_error(session));
             }
             let now = now_ms();
-            let verdict =
+            let mut verdict =
                 page_message.as_ref().and_then(|m| page_rule::judge(&inbox.folds, m, now));
+            if let Some(message) = page_message.as_ref()
+                && let Some(ack) = inbox.acks.get(&page_rule::condition_key(message)).cloned()
+            {
+                let (ack_verdict, clear) = page_rule::apply_ack(&ack, message, verdict);
+                verdict = ack_verdict;
+                if clear && inbox.acks.remove(&ack.condition).is_some() {
+                    cleared_ack = Some(ack.condition.clone());
+                }
+            }
             let wakes_now = verdict.map_or(wakes_before_rule, |v| v == page_rule::Verdict::Page);
             // A continuation that may still fire brings a turn, but no sooner notice for FYIs
             // alone (router review of #38603 at 8991049, F1).
@@ -304,6 +326,9 @@ impl Hub {
                 }
             }
         };
+        if let Some(condition) = cleared_ack {
+            self.append(session, "mux", "inbox_ack_cleared", json!({"condition": condition}));
+        }
         if refused {
             return Err(not_woken(&meta_now.name, sender, class));
         }

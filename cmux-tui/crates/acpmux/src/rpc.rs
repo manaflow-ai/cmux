@@ -764,6 +764,8 @@ pub mod method {
     pub const MUX_INBOX_THREAD: &str = "_acpmux/inbox_thread";
     /// An answer in an inbox thread, to its sender's inbox: `{sessionId, threadId, text}`.
     pub const MUX_INBOX_REPLY: &str = "_acpmux/inbox_reply";
+    /// Acknowledge a condition in an inbox thread: `{sessionId, threadId, why?}`.
+    pub const MUX_INBOX_ACK: &str = "_acpmux/inbox_ack";
     /// Bind a surge thread to its resolved recipient session: `{sessionId, threadId}`.
     pub const MUX_INBOX_SUBSCRIPTION_SET: &str = "_acpmux/inbox_subscription_set";
     /// Remove a surge thread binding: `{sessionId, threadId}`.
@@ -1435,16 +1437,7 @@ mod bounded_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "rpc_line_tests.rs"]
 mod line_tests;
-/// `_meta.acpmux` key: this call waits for the reply and gives it to its caller, so a lane's
-/// report of the turn does not reach the same session again.
-pub(crate) const READS_REPLY_META: &str = "readsReply";
 
-/// `_meta.acpmux` key of a `session/prompt`: how long, in ms, its caller still waits for the
-/// reply (`acpmux run --timeout`). A prompt for a chat on a peer whose link is down waits for the
-/// link that long, not only `PROMPT_LINK_WAIT` (`server/peer_forward/link_wait.rs`
-/// `brief_link_wait`).
-pub(crate) const LINK_WAIT_MS_META: &str = "linkWaitMs";
-
-/// On an acceptance: the receiver's inbox holds the message, and the idle receiver does not wake
-/// for it.
-pub(crate) const HELD_IN_INBOX: &str = "heldInInbox";
+#[path = "rpc_meta.rs"]
+mod meta;
+pub(crate) use meta::{HELD_IN_INBOX, LINK_WAIT_MS_META, READS_REPLY_META};

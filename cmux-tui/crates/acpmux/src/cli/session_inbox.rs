@@ -24,6 +24,8 @@ pub async fn run(
     subscribe: Option<&str>,
     unsubscribe: Option<&str>,
     subscriptions: bool,
+    ack: Option<&str>,
+    why: Option<&str>,
     json_out: bool,
 ) -> Result<()> {
     let id = resolve_id(client, session).await?;
@@ -76,6 +78,25 @@ pub async fn run(
                     println!("{}", row.get("threadId").and_then(Value::as_str).unwrap_or_default());
                 }
             }
+        }
+        return Ok(());
+    }
+    if let Some(target) = ack {
+        let reply = client
+            .request(
+                method::MUX_INBOX_ACK,
+                json!({"sessionId": id, "threadId": target, "why": why}),
+            )
+            .await?;
+        if json_out {
+            print_json(&reply);
+        } else {
+            println!(
+                "Acknowledged {} by {} at {}.",
+                reply.get("condition").and_then(Value::as_str).unwrap_or(target),
+                reply.get("ackedBy").and_then(Value::as_str).unwrap_or("unknown"),
+                reply.get("ackedAt").and_then(Value::as_u64).unwrap_or_default()
+            );
         }
         return Ok(());
     }

@@ -50,6 +50,7 @@ pub(in crate::hub) enum Verdict {
 }
 
 /// What the rule reads of a message.
+#[derive(Clone, Copy)]
 pub(super) struct Message<'a> {
     pub(super) class: PromptClass,
     pub(super) from: &'a str,
@@ -61,6 +62,10 @@ pub(super) struct Message<'a> {
     pub(super) fire: bool,
     /// A tool's notice's title.
     pub(super) title: Option<&'a str>,
+    /// An explicit stable cause key supplied by the notice sender.
+    pub(super) condition: Option<&'a str>,
+    /// Notice severity, when the message carries a structured notice.
+    pub(super) severity: Option<&'a str>,
     pub(super) text: &'a str,
 }
 
@@ -220,10 +225,77 @@ fn foldable(m: &Message<'_>) -> bool {
 /// notice folds only when repeated word for word.
 fn fold_key(m: &Message<'_>) -> String {
     match m.title.map(str::trim).filter(|t| !t.is_empty()) {
-        Some(title) => {
-            format!("{}\n{}", m.from.trim(), crate::notice_read::condition_key("", title))
-        }
+        Some(title) => key_for(m.from, Some(title), m.condition),
         None => format!("{}\n\n{}", m.from.trim(), m.text.trim()),
+    }
+}
+
+/// The sender-scoped condition used by ack state and folding.
+pub(super) fn condition_key(m: &Message<'_>) -> String {
+    key_for(m.from, m.title, m.condition)
+}
+
+pub(super) fn key_for(from: &str, title: Option<&str>, condition: Option<&str>) -> String {
+    if condition.filter(|c| !c.trim().is_empty()).is_none()
+        && let Some(title) = title.filter(|t| !t.trim().is_empty())
+    {
+        return crate::notice_read::condition_key(from, title);
+    }
+    let value = condition.filter(|c| !c.trim().is_empty()).or(title).unwrap_or_default();
+    format!("{}\n{}", from.trim(), normalize_condition(value))
+}
+
+pub(super) fn causes_for(condition: Option<&str>, title: Option<&str>) -> Vec<String> {
+    let mut causes: Vec<String> = condition
+        .filter(|c| !c.trim().is_empty())
+        .or(title)
+        .unwrap_or_default()
+        .split([',', '|', ';'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(normalize_condition)
+        .collect();
+    causes.sort_unstable();
+    causes.dedup();
+    causes
+}
+
+fn normalize_condition(condition: &str) -> String {
+    condition.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+pub(super) fn severity_rank(m: &Message<'_>) -> u8 {
+    match m.severity.unwrap_or_default() {
+        "fire" => 2,
+        "warn" => 1,
+        _ if m.fire => 2,
+        _ => 0,
+    }
+}
+
+/// Cause tokens let a sender grow an affected set and force a fresh page.
+pub(super) fn causes(m: &Message<'_>) -> Vec<String> {
+    causes_for(m.condition, m.title)
+}
+
+/// Apply durable acknowledgement state to a notice's ordinary page verdict.
+///
+/// A non-fire notice is the clear edge for an acknowledged condition. A fire with the same
+/// affected causes and no severity increase stays folded. A changed cause set or raised severity
+/// keeps the ordinary verdict and pages again.
+pub(super) fn apply_ack(
+    ack: &InboxAck,
+    message: &Message<'_>,
+    verdict: Option<Verdict>,
+) -> (Option<Verdict>, bool) {
+    let same_causes = ack.causes == causes(message);
+    let same_or_lower_severity = severity_rank(message) <= ack.severity;
+    if same_causes && same_or_lower_severity && !message.fire {
+        (verdict, true)
+    } else if same_causes && same_or_lower_severity {
+        (Some(Verdict::Fold), false)
+    } else {
+        (verdict, false)
     }
 }
 

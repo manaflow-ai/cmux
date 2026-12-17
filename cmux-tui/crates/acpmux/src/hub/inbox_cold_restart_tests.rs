@@ -1,9 +1,12 @@
+#![cfg(acpmux_tests_hub)]
+
 //! Cold batch restart regression: compact -> warm usage -> restart -> original deadline.
 
 use super::*;
 
 /// Validation alone missed the bridge's explicit gather bit being lost before admission.
 /// Exercise admission and the journal replay used after restart, without an urgent flush.
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn explicit_gather_fyi_compacts_then_restarts_at_the_original_cold_deadline() {
     let knobs = super::super::cold_wake::Knobs {
@@ -125,6 +128,7 @@ fn open_cold_batch(hub: &Arc<Hub>, session: &Arc<Session>) -> u64 {
     hub.cold_batch_due(session, &session.meta(), now).expect("cold batch opens")
 }
 
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn cold_batch_restart_preserves_expiry_boundary_and_clears_stale_deadline() {
     let (hub, session) = hub_with_chat("cold-batch-expiry");
@@ -142,6 +146,7 @@ async fn cold_batch_restart_preserves_expiry_boundary_and_clears_stale_deadline(
     super::super::cold_wake::KNOBS_FOR_TEST.with(|k| k.set(None));
 }
 
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn cold_batch_consumption_is_saved_before_prompt_and_does_not_resurrect() {
     let (hub, session) = hub_with_chat("cold-batch-consumed");
@@ -174,6 +179,7 @@ async fn cold_batch_consumption_is_saved_before_prompt_and_does_not_resurrect() 
     super::super::cold_wake::KNOBS_FOR_TEST.with(|k| k.set(None));
 }
 
+#[cfg(acpmux_tests_hub)]
 #[tokio::test]
 async fn cold_batch_first_urgent_turn_after_restart_clears_before_inbox_review() {
     let (hub, session) = hub_with_chat("cold-batch-first-urgent");

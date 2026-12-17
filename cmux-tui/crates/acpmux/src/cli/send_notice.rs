@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::cli::command::SendNotice;
 use crate::errors::AppError;
 
-/// A checked notice: `{sender, host?, severity, title, links?}`.
+/// A checked notice: `{sender, host?, severity, title, condition?, links?}`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Notice(pub Value);
 
@@ -79,6 +79,9 @@ pub(crate) fn of_args(
         let links: Vec<Value> =
             args.links.iter().map(|l| crate::prompt_provenance::notice_link(l)).collect();
         raw.set("links", json!(links));
+    }
+    if let Some(condition) = args.condition {
+        raw.set("condition", json!(condition));
     }
     checked(raw).map(Some).map_err(|e| AppError::usage(format!("send --notice: {e}")))
 }

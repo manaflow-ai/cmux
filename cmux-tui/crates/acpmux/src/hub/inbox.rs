@@ -160,6 +160,10 @@
 //! the session weakly.
 
 use super::*;
+#[path = "inbox_ack.rs"]
+mod ack;
+use ack::reply_hint;
+pub(super) use ack::{InboxAck, item_condition};
 #[path = "inbox_admit.rs"]
 mod admit;
 pub(super) use admit::codex_unanswered;
@@ -335,6 +339,8 @@ impl Inbox {
 pub struct Inbox {
     /// The page rule's fold table (`inbox_page_rule.rs`): a program's repeated alarm text.
     pub(super) folds: page_rule::Folds,
+    /// Conditions this session has acknowledged, keyed by sender-scoped condition.
+    pub(super) acks: std::collections::HashMap<String, InboxAck>,
     surge_rate: surge::SurgeRate,
     surge_counts: Arc<StdMutex<surge::Counts>>,
     pub(super) items: Vec<Item>,
@@ -586,10 +592,14 @@ fn notice_of(provenance: Option<&Value>, text: &str) -> Option<Value> {
     tool_notice_of(provenance).or_else(|| crate::notice_read::read(text))
 }
 
-/// A notice's condition (`notice_read::condition_key`): its sender and its title past its counts.
+/// A notice's condition (`notice_read::condition_key`), honoring an explicit sender key.
 fn notice_key(notice: &Value) -> Option<String> {
     let field = |k: &str| notice.get(k).and_then(Value::as_str);
-    Some(crate::notice_read::condition_key(field("sender").unwrap_or_default(), field("title")?))
+    Some(page_rule::key_for(
+        field("sender").unwrap_or_default(),
+        field("title"),
+        field("condition"),
+    ))
 }
 
 /// Whether a prompt's provenance is a notice's.
@@ -1313,69 +1323,6 @@ fn subagent_label(sender: &Value) -> Option<String> {
 pub(super) fn reader_waits(item: &Item) -> bool {
     item.answer.as_ref().is_some_and(|tx| tx.receiver_count() > 0)
         && item.reader.as_ref().is_some_and(|ended| !*ended.borrow())
-}
-
-/// The line a notice ends with that says how its senders get an answer, or None when none can:
-/// a sender that waits gets this turn's reply; any other session, `inbox_reply` or the send tool
-/// (`acpmux send`); a subagent only the reply to its own send. Without it the round-2 eval's
-/// receiver tried its harness's own SendMessage, failed, and answered with apologies.
-///
-/// A question nobody waits for is answered with the send tool too, never with the turn's text:
-/// that text is the chat's own, drawn in its pane as if to the person who reads it. Leo,
-/// 2026-12-09, reading a coordinator's answer to another agent in its chat: "idk why you're
-/// sending this in the thing to me tho instead of just purely as the acpmux send". So the turn
-/// ends silently, or with one line for the person when something changed for them
-/// ([`SILENT_END`]).
-fn reply_hint(items: &[&Item]) -> Option<String> {
-    let mut waiting: Vec<String> = Vec::new();
-    let mut later: Vec<String> = Vec::new();
-    let mut leads: Vec<String> = Vec::new();
-    fn add(list: &mut Vec<String>, name: String) {
-        if !list.contains(&name) {
-            list.push(name);
-        }
-    }
-    for item in items {
-        let session = item.from_session.is_some() && !item.from.is_empty();
-        let sub = subagent_label(&item.sender);
-        let shown = || match &sub {
-            Some(sub) => format!("{}'s {sub}", item.from),
-            None => display_sender(&item.sender, &item.from),
-        };
-        if reader_waits(item) {
-            add(&mut waiting, shown());
-        } else if session && sub.is_none() {
-            add(&mut later, item.from.clone());
-        }
-        if session && sub.is_some() {
-            add(&mut leads, item.from.clone());
-        }
-    }
-    let mut parts = Vec::new();
-    if !waiting.is_empty() {
-        parts.push(format!(
-            "Your reply to this turn goes back to {}, waiting for it.",
-            waiting.join(", ")
-        ));
-    }
-    for name in &later {
-        parts.push(format!(
-            "To answer {name}, inbox_reply or the send tool (to: \"{name}\"); `acpmux send \
-             {name}` in a shell only without them."
-        ));
-    }
-    for lead in &leads {
-        parts.push(format!(
-            "A subagent reads only the reply to its own send; the send tool (to: \"{lead}\") \
-             reaches {lead} itself."
-        ));
-    }
-    if !later.is_empty() || !leads.is_empty() {
-        parts.push(SILENT_END.to_owned());
-    }
-    (!parts.is_empty()).then(|| {
-        format!("Reply with acpmux, not your harness's own messaging: {}", parts.join(" "))
-    })
 }
 
 /// How a turn that answers another agent with the send tool ends ([`reply_hint`]): its text

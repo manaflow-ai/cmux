@@ -93,6 +93,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 None,
                 None,
                 false,
+                None,
+                None,
                 json_out,
             )
             .await
@@ -1954,41 +1956,6 @@ pub(crate) async fn pending_output(
     Ok(text)
 }
 
-/// The messages each listed session's Claude Code holds (`heldMessages` of its row), as
-/// `pending` lists them: each with its session's name and id, and what the person can do.
-fn held_messages(sessions: &[Value]) -> Vec<Value> {
-    let mut out = Vec::new();
-    for s in sessions {
-        let name = s.get("name").cloned().unwrap_or(Value::Null);
-        let id = s.get("sessionId").cloned().unwrap_or(Value::Null);
-        for h in s.get("heldMessages").and_then(Value::as_array).into_iter().flatten() {
-            let mut row = h.clone();
-            row.set("session", name.clone());
-            row.set("sessionId", id.clone());
-            row.set("answer", json!(format!(
-                "Claude Code holds it for approval (it expires); acpmux cannot release it. Have the sender send it again with {} send",
-                crate::program_name::program()
-            )));
-            out.push(row);
-        }
-    }
-    out
-}
-
-/// One `pending` line for a held message.
-fn held_message_line(h: &Value) -> String {
-    let g = |k: &str| h.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
-    let from = Some(g("fromName")).filter(|n| !n.is_empty()).unwrap_or_else(|| g("from"));
-    let from = if from.is_empty() { "another session".to_owned() } else { from };
-    let cause = g("cause");
-    let cause = if cause.is_empty() { String::new() } else { format!(" ({cause})") };
-    format!(
-        "{:<24} message from {from} held by Claude Code{cause}  answer: {}",
-        g("session"),
-        g("answer")
-    )
-}
-
 /// Notes this send with the daemon (`send_fanout.rs`) on a task of its own, started before
 /// the send's own requests on the same connection and never waited on: the send adds no
 /// latency for it (the prompt's sha256 aside, microseconds). Its answer is read when the send is done ([`fanout_warning_if_known`]).
@@ -2119,6 +2086,10 @@ pub(crate) fn cpu_class_line(v: &Value) -> Option<String> {
     }
     Some(line)
 }
+
+#[path = "standard_held.rs"]
+mod held;
+use held::{held_message_line, held_messages};
 
 #[cfg(test)]
 #[path = "standard_tests.rs"]

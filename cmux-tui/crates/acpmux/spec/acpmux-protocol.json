@@ -2024,6 +2024,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/inbox_ack",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/inbox_subscription_set",
       "params": true,
       "result": true

@@ -41,6 +41,11 @@ pub(crate) fn set_key(v: &mut Value, key: &str, val: Value) {
     }
 }
 
+/// The value at JSON `pointer` in `v`, or `Null` (a read that cannot panic, unlike `v[key]`).
+pub(crate) fn field<'a>(v: &'a Value, pointer: &str) -> &'a Value {
+    v.pointer(pointer).unwrap_or(&Value::Null)
+}
+
 /// The first `n` characters of a hex digest (ASCII, so a byte prefix; never a panic).
 pub(crate) fn hex_prefix(hex: String, n: usize) -> String {
     hex.get(..n).map(str::to_owned).unwrap_or(hex)

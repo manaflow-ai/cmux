@@ -518,6 +518,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_INBOX_THREADS, Request),
         keyed::<params::InboxThreadParams>(method::MUX_INBOX_THREAD, Request),
         untyped(method::MUX_INBOX_REPLY, Request),
+        untyped(method::MUX_INBOX_ACK, Request),
         untyped(method::MUX_INBOX_SUBSCRIPTION_SET, Request),
         untyped(method::MUX_INBOX_SUBSCRIPTION_REMOVE, Request),
         untyped(method::MUX_INBOX_SUBSCRIPTIONS, Request),

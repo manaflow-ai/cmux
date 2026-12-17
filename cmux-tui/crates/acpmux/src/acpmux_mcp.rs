@@ -218,9 +218,11 @@ fn base_tools() -> Value {
                 "type": "object",
                 "properties": {
                     "thread": {"type": "string", "description": "The threadId."},
-                    "text": {"type": "string", "description": "The answer, self-contained."}
+                    "text": {"type": "string", "description": "The answer, self-contained."},
+                    "action": {"type": "string", "enum": ["reply", "ack"], "description": "Acknowledge the condition instead of replying."},
+                    "why": {"type": "string", "description": "Why the condition was acknowledged."}
                 },
-                "required": ["thread", "text"]
+                "required": ["thread"]
             }
         },
         {
@@ -738,6 +740,9 @@ async fn inbox_tool(daemon: &Arc<Client>, session: &str, name: &str, args: &Valu
         return error_result("this server runs in no acpmux chat".to_owned());
     }
     let thread = arg(args, "thread");
+    if name == "inbox_reply" && args.get("action").and_then(Value::as_str) == Some("ack") {
+        return ack::ack(daemon, session, thread, args).await;
+    }
     let reply = match (name, thread) {
         ("inbox_reply", Some(thread)) => {
             let Some(text) =
@@ -868,9 +873,11 @@ fn filter_threads(answer: &mut Value, args: &Value) -> usize {
     let limit = args.get("limit").and_then(Value::as_u64).filter(|n| *n > 0);
     let Some(threads) = answer.get_mut("threads").and_then(Value::as_array_mut) else { return 0 };
     let sent_by = |t: &Value, who: &str| {
-        let names = t["from"].as_array().into_iter().flatten().filter_map(Value::as_str);
-        let sender = ["label", "session", "machine"].map(|k| t["sender"][k].as_str());
-        let host_name = match (t["sender"]["machine"].as_str(), t["sender"]["label"].as_str()) {
+        let names =
+            t.get("from").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+        let sender = ["label", "session", "machine"]
+            .map(|k| t.get("sender").and_then(|s| s.get(k)).and_then(Value::as_str));
+        let host_name = match (sender[2], sender[0]) {
             (Some(m), Some(l)) => Some(format!("{m}/{l}")),
             _ => None,
         };
@@ -1084,84 +1091,16 @@ pub(crate) async fn ls_via(
     ls_result(&all, args)
 }
 
-/// What `ls` answers for the daemon's whole list: the sessions `status` and `query` keep (closed
-/// ones only when `status` asks for them), newest first, at most `limit`, each as its
-/// [`LS_FIELDS`], and how many more there were.
-fn ls_result(all: &Value, args: &Value) -> Value {
-    let status = arg(args, "status");
-    let query = arg(args, "query").map(str::to_lowercase);
-    let limit = args
-        .get("limit")
-        .and_then(Value::as_u64)
-        .map_or(LS_DEFAULT_LIMIT, |n| (n as usize).clamp(1, LS_MAX_LIMIT));
-    let field = |s: &Value, k: &str| s[k].as_str().unwrap_or_default().to_owned();
-    let mut rows: Vec<&Value> = all["sessions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|s| match status {
-            Some(want) => s["status"].as_str() == Some(want),
-            None => s["status"].as_str() != Some("closed"),
-        })
-        .filter(|s| {
-            query.as_deref().is_none_or(|q| {
-                ["name", "title", "peer"].iter().any(|k| field(s, k).to_lowercase().contains(q))
-            })
-        })
-        .collect();
-    if rows.is_empty() {
-        return ok("No sessions.".to_owned(), json!({"sessions": [], "more": 0}));
-    }
-    rows.sort_by_key(|s| std::cmp::Reverse(s["updatedAt"].as_u64().unwrap_or(0)));
-    let more = rows.len().saturating_sub(limit);
-    rows.truncate(limit);
-    let mut lines: Vec<String> = rows
-        .iter()
-        .map(|s| {
-            let name = match (s["peer"].as_str(), field(s, "name")) {
-                (Some(peer), name) if !peer.is_empty() && !name.contains('/') => {
-                    format!("{peer}/{name}")
-                }
-                (_, name) => name,
-            };
-            let title = s["title"].as_str().filter(|t| !t.is_empty());
-            match title {
-                Some(title) => format!("{name}  [{}]  {title}", field(s, "status")),
-                None => format!("{name}  [{}]", field(s, "status")),
-            }
-        })
-        .collect();
-    if more > 0 {
-        lines.push(format!(
-            "… {more} more: raise limit (up to {LS_MAX_LIMIT}), narrow with query, or pass status (closed lists the closed ones)."
-        ));
-    }
-    let detail = args.get("detail").and_then(Value::as_bool).unwrap_or(false);
-    let extra: &[&str] = if detail { LS_DETAIL_FIELDS } else { &[] };
-    let slim: Vec<Value> = rows
-        .iter()
-        .map(|s| {
-            let mut row: serde_json::Map<String, Value> = LS_FIELDS
-                .iter()
-                .chain(extra)
-                .filter_map(|k| {
-                    s.get(*k)
-                        .filter(|v| !v.is_null() && v.as_str() != Some(""))
-                        .map(|v| ((*k).to_owned(), v.clone()))
-                })
-                .collect();
-            if !row.contains_key("agent_link")
-                && let Some(link) = crate::workspace_roster::summary_agent_link(s)
-            {
-                row.insert("agent_link".into(), Value::String(link));
-            }
-            Value::Object(row)
-        })
-        .collect();
-    ok(lines.join("\n"), json!({"sessions": slim, "more": more}))
-}
+#[path = "acpmux_mcp_ack.rs"]
+mod ack;
+#[path = "acpmux_mcp_ls.rs"]
+mod ls_rows;
+use ls_rows::ls_result;
+
 #[cfg(all(test, acpmux_tests_rest))]
 mod mcp_args_tests;
+
+// The proxy stands in front of the daemon on a unix socket.
 #[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "acpmux_mcp_restart_tests.rs"]
 mod restart_tests;

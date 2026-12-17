@@ -88,29 +88,9 @@ pub(super) fn tool() -> Value {
     })
 }
 
-/// The `notice` argument's schema.
-fn notice_schema(description: &str) -> Value {
-    json!({
-        "type": "object",
-        "description": description,
-        "properties": {
-            "sender": {"type": "string", "description": "A tool or role, at most 64 characters (default: this session)."},
-            "host": {"type": "string"},
-            "severity": {"type": "string", "enum": crate::prompt_provenance::NOTICE_SEVERITIES},
-            "title": {"type": "string", "description": "One line, at most 200 characters."},
-            "links": {
-                "type": "array",
-                "maxItems": crate::prompt_provenance::MAX_NOTICE_LINKS,
-                "items": {
-                    "type": "object",
-                    "properties": {"url": {"type": "string", "description": "https only."}, "label": {"type": "string"}},
-                    "required": ["url"]
-                }
-            }
-        },
-        "required": ["severity", "title"]
-    })
-}
+#[path = "acpmux_mcp_send_notice_schema.rs"]
+mod notice_schema_mod;
+use notice_schema_mod::notice_schema;
 
 /// A `notice` argument as the daemon takes it (`prompt_provenance::notice_of`): `None` when
 /// absent or null. Its sender defaults to this session's name (or `ACPMUX_FROM`), its host to

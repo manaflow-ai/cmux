@@ -132,7 +132,7 @@ fn harness_family_resolves_antigravity_from_meta_or_profile() -> anyhow::Result<
     let mut meta: crate::store::SessionMeta = serde_json::from_value(serde_json::json!({
         "schema": crate::store::META_SCHEMA,
         "id": "s-1",
-        "name": "s-1",
+        "name": "antigravity",
         "harness": "antigravity",
         "cwd": "/tmp",
         "status": "idle",
