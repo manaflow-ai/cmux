@@ -609,20 +609,6 @@ impl Hub {
         self.child_for(session).await.map(|_| ())
     }
 
-    /// Defer a route switch or harness update at turn end while its child still hosts work.
-    /// The quiet reaper can take over once the work ends, or a later turn can finish the switch.
-    pub(super) fn restart_waits_for_work_below(self: &Arc<Self>, session: &Session) -> bool {
-        if !self.holds_work_below(session) {
-            return false;
-        }
-        tracing::info!(
-            session = %session.id,
-            "a restart left for the turn's end waits: work runs below it; it restarts once quiet"
-        );
-        self.respawn_when_quiet(session);
-        true
-    }
-
     /// `_acpmux/sessions/restart_harness {harnesses?, sessions?}` (Update
     /// Everything, cx-1mbnu; a chat's "Restart chat"): every live session of
     /// this daemon (none mirrored from a peer; none of the Home Chief's unless
@@ -651,33 +637,22 @@ impl Hub {
         // Each restart waits for its new process (spawn, initialize, load):
         // all at once, so many chats take as long as the slowest one.
         let outcomes = futures::future::join_all(live.map(|session| async move {
-            // The turn lock is held through a turn and its route-switch
-            // restart (`turns.rs`, `hosts.rs`); holding it, no turn starts
-            // meanwhile. An open permission prompt is never cut either (the
-            // restart's `detach_child` would cancel it): that session restarts
-            // after its next turn, as `restart_unproven` waits for one.
-            // Nor is work below it with no turn open (a background subagent or process, a
-            // sub-session at work: `holds_work_below`), which the harness's exit would end: an
-            // app update now relaunches while agents work (Leo, 2026-11-22: "auto be de facto
-            // able to click the restart button"), so its restart must drop nothing. Such a
-            // session keeps its agent and moves before its next turn (`turns.rs`).
-            let idle = || {
-                if self.route_child_is_idle(&session) {
-                    session.turn_lock.try_lock().ok()
-                } else {
-                    None
-                }
-            };
-            let mut turn = idle();
-            if turn.is_none() {
-                session.route_switch.store(true, Ordering::SeqCst);
-                // The turn may have ended before the flag was seen: then now.
-                turn = idle().filter(|_| session.route_switch.load(Ordering::SeqCst));
+            // Update Everything is an explicit request, so a genuinely quiet chat may still
+            // restart immediately. The decision must first pass the same idle gates and process
+            // census as automatic hibernation. A turn, queued work, a question, or an unreported
+            // descendant leaves the child alive and marks it for the next prompt instead.
+            if session.child.lock().await.is_none() {
+                session.route_switch.store(false, Ordering::SeqCst);
+                return Ok(true);
             }
-            let Some(_turn) = turn else { return Ok(false) };
             session.route_switch.store(true, Ordering::SeqCst);
-            match self.restart_on_route(&session).await {
-                Ok(()) => Ok(!session.route_switch.load(Ordering::SeqCst)),
+            self.respawn_when_quiet_required(&session);
+            if !self.end_quiet_stale(&session, "harness-update", None).await {
+                return Ok(false);
+            }
+            session.route_switch.store(false, Ordering::SeqCst);
+            match self.child_for(&session).await {
+                Ok(_) => Ok(true),
                 Err(e) => {
                     tracing::warn!(session = %session.id, error = %e.message, "harness restart");
                     Err((session.id.clone(), e.message))

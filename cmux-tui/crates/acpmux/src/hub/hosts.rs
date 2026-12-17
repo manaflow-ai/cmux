@@ -1249,21 +1249,16 @@ impl Hub {
                             drop(guard);
                             return;
                         }
-                        // A route switch or an update asked for a restart
-                        // during the turn (route_switch.rs): the process ends
-                        // now and the next prompt starts it again, resuming
-                        // the chat. Not started here: this task runs inside
-                        // the adoption a start itself may run.
-                        // Work below it waits for quiet (`restart_waits_for_work_below`).
+                        // A route switch or an update asked for a restart during the turn
+                        // (`route_switch.rs`). Adoption still owns the turn guard, so defer to
+                        // the shared idle/census hibernation path instead of detaching a child
+                        // whose descendants may not be in the session's work table.
                         // A recovered Claude login moves before the next prompt, after checking
                         // the permissions and background work this host may still hold.
                         if s.route_switch.load(Ordering::SeqCst)
                             && !s.read_meta(super::credentials::claude_login_needs_restart)
-                            && hub.route_child_is_idle(&s)
-                            && !hub.restart_waits_for_work_below(&s)
-                            && s.route_switch.swap(false, Ordering::SeqCst)
                         {
-                            hub.detach_child(&s).await;
+                            hub.respawn_when_quiet_required(&s);
                         }
                         // A Stop ended its agent (`cancel.rs`). Not started again here, for the
                         // reason above, nor on a task of its own: that start would run inside

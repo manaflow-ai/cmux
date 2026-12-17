@@ -1534,17 +1534,11 @@ impl Hub {
         if !detached {
             self.rollover_after_turn(session);
         }
-        // The chat's route changed during the turn: move it before the next
-        // one starts (route_switch.rs). A restart that fails leaves the
-        // harness stopped; the next prompt's spawn reports why. A carried turn runs on: its
-        // task moves it when it ends.
-        // Work below it (a background subagent, a sub-session) would end with the agent: then
-        // it waits for quiet (`route_switch.rs` `restart_waits_for_work_below`).
-        if session.route_switch.load(Ordering::SeqCst)
-            && carried.is_none()
-            && !self.restart_waits_for_work_below(session)
-        {
-            let _ = self.restart_on_route(session).await;
+        // The chat's route changed during the turn. The turn guard is still held, so mark the
+        // replacement as required and let the shared idle/census path hibernate it before the
+        // next prompt. Restarting directly here would cut an unreported descendant at turn end.
+        if session.route_switch.load(Ordering::SeqCst) && carried.is_none() {
+            self.respawn_when_quiet_required(session);
         }
         drop(guard);
         if let Ok(v) = &mut result {

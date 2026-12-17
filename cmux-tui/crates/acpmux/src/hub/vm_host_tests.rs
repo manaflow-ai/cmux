@@ -56,7 +56,7 @@ fn a_team_files_root_that_cannot_be_checked_counts_as_there() {
 /// when the helper has ended and the chat next wakes.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn automatic_restart_late_route_preserves_an_unreported_descendant() {
+async fn update_everything_late_route_preserves_an_unreported_descendant() {
     use super::*;
     use crate::config::{Config, StoreMode};
     use std::time::Duration;
@@ -107,9 +107,13 @@ async fn automatic_restart_late_route_preserves_an_unreported_descendant() {
         env.insert("LATE_ROUTE_TEST".into(), "after".into());
     }
     assert!(hub.idle_eligible(&session), "the helper was not reported as background work");
-    hub.restart_agent_after_turn(&session);
+    session.route_switch.store(true, Ordering::SeqCst);
+    let ids = std::collections::BTreeSet::from([session.id.clone()]);
+    let update = hub.restart_harnesses(None, Some(&ids)).await;
+    assert_eq!((update.now, update.after_turn), (0, 1));
     assert!(session.respawn_required.load(Ordering::SeqCst));
-    assert!(!session.route_switch.load(Ordering::SeqCst), "no explicit-restart bypass");
+    assert_eq!(unsafe { libc::kill(helper, 0) }, 0, "Update Everything cut the unreported helper");
+    assert!(session.route_switch.load(Ordering::SeqCst), "the route switch must remain pending");
     assert!(!hub.end_quiet_stale(&session, "late-route-test", None).await);
     assert_eq!(hub.child_for(&session).await.unwrap().generation, before.generation);
     assert_eq!(unsafe { libc::kill(helper, 0) }, 0, "the unreported helper survived");
