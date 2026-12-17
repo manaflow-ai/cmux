@@ -165,16 +165,18 @@ struct RemoteLayerHelperAccessTests {
         await panes.approvals.add(control, name: "control")
         func level() async -> String { await panes.approvals.all().first?.access?.rawValue ?? "none" }
 
-        // Declined, or unanswered: nothing changes.
-        var card = Card(panes, answer: .declined)
-        var reply = await panes.setAccess(control.path, to: .control, requester: .insideCmux("control"))
+        // Declined: nothing changes (another cmux's card, since a decline is remembered for two minutes). The card
+        // names who asked, a helper too.
+        let other = RemoteLayerPanes(approvals: panes.approvals)
+        let declining = Card(other, answer: .declined)
+        var reply = await other.setAccess(control.path, to: .control, requester: .insideCmux("control"))
         #expect(reply["code"] as? String == "declined")
-        #expect(card.shown.map(\.widening) == [true] && card.shown.first?.access == .control)
-        #expect(card.shown.first?.requester == .insideCmux("control"))
+        #expect(declining.shown.map(\.widening) == [true] && declining.shown.first?.access == .control)
+        #expect(declining.shown.first?.requester == .insideCmux("control"))
         #expect(await level() == "none")
 
         // Their click raises it.
-        card = Card(panes, answer: .added)
+        var card = Card(panes, answer: .added)
         reply = await panes.setAccess("control", to: .see, requester: .cmuxTerminal)
         #expect(reply["changed"] as? Bool == true && card.shown.count == 1)
         #expect(await level() == "see")

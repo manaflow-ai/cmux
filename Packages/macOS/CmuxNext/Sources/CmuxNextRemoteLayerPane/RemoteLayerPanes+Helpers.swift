@@ -119,7 +119,7 @@ extension RemoteLayerPanes {
         if read { return ["helper": RemoteLayerHelperApprovals.json(entry)] }
         if wanted == entry.access { return ["helper": RemoteLayerHelperApprovals.json(entry), "changed": false] }
         if let level = wanted, entry.access.map({ level > $0 }) ?? true {
-            let check = await check(path: entry.path)
+            let check = await self.check(path: entry.path)
             guard case .added(let current)? = check.verdict, current.id == entry.id, let signer = check.signer else {
                 return ["error": "\(entry.path) is not the build you added; open it and choose Use This Build first", "code": "not_added"]
             }
