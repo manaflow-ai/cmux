@@ -91,7 +91,6 @@ extension AppOnboardingServices {
         let client = try classicImportClient()
         let probe = try await client.probe(mode)
         let firstContact = mode == .automatic && probe.ledger == "none"
-        let inPlace = mode == .automatic && probe.inPlace // classic updated in place: no question (`plan::decision_for`)
         var outcome = ClassicMigrationOutcome(decision: probe.decision)
         if let error = probe.error { throw ClassicMigrationFailure.daemon(error) }
         if firstContact, firstWorkspace == nil, !probe.available {
@@ -110,7 +109,7 @@ extension AppOnboardingServices {
             return outcome
         }
 
-        switch inPlace ? ClassicImportAnswer.accepted : (await confirmation(ClassicImportPreview(reply: probe))) {
+        switch mode == .automatic && probe.inPlace ? ClassicImportAnswer.accepted : (await confirmation(ClassicImportPreview(reply: probe))) { // updated in place: no question
         case .accepted:
             break
         case .declined:
