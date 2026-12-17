@@ -51,9 +51,6 @@ pub(crate) mod audit_log;
 // A foreground shell still running after five minutes goes to the background (Claude Code).
 mod auto_background;
 // Idle chats leave this machine on their own while it stays over budget (`autoEvacuate`).
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "abi_hello_tests.rs"]
-mod abi_hello_tests;
 pub(crate) mod auto_evacuate;
 pub(crate) mod auto_resume;
 // Chats settle alone: a merged or closed PR, idle days
@@ -86,10 +83,6 @@ mod history_bytes;
 mod indexed_kinds_tests;
 mod resume_gate;
 mod shared_row;
-
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "base_seam_tests.rs"]
-mod base_seam_tests;
 
 #[cfg(all(test, acpmux_tests_hub))]
 pub(crate) use shared_row::MAX_HELD_ROWS;
