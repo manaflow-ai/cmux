@@ -254,7 +254,7 @@ await requireBrowserLane("agent-pane-scroll-up-never-snaps-browser.test.ts", asy
     }
   });
 
-  test("with sendScrollsToTop off, a sent prompt and its working turn sit at the bottom, not the top", async () => {
+  test("with sendScrollsToTop off, a prompt sent from the latest row and its turn sit at the bottom, not the top", async () => {
     const page = await pane!.open({ width: 1100, height: 760 });
     try {
       pane!.record("turn_result", { status: "completed" });
@@ -280,7 +280,7 @@ await requireBrowserLane("agent-pane-scroll-up-never-snaps-browser.test.ts", asy
           fromEnd: Math.round(el.scrollHeight - el.clientHeight - el.scrollTop),
         };
       });
-      console.log("send while working", JSON.stringify(at));
+      console.log("send from latest", JSON.stringify(at));
       // At the latest row, with earlier chat above the prompt: it sits in the lower half of the view.
       expect(at.fromEnd).toBeLessThanOrEqual(2);
       expect(at.promptFromTop).toBeGreaterThan(at.viewHeight / 2);

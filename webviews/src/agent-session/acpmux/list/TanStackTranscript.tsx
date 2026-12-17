@@ -1765,6 +1765,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       writeGraceRafRef.current = 0;
     }
     scrollIntentDirRef.current = null;
+    readerDownAtRef.current = undefined;
     upwardWheelPxRef.current = 0;
     upwardScrollPxRef.current = 0;
     activeGlideRef.current = false;
@@ -2912,7 +2913,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     const glide = installWheelGlide(el);
     wheelGlideRef.current = glide;
     const main = el.closest(".acpmux-stage")?.parentElement?.closest<HTMLElement>(".acpmux-main") ?? null;
-    const scrollByDelta = (delta: number) => writeScrollBy(el, delta, "wheel");
+    // A wheel over the dock or Jump to latest scrolls the transcript from here (`installWheelPassThrough`,
+    // the gutter's drag): it is the reader's own input, so one down may bring following back at the end.
+    const scrollByDelta = (delta: number) => {
+      if (delta > 0) readerDownAtRef.current = performance.now();
+      else if (delta < 0) readerDownAtRef.current = undefined;
+      writeScrollBy(el, delta, "wheel");
+    };
     const removePassThrough = main ? installWheelPassThrough(el, main, scrollByDelta) : undefined;
     const rowsHost = thread.current;
     const gutter = rowsHost
@@ -2997,14 +3004,19 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         scrollIntentDirRef.current = "up";
         readerDownAtRef.current = undefined;
         inputHandlersRef.current.stopFollowing();
-      } else if (event.key === "PageDown" || event.key === "ArrowDown" || event.key === "End") {
+      } else if (
+        event.key === "PageDown" ||
+        event.key === "ArrowDown" ||
+        event.key === "End" ||
+        (event.key === " " && !event.shiftKey)
+      ) {
         readerDownAtRef.current = performance.now();
         resizingUntilRef.current = 0;
         resizeRestorePendingRef.current = false;
         openAtSettleUntilRef.current = 0;
         inputHandlersRef.current.stopListGlide();
         scrollIntentDirRef.current = "down";
-        if (event.key !== "PageDown") inputHandlersRef.current.maybeReengageAtBottom();
+        if (event.key !== "PageDown" && event.key !== " ") inputHandlersRef.current.maybeReengageAtBottom();
       }
     };
     const doc = el.ownerDocument;
@@ -3037,6 +3049,20 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         inputHandlersRef.current.prepareDisclosureClose(el, toggle);
       }
     };
+    // A finger drag: moving up scrolls the rows down (the reader's own down input), moving down scrolls up.
+    let touchY: number | undefined;
+    const onTouchStart = (event: TouchEvent) => {
+      touchY = event.touches[0]?.clientY;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY;
+      if (y === undefined || touchY === undefined) return;
+      if (y < touchY - 0.5) readerDownAtRef.current = performance.now();
+      else if (y > touchY + 0.5) readerDownAtRef.current = undefined;
+      touchY = y;
+    };
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: true });
     el.addEventListener("wheel", onNativeWheel, { passive: true });
     el.addEventListener("pointerdown", onPointerDown, { passive: true });
     el.addEventListener("pointerdown", onDisclosurePointerDown, { capture: true, passive: true });
@@ -3048,6 +3074,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     el.addEventListener("keydown", onKeyDown);
     doc.addEventListener("keydown", onDocumentKeyDown);
     return () => {
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
       el.removeEventListener("wheel", onNativeWheel);
       el.removeEventListener("pointerdown", onPointerDown);
       el.removeEventListener("pointerdown", onDisclosurePointerDown, { capture: true });

@@ -629,6 +629,76 @@ test("scrolled up, a scroll to the end the reader did not make never turns follo
   }
 });
 
+test("scrolled up, the reader's own down input brings following back at the end; a stale one does not", async () => {
+  const rows = turnView(turnsOf(16), new Set());
+  let following = true;
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  const realNow = performance.now.bind(performance);
+  let skew = 0;
+  performance.now = () => realNow() + skew;
+  const scrollTo = (top: number) =>
+    act(async () => {
+      scroller().scrollTop = top;
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+  const goUp = async () => {
+    await act(async () => {
+      scroller().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
+    });
+    await scrollTo(100);
+    expect(following).toBe(false);
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          streams
+          sessionId="reader-down-allows"
+          rows={rows}
+          onFollowingChange={(value) => (following = value)}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+    const latest = scrollerEnd(scroller());
+
+    // A wheel down that leaves the view above the end, then its scroll reaching the end: following.
+    await goUp();
+    await act(async () => {
+      scroller().scrollTop = latest - 200;
+      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 120, bubbles: true }));
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    expect(following).toBe(false);
+    await scrollTo(latest);
+    expect(following).toBe(true);
+
+    // A Space (page down) whose scroll reaches the end: following.
+    await goUp();
+    await act(async () => {
+      scroller().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    });
+    await scrollTo(latest);
+    expect(following).toBe(true);
+
+    // A wheel down, then a scroll to the end well after the reader's input (a layout change): not following.
+    await goUp();
+    await act(async () => {
+      scroller().scrollTop = 400;
+      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 120, bubbles: true }));
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    skew += 5_000;
+    await scrollTo(latest);
+    expect(following).toBe(false);
+  } finally {
+    performance.now = realNow;
+    await act(async () => root.unmount());
+  }
+});
+
 test("hidden-tab scroll clamp and DOM shrink-clamp keep following pinned to latest", async () => {
   const rows = turnView(turnsOf(16), new Set());
   let following = true;
