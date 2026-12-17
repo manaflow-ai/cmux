@@ -315,6 +315,7 @@ final class WindowManager {
             Task {
                 let route = services.onboarding.firstRunRoute(isFirstRun: isFirstRun) // the card first: the migration asks on its cmux Classic row
                 await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
+                await onboarding.offerInstallImportAtLaunch() // once: another cmux install's settings (`cmux import offer`)
                 await services.onboarding.showFirstRunSteps(route, isFirstRun: isFirstRun)
                 // A new person's first launch: a new agent chat, ready to type (cmux#48416).
                 await services.onboarding.openFirstChat(isFirstRun: isFirstRun)

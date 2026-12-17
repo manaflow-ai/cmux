@@ -23,6 +23,9 @@ public final class ImportSuggestionsCenter {
 
     /// Every source the last scan found.
     public private(set) var findings: [ImportFinding] = []
+    /// The other cmux installs `cmux import` found, with their dry runs: read when Settings › Import
+    /// lists the cards (``readInstallsIfStale()``), never by the launch or activation scan.
+    public internal(set) var installs: [ImportFinding] = []
     public private(set) var state: ImportSuggestionState
     public internal(set) var ledger = ImportJobLedger()
     /// A scan is running.
@@ -45,10 +48,15 @@ public final class ImportSuggestionsCenter {
     /// Bumped when a scan in flight is dropped, so its late answer changes nothing.
     @ObservationIgnored private var scanGeneration = 0
     @ObservationIgnored var running: [String: Task<Void, Never>] = [:]
+    /// The `cmux import` read in flight, and when the last one started.
+    @ObservationIgnored var installRead: Task<Void, Never>?
+    @ObservationIgnored var installsReadAt: Date?
+    /// The first launch's install offer is up (one at a time).
+    @ObservationIgnored var offering = false
     @ObservationIgnored private var activation: (any NSObjectProtocol)?
     @ObservationIgnored private var started = false
     /// A page's start is waiting on the person's answer (one question at a time).
-    @ObservationIgnored private var asking = false
+    @ObservationIgnored var asking = false
     @ObservationIgnored let now: () -> Date
 
     init(defaults: UserDefaults = .standard, ledgerURL: URL = ImportSuggestionsCenter.defaultLedgerURL, now: @escaping () -> Date = Date.init) {
@@ -172,11 +180,14 @@ public final class ImportSuggestionsCenter {
 
     // MARK: Cards
 
+    /// What the scan found and the other cmux installs, as the cards list them.
+    var everything: [ImportFinding] { findings + installs }
+
     var deck: ImportCardDeck {
         let apps = Dictionary(findings.compactMap { finding in finding.browser.flatMap { $0.bundleIDs.first }.map { (finding.id, $0) } },
                               uniquingKeysWith: { first, _ in first })
             .merging(Self.agentApps) { first, _ in first }
-        return ImportCardDeck(findings: findings, state: state, jobs: ledger, apps: apps)
+        return ImportCardDeck(findings: everything, state: state, jobs: ledger, apps: apps)
     }
 
     /// Bundle ids for the non-browser sources' icons.
@@ -194,6 +205,8 @@ public final class ImportSuggestionsCenter {
     /// Settings › Import's list for the page's host lists (`import_suggestions`), with its empty text; null while the cards are off.
     public var settingsJSON: JSONValue {
         guard isEnabled else { return .null }
+        // Only Settings reads this list: the other cmux installs are read for it, never by the passive scan.
+        readInstallsIfStale()
         var value = ImportCardJSON.value(list(), icons: icons, keepEmpty: true)
         if case .object(var members) = value {
             members["empty"] = .string(ImportSuggestionStrings.settingsEmpty)
@@ -213,11 +226,14 @@ public final class ImportSuggestionsCenter {
     public func perform(_ id: String, _ action: ImportCardAction, caller: ActionInvocation? = nil) throws {
         // Off (`browser.import.enabled`, the Debug toggle): a row or dialog still on screen starts nothing.
         guard isEnabled || action == .dismiss else { throw ImportCardsFailure.noSuchCard(id) }
-        if action.startsWork, let caller, caller.origin != .user, let question = try question(id, action) {
+        // Replace Differing… overwrites this build's values: it always asks natively, whoever pressed it
+        // (`askReplace`), so it skips the page's Import question.
+        if action.startsWork, action != .replace, let caller, caller.origin != .user, let question = try question(id, action) {
             return ask(question, id: id, action: action, caller: caller)
         }
         switch action {
         case .start: try start(id, caller: caller)
+        case .replace: try askReplace(id)
         case .resume, .retry:
             guard var job = ledger.job(id), job.phase != .running else { throw ImportCardsFailure.noSuchCard(id) }
             job.resumed(now: now())
@@ -230,6 +246,9 @@ public final class ImportSuggestionsCenter {
                 // Runs the import again; the migration ledger skips what already came over.
                 put(job)
                 runClassic(id)
+            case .cmuxInstall:
+                put(job)
+                runInstall(id)
             case .claudeCode, .codex, .ghostty: finish(job)
             case .conductor: ledger.remove(id)
             }
@@ -237,7 +256,7 @@ public final class ImportSuggestionsCenter {
             if state.requests.contains(where: { $0.id == id }) {
                 state.drop(request: id)
             } else {
-                guard let finding = findings.first(where: { $0.id == id }) else { throw ImportCardsFailure.noSuchCard(id) }
+                guard let finding = everything.first(where: { $0.id == id }) else { throw ImportCardsFailure.noSuchCard(id) }
                 state.dismiss(finding)
             }
             state.save(to: defaults)
@@ -253,7 +272,7 @@ public final class ImportSuggestionsCenter {
             guard ledger.job(id)?.isActive != true else { return }
             ledger.remove(id)
             saveLedger()
-            if let finding = findings.first(where: { $0.id == id }) {
+            if let finding = everything.first(where: { $0.id == id }) {
                 state.dismiss(finding)
                 state.save(to: defaults)
             }
@@ -276,7 +295,7 @@ public final class ImportSuggestionsCenter {
     private func question(_ id: String, _ action: ImportCardAction) throws -> CmuxDialogSpec? {
         if action == .start {
             if state.requests.contains(where: { $0.id == id }) { return nil }
-            guard findings.contains(where: { $0.id == id }) else { throw ImportCardsFailure.noSuchCard(id) }
+            guard everything.contains(where: { $0.id == id }) else { throw ImportCardsFailure.noSuchCard(id) }
             // Already importing: the press does nothing, so there is nothing to ask.
             if ledger.job(id)?.isActive == true { return nil }
         } else {
@@ -305,38 +324,6 @@ public final class ImportSuggestionsCenter {
         }
     }
 
-    /// A run a card's button starts for `caller`, as `caller`: its origin and its own caller claims,
-    /// so an agent's or a page's press never becomes the person's own. The person's click when nil.
-    nonisolated static func forwarded(_ caller: ActionInvocation?) -> ActionInvocation {
-        guard let caller else { return ActionInvocation() }
-        var invocation = ActionInvocation(origin: caller.origin, focusRequested: caller.focusRequested)
-        invocation.callerApp = caller.callerApp
-        invocation.callerAgentSession = caller.callerAgentSession
-        invocation.callerTerminal = caller.callerTerminal
-        return invocation
-    }
-
-    /// The run that imports a request's cookies. An agent's request is the agent's ask whoever
-    /// presses Import, so it runs as the agent that raised it (the consent panel names that chat
-    /// and the site); a request the person raised runs as whoever pressed it. A request kept
-    /// before its raiser was recorded counts as a script's.
-    nonisolated static func cookieRun(_ request: ImportRequest, caller: ActionInvocation?) -> ActionInvocation {
-        let raised = request.raisedBy.map { ActionOrigin(rawValue: $0) ?? .script } ?? .script
-        let origin = raised != .user ? raised : caller?.origin ?? .user
-        // The consent panel shows the agent's reason; an agent that gave none still gets a line naming the import.
-        let reason = request.reason.isEmpty
-            ? ImportSuggestionStrings.requestTitle(browser: request.browser.displayName, site: request.site) : request.reason
-        var invocation = ActionInvocation(arguments: [
-            "from": .string(request.browser.rawValue), "domain": .string(request.site), "reason": .string(reason),
-        ], origin: origin)
-        invocation.callerAgentSession = raised != .user ? request.agentSession : caller?.callerAgentSession
-        invocation.callerTerminal = raised != .user ? request.terminal : caller?.callerTerminal
-        // A cmux app's or the socket's press stays theirs: the consent panel asks (isPersonsOwnRun).
-        invocation.callerApp = caller?.callerApp
-        invocation.viaControlSocket = caller?.viaControlSocket ?? false
-        return invocation
-    }
-
     private func start(_ id: String, caller: ActionInvocation?) throws {
         if let request = state.requests.first(where: { $0.id == id }) {
             // Import Cookies from Browser for that site only, as the agent that asked for it.
@@ -345,7 +332,7 @@ public final class ImportSuggestionsCenter {
             state.save(to: defaults)
             return
         }
-        guard let finding = findings.first(where: { $0.id == id }) else { throw ImportCardsFailure.noSuchCard(id) }
+        guard let finding = everything.first(where: { $0.id == id }) else { throw ImportCardsFailure.noSuchCard(id) }
         guard ledger.job(id)?.isActive != true else { return }
         switch finding.kind {
         case .browser:
@@ -359,6 +346,10 @@ public final class ImportSuggestionsCenter {
             // The action's own import, tracked: its preview asks before anything opens.
             put(ImportJob(finding: finding, now: now()))
             runClassic(id)
+        case .cmuxInstall:
+            // Import adds what this build lacks and keeps every differing value (no --replace).
+            put(ImportJob(finding: finding, now: now()))
+            runInstall(id)
         case .iterm2:
             run(id, writingTheme: ImportJob(finding: finding, now: now()))
         case .ghostty:
@@ -370,7 +361,7 @@ public final class ImportSuggestionsCenter {
     }
 
     private func open(_ id: String, caller: ActionInvocation?) {
-        let kind = findings.first { $0.id == id }?.kind ?? ledger.job(id)?.kind
+        let kind = everything.first { $0.id == id }?.kind ?? ledger.job(id)?.kind
         switch kind {
         case .ghostty: _ = registry?.perform("palette.openGhosttySettings", invocation: Self.forwarded(caller))
         case .claudeCode, .codex: _ = registry?.perform("search.chats", invocation: Self.forwarded(caller))
@@ -380,7 +371,7 @@ public final class ImportSuggestionsCenter {
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
                 NSWorkspace.shared.openInBackground(url)
             }
-        case .cmuxClassic, .conductor, nil: break
+        case .cmuxClassic, .conductor, .cmuxInstall, nil: break
         }
     }
 
