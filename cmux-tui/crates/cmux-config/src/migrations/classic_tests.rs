@@ -484,3 +484,54 @@ fn reorder_reads_classics_bool_and_string() {
     assert!(read(json!(true)).is_empty());
     assert!(read(json!("agentActivity")).is_empty());
 }
+
+/// Classic choices that turned an alert, a sound or a link route away from
+/// classic's default come over, from the Settings window and from cmux.json;
+/// classic's defaults leave next's defaults alone.
+#[test]
+fn notification_and_link_opener_choices_come_over() {
+    let own = json!({
+        "notificationSoundWhenFocused": true,
+        "notificationAgentPermissionPromptEnabled": false,
+        "notificationAgentTurnComplete": "never",
+        "browserInterceptTerminalOpenCommandInCmuxBrowser": false,
+    });
+    let import = preference_edits(&BTreeSet::new(), &json!({}), &[own]);
+    let root = applied(
+        &json!({}),
+        &import
+            .edits
+            .iter()
+            .map(|(path, value)| (path.clone(), Some(value.clone())))
+            .collect::<Vec<_>>(),
+    );
+    let expected = [
+        ("notifications.sounds.when", json!("always")),
+        ("notifications.delivery.permissionRequest", json!("off")),
+        ("notifications.delivery.taskComplete", json!("off")),
+        ("terminal.linkOpener.default", json!("system")),
+    ];
+    for (path, value) in &expected {
+        assert_eq!(at(&root, path), Some(value), "{path}");
+    }
+
+    let file = json!({
+        "notifications": { "soundWhenFocused": true, "agentPermissionPrompt": false,
+                           "agentTurnComplete": "never" },
+        "browser": { "interceptTerminalOpenCommandInCmuxBrowser": false },
+    });
+    let root = applied(&file, &rename_edits(&file));
+    for (path, value) in &expected {
+        assert_eq!(at(&root, path), Some(value), "{path}");
+    }
+
+    // Classic's defaults: nothing written, next's defaults apply.
+    let defaults = json!({
+        "notificationSoundWhenFocused": false,
+        "notificationAgentPermissionPromptEnabled": true,
+        "notificationAgentTurnComplete": "whenIdle",
+        "browserInterceptTerminalOpenCommandInCmuxBrowser": true,
+    });
+    let import = preference_edits(&BTreeSet::new(), &json!({}), &[defaults]);
+    assert!(import.edits.is_empty(), "{:?}", import.edits);
+}

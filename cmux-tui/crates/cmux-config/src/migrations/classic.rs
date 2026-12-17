@@ -102,6 +102,14 @@ const INDICATOR: &[(&str, To)] = &[
     ("washRail", To::Text("fill")),
     ("blueWashColorRail", To::Text("fill")),
 ];
+/// Classic's sound in a focused pane is next's sound always.
+const SOUND_FOCUSED: &[(&str, To)] = &[("true", To::Text("always"))];
+/// Classic's permission prompts off.
+const PERMISSION_OFF: &[(&str, To)] = &[("false", To::Text("off"))];
+/// Classic's "never" for a finished turn; its "always" and "whenIdle" are next's banner.
+const TURN_NEVER: &[(&str, To)] = &[("never", To::Text("off"))];
+/// Classic's `open https://...` not intercepted: programs' links go to the default browser.
+const OPEN_SYSTEM: &[(&str, To)] = &[("false", To::Text("system"))];
 const ON_OFF: &[(&str, To)] = &[("true", To::Text("on")), ("false", To::Text("off"))];
 const LINE_HIGHLIGHT: &[(&str, To)] = &[("true", To::Text("line")), ("false", To::Text("none"))];
 
@@ -177,6 +185,26 @@ const RENAMES: &[Rename] = &[
         LINE_HIGHLIGHT,
     ),
     rename(&["fileEditor", "tabWidth"], &["editor", "tabSize"]),
+    mapped(
+        &["notifications", "soundWhenFocused"],
+        &["notifications", "sounds", "when"],
+        SOUND_FOCUSED,
+    ),
+    mapped(
+        &["notifications", "agentPermissionPrompt"],
+        &["notifications", "delivery", "permissionRequest"],
+        PERMISSION_OFF,
+    ),
+    mapped(
+        &["notifications", "agentTurnComplete"],
+        &["notifications", "delivery", "taskComplete"],
+        TURN_NEVER,
+    ),
+    mapped(
+        &["browser", "interceptTerminalOpenCommandInCmuxBrowser"],
+        &["terminal", "linkOpener", "default"],
+        OPEN_SYSTEM,
+    ),
 ];
 
 /// The spelling of a value a table looks up: a string, or a bool as `true`/`false`.
@@ -423,6 +451,22 @@ const PREFERENCES: &[Preference] = &[
     pref(
         &["notifications", "desktop"],
         Read::Bool("notificationsSuppressWhenAppFocused", Map::Table(SUPPRESS)),
+    ),
+    pref(
+        &["notifications", "sounds", "when"],
+        Read::Bool("notificationSoundWhenFocused", Map::Table(SOUND_FOCUSED)),
+    ),
+    pref(
+        &["notifications", "delivery", "permissionRequest"],
+        Read::Bool("notificationAgentPermissionPromptEnabled", Map::Table(PERMISSION_OFF)),
+    ),
+    pref(
+        &["notifications", "delivery", "taskComplete"],
+        Read::Text("notificationAgentTurnComplete", Map::Table(TURN_NEVER)),
+    ),
+    pref(
+        &["terminal", "linkOpener", "default"],
+        Read::Bool("browserInterceptTerminalOpenCommandInCmuxBrowser", Map::Table(OPEN_SYSTEM)),
     ),
     // Panes and sidebar
     pref(&["layout", "paneBorderColor"], Read::Text("paneBorderColor", Map::Same)),
