@@ -908,7 +908,11 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
                 # The largest root measured, and never less than a whole build: a store with no root yet, or
                 # only partly built ones, must not admit roots for zero bytes.
                 estimate = max([ROOT_BYTES_UNMEASURED, *(size for size, _ in (tree_stats(entry) for entry in known))])
-                prune(scratch, sizes=sizes, room=estimate)
+                # scratch_cap already reserves a job's growth. Charge only the excess
+                # unless a pending peer may still need the full growth allowance.
+                pending_root = any(entry != target and unbuilt_and_held(entry) for entry in entries(scratch))
+                room = estimate if pending_root else max(0, estimate - job_growth_bytes())
+                prune(scratch, sizes=sizes, room=room)
             pending = sum(1 for entry in entries(scratch) if entry != target and unbuilt_and_held(entry))
             if free_bytes(scratch) - root_admission_reserve_bytes(estimate) - pending * estimate < estimate:
                 break

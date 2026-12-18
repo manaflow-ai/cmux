@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# swiftpm-build-cap.sh PACKAGE_DIR CAP_GIB: bound a SwiftPM .build that a CI job workspace keeps.
+# swiftpm-build-cap.sh PACKAGE_DIR CAP_GIB [WARM_CAP_GIB]: bound a SwiftPM .build that a CI job workspace keeps.
 #
 # Why: the warm checkout is reused across PRs, and the CmuxNext .build only grows there (products, intermediates,
 # module cache, artifacts, plus every older generation XCBuildData keeps). Debug info is already off
@@ -24,6 +24,12 @@ kib=$(du -sk "$build" 2>/dev/null | awk '{print $1}')
 gib=$(( kib / 1048576 ))
 free_kib=$(df -Pk "$pkg" 2>/dev/null | awk 'NR==2{print $4}')
 free_gib=$(( ${free_kib:-0} / 1048576 ))
+# Before building, allow the exit cap only when the disk can also absorb
+# the difference above its floor. Unknown free space keeps the lower cap.
+warm_cap_gib=${3:-$cap_gib}
+if [ -n "$free_kib" ] && (( warm_cap_gib > cap_gib && free_gib >= min_free_gib + warm_cap_gib - cap_gib )); then
+  cap_gib=$warm_cap_gib
+fi
 if (( gib >= cap_gib )); then
   echo "swiftpm-build-cap: $build is $gib GiB, over the $cap_gib GiB cap: removing it (next build is cold)"
   rm -rf "$build" || true

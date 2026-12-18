@@ -827,6 +827,22 @@ class Scratch(unittest.TestCase):
             with unittest.mock.patch.object(scratch, "free_bytes", return_value=0):
                 self.assertEqual(scratch.lease(self.workspace, self.store, RUNNER), high / scratch.SHARED_SOURCE)
 
+    def test_new_root_pruning_counts_the_jobs_growth_once(self):
+        self.checkout()
+        gib = 1024**3
+        self.built("other-toolchain")
+        with unittest.mock.patch.object(scratch, "tree_stats", return_value=(26 * gib, 0.0)), \
+                unittest.mock.patch.object(scratch, "disk_reserve_bytes", return_value=50 * gib), \
+                unittest.mock.patch.object(scratch, "job_growth_bytes", return_value=20 * gib):
+            # Floor 30 plus max(20 growth, 26 root) leaves the old plan intact.
+            with unittest.mock.patch.object(scratch, "free_bytes", return_value=56 * gib):
+                self.assertEqual(self.lease().parent.name, "root-0")
+            self.assertTrue(scratch.kept_build(self.scratch / "other-toolchain"))
+            self.built("root-0")  # still held, so the next job needs another root
+            with unittest.mock.patch.object(scratch, "free_bytes", return_value=55 * gib):
+                self.assertEqual(self.lease().parent.name, "root-1")
+            self.assertFalse((self.scratch / "other-toolchain").exists())
+
     def test_a_kept_root_starts_warm(self):
         self.checkout()
         self.lease()

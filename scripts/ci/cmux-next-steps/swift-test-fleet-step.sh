@@ -115,7 +115,7 @@ fi
 
 if [[ -n "$SWIFT_TARGETS" ]]; then
   # Like the native job, use the package's test binaries and resource bundles only after they build.
-  bash "$root/scripts/ci/swiftpm-build-cap.sh" "$root/$pkg" 18
+  bash "$root/scripts/ci/swiftpm-build-cap.sh" "$root/$pkg" 18 24
   # In SWIFT_SUITES_ONLY=1 with scoped SWIFT_TARGETS (not "all"), build only the selected test
   # products (--product <Target>) and run them with --test-product <Target>, matching daemon-test
   # in cmux-next.yml so a PR touching 1 module does not compile and link all 55 CmuxNext test bundles.

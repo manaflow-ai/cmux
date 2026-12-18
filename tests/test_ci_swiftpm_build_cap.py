@@ -39,6 +39,24 @@ class SwiftpmBuildCapTest(unittest.TestCase):
             self.assertFalse((pkg / ".build").exists(), out.stdout)
             self.assertIn("under the 100000000 GiB floor", out.stdout)
 
+    def test_prebuild_can_keep_the_exit_budget_only_with_growth_room(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, output in (("du", "size"), ("df", "free")):
+                command = root / name
+                command.write_text("#!/bin/sh\n" + (
+                    'echo "$SIZE"\n' if output == "size" else 'echo header\necho "disk 0 0 $FREE"\n'))
+                command.chmod(0o755)
+            for size, free, keep in [(17, 30, True), (17, 29, False), (18, 35, False),
+                                     (18, 36, True), (23, 36, True), (24, 90, False)]:
+                with self.subTest(size=size, free=free):
+                    pkg = self.make_pkg(root / f"{size}-{free}")
+                    env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", SWIFTPM_BUILD_MIN_FREE_GIB="30",
+                               SIZE=str(size * 1048576), FREE=str(free * 1048576))
+                    out = subprocess.run(["bash", str(CAP), str(pkg), "18", "24"], env=env,
+                                         text=True, capture_output=True, check=True, stdin=subprocess.DEVNULL)
+                    self.assertEqual((pkg / ".build").exists(), keep, out.stdout)
+
     def test_a_build_over_the_size_cap_goes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pkg = self.make_pkg(Path(tmp))
@@ -62,7 +80,7 @@ class SwiftpmBuildCapTest(unittest.TestCase):
         for name in ("swift-test-fleet-step.sh", "daemon-test-fleet-step.sh"):
             text = (STEPS / name).read_text()
             self.assertRegex(text, r"trap [^\n]*EXIT", name)
-            self.assertIn("swiftpm-build-cap.sh", text, name)
+            self.assertIn('swiftpm-build-cap.sh" "$root/$pkg" 18 24', text, name)
 
 
 if __name__ == "__main__":
