@@ -2724,7 +2724,7 @@ jobs:
       # A red or unreadable map needs the complete base tree. Select it before
       # fetching so replay never expands a sparse checkout after setup.
       - name: Checkout the full merge commit
-        if: ${{ steps.plan.outputs.paths == '' }}
+        if: ${{ !(steps.plan.outputs.paths != '') }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
         with:

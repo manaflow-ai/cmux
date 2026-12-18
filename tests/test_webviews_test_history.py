@@ -1246,7 +1246,7 @@ class Workflow(unittest.TestCase):
         sparse = by_name["Checkout the sparse merge commit"]
         full = by_name["Checkout the full merge commit"]
         self.assertEqual(sparse["if"], "${{ steps.plan.outputs.paths != '' }}")
-        self.assertEqual(full["if"], "${{ steps.plan.outputs.paths == '' }}")
+        self.assertEqual(full["if"], "${{ !(steps.plan.outputs.paths != '') }}")
         self.assertEqual(sparse["with"]["sparse-checkout"], (
             "/.github/actions/\n"
             "/.node-version\n"
