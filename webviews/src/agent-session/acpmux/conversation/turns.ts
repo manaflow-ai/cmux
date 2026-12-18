@@ -4443,7 +4443,7 @@ function steeredLiveTurn(
       user,
       [...before, provisional],
       expanded,
-      true,
+      foldOpen,
       true,
       last,
       false,
