@@ -30,6 +30,7 @@ mod workflow;
 
 pub(super) const DOCS: &str = "cmux_docs";
 pub(super) const EXEC: &str = "cmux_exec";
+const WRAP_UP: &str = "acpmux_wrap_up";
 
 /// The largest script source.
 const MAX_SCRIPT_BYTES: usize = 256 << 10;
