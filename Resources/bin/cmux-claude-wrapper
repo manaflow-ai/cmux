@@ -2453,12 +2453,22 @@ if [[ -n "$CMUX_COMPUTER_USE_CONFIG" ]]; then
     set -- "--mcp-config=$CMUX_COMPUTER_USE_CONFIG" "$@"
 fi
 
-# One private hook spool and forwarder per session. Queued hooks then publish
+# Headless prompts default to direct enqueue so they need no resident child.
+# Tool-heavy batch callers can request "spool", and "cli" keeps even an
+# interactive session on direct enqueue. Both use the same generated hooks.
+cmux_claude_use_spool=1
+case "${CMUX_CLAUDE_HOOK_TRANSPORT:-}" in
+    cli) cmux_claude_use_spool=0 ;;
+    spool) ;;
+    *) [[ "$CMUX_CLAUDE_HEADLESS" == 1 ]] && cmux_claude_use_spool=0 ;;
+esac
+
+# One private hook spool and forwarder per eligible session. Queued hooks then publish
 # events with zsh builtins instead of launching the cmux CLI for every event;
 # the forwarder admits them over one socket connection. The exec below keeps
 # this PID, so the forwarder is Claude's child and exits after Claude does.
 # Remote relays and settings without the spool path keep the CLI transport.
-if [[ -n "$CMUX_SETTINGS_PATH" && "$OSTYPE" == darwin* && -x /bin/zsh
+if [[ "$cmux_claude_use_spool" == 1 && -n "$CMUX_SETTINGS_PATH" && "$OSTYPE" == darwin* && -x /bin/zsh
       && "$CMUX_CLAUDE_HOOKS_DISABLED" != "1"
       && -x "$CMUX_CLAUDE_HOOK_CMUX_BIN" && "$CMUX_CLAUDE_HOOK_CMUX_BIN" == /*
       && "${CMUX_SOCKET_PATH:-/}" == /* && -z "${CMUX_RELAY_ID:-}"
