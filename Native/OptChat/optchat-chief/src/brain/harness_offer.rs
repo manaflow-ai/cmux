@@ -267,6 +267,7 @@ pub(super) fn offered_compactors(
     prepared: &[String],
     current: &str,
     models: &[Value],
+    bundled_only: bool,
 ) -> Vec<Value> {
     let mut rows = Vec::new();
     for h in harnesses {
@@ -319,12 +320,14 @@ pub(super) fn offered_compactors(
             // After an explicit harness pick, acpmux starts a background
             // probe. Its first report can still lack a list. Static direct
             // profiles above do not make that agent's catalog ready.
-            if !models.iter().any(|m| {
-                m["id"]
-                    .as_str()
-                    .is_some_and(|id| !id.is_empty() && id != "default")
-            }) {
-                rows[start]["catalogEmpty"] = json!(true);
+            if bundled_only
+                || !models.iter().any(|m| {
+                    m["id"]
+                        .as_str()
+                        .is_some_and(|id| !id.is_empty() && id != "default")
+                })
+            {
+                rows[start]["catalogPending"] = json!(true);
             }
             for model in models {
                 // acpmux deliberately keeps some rows for display, with a
@@ -369,16 +372,17 @@ mod compactor_tests {
                 &["codex".into(), "gemini".into()],
                 "codex",
                 models,
+                false,
             )
         };
         for rows in [options(&[]), options(&[json!({"id":"default"})])] {
-            assert_eq!(rows[0]["catalogEmpty"], true);
-            assert!(rows[1].get("catalogEmpty").is_none());
+            assert_eq!(rows[0]["catalogPending"], true);
+            assert!(rows[1].get("catalogPending").is_none());
         }
         let ready = options(&[json!({"id":"gpt-6-sol"})]);
-        assert!(ready[0].get("catalogEmpty").is_none());
+        assert!(ready[0].get("catalogPending").is_none());
         let denied = options(&[json!({"id":"gpt-6-sol","unavailable":true})]);
-        assert!(denied[0].get("catalogEmpty").is_none());
+        assert!(denied[0].get("catalogPending").is_none());
     }
 
     #[test]
@@ -393,6 +397,7 @@ mod compactor_tests {
                 json!({"id":"working","name":"old","unavailable":"Refused"}),
                 json!({"id":"working","name":"Ready","unavailable":false}),
             ],
+            false,
         );
         assert_eq!(rows.len(), 2, "{rows:?}");
         assert_eq!(rows[1]["name"], "Ready · codex");
@@ -414,6 +419,7 @@ mod compactor_tests {
                 json!({"id":"anthropic/claude-haiku-4-5"}),
                 json!({"id":"vendor/normal"}),
             ],
+            false,
         );
         assert!(
             rows.iter()

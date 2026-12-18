@@ -105,19 +105,20 @@ enum HomeChiefPickerMenu {
     /// usable while the list loads. Never resend the write or adopt other settings.
     static func refreshSummaryModels(in view: HomeChiefSettingsView, after snapshot: HomeChiefSnapshot) -> Task<Void, Never>? {
         guard let harness = snapshot.compactorHarness, snapshot.compactorModel == nil,
-              snapshot.compactors.contains(where: { $0.harness == harness && $0.catalogEmpty == true }) else { return nil }
+              snapshot.compactors.contains(where: { $0.harness == harness && $0.catalogPending == true }) else { return nil }
         let source = view.source
         // task-owner: a new pick, host switch or closed card cancels these three reads.
         return Task { [weak view] in
+            defer { if !Task.isCancelled { view?.pendingSummaryRead = false } }
             for seconds in [1, 2, 4] {
                 do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
                 guard !Task.isCancelled, view != nil else { return }
-                let answer = await Task.detached { try? await source.read() }.value
+                let answer = await Task.detached(priority: .utility) { try? await source.read() }.value
                 guard !Task.isCancelled, let view, var current = view.shownEngine,
                       current.compactorHarness == harness, current.compactorModel == nil else { return }
                 guard let answer, !answer.compactors.isEmpty else { continue }
                 guard answer.compactorHarness == harness, answer.compactorModel == nil else { return }
-                guard answer.compactors.contains(where: { $0.harness == harness && $0.model == nil && $0.catalogEmpty != true }) else { continue }
+                guard answer.compactors.contains(where: { $0.harness == harness && $0.model == nil && $0.catalogPending != true }) else { continue }
                 current.compactors = answer.compactors
                 view.shownEngine = current
                 HomeChiefPickerMenu.showCompactor(view.compactor, snapshot: current, source: source)

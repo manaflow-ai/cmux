@@ -23,6 +23,17 @@ impl ModelCatalog {
             .unwrap_or_default()
     }
 
+    /// acpmux can list bundled models before the user's account answers.
+    /// Only a live or ACP menu supplies topModels (hub/models_view.rs).
+    pub(crate) fn bundled_only(&self, harness: &str) -> bool {
+        self.entry(harness).is_some_and(|h| {
+            matches!(h["kind"].as_str(), Some("acp" | "claude-stdio"))
+                && h["catalog"]["modelSource"] == "catalog"
+                && !h["topModels"].is_array()
+                && !h["probeError"].is_string()
+        })
+    }
+
     pub(crate) fn default_model(&self, harness: &str) -> Option<String> {
         self.entry(harness)?["catalog"]["defaultModel"]
             .as_str()

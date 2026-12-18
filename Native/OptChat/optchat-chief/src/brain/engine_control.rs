@@ -269,6 +269,7 @@ impl Brain {
             &self.compactor_options,
             summary,
             catalog.models(summary),
+            catalog.bundled_only(summary),
         );
         // What `/` lists in a Chief composer (slash_skills.rs): a phone or a
         // Mac whose Chief host runs elsewhere cannot read these folders.

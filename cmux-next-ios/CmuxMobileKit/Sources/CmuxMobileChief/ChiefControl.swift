@@ -94,7 +94,7 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
         var model: String?
         var name: String
         var particle: Bool?
-        var catalogEmpty: Bool?
+        var catalogPending: Bool?
         var selection: SummarySelection { .init(harness: harness, model: model) }
     }
 
@@ -108,13 +108,13 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
     func refreshedSummaryOptions(clock: any Clock<Duration>, read: () async throws -> ChiefEngineReport) async -> [Compactor]? {
         let selection = summarySelection
         guard selection.harness != nil, selection.model == nil,
-              offered.compactors.contains(where: { $0.selection == selection && $0.catalogEmpty == true }) else { return nil }
+              offered.compactors.contains(where: { $0.selection == selection && $0.catalogPending == true }) else { return nil }
         for seconds in [1, 2, 4] {
             do { try await clock.sleep(for: .seconds(seconds)) } catch { return nil }
             guard !Task.isCancelled else { return nil }
             guard let fresh = try? await read() else { continue }
             guard !Task.isCancelled, fresh.summarySelection == selection else { return nil }
-            if fresh.offered.compactors.contains(where: { $0.selection == selection && $0.catalogEmpty != true }) {
+            if fresh.offered.compactors.contains(where: { $0.selection == selection && $0.catalogPending != true }) {
                 return fresh.offered.compactors
             }
         }

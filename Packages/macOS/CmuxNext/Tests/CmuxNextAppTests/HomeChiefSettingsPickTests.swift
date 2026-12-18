@@ -47,10 +47,10 @@ import Testing
         var cold = RecordingChief.start
         cold.compactorHarness = "pi"
         var pi = ChiefEngineReport.Compactor(harness: "pi", name: "Pi")
-        pi.catalogEmpty = true
+        pi.catalogPending = true
         cold.compactors = [pi, .init(harness: "pi", model: "direct:morph-ultra/morph-kimik31", name: "API")]
         var ready = cold
-        ready.compactors[0].catalogEmpty = nil
+        ready.compactors[0].catalogPending = nil
         ready.compactors.append(.init(harness: "pi", model: "provider/worker", name: "Worker"))
         ready.model = "unrelated"
         let source = RecordingChief(writes: continuation, accepted: cold, refreshed: ready)
