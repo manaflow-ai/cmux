@@ -70,7 +70,7 @@ fn context_sources_keep_compiled_skill_descriptions_without_bodies_or_credential
     assert_eq!(skills.len(), compiled - 1);
     assert!(!skills.iter().any(|p| p.id.ends_with("skill-cmux-cmux-sudo")), "{skills:?}");
     assert!(skills.iter().any(|p| p.id.ends_with("skill-cmux-cmux-computer-use")), "{skills:?}");
-    assert!(skills.iter().any(|p| p.id.ends_with("skill-cmux-cmux-chat")), "{skills:?}");
+    assert!(!skills.iter().any(|p| p.id.ends_with("skill-cmux-cmux-chat")), "{skills:?}");
     for skill in &skills {
         let text = skill.text.as_deref().unwrap();
         assert!(text.starts_with("name:"));

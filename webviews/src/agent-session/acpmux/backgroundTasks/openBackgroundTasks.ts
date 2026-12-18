@@ -10,7 +10,7 @@
 // the `storage` event (a tab already open); the page that asked hears it at once (a panel kept in its
 // own column). A request is stamped with its time: one older than `FOCUS_FRESH_MS` when a panel
 // first draws is history (a panel opened later from the ⋯ menu), never acted on.
-import { createContext, useSyncExternalStore } from "react";
+import { createContext, useEffect, useSyncExternalStore } from "react";
 
 /// What identifies a background command to open in the Background Task Output view: a tool call id,
 /// or a structured target carrying toolCallId, processId, and/or task id so daemon-owned or
@@ -114,6 +114,23 @@ export function requestBackgroundFocus(sessionId: string, target: BackgroundTask
   notify();
 }
 
+/// Pulls any newer focus request another page wrote to localStorage without dispatching a `storage`
+/// event (for example across separate WKWebViews or while a prewarmed spare was parked). Returns true
+/// when `current` advanced.
+function refreshFromStorage(): boolean {
+  const next = stored();
+  if (!next || (current && next.at <= current.at)) return false;
+  current = next;
+  return true;
+}
+
+/// Re-reads the latest cross-page background command focus request and notifies mounted panels when
+/// another page wrote a newer request.
+export function syncBackgroundFocus(): BackgroundFocus | undefined {
+  if (refreshFromStorage()) notify();
+  return current;
+}
+
 const onStorage = (event: StorageEvent) => {
   if (event.key !== KEY && event.key !== null) return;
   const next = parse(event.newValue);
@@ -122,14 +139,30 @@ const onStorage = (event: StorageEvent) => {
   notify();
 };
 
+const onWindowFocus = () => {
+  syncBackgroundFocus();
+};
+
+const onVisibilityChange = () => {
+  if (globalThis.document?.visibilityState === "visible") syncBackgroundFocus();
+};
+
 const subscribe = (listener: () => void) => {
-  if (listeners.size === 0) globalThis.addEventListener?.("storage", onStorage);
+  if (listeners.size === 0) {
+    globalThis.addEventListener?.("storage", onStorage);
+    globalThis.addEventListener?.("focus", onWindowFocus);
+    globalThis.document?.addEventListener?.("visibilitychange", onVisibilityChange);
+  }
   listeners.add(listener);
   // Sync with anything another tab wrote before this page subscribed.
-  current = stored() ?? current;
+  refreshFromStorage();
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0) globalThis.removeEventListener?.("storage", onStorage);
+    if (listeners.size === 0) {
+      globalThis.removeEventListener?.("storage", onStorage);
+      globalThis.removeEventListener?.("focus", onWindowFocus);
+      globalThis.document?.removeEventListener?.("visibilitychange", onVisibilityChange);
+    }
   };
 };
 const snapshot = () => current;
@@ -137,6 +170,12 @@ const snapshot = () => current;
 /// The latest request for chat `sessionId`'s panel, if any. It changes only on a request, so the page
 /// draws again only then.
 export function useBackgroundFocus(sessionId: string | undefined): BackgroundFocus | undefined {
+  // Prewarmed spares subscribe while `sessionId` is undefined; re-check storage as soon as a panel
+  // binds to a session so a focus written before adoption takes effect on the first frame.
+  if (sessionId !== undefined) refreshFromStorage();
+  useEffect(() => {
+    if (sessionId !== undefined) syncBackgroundFocus();
+  }, [sessionId]);
   const focus = useSyncExternalStore(subscribe, snapshot, snapshot);
   return focus && focus.sessionId === sessionId ? focus : undefined;
 }
