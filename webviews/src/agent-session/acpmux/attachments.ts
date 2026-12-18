@@ -346,6 +346,7 @@ export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 /** A text file this large is already a lot of prompt. */
 export const MAX_TEXT_BYTES = 256 * 1024;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
 /// Pictures models reject as-is (HEIC, TIFF, BMP, AVIF) but the engine can decode go as PNG or JPEG; undecodable ones go as files.
 const CONVERTIBLE_TYPES = new Set(["image/heic", "image/heif", "image/tiff", "image/bmp", "image/avif"]);
 const CONVERTIBLE_NAME = /\.(heic|heif|tiff?|bmp|avif)$/i;
@@ -353,7 +354,9 @@ const CONVERTIBLE_NAME = /\.(heic|heif|tiff?|bmp|avif)$/i;
 /// Whether `file` is attached as an image (as is or converted), by type or name alone: its chip before bytes are read.
 export function isImageFile(file: Pick<File, "name" | "type">): boolean {
   return (
-    IMAGE_TYPES.has(file.type) || CONVERTIBLE_TYPES.has(file.type) || (!file.type && CONVERTIBLE_NAME.test(file.name))
+    IMAGE_TYPES.has(file.type) ||
+    CONVERTIBLE_TYPES.has(file.type) ||
+    (!file.type && (IMAGE_NAME.test(file.name) || CONVERTIBLE_NAME.test(file.name)))
   );
 }
 
@@ -401,7 +404,7 @@ export async function readAttachment(
       pageCount: pdfPageCount(bytes),
     };
   }
-  if (IMAGE_TYPES.has(file.type)) {
+  if (IMAGE_TYPES.has(file.type) || (!file.type && IMAGE_NAME.test(name))) {
     if (!allowImages) return { name, reason: "imagesUnsupported" };
     // An undecodable picture goes as a file.
     return (await imageChip(file, id, name)) ?? { name, reason: "unsupported" };
@@ -759,7 +762,14 @@ function fenceLanguage(name: string): string {
 
 /// The files in a drop or paste.
 export function filesFrom(transfer: DataTransfer | null): File[] {
-  return transfer ? [...transfer.files] : [];
+  if (!transfer) return [];
+  const files = [...transfer.files];
+  if (files.length) return files;
+  return [...(transfer.items ?? [])].flatMap((item) => {
+    if (item.kind !== "file") return [];
+    const file = item.getAsFile();
+    return file ? [file] : [];
+  });
 }
 
 /// How long a gesture's chips wait for its twins' bytes (filesOnce): one frame.
