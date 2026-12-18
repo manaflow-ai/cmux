@@ -1,8 +1,6 @@
 import AppKit
 import CmuxNextDesign
-/// Renders one screen: a split tree, or a horizontally scrolling strip of columns. Pane and divider frames are springs
-/// in content space (a ratio or width change moves them; a structural change puts each at its place in one frame); the
-/// displayed frame subtracts the scroll offset.
+/// Renders one screen's split tree or horizontally scrolling columns. Pane and divider frames are springs in content space; the displayed frame subtracts the scroll offset.
 final class ScreenContentView: NSView {
     let screenID: ScreenID
     let context: LayoutViewContext
@@ -290,7 +288,7 @@ final class ScreenContentView: NSView {
         reconcilePasses += 1
         applyCamera()
         reconciledScale = scale
-        baseGeometry = canvasGeometry ?? ScreenGeometry.compute(shown, viewport: bounds.size, style: style, scale: scale).placingFloating(floatState.shown, scale: scale)
+        baseGeometry = LayoutTreeWireGeometry.compute(for: self, shown, style: style, scale: scale, previous: baseGeometry)
         geometry = baseGeometry.shiftingAreas(areaOffsets).shiftingRows(rowOffsets)
         // A structural change (a split, a close, a zoom, an unzoom, a pane moved) is one commit: its end is known when
         // it starts, so no pane and no divider of it shows between the two layouts. Every frame snaps to its place in

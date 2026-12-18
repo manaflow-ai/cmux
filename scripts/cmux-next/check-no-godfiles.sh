@@ -76,6 +76,7 @@ check_swift=0; check_rust=0
 [[ "$only" != swift ]] && check_rust=1
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="${1:-$(git -C "$script_dir" rev-parse --show-toplevel)/Packages/macOS/CmuxNext}"
+root="$(cd "$root" && pwd -P)"
 repo="$(git -C "$root" rev-parse --show-toplevel)"
 baseline="$script_dir/godfile-baseline.tsv"
 
@@ -386,6 +387,9 @@ if [[ -n "$base_ref" ]] && has_line FAIL; then
       git -C "$repo" archive "$base_commit" -- "${archive_paths[@]}" 2>/dev/null |
         tar -x -C "$base_tree" 2>/dev/null || true
     fi
+    # A fixture or a new package can have no matching base path. Keep the
+    # expected root present so scoped Swift measurement can still resolve it.
+    mkdir -p "$base_tree/$package_rel"
     measure "$base_tree/$package_rel" "$base_tree" "$base_commit" > "$base_measurements"
     report="$(evaluate 1)"
   else
