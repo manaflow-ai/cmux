@@ -1,7 +1,7 @@
 /* Response annotations (annotationModel.ts): the selection toolbar, the numbered markers, the comment
    editor, the composer's chip and its list, and a reply's "Annotation N". Sizes follow Text Size
    (--ui-px). Each floating part is a <Surface> (ui/surface): the toolbar a popover, the comment preview a
-   tooltip, the list a hover card, the editor a popover in the composer's material. Their fill, ring, corner and elevation are the
+   tooltip, the list a hover card, the editor a card. Their fill, ring, corner and elevation are the
    role's; this sheet sets only their geometry. */
 /* A static scroller made its marker layer's containing block (AnnotationOverlay.tsx anchorable): the
    layer rides its scroll with no listener. No offsets: the scroller itself does not move. */
@@ -97,9 +97,8 @@
    scrolled content's top left, so the compositor moves each marker with its text while it scrolls and no
    script places it per frame (Leo, 2026-12-09: "make it follow the scroll"). Clipped by the scroller and
    drawn under what sits over it (the composer dock). */
-/* A static, uncontained block scroller's layer: a zero-size float at its content's top left, positioned in
-   itself, so nothing else on the page changes its containing block. Scrollers that are already containing
-   blocks (such as `.acpmux-scroll` with `contain: strict`) append the layer last as `position: absolute`. */
+/* A block scroller's layer: a zero-size float at its content's top left, positioned in itself, so nothing
+   else on the page changes its containing block. */
 .cv-annotation-markers.cv-annotation-markers--anchored[data-flow] {
   position: relative;
   inset: auto;
@@ -110,10 +109,7 @@
   inset: 0 auto auto 0;
   width: 0;
   height: 0;
-  /* Strictly above hovered/raised transcript rows (article.acpmux-row:hover and --layer-raised)
-     so rows never paint over or intercept clicks on the toolbar, markers, or editor, while staying
-     below overlays, modals, and dropdowns outside the scroller. */
-  z-index: var(--layer-sticky);
+  z-index: var(--layer-raised);
 }
 .cv-annotation-marker {
   position: absolute;
@@ -140,7 +136,8 @@
   justify-content: center;
   border-radius: 50% 50% 50% 4px;
   background: var(--cv-annotation-accent);
-  outline: 1px solid var(--cmux-surface-solid, Canvas);
+  --cv-annotation-marker-ring: var(--cmux-surface-solid, var(--cmux-app-window, Canvas));
+  outline: 2px solid var(--cv-annotation-marker-ring);
   color: var(--cv-annotation-on-accent);
   font-size: var(--text-caption);
   font-weight: var(--weight-strong);
@@ -165,11 +162,26 @@
 }
 
 /* ---- Comment editor ---- */
-/* A 44 px pill: the card's fill and ring, its corner round to the pill's half height. */
-.cv-annotation-layer .cv-annotation-editor {
+/* The outer anchor owns placement. Above-selection anchors use translateY(-100%), so multiline growth
+   expands upward from the same edge instead of shifting the selection-facing edge. */
+.cv-annotation-editor-anchor {
   position: fixed;
   z-index: var(--layer-modal);
+  pointer-events: none;
+}
+.cv-annotation-editor-anchor.cv-annotation-editor-anchor--anchored {
+  position: absolute;
+}
+.cv-annotation-editor-anchor[data-side="above"] {
+  transform: translateY(-100%);
+}
+/* A 44 px pill: the card's fill and ring, its corner round to the pill's half height. */
+.cv-annotation-layer .cv-annotation-editor {
+  position: relative;
+  z-index: var(--layer-modal);
   isolation: isolate;
+  width: 100%;
+  height: calc(var(--cv-annotation-field-inset) * 2 + var(--cv-annotation-rows, 1) * var(--cv-annotation-line) + var(--cv-annotation-footer, 0px));
   overflow: hidden;
   gap: 0;
   padding: 0;
@@ -177,13 +189,18 @@
      box theme"): the pill or square message box (chatLayout.css names this editor), else the 22 px pill,
      the Codex look's composer corner at Default density. */
   border-radius: var(--acpmux-composer-radius, var(--cv-annotation-editor-radius));
-  transform-origin: 0 0;
+  pointer-events: auto;
+  /* Grows from its anchor's edge (below: from the top, set just after). */
+  transform-origin: center bottom;
   transition: height var(--cmux-motion-micro) var(--cv-annotation-ease);
   animation: cv-annotation-editor-enter var(--cmux-motion-micro) var(--cmux-ease-out) both;
   /* The composer field's type (acpmux/styles.css .acpmux-composer-field); the 24 px line box stays, as
      the editor's height counts lines of it (AnnotationOverlay.tsx EDITOR_LINE). */
   --cv-annotation-font-size: var(--text-content, var(--text-body));
   --cv-annotation-line: calc(24 * var(--ui-px, 1px));
+}
+.cv-annotation-editor-anchor[data-side="below"] .cv-annotation-editor {
+  transform-origin: center top;
 }
 /* Its material: the composer's, fed in theme/annotationEditor.css. */
 /* Drawn in its words' scroller layer (AnnotationOverlay): placed in the layer's content px, so the
@@ -236,14 +253,23 @@
 .cv-annotation-editor__body {
   position: relative;
   flex-shrink: 0;
+  height: calc(var(--cv-annotation-field-inset) * 2 + var(--cv-annotation-rows, 1) * var(--cv-annotation-line));
+  box-sizing: border-box;
+  overflow: hidden;
   transition: height var(--cmux-motion-micro) var(--cv-annotation-ease);
+}
+.cv-annotation-editor__clip {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
 }
 .cv-annotation-editor__field {
   position: absolute;
   /* One 24 px line centred in the 44 px pill: 10 above, 10 below; 44 at the right for Send. */
   inset: var(--cv-annotation-field-inset) calc(32px + 12px) var(--cv-annotation-field-inset) 16px;
   width: auto;
-  min-height: var(--cv-annotation-line);
+  height: calc(var(--cv-annotation-rows, 1) * var(--cv-annotation-line));
+  min-height: 0;
   margin: 0;
   padding: 0;
   border: 0;
@@ -256,17 +282,14 @@
   font: inherit;
   font-size: var(--cv-annotation-font-size);
   line-height: var(--cv-annotation-line);
-  white-space: nowrap;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
 }
 .cv-annotation-editor__field[data-mode="edit"] {
   right: 16px;
   bottom: 0;
 }
-.cv-annotation-editor__field[data-multiline] {
-  white-space: pre-wrap;
-}
-/* Scrollable only past the 4-line cap (AnnotationOverlay.tsx overflowing): lines 1..4 stay
-   overflow: hidden so the height transition never flashes a transient scrollbar. */
+/* Scroll only after the four-line cap, so the growth transition does not flash a scrollbar. */
 .cv-annotation-editor__field[data-overflowing] {
   overflow-y: auto;
 }

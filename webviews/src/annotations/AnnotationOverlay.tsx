@@ -5,7 +5,7 @@
 // (`AnnotationSurface`); a store holds the annotations (`AnnotationOverlayStore`). Drawn on the
 // document's body. It reads the DOM only on a selection's end, and, while there are annotations,
 // when the page scrolls or a watched element changes size.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, memo, useMemo } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../ui/Button";
 import { Tooltip } from "../ui/Tooltip";
@@ -15,7 +15,7 @@ import { ViewerIcon as Icon } from "../agent-session/acpmux/icons/ViewerIcon";
 import { ArrowUpIcon } from "../agent-session/acpmux/icons/arrowUpIcon";
 import { SCROLL_ONLY_THUMB_ATTRIBUTE, installScrollers, unmarkScrolling } from "../scrollers";
 import { MAX_ANNOTATION_ATTACHMENTS } from "./attachmentLimits";
-import { annotationElementOf, unionOf, visibleRects } from "./annotationAnchor";
+import { unionOf, visibleRects } from "./annotationAnchor";
 import { HALF, previewPlacement, spreadMarkers } from "./markerLayout";
 import { coversText, markerSpot, textNear } from "./markerClearance";
 import "../ui/glass/composerMaterial.css";
@@ -44,10 +44,10 @@ export type OverlayAnnotation = {
   id: string;
   annotation?: string;
   number?: number;
-  /** Files on the comment (a store with `attach`). */
+  /** Files on the comment (a store with `attach`): drawn as chips in the editor. */
   attachments?: readonly OverlayAttachment[];
 };
-/** A file on a comment: an image's bytes for its thumbnail. */
+/** A file on a comment, as the editor draws its chip: an image's bytes for its thumbnail. */
 export type OverlayAttachment = { id: string; name: string; kind: string; mimeType: string; data?: string };
 /** The annotation whose editor is open: `create` just made it (Escape deletes it), `edit` reopened it. */
 export type OverlayEditing = { id: string; mode: "create" | "edit" };
@@ -94,7 +94,8 @@ export type AnnotationOverlayStore<A extends OverlayAnnotation, C extends Overla
   send?(annotation: A, comment: string): void;
   /** The editor closed (saved, cancelled, dropped): focus goes back where the surface keeps it. */
   closed?(): void;
-  /** Reads `files` onto annotation `id`'s comment; the note to show when some were refused. */
+  /** Reads `files` (picked, pasted or dropped on the editor) onto annotation `id`'s comment; the note
+   *  to show when some were refused. Absent: the editor takes no files. */
   attach?(id: string, files: File[]): Promise<string | undefined>;
   /** Takes file `attachmentId` off annotation `id`'s comment. */
   detach?(id: string, attachmentId: string): void;
@@ -115,10 +116,6 @@ export type AnnotationLabels = {
   attach?: string;
   /** A file chip's ×. */
   removeAttachment?(name: string): string;
-  /** A chip standing for a file still being read. */
-  reading?: string;
-  /** The Send button's title while a file is still being read. */
-  stillReading?: string;
 };
 
 type Watched = { root: Element | null; rows?: string; mounts?: Element | null };
@@ -140,27 +137,11 @@ type Placed = {
   origin?: { x: number; y: number };
 };
 
-/** Whether a scroller lays its children out in flow (block): if it is not already a containing block,
- *  its layer is a zero-size positioned float at its content's top left. A flex or grid scroller would
- *  take that as an item (a gap), so it is made the layer's containing block instead (`ANCHOR_ATTR`). */
+/** Whether a scroller lays its children out in flow (block): its layer is then a zero-size positioned float at
+ *  its content's top left. A flex or grid scroller would take that as an item (a gap), so it is made the
+ *  layer's containing block instead (`ANCHOR_ATTR`). */
 function isInFlow(style: CSSStyleDeclaration): boolean {
   return !/flex|grid/.test(style.display);
-}
-
-/** Whether `style` already establishes a containing block for `position: absolute` children. */
-function isContainingBlock(style: CSSStyleDeclaration): boolean {
-  return (
-    style.position !== "static" ||
-    /strict|content|layout|paint/.test(style.contain ?? "") ||
-    Boolean(style.transform && style.transform !== "none")
-  );
-}
-
-/** Whether a scroller's anchored layer uses the zero-size float (`data-flow`) inserted at its start.
- *  Scrollers that are already containing blocks (like `.acpmux-scroll` with `contain: strict`) append
- *  the layer last as `position: absolute`, so it paints and hit-tests after all scrolled content. */
-function usesFlowLayer(style: CSSStyleDeclaration | undefined, scroller: Element): boolean {
-  return Boolean(style && !scroller.hasAttribute(ANCHOR_ATTR) && !isContainingBlock(style) && isInFlow(style));
 }
 
 /** The viewport place of a scroller's layer origin: its content's top left (the padding edge when it is
@@ -168,7 +149,7 @@ function usesFlowLayer(style: CSSStyleDeclaration | undefined, scroller: Element
 function layerOrigin(doc: Document, scroller: Element): { x: number; y: number } {
   const box = scroller.getBoundingClientRect();
   const style = doc.defaultView?.getComputedStyle?.(scroller);
-  const inFlow = usesFlowLayer(style, scroller);
+  const inFlow = style ? isInFlow(style) && !scroller.hasAttribute(ANCHOR_ATTR) : false;
   return {
     x: box.left + scroller.clientLeft - scroller.scrollLeft + (inFlow ? Number.parseFloat(style!.paddingLeft) || 0 : 0),
     y: box.top + scroller.clientTop - scroller.scrollTop + (inFlow ? Number.parseFloat(style!.paddingTop) || 0 : 0),
@@ -189,10 +170,12 @@ function anchorable(doc: Document, scroller: Element | null | undefined): Elemen
   if (!box) return undefined;
   const style = doc.defaultView?.getComputedStyle?.(box);
   if (!style || box.hasAttribute(ANCHOR_ATTR)) return box;
-  if (isContainingBlock(style)) return box;
-  // A static, uncontained block scroller is not mutated: its layer is a zero-size float (`data-flow`),
+  // A block scroller is not touched: its layer is a zero-size float of its own, positioned in itself (`inFlow`),
   // so no descendant of the page's changes its containing block.
   if (isInFlow(style)) return box;
+  if (style.position !== "static") return box;
+  if (/strict|content|layout|paint/.test(style.contain ?? "")) return box;
+  if (style.transform && style.transform !== "none") return box;
   box.setAttribute(ANCHOR_ATTR, "");
   return box;
 }
@@ -256,26 +239,17 @@ function useScrollerLayers(doc: Document, scrollers: readonly Element[]): Map<El
   const kept = useRef(new Map<Element, HTMLElement>());
   useLayoutEffect(() => {
     const made = new Map<Element, HTMLElement>();
-    const toCreate: { scroller: Element; prev: HTMLElement | undefined; flow: boolean }[] = [];
-    // Read computed styles for every new scroller before mutating the DOM (no layout thrash in loop).
     for (const scroller of scrollers) {
-      const prev = kept.current.get(scroller);
-      if (prev && prev.parentNode === scroller && prev.ownerDocument === doc) {
-        made.set(scroller, prev);
-      } else {
+      let layer = kept.current.get(scroller);
+      if (!layer || layer.parentNode !== scroller || layer.ownerDocument !== doc) {
+        layer?.remove();
+        layer = doc.createElement("div");
+        layer.className = "cv-annotation-layer cv-annotation-markers cv-annotation-markers--anchored";
         const style = doc.defaultView?.getComputedStyle?.(scroller);
-        toCreate.push({ scroller, prev, flow: usesFlowLayer(style, scroller) });
-      }
-    }
-    for (const { scroller, prev, flow } of toCreate) {
-      prev?.remove();
-      const layer = doc.createElement("div");
-      layer.className = "cv-annotation-layer cv-annotation-markers cv-annotation-markers--anchored";
-      if (flow) {
-        layer.dataset.flow = "";
-        scroller.insertBefore(layer, scroller.firstChild);
-      } else {
-        scroller.appendChild(layer);
+        if (style && isInFlow(style) && !scroller.hasAttribute(ANCHOR_ATTR)) {
+          layer.dataset.flow = "";
+          scroller.insertBefore(layer, scroller.firstChild);
+        } else scroller.appendChild(layer);
       }
       made.set(scroller, layer);
     }
@@ -320,10 +294,12 @@ function useSurfaceChanges(doc: Document, active: boolean, watched: () => Watche
     const view = doc.defaultView as (Window & typeof globalThis) | null;
     if (!view) return;
     let frame = 0;
+    let disposed = false;
     const schedule = () => {
-      if (frame) return;
+      if (disposed || frame) return;
       frame = view.requestAnimationFrame(() => {
         frame = 0;
+        if (disposed) return;
         latest.current.measure();
       });
     };
@@ -376,6 +352,7 @@ function useSurfaceChanges(doc: Document, active: boolean, watched: () => Watche
     }
     schedule();
     return () => {
+      disposed = true;
       if (frame) view.cancelAnimationFrame(frame);
       view.removeEventListener("resize", schedule);
       waiting?.disconnect();
@@ -400,12 +377,11 @@ function useSelectionCandidate<C extends OverlayCandidate>(
   enabled: boolean,
   read: (doc: Document) => C | undefined,
   scrollerOf?: (doc: Document, node: Node) => Element | null | undefined,
-  clipOf?: (doc: Document, node: Node) => { top: number; bottom: number },
 ): [ToolbarPlace<C> | undefined, () => void] {
   const [shown, setShown] = useState<ToolbarPlace<C>>();
-  const latest = useRef({ read, scrollerOf, clipOf });
+  const latest = useRef({ read, scrollerOf });
   useLayoutEffect(() => {
-    latest.current = { read, scrollerOf, clipOf };
+    latest.current = { read, scrollerOf };
   });
   useEffect(() => {
     if (!enabled) {
@@ -416,31 +392,22 @@ function useSelectionCandidate<C extends OverlayCandidate>(
     if (!view) return;
     let down = false;
     let frame = 0;
-    const isToolbarTarget = (target: EventTarget | null) =>
-      Boolean(annotationElementOf(target as Node | null)?.closest(".cv-annotation-toolbar"));
     const update = () => {
       frame = 0;
       if (down) return;
       const candidate = latest.current.read(doc);
       if (!candidate) return setShown(undefined);
-      const selection = doc.getSelection();
-      const anchorNode = selection?.anchorNode ?? null;
-      const focusNode = selection?.focusNode ?? null;
-      const resolvedScroller =
-        (anchorNode ? latest.current.scrollerOf?.(doc, anchorNode) : undefined) ??
-        (focusNode ? latest.current.scrollerOf?.(doc, focusNode) : undefined);
+      const node = doc.getSelection()?.anchorNode;
       // Drawn in the words' scroller (or the body): it rides the scroll, nothing reads it per frame.
-      const scroller = anchorable(doc, resolvedScroller);
+      const scroller = anchorable(doc, node ? latest.current.scrollerOf?.(doc, node) : undefined);
       if (!scroller) return setShown({ candidate });
       const box = scroller.getBoundingClientRect();
       const left = box.left + scroller.clientLeft;
-      const rawTop = box.top + scroller.clientTop;
-      const clipNode = anchorNode ?? focusNode;
-      const clipTop = clipNode && latest.current.clipOf ? latest.current.clipOf(doc, clipNode).top : rawTop;
+      const top = box.top + scroller.clientTop;
       setShown({
         candidate,
         scroller,
-        box: { left, top: Math.max(rawTop, clipTop), right: left + scroller.clientWidth },
+        box: { left, top, right: left + scroller.clientWidth },
         origin: layerOrigin(doc, scroller),
       });
     };
@@ -450,28 +417,16 @@ function useSelectionCandidate<C extends OverlayCandidate>(
     const pointerDown = (event: PointerEvent) => {
       // A right-click (or ⌃-click on a Mac) keeps the toolbar: it opens the selection's menu.
       if (event.button !== 0 || (isMac && event.ctrlKey)) return;
-      if (isToolbarTarget(event.target)) return;
+      if (event.target instanceof Element && event.target.closest(".cv-annotation-toolbar")) return;
       down = true;
       setShown(undefined);
     };
-    const endPointer = (event: Event) => {
-      // Do not re-read/race while the user is completing a click on the toolbar itself.
-      if (!down && isToolbarTarget(event.target)) return;
-      down = false;
-      schedule();
-    };
-    const onBlur = () => {
-      if (!down) return;
+    const pointerUp = () => {
       down = false;
       schedule();
     };
     doc.addEventListener("pointerdown", pointerDown, true);
-    doc.addEventListener("pointerup", endPointer, true);
-    doc.addEventListener("pointercancel", endPointer, true);
-    view.addEventListener("pointerup", endPointer, true);
-    view.addEventListener("pointercancel", endPointer, true);
-    view.addEventListener("mouseup", endPointer, true);
-    view.addEventListener("blur", onBlur);
+    doc.addEventListener("pointerup", pointerUp, true);
     doc.addEventListener("keyup", schedule);
     doc.addEventListener("dblclick", schedule);
     doc.addEventListener("selectionchange", schedule);
@@ -479,12 +434,7 @@ function useSelectionCandidate<C extends OverlayCandidate>(
     return () => {
       if (frame) view.cancelAnimationFrame(frame);
       doc.removeEventListener("pointerdown", pointerDown, true);
-      doc.removeEventListener("pointerup", endPointer, true);
-      doc.removeEventListener("pointercancel", endPointer, true);
-      view.removeEventListener("pointerup", endPointer, true);
-      view.removeEventListener("pointercancel", endPointer, true);
-      view.removeEventListener("mouseup", endPointer, true);
-      view.removeEventListener("blur", onBlur);
+      doc.removeEventListener("pointerup", pointerUp, true);
       doc.removeEventListener("keyup", schedule);
       doc.removeEventListener("dblclick", schedule);
       doc.removeEventListener("selectionchange", schedule);
@@ -556,13 +506,7 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   labels: AnnotationLabels;
 }) {
   const draft = store.draft;
-  const [shownToolbar, dismissToolbar] = useSelectionCandidate(
-    doc,
-    enabled,
-    surface.candidate,
-    surface.scroller,
-    surface.clip,
-  );
+  const [shownToolbar, dismissToolbar] = useSelectionCandidate(doc, enabled, surface.candidate, surface.scroller);
   const candidate = shownToolbar?.candidate;
   const [placed, setPlaced] = useState<Placed[] & { fixed?: boolean }>([]);
   const [hovered, setHovered] = useState<string>();
@@ -631,40 +575,36 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   // needs to also follow"): placed once in the scroller's content, so it moves with the selection and
   // no script runs per scrolled frame. Fixed over the page (and placed again on scroll) otherwise.
   const toolbarLayer = shownToolbar?.scroller ? layers.get(shownToolbar.scroller) : undefined;
-  // When the toolbar targets a scroller layer that is about to mount in the synchronous useLayoutEffect,
-  // wait for that layer instead of briefly mounting fixed in doc.body and remounting one frame later.
-  const waitingForToolbarLayer = Boolean(shownToolbar?.scroller && !toolbarLayer);
-  const toolbar =
-    candidate && !waitingForToolbarLayer
-      ? (() => {
-          const anchored = toolbarLayer ? shownToolbar : undefined;
-          const origin = anchored?.origin ?? { x: 0, y: 0 };
-          const box = anchored?.box ?? { left: 0, top: 0, right: width };
-          const left = candidate.rect.left + candidate.rect.width / 2;
-          // With no room above the words inside the visible band, place the toolbar cleanly below them.
-          const below = candidate.rect.top - GAP - TOOLBAR_ROOM < box.top;
-          const top = below ? candidate.rect.bottom + GAP : candidate.rect.top - GAP;
-          const style: CSSProperties = {
-            left: left - origin.x,
-            top: top - origin.y,
-            maxWidth: box.right - box.left - 16,
-            transform: `translateX(clamp(${box.left + GAP - left}px, -50%, calc(${box.right - GAP - left}px - 100%)))${below ? "" : " translateY(-100%)"}`,
-          };
-          return (
-            <div
-              className={`cv-annotation-toolbar-anchor${anchored ? " cv-annotation-toolbar-anchor--anchored" : ""}`}
-              style={style}
-            >
-              {/* The press keeps the selection: the toolbar reads it on click. */}
-              <Surface role="popover" className="cv-annotation-toolbar" onMouseDown={(event) => event.preventDefault()}>
-                <Button bare className="cv-annotation-toolbar__button" onClick={add}>
-                  {labels.addToChat}
-                </Button>
-              </Surface>
-            </div>
-          );
-        })()
-      : null;
+  const toolbar = candidate
+    ? (() => {
+        const anchored = toolbarLayer ? shownToolbar : undefined;
+        const origin = anchored?.origin ?? { x: 0, y: 0 };
+        const box = anchored?.box ?? { left: 0, top: 0, right: width };
+        const left = candidate.rect.left + candidate.rect.width / 2;
+        // The scroller clips what it holds: with no room above the words the toolbar goes under them.
+        const below = anchored !== undefined && candidate.rect.top - GAP - TOOLBAR_ROOM < box.top;
+        const top = below ? candidate.rect.bottom + GAP : candidate.rect.top - GAP;
+        const style: CSSProperties = {
+          left: left - origin.x,
+          top: top - origin.y,
+          maxWidth: box.right - box.left - 16,
+          transform: `translateX(clamp(${box.left + GAP - left}px, -50%, calc(${box.right - GAP - left}px - 100%)))${below ? "" : " translateY(-100%)"}`,
+        };
+        return (
+          <div
+            className={`cv-annotation-toolbar-anchor${anchored ? " cv-annotation-toolbar-anchor--anchored" : ""}`}
+            style={style}
+          >
+            {/* The press keeps the selection: the toolbar reads it on click. */}
+            <Surface role="popover" className="cv-annotation-toolbar" onMouseDown={(event) => event.preventDefault()}>
+              <Button bare className="cv-annotation-toolbar__button" onClick={add}>
+                {labels.addToChat}
+              </Button>
+            </Surface>
+          </div>
+        );
+      })()
+    : null;
 
   const originOf = (marker: Placed) => (marker.scroller && layers.get(marker.scroller) ? marker.origin : undefined);
   const markerButton = (marker: Placed) => {
@@ -775,6 +715,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const [value, setValue] = useState(annotation.annotation ?? "");
   const [commandHeld, setCommandHeld] = useState(false);
   const [lines, setLines] = useState(1);
+  const visibleLines = Math.min(lines, EDITOR_MAX_LINES);
   const multiline = lines > 1;
   const overflowing = lines > EDITOR_MAX_LINES;
   const field = useRef<HTMLTextAreaElement>(null);
@@ -797,7 +738,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   }, []);
   const filesRow = files.length > 0 || reading > 0 || note !== undefined ? EDITOR_FILES : 0;
   const footer = (mode === "edit" ? EDITOR_FOOTER : 0) + filesRow;
-  const height = EDITOR_COLLAPSED + (Math.min(lines, EDITOR_MAX_LINES) - 1) * EDITOR_LINE + footer;
+  const height = EDITOR_COLLAPSED + (visibleLines - 1) * EDITOR_LINE + footer;
   // Files picked, pasted or dropped on the editor go on this comment, never the composer's prompt.
   const attach = (list: File[]) => {
     if (!store.attach || !list.length) return;
@@ -921,8 +862,6 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
     field.current?.setSelectionRange(end, end);
   }, [focusTick]);
 
-  // Ensure the shared scroll-only thumb rules and scrolling marks are active on every surface
-  // hosting the editor (chat, markdown viewer, diff viewer), and clear any mark on unmount.
   useEffect(() => {
     installScrollers(doc);
     const node = field.current;
@@ -931,29 +870,57 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
     };
   }, [doc]);
 
-  // Shrinking back within the 4-line cap drops scrollability and immediately clears any thumb mark.
   useLayoutEffect(() => {
     const node = field.current;
     if (node && !overflowing) unmarkScrolling(node);
   }, [overflowing]);
 
-  // The lines the words take at the field's width: measured wrapped at no height with overflow hidden
-  // so measuring never flashes a scrollbar or loses scroll position while typing past the 4-line cap.
+  // The lines the words take at the field's width: measured without flashing a scrollbar or losing
+  // the thumb position while typing past the four-line cap.
+  // Re-measure when theme/UI scale changes as well as when text changes, so a larger text size cannot
+  // leave a stale one-line card clipping a multiline value.
   useLayoutEffect(() => {
     const node = field.current;
     if (!node) return;
-    const savedScrollTop = node.scrollTop;
-    const { whiteSpace, height: shown, overflowY } = node.style;
-    node.style.whiteSpace = "pre-wrap";
-    node.style.overflowY = "hidden";
-    node.style.height = "0px";
-    const taken = node.scrollHeight;
-    node.style.whiteSpace = whiteSpace;
-    node.style.overflowY = overflowY;
-    node.style.height = shown;
-    if (savedScrollTop > 0 && node.scrollTop !== savedScrollTop) node.scrollTop = savedScrollTop;
-    setLines(Math.max(1, Math.round(taken / EDITOR_LINE)));
-  }, [value]);
+    let disposed = false;
+    const measure = () => {
+      if (disposed) return;
+      const { height: shown, overflowY } = node.style;
+      const scrollTop = node.scrollTop;
+      const linePx = Number.parseFloat(doc.defaultView?.getComputedStyle?.(node).lineHeight ?? "") || EDITOR_LINE;
+      node.style.overflowY = "hidden";
+      node.style.height = "0px";
+      const taken = node.scrollHeight;
+      node.style.overflowY = overflowY;
+      node.style.height = shown;
+      const next = Math.max(1, Math.round(taken / linePx));
+      if (next > EDITOR_MAX_LINES) {
+        if (scrollTop > 0 && node.scrollTop !== scrollTop) node.scrollTop = scrollTop;
+      } else if (node.scrollTop !== 0) {
+        node.scrollTop = 0;
+      }
+      setLines((current) => (current === next ? current : next));
+    };
+    measure();
+    const view = doc.defaultView;
+    view?.addEventListener("resize", measure);
+    const root = doc.documentElement;
+    const ResizeObserverCtor =
+      view?.ResizeObserver ?? (typeof ResizeObserver === "function" ? ResizeObserver : undefined);
+    const observer = ResizeObserverCtor ? new ResizeObserverCtor(measure) : undefined;
+    observer?.observe(node);
+    observer?.observe(root);
+    const MutationObserverCtor =
+      view?.MutationObserver ?? (typeof MutationObserver === "function" ? MutationObserver : undefined);
+    const mutations = MutationObserverCtor ? new MutationObserverCtor(measure) : undefined;
+    mutations?.observe(root, { attributes: true, attributeFilter: ["class", "style"] });
+    return () => {
+      disposed = true;
+      view?.removeEventListener("resize", measure);
+      observer?.disconnect();
+      mutations?.disconnect();
+    };
+  }, [value, doc]);
 
   // Escape anywhere (no menu or dialog open) acts as it does in the field; a press outside keeps or
   // drops a new annotation by where it lands, and closes an opened one.
@@ -966,7 +933,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
       else close();
     };
     const pointerDown = (event: PointerEvent) => {
-      const target = annotationElementOf(event.target as Node | null);
+      const target = event.target instanceof Element ? event.target : null;
       if (!target || frame.current?.contains(target)) return;
       // Another marker opens its own editor: an opened one just hands over, a new one with a comment
       // typed holds (its comment lives only here).
@@ -1002,149 +969,158 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   // "introduce send button to individual annotations (keep save there too)").
   const canSend = Boolean(store.send);
   const sending = commandHeld && canSend;
+  const anchorTop = below ? top : top + height;
   return (
-    <Surface
-      role="popover"
-      ref={frame}
-      className={`cv-annotation-editor ui-glass-floats${origin ? " cv-annotation-editor--anchored" : ""}`}
-      data-composer-material=""
-      data-mode={mode}
-      data-attaches={attaches ? "" : undefined}
+    <div
+      className={`cv-annotation-editor-anchor${origin ? " cv-annotation-editor-anchor--anchored" : ""}`}
+      data-side={below ? "below" : "above"}
       style={{
         left: left - (origin?.x ?? 0),
-        top: top - (origin?.y ?? 0),
+        top: anchorTop - (origin?.y ?? 0),
         width: EDITOR_WIDTH,
-        height,
         visibility: hidden ? "hidden" : undefined,
       }}
-      // The entrance plays once: marked done, a shake after it never plays it again.
-      onAnimationEnd={(event) => {
-        if (event.animationName === "cv-annotation-editor-enter") event.currentTarget.setAttribute("data-entered", "");
-        if (event.animationName === "cv-annotation-shake") event.currentTarget.removeAttribute("data-shake");
-      }}
     >
-      <div className="cv-annotation-editor__body" style={{ height: height - footer }}>
-        {attaches ? (
-          <input
-            ref={chooser}
-            type="file"
-            multiple
-            hidden
-            aria-hidden="true"
-            tabIndex={-1}
-            onChange={(event) => {
-              const picked = Array.from(event.currentTarget.files ?? []);
-              event.currentTarget.value = "";
-              attach(picked);
-              focusField();
-            }}
-          />
-        ) : null}
-        <textarea
-          ref={field}
-          className="cv-annotation-editor__field"
-          data-multiline={multiline ? "" : undefined}
-          data-overflowing={overflowing ? "" : undefined}
-          data-mode={mode}
-          {...{ [SCROLL_ONLY_THUMB_ATTRIBUTE]: "" }}
-          value={value}
-          rows={1}
-          aria-label={labels.note}
-          placeholder={labels.placeholder}
-          onChange={(event) => {
-            valueRef.current = event.target.value;
-            setValue(event.target.value);
-          }}
-          onBlur={() => setCommandHeld(false)}
-          onPaste={(event) => {
-            // A pasted file or picture goes on the comment; pasted words stay the field's.
-            const pasted = Array.from(event.clipboardData?.files ?? []);
-            if (!attaches || !pasted.length) return;
-            event.preventDefault();
-            event.stopPropagation();
-            attach(pasted);
-          }}
-          onKeyUp={(event) => setCommandHeld(isMac ? event.metaKey : event.ctrlKey)}
-          onKeyDown={(event) => {
-            setCommandHeld(isMac ? event.metaKey : event.ctrlKey);
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              if ((isMac ? event.metaKey : event.ctrlKey) && canSend) sendNow();
-              else save();
-            }
-          }}
-        />
-        {mode === "create" && attaches ? (
-          <AttachButton label={labels.attach} onPick={() => chooser.current?.click()} />
-        ) : null}
-        {mode === "create" ? (
-          <Button
-            bare
-            className="cv-annotation-editor__submit"
-            data-ready={value.trim() || files.length ? "" : undefined}
-            aria-label={sending ? labels.send : labels.comment}
-            title={canSend ? `${labels.add} ⏎  ·  ${labels.send} ${modifier}⏎` : `${labels.add} ⏎`}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => (sending ? sendNow() : save())}
-          >
-            {sending ? <ArrowUpIcon /> : <Icon name="action.confirm" size={16} />}
-          </Button>
-        ) : null}
-      </div>
-      {filesRow ? (
-        <AttachmentRow
-          files={files}
-          reading={reading}
-          note={note}
-          remove={(id) => store.detach?.(annotation.id, id)}
-          removeLabel={labels.removeAttachment}
-        />
-      ) : null}
-      {mode === "edit" ? (
-        <div className="cv-annotation-editor__footer" data-sends={canSend ? "" : undefined}>
-          <Button
-            bare
-            className="cv-annotation-editor__delete"
-            aria-label={labels.delete}
-            title={labels.delete}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={discard}
-          >
-            <Icon name="action.delete" size={16} />
-          </Button>
-          {attaches ? <AttachButton label={labels.attach} onPick={() => chooser.current?.click()} /> : null}
-          <span className="cv-annotation-editor__spacer" />
-          <Button
-            bare
-            className="cv-annotation-editor__cancel"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={close}
-          >
-            {labels.cancel}
-          </Button>
-          <Button
-            bare
-            className="cv-annotation-editor__save"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={save}
-          >
-            {labels.save}
-          </Button>
-          {canSend ? (
+      <Surface
+        role="popover"
+        ref={frame}
+        className="cv-annotation-editor ui-glass-floats"
+        data-composer-material=""
+        data-mode={mode}
+        data-attaches={attaches ? "" : undefined}
+        style={{ "--cv-annotation-rows": visibleLines, "--cv-annotation-footer": `${footer}px` } as CSSProperties}
+        // The entrance plays once: marked done, a shake after it never plays it again.
+        onAnimationEnd={(event) => {
+          if (event.animationName === "cv-annotation-editor-enter")
+            event.currentTarget.setAttribute("data-entered", "");
+          if (event.animationName === "cv-annotation-shake") event.currentTarget.removeAttribute("data-shake");
+        }}
+      >
+        <div className="cv-annotation-editor__body">
+          {attaches ? (
+            <input
+              ref={chooser}
+              type="file"
+              multiple
+              hidden
+              aria-hidden="true"
+              tabIndex={-1}
+              onChange={(event) => {
+                const picked = Array.from(event.currentTarget.files ?? []);
+                event.currentTarget.value = "";
+                attach(picked);
+                focusField();
+              }}
+            />
+          ) : null}
+          <div className="cv-annotation-editor__clip">
+            <textarea
+              ref={field}
+              className="cv-annotation-editor__field"
+              data-multiline={multiline ? "" : undefined}
+              data-overflowing={overflowing ? "" : undefined}
+              data-mode={mode}
+              {...{ [SCROLL_ONLY_THUMB_ATTRIBUTE]: "" }}
+              value={value}
+              rows={1}
+              aria-label={labels.note}
+              placeholder={labels.placeholder}
+              onInput={(event) => {
+                valueRef.current = event.currentTarget.value;
+                setValue(event.currentTarget.value);
+              }}
+              onBlur={() => setCommandHeld(false)}
+              onPaste={(event) => {
+                // A pasted file or picture goes on the comment; pasted words stay the field's.
+                const pasted = Array.from(event.clipboardData?.files ?? []);
+                if (!attaches || !pasted.length) return;
+                event.preventDefault();
+                event.stopPropagation();
+                attach(pasted);
+              }}
+              onKeyUp={(event) => setCommandHeld(isMac ? event.metaKey : event.ctrlKey)}
+              onKeyDown={(event) => {
+                setCommandHeld(isMac ? event.metaKey : event.ctrlKey);
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  if ((isMac ? event.metaKey : event.ctrlKey) && canSend) sendNow();
+                  else save();
+                }
+              }}
+            />
+          </div>
+          {mode === "create" && attaches ? (
+            <AttachButton label={labels.attach} onPick={() => chooser.current?.click()} />
+          ) : null}
+          {mode === "create" ? (
             <Button
               bare
-              className="cv-annotation-editor__send"
-              title={`${labels.send} ${modifier}⏎`}
+              className="cv-annotation-editor__submit"
+              data-ready={value.trim() || files.length ? "" : undefined}
+              aria-label={sending ? labels.send : labels.comment}
+              title={canSend ? `${labels.add} ⏎  ·  ${labels.send} ${modifier}⏎` : `${labels.add} ⏎`}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={sendNow}
+              onClick={() => (sending ? sendNow() : save())}
             >
-              {labels.send}
+              {sending ? <ArrowUpIcon /> : <Icon name="action.confirm" size={16} />}
             </Button>
           ) : null}
         </div>
-      ) : null}
-    </Surface>
+        {filesRow ? (
+          <AttachmentRow
+            files={files}
+            reading={reading}
+            note={note}
+            remove={(id) => store.detach?.(annotation.id, id)}
+            removeLabel={labels.removeAttachment}
+          />
+        ) : null}
+        {mode === "edit" ? (
+          <div className="cv-annotation-editor__footer" data-sends={canSend ? "" : undefined}>
+            <Button
+              bare
+              className="cv-annotation-editor__delete"
+              aria-label={labels.delete}
+              title={labels.delete}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={discard}
+            >
+              <Icon name="action.delete" size={16} />
+            </Button>
+            {attaches ? <AttachButton label={labels.attach} onPick={() => chooser.current?.click()} /> : null}
+            <span className="cv-annotation-editor__spacer" />
+            <Button
+              bare
+              className="cv-annotation-editor__cancel"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={close}
+            >
+              {labels.cancel}
+            </Button>
+            <Button
+              bare
+              className="cv-annotation-editor__save"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={save}
+            >
+              {labels.save}
+            </Button>
+            {canSend ? (
+              <Button
+                bare
+                className="cv-annotation-editor__send"
+                title={`${labels.send} ${modifier}⏎`}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={sendNow}
+              >
+                {labels.send}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </Surface>
+    </div>
   );
 }
 
