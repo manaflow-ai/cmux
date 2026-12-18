@@ -40,14 +40,14 @@ final class SearchTabUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the Workspaces search field")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the keyboard comes up")
         XCTAssertTrue(field.hasFocus, "the field has focus")
-        XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-cmux"].waitForExistence(timeout: 30), "the list's rows under the field")
+        XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30), "the list's rows under the field")
         sleep(1)
         attach(app, "search-empty-keyboard-\(name)")
 
         // The list filters.
         field.typeText("cmux")
-        XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-cmux"].waitForExistence(timeout: 10), "cmux matches")
-        XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-blog"].waitForNonExistence(timeout: 10), "blog does not")
+        XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 10), "cmux matches")
+        XCTAssertTrue(app.buttons["workspace.row.ws-blog"].waitForNonExistence(timeout: 10), "blog does not")
         sleep(1)
         attach(app, "search-results-keyboard-\(name)")
 
@@ -60,10 +60,10 @@ final class SearchTabUITests: XCTestCase {
 
         // Return puts the keyboard away and keeps the results.
         field.clearAndType("cmux")
-        XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-cmux"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 10))
         app.typeText("\n")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "Return puts the keyboard away")
-        XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-cmux"].exists, "results stay")
+        XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].exists, "results stay")
         sleep(1)
         attach(app, "search-results-no-keyboard-\(name)")
 
@@ -73,7 +73,7 @@ final class SearchTabUITests: XCTestCase {
         let cancel = app.navigationBars.buttons.allElementsBoundByIndex.first { $0.frame.minX >= fieldFrame.maxX && abs($0.frame.midY - fieldFrame.midY) < 20 }
         XCTAssertNotNil(cancel, "a Cancel (✕) beside the field\n\(app.debugDescription)")
         cancel?.tap()
-        XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-blog"].waitForExistence(timeout: 10), "every row after Cancel")
+        XCTAssertTrue(app.buttons["workspace.row.ws-blog"].waitForExistence(timeout: 10), "every row after Cancel")
         XCTAssertTrue(bar.buttons["Workspaces"].isSelected, "still on Workspaces")
         sleep(1)
         attach(app, "search-cancelled-\(name)")

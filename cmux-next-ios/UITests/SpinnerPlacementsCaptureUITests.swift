@@ -40,7 +40,7 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
 
     @MainActor
     private static func openCmux(_ app: XCUIApplication) -> String? {
-        tap(app.buttons["MobileWorkspaceRow-ws-cmux"], "ws-cmux row")
+        tap(app.buttons["workspace.row.ws-cmux"], "ws-cmux row")
     }
 
     @MainActor
@@ -138,7 +138,7 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         // ListPullToRefresh.swift, the pull's wheel while a refresh runs (the Workspaces list).
         Place(id: "pull-to-refresh", args: list, env: ["CMUX_MOBILE_LIST_REFRESH_SECONDS": "60"],
               settle: 3, hold: 4) { app in
-            steps([{ wait(app.buttons["MobileWorkspaceRow-ws-cmux"], "workspace rows", timeout: 30) }, { fullPull(app) }])
+            steps([{ wait(app.buttons["workspace.row.ws-cmux"], "workspace rows", timeout: 30) }, { fullPull(app) }])
         },
 
         // MARK: Terminal
@@ -175,7 +175,7 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         // CardViews.swift:122, Allow pressed on a permission card (2 s with the slow approval).
         Place(id: "chat-permission-approving", args: list + ["-cmuxMobile.dev.slowApproval", "YES"], hold: 1.5) { app in
             steps([
-                { tap(app.buttons["MobileWorkspaceRow-ws-ghostty"], "ws-ghostty row") },
+                { tap(app.buttons["workspace.row.ws-ghostty"], "ws-ghostty row") },
                 { pause(1.5); return tap(app.buttons["Tabs"].firstMatch, "Tabs") },
                 // The card's label is the tab's title ("Resolve merge conflicts, tab"; TabOverview.swift).
                 { tap(app.buttons.matching(NSPredicate(format: "(label CONTAINS[c] 'codex' OR label CONTAINS[c] 'merge conflicts') AND label ENDSWITH ', tab'")).firstMatch,

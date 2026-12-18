@@ -41,12 +41,12 @@ final class TabMenuTrimUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         app.passFirstRunSetup()
-        let row = app.buttons["MobileWorkspaceRow-ws-strip"]
+        let row = app.buttons["workspace.row.ws-strip"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "\(a): workspace row\n\(app.debugDescription)")
 
         // 4. The workspace row's menu, on the list: `cmux`'s, whose three tabs leave the menu's own
         // rows on screen (`strip` lists nine tabs first).
-        let cmuxRow = app.buttons["MobileWorkspaceRow-ws-cmux"]
+        let cmuxRow = app.buttons["workspace.row.ws-cmux"]
         if cmuxRow.waitForExistence(timeout: 5) {
             cmuxRow.press(forDuration: 1.0)
             let rowChief = menuItem(app, Self.chiefRow)

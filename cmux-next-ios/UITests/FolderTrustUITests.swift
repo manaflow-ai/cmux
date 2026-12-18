@@ -79,7 +79,7 @@ final class FolderTrustUITests: UIStateCaptureCase {
     @MainActor
     private static func nothingMade(_ app: XCUIApplication) -> String? {
         guard any(app, "workspaces.new").waitForExistence(timeout: 10) else { return "not back on the workspace list" }
-        let pending = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'MobileWorkspaceRow-new-'")).firstMatch
+        let pending = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.new-'")).firstMatch
         return pending.exists ? "a row for the refused workspace stayed" : nil
     }
 

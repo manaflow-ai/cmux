@@ -90,7 +90,7 @@ final class NewWorkspaceFailureReasonUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", look] + extra
         app.launch()
         app.passFirstRunSetup()
-        XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-cmux"].waitForExistence(timeout: 30), "workspace list\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30), "workspace list\n\(app.debugDescription)")
         return app
     }
 

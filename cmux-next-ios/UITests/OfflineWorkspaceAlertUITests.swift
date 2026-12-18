@@ -11,13 +11,13 @@ final class OfflineWorkspaceAlertUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        XCTAssertTrue(app.buttons.matching(identifier: "MobileWorkspaceRow-ws-cmux").firstMatch.waitForExistence(timeout: 30), "The list loaded.")
+        XCTAssertTrue(app.buttons.matching(identifier: "workspace.row.ws-cmux").firstMatch.waitForExistence(timeout: 30), "The list loaded.")
         let fold = app.descendants(matching: .any).matching(identifier: "workspaces.fold.mbp").firstMatch
         XCTAssertTrue(fold.waitForExistence(timeout: 10), "The offline Mac's fold line is listed.")
         // The collapsed list is too short to scroll, and its last line sits at the floating
         // tab bar's edge, where XCUITest calls it not hittable: tap its center directly.
         fold.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        let row = app.buttons.matching(identifier: "MobileWorkspaceRow-ws-zed").firstMatch
+        let row = app.buttons.matching(identifier: "workspace.row.ws-zed").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), "The fold opens the offline Mac's rows.")
         // Bring the opened row clear of the tab bar (lower 20% of the screen).
         let floor = app.frame.height * 0.8

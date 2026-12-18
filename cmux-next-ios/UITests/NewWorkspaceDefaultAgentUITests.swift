@@ -66,7 +66,7 @@ final class NewWorkspaceDefaultAgentUITests: XCTestCase {
         let why = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Couldn't create a workspace on")).firstMatch
         XCTAssertTrue(why.waitForExistence(timeout: 20), "the refusal is shown\n\(app.debugDescription)")
         attach(app, "5-refused-toast-\(look)")
-        let placeholder = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'MobileWorkspaceRow-new-'")).firstMatch
+        let placeholder = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.new-'")).firstMatch
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: placeholder)
         XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 15), .completed, "the refused placeholder row is removed\n\(app.debugDescription)")
         attach(app, "6-refused-list-\(look)")
@@ -85,7 +85,7 @@ final class NewWorkspaceDefaultAgentUITests: XCTestCase {
         app.launch()
         // Mock data's first run: the intro, then "Choose a space" and what setup still asks.
         app.passFirstRunSetup()
-        XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-cmux"].waitForExistence(timeout: 30), "workspace list\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30), "workspace list\n\(app.debugDescription)")
         attach(app, "0-list-\(look)")
         return app
     }

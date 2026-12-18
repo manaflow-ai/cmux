@@ -51,7 +51,7 @@ final class AdaptiveWorkspaceUITests: XCTestCase {
             app.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: rect.maxX - rect.height / 2, dy: rect.midY)).tap()
         }
-        let row = app.buttons["MobileWorkspaceRow-ws-cmux"]
+        let row = app.buttons["workspace.row.ws-cmux"]
         let toggle = app.buttons["workspace.sidebarToggle"]
         let tabs = app.buttons["workspace.tabs"]
         let teams = app.buttons["Teams"].firstMatch

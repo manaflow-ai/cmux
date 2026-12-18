@@ -90,7 +90,7 @@ final class AllUIStatesSurfacesCaptureUITests: UIStateCaptureCase {
             },
             Scene(group: g, id: "mock-browser-tab", args: ["-cmux-mobile-tab", "workspaces"]) { app in
                 C.steps([
-                    { C.tap(app.buttons["MobileWorkspaceRow-ws-cmux"], "ws-cmux row") },
+                    { C.tap(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") },
                     { C.pause(1.5); return C.tap(app.buttons["Tabs"].firstMatch, "Tabs") },
                     { C.tap(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'docs' AND label ENDSWITH ', tab'")).firstMatch, "docs card") },
                 ])

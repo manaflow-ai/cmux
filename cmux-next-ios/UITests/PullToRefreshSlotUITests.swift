@@ -68,7 +68,7 @@ final class PullToRefreshSlotUITests: XCTestCase {
         app.launch()
         app.passFirstRunSetup()
         defer { app.terminate() }
-        let row = app.buttons["MobileWorkspaceRow-ws-cmux"].firstMatch
+        let row = app.buttons["workspace.row.ws-cmux"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 30), "the Workspaces rows\n\(app.debugDescription)")
         let name = "workspaces\(variant(demo))\(largeType ? "-largetype" : "")\(fetch == 0 ? "-instant" : "")\(fetch > 60 ? "-noanswer" : "")-\(mode)"
         pull(app, row: row, name: name, fetch: fetch, start: CGVector(dx: 0.5, dy: 0.3))

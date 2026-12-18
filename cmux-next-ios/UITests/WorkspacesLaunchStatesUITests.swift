@@ -67,7 +67,7 @@ final class WorkspacesLaunchStatesUITests: XCTestCase {
     func testFailedRefreshKeepsTheCachedRows() {
         let app = launch("retry-refresh-failed")
         defer { app.terminate() }
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "MobileWorkspaceRow-")).firstMatch.waitForExistence(timeout: 30),
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace.row.")).firstMatch.waitForExistence(timeout: 30),
                       "cached rows stay\n\(app.debugDescription)")
         XCTAssertFalse(app.descendants(matching: .any)["workspaces.retry"].exists, "no error page over the rows")
         XCTAssertTrue(text(app, containing: "last known").waitForExistence(timeout: 5), "says the rows are the last known")

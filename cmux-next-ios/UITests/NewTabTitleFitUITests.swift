@@ -108,7 +108,7 @@ final class NewTabTitleFitUITests: XCTestCase {
         }
         app.launch()
         app.passFirstRunSetup()
-        let row = app.buttons["MobileWorkspaceRow-ws-strip"]
+        let row = app.buttons["workspace.row.ws-strip"]
         if row.waitForExistence(timeout: 30) {
             row.tap()
         } else {

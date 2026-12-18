@@ -44,7 +44,7 @@ final class ChipTabMenuUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         app.passFirstRunSetup()
-        let row = app.buttons["MobileWorkspaceRow-ws-strip"]
+        let row = app.buttons["workspace.row.ws-strip"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         row.tap()
         let strip = app.descendants(matching: .any)["tabs.strip"].firstMatch

@@ -33,7 +33,7 @@ final class WorkspacesPullToRefreshUITests: XCTestCase {
     private func pull(appearance: String) {
         let app = launch(appearance: appearance)
         defer { app.terminate() }
-        let row = app.buttons["MobileWorkspaceRow-ws-cmux"].firstMatch
+        let row = app.buttons["workspace.row.ws-cmux"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 30), "the Workspaces rows\n\(app.debugDescription)")
         sleep(1)
         attach(app, "ws-ptr-1-idle-\(appearance)")

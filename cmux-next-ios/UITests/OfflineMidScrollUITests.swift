@@ -34,14 +34,14 @@ final class OfflineMidScrollUITests: XCTestCase {
         if choose.waitForExistence(timeout: 5) { app.buttons["Manaflow"].tap() }
         let list = app.collectionViews["workspaces.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 40), "the Workspaces list\n\(app.debugDescription)")
-        XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-s1"].waitForExistence(timeout: 20), "the seeded rows\n\(app.debugDescription)")
-        let top = RowFrames.settled(list, prefix: "MobileWorkspaceRow-")
+        XCTAssertTrue(app.buttons["workspace.row.ws-s1"].waitForExistence(timeout: 20), "the seeded rows\n\(app.debugDescription)")
+        let top = RowFrames.settled(list, prefix: "workspace.row.")
         let firstRow = try XCTUnwrap(top.min { $0.value.minY < $1.value.minY }?.key, "a first row")
 
         // Mid-list, reading.
-        let target = app.buttons["MobileWorkspaceRow-ws-s23"]
+        let target = app.buttons["workspace.row.ws-s23"]
         RowFrames.bring(target, toMiddleOf: list)
-        let reading = RowFrames.settled(list, prefix: "MobileWorkspaceRow-")
+        let reading = RowFrames.settled(list, prefix: "workspace.row.")
         let reader = try XCTUnwrap(RowFrames.reader(reading, in: list), "a row being read")
         let online = subtitle(app)
         var lines = ["first row \(firstRow)", "reader \(reader) at \(reading[reader]!)", "subtitle online: '\(online)'"]
@@ -52,7 +52,7 @@ final class OfflineMidScrollUITests: XCTestCase {
         let switched = NSPredicate { _, _ in self.subtitle(app) != online }
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: switched, object: nil)], timeout: 10), .completed,
                        "the subtitle changes when the Mac goes offline (still '\(subtitle(app))')")
-        let offline = RowFrames.settled(list, prefix: "MobileWorkspaceRow-")
+        let offline = RowFrames.settled(list, prefix: "workspace.row.")
         lines.append("subtitle offline: '\(subtitle(app))'")
         lines.append("offline: \(offline.count) rows on screen, reader \(offline[reader].map { "\($0)" } ?? "off screen")")
         edgeShot(app, "ws16-2-offline")
@@ -62,7 +62,7 @@ final class OfflineMidScrollUITests: XCTestCase {
 
         // Scrolling goes on while the Mac is offline.
         RowFrames.drag(list, by: -240)
-        let scrolled = RowFrames.settled(list, prefix: "MobileWorkspaceRow-")
+        let scrolled = RowFrames.settled(list, prefix: "workspace.row.")
         let moved = scrolled.contains { key, frame in offline[key].map { abs($0.minY - frame.minY) > 50 } ?? true }
         XCTAssertTrue(moved, "the list scrolls while its Mac is offline")
         edgeShot(app, "ws16-3-offline-scrolled")
@@ -74,7 +74,7 @@ final class OfflineMidScrollUITests: XCTestCase {
         let restored = NSPredicate { _, _ in self.subtitle(app) != offlineSubtitle }
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: restored, object: nil)], timeout: 10), .completed,
                        "the subtitle changes back when the Mac comes back (still '\(subtitle(app))')")
-        let reconnected = RowFrames.settled(list, prefix: "MobileWorkspaceRow-")
+        let reconnected = RowFrames.settled(list, prefix: "workspace.row.")
         lines.append("reader offline \(back) at \(scrolled[back]!)")
         lines.append("subtitle back online: '\(subtitle(app))'")
         lines.append("reconnected: reader \(reconnected[back].map { "\($0)" } ?? "off screen"), first row visible: \(reconnected[firstRow] != nil)")

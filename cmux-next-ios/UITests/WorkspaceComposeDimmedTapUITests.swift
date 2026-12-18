@@ -33,7 +33,7 @@ final class WorkspaceComposeDimmedTapUITests: XCTestCase {
         let shown = Date()
         let plus = app.descendants(matching: .any)["workspaces.new"].firstMatch
         XCTAssertTrue(plus.waitForExistence(timeout: 30), "\(look): the compose button\n\(app.debugDescription)")
-        XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-cmux"].waitForExistence(timeout: 30), "\(look): the rows\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30), "\(look): the rows\n\(app.debugDescription)")
         attach(app, "compose-dimmed-0-normal-\(look)")
 
         // "Updating…": the list dimmed, the + dimmed.
@@ -62,7 +62,7 @@ final class WorkspaceComposeDimmedTapUITests: XCTestCase {
         attach(app, "compose-dimmed-2-after-tap-\(look)")
         let words = (try? reason.snapshot().label) ?? "-"
         attachNote("compose-dimmed-toast-\(look)", words)
-        let wsID = rowID.replacingOccurrences(of: "MobileWorkspaceRow-", with: "")
+        let wsID = rowID.replacingOccurrences(of: "workspace.row.", with: "")
         let page = app.descendants(matching: .any)["workspace.\(wsID)"].firstMatch
         let opened = page.waitForExistence(timeout: 2)
         if opened { attach(app, "compose-dimmed-2b-row-opened-\(look)") }
@@ -95,7 +95,7 @@ final class WorkspaceComposeDimmedTapUITests: XCTestCase {
         pause(0.6)
         attach(app, "compose-dimmed-4-linked-panel-\(look)")
         if let linkedRowID {
-            let linkedPage = app.descendants(matching: .any)["workspace.\(linkedRowID.replacingOccurrences(of: "MobileWorkspaceRow-", with: ""))"].firstMatch
+            let linkedPage = app.descendants(matching: .any)["workspace.\(linkedRowID.replacingOccurrences(of: "workspace.row.", with: ""))"].firstMatch
             XCTAssertFalse(linkedPage.exists, "\(look): linked, the tap on + opened the row under it (\(linkedRowID))")
         }
         XCTAssertTrue(panel, "\(look): linked, the + opens its panel\n\(app.debugDescription)")
@@ -114,7 +114,7 @@ final class WorkspaceComposeDimmedTapUITests: XCTestCase {
             let app = launch("light", updateAt: Date().addingTimeInterval(3600))
             let plus = app.descendants(matching: .any)["workspaces.new"].firstMatch
             XCTAssertTrue(plus.waitForExistence(timeout: 30), "\(name): the compose button")
-            XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-cmux"].waitForExistence(timeout: 30), "\(name): the rows")
+            XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30), "\(name): the rows")
             pause(1)
             guard rowUnder(plus, in: app) != nil else {
                 XCTFail("\(name): no workspace row under the + \(plus.frame)")
@@ -130,7 +130,7 @@ final class WorkspaceComposeDimmedTapUITests: XCTestCase {
             // The row's name before the tap: the element is a query of the list, gone once its page opens.
             let rowID = row.identifier
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.x, dy: target.y)).tap()
-            let wsID = rowID.replacingOccurrences(of: "MobileWorkspaceRow-", with: "")
+            let wsID = rowID.replacingOccurrences(of: "workspace.row.", with: "")
             let opened = app.descendants(matching: .any)["workspace.\(wsID)"].firstMatch.waitForExistence(timeout: 5)
             attach(app, "compose-row-\(name)-plus")
             XCTAssertTrue(opened, "\(name): a tap on \(rowID) beside the + opens its workspace\n\(app.debugDescription)")
@@ -143,7 +143,7 @@ final class WorkspaceComposeDimmedTapUITests: XCTestCase {
     /// The workspace row whose frame holds `point`.
     @MainActor
     private func row(at point: CGPoint, in app: XCUIApplication) -> XCUIElement? {
-        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'MobileWorkspaceRow-'"))
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.'"))
         for i in 0..<rows.count {
             let row = rows.element(boundBy: i)
             if row.exists, row.frame.contains(point) { return row }
@@ -154,7 +154,7 @@ final class WorkspaceComposeDimmedTapUITests: XCTestCase {
     /// The workspace row whose frame holds the +'s middle; the list scrolls a little at a time until one does.
     @MainActor
     private func rowUnder(_ plus: XCUIElement, in app: XCUIApplication) -> XCUIElement? {
-        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'MobileWorkspaceRow-'"))
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.'"))
         for attempt in 0..<4 {
             let center = CGPoint(x: plus.frame.midX, y: plus.frame.midY)
             for i in 0..<rows.count {

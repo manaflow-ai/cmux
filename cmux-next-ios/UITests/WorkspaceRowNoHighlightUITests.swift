@@ -28,9 +28,9 @@ final class WorkspaceRowNoHighlightUITests: XCTestCase {
                                 "-cmux-mobile-tab", "workspaces"]
         app.launch()
         app.passFirstRunSetup()
-        let row = app.buttons["MobileWorkspaceRow-ws-cmux"]
+        let row = app.buttons["workspace.row.ws-cmux"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "ws-cmux row\n\(app.debugDescription)")
-        let others = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'MobileWorkspaceRow-' AND identifier != 'MobileWorkspaceRow-ws-cmux'"))
+        let others = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.' AND identifier != 'workspace.row.ws-cmux'"))
         let other = others.element(boundBy: 0)
         XCTAssertTrue(other.waitForExistence(timeout: 10), "a second row to compare with")
         let page = app.descendants(matching: .any)["workspace.ws-cmux"]

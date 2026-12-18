@@ -23,7 +23,7 @@ final class AgentCardOpenShiftUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let row = app.buttons["MobileWorkspaceRow-ws-cmux"].firstMatch
+        let row = app.buttons["workspace.row.ws-cmux"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 30), "the ws-cmux row\n\(app.debugDescription)")
         row.tap()
         pause(2.0)

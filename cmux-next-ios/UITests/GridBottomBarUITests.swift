@@ -98,8 +98,8 @@ final class GridBottomBarUITests: XCTestCase {
     /// Opens a workspace from the Workspaces list, scrolling to its row.
     @MainActor
     private func openWorkspace(_ app: XCUIApplication, _ id: String) -> Bool {
-        let row = app.buttons["MobileWorkspaceRow-\(id)"]
-        guard app.buttons["MobileWorkspaceRow-ws-cmux"].waitForExistence(timeout: 30) else { return false }
+        let row = app.buttons["workspace.row.\(id)"]
+        guard app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30) else { return false }
         for _ in 0..<8 where !(row.exists && row.isHittable) {
             app.swipeUp(velocity: .slow)
             pause(0.4)

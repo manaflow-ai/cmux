@@ -34,7 +34,7 @@ final class PaletteStylesUITests: XCTestCase {
                                     "-devswitch.palette.style", style]
             app.launch()
             app.passFirstRunSetup()
-            let row = app.buttons["MobileWorkspaceRow-ws-strip"]
+            let row = app.buttons["workspace.row.ws-strip"]
             XCTAssertTrue(row.waitForExistence(timeout: 30), "\(style): workspace row\n\(app.debugDescription)")
             row.tap()
             XCTAssertTrue(app.descendants(matching: .any)["tabs.strip"].firstMatch.waitForExistence(timeout: 15), "\(style): strip")

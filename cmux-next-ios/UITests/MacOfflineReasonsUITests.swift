@@ -51,7 +51,7 @@ final class MacOfflineReasonsUITests: XCTestCase {
                 expect(app, saying: reason.message, name)
                 // The Mac's line says why, and its rows stay open under the note.
                 expect(app, saying: "Mac Studio · \(reason.line) · Last seen 5m ago", name)
-                XCTAssertTrue(app.buttons.matching(identifier: "MobileWorkspaceRow-ws-cmux").firstMatch.waitForExistence(timeout: 5),
+                XCTAssertTrue(app.buttons.matching(identifier: "workspace.row.ws-cmux").firstMatch.waitForExistence(timeout: 5),
                               "\(name): the Mac's kept rows are open\n\(app.debugDescription)")
                 expectNoGenericNote(app, name)
                 settle(1)

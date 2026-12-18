@@ -79,7 +79,7 @@ final class TabBarPressHideUITests: XCTestCase {
             guard let rest = measure(app, "nofinger-\(look)-workspaces-rest", item: "Workspaces", reference: nil) else {
                 XCTFail("\(look): no resting Workspaces item"); continue
             }
-            let row = app.buttons["MobileWorkspaceRow-ws-cmux"].firstMatch
+            let row = app.buttons["workspace.row.ws-cmux"].firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 30), "\(look): the ws-cmux row")
             row.tap()
             let state = probe(app)

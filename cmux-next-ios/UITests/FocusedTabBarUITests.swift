@@ -167,7 +167,7 @@ final class FocusedTabBarUITests: XCTestCase {
         let app = launch(tab: "workspaces")
         for round in 1...4 {
             let workspace = ["ws-cmux", "ws-web", "ws-ios"][round % 3]
-            let row = app.buttons["MobileWorkspaceRow-\(workspace)"]
+            let row = app.buttons["workspace.row.\(workspace)"]
             XCTAssertTrue(row.waitForExistence(timeout: 15), "row \(workspace)")
             row.tap()
             let page = "workspace.\(workspace)"
@@ -229,7 +229,7 @@ final class FocusedTabBarUITests: XCTestCase {
         for round in 1...3 {
             let workspace = ["ws-cmux", "ws-web", "ws-ios"][round % 3]
             let app = launch(tab: "workspaces")
-            let row = app.buttons["MobileWorkspaceRow-\(workspace)"]
+            let row = app.buttons["workspace.row.\(workspace)"]
             XCTAssertTrue(row.waitForExistence(timeout: 15), "row \(workspace)")
             row.tap()
             expectFocused(app, "workspace.\(workspace)", "r\(round)-before-relaunch")
@@ -246,7 +246,7 @@ final class FocusedTabBarUITests: XCTestCase {
     func testSlowSwipeBackReturnsTheTabBar() {
         let app = launch(tab: "workspaces")
         for round in 1...2 {
-            let row = app.buttons["MobileWorkspaceRow-ws-cmux"]
+            let row = app.buttons["workspace.row.ws-cmux"]
             XCTAssertTrue(row.waitForExistence(timeout: 15), "row ws-cmux")
             row.tap()
             expectFocused(app, "workspace.ws-cmux", "r\(round)-slow-swipe-open")
@@ -268,7 +268,7 @@ final class FocusedTabBarUITests: XCTestCase {
         let app = launch(tab: "workspaces")
         for round in 1...2 {
             select(app, "Workspaces")
-            let row = app.buttons["MobileWorkspaceRow-ws-cmux"]
+            let row = app.buttons["workspace.row.ws-cmux"]
             XCTAssertTrue(row.waitForExistence(timeout: 15), "row ws-cmux")
             row.tap()
             expectFocused(app, "workspace.ws-cmux", "r\(round)-inner-open")

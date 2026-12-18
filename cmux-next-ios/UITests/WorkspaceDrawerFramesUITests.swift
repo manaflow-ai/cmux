@@ -22,7 +22,7 @@ final class WorkspaceDrawerFramesUITests: XCTestCase {
         app.launch()
         app.passFirstRunSetup()
 
-        let row = app.buttons["MobileWorkspaceRow-ws-cmux"]
+        let row = app.buttons["workspace.row.ws-cmux"]
         XCTAssertTrue(row.waitForExistence(timeout: 20), "row\n\(app.debugDescription)")
         row.tap()
         XCTAssertTrue(app.descendants(matching: .any)["workspace.ws-cmux"].waitForExistence(timeout: 15), "workspace not shown")

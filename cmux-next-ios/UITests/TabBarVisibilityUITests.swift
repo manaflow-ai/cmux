@@ -15,7 +15,7 @@ final class TabBarVisibilityUITests: XCTestCase {
     @MainActor func testWorkspacesKeepsTabBarWhileScrolling() {
         checkScrolling(tab: "workspaces",
                        extraArguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"],
-                       scrolls: "MobileWorkspaceRow-ws-cmux")
+                       scrolls: "workspace.row.ws-cmux")
     }
     @MainActor func testFeedKeepsTabBarWhileScrolling() { checkScrolling(tab: "feed") }
     /// The Chief tab's root conversation, with a long history to scroll through.

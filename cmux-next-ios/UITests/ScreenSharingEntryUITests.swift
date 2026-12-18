@@ -18,7 +18,7 @@ final class ScreenSharingEntryUITests: XCTestCase {
         app.launch()
 
         app.passFirstRunSetup()
-        let row = app.buttons["MobileWorkspaceRow-ws-cmux"]
+        let row = app.buttons["workspace.row.ws-cmux"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         row.tap()
 

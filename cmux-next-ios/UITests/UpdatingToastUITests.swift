@@ -202,7 +202,7 @@ final class UpdatingToastUITests: XCTestCase {
             }
             var all: [XCUIElementSnapshot] = []
             Self.flatten(root, into: &all)
-            let rows = all.contains { $0.identifier.hasPrefix("MobileWorkspaceRow-") }
+            let rows = all.contains { $0.identifier.hasPrefix("workspace.row.") }
             if rows, rowsAt == nil, t >= 0 { rowsAt = t }
             let toast = all.first { $0.identifier == page.toastID }
             let shows = toast != nil
@@ -234,7 +234,7 @@ final class UpdatingToastUITests: XCTestCase {
                     strayFirstSeen = nil
                 }
             }
-            let first = all.first { $0.identifier.hasPrefix("MobileWorkspaceRow-") }
+            let first = all.first { $0.identifier.hasPrefix("workspace.row.") }
             return Look(t: t, rows: rows, toast: toast?.frame, firstTop: first?.frame.minY)
         }
 
@@ -260,7 +260,7 @@ final class UpdatingToastUITests: XCTestCase {
             return
         }
         let frame = toast.frame
-        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "MobileWorkspaceRow-")).firstMatch
+        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace.row.")).firstMatch
         let firstFrame = (try? first.snapshot())?.frame
         let screen = app.frame.height
         note("\(name)-place", "toast=\(Int(frame.minY))-\(Int(frame.maxY)) x=\(Int(frame.minX))-\(Int(frame.maxX)) "

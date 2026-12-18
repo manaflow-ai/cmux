@@ -44,7 +44,7 @@ final class FilesLinksChipClipUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         app.passFirstRunSetup()
-        let row = app.buttons["MobileWorkspaceRow-ws-strip"]
+        let row = app.buttons["workspace.row.ws-strip"]
         guard row.waitForExistence(timeout: 30) else { return XCTFail("workspace row\n\(app.debugDescription)") }
         row.tap()
         let chip = app.buttons["tabs.strip.chip.t-strip-zsh"].firstMatch

@@ -58,7 +58,7 @@ final class GroupCollapseUITests: XCTestCase {
         defer { app.terminate() }
         XCTAssertTrue(header(app, Self.ship).waitForExistence(timeout: 30), "The Ship group's header is listed.\n\(app.debugDescription)")
         let ticked = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@",
-                                                       "MobileWorkspaceRow-ws-release", "release 0.64 · ")).firstMatch
+                                                       "workspace.row.ws-release", "release 0.64 · ")).firstMatch
         XCTAssertTrue(ticked.waitForExistence(timeout: 10), "The mock Mac's live updates arrive.\n\(app.debugDescription)")
         pause(4, "the Mac folds and opens Ship")
         expect(app, Self.shipRows, shown: true, "Ship stays open on the phone while the Mac folds it")
@@ -121,7 +121,7 @@ final class GroupCollapseUITests: XCTestCase {
         // The Mac keeps sending rows (a loose one and one of Ship's): the fold holds through them.
         // A row reads as one element (its title first in its label).
         let ticked = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@",
-                                                       "MobileWorkspaceRow-ws-release", "release 0.64 · ")).firstMatch
+                                                       "workspace.row.ws-release", "release 0.64 · ")).firstMatch
         XCTAssertTrue(ticked.waitForExistence(timeout: 10), "The mock Mac's live updates arrive.\n\(app.debugDescription)")
         pause(3, "live updates while folded")
         expect(app, Self.shipRows, shown: false, "Ship stays folded through the Mac's live updates")
@@ -158,7 +158,7 @@ final class GroupCollapseUITests: XCTestCase {
     @MainActor
     private func expect(_ app: XCUIApplication, _ rows: [String], shown: Bool, _ message: String) {
         for id in rows {
-            let row = app.buttons.matching(identifier: "MobileWorkspaceRow-\(id)").firstMatch
+            let row = app.buttons.matching(identifier: "workspace.row.\(id)").firstMatch
             let ok = shown ? row.waitForExistence(timeout: 5) : row.waitForNonExistence(timeout: 5)
             XCTAssertTrue(ok, "\(message): \(id) \(shown ? "missing" : "still shown")\n\(app.debugDescription)")
         }

@@ -42,7 +42,7 @@ final class AgentBuddySymbolUITests: XCTestCase {
         let app = launch(look, category, environment: ["CMUX_MOBILE_MOCK_STRIP": "1"],
                          arguments: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-reset-folder-access"])
         defer { app.terminate() }
-        let row = app.buttons["MobileWorkspaceRow-ws-strip"]
+        let row = app.buttons["workspace.row.ws-strip"]
         if row.waitForExistence(timeout: 30) {
             row.press(forDuration: 1.0)
             pause(1.2)
@@ -82,7 +82,7 @@ final class AgentBuddySymbolUITests: XCTestCase {
                          arguments: ["-cmux-mobile-tab", "workspaces", "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                      "-devswitch.shell.toolbarPlacement", "top"])
         defer { app.terminate() }
-        let row = app.buttons["MobileWorkspaceRow-ws-strip"]
+        let row = app.buttons["workspace.row.ws-strip"]
         guard row.waitForExistence(timeout: 30) else { return XCTFail("strip workspace row (\(look) \(size))") }
         row.tap()
         let strip = app.descendants(matching: .any)["tabs.strip"].firstMatch
@@ -114,7 +114,7 @@ final class AgentBuddySymbolUITests: XCTestCase {
                                      "-devswitch.shell.toolbarPlacement", "top",
                                      "-devswitch.features.claudeTeams", "on", "-devswitch.features.codexTeams", "on"])
         defer { app.terminate() }
-        let row = app.buttons["MobileWorkspaceRow-ws-strip"]
+        let row = app.buttons["workspace.row.ws-strip"]
         guard row.waitForExistence(timeout: 30) else { return XCTFail("strip workspace row (\(look) \(size))") }
         row.tap()
         let tabs = app.buttons["Tabs"].firstMatch

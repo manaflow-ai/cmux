@@ -248,7 +248,7 @@ final class MacFolderAccessUITests: XCTestCase {
         app.launch()
         app.passFirstRunSetup()
         if list {
-            XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-cmux"].waitForExistence(timeout: 30), "workspace list\n\(app.debugDescription)")
+            XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30), "workspace list\n\(app.debugDescription)")
         }
         return app
     }
