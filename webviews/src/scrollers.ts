@@ -841,8 +841,11 @@ export const SIDEWAYS_SCROLLER_CSS = `
   background: transparent;
 }
 :root [${SIDEWAYS_SCROLLER_ATTRIBUTE}]::-webkit-scrollbar-track,
+:root [${SIDEWAYS_SCROLLER_ATTRIBUTE}]::-webkit-scrollbar-track-piece,
 :root [${SIDEWAYS_SCROLLER_ATTRIBUTE}]::-webkit-scrollbar-corner {
   background: transparent;
+  border: 0;
+  box-shadow: none;
 }
 :root [${SIDEWAYS_SCROLLER_ATTRIBUTE}]::-webkit-scrollbar-thumb {
   min-width: 24px;
@@ -875,6 +878,10 @@ export const SIDEWAYS_SCROLLER_CSS = `
 :root[${SCROLLER_FADE_ATTRIBUTE}] [${SIDEWAYS_SCROLLER_ATTRIBUTE}][${NEAR_ATTRIBUTE}] {
   --cmux-sideways-ink: 100%;
   --cmux-sideways-near: 1;
+}
+:root [${SIDEWAYS_SCROLLER_ATTRIBUTE}]::-webkit-scrollbar-thumb:active {
+  border-width: var(--cmux-scroller-near-border, 1px);
+  background: ${SIDEWAYS_NEAR_THUMB} padding-box;
 }
 `;
 
@@ -918,8 +925,11 @@ html[data-scrollers="legacy"] ::-webkit-scrollbar {
   background: transparent;
 }
 html[data-scrollers="legacy"] ::-webkit-scrollbar-track,
+html[data-scrollers="legacy"] ::-webkit-scrollbar-track-piece,
 html[data-scrollers="legacy"] ::-webkit-scrollbar-corner {
   background: transparent;
+  border: 0;
+  box-shadow: none;
 }
 html[data-scrollers="legacy"] ::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
@@ -948,8 +958,11 @@ html[data-scrollers="legacy"][${NEAR_ATTRIBUTE}] > body::-webkit-scrollbar-thumb
   background: transparent;
 }
 :root [${SHOWN_SCROLLER_ATTRIBUTE}]::-webkit-scrollbar-track,
+:root [${SHOWN_SCROLLER_ATTRIBUTE}]::-webkit-scrollbar-track-piece,
 :root [${SHOWN_SCROLLER_ATTRIBUTE}]::-webkit-scrollbar-corner {
   background: transparent;
+  border: 0;
+  box-shadow: none;
 }
 :root [${SHOWN_SCROLLER_ATTRIBUTE}]::-webkit-scrollbar-thumb,
 :root [${SHOWN_SCROLLER_ATTRIBUTE}][${SCROLLING_ATTRIBUTE}]::-webkit-scrollbar-thumb {
@@ -1170,6 +1183,72 @@ export const SCROLL_ONLY_THUMB_CSS = `
 }
 `;
 
+/**
+ * Opt-in marker for any tool-call scroll container whose scrollbar must never show a native macOS
+ * overlay rollover track/gutter or border lines when hovering, clicking, or dragging the thumb.
+ * See `TOOL_SCROLLER_CSS`.
+ */
+export const TOOL_SCROLLER_ATTRIBUTE = "data-cmux-tool-scroller";
+
+/**
+ * Tool-call scroll containers styled with a gutter-free thin thumb across both `overlay` and
+ * `legacy` macOS scrollbar modes (Leo, 2026-12-18: "we should not have a scroll gutter when the
+ * user clicks on the thumb in tool calls!").
+ *
+ * Under macOS "Automatically"/"When scrolling" (`data-scrollers="overlay"`), a scrollable box
+ * without explicit `::-webkit-scrollbar` rules uses WebKit's native overlay `NSScroller`, which
+ * expands into a translucent bordered track/gutter right over right-aligned durations (`50s`,
+ * `22s`, `49s`) on thumb hover or click/drag. Styling these containers via `::-webkit-scrollbar`
+ * draws only the thin themed pill thumb on a transparent, borderless track while keeping
+ * `overflow-y: auto` so short runs reserve zero width and overflowing rows stay clear of the thumb.
+ */
+export const TOOL_SCROLLER_TARGETS = [
+  `[${TOOL_SCROLLER_ATTRIBUTE}]`,
+  ".cv-run-scroll",
+  ".cv-tool-output__markdown",
+  ".cv-mcp-call__body",
+  ".cv-tool-detail__value",
+  `.cv-tool-output:not([${SIDEWAYS_SCROLLER_ATTRIBUTE}])`,
+  ".cv-filepeek__body",
+  ".cv-edit-diff__body",
+  ".cv-dispatch__text",
+  ".cv-run-elsewhere__tree",
+  ".cv-run-elsewhere__output",
+  ".acpmux-shell-block-output",
+] as const;
+
+const toolScrollerRules = (suffix: string) =>
+  TOOL_SCROLLER_TARGETS.map((selector) => `:root ${selector}${suffix}`).join(",\n");
+
+export const TOOL_SCROLLER_CSS = `
+${toolScrollerRules("::-webkit-scrollbar")} {
+  width: var(--cmux-scroller-size, 8px);
+  height: var(--cmux-scroller-size, 8px);
+  background: transparent;
+}
+${toolScrollerRules("::-webkit-scrollbar-track")},
+${toolScrollerRules("::-webkit-scrollbar-track-piece")},
+${toolScrollerRules("::-webkit-scrollbar-corner")} {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+${toolScrollerRules("::-webkit-scrollbar-thumb")} {
+  min-height: 24px;
+  border: 2px solid transparent;
+  border-radius: var(--cmux-scroller-size, 8px);
+  background: transparent padding-box;
+}
+${toolScrollerRules(`[${SCROLLING_ATTRIBUTE}]::-webkit-scrollbar-thumb`)} {
+  background-color: var(--cmux-scroller-thumb);
+}
+${toolScrollerRules(`[${NEAR_ATTRIBUTE}]::-webkit-scrollbar-thumb`)},
+${toolScrollerRules("::-webkit-scrollbar-thumb:active")} {
+  border-width: var(--cmux-scroller-near-border);
+  background-color: var(--cmux-scroller-thumb-near);
+}
+`;
+
 /** On a scroller whose track stops short of its ends: `--cmux-inset-scroller-start` below the top (clear of a sticky header) and `--cmux-inset-scroller-end` above the bottom (clear of a rounded corner; the edited-files card). Only a drawn scrollbar has a track ("Show scroll bars: Always", `data-scrollers="legacy"`); WebKit's overlay one keeps its own. */
 export const INSET_SCROLLER_ATTRIBUTE = "data-cmux-inset-scroller";
 
@@ -1190,6 +1269,7 @@ export function installScrollers(document: Document, timers: ScrollTimers = defa
       CARD_SCROLLER_CSS +
       MINIMAL_SCROLLER_CSS +
       SCROLL_ONLY_THUMB_CSS +
+      TOOL_SCROLLER_CSS +
       INSET_SCROLLER_CSS +
       MONACO_SCROLLER_CSS +
       RESIZE_HANDLE_CSS;
