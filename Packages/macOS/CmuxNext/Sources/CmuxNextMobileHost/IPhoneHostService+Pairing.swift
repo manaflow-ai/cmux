@@ -14,8 +14,9 @@ import os
 /// - The list (``MobileHostPairedDevices``, a 0600 file per user) goes to hostd as its
 ///   `devices` line and, as approval keys, to acpmux (``MobileHostApproverSync``).
 /// - A phone that signs out asks to be forgotten (``MobileHostEvent/unpaired(phoneDeviceID:)``);
-///   Settings > Mobile removes one with ``revokePhone(id:)``; the person's own sign-out
-///   of this Mac forgets them all (``signOutStarted()``), a session that ends by itself does not.
+///   Settings > Mobile removes one with ``revokePhone(id:)``. Signing out of this Mac (``signOutStarted()``)
+///   or a session that ends by itself trusts no phone until the next sign-in and keeps the list: the
+///   same account is trusted by its phones again with no Allow (Aziz, 2026-12-17), another never sees them.
 extension IPhoneHostService {
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.iphone.pairing")
     /// The pairing dialog: only the user answers it (a phone it admits reaches the
@@ -51,12 +52,12 @@ extension IPhoneHostService {
     }
 
     /// The person signs out of this Mac (``CloudService/willSignOut``, while the account is still
-    /// selected): its phones are forgotten, so each asks again after a sign-in. A session that ends
-    /// by itself (a refused refresh token, a Keychain that would not hand back the tokens) keeps
-    /// them: signing in again must not ask the person to allow every phone again.
+    /// selected): no phone is trusted, asked about or allowed from now on, and live links end. The
+    /// account's stored list stays, so signing in again as the same account is trusted by its phones
+    /// with no Allow; removing a phone stays explicit (Settings > Mobile, or the phone's own removal).
     public func signOutStarted() {
-        pairedStore.forgetForSignOut()
-        // A prompt still open would allow its phone after the forget.
+        pairedStore.revokeForSignOut()
+        // A prompt still open would allow its phone after the revoke.
         resetPrompts()
         paired = nil
         pushPaired()

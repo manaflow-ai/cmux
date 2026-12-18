@@ -208,7 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !Task.isCancelled else { daemonPrestart?.cancel(); throw CancellationError() }
         services.daemon.start(launch: environment.launch, terminalEnvironment: environment.terminalEnvironment,
                               terminalEnvironmentProvider: environment.terminalEnvironmentProvider(prefersGhosttyTerm: { [weak self] in self?.services?.settings?.snapshot.terminalTerm == .xtermGhostty }),
-                              resolvesShellIntegration: environment.resolvesShellIntegration, prestart: daemonPrestart, launchSnapshot: launchSnapshot)
+                              resolvesShellIntegration: environment.resolvesShellIntegration, prestart: daemonPrestart, launchSnapshot: launchSnapshot, secondCopy: environment.secondCopy)
         FeaturePolicyEnforcer(services: services).start()
         // The non-paint services and the binding checks run as after-open steps (below, after the menu), not inside the
         // first frame's commit turn: firstFrame.open() runs its waiters in that turn, which held `frame.loop_1` ~240 ms

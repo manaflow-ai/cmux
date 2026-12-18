@@ -89,15 +89,15 @@ struct AASidebarEntryPointGalleryTests {
         return colors.count
     }
 
-    /// The sidebar background menu as the app builds it, every row bound, Customize Sidebar… through the app's binding.
-    static func backgroundMenu() -> NSMenu {
+    /// The sidebar section menu as the app builds it, every row bound, Customize Sidebar… through the app's binding.
+    static func sectionMenu() -> NSMenu {
         let registry = ActionRegistry.standard()
         liveRegistries.append(registry)
-        for id in AASidebarDrawnMenuGalleryTests.actions(registry.contextMenuEntries(for: .sidebarBackground)) where id != "sidebar.customize" {
+        for id in AASidebarDrawnMenuGalleryTests.actions(registry.contextMenuEntries(for: .sidebarSection)) where id != "sidebar.customize" {
             registry.bind(id, invoke: { _ in })
         }
         SettingsCustomizationActions().bind(into: registry, effect: { _, _ in .done }, refuse: { _ in })
-        return registry.makeContextMenu(for: .sidebarBackground)
+        return registry.makeContextMenu(for: .sidebarSection, target: ActionTargetRef(kind: .sidebarSection, id: "s"))
     }
 
     /// The menu's row that opens the submenu holding Customize Sidebar… (nil when it is a top row), and that row.
@@ -150,8 +150,8 @@ struct AASidebarEntryPointGalleryTests {
         let message = try Self.toastMessage()
         #expect(message.contains(Self.badPath))
         #expect(message.contains("unknownToken"))
-        // Sidebar menu: Customize Sidebar… is a row of the sidebar's right-click menu.
-        let path = try Self.customizePath(Self.backgroundMenu())
+        // Sidebar menu: Customize Sidebar… is a row of the section header's right-click menu.
+        let path = try Self.customizePath(Self.sectionMenu())
         let menuItem = try #require(path.rows[path.child].item)
         #expect(menuItem.isEnabled)
         // Palette: the filtered palette leads with it.
@@ -305,10 +305,10 @@ struct AASidebarEntryPointGalleryTests {
         return try await stage.capture("\(dark ? "dark" : "light")-diagnostics")
     }
 
-    /// The sidebar right-clicked below its rows: the background menu, drawn as the drawn-menus look draws it, with the
+    /// The sidebar section menu, drawn as the drawn-menus look draws it, with the
     /// row that holds Customize Sidebar… open beside it and Customize Sidebar… highlighted.
     static func renderSidebarMenu(dark: Bool) async throws -> CGImage {
-        let menu = backgroundMenu()
+        let menu = sectionMenu()
         let path = try customizePath(menu)
         let list = GlassMenuListView(), top = GlassMenuRow.rows(of: menu)
         list.load(top)

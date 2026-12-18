@@ -6,7 +6,6 @@ import CmuxNextHomeModel
 package import CmuxNextSettings
 import Foundation
 import CmuxNextCompat
-import UniformTypeIdentifiers
 
 /// The Chief's settings: the V3 Minimal Control Card (`316px`) inside the Chief settings popover
 /// (`HomeChiefProfileView`, ``showSection(_:)``):
@@ -110,6 +109,12 @@ public final class HomeChiefSettingsView: NSView {
     var source: any HomeChiefEngineSource
     /// The engine the pickers last showed (the brain's answer), which a refused pick shows again.
     var shownEngine: HomeChiefSnapshot?
+    /// An older read must not replace a newer result or a pick made while it waited.
+    var engineReadID = UUID()
+    /// Apply picks in click order. Only the last write can update the controls.
+    var engineWrite: Task<Void, Never>?
+    var engineWriteID = UUID()
+    var engineSourceID = UUID()
     /// The note says why the person's own change did not take (a pick, a picture): it stays
     /// through refreshes until their next change or another Chief.
     var changeFailed = false
@@ -260,26 +265,6 @@ public final class HomeChiefSettingsView: NSView {
 
     // MARK: Chief
 
-    /// The brain this panel shows and sets: this Mac's (the default) or a
-    /// paired server's (a cloud Chief), then a read of it.
-    @discardableResult
-    public func use(_ source: any HomeChiefEngineSource) -> Task<Void, Never> {
-        self.source = source
-        shownEngine = nil
-        changeFailed = false
-        // A named Chief's panel keeps its own files (cx-327wl), never the default's.
-        let files = (source as? HomeChiefLocalEngine)?.files ?? (source as? HomeChiefRemoteEngine)?.files ?? (source as? HomeChiefHostedEngine)?.files
-        if let files, files.muxHome != muxHome {
-            muxHome = files.muxHome
-            brain.stringValue = String(format: HomeEngineStrings.brainFormat, muxHome.path)
-        }
-        for view in localViews { view.isHidden = !source.isLocal }
-        showHarnessRow()
-        let own = source is HomeChiefHostedEngine ? HomeEngineStrings.runsInCloud : HomeEngineStrings.runsHere
-        place.stringValue = hostPlace ?? source.place.map { String(format: HomeEngineStrings.runsOnServerFormat, $0) } ?? own
-        return refresh()
-    }
-
     /// Where this Chief runs and the other host it can switch to.
     ///
     /// - Parameters:
@@ -378,65 +363,6 @@ public final class HomeChiefSettingsView: NSView {
         }
     }
 
-    // MARK: Picture
-
-    /// The avatar's menu: a picture of your own, or the bundled one again (backgrounds plan phase 4).
-    @objc func showPictureMenu() {
-        let menu = NSMenu()
-        let choose = NSMenuItem(title: HomeEngineStrings.choosePicture, action: #selector(choosePicture), keyEquivalent: "")
-        let reset = NSMenuItem(title: HomeEngineStrings.useDefaultPicture, action: #selector(useDefaultPicture), keyEquivalent: "")
-        for item in [choose, reset] {
-            item.target = self
-            menu.addItem(item)
-        }
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: avatarButton), in: avatarButton)
-    }
-
-    @objc func choosePicture() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = HomeChiefFiles.pictureTypes
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        let use = { [weak self] (response: NSApplication.ModalResponse) in
-            guard response == .OK, let url = panel.url else { return }
-            self?.editPicture(url)
-        }
-        if let window = pictureWindow() ?? window { panel.beginSheetModal(for: window, completionHandler: use) } else { use(panel.runModal()) }
-    }
-
-    @objc func useDefaultPicture() {
-        usePicture(nil)
-    }
-
-    /// A chosen or dropped picture opens in Move and Scale (``HomeChiefPictureCropPanel``), as
-    /// Messages edits a contact photo; Save makes the circle's square the Chief's picture. A GIF
-    /// is kept whole (its frames move); a file that is no picture says so.
-    @discardableResult
-    func editPicture(_ source: URL) -> Task<Void, Never> {
-        changeFailed = false
-        // task-owner: one picture read for the editor (off the main actor); ends when the editor shows
-        return Task { [weak self] in
-            // The person waits for the editor: the read runs at their priority, off the main actor.
-            // nil: a GIF, kept whole; .some(nil): no picture ImageIO reads.
-            let image = await Task.detached(priority: .high) { () -> CGImage?? in
-                HomeChiefPictureCrop.isAnimated(source) ? nil : .some(HomeChiefPictureCrop.editorImage(at: source))
-            }.value
-            guard let image else {
-                self?.usePicture(source)  // a GIF: kept whole
-                return
-            }
-            guard let self else { return }
-            guard let image else {
-                NSSound.beep()
-                note(HomeEngineStrings.pictureUnreadable, kept: true)
-                return
-            }
-            cropPanel.show(image, over: pictureWindow() ?? window) { [weak self] picture in
-                self?.usePicture(picture)
-            }
-        }
-    }
-
     /// Makes `picture` (a crop saved in Move and Scale) the shown Chief's picture.
     @discardableResult
     func usePicture(_ picture: ChiefAvatarPicture) -> Task<Void, Never> {
@@ -468,22 +394,19 @@ public final class HomeChiefSettingsView: NSView {
         changeFailed = false
         // task-owner: one picture write (registry or files), then the header reads it
         let task = Task { [weak self] in
-            let written: Bool
             do {
                 try await write(store)
-                written = true
             } catch {
-                written = false
+                guard let self else { return }
+                pictureSaved = false
+                NSSound.beep()
+                note(HomeEngineStrings.pictureWriteError(error), kept: true)
+                return
             }
             guard let self else { return }
-            pictureSaved = written
-            if written {
-                hideNote()
-                onAvatar()
-            } else {
-                NSSound.beep()
-                note(HomeEngineStrings.pictureUnreadable, kept: true)
-            }
+            pictureSaved = true
+            hideNote()
+            onAvatar()
         }
         pictureWrite = task
         return task
@@ -499,7 +422,8 @@ public final class HomeChiefSettingsView: NSView {
         if let zoom { editor.canvas.setZoom(zoom) }
         guard save else { return false }
         pictureSaved = false
-        editor.saved()
+        pictureWrite = nil
+        await editor.save()?.value
         await pictureWrite?.value
         return pictureSaved
     }

@@ -42,6 +42,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     var setupCardWatch: Task<Void, Never>?
     var setupCard: SetupCardHost?
     private var engineWatch: Task<Void, Never>?
+    private var headerAvatarWatch: Task<Void, Never>?
     /// Each Chief's avatar beside this conversation's group bubbles, as its Home row draws it.
     private var avatarsWatch: Task<Void, Never>?
     private var agentsWatch: Task<Void, Never>?
@@ -156,9 +157,9 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             }) {
                 guard let self else { return }
                 // A named Chief's conversation: its panel, Stop and avatar name it (cx-327wl).
-                if named != control.chief {
+                if named != control.chief || cloud != showsCloud {
                     control.chief = named
-                    card.view?.use(control.engineSource())
+                    if cloud == showsCloud { card.view?.use(control.engineSource()) }
                     loadAvatar()
                 }
                 self.isChief = isChief
@@ -322,7 +323,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     // the app's claim registry and cancels its wake on the app's timer (both outlive this view). A guard that
     // returned off main skipped all of it.
     nonisolated deinit {
-        for task in [availability, engineWatch, avatarsWatch, hostWatch, agentsWatch, shortcutsWatch, classicOfferWatch, spellCheckingWatch, headerPanelsWatch, needsYouWatch, setupCardWatch, firstPage, chiefIntroWatch, chiefOnboardingWatch] {
+        for task in [availability, engineWatch, headerAvatarWatch, avatarsWatch, hostWatch, agentsWatch, shortcutsWatch, classicOfferWatch, spellCheckingWatch, headerPanelsWatch, needsYouWatch, setupCardWatch, firstPage, chiefIntroWatch, chiefOnboardingWatch] {
             task?.cancel()
         }
         let card = card, transcript = transcript, setupCard = setupCard, computerPopup = computerPopup
@@ -382,7 +383,9 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         let services = control.services, service = services.home, conversation = control.conversation.rawValue
         // Each Chief's tile reads its own brain home: this re-reads them, so only the
         // Chief whose picture changed draws differently (cx-327wl).
-        settingsView.onAvatar = { [weak self, weak service] in self?.loadAvatar(); service?.refreshChiefAvatars() }
+        settingsView.onAvatar = { [weak self, weak service] in
+            if self?.control.isCloud == true { self?.loadAvatar() } else { service?.directory.refreshChiefAvatars() }
+        }
         // A new engine of this Chief: the Home list's badge follows it.
         settingsView.onEngineChanged = { [weak service] in service?.refreshChiefHarnesses() }
         // The card's "Switch to …": the same Chief on its other host takes the Chief tab.
@@ -456,36 +459,23 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     /// (the store the profile and chiefs tools write); nil for a cloud Chief (its files).
     private func pictureStore() -> (avatars: HomeChiefAvatars, chief: String)? {
         guard !control.isCloud else { return nil }
-        let avatars = HomeChiefAvatars(muxHome: HomeBrainHost.muxHome(tag: control.services.environment.tag),
-                                       registry: DaemonChiefAvatarRegistry(connection: control.connection))
+        let service = control.services.home
+        let registry = DaemonChiefAvatarRegistry(currentConnection: { [weak service] in service?.connection })
+        let avatars = HomeChiefAvatars(muxHome: control.muxHome, registry: registry)
         return (avatars, HomeChiefAvatars.chiefID(named: control.named))
     }
 
     /// The header avatar of the Chief shown here: its registry picture, else its profile's text,
     /// else nil and the header draws its name's monogram.
     private func loadAvatar() {
-        let home = control.brainHome
-        let files = HomeChiefFiles(muxHome: home)
+        headerAvatarWatch?.cancel()
+        let files = HomeChiefFiles(muxHome: control.brainHome)
         let store = pictureStore()
         card.setPictureStore(store)
-        // task-owner: one avatar read (registry, else files off the main actor); ends when it is shown
-        Task { [weak self] in
-            let avatar = if let store {
-                await store.avatars.headerAvatar(chief: store.chief)
-            } else {
-                await HomeChiefAvatars.headerAvatar(files: files)
-            }
-            // Decoded off the main actor: the registry picture.
-            let data = avatar.picture
-            // task-owner: one decode of the avatar picture; ends when it is shown
-            let decoded = await Task.detached(priority: WorkPriority.userBlocking.taskPriority) { data.flatMap(HomePictureDecode.firstFrame) }.value
-            // A read for the Chief shown before (another came in since) is dropped.
-            guard let self, control.brainHome == home else { return }
-            let picture = decoded.map { NSImage(cgImage: $0, size: .zero) }
-            let text = avatar.text  // nil: the header and the hero draw the name's monogram (CH)
-            transcript.setChiefAvatar(picture: picture, text: text)  // the header and the first-run hero
+        headerAvatarWatch = control.services.home.directory.watchChiefHeader(chief: store?.chief, files: files) { [weak self] picture, text in
+            guard let self else { return }
+            transcript.setChiefAvatar(picture: picture, text: text)
             card.setAvatar(picture: picture, text: text ?? transcript.shownMonogram)
-            // The expanded computer page shows the same face.
             (control.services.pages.provider(.chiefComputer) as? ChiefComputerPages)?
                 .setAvatar(conversation: control.conversation.rawValue, picture: picture, text: text)
         }
@@ -496,7 +486,6 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     func debugPickEngine(_ key: String, _ value: String?) { chiefSettings().content.pick(key, value) }
     /// `debug.home.api` edit_picture: a picture picked or dropped on this view's Chief card (Move and Scale).
     func debugEditPicture(_ source: URL, zoom: CGFloat?, save: Bool) async -> Bool? {
-        loadAvatar()
         return await chiefSettings().content.debugEditPicture(source, zoom: zoom, save: save)
     }
     /// `debug.home.drive` chief_name: the settings open with the keyboard in the name field (`close`: they close, as a click outside).
