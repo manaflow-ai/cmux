@@ -81,9 +81,11 @@ extension SettingsModels {
                     return await settleGoogleCancellation(agent)
                 }
                 let browserOwner = "\(agent):\(id)"
+                let opensItself = started["opensItself"] == .bool(true)
                 if let automatic = started["autoUrl"]?.stringValue.flatMap(URL.init(string:)),
                    let port = AgentPaneSignInPage.callbackPort(automatic),
                    started["callbackPort"]?.intValue == Int(port) {
+                    if opensItself { return try await finishGoogleAttempt(agent: agent, code: nil) }
                     let current: CloudClaudeMachine.CallbackScope = { [weak self] in
                         self?.cloudGoogleLoginAttempts[agent]?.id == id && self?.cloudGoogleLogins[agent]?.phase == "approving"
                     }
@@ -96,7 +98,7 @@ extension SettingsModels {
                       AgentPaneSignInPage().allowed(manual) else {
                     throw PageError.unavailable("Google sign-in link is unavailable")
                 }
-                try await openSignIn(manual, owner: browserOwner)
+                if !opensItself { try await openSignIn(manual, owner: browserOwner) }
                 guard cloudClaudeAccount?() == account else { throw CancellationError() }
                 guard cloudGoogleLoginAttempts[agent]?.id == id, cloudGoogleLogins[agent]?.phase == "approving" else { return }
                 setGoogleLogin(agent, machine, "code")

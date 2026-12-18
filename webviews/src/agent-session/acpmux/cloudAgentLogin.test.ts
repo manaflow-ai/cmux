@@ -244,3 +244,26 @@ test("device flow refusals keep their own reason", () => {
   expect(loginFailure({ reason: "expired" })).toBe("expired");
   expect(loginFailure({ reason: "no_url" })).toBe("failed");
 });
+
+test("cloudAgentLogin preserves opensItself so callers do not open a second browser tab", async () => {
+  const selfOpened = cloudAgentLogin({
+    connected: true,
+    sessionId: "s1",
+    harness: "antigravity",
+    supported: true,
+    gesture: () => undefined,
+    openURL: () => undefined,
+    isCurrent: () => true,
+    currentClient: () =>
+      ({
+        agentLoginStart: async () => ({
+          loginId: "login-self",
+          url: "https://accounts.google.com/o/oauth2/auth?client_id=test",
+          needsCode: true,
+          opensItself: true,
+        }),
+      }) as never,
+  });
+  const started = await selfOpened!.start();
+  expect(started.opensItself).toBe(true);
+});
