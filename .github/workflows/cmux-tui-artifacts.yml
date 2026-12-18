@@ -4741,8 +4741,19 @@ jobs:
         run: |
           set -euo pipefail
           # The query string bypasses a cached 404 at the CDN edge.
-          code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 15 \
-            "https://files.cmux.com/cmux-tui/$GITHUB_SHA/manifest.json?adopt=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")" || code=000
+          # Job 154411980399 timed out here. Retry the read once before any signing or publication.
+          for try in 1 2; do
+            rc=0
+            code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 15 \
+              "https://files.cmux.com/cmux-tui/$GITHUB_SHA/manifest.json?adopt=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")" || rc=$?
+            if [[ "$rc" == 28 && "$try" == 1 ]]; then
+              echo "::warning::Commit manifest lookup timed out. Retrying the read once."
+              sleep 2
+              continue
+            fi
+            if [[ "$rc" != 0 ]]; then code=000; fi
+            break
+          done
           if [[ "$code" == 200 ]]; then
             echo "Commit $GITHUB_SHA has its cmux-tui manifest."
             echo "state=present" >> "$GITHUB_OUTPUT"; exit 0
