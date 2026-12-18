@@ -1665,6 +1665,7 @@ export class AcpmuxDirectClient {
   /// Forced Stop retires compaction; next prompt fences its boundary. Unscoped later boundaries
   /// settle only on the turn's result.
   private retiredCompactionTurnId?: string;
+  private retiredCompactionSeq?: number;
   private compactionFenceSeq?: number;
   /// Steer rows by promptId; a steer rerun as the next prompt (same id) is replaced by its row.
   private steerRows = new Map<string, string>();
@@ -3402,6 +3403,7 @@ export class AcpmuxDirectClient {
     this.endedTurns.clear();
     this.supersededTurns.clear();
     this.retiredCompactionTurnId = undefined;
+    this.retiredCompactionSeq = undefined;
     this.compactionFenceSeq = undefined;
     this.continuations.clear();
     this.steerRows.clear();
@@ -9590,9 +9592,12 @@ export class AcpmuxDirectClient {
     );
     // Keep the checkpoint only if before window and seek; else replay derives it.
     const retiredAt = this.retiredCompactionTurnId
-      ? this.rows.get(`summary-${this.retiredCompactionTurnId}`)?.seq
+      ? (this.retiredCompactionSeq ?? this.rows.get(`summary-${this.retiredCompactionTurnId}`)?.seq)
       : undefined;
-    if (retiredAt === undefined || retiredAt >= from || retiredAt > through) this.retiredCompactionTurnId = undefined;
+    if (retiredAt === undefined || retiredAt >= from || retiredAt > through) {
+      this.retiredCompactionTurnId = undefined;
+      this.retiredCompactionSeq = undefined;
+    }
     if (this.compactionFenceSeq !== undefined && (this.compactionFenceSeq >= from || this.compactionFenceSeq > through))
       this.compactionFenceSeq = undefined;
     // Rows shown before a reset; only refolded ones are compared (kept rows match).
@@ -11036,6 +11041,7 @@ export class AcpmuxDirectClient {
             this.compactionFenceSeq = event.seq;
             this.settleCompactions(event.seq, false);
             this.retiredCompactionTurnId = undefined;
+            this.retiredCompactionSeq = undefined;
           }
         }
         const text = typeof msg.text === "string" ? msg.text : undefined;
@@ -11438,7 +11444,10 @@ export class AcpmuxDirectClient {
         if (event.kind === "turn_result") this.interrupting = undefined;
         const turnId = resultTurnId;
         if (event.kind === "turn_result" && turnId) {
-          if (msg.cancelForced === true && compactionWasRunning) this.retiredCompactionTurnId = turnId;
+          if (msg.cancelForced === true && compactionWasRunning) {
+            this.retiredCompactionTurnId = turnId;
+            this.retiredCompactionSeq = event.seq;
+          }
           this.endedTurns.add(turnId);
           if (this.runningTurnId === turnId) this.runningTurnId = undefined;
         }
@@ -18380,6 +18389,36 @@ export class AcpmuxDirectClient {
     return true;
   }
 
+  /// Whether folding `page` alone can interact with an active compaction fence or retired compaction
+  /// turn (`compactionFenceSeq` / `retiredCompactionTurnId`), requiring a chronological rebuild.
+  /// Pages wholly before the fence/retired turn (and not part of a cut held turn that holds it) are
+  /// safe to fold incrementally with `foldOlder`.
+  private touchesCompactionFence(page: readonly EventRecord[], heldEvents: readonly EventRecord[]): boolean {
+    if (this.compactionFenceSeq === undefined && this.retiredCompactionTurnId === undefined) return false;
+    let pageMaxSeq = -Infinity;
+    for (const event of page) {
+      if (event.seq > pageMaxSeq) pageMaxSeq = event.seq;
+      if (this.retiredCompactionTurnId !== undefined && event.msg?.turnId === this.retiredCompactionTurnId) return true;
+    }
+    const firstHeld = heldEvents[0];
+    const cutHeldTurn = firstHeld !== undefined && !startsTurn(firstHeld);
+    const firstHeldTurnSeq = cutHeldTurn ? heldEvents.find(startsTurn)?.seq : undefined;
+    if (this.compactionFenceSeq !== undefined) {
+      if (pageMaxSeq >= this.compactionFenceSeq) return true;
+      // Held events start mid-turn right before the fenced prompt: an inner page of that cut turn
+      // may still bring records from the retired turn, so replay chronologically.
+      if (cutHeldTurn && (firstHeldTurnSeq === undefined || this.compactionFenceSeq <= firstHeldTurnSeq)) return true;
+    }
+    if (this.retiredCompactionTurnId !== undefined) {
+      const retiredAt = this.retiredCompactionSeq ?? this.rows.get(`summary-${this.retiredCompactionTurnId}`)?.seq;
+      if (retiredAt === undefined || pageMaxSeq >= retiredAt) return true;
+      // Held events start mid-turn inside the retired turn: an inner page may lack `turnId` on
+      // session updates, so replay chronologically.
+      if (cutHeldTurn && (firstHeldTurnSeq === undefined || retiredAt < firstHeldTurnSeq)) return true;
+    }
+    return false;
+  }
+
   /// Indexed `page` records that fold alone (`foldOlder`), oldest first, with `head`: held records
   /// before the first turn start, dropped first. Undefined: refold whole (`mergeIndexedPage`). Safe
   /// if no row spans both sides, no Stop or compaction fence moves a held prompt, and no opener
@@ -18390,7 +18429,6 @@ export class AcpmuxDirectClient {
   ): { older: EventRecord[]; head: number } | undefined {
     if (!Number.isFinite(tailStart) || this.events.length === 0) return undefined;
     if (this.turnOpener || this.splits.size > 0) return undefined;
-    if (this.compactionFenceSeq !== undefined || this.retiredCompactionTurnId !== undefined) return undefined;
     // `head` (held before the first turn start) refolds with the page unless a row spans it (`spanCut`).
     let head = 0;
     if (!startsTurn(this.events[0]!)) {
@@ -18412,6 +18450,7 @@ export class AcpmuxDirectClient {
     }
     if (older.length === head) return undefined;
     older.sort((a, b) => a.seq - b.seq);
+    if (this.touchesCompactionFence(older, head > 0 ? this.events.slice(head) : this.events)) return undefined;
     const crossesStop = older.some(
       (event) =>
         event.dir === "mux" &&
@@ -18905,6 +18944,7 @@ export class AcpmuxDirectClient {
       // long turn costs one refold.
       const completesCutTurn =
         this.events.length > 0 && !startsTurn(this.events[0]!) && page.some((event) => startsTurn(event));
+      const touchesFence = this.touchesCompactionFence(page, this.events);
       this.events = prependOlderEventRecords(page, this.events);
       this.sawPrompts(page);
       // A forced result may fence a prompt drawn below: replay in order; merging can't.
@@ -18915,13 +18955,7 @@ export class AcpmuxDirectClient {
           event.msg?.cancelForced === true &&
           typeof event.msg?.turnId === "string",
       );
-      if (
-        !completesCutTurn &&
-        !crossesStop &&
-        this.compactionFenceSeq === undefined &&
-        this.retiredCompactionTurnId === undefined
-      )
-        this.foldOlder(page);
+      if (!completesCutTurn && !crossesStop && !touchesFence) this.foldOlder(page);
       else this.rebuildKeepingLiveState();
       this.historyExhausted = false;
       this.emit("history");
@@ -19289,6 +19323,7 @@ export class AcpmuxDirectClient {
       stopTurnId: this.stopTurnId,
       // Pages never move the compaction fence.
       retiredCompactionTurnId: this.retiredCompactionTurnId,
+      retiredCompactionSeq: this.retiredCompactionSeq,
       compactionFenceSeq: this.compactionFenceSeq,
       // A pending Send now stays the live turn's.
       interrupting: this.interrupting,
@@ -19364,6 +19399,10 @@ export class AcpmuxDirectClient {
     this.promptHolds = new Map();
     this.promptResends = new Map();
     this.compactionHeardAt = new Map();
+    // Pre-fence pages reduce cleanly; `live` restores the fence afterward.
+    this.retiredCompactionTurnId = undefined;
+    this.retiredCompactionSeq = undefined;
+    this.compactionFenceSeq = undefined;
     this.interrupting = undefined;
     this.awaiting = undefined;
     this.foldingBelow = this.firstSeq ?? Infinity;
@@ -19431,6 +19470,8 @@ export class AcpmuxDirectClient {
       .compactionRows()
       .filter((row) => held.has(row.id))
       .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))) {
+      // A held compaction behind the fence never joins a pre-fence page row.
+      if (live.compactionFenceSeq !== undefined && (next.seq ?? 0) >= live.compactionFenceSeq) continue;
       const opened = openedAs(next);
       if (opened === undefined) continue;
       if (opened === "running") {
@@ -19444,8 +19485,10 @@ export class AcpmuxDirectClient {
         for (const row of rest) this.rows.delete(row.id);
         // Joined at its start row so older pages find the earliest note.
         if (into?.compaction && next.compaction) {
+          const turnId = next.turnId ?? into.turnId;
           const joined: AcpmuxRow = {
             ...into,
+            ...(turnId ? { turnId } : {}),
             version: Math.max(into.version, next.version) + 1,
             compaction:
               next.compaction.state === "running" ? stillRunning(into.compaction, next.compaction) : next.compaction,
