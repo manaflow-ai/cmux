@@ -371,3 +371,10 @@ fn the_gate_turns_on_from_the_settings_file_and_the_env_wins() {
         "an env that is neither falls to the setting"
     );
 }
+
+#[test]
+fn steer_does_not_force_a_closing_recap() {
+    assert!(STEER.contains("wrap_up as your last step only when a decision waits"), "{STEER}");
+    assert!(!STEER.contains("Skip the recap") && !STEER.contains("brief recap"), "{STEER}");
+    assert!(!STEER.contains("end your answer"), "{STEER}");
+}

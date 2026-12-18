@@ -30,20 +30,27 @@ import Testing
         #expect(relaunched.load(userID: "user-b").devices.map(\.id) == ["p2"])
     }
 
-    /// B's own sign-out forgets B's phones (`forgetForSignOut` saves an empty list): A's stay.
-    @Test func oneAccountsSignOutKeepsTheOthers() throws {
+    /// B's own sign-out (Aziz, 2026-12-17) writes nothing: B's phones and A's stay stored, and only B
+    /// signing in again reads B's.
+    @Test func oneAccountsSignOutKeepsEveryList() async throws {
         let directory = folder()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let file = MobileHostPairedDevicesFile(directory: directory, seal: MobileHostMemoryPairingSeal())
-        var a = file.load(userID: "user-a")
-        a.approve(MobileHostPairingTests.request, at: Date(timeIntervalSince1970: 5))
-        try file.save(a)
-        var b = file.load(userID: "user-b")
-        b.approve(MobileHostPairingTests.other, at: Date(timeIntervalSince1970: 6))
-        try file.save(b)
-        try file.save(MobileHostPairedDevices(userID: "user-b"))
-        #expect(file.load(userID: "user-b").devices.isEmpty)
-        #expect(file.load(userID: "user-a") == a)
+        let seal = MobileHostMemoryPairingSeal()
+        let store = MobileHostPairedStore(seal: seal)
+        store.select(userID: "user-a")
+        await store.attach(directory: directory)
+        try await store.change(for: "user-a") { $0.approve(MobileHostPairingTests.request, at: Date(timeIntervalSince1970: 5)) }
+        store.select(userID: "user-b")
+        await store.reload()
+        try await store.change(for: "user-b") { $0.approve(MobileHostPairingTests.other, at: Date(timeIntervalSince1970: 6)) }
+        store.revokeForSignOut()
+        store.select(userID: nil)
+        let file = MobileHostPairedDevicesFile(directory: directory, seal: seal)
+        #expect(file.load(userID: "user-b").devices.map(\.id) == ["p2"], "B's sign-out forgot B's phones")
+        #expect(file.load(userID: "user-a").devices.map(\.id) == ["p1"])
+        store.select(userID: "user-a")
+        await store.reload()
+        #expect(store.current?.devices.map(\.id) == ["p1"], "A read B's phones")
     }
 
     /// A list an older build saved (one account's list, sealed) is that account's list.

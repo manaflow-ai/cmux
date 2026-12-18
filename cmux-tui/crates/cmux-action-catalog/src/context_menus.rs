@@ -246,6 +246,15 @@ use Entry::{Action as A, Choices as C, Separator as S};
 /// their own section (Lawrence 2026-10-14: "my groups UI is lost").
 #[rustfmt::skip]
 pub const ESSENTIALS: &[(&str, Essentials)] = &[
+    // The app shows one Chief action above Restore, based on sidebar visibility.
+    ("sidebarBackground", Essentials {
+        top: &[A("newWorkspaceGroup"), Entry::Folder("group", Vec::new()), Entry::Folder("sort", Vec::new())],
+        group: &[],
+        close: &[],
+        tail: &["workspace.restoreArchived"],
+        before_more: &[A("sidebar.home.remove"), A("sidebar.home.add")],
+        more: Some(&[]),
+    }),
     // Menu Redesign: everyday workspace actions at the top, no Copy ▸ IDs, no Ask Chief / New
     // Workspace Below, and no More ▸ dumpster (`more: Some(&[])`). `palette.resetWorkspaceColor`
     // stays in `top` so `MenuIdentityHeader.clearActions` still wires the No Color swatch and

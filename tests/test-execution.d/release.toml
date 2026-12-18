@@ -30,12 +30,18 @@ path = "tests/test_release_notes_pr_media.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_release_one_command_helper.py"
+lane = "linux-guard"
+
+
+[[test]]
 path = "tests/test_release_publish_preflight.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_release_rc_helpers.py"
 lane = "linux-guard"
+
 
 [[test]]
 path = "tests/test_release_resolve_cmux_tui_client.py"

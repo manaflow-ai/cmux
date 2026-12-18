@@ -301,33 +301,15 @@ public struct WorkspacesList: View {
             .sheet(item: $iconPicking) { ws in
                 WorkspaceIconPicker(workspace: ws) { icon in creator.setIcon(ws, icon) }
             }
-            .alert("Rename Workspace", isPresented: isPresented($renaming), presenting: renaming) { ws in
-                TextField("Name", text: $renameText)
-                    // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .submitLabel(.done)
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") { creator.rename(ws, to: renameText) }
-                    .disabled(renameText.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .keyboardShortcut(.defaultAction)
-            }
+            .modifier(WorkspaceRenameAlert(renaming: $renaming, text: $renameText) { ws, name in creator.rename(ws, to: name) })
     }
 
     /// Move Workspace to New Group, Rename Group… and Delete Group's questions.
     private func groupDialogs(_ view: some View) -> some View {
         view
-            .alert("Move Workspace to New Group", isPresented: isPresented($newGroupFor), presenting: newGroupFor) { (ws: Workspace) in
-                TextField(MacWorkspaceGroup.newGroupName, text: $groupNameText)
-                    // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                Button("Cancel", role: .cancel) {}
-                Button("Create") {
-                    withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.moveToNewGroup(ws, name: groupNameText) }
-                }
-                    .keyboardShortcut(.defaultAction)
-            }
+            .modifier(WorkspaceNewGroupAlert(workspace: $newGroupFor, name: $groupNameText) { ws, name in
+                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.moveToNewGroup(ws, name: name) }
+            })
             .alert("New Workspace Group", isPresented: isPresented($newGroupOnMac), presenting: newGroupOnMac) { (macID: String) in
                 TextField(MacWorkspaceGroup.newGroupName, text: $groupNameText)
                     .autocorrectionDisabled()
@@ -1194,16 +1176,9 @@ public struct WorkspacesList: View {
             } message: { bulk in
                 Text(bulk.message(macName: mac(bulk.workspace.macID).map(displayName) ?? "the Mac"))
             }
-            .confirmationDialog(closing.map { "Close \u{201C}\($0.title)\u{201D}?" } ?? "", isPresented: isPresented($closing),
-                                titleVisibility: .visible, presenting: closing) { ws in
-                Button("Close Workspace", role: .destructive) {
-                    theme.haptics.impactLight()
-                    withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.close(ws) }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: { ws in
-                Text("Its tabs close on \(mac(ws.macID).map(displayName) ?? "the Mac").")
-            }
+            .modifier(WorkspaceCloseDialog(closing: $closing, macName: { ws in mac(ws.macID).map(displayName) }) { ws in
+                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.close(ws) }
+            })
     }
 
     /// Set Icon…: the symbol picker.

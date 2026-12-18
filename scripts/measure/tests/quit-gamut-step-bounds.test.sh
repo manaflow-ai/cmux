@@ -9,6 +9,7 @@ mkdir -p "$tmp/repo/scripts/measure" "$tmp/repo/scripts/ci" "$tmp/repo/scripts/c
 cp "$measure/quit-gamut.sh" "$tmp/repo/scripts/measure/"
 cp "$measure/../ci/timeout.sh" "$tmp/repo/scripts/ci/"
 cp "$measure/build-progress.sh" "$tmp/repo/scripts/measure/"
+cp "$measure/fetch-commit.sh" "$tmp/repo/scripts/measure/"
 touch "$tmp/repo/scripts/cmux-next/resolve-acpmux.sh" "$tmp/repo/scripts/cmux-next/bundle-screen-sharing-helper.sh"
 # Source the actual carrier library, then stub only the expensive Mac build. Historical checkout must not
 # prevent its progress helper from loading in the timeout subprocess (capture 1a2c975f23914675df34a454).
@@ -33,6 +34,8 @@ case "$*" in
   'cat-file '*) exit 1 ;;
   *' fetch '*)
     echo 'fetch progress'
+    # The Mac's own mirror holds the commit and GitHub does not answer (fleet step 90a46598, 2026-12-16).
+    [[ "$CASE" == mirror_first && "$*" == *github.com* ]] && exit 9
     [[ "$CASE" == fetch_timeout ]] && sleep 30
     [[ "$CASE" == fetch_failure ]] && exit 9
     exit 0 ;;
@@ -48,6 +51,9 @@ printf '#!/usr/bin/env bash\necho fixture\n' > "$tmp/bin/sysctl"
 cp "$tmp/bin/sysctl" "$tmp/bin/sw_vers"
 chmod +x "$tmp/bin/"*
 export PATH="$tmp/bin:$PATH" TRACE="$tmp/trace"
+# The fixture, not this machine, decides whether a fleet mirror exists; no controller proxy either.
+export CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$tmp/no-mirror"
+unset CMUX_CI_GIT_PROXY CMUX_MEASURE_FETCH_URL
 fail() { echo "FAIL quit-gamut-step-bounds: $*" >&2; exit 1; }
 run_case() {
   export CASE="$1" SHALLOW="$2" CI_TIMEOUT_IMPL="$3"
@@ -93,6 +99,10 @@ run_case() {
 run_case build_failure false auto 7
 run_case second_side true auto 7
 run_case fetch_failure false auto 3
+mkdir -p "$tmp/mirror/cmux.git"
+CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$tmp/mirror" run_case mirror_first false auto 7
+grep -q -- "fetch .*$tmp/mirror/cmux.git" "$TRACE" || fail "mirror_first did not fetch from the Mac's mirror"
+if grep -q 'fetch .*github.com' "$TRACE"; then fail 'mirror_first reached GitHub before the mirror'; fi
 for implementation in auto perl; do
   run_case fetch_timeout true "$implementation" 3
   run_case build_timeout false "$implementation" 124

@@ -97,6 +97,7 @@ nonisolated struct AttachOracle<Link: Hashable & Sendable>: Sendable {
         case .opened(_, let attempt): "opened(\(attempt))"
         case .openFailed, .openRefused: event.openEnd.map { "\($0.name)(\($0.attempt))" } ?? ""
         case .replayDelivered: "replay"
+        case .sustained: "sustained"
         case .input(let data): "input(\(data.count))"
         case .resize(let size): "resize(\(size.cols)x\(size.rows))"
         case .visibility(let visible): visible ? "visible" : "hidden"

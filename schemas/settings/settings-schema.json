@@ -10,6 +10,16 @@
         ],
         "groups" : [
           {
+            "key" : "general.0",
+            "rows" : [
+              "tabs.newTabTemplate"
+            ],
+            "title" : {
+              "key" : "settings.pageGroup.workflow",
+              "text" : "Workflow"
+            }
+          },
+          {
             "key" : "settings.group.language",
             "rows" : [
               "app.language"
@@ -1798,6 +1808,7 @@
             "key" : "settings.group.chiefChat",
             "rows" : [
               "home.chiefBubbleStyle",
+              "home.chiefZoom",
               "home.feedInChief",
               "home.bubbleColors.sent",
               "home.bubbleColors.sentText",
@@ -2353,7 +2364,6 @@
           {
             "key" : "newTab.0",
             "rows" : [
-              "tabs.newTabTemplate",
               "tabs.newTabClock.show",
               "tabs.newTabClock.font",
               "tabs.newTabClock.weight",
@@ -5330,7 +5340,6 @@
     {
       "accepts" : [
         "minimal",
-        "classic",
         "terminal"
       ],
       "agent_refusal" : null,
@@ -5338,22 +5347,15 @@
       "choices" : [
         {
           "title" : {
-            "key" : "settings.choice.newTabTemplateMinimal",
-            "text" : "Minimal"
+            "key" : "settings.choice.workStyleGUI",
+            "text" : "GUI"
           },
           "value" : "minimal"
         },
         {
           "title" : {
-            "key" : "settings.choice.newTabTemplateClassic",
-            "text" : "Classic"
-          },
-          "value" : "classic"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.newTabTemplateTerminal",
-            "text" : "Terminal"
+            "key" : "settings.choice.workStyleTerminals",
+            "text" : "Terminals"
           },
           "value" : "terminal"
         }
@@ -5368,22 +5370,27 @@
         "text" : "Tabs"
       },
       "help" : {
-        "key" : "settings.tabs.newTabTemplate.help",
-        "text" : "The layout of the New Tab page. Terminal opens a terminal instead."
+        "key" : "settings.tabs.workStyle.help",
+        "text" : "Choose whether ⌘N opens a New Tab page with a composer or a terminal."
       },
       "kept_on_reset_all" : false,
       "key" : "tabs.newTabTemplate",
       "keywords" : [
-        "new tab",
-        "template",
-        "layout",
-        "page",
-        "minimal",
-        "greeting",
+        "work style",
+        "workflow",
+        "gui",
+        "terminals",
+        "agents first",
+        "terminal first",
+        "agent",
         "terminal",
-        "classic",
-        "search",
-        "ask"
+        "new tab",
+        "cmd-n",
+        "new workspace",
+        "cmd-t",
+        "template",
+        "minimal",
+        "classic"
       ],
       "kind" : "choice",
       "page_hidden" : false,
@@ -5485,8 +5492,8 @@
         }
       },
       "title" : {
-        "key" : "settings.tabs.newTabTemplate",
-        "text" : "New Tab Template"
+        "key" : "settings.tabs.workStyle",
+        "text" : "Work Style"
       },
       "validation" : "portable"
     },
@@ -20311,7 +20318,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : true,
+      "default" : false,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.agentGuidance",
@@ -20445,7 +20452,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : true,
+      "default" : false,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.agentGuidance",
@@ -20579,7 +20586,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : true,
+      "default" : false,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.agentGuidance",
@@ -35259,6 +35266,62 @@
       "title" : {
         "key" : "settings.appearance.themeFileExceptions",
         "text" : "Changed Over Theme File"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        0.5,
+        2,
+        1.25
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : 1,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.chiefChat",
+        "text" : "Chief Chat"
+      },
+      "help" : {
+        "key" : "settings.home.chiefZoom.help",
+        "text" : "The display size for the Chief chat. Cmd-0 resets it."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "home.chiefZoom",
+      "keywords" : [
+        "chief",
+        "chat",
+        "zoom",
+        "display",
+        "size"
+      ],
+      "kind" : "number",
+      "page_hidden" : false,
+      "path" : [
+        "home",
+        "chiefZoom"
+      ],
+      "range" : {
+        "max" : 2,
+        "min" : 0.5,
+        "placeholder" : 1,
+        "step" : 0.1,
+        "unit" : "fraction"
+      },
+      "refuses" : [
+        -1,
+        3.5,
+        "1"
+      ],
+      "section" : "home",
+      "summary" : null,
+      "title" : {
+        "key" : "settings.home.chiefZoom",
+        "text" : "Chief Chat Zoom"
       },
       "validation" : "portable"
     },

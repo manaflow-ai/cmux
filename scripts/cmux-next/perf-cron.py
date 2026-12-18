@@ -6171,6 +6171,12 @@ def body_hash(body):
     return hashlib.sha256(body.encode()).hexdigest()[:16]
 
 
+def controller_pool_full(result):
+    """Whether a controller yield says the Linux pool could not queue the step."""
+    return result.get("state") == "yielded" and any(
+        str(line).startswith("not queued") for line in result.get("tail") or [])
+
+
 def refresh_issue_body(repo, state, now):
     """Rewrite the open issue's body when it no longer matches the state (a tick that finished no part: the Mac route
     or bench status changed), and close it when no confirmed regression is open, no baseline restart is unseen
@@ -6223,7 +6229,7 @@ def record_part(cur, part, result, run_url, t=None):
         # (linux_route), and no yield of the part, so the runner job is the last try before yielded_out (review of
         # cmux#48328: three such answers ended the part yielded_out and the runner never ran it).
         ask["answered_at"] = iso(t or now_utc())
-        if any(str(line).startswith("not queued") for line in result.get("tail") or []):
+        if controller_pool_full(result):
             ask["not_queued"] = True  # the pool is full (LINUX_POOL_FULL_MINUTES): linux_route sends it to the runner
             cur["linux_not_queued_at"] = ask["answered_at"]
         entry = dict(cur["parts"].get(part) or {"yields": 0})
@@ -6417,7 +6423,8 @@ def store_part_rows(state, cur, name, p, report, mod, budgets, run_url, t):
 def store_side(state, part, part_dir, run_url, t):
     """Store a side ask's answer (side_linux_pick): a done part's rows at the side SHA (store_part_rows, state
     ['part_rows'] and ['part_stored']); the measurement in flight is not touched. Its ask ends either way (a failed or
-    yielded answer is asked again in a later tick, LINUX_REQUESTS_MAX per tip). Each answer also notes its outcome
+    yielded answer is asked again in a later tick, LINUX_REQUESTS_MAX per tip; a pool-full yield does not consume an
+    attempt). Each answer also notes its outcome
     (note_part_outcomes, at the side SHA), as the measurement's own parts do: before, a failed side answer left
     state['part_outcomes'] with the part's older outcome and NOW read no reason. Whether PART_DIR held a side answer."""
     asks = state.get("side_asks") if isinstance(state.get("side_asks"), dict) else {}
@@ -6441,6 +6448,8 @@ def store_side(state, part, part_dir, run_url, t):
             entry["timed_out"] = True
         note_part_outcomes(state, shim, part, entry, report, result.get("worker"), t)
     if result.get("state") != "done":
+        if controller_pool_full(result):
+            ask["tries"] = max(int(ask.get("tries") or 1) - 1, 0)
         outcome(result.get("state"))
         print(f"perf-cron report: side part {part} at {ask['sha'][:12]}: {result.get('state')}; asked again later")
         return True
@@ -7132,7 +7141,8 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
     Mac parts left (its Mac pass keeps its host and its state), TIP is newer than it, the controller route is on and
     TIP has LINUX_SCRIPT; up to SIDE_ASKS_MAX side asks in their answer windows at once (linux_answer_minutes), each of
     another part (the controller runs that many Linux steps at once), one new ask per call, at most LINUX_REQUESTS_MAX
-    per part and tip; the part's newest stored rows are not at TIP and older
+    counted attempts per part and tip (a pool-full yield does not count); the part's newest stored rows are not at TIP
+    and older
     than SIDE_STALE_HOURS (oldest first, a part with none last, the shortest job on a tie).
 
     2026-11-28: tip cdf458ee held the Mac with 19 Mac parts on cmux20-bench from 10:25Z, its Linux parts done; a Linux

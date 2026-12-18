@@ -1665,6 +1665,7 @@ export class AcpmuxDirectClient {
   /// Forced Stop retires compaction; next prompt fences its boundary. Unscoped later boundaries
   /// settle only on the turn's result.
   private retiredCompactionTurnId?: string;
+  private retiredCompactionSeq?: number;
   private compactionFenceSeq?: number;
   /// Steer rows by promptId; a steer rerun as the next prompt (same id) is replaced by its row.
   private steerRows = new Map<string, string>();
@@ -1850,7 +1851,7 @@ export class AcpmuxDirectClient {
   /// `_meta.acpmux.origin: "local"`; else WebSocket is remote, never pooled.
   private localOrigin = false;
   /// Origin acpmux names, else `unknown`.
-  private origin: NonNullable<AcpmuxSnapshot["origin"]> = "unknown";
+  private origin: NonNullable<AcpmuxSnapshot["origin"]> = "pending";
   /// On the person's own Cloud machine.
   private ownerCloud = false;
   /// First list page read.
@@ -2757,6 +2758,8 @@ export class AcpmuxDirectClient {
     this.features.clear();
     this.opening = true;
     // New socket re-proves feature and origin.
+    this.origin = "pending";
+    this.ownerCloud = false;
     this.peerEvents.configure(undefined);
     // Reconnect owns the copy's attach; a back-row waits (`copyBack`), no double.
     if (this.peerCopy && this.peerCopy.sessionId === this.selectedSessionId) this.peerCopy.attaching = true;
@@ -3400,6 +3403,7 @@ export class AcpmuxDirectClient {
     this.endedTurns.clear();
     this.supersededTurns.clear();
     this.retiredCompactionTurnId = undefined;
+    this.retiredCompactionSeq = undefined;
     this.compactionFenceSeq = undefined;
     this.continuations.clear();
     this.steerRows.clear();
@@ -4715,6 +4719,18 @@ export class AcpmuxDirectClient {
     const generation = this.selectionGeneration;
     const connection = socket?.readyState === WebSocket.OPEN ? "open" : "not open";
     const asked = Date.now();
+    // acpmux left this chat's stream out while the page was hidden (`quietHidden`, server/delivery.rs).
+    // On a show `wake` asks before `syncView`'s `_acpmux/view`, whose `_acpmux/lagged {reason: "hidden"}`
+    // reads the hole: the records left out read as missed, written long ago, and the pane reconnected
+    // and rebuilt the chat on every show. Held at ask or answer: read the hole. Only a wake or quiet check
+    // reads it: a Stop or send that did not end is a stall the hole does not explain, and reconnects as before.
+    const readsHole = cause === "wake" || cause === "quiet";
+    const quietHole = () => {
+      if (!readsHole) return undefined;
+      const hole = this.quietHiddenHole;
+      return hole?.sessionId === sessionId && hole.generation === generation ? hole.afterSeq : undefined;
+    };
+    const holeAtAsk = quietHole();
     void this.typed(
       "_acpmux/events",
       // In order: queued records aren't read as missed.
@@ -4738,6 +4754,16 @@ export class AcpmuxDirectClient {
         if (owed?.sessionId === sessionId && owed.generation === generation && this.socket === socket) {
           this.lagReadOwed = undefined;
           this.readMissedAfterLag(sessionId, generation, owed.afterSeq, 0);
+          return done?.(false);
+        }
+        const hole = holeAtAsk ?? quietHole();
+        if (hole !== undefined) {
+          this.wire.lifecycle("hidden hole read", {
+            sessionId,
+            afterSeq: hole,
+            message: "the stream acpmux left out while hidden",
+          });
+          this.readMissedAfterLag(sessionId, generation, Math.min(hole, paneSeq), 0);
           return done?.(false);
         }
         console.error(line);
@@ -5809,6 +5835,42 @@ export class AcpmuxDirectClient {
     }
   }
 
+  /// Lightweight newest-first page of finished processes for `sessionId` (`_acpmux/process/list`
+  /// with `order: "newest"`, `state: "finished"`, `summary: true`). Full output is fetched lazily
+  /// via `tailProcess` only when a task is opened.
+  async listFinishedProcessesPage(
+    sessionId: string,
+    limit: number,
+    cursor?: string,
+  ): Promise<{
+    processes?: unknown[];
+    nextCursor?: string | null;
+    hasMore?: boolean;
+    totalFinished?: number;
+  }> {
+    const reply = (await this.request("_acpmux/process/list", {
+      sessionId,
+      limit,
+      ...(cursor ? { cursor } : {}),
+      order: "newest",
+      state: "finished",
+      summary: true,
+    })) as
+      | {
+          processes?: unknown;
+          nextCursor?: unknown;
+          hasMore?: unknown;
+          totalFinished?: unknown;
+        }
+      | undefined;
+    return {
+      processes: Array.isArray(reply?.processes) ? reply.processes : [],
+      nextCursor: typeof reply?.nextCursor === "string" ? reply.nextCursor : null,
+      hasMore: reply?.hasMore === true || (typeof reply?.nextCursor === "string" && reply.nextCursor.length > 0),
+      ...(typeof reply?.totalFinished === "number" ? { totalFinished: reply.totalFinished } : {}),
+    };
+  }
+
   /// Processes of `sessionId` started by `calls`, however old (hub/processes.rs
   /// `list_call_processes`); the page holds only `recent`. 1,000 calls per ask, resuming where a
   /// full reply stopped. No `answered`: fails; `useProcessRegistry` (processes.ts) reads all.
@@ -6049,7 +6111,7 @@ export class AcpmuxDirectClient {
   /// Selected chat only (relay enforces).
   readWorkflowAgent(params: {
     sessionId: string;
-    runId: string;
+    runId?: string;
     agentId: string;
     before?: number;
     after?: number;
@@ -9530,9 +9592,12 @@ export class AcpmuxDirectClient {
     );
     // Keep the checkpoint only if before window and seek; else replay derives it.
     const retiredAt = this.retiredCompactionTurnId
-      ? this.rows.get(`summary-${this.retiredCompactionTurnId}`)?.seq
+      ? (this.retiredCompactionSeq ?? this.rows.get(`summary-${this.retiredCompactionTurnId}`)?.seq)
       : undefined;
-    if (retiredAt === undefined || retiredAt >= from || retiredAt > through) this.retiredCompactionTurnId = undefined;
+    if (retiredAt === undefined || retiredAt >= from || retiredAt > through) {
+      this.retiredCompactionTurnId = undefined;
+      this.retiredCompactionSeq = undefined;
+    }
     if (this.compactionFenceSeq !== undefined && (this.compactionFenceSeq >= from || this.compactionFenceSeq > through))
       this.compactionFenceSeq = undefined;
     // Rows shown before a reset; only refolded ones are compared (kept rows match).
@@ -10624,6 +10689,13 @@ export class AcpmuxDirectClient {
           this.toolRows.has(call) &&
           this.subagents.isSpawnCall(call);
         if (!drewRow) return;
+      } else if (
+        Array.isArray(event.msg?.params?._meta?.acpmux?.subagents) &&
+        event.msg.params._meta.acpmux.subagents.length > 0
+      ) {
+        // Non-spawn tool calls that also update a subagent (Antigravity `send_message` waking a child)
+        // draw their own row in the transcript while still publishing the subagent update.
+        this.takeSubagentRows();
       }
     }
     if (update?.sessionUpdate === USAGE_KIND) {
@@ -10976,6 +11048,7 @@ export class AcpmuxDirectClient {
             this.compactionFenceSeq = event.seq;
             this.settleCompactions(event.seq, false);
             this.retiredCompactionTurnId = undefined;
+            this.retiredCompactionSeq = undefined;
           }
         }
         const text = typeof msg.text === "string" ? msg.text : undefined;
@@ -11378,7 +11451,10 @@ export class AcpmuxDirectClient {
         if (event.kind === "turn_result") this.interrupting = undefined;
         const turnId = resultTurnId;
         if (event.kind === "turn_result" && turnId) {
-          if (msg.cancelForced === true && compactionWasRunning) this.retiredCompactionTurnId = turnId;
+          if (msg.cancelForced === true && compactionWasRunning) {
+            this.retiredCompactionTurnId = turnId;
+            this.retiredCompactionSeq = event.seq;
+          }
           this.endedTurns.add(turnId);
           if (this.runningTurnId === turnId) this.runningTurnId = undefined;
         }
@@ -12002,8 +12078,11 @@ export class AcpmuxDirectClient {
     let calls = 0;
     for (const row of this.rows.inOrder()) {
       if (row.pending || row.failed) continue;
-      const pastHeld = row.kind === "turnSummary" && this.rows.orderOf(row.id) >= below;
+      const order = this.rows.orderOf(row.id);
+      if (from === undefined && order >= below) return;
+      const pastHeld = row.kind === "turnSummary" && order >= below;
       if (opensTurn(row)) {
+        if (order >= below) return;
         from = row.at;
         calls = 0;
       } else if (row.kind === "activity") {
@@ -12885,6 +12964,10 @@ export class AcpmuxDirectClient {
   /** The session this pane shows, if any. */
   get selectedSession(): string | undefined {
     return this.selectedSessionId;
+  }
+  /** The host-bound session this pane was opened for, if any (not a transient fallback). */
+  get boundSession(): string | undefined {
+    return this.host.sessionId;
   }
   /// A held send must still own the selected chat and the chat the pane acts on.
   /// During an attach hold these can differ, so neither is sufficient alone.
@@ -18313,6 +18396,36 @@ export class AcpmuxDirectClient {
     return true;
   }
 
+  /// Whether folding `page` alone can interact with an active compaction fence or retired compaction
+  /// turn (`compactionFenceSeq` / `retiredCompactionTurnId`), requiring a chronological rebuild.
+  /// Pages wholly before the fence/retired turn (and not part of a cut held turn that holds it) are
+  /// safe to fold incrementally with `foldOlder`.
+  private touchesCompactionFence(page: readonly EventRecord[], heldEvents: readonly EventRecord[]): boolean {
+    if (this.compactionFenceSeq === undefined && this.retiredCompactionTurnId === undefined) return false;
+    let pageMaxSeq = -Infinity;
+    for (const event of page) {
+      if (event.seq > pageMaxSeq) pageMaxSeq = event.seq;
+      if (this.retiredCompactionTurnId !== undefined && event.msg?.turnId === this.retiredCompactionTurnId) return true;
+    }
+    const firstHeld = heldEvents[0];
+    const cutHeldTurn = firstHeld !== undefined && !startsTurn(firstHeld);
+    const firstHeldTurnSeq = cutHeldTurn ? heldEvents.find(startsTurn)?.seq : undefined;
+    if (this.compactionFenceSeq !== undefined) {
+      if (pageMaxSeq >= this.compactionFenceSeq) return true;
+      // Held events start mid-turn right before the fenced prompt: an inner page of that cut turn
+      // may still bring records from the retired turn, so replay chronologically.
+      if (cutHeldTurn && (firstHeldTurnSeq === undefined || this.compactionFenceSeq <= firstHeldTurnSeq)) return true;
+    }
+    if (this.retiredCompactionTurnId !== undefined) {
+      const retiredAt = this.retiredCompactionSeq ?? this.rows.get(`summary-${this.retiredCompactionTurnId}`)?.seq;
+      if (retiredAt === undefined || pageMaxSeq >= retiredAt) return true;
+      // Held events start mid-turn inside the retired turn: an inner page may lack `turnId` on
+      // session updates, so replay chronologically.
+      if (cutHeldTurn && (firstHeldTurnSeq === undefined || retiredAt < firstHeldTurnSeq)) return true;
+    }
+    return false;
+  }
+
   /// Indexed `page` records that fold alone (`foldOlder`), oldest first, with `head`: held records
   /// before the first turn start, dropped first. Undefined: refold whole (`mergeIndexedPage`). Safe
   /// if no row spans both sides, no Stop or compaction fence moves a held prompt, and no opener
@@ -18323,7 +18436,6 @@ export class AcpmuxDirectClient {
   ): { older: EventRecord[]; head: number } | undefined {
     if (!Number.isFinite(tailStart) || this.events.length === 0) return undefined;
     if (this.turnOpener || this.splits.size > 0) return undefined;
-    if (this.compactionFenceSeq !== undefined || this.retiredCompactionTurnId !== undefined) return undefined;
     // `head` (held before the first turn start) refolds with the page unless a row spans it (`spanCut`).
     let head = 0;
     if (!startsTurn(this.events[0]!)) {
@@ -18345,6 +18457,7 @@ export class AcpmuxDirectClient {
     }
     if (older.length === head) return undefined;
     older.sort((a, b) => a.seq - b.seq);
+    if (this.touchesCompactionFence(older, head > 0 ? this.events.slice(head) : this.events)) return undefined;
     const crossesStop = older.some(
       (event) =>
         event.dir === "mux" &&
@@ -18838,6 +18951,7 @@ export class AcpmuxDirectClient {
       // long turn costs one refold.
       const completesCutTurn =
         this.events.length > 0 && !startsTurn(this.events[0]!) && page.some((event) => startsTurn(event));
+      const touchesFence = this.touchesCompactionFence(page, this.events);
       this.events = prependOlderEventRecords(page, this.events);
       this.sawPrompts(page);
       // A forced result may fence a prompt drawn below: replay in order; merging can't.
@@ -18848,13 +18962,7 @@ export class AcpmuxDirectClient {
           event.msg?.cancelForced === true &&
           typeof event.msg?.turnId === "string",
       );
-      if (
-        !completesCutTurn &&
-        !crossesStop &&
-        this.compactionFenceSeq === undefined &&
-        this.retiredCompactionTurnId === undefined
-      )
-        this.foldOlder(page);
+      if (!completesCutTurn && !crossesStop && !touchesFence) this.foldOlder(page);
       else this.rebuildKeepingLiveState();
       this.historyExhausted = false;
       this.emit("history");
@@ -19222,12 +19330,43 @@ export class AcpmuxDirectClient {
       stopTurnId: this.stopTurnId,
       // Pages never move the compaction fence.
       retiredCompactionTurnId: this.retiredCompactionTurnId,
+      retiredCompactionSeq: this.retiredCompactionSeq,
       compactionFenceSeq: this.compactionFenceSeq,
       // A pending Send now stays the live turn's.
       interrupting: this.interrupting,
       awaiting: this.awaiting,
     };
-    const held = new Map(this.rows);
+    // O(1) view of rows held prior to `foldOlder`: avoids cloning all held rows (10k+) on every
+    // older page while preserving exact `has`/`get`/`delete` semantics for boundary joins and restores.
+    const removedHeld = new Set<string>();
+    const addedHeld = new Map<string, AcpmuxRow>();
+    const rowsMap = this.rows;
+    const hasHeld = (id: string): boolean => {
+      if (removedHeld.has(id)) return false;
+      if (addedHeld.has(id)) return true;
+      if (rowsMap.prependedCreatedIds().has(id)) return false;
+      return rowsMap.prependedSavedHeld().has(id) || rowsMap.has(id);
+    };
+    const held = {
+      has: hasHeld,
+      get(id: string) {
+        if (removedHeld.has(id)) return undefined;
+        if (addedHeld.has(id)) return addedHeld.get(id);
+        if (rowsMap.prependedCreatedIds().has(id)) return undefined;
+        return rowsMap.prependedSavedHeld().get(id) ?? rowsMap.get(id);
+      },
+      set(id: string, row: AcpmuxRow) {
+        removedHeld.delete(id);
+        addedHeld.set(id, row);
+        return held;
+      },
+      delete(id: string) {
+        const had = hasHeld(id);
+        removedHeld.add(id);
+        addedHeld.delete(id);
+        return had;
+      },
+    } as unknown as Map<string, AcpmuxRow>;
     this.runningTurnId = undefined;
     this.turnOpen = false;
     this.turnEndSeen = false;
@@ -19267,6 +19406,10 @@ export class AcpmuxDirectClient {
     this.promptHolds = new Map();
     this.promptResends = new Map();
     this.compactionHeardAt = new Map();
+    // Pre-fence pages reduce cleanly; `live` restores the fence afterward.
+    this.retiredCompactionTurnId = undefined;
+    this.retiredCompactionSeq = undefined;
+    this.compactionFenceSeq = undefined;
     this.interrupting = undefined;
     this.awaiting = undefined;
     this.foldingBelow = this.firstSeq ?? Infinity;
@@ -19274,8 +19417,9 @@ export class AcpmuxDirectClient {
     this.presetApprovalRemoved.clear();
     const below = this.foldingBelow;
     let pageMade: readonly string[] | undefined;
-    // Split calls get own rows (`beginSplitFill`).
+    // Split calls get own rows (`beginSplitFill`); those temporary rows are never held rows.
     const fills = this.beginSplitFill();
+    for (const fill of fills.values()) removedHeld.add(fill);
     const pageSeqs = new Set<number>();
     this.rows.beginPrepend(below);
     try {
@@ -19329,9 +19473,12 @@ export class AcpmuxDirectClient {
           (row) => !held.has(row.id) && (row.compaction?.state === "running" || row.compaction?.inferred === true),
         );
     let continued = false;
-    for (const next of [...held.values()]
-      .filter((row) => row.kind === "compaction")
+    for (const next of this.rows
+      .compactionRows()
+      .filter((row) => held.has(row.id))
       .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))) {
+      // A held compaction behind the fence never joins a pre-fence page row.
+      if (live.compactionFenceSeq !== undefined && (next.seq ?? 0) >= live.compactionFenceSeq) continue;
       const opened = openedAs(next);
       if (opened === undefined) continue;
       if (opened === "running") {
@@ -19345,8 +19492,10 @@ export class AcpmuxDirectClient {
         for (const row of rest) this.rows.delete(row.id);
         // Joined at its start row so older pages find the earliest note.
         if (into?.compaction && next.compaction) {
+          const turnId = next.turnId ?? into.turnId;
           const joined: AcpmuxRow = {
             ...into,
+            ...(turnId ? { turnId } : {}),
             version: Math.max(into.version, next.version) + 1,
             compaction:
               next.compaction.state === "running" ? stillRunning(into.compaction, next.compaction) : next.compaction,
@@ -19381,8 +19530,12 @@ export class AcpmuxDirectClient {
           compaction: { ...row.compaction, state: "failed", inferred: true },
         });
     // Held background-shell ends move onto their call's row, now loaded; own row goes.
-    for (const row of held.values())
-      if (row.backgroundTask && this.markBackgroundCall(row.backgroundTask, row.at, this.rows.orderOf(row.id))) {
+    for (const row of this.rows.backgroundTaskRows())
+      if (
+        held.has(row.id) &&
+        row.backgroundTask &&
+        this.markBackgroundCall(row.backgroundTask, row.at, this.rows.orderOf(row.id))
+      ) {
         held.delete(row.id);
         this.rows.delete(row.id);
       }
@@ -19420,26 +19573,32 @@ export class AcpmuxDirectClient {
         (this.messageRows.get(messageId) ?? []).filter((rowId) => rowId !== pageId),
       );
     }
-    // Index once: paging is O(page tools), not quadratic over a 20k-row chat.
+    // Lookup only held rows whose tool call id appears in `pageToolRows` via OrderedRows index:
+    // O(page tools), zero full-history scans even in 20k-row chats.
     type HeldTool = { rowId: string; tool: NonNullable<AcpmuxActivity["tool"]>; scope?: string };
     const heldTools = new Map<string, HeldTool[]>();
-    // The same entries by call id alone, for a page tool with no scope: it matches the call in every scope, and
-    // finding those by a prefix scan of `heldTools` cost every held tool per page tool, so each older page a
-    // fling brought in cost the held history again (degenerate-chat-frames, god fling).
     const heldToolsByCall = new Map<string, HeldTool[]>();
-    for (const row of held.values())
-      for (const entry of row.items ?? [])
-        if (entry.tool) {
+    if (pageToolRows.length > 0) {
+      const wantedCalls = new Set<string>();
+      for (const entry of pageToolRows) wantedCalls.add(entry.callId);
+      for (const callId of wantedCalls) {
+        for (const row of this.rows.rowsForToolCall(callId)) {
+          if (!held.has(row.id)) continue;
           const scope = this.toolRowScopes.get(row.id);
-          const key = `${entry.tool.id}\u0000${scope ?? ""}`;
-          const held_ = { rowId: row.id, tool: entry.tool, scope };
-          const list = heldTools.get(key) ?? [];
-          list.push(held_);
-          heldTools.set(key, list);
-          const byCall = heldToolsByCall.get(entry.tool.id) ?? [];
-          byCall.push(held_);
-          heldToolsByCall.set(entry.tool.id, byCall);
+          for (const entry of row.items ?? []) {
+            if (entry.tool?.id !== callId) continue;
+            const key = `${callId}\u0000${scope ?? ""}`;
+            const held_ = { rowId: row.id, tool: entry.tool, scope };
+            const list = heldTools.get(key) ?? [];
+            list.push(held_);
+            heldTools.set(key, list);
+            const byCall = heldToolsByCall.get(callId) ?? [];
+            byCall.push(held_);
+            heldToolsByCall.set(callId, byCall);
+          }
         }
+      }
+    }
     for (const { callId, rowId, item, scope } of pageToolRows) {
       const liveRowId = live.toolRows.get(callId);
       const pageTool = item.tool;
@@ -19529,9 +19688,10 @@ export class AcpmuxDirectClient {
       if (scope !== undefined) this.toolRowScopes.set(rowId, scope);
     }
     // Older turns end on own result (live typing row stays); `drawRunChanges` model lines and
-    // merged approvals stay gone.
-    for (const [id, row] of held)
+    // merged approvals stay gone. Only held rows touched/deleted during `beginPrepend` can be missing.
+    for (const [id, row] of this.rows.prependedSavedHeld())
       if (
+        !removedHeld.has(id) &&
         !this.rows.has(id) &&
         !this.presetApprovalRemoved.has(id) &&
         (row.kind !== "sessionStart" || this.runChangeRows.has(id))
@@ -19539,11 +19699,13 @@ export class AcpmuxDirectClient {
         this.rows.set(id, row);
     this.presetApprovalRemoved.clear();
     // A held page's prompt whose cancel only this page holds goes on, so the turn isn't stopped.
-    for (const event of this.events) {
-      const promptId = event.kind === "user_message" ? event.msg?.promptId : undefined;
-      if (typeof promptId !== "string" || !this.continuations.has(promptId)) continue;
-      const row = this.rows.get(this.promptRowKeys.get(promptId) ?? `user-${event.seq}`);
-      if (row && !row.continues) this.rows.set(row.id, { ...row, continues: true, version: row.version + 1 });
+    if (this.continuations.size > 0) {
+      for (const event of this.events) {
+        const promptId = event.kind === "user_message" ? event.msg?.promptId : undefined;
+        if (typeof promptId !== "string" || !this.continuations.has(promptId)) continue;
+        const row = this.rows.get(this.promptRowKeys.get(promptId) ?? `user-${event.seq}`);
+        if (row && !row.continues) this.rows.set(row.id, { ...row, continues: true, version: row.version + 1 });
+      }
     }
   }
   /// onclose skips a let-go socket; settle here.

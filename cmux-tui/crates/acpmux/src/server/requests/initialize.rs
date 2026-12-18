@@ -379,6 +379,17 @@ pub(super) fn initialize(
     {
         reply.set_path(&["_meta", "acpmux", "cliPath"], json!(path));
     }
+    // Where this daemon's host sender token is, to a local unix client only: a client that runs
+    // with another home (a Chief's shell reaching the app's daemon) or reached the socket by
+    // `ACPMUX_SOCKET` presents this daemon's token, not its own home's (`sender_token::for_daemon`).
+    // The path is no secret; the file is owner-only, and a token from any other origin is dropped
+    // unread.
+    if conn.origin == Origin::Local {
+        reply.set_path(
+            &["_meta", "acpmux", acpmux_client::sender_token::HOME_KEY],
+            json!(crate::config::home()),
+        );
+    }
     if matches!(conn.origin, Origin::Local | Origin::LocalApp) {
         hub.mark_local_ready();
     }

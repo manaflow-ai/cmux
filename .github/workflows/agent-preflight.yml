@@ -113,6 +113,7 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             .github/actions/ci-infra-lay
+            /.gitmodules
             scripts/cmux-next/agent_preflight.py
             scripts/cmux-next/arch-ratchet.py
             scripts/cmux-next/arch_counts.py
@@ -230,6 +231,26 @@ jobs:
               ) || { echo "::error::infra: could not fetch ${HEAD_SHA} back to its merge base with ${BASE_SHA}; not a finding of this PR"; exit 1; }
               merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA")"
           fi
+          # A merge base found is not yet a whole MERGE_BASE..HEAD: a head that merged the base in meets it
+          # at once, while its first-parent walk runs on past the branch's start into older base history the
+          # shallow base side never reached, so profanity's --commits judged base commits as this PR's
+          # (cmux#81552, 2026-12-17: 50ddc673941a and c70d78096f90, both on feat-cmux-next). A walk that
+          # reaches a shallow boundary commit ran off the fetched history: deepen both tips until none does.
+          # (The range goes to a file first: under pipefail, grep -q quitting early would fail rev-list with SIGPIPE.)
+          shallow="pr-head/.git/shallow"
+          range="$RUNNER_TEMP/pr-range.txt"
+          runs_off() {
+            [ -s "$shallow" ] || return 1
+            git -C pr-head rev-list "$merge_base..$HEAD_SHA" > "$range"
+            grep -qxFf "$shallow" "$range"
+          }
+          for deepen in 100 400 1600 6400; do
+            runs_off || break
+            fetch --deepen="$deepen" pr-head "$BASE_SHA" "$HEAD_SHA" || break
+          done
+          if runs_off; then
+            echo "::warning::${merge_base}..${HEAD_SHA} still reaches the shallow boundary; commit checks may count base commits"
+          fi
           echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"
           git -C pr-head diff --name-only --diff-filter=ACMRT "$merge_base" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths.txt"
           git -C pr-head sparse-checkout init --no-cone
@@ -249,6 +270,15 @@ jobs:
             # and every tests/test_*.py. Same paths as agent_preflight.py's check_test_registry.
             if grep -qE '^(tests/test_[^/]+\.py|tests/test-execution\.d/|\.github/workflows/)' "$RUNNER_TEMP/changed-paths.txt"; then
               printf '%s/\n' .github ci tests scripts
+            fi
+            # acpmux-protocol (check-swift-acpmux-protocol.py) scans every Swift source of the app and renders
+            # the pane policy: without them it finds no names, so each allowlist entry reads as unused and the
+            # check fails. Same trigger paths as agent_preflight.py's check_acpmux_protocol.
+            if grep -qE '^(cmux-tui/crates/acpmux/spec/acpmux-protocol\.json|cmux-tui/crates/cmux-agent-pane-policy/policy\.json|scripts/ci/swift-acpmux-protocol-allowlist\.txt|Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/)' "$RUNNER_TEMP/changed-paths.txt"; then
+              printf '%s\n' \
+                "Packages/macOS/CmuxNext/Sources/" \
+                "cmux-tui/crates/cmux-agent-pane-policy/policy.json" \
+                "scripts/cmux-next/gen-agent-pane-policy-swift.py"
             fi
             # no-godfiles sums a Swift type over every file of its module: a changed Sources file brings its module.
             sed -nE 's#^(Packages/macOS/CmuxNext/Sources/[^/]+)/.+\.swift$#\1/#p' "$RUNNER_TEMP/changed-paths.txt"

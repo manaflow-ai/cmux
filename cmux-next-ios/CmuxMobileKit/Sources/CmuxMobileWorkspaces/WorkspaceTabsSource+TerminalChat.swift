@@ -253,11 +253,13 @@ extension WorkspaceTabsSource {
 
     /// A sheet, alert or dialog of this workspace over its page: Command Palette, New Agent Chat
     /// With…, Screen Sharing, Move Tab to Workspace…, Add Tab to Group…, the saved groups, Rename
-    /// Tab…, a close's question and Fork Conversation.
+    /// Tab…, a close's question, Fork Conversation, and the grid's More's questions about the
+    /// workspace (Rename…, Move Workspace to New Group, Close Workspace).
     var sheetCoversPage: Bool {
         palette != nil || choosingAgent || showingScreenSharing || movingTab != nil
             || addingToGroupTab != nil || savedGroupsChooser != nil || renamingTab != nil
             || pendingClose != nil || forkingTab != nil
+            || renamingWorkspace != nil || groupingWorkspace != nil || closingWorkspace != nil
     }
 }
 

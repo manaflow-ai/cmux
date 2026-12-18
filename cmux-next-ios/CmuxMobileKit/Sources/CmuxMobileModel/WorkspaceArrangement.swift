@@ -695,15 +695,20 @@ extension WorkspaceCreator {
         let neighbour = visible[position + offset]
         // A pinned tile goes to the far side of its neighbour in the Mac's Pinned section.
         if workspace.isPinned { return move(workspace, offset < 0 ? .above : .below, neighbour) }
-        let (mine, theirs) = (workspace.sidebarIndex ?? position, neighbour.sidebarIndex ?? position + offset)
-        let old = store.updateWorkspace(workspace.id) { $0.sidebarIndex = theirs }
-        let oldNeighbour = store.updateWorkspace(neighbour.id) { $0.sidebarIndex = mine }
+        // The section's places, every row's: a row with no Mac place takes its position in the list.
+        // Swapping only the two rows' places left the others without one, and the list sorts every
+        // placed row ahead of the unplaced ones, so Move Up on the third row put it and its neighbour
+        // above the first; a later move could give two rows one place and show no move at all.
+        var places = visible.enumerated().map { $1.sidebarIndex ?? $0 }
+        places.swapAt(position, position + offset)
+        let old = zip(visible, places).compactMap { row, place in
+            row.sidebarIndex == place ? nil : store.updateWorkspace(row.id) { $0.sidebarIndex = place }
+        }
         track(workspace.id) { [weak self] in
             do {
                 try await arranger.move(workspace, by: offset, among: visible)
             } catch {
-                if let old { self?.store.updateWorkspace(old.id) { $0.sidebarIndex = old.sidebarIndex } }
-                if let oldNeighbour { self?.store.updateWorkspace(oldNeighbour.id) { $0.sidebarIndex = oldNeighbour.sidebarIndex } }
+                for row in old { self?.store.updateWorkspace(row.id) { $0.sidebarIndex = row.sidebarIndex } }
                 self?.onManageFailure?(workspace, "Couldn't move \(workspace.title)", Self.message(error))
             }
         }

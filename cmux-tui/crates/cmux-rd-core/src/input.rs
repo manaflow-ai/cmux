@@ -160,13 +160,18 @@ impl InputSender {
     }
 }
 
+/// Events repeated until acknowledged: releases, must-deliver service events, and a phased
+/// scroll that ends its gesture or momentum (a lost end leaves the app rubber-banding).
 fn is_release(event: &InputEvent) -> bool {
-    matches!(
-        event,
+    match event {
         InputEvent::Key { down: false, .. }
-            | InputEvent::Button { down: false, .. }
-            | InputEvent::Service { must_deliver: true, .. }
-    )
+        | InputEvent::Button { down: false, .. }
+        | InputEvent::Service { must_deliver: true, .. } => true,
+        InputEvent::ScrollPhased { phase, momentum, .. } => {
+            crate::scroll_phase::ends(*phase, *momentum)
+        }
+        _ => false,
+    }
 }
 
 /// Host side: in-order, exactly-once application.

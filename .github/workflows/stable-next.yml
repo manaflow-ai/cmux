@@ -22,7 +22,7 @@ name: cmux NEXT Stable
 #   publish       the selected build was never pulled, has no fail verdict,
 #                 and Sentry saw no new unhandled issue first seen in its release
 # Runners (no M6 mini; every owned macOS job also refuses an M6 chip at its first step):
-#   smoke-27      attempt 1: glaeda-gui-std (the owned M4 Pro GUI pool with a console session that
+#   smoke-27      attempt 1: mac-gui (the owned M4 Pro GUI pool with a console session that
 #                 cmux-next's own UI suites use); a re-run takes Blacksmith, where its macOS 27 check
 #                 fails it. ci-owned-pool-rescue does not watch this workflow (main lists it unrescued):
 #                 main's tick cancels a run with a job waiting over 90 min, and the next tick starts fresh.
@@ -116,8 +116,14 @@ jobs:
   # main's copy, every hour of the night: dispatch one publish run on nightly-next.
   tick:
     if: github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    environment:
+      name: ci-routing-agent
+      deployment: false
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 10
+    env:
+      GH_HTTP_DEADLINE_S: "540"
+      GH_BUDGET_WAIT_MAX_SECONDS: "480"
     permissions:
       actions: write
       contents: read
@@ -130,6 +136,10 @@ jobs:
           sparse-checkout: |
             scripts/ci/stable_next.py
             scripts/ci/deadline_http.py
+            scripts/ci/ci_pool_tokens.py
+            scripts/ci/ci_process_tree.py
+            scripts/ci/gh_http.py
+            scripts/ci/gh_budget_wait.sh
             .gitmodules
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
@@ -158,10 +168,23 @@ jobs:
           python3 -I scripts/ci/stable_next.py published-tonight --stable "$RUNNER_TEMP/stable.xml" \
             --night-start "${{ steps.window.outputs.night_start }}"
 
+      - name: Choose a CI pool token for stable-next dispatch
+        if: steps.window.outputs.open == 'true' && steps.tonight.outputs.published == 'false'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+        run: python3 scripts/ci/ci_pool_tokens.py
+
+      - name: Wait through GitHub API rate limits in this job's gh calls
+        if: steps.window.outputs.open == 'true' && steps.tonight.outputs.published == 'false'
+        run: if [ -f scripts/ci/gh_budget_wait.sh ]; then bash scripts/ci/gh_budget_wait.sh --install --job-minutes 10; fi
+
       - name: Dispatch tonight's stable run
         if: steps.window.outputs.open == 'true' && steps.tonight.outputs.published == 'false'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           NIGHT_START: ${{ steps.window.outputs.night_start }}
         run: |
           set -euo pipefail
@@ -193,8 +216,14 @@ jobs:
 
   plan:
     if: github.event_name != 'schedule' && github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/nightly-next' || github.event_name == 'push' || inputs.mode == 'dry-run')
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    environment:
+      name: ci-routing-agent
+      deployment: false
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 15
+    env:
+      GH_HTTP_DEADLINE_S: "840"
+      GH_BUDGET_WAIT_MAX_SECONDS: "780"
     permissions:
       actions: read
       contents: read
@@ -218,12 +247,25 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
+      - name: Choose a CI pool token for resume verification
+        if: (inputs.resume_run != '' || inputs.resume_attempt != '' || inputs.source_sha != '' || inputs.dmg_sha256 != '') && github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
+        run: python3 scripts/ci/ci_pool_tokens.py
+
+      - name: Wait through GitHub API rate limits in this job's gh calls
+        if: inputs.resume_run != '' || inputs.resume_attempt != '' || inputs.source_sha != '' || inputs.dmg_sha256 != ''
+        run: if [ -f scripts/ci/gh_budget_wait.sh ]; then bash scripts/ci/gh_budget_wait.sh --install --job-minutes 15; fi
+
       # Explicit pins select immutable prior work. Never fall through to today's feed on a bad pin.
       - name: Verify the prior Stable signature, source and smoke results
         id: resume
         if: inputs.resume_run != '' || inputs.resume_attempt != '' || inputs.source_sha != '' || inputs.dmg_sha256 != ''
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           SIGNING_SDK_FLOOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
           RESUME_RUN: ${{ inputs.resume_run }}
           RESUME_ATTEMPT: ${{ inputs.resume_attempt }}
@@ -964,6 +1006,7 @@ jobs:
       actions: read
       checks: read
     env:
+      GH_HTTP_DEADLINE_S: "240"
       LANE: crash-class
       RESULT: ${{ needs.crash-class.result }}
     steps: &slack-lane-steps
@@ -973,6 +1016,9 @@ jobs:
           sparse-checkout: |
             scripts/ci/stable_next_slack.py
             scripts/ci/deadline_http.py
+            scripts/ci/ci_pool_tokens.py
+            scripts/ci/ci_process_tree.py
+            scripts/ci/gh_http.py
             .gitmodules
             scripts/ci/github_refusal.py
             .github/actions/ci-infra-lay
@@ -1001,13 +1047,21 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Choose a CI pool token for run annotation reads
+        if: github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
+        run: python3 scripts/ci/ci_pool_tokens.py
+
       - name: Answer in the run's Slack thread
         env:
           SLACK_BOT_TOKEN: ${{ secrets.STABLE_NEXT_SLACK_BOT_TOKEN }}
           SLACK_CHANNEL: ${{ vars.STABLE_NEXT_SLACK_CHANNEL }}
           TS: ${{ needs.slack-start.outputs.ts }}
           CHANNEL_ID: ${{ needs.slack-start.outputs.channel }}
-          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
         run: python3 -I scripts/ci/stable_next_slack.py lane --lane "$LANE" --result "$RESULT"
 
   slack-sign:
@@ -1021,6 +1075,7 @@ jobs:
       actions: read
       checks: read
     env:
+      GH_HTTP_DEADLINE_S: "240"
       LANE: sign
       RESULT: ${{ needs.sign.result }}
     steps: *slack-lane-steps
@@ -1036,6 +1091,7 @@ jobs:
       actions: read
       checks: read
     env:
+      GH_HTTP_DEADLINE_S: "240"
       LANE: smoke-27
       RESULT: ${{ needs.smoke-27.result }}
     steps: *slack-lane-steps
@@ -1051,6 +1107,7 @@ jobs:
       actions: read
       checks: read
     env:
+      GH_HTTP_DEADLINE_S: "240"
       LANE: smoke-26
       RESULT: ${{ needs.smoke-26.result }}
     steps: *slack-lane-steps
@@ -1061,6 +1118,8 @@ jobs:
     environment: release-next
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
+    env:
+      GH_HTTP_DEADLINE_S: "540"
     permissions:
       contents: read
       actions: read
@@ -1072,6 +1131,9 @@ jobs:
           sparse-checkout: |
             scripts/ci/stable_next_slack.py
             scripts/ci/deadline_http.py
+            scripts/ci/ci_pool_tokens.py
+            scripts/ci/ci_process_tree.py
+            scripts/ci/gh_http.py
             .gitmodules
             scripts/ci/github_refusal.py
             .github/actions/ci-infra-lay
@@ -1080,6 +1142,14 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Choose a CI pool token for run annotation reads
+        if: github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
+        run: python3 scripts/ci/ci_pool_tokens.py
+
       # Shipped or blocked, in the run's Slack message (a new one when plan failed before it was
       # posted). No GitHub issue: the team follows stable in Slack.
       - name: Edit the run's Slack message with the result
@@ -1089,7 +1159,7 @@ jobs:
           MENTION: ${{ vars.STABLE_NEXT_SLACK_MENTION }}
           TS: ${{ needs.slack-start.outputs.ts }}
           CHANNEL_ID: ${{ needs.slack-start.outputs.channel }}
-          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
           BUILD: ${{ needs.plan.outputs.build }}
           SHORT_VERSION: ${{ needs.plan.outputs.short_version }}
           COMMIT: ${{ needs.plan.outputs.commit }}

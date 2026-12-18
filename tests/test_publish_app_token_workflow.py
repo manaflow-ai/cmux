@@ -169,8 +169,11 @@ class WorkflowTests(unittest.TestCase):
         step = steps[mint[0]]
         self.assertIn("actions/create-github-app-token@", step["uses"])
         self.assertTrue(step.get("continue-on-error"))
-        self.assertEqual(step["with"]["app-id"], "${{ secrets.CMUX_RELEASE_APP_ID }}")
-        self.assertEqual(step["with"]["private-key"], "${{ secrets.CMUX_RELEASE_APP_KEY }}")
+        # The release App's installation does not grant actions (run 49819472092: "The permissions
+        # requested are not granted to this installation"); the cmux bot App's does.
+        self.assertEqual(step["with"]["client-id"], "${{ vars.CMUX_BOT_CLIENT_ID }}")
+        self.assertEqual(step["with"]["private-key"], "${{ secrets.CMUX_BOT_APP_KEY }}")
+        self.assertNotIn("app-id", step["with"])
         self.assertEqual({k: v for k, v in step["with"].items() if k.startswith("permission-")},
                          {"permission-contents": "read", "permission-actions": "write"})
         self.assertEqual(steps[install[0]]["env"],

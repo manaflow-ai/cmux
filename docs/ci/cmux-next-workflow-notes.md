@@ -4371,7 +4371,7 @@ link condition (connecting, reconnecting, reattaching, resuming, offline, discon
 ready), on the web pages, the Mac app and the iOS apps (Leo, 2026-11-24, back in the iOS app after minutes in
 another app: "the entire thing is somehow grayed out and I can't interact with anything at all"). It is a report:
 it exits 0 whatever it finds, and the findings are the work queue for the lanes that make input accepted while the
-link comes back. A blocking rule for it needs Leo's own word.
+link comes back. Making it blocking is its own pull request.
 
 The cmux-next workflow does not run on a change that touches only the phone app, so `cmux-next-ios-kit.yml`'s
 kit-tests job runs the same check over the whole tree (no `--base`: every unlisted offender and every stale row
