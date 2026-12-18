@@ -4,82 +4,98 @@
 // an option row is a button, so a link draws as its label (a link or chip inside the row would
 // take the click that answers it), and nothing here loads, runs or opens anything.
 import { Fragment, type ReactNode } from "react";
+import { parseSimpleInline, type InlineNode } from "../conversation/inlineParser";
 
-// Groups: code, bold, strikethrough, italic, link (its label), backslash escape. The same shapes
-// the transcript's renderInline reads (conversation/Markdown.tsx), so an agent's text reads alike,
-// and a little stricter where a question's short text needs it:
-// - a mark's body may hold an escaped character and, in bold, a single `*` (`**a *b* c**`);
-// - emphasis needs text on both sides of it (`*.ts or *.js` stays text) and never starts or ends
-//   against a letter, digit, `/` or `\` (`snake_case_name`, `src/_gen_/x.ts`, a URL stay text);
-// - a link's destination may hold one level of parentheses, its label no bracket.
-// Every body is a run of disjoint alternatives, so a match is linear in the text it reads.
-const MARKS = new RegExp(
-  [
-    /(`[^`\n]+`)/.source,
-    /(\*\*(?=[^\s*])(?:\\.|[^*\\\n]|\*(?!\*))+(?<!\s)\*\*)/.source,
-    /(~~(?=\S)(?:\\.|[^~\\\n])+(?<!\s)~~)/.source,
-    "(" +
-      /(?<![\p{L}\p{N}_*/\\])\*(?=[^\s*])(?:\\.|[^*\\\n])+(?<!\s)\*(?![\p{L}\p{N}_*/])/u.source +
-      "|" +
-      /(?<![\p{L}\p{N}_/\\])_(?=[^\s_])(?:\\.|[^_\\\n])+(?<!\s)_(?![\p{L}\p{N}_/])/u.source +
-      ")",
-    /(\[[^[\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+\))/.source,
-    /(\\[\\`*_{}[\]()#+\-.!$|~<>])/.source,
-  ].join("|"),
-  "gu",
-);
+const MAY_HAVE_MARK = /[`*_~[\\]/;
+
+function isPlain(nodes: readonly InlineNode[], text: string): boolean {
+  return nodes.length === 0 || (nodes.length === 1 && nodes[0]!.type === "text" && nodes[0]!.text === text);
+}
 
 /// True when `text` holds a mark this reads (so plain text keeps its exact string).
-// Built once: a non-global copy, so `test` keeps no `lastIndex` and a call builds no RegExp.
-const HAS_MARK = new RegExp(MARKS.source, "u");
-export const hasMarks = (text: string): boolean => HAS_MARK.test(text);
+export const hasMarks = (text: string): boolean => {
+  if (!MAY_HAVE_MARK.test(text)) return false;
+  return !isPlain(parseSimpleInline(text), text);
+};
 
 /// `text` with its inline marks drawn; plain text comes back as the same string.
 export function inlineText(text: string): ReactNode {
-  if (!hasMarks(text)) return text;
-  return marks(text, "m");
+  if (!MAY_HAVE_MARK.test(text)) return text;
+  const nodes = parseSimpleInline(text);
+  if (isPlain(nodes, text)) return text;
+  return renderNodes(nodes, "m");
 }
 
 /// `text` as it reads with its marks drawn, as a string: for a caption or a name built from it.
 export function plainText(text: string): string {
-  if (!hasMarks(text)) return text;
-  let out = "";
-  let last = 0;
-  for (const match of text.matchAll(MARKS)) {
-    out += text.slice(last, match.index);
-    const whole = match[0];
-    if (match[1]) out += whole.slice(1, -1);
-    else if (match[2] || match[3]) out += plainText(whole.slice(2, -2));
-    else if (match[4]) out += plainText(whole.slice(1, -1));
-    else if (match[5]) out += plainText(whole.slice(1, whole.indexOf("](")));
-    else out += whole.slice(1);
-    last = match.index! + whole.length;
-  }
-  return out + text.slice(last);
+  if (!MAY_HAVE_MARK.test(text)) return text;
+  const nodes = parseSimpleInline(text);
+  if (isPlain(nodes, text)) return text;
+  return nodesToText(nodes);
 }
 
-function marks(text: string, key: string): ReactNode[] {
-  const out: ReactNode[] = [];
-  let last = 0;
-  let index = 0;
-  for (const match of text.matchAll(MARKS)) {
-    const at = match.index!;
-    if (at > last) out.push(text.slice(last, at));
-    const whole = match[0];
-    const k = `${key}.${index++}`;
-    if (match[1])
-      out.push(
-        <code key={k} className="acpmux-question-code">
-          {whole.slice(1, -1)}
-        </code>,
-      );
-    else if (match[2]) out.push(<strong key={k}>{marks(whole.slice(2, -2), k)}</strong>);
-    else if (match[3]) out.push(<del key={k}>{marks(whole.slice(2, -2), k)}</del>);
-    else if (match[4]) out.push(<em key={k}>{marks(whole.slice(1, -1), k)}</em>);
-    else if (match[5]) out.push(<Fragment key={k}>{marks(whole.slice(1, whole.indexOf("](")), k)}</Fragment>);
-    else out.push(whole.slice(1));
-    last = at + whole.length;
+function nodesToText(nodes: readonly InlineNode[]): string {
+  let out = "";
+  for (const node of nodes) {
+    switch (node.type) {
+      case "text":
+        out += node.text;
+        break;
+      case "code":
+        out += node.raw;
+        break;
+      case "strong":
+      case "em":
+      case "del":
+        out += nodesToText(node.children);
+        break;
+      case "link":
+        out += plainText(node.label);
+        break;
+      case "escape":
+        out += node.char;
+        break;
+      default:
+        break;
+    }
   }
-  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+function renderNodes(nodes: readonly InlineNode[], key: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  let index = 0;
+  for (const node of nodes) {
+    const k = `${key}.${index++}`;
+    switch (node.type) {
+      case "text":
+        out.push(node.text);
+        break;
+      case "code":
+        out.push(
+          <code key={k} className="acpmux-question-code">
+            {node.raw}
+          </code>,
+        );
+        break;
+      case "strong":
+        out.push(<strong key={k}>{renderNodes(node.children, k)}</strong>);
+        break;
+      case "del":
+        out.push(<del key={k}>{renderNodes(node.children, k)}</del>);
+        break;
+      case "em":
+        out.push(<em key={k}>{renderNodes(node.children, k)}</em>);
+        break;
+      case "link":
+        out.push(<Fragment key={k}>{renderNodes(parseSimpleInline(node.label), k)}</Fragment>);
+        break;
+      case "escape":
+        out.push(node.char);
+        break;
+      default:
+        break;
+    }
+  }
   return out;
 }

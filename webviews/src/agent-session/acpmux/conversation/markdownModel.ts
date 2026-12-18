@@ -2,6 +2,7 @@ import { fenceStep } from "./fenceRule";
 import { closesFence, fenceOpening } from "../slashCommands";
 import { normalizeMath } from "./mathDelimiters";
 import { decorateTimes } from "./timeHoverModel";
+import { parseInline, type InlineNode } from "./inlineParser";
 
 export type Align = "left" | "center" | "right" | null;
 
@@ -422,16 +423,6 @@ export function linkKind(href: string): "github" | "citation" | "file" | "web" {
   return "web";
 }
 
-// Groups: code, bold, strikethrough, italic, image or link, line break, `$$…$$` inside a
-// paragraph (not prose, words and punctuation, beside a space, so the shell's "echo $$ and $$"
-// and "echo $$ prints the shell's PID, and echo $$" stay text while
-// "$$ E = mc^2 $$" typesets), `$…$` (Pandoc's rule: no space, `(` or `{` after the opener, no
-// space before or letter/digit after the closer, so "$PATH and $HOME" and
-// `$(cmd)` stay text; no backtick inside, so "$5 or `$PATH`" does too), explicit `\(…\)`, a backslash escape (`\$`, `\*`) that
-// draws its character, and a footnote reference (`[^id]`).
-export const INLINE_RE =
-  /(`[^`]+`)|(\*\*[^*]+\*\*)|(~~[^~]+~~)|((?<![\w*])\*[^*\s][^*]*\*(?![\w*])|(?<![\w_])_[^_\s][^_]*_(?![\w_]))|(!\[[^\]]*\]\((?:[^()\s]|\([^()\s]*\))+\)|\[[^\]]+\]\((?:[^()\s]|\([^()\s]*\))+\))|(\n)|(\$\$(?!\s[A-Za-z\s'’,.;:!?"()-]*\$\$|[A-Za-z\s'’,.;:!?"()-]*\s\$\$)[^$\n]+?\$\$)|(?<![\\$])(\$(?![({])(?=[^\s$])(?:\\.|[^$\\\n`])*?[^\s\\`$]\$(?![A-Za-z0-9])|\\\(.+?\\\))|(\\[\\`*_{}[\]()#+\-.!$|~<>])|(\[\^[\w-]+\](?!:))/g;
-
 /// The data URL images `renderInline(source)` draws, in order: the same pattern, the same
 /// recursion into bold, italic, strikethrough and link text (so code never counts), the same
 /// stand-ins for long data URLs, and none of the reply's images past its budget (`overBudget`).
@@ -444,16 +435,20 @@ export function inlineImages(
   const text = capDataUrls(source, found);
   const refs = found.length ? found : outerRefs;
   const out: { src: string; alt: string }[] = [];
-  const inner = (part: string) => inlineImages(part, overBudget, refs);
-  for (const m of text.matchAll(INLINE_RE)) {
-    const t = m[0];
-    if (m[2] || m[3]) out.push(...inner(t.slice(2, -2)));
-    else if (m[4]) out.push(...inner(t.slice(1, -1)));
-    else if (m[5]?.startsWith("!")) {
-      const [, alt = "", written = ""] = t.match(/^!\[([^\]]*)\]\((.+)\)$/) ?? [];
-      const src = written.startsWith(DATA_REF) ? (refs[Number(written.slice(DATA_REF.length))] ?? "") : written;
-      if (INLINE_IMAGE.test(src) && src.length <= MAX_DATA_URL_LENGTH && !overBudget.has(src)) out.push({ src, alt });
-    } else if (m[5]) out.push(...inner(t.match(/^\[([^\]]+)\]/)?.[1] ?? ""));
-  }
+  const walk = (nodes: readonly InlineNode[]) => {
+    for (const node of nodes) {
+      if (node.type === "strong" || node.type === "em" || node.type === "del") {
+        walk(node.children);
+      } else if (node.type === "image") {
+        const src = node.href.startsWith(DATA_REF) ? (refs[Number(node.href.slice(DATA_REF.length))] ?? "") : node.href;
+        if (INLINE_IMAGE.test(src) && src.length <= MAX_DATA_URL_LENGTH && !overBudget.has(src)) {
+          out.push({ src, alt: node.alt });
+        }
+      } else if (node.type === "link") {
+        out.push(...inlineImages(node.label, overBudget, refs));
+      }
+    }
+  };
+  walk(parseInline(text));
   return out;
 }

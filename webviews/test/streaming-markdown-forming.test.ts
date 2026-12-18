@@ -192,6 +192,12 @@ const replies: Record<string, string> = {
   // A four-backtick fence (one that shows a ``` sample): its opener drew as a paragraph line of
   // backticks until its line ended (the 2026-11-22 render audit).
   "four-backtick fence": "Sample:\n\n````md\n```ts\nconst a = 1;\n```\n````\n\nDone.",
+  "nested italic inside bold with punctuation":
+    "- **Why it feels huge even if the false-positive *rate* is small:** When the base rate is low.\n- **1. Foo *bar*:** next\n- **_foo_:** next",
+  "triple star and code inside bold":
+    "This is ***both***, **bold *italic***, *italic **bold** italic*, and **bold `a*b` and `c**d` end**.",
+  "underscore italic with snake_case and spaced stars":
+    "Use _use snake_case here_ and compute 2 * 3 = 6 and 2 ** 3 = 8 and 2 ** 4 = 16.",
 };
 
 /// Not held yet: a table without edge pipes reads as a prose line until its separator row (holding
