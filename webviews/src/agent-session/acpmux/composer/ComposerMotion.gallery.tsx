@@ -187,8 +187,14 @@ function VariantPreviewCard({ arm, badge, title, subtitle, initialMode = "empty"
           alignItems: pillEnabled && !effectiveMultiline ? "center" : "stretch",
           width: "100%",
           boxSizing: "border-box",
-          columnGap: "var(--ds-space-fixed-2)",
-          paddingInline: pillEnabled && !effectiveMultiline ? "var(--ds-space-fixed-3)" : "0px",
+          columnGap:
+            compact && pillEnabled && !effectiveMultiline ? "var(--ds-space-fixed-1)" : "var(--ds-space-fixed-2)",
+          paddingInline:
+            pillEnabled && !effectiveMultiline
+              ? compact
+                ? "var(--ds-space-fixed-2)"
+                : "var(--ds-space-fixed-3)"
+              : "0px",
         }}
       >
         <div
@@ -279,6 +285,7 @@ function VariantPreviewCard({ arm, badge, title, subtitle, initialMode = "empty"
             alignSelf: "center",
             gap: "var(--ds-space-fixed-2)",
             minWidth: 0,
+            overflow: "hidden",
           }}
         >
           <span
@@ -286,6 +293,10 @@ function VariantPreviewCard({ arm, badge, title, subtitle, initialMode = "empty"
               fontSize: "var(--text-detail)",
               color: "var(--agent-muted)",
               whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              minWidth: 0,
+              maxWidth: "100%",
               marginInlineStart: "0px",
             }}
           >
@@ -302,6 +313,7 @@ function VariantPreviewCard({ arm, badge, title, subtitle, initialMode = "empty"
             gap: "var(--ds-space-fixed-1)",
             marginInlineEnd: pillEnabled && !effectiveMultiline ? "0px" : "var(--ds-space-fixed-3)",
             padding: 0,
+            flexShrink: 0,
             minHeight: "var(--ds-control-row)",
           }}
         >
@@ -355,7 +367,7 @@ function VariantPreviewCard({ arm, badge, title, subtitle, initialMode = "empty"
         display: "flex",
         flexDirection: "column",
         gap: "var(--ds-space-3)",
-        padding: "var(--ds-space-4)",
+        padding: compact ? "var(--ds-space-3)" : "var(--ds-space-4)",
         borderRadius: "var(--ds-radius-card)",
         background: "var(--cmux-surface-solid)",
         boxShadow: "inset 0 0 0 var(--cmux-hairline, 1px) var(--acpmux-composer-edge)",
@@ -364,7 +376,13 @@ function VariantPreviewCard({ arm, badge, title, subtitle, initialMode = "empty"
     >
       <header style={{ display: "flex", flexDirection: "column", gap: "var(--ds-space-1)" }}>
         <div
-          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "var(--ds-space-2)" }}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: "var(--ds-space-2)",
+          }}
         >
           <span
             style={{
@@ -398,7 +416,8 @@ function VariantPreviewCard({ arm, badge, title, subtitle, initialMode = "empty"
           flexDirection: "column",
           justifyContent: isDocked ? "space-between" : "flex-start",
           minHeight: compact ? "220px" : "300px",
-          padding: "var(--ds-space-4)",
+          padding: compact ? "var(--ds-space-3)" : "var(--ds-space-4)",
+          minWidth: 0,
           borderRadius: "var(--ds-radius-card)",
           background: "var(--acpmux-base, var(--cmux-surface-solid))",
           boxShadow: "inset 0 0 0 var(--cmux-hairline, 1px) var(--acpmux-composer-edge)",
@@ -436,7 +455,7 @@ function VariantPreviewCard({ arm, badge, title, subtitle, initialMode = "empty"
             <div
               style={{
                 textAlign: "center",
-                fontSize: "var(--text-heading)",
+                fontSize: compact ? "var(--text-title)" : "var(--text-heading)",
                 fontWeight: 600,
                 color: "var(--agent-text)",
                 paddingTop: compact ? "var(--ds-space-2)" : "var(--ds-space-4)",
@@ -554,9 +573,13 @@ function ComposerMotionGallery({ view }: GalleryProps) {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))",
           gap: "var(--ds-space-4)",
           padding: "var(--ds-space-4)",
+          width: "1040px",
+          maxWidth: "100%",
+          boxSizing: "border-box",
+          marginInline: "auto",
         }}
       >
         <VariantPreviewCard
@@ -599,9 +622,13 @@ function ComposerMotionGallery({ view }: GalleryProps) {
     <div
       style={{
         display: "grid",
-        gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+        gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))",
         gap: "var(--ds-space-4)",
         padding: "var(--ds-space-4)",
+        width: "1248px",
+        maxWidth: "100%",
+        boxSizing: "border-box",
+        marginInline: "auto",
       }}
     >
       <VariantPreviewCard
