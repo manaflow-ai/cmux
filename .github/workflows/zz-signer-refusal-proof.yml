@@ -1,0 +1,12 @@
+name: signer runner refusal proof (throwaway)
+# RFD 0265 / cmux#75381: proves a non-signer job cannot get the cmux-signer handoff runner. Branch deleted after.
+on:
+  push:
+    branches: [lane/rfd0265-signer-refusal-proof]
+permissions: {}
+jobs:
+  probe:
+    runs-on: cmux-signer-handoff-ultra1
+    timeout-minutes: 2
+    steps:
+      - run: id -un
