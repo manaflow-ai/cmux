@@ -464,7 +464,15 @@ fn family_followups_use_the_running_turn_only_when_the_adapter_accepts_them() {
 }
 
 fn codex_waiting_for_receipt(refused: bool) -> (Harness, cmux_conversation::Message) {
-    let mut h = codex_harness();
+    pending_receipt("codex-acp", "codex", refused)
+}
+
+fn pending_receipt(
+    name: &str,
+    family: &str,
+    refused: bool,
+) -> (Harness, cmux_conversation::Message) {
+    let mut h = family_harness(name, family);
     {
         let mut inner = h.agents.inner.lock().unwrap();
         inner.steering = true;
@@ -638,8 +646,24 @@ fn pending_owner_stop_ignores_delayed_refusals_on_every_family() {
 /// before the receipt for the correction it already consumed.
 #[test]
 fn codex_receipt_after_completion_still_answers_the_correction() {
+    receipt_after_turn("codex-acp", "codex", false);
+}
+
+#[test]
+fn delayed_claude_receipt_answers_the_correction() {
+    receipt_after_turn("claude", "claude", false);
+}
+
+#[test]
+fn delayed_refusal_does_not_credit_the_old_answer() {
+    for family in ["pi", "gemini", "opencode", "antigravity"] {
+        receipt_after_turn(family, family, true);
+    }
+}
+
+fn receipt_after_turn(name: &str, family: &str, refused: bool) {
     use optchat_chief::brain::Input;
-    let (mut h, correction) = codex_waiting_for_receipt(false);
+    let (mut h, correction) = pending_receipt(name, family, refused);
     h.agents.hold(false);
     let mut receipt = None;
     let mut ended = false;
@@ -653,13 +677,30 @@ fn codex_receipt_after_completion_still_answers_the_correction() {
             other => h.brain.step(other),
         }
     }
+    if refused {
+        assert!(
+            !h.brain
+                .state()
+                .turn
+                .as_ref()
+                .is_some_and(|t| t.answers.contains(&correction.id)),
+            "{family}"
+        );
+        assert!(!h.owner.lock().unwrap().ops.iter().any(|(_,op)|matches!(op,cmux_conversation::Op::MessageSend { answers, .. } if answers.contains(&correction.id))),"{family}");
+    }
     h.brain.step(receipt.unwrap());
     h.settle_posts();
     assert!(h.brain.awaiting_replies().is_empty());
     assert!(h.owner.lock().unwrap().ops.iter().any(|(_, op)| {
         matches!(op, cmux_conversation::Op::MessageSend { answers, .. } if answers.contains(&correction.id))
     }));
-    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    assert_eq!(
+        h.agents.inner.lock().unwrap().prompts.len(),
+        if refused { 2 } else { 1 },
+        "{family}"
+    );
+    let credits=h.owner.lock().unwrap().ops.iter().filter(|(_,op)|matches!(op,cmux_conversation::Op::MessageSend { answers, .. } if answers.contains(&correction.id))).count();
+    assert_eq!(credits, 1, "{family}");
 }
 
 #[test]
@@ -681,4 +722,67 @@ fn codex_receipt_timeout_does_not_repeat_a_possibly_executed_instruction() {
             .iter()
             .any(|(_, t)| t.contains("confirm"))
     );
+}
+
+#[test]
+fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
+    use optchat_chief::{
+        brain::{Brain, Input},
+        state::StateFile,
+    };
+    let (mut h, _) = codex_waiting_for_receipt(false);
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let restored = Brain::new(
+        h.chat.clone(),
+        h.agents.clone(),
+        settings(h.dir.path()),
+        StateFile::new(&h.dir.path().join("host.json")),
+        tx,
+        std::sync::Arc::new(|_| {}),
+    );
+    h.agents.hold(false);
+    assert!(restored.state().resumes.is_empty());
+    assert!(restored.awaiting_replies().is_empty());
+    assert_eq!(
+        restored
+            .state()
+            .stopped_reply
+            .as_ref()
+            .unwrap()
+            .messages
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn pending_success_on_stale_text_forwards_the_latest_edit() {
+    let (mut h, correction) = codex_waiting_for_receipt(false);
+    update_correction(&mut h, correction, false);
+    h.brain.step(optchat_chief::brain::Input::Steered {
+        id: 1,
+        result: Ok(()),
+    });
+    h.agents.hold(false);
+    h.settle_posts();
+    let inner = h.agents.inner.lock().unwrap();
+    let writes = serde_json::to_string(&inner.steers).unwrap();
+    assert!(writes.contains("new correction"), "{writes}");
+    assert_eq!(writes.matches("new correction").count(), 1);
+}
+
+#[test]
+fn pending_timeout_unblocks_the_next_queued_correction() {
+    let (mut h, _) = codex_waiting_for_receipt(false);
+    h.say("user_local", "later correction");
+    h.brain.step(optchat_chief::brain::Input::Steered {
+        id: 1,
+        result: Err("steer.receipt_unknown".into()),
+    });
+    let count = h.agents.inner.lock().unwrap().steers.len();
+    h.agents.hold(false);
+    assert_eq!(count, 2);
 }
