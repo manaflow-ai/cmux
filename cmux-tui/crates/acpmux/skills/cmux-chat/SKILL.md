@@ -1,6 +1,6 @@
 ---
 name: cmux-chat
-description: "How a cmux chat shows your work: side and offered sessions, session links, the closing recap, editing cmux live. Load with your first reads when a task may start a session or change files."
+description: "How a cmux chat shows your work: side and offered sessions, session links, editing cmux live. Load with your first reads when a task may start a session or change files."
 ---
 
 # Working in a cmux chat
@@ -46,19 +46,10 @@ footer), write a reference cmux turns into a clickable chip, in inline code:
 
 Never invent an id. A name you only guessed stays plain text.
 
-## Closing recap
+## Decisions (`acpmux_wrap_up`)
 
-End every turn that changed files, ran commands or finished multi-step work with a
-short recap, the last thing you write:
-
-- what is now true or changed, in two or three sentences;
-- what you verified and how, and what is not done or not verified;
-- the one decision the person must make next, if any, as a single question.
-
-Skip it for a short answer or plain conversation. Do not restate the plan or the diff.
-Write the recap in your answer: the chat does not draw a wrap-up's recap. When the cmux tools
-list `acpmux_wrap_up` and a decision waits on the person, pass the question to it as `ask` (it
-draws the question box under your answer).
+When the cmux tools list `acpmux_wrap_up` and a decision waits on the person, pass the
+question to it as `ask` (it draws the question box under your answer).
 
 ## Asking for a connection
 
