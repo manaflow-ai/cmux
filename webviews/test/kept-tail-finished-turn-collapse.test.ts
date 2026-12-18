@@ -329,7 +329,7 @@ test("kept tail missing runningTurnId (>400-event turn) stays folded from the fi
   }
 });
 
-test("unlisted kept tail whose session list arrives idle before attach stays folded without expanding tool calls", async () => {
+test("unlisted kept tail keeps current activity visible, then folds it when idle arrives", async () => {
   const sessionId = "0190a000-0000-7000-8000-00000000c002";
   createdChatIds.push(sessionId);
   const { keptEvents, turnOpener, fullEvents } = buildFinishedTurnEvents(sessionId, false);
@@ -385,10 +385,10 @@ test("unlisted kept tail whose session list arrives idle before attach stays fol
     const selectPromise = client.select(sessionId);
     await waitFor(() => frames.length > 0, "unlisted kept tail frame");
 
-    // Pre-list frame draws under `tailMidTurn` (closed "Working for").
+    // The pre-list frame is still current even though `tailMidTurn` draws its working header.
     expect(frames.length).toBeGreaterThan(0);
     expect(frames[0]!.snapshot.tailMidTurn).toBe(true);
-    expect(visibleActivityRows(frames[0]!.drawn)).toEqual([]);
+    expect(visibleActivityRows(frames[0]!.drawn).length).toBeGreaterThan(0);
 
     // Now session list notification announces the chat is idle, while attach is STILL in flight.
     control.pushNotification("_acpmux/session_changed", { session: idleSession });
@@ -410,7 +410,8 @@ test("unlisted kept tail whose session list arrives idle before attach stays fol
       "post-attach final answer frame",
     );
 
-    for (const frame of frames) {
+    const settledIndex = frames.indexOf(settledPreAttach);
+    for (const frame of frames.slice(settledIndex)) {
       expect(visibleActivityRows(frame.drawn)).toEqual([]);
     }
     expect(
@@ -421,7 +422,7 @@ test("unlisted kept tail whose session list arrives idle before attach stays fol
   }
 });
 
-test("kept tail drawn while list still says running stays folded when session_changed reports idle before attach lands", async () => {
+test("kept tail drawn while running keeps activity visible until session_changed reports idle", async () => {
   const sessionId = "0190a000-0000-7000-8000-00000000c003";
   createdChatIds.push(sessionId);
   const { keptEvents, turnOpener, fullEvents } = buildFinishedTurnEvents(sessionId, false);
@@ -483,10 +484,10 @@ test("kept tail drawn while list still says running stays folded when session_ch
     const selectPromise = client.select(sessionId);
     await waitFor(() => frames.length > 0, "running kept tail frame");
 
-    // Initially running (closed "Working for").
+    // Initially running: current activity stays visible under the working header.
     expect(frames.length).toBeGreaterThan(0);
     expect(frames[0]!.snapshot.isWorking).toBe(true);
-    expect(visibleActivityRows(frames[0]!.drawn)).toEqual([]);
+    expect(visibleActivityRows(frames[0]!.drawn).length).toBeGreaterThan(0);
 
     // `session_changed` reports idle while `_acpmux/attach` is still in flight.
     control.pushNotification("_acpmux/session_changed", { session: idleSession });
@@ -506,7 +507,8 @@ test("kept tail drawn while list still says running stays folded when session_ch
       "post-attach final answer frame",
     );
 
-    for (const frame of frames) {
+    const settledIndex = frames.indexOf(afterIdleNotice);
+    for (const frame of frames.slice(settledIndex)) {
       expect(visibleActivityRows(frame.drawn)).toEqual([]);
     }
     expect(
