@@ -19,6 +19,7 @@ import { sessionLink } from "../links";
 import type { AcpmuxSnapshot } from "../model";
 import { hasNativeHost } from "../native";
 import { shareRefused } from "../share/shareNudgeModel";
+import { raceToolsMenu } from "../races/menu";
 
 /// What AcpmuxPane's `chatMenu` reads from the pane (App.tsx builds it each time the menu is drawn).
 /// Optional fields remain accepted for App.tsx compatibility; their underlying commands stay
@@ -41,6 +42,7 @@ export type ChatMenuDeps = {
   snapshot: AcpmuxSnapshot;
   t: Translate;
   turnActions: TurnActions;
+  openRace?: () => void;
   paneView?: string | null;
   accessGrants?: unknown;
   avatar?: unknown;
@@ -77,7 +79,7 @@ export function chatMenuHasRows(quick: boolean, sessionId: string | undefined): 
 }
 
 /// The header's "..." menu for the pane's chat (AcpmuxPane's `chatMenu`): conversation-level
-/// actions only (at most 8 rows in 3 groups). Tab chrome, machine lifecycle, header buttons, and
+/// actions only (at most 9 rows in 3 groups). Tab chrome, machine lifecycle, header buttons, and
 /// developer/debug tools live in their own surfaces and ⌘K.
 export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
   const {
@@ -168,12 +170,13 @@ export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
   const guarded = (row: ChatMenuItem | undefined): Exclude<ChatMenuItem, "separator">[] =>
     row ? guardedChatMenu([row], sameChat).filter((item) => item !== "separator") : [];
   const remove = sessionId ? guarded(deleteChatRow(requestDelete, t)) : [];
+  const race = guarded(raceToolsMenu(deps.openRace, t));
 
   // Quick Chat's panel is not a tab: only the chat's own actions (no Share, Mark as Unread, or Archive).
-  if (quick) return menuGroups([...fork, ...continueIn], [...(copy ? [copy] : []), transcriptView], remove);
+  if (quick) return menuGroups([...fork, ...continueIn, ...race], [...(copy ? [copy] : []), transcriptView], remove);
 
   return menuGroups(
-    [...fork, ...continueIn],
+    [...fork, ...continueIn, ...race],
     [...(share ? [share] : []), ...(copy ? [copy] : []), transcriptView],
     [...(markUnread ? [markUnread] : []), ...(archive ? [archive] : []), ...remove],
   );

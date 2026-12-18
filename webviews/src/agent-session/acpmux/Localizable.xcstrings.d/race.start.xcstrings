@@ -1,0 +1,7 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "race.start": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Start race"}},"ar":{"stringUnit":{"state":"translated","value":"بدء السباق"}},"bs":{"stringUnit":{"state":"translated","value":"Pokreni utrku"}},"da":{"stringUnit":{"state":"translated","value":"Start løb"}},"de":{"stringUnit":{"state":"translated","value":"Rennen starten"}},"es":{"stringUnit":{"state":"translated","value":"Iniciar competencia"}},"fr":{"stringUnit":{"state":"translated","value":"Démarrer la course"}},"it":{"stringUnit":{"state":"translated","value":"Avvia gara"}},"ja":{"stringUnit":{"state":"translated","value":"レースを開始"}},"km":{"stringUnit":{"state":"translated","value":"ចាប់ផ្តើមការប្រកួត"}},"ko":{"stringUnit":{"state":"translated","value":"레이스 시작"}},"nb":{"stringUnit":{"state":"translated","value":"Start konkurransen"}},"pl":{"stringUnit":{"state":"translated","value":"Rozpocznij wyścig"}},"pt-BR":{"stringUnit":{"state":"translated","value":"Iniciar corrida"}},"ru":{"stringUnit":{"state":"translated","value":"Начать гонку"}},"th":{"stringUnit":{"state":"translated","value":"เริ่มการแข่งขัน"}},"tr":{"stringUnit":{"state":"translated","value":"Yarışı başlat"}},"uk":{"stringUnit":{"state":"translated","value":"Почати гонку"}},"vi":{"stringUnit":{"state":"translated","value":"Bắt đầu cuộc đua"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"开始竞赛"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"開始競賽"}}}}
+  },
+  "version": "1.0"
+}

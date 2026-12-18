@@ -1,0 +1,7 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "race.discarded": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Discarded"}},"ar":{"stringUnit":{"state":"translated","value":"تم تجاهله"}},"bs":{"stringUnit":{"state":"translated","value":"Odbačeno"}},"da":{"stringUnit":{"state":"translated","value":"Kasseret"}},"de":{"stringUnit":{"state":"translated","value":"Verworfen"}},"es":{"stringUnit":{"state":"translated","value":"Descartado"}},"fr":{"stringUnit":{"state":"translated","value":"Écarté"}},"it":{"stringUnit":{"state":"translated","value":"Scartato"}},"ja":{"stringUnit":{"state":"translated","value":"破棄済み"}},"km":{"stringUnit":{"state":"translated","value":"បានបោះចោល"}},"ko":{"stringUnit":{"state":"translated","value":"폐기됨"}},"nb":{"stringUnit":{"state":"translated","value":"Forkastet"}},"pl":{"stringUnit":{"state":"translated","value":"Odrzucono"}},"pt-BR":{"stringUnit":{"state":"translated","value":"Descartado"}},"ru":{"stringUnit":{"state":"translated","value":"Отброшено"}},"th":{"stringUnit":{"state":"translated","value":"ละทิ้ง"}},"tr":{"stringUnit":{"state":"translated","value":"Atıldı"}},"uk":{"stringUnit":{"state":"translated","value":"Відкинуто"}},"vi":{"stringUnit":{"state":"translated","value":"Đã loại bỏ"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已舍弃"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"已捨棄"}}}}
+  },
+  "version": "1.0"
+}

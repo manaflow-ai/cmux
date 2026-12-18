@@ -1,0 +1,7 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "race.title": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Model race"}},"ar":{"stringUnit":{"state":"translated","value":"سباق النماذج"}},"bs":{"stringUnit":{"state":"translated","value":"Utrka modela"}},"da":{"stringUnit":{"state":"translated","value":"Modelkørsel"}},"de":{"stringUnit":{"state":"translated","value":"Modellrennen"}},"es":{"stringUnit":{"state":"translated","value":"Competencia de modelos"}},"fr":{"stringUnit":{"state":"translated","value":"Course de modèles"}},"it":{"stringUnit":{"state":"translated","value":"Gara tra modelli"}},"ja":{"stringUnit":{"state":"translated","value":"モデルレース"}},"km":{"stringUnit":{"state":"translated","value":"ការប្រកួតម៉ូដែល"}},"ko":{"stringUnit":{"state":"translated","value":"모델 레이스"}},"nb":{"stringUnit":{"state":"translated","value":"Modellrace"}},"pl":{"stringUnit":{"state":"translated","value":"Wyścig modeli"}},"pt-BR":{"stringUnit":{"state":"translated","value":"Corrida de modelos"}},"ru":{"stringUnit":{"state":"translated","value":"Гонка моделей"}},"th":{"stringUnit":{"state":"translated","value":"การแข่งขันโมเดล"}},"tr":{"stringUnit":{"state":"translated","value":"Model yarışı"}},"uk":{"stringUnit":{"state":"translated","value":"Гонка моделей"}},"vi":{"stringUnit":{"state":"translated","value":"Cuộc đua mô hình"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"模型竞赛"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"模型競賽"}}}}
+  },
+  "version": "1.0"
+}

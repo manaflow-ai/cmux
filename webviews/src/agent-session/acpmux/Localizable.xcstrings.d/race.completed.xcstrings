@@ -1,0 +1,7 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "race.completed": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Completed"}},"ar":{"stringUnit":{"state":"translated","value":"مكتمل"}},"bs":{"stringUnit":{"state":"translated","value":"Završeno"}},"da":{"stringUnit":{"state":"translated","value":"Fuldført"}},"de":{"stringUnit":{"state":"translated","value":"Abgeschlossen"}},"es":{"stringUnit":{"state":"translated","value":"Completado"}},"fr":{"stringUnit":{"state":"translated","value":"Terminé"}},"it":{"stringUnit":{"state":"translated","value":"Completato"}},"ja":{"stringUnit":{"state":"translated","value":"完了"}},"km":{"stringUnit":{"state":"translated","value":"បានបញ្ចប់"}},"ko":{"stringUnit":{"state":"translated","value":"완료됨"}},"nb":{"stringUnit":{"state":"translated","value":"Fullført"}},"pl":{"stringUnit":{"state":"translated","value":"Ukończono"}},"pt-BR":{"stringUnit":{"state":"translated","value":"Concluído"}},"ru":{"stringUnit":{"state":"translated","value":"Завершено"}},"th":{"stringUnit":{"state":"translated","value":"เสร็จสมบูรณ์"}},"tr":{"stringUnit":{"state":"translated","value":"Tamamlandı"}},"uk":{"stringUnit":{"state":"translated","value":"Завершено"}},"vi":{"stringUnit":{"state":"translated","value":"Đã hoàn tất"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已完成"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"已完成"}}}}
+  },
+  "version": "1.0"
+}

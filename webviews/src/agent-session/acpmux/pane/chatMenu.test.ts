@@ -45,6 +45,26 @@ describe("chatMenuItems bloat guardrail", () => {
     setLinkScheme(undefined);
   });
 
+  test.each([false, true])("race is available in an attached chat, quick=%s", (quick) => {
+    let opened = 0;
+    const deps = buildDeps({
+      quick,
+      openRace: () => {
+        opened++;
+      },
+    });
+    const rows = chatMenuItems(deps).filter((row) => row !== "separator");
+    expect(rows.length).toBeLessThanOrEqual(10);
+    const race = rows.find((row) => row.key === "race");
+    expect(race).toBeDefined();
+    race?.onSelect?.();
+    expect(opened).toBe(1);
+    // A menu opened before a chat switch cannot start a race in the next chat.
+    deps.directClient.current = { selectedSession: "sess-2" } as typeof deps.directClient.current;
+    race?.onSelect?.();
+    expect(opened).toBe(1);
+  });
+
   test("stays at or below 10 top-level rows with the exact 8 conversation-level actions", () => {
     setLinkScheme("cmux");
     const items = chatMenuItems(buildDeps());

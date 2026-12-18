@@ -1,0 +1,7 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "race.recent": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Recent races"}},"ar":{"stringUnit":{"state":"translated","value":"السباقات الأخيرة"}},"bs":{"stringUnit":{"state":"translated","value":"Nedavne utrke"}},"da":{"stringUnit":{"state":"translated","value":"Seneste løb"}},"de":{"stringUnit":{"state":"translated","value":"Letzte Rennen"}},"es":{"stringUnit":{"state":"translated","value":"Competencias recientes"}},"fr":{"stringUnit":{"state":"translated","value":"Courses récentes"}},"it":{"stringUnit":{"state":"translated","value":"Gare recenti"}},"ja":{"stringUnit":{"state":"translated","value":"最近のレース"}},"km":{"stringUnit":{"state":"translated","value":"ការប្រកួតថ្មីៗ"}},"ko":{"stringUnit":{"state":"translated","value":"최근 레이스"}},"nb":{"stringUnit":{"state":"translated","value":"Nylige racer"}},"pl":{"stringUnit":{"state":"translated","value":"Ostatnie wyścigi"}},"pt-BR":{"stringUnit":{"state":"translated","value":"Corridas recentes"}},"ru":{"stringUnit":{"state":"translated","value":"Недавние гонки"}},"th":{"stringUnit":{"state":"translated","value":"การแข่งขันล่าสุด"}},"tr":{"stringUnit":{"state":"translated","value":"Son yarışlar"}},"uk":{"stringUnit":{"state":"translated","value":"Останні гонки"}},"vi":{"stringUnit":{"state":"translated","value":"Các cuộc đua gần đây"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"最近的竞赛"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"最近的競賽"}}}}
+  },
+  "version": "1.0"
+}

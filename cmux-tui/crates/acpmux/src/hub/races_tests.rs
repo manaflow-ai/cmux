@@ -41,6 +41,97 @@ fn race() -> Race {
 }
 
 #[test]
+fn race_update_time_advances_with_equal_or_backward_clocks() {
+    for (previous, now, expected) in [
+        (100, 99, 101),
+        (100, 100, 101),
+        (100, 150, 150),
+        (u64::MAX - 1, 0, u64::MAX),
+        (u64::MAX, 0, u64::MAX),
+    ] {
+        assert_eq!(next_race_update(previous, now), expected);
+    }
+}
+
+#[tokio::test]
+async fn race_mutations_advance_time_after_the_clock_moves_backward() {
+    let hub = memory_hub();
+    let parent = hub.insert_test_session(test_meta("parent", "idle", None));
+    let mut initial = race();
+    let previous = u64::MAX - 10;
+    initial.updated_at = previous;
+    initial.state = "running".into();
+    initial.candidates.clear();
+    let id = initial.id.clone();
+    parent.meta.lock().unwrap().races = Arc::new(vec![initial]);
+    hub.save_meta(&parent);
+
+    let reviewing = hub.race_update(&parent, &id, |r| r.state = "reviewing".into()).unwrap();
+    assert_eq!(reviewing.state, "reviewing");
+    assert_eq!(reviewing.updated_at, previous + 1);
+
+    let progress =
+        hub.race_progress(&parent, &id, |r| r.reason = Some("review started".into())).unwrap();
+    assert_eq!(progress.reason.as_deref(), Some("review started"));
+    assert_eq!(progress.updated_at, previous + 2);
+
+    let cancelled: Race =
+        serde_json::from_value(hub.race_cancel(&parent, &id).await.unwrap()).unwrap();
+    assert_eq!(cancelled.state, "cancelled");
+    assert!(!cancelled.cleanup_pending);
+    // Cancelling and finishing cleanup are separate persisted mutations.
+    assert_eq!(cancelled.updated_at, previous + 4);
+    assert_eq!(hub.store.load("parent").unwrap().unwrap().races.as_ref(), &vec![cancelled.clone()]);
+
+    let ignored = hub.race_update(&parent, &id, |r| r.state = "running".into()).unwrap();
+    assert_eq!(ignored, cancelled, "an inactive race ignores late active-state updates");
+    let progress =
+        hub.race_progress(&parent, &id, |r| r.reason = Some("cleanup verified".into())).unwrap();
+    assert_eq!(progress.reason.as_deref(), Some("cleanup verified"));
+    assert_eq!(progress.updated_at, previous + 5);
+    let cancelled_again: Race =
+        serde_json::from_value(hub.race_cancel(&parent, &id).await.unwrap()).unwrap();
+    assert_eq!(cancelled_again, progress, "finished cancellation changes nothing on retry");
+}
+
+#[test]
+fn imported_race_mutations_advance_time_once_per_changed_record() {
+    let previous = u64::MAX - 10;
+    for (state, owner_authorized, local, cleanup_pending) in [
+        ("running", false, false, false),
+        ("reviewing", false, false, false),
+        ("cancelled", true, false, false),
+        ("completed", false, true, false),
+        ("cancelled", false, false, true),
+    ] {
+        let mut initial = race();
+        initial.updated_at = previous;
+        initial.state = state.into();
+        initial.owner_authorized = owner_authorized;
+        initial.local = local;
+        initial.cleanup_pending = cleanup_pending;
+        let was_active = initial.active();
+        let mut races = Arc::new(vec![initial]);
+
+        settle_imported(&mut races);
+        let imported = races.first().unwrap();
+        assert_eq!(imported.updated_at, previous + 1);
+        assert!(!imported.owner_authorized && !imported.local && !imported.cleanup_pending);
+        assert_eq!(imported.state, if was_active { "failed" } else { state });
+        if was_active {
+            assert_eq!(
+                imported.reason.as_deref(),
+                Some("moved from another machine before it finished; not resumed")
+            );
+        }
+
+        let settled = races.clone();
+        settle_imported(&mut races);
+        assert_eq!(races, settled, "already-settled imports do not change their timestamp");
+    }
+}
+
+#[test]
 fn a_candidate_hint_leads_its_own_prompt_and_never_reaches_the_reviewer() {
     let mut race = race();
     race.candidates[0].target.hint = Some("Write the failing test first.".into());
@@ -247,6 +338,47 @@ fn memory_hub() -> Arc<Hub> {
     let mut config: crate::config::Config = serde_json::from_value(json!({})).unwrap();
     config.store.mode = crate::config::StoreMode::Memory;
     Hub::new(config, Box::new(crate::store::MemoryStore::default()))
+}
+
+#[tokio::test(start_paused = true)]
+async fn silent_race_phases_expire_without_closing_their_children() {
+    for (state, bound, reason) in [
+        ("running", CANDIDATE_BOUND, "Candidates did not finish"),
+        ("reviewing", REVIEWER_BOUND, "Review did not finish"),
+    ] {
+        let hub = memory_hub();
+        let parent = hub.insert_test_session(test_meta("parent", "idle", None));
+        let child = child_with_log(&hub, "one");
+        let reviewer = child_with_log(&hub, "review");
+        let mut initial = race();
+        initial.state = state.into();
+        initial.created_at = now_ms();
+        initial.updated_at = initial.created_at;
+        initial.reviewer_session_id = Some(reviewer.id.clone());
+        initial.reviewer_turn_id = Some("review-turn".into());
+        if state == "running" {
+            initial.candidates[0].state = "running".into();
+        }
+        let id = initial.id.clone();
+        parent.meta.lock().unwrap().races = Arc::new(vec![initial]);
+        hub.save_meta(&parent);
+
+        let began = Instant::now();
+        hub.run_race(&parent, &id, true).await.unwrap();
+        assert!(began.elapsed() >= bound.saturating_sub(Duration::from_secs(1)));
+        let failed = hub.race_get(&parent, &id).unwrap();
+        assert_eq!(failed.state, "failed");
+        assert!(failed.reason.as_deref().is_some_and(|actual| actual.starts_with(reason)));
+        assert_eq!(failed.candidates[0].session_id.as_deref(), Some(child.id.as_str()));
+        assert_eq!(
+            failed.candidates[0].state,
+            if state == "running" { "failed" } else { "completed" }
+        );
+        assert!(!failed.cleanup_pending);
+        assert_eq!(child.meta().status, SessionStatus::Idle);
+        assert_eq!(reviewer.meta().status, SessionStatus::Idle);
+        assert_eq!(hub.store.load("parent").unwrap().unwrap().races.as_ref(), &[failed]);
+    }
 }
 
 /// Review of #34437 (F1): a guarded move's bundle may carry a race with the source daemon's

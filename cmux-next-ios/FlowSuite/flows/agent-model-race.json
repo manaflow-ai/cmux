@@ -1,0 +1,29 @@
+{
+  "id": "agent-model-race",
+  "title": "Model races on iPhone: entry, start eligibility, cancellation and cleanup retry, completed result, winning chat and candidate navigation",
+  "source": [
+    "leo:ask-324fdf2cb3",
+    "parity:34478",
+    "regression:36"
+  ],
+  "kit": [
+    "CmuxMobileAgentChatTests/AgentRaceTests",
+    "CmuxMobileLiveTests/AgentRaceLiveTests"
+  ],
+  "ui": [
+    "AgentModelRaceUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentModelRace.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentRaceSheet.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentRaceStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatGallery.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatGalleryFixtures.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentSessionSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileAgentChatTests/AgentRaceTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/AgentRaceLiveTests.swift",
+    "cmux-next-ios/UITests/AgentModelRaceUITests.swift"
+  ]
+}
