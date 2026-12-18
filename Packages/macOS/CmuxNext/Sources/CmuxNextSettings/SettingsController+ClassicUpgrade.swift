@@ -5,7 +5,8 @@ public import os
 /// terminal first and all of the shortcuts from cmux classic (that we still have in cmux next) are migrated over"):
 /// terminal-first tabs, and classic's default key for each action cmux NEXT gave another default. Shortcuts the person
 /// recorded in classic come over separately (`ClassicShortcutImport`) and win: classic's defaults wait until it ran.
-public nonisolated enum ClassicUpgradeDefaults {
+public nonisolated struct ClassicUpgradeDefaults {
+    public nonisolated init() {}
     /// Set in the app's defaults once terminal-first was written, so a person who picks the GUI style keeps it.
     public static let terminalAppliedKey = "classicUpgradeTerminalApplied"
     /// Set once classic's default keys were written, after the classic shortcut import ran.
