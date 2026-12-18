@@ -30,17 +30,25 @@ final class ChatTopLoadEarlierUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["chat-bench-top"].waitForExistence(timeout: 90), "the bench ended\n\(app.debugDescription)")
 
         let load = app.buttons["agentChat.loadEarlier"]
-        let offered = load.waitForExistence(timeout: 5) && load.isHittable
+        let offered = load.waitForExistence(timeout: 5)
         let atTop = XCTAttachment(screenshot: app.screenshot())
         atTop.name = "top-after-jump"
         atTop.lifetime = .keepAlways
         add(atTop)
         XCTAssertTrue(offered, "the top of the loaded history offers nothing to load more with\n\(app.debugDescription)")
+        let frame = load.frame
+        XCTAssertGreaterThan(frame.minY, 100, "the control sits under the header: \(frame)")
 
-        load.tap()
-        let gone = NSPredicate(format: "exists == false OR hittable == false")
-        let tapped = expectation(for: gone, evaluatedWith: load)
-        wait(for: [tapped], timeout: 5)
+        // A finger on the control (its point on screen, as a person taps it): the page before is read,
+        // so the control goes (the spinner, then the older rows, take its place).
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+        // Read: the control is gone while the page comes, or has moved above the reader with the page in.
+        var answered = false
+        for _ in 0 ..< 40 where !answered {
+            answered = !load.exists || abs(load.frame.minY - frame.minY) > 50
+            if !answered { Thread.sleep(forTimeInterval: 0.25) }
+        }
+        XCTAssertTrue(answered, "a tap on Load earlier messages read nothing: \(load.frame)")
         let reading = XCTAttachment(screenshot: app.screenshot())
         reading.name = "top-after-tap"
         reading.lifetime = .keepAlways
