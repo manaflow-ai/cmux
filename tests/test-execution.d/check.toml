@@ -48,6 +48,11 @@ path = "tests/test_check_paths.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_check_pieces_cpm.py"
+lane = "manual"
+reason = "Unit tests for CPM DAG scheduling in scripts/cmux-next/run-check-pieces.py; run python3 tests/test_check_pieces_cpm.py (<1 s, stdlib only)."
+
+[[test]]
 path = "tests/test_check_pool_whole_baseline.py"
 lane = "linux-guard"
 
