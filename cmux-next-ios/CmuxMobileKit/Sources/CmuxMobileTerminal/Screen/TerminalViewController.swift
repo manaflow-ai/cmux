@@ -1407,6 +1407,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             let queuedBefore = self.output.pendingBytes
             self.output.keepLastStaleAnswer()
             self.latencyMeter.dropped(bytes: queuedBefore - self.output.pendingBytes)
+            self.replayGate.dropped(queuedBefore - self.output.pendingBytes)
             self.output.clearStale()
             self.scheduleOutput()
             if self.freezeView != nil, self.model.isTUI, self.heldFrameMayGo() { self.unfreeze() }
@@ -1798,6 +1799,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// never mid-burst (`TerminalFeedPacer`, r13 D1). `-CmuxMobileNoBurstHold` for A/B.
     private var pacer = TerminalFeedPacer(holdsBursts: !CommandLine.arguments.contains("-CmuxMobileNoBurstHold"))
     private var feedInFlight: Bool { pacer.inFlight }
+    /// The bytes of the batch Ghostty is parsing.
+    private var feedInFlightBytes = 0
     /// Wakes the pump when output waits only for its burst to end.
     private var burstWake: DispatchWorkItem?
     private var burstWakeTime: CFTimeInterval = 0
@@ -1876,7 +1879,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 mirrorFull = nil
                 prunePage = nil
                 readerHoldSpent = false
-                readerHolding = false
+                if readerHolding {
+                    readerHolding = false
+                    probeCount("reader-hold-ended")
+                }
                 readerDraining = false
                 pruneWitnesses = []
                 totalsLately = []
@@ -1911,7 +1917,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             } else if replayGate.isReplaying {
                 replayBytes += data.count
             }
-            replayGate.received(data.count, isReset: isReset, at: CACurrentMediaTime())
+            // (What waits before a reset is parsed before its replay: output held for a reader can be megabytes.)
+            replayGate.received(data.count, isReset: isReset, at: CACurrentMediaTime(), unparsed: output.pendingBytes + feedInFlightBytes)
             // A key's lone echo is fed at once; anything else waits for its burst to end.
             pacer.arrived(at: CACurrentMediaTime(), bytes: data, keyAt: model.session.lastKeyAt)
             #if DEBUG
@@ -1946,6 +1953,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 armStaleAnswerExpiry()
             } else if case let droppedBytes = output.dropStaleAnswers(), droppedBytes > 0 {
                 latencyMeter.dropped(bytes: droppedBytes)
+                replayGate.dropped(droppedBytes)
                 sizingLog.notice("older answers dropped: the newest one is \(columns, privacy: .public)x\(rows, privacy: .public)")
                 // A dropped grid may have been the one the keyboard hold
                 // waits for: the hold is judged again for the newest.
@@ -2154,6 +2162,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                     transform = nil
                 }
                 let raw = data.count
+                feedInFlightBytes = raw
                 let parseBegan = latencyMeter.batchBegan()
                 #if DEBUG
                 let traced = TerminalLatencyTrace.shared.isTraced(model.session)
@@ -2196,7 +2205,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// the session is never paused for it (a channel left unread for seconds is closed by the
     /// link, and the reattach resets the mirror and lets go of the phone's size on the Mac).
     /// Past the limit the output goes, the rows with it, and the hold starts again once the
-    /// queue is empty. Following, a reset or a full-screen app end it. A Jump to bottom from held
+    /// queue is empty. Following, a reset or a full-screen app's start end it. A Jump to bottom from held
     /// rows glides over the rows as they are (what waited would drop a page of them every other
     /// frame of the glide) and the output goes on when it ends at the prompt.
     /// (Under the queue's high water, 8 MiB, where the session is asked to pause. The bench's agent
@@ -2228,8 +2237,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// A reader is above the end of a mirror that drops rows as it takes new ones, and the
     /// output waiting is still within what is held for them.
     private func guardsReader() -> Bool {
-        guard mirrorIsFull, !readerHoldSpent, !model.isTUI, !scroll.isFollowing,
-              !replayGate.isReplaying, rebuild == nil, document != nil, viewportTop >= 0 else { return false }
+        // Not while the session is paused for the queue's high water (held then, the queue would
+        // stay there and the link close the unread channel), nor with a switch to or from a
+        // full-screen app waiting behind the bytes.
+        guard mirrorIsFull, !readerHoldSpent, !model.isTUI, !scroll.isFollowing, !outputPaused,
+              !replayGate.isReplaying, rebuild == nil, document != nil, !output.switchesScreen else { return false }
         if output.pendingBytes > Self.readerHoldLimit {
             readerHoldSpent = true
             probeCount("reader-hold-spent")
@@ -2241,7 +2253,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     /// The reader's rows are among the next the mirror drops: what waits is not fed.
     private func holdsForReader() -> Bool {
-        guardsReader() && (min(viewportTop, max(0, presentedTop)) < readerHoldRows || (readerHolding && glide != nil))
+        guard guardsReader() else { return false }
+        // (No viewport asked for yet, after the page's rows changed: the frame on screen says where the reader is.)
+        let top = viewportTop >= 0 ? min(viewportTop, max(0, presentedTop)) : max(0, presentedTop)
+        return top < readerHoldRows || (readerHolding && glide != nil)
     }
 
     /// What waited for the reader is being fed.
@@ -2319,7 +2334,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// display link goes on while output waits.
     private func continueAfterBatch() {
         if feedsHidden {
-            if output.pendingBytes >= Self.hiddenFeedBudget {
+            // (A reader above the end of a full mirror takes small batches: they go on one after another.)
+            if output.pendingBytes >= Self.hiddenFeedBudget || (!output.isEmpty && guardsReader() && !holdsForReader()) {
                 pumpOutput(catchUp: true)
             } else {
                 armHiddenFeed()
@@ -3084,6 +3100,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// Ghostty parsed a batch (`raw` session bytes).
     private func outputProcessed(_ raw: Int) {
         pacer.finished()
+        feedInFlightBytes = 0
+        // (Here too: the last batch is in flight when the pump finds the queue empty.)
+        if output.isEmpty {
+            readerHoldSpent = false
+            readerDraining = false
+        }
         probeCount("batch")
         // A full-screen app taller than the phone (the Mac's rows as of the
         // bytes fed, `feedHostRows`), or partly under the keyboard: keep its

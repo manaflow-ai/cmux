@@ -58,6 +58,11 @@ public struct TerminalOutputQueue: Sendable {
         items.contains { if case .alternateScreen(false) = $0 { true } else { false } }
     }
 
+    /// A switch to or from the alternate screen is queued.
+    public var switchesScreen: Bool {
+        items.contains { if case .alternateScreen = $0 { true } else { false } }
+    }
+
     /// The Mac's grid change at the front, when that is the next step.
     public var nextHostGrid: (columns: Int, rows: Int)? {
         guard case .hostGrid(let columns, let rows, _)? = items.first else { return nil }

@@ -484,7 +484,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
     ///
     /// The same run as the test above, with 24 s at rest at the oldest row held instead of 3
     /// (three pages of output). What fails it: a row count that dropped the rows under a page at
-    /// rest (`rows-renumbered` in a reading phase), no output held for the
+    /// rest or in motion (`rows-renumbered`), no output held for the
     /// reader, held output that did not go on at Jump to bottom, and everything the test above
     /// fails on (the page must end following the prompt on the last row written).
     @MainActor
@@ -492,7 +492,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         let scroll = try mirrorLimit(rest: 24, seconds: 160)
         let counters = scroll["counters"] as? [String: Int] ?? [:]
         let timeline = scroll["timeline"] as? [String] ?? []
-        let renumbered = counters.filter { $0.key.hasPrefix("rows-renumbered.") && !$0.key.contains("interacting") }
+        let renumbered = counters.filter { $0.key.hasPrefix("rows-renumbered.") }
         func sum(_ prefix: String) -> Int { counters.filter { $0.key.hasPrefix(prefix) }.values.reduce(0, +) }
         let line = "READER_HOLD renumbered=\(counters.filter { $0.key.hasPrefix("rows-renumbered.") }) holds=\(counters.filter { $0.key.hasPrefix("reader-hold") }) prunes=\(counters.filter { $0.key.hasPrefix("history-prune.") }) \(timeline.filter { $0.contains("held for") }.prefix(3))"
         print(line)
@@ -500,10 +500,11 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         said.name = "reader-hold"
         said.lifetime = .keepAlways
         add(said)
-        XCTAssertEqual(renumbered.values.reduce(0, +), 0, "the rows under a page at rest were dropped for newer ones: \(renumbered)")
+        XCTAssertEqual(renumbered.values.reduce(0, +), 0, "the rows under the page were dropped for newer ones: \(renumbered)")
         XCTAssertGreaterThan(sum("reader-hold."), 0, "no output was held for the reader at the oldest rows: \(counters)")
-        XCTAssertGreaterThan(sum("reader-hold-ended."), 0, "the output held for the reader never went on: \(counters)")
-        XCTAssertEqual(sum("reader-hold-spent."), 0, "the held output went over its limit (6 MiB; this run holds about 3.6 MB)")
+        XCTAssertEqual(sum("reader-hold-ended."), sum("reader-hold."), "output held for the reader did not go on: \(counters.filter { $0.key.hasPrefix("reader-hold") })")
+        XCTAssertGreaterThan(sum("reader-hold-ended.following"), 0, "the held output did not go on when the Jump to bottom's glide ended at the prompt: \(counters.filter { $0.key.hasPrefix("reader-hold") })")
+        XCTAssertEqual(sum("reader-hold-spent."), 0, "the held output went over its limit (6 MiB; this run holds about 3.6 MB in 63 s; a host that runs the gestures at half speed goes over it)")
     }
 
     /// The run both tests above make: `rest` seconds at the oldest row held before the pull.
