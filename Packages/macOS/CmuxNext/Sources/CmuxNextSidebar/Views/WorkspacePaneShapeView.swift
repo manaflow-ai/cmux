@@ -17,8 +17,34 @@ final class WorkspacePaneShapeView: NSView {
     static let gap: CGFloat = 3
     static let cornerRadius: CGFloat = 4
     static let markSize: CGFloat = 12
-    /// The size pictures are asked at: a tile is at most the card's text column wide, at 2x.
-    static let pictureSize = CGSize(width: 640, height: 320)
+    /// Default Retina picture size for a workspace miniature tile when view bounds are not yet laid out (2x of wide card).
+    static let pictureSize = CGSize(width: 720, height: 360)
+
+    /// Target Retina pixel size for one pane tile at `scale`, capped at 960 px so memory stays bounded.
+    static func tilePictureSize(for frame: CGRect, scale: CGFloat) -> CGSize {
+        let dpi = max(scale, 1)
+        let width = min(960, max((frame.width * dpi).rounded(.up), min(720, (180 * dpi).rounded(.up))))
+        let height = min(960, max((frame.height * dpi).rounded(.up), (80 * dpi).rounded(.up)))
+        return CGSize(width: width, height: height)
+    }
+
+    /// Target Retina pixel sizes for each tab in `shape`, proportional to its tile frame and display scale.
+    static func pictureSizes(for shape: SidebarPaneShape, bounds: CGRect, scale: CGFloat) -> [TabID: CGSize] {
+        let layoutRect = bounds.width >= 1 && bounds.height >= 1
+            ? bounds.insetBy(dx: 0.5, dy: 0.5)
+            : CGRect(x: 0.5, y: 0.5, width: 359, height: max(1, height - 1))
+        var sizes: [TabID: CGSize] = [:]
+        for (frame, pane) in shape.frames(in: layoutRect, gap: gap) {
+            guard let tab = pane.tab else { continue }
+            let tile = tilePictureSize(for: frame, scale: scale)
+            if let existing = sizes[tab] {
+                sizes[tab] = CGSize(width: max(existing.width, tile.width), height: max(existing.height, tile.height))
+            } else {
+                sizes[tab] = tile
+            }
+        }
+        return sizes
+    }
 
     var shape: SidebarPaneShape? {
         didSet {
@@ -68,9 +94,11 @@ final class WorkspacePaneShapeView: NSView {
     /// show). The last pictures draw meanwhile.
     func refreshThumbnails() {
         guard let shape, thumbnails.provider != nil else { return stopRefreshing() }
+        let sizes = Self.pictureSizes(for: shape, bounds: bounds, scale: window?.backingScaleFactor ?? 2)
         for tab in shape.tabs {
+            let size = sizes[tab] ?? Self.pictureSize
             Task { [weak self, thumbnails] in  // task-owner: one bounded picture request; a closed card ignores it
-                if await thumbnails.refresh(tab, maxPixelSize: Self.pictureSize) { self?.needsDisplay = true }
+                if await thumbnails.refresh(tab, maxPixelSize: size) { self?.needsDisplay = true }
             }
         }
         // hover-timing: picture refresh cadence while the card shows, not a delay

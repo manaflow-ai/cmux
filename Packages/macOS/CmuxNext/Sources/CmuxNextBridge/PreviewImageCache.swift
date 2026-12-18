@@ -5,15 +5,26 @@ public import Foundation
 /// byte size (architecture.md section 4: 32 MB total): an image's decoded size, or
 /// the compressed size its owner gives for an image that decodes from data when drawn.
 public final class PreviewImageCache {
+    /// Crisp Retina JPEG quality for compressed preview cache entries (avoids dark-mode text ringing while staying ~15-20x smaller than raw bitmaps).
+    public nonisolated static let defaultJPEGQuality: Double = 0.9
+
+    private struct Stamp {
+        var owner: ObjectIdentifier
+        var generation: UInt64
+        var requestedSize: CGSize
+    }
+
     public let capacityBytes: Int
     public private(set) var totalBytes = 0
     private var images: [String: CGImage] = [:]
     /// What each image counts against `capacityBytes`.
     private var costs: [String: Int] = [:]
+    /// Optional content generation stamps for zero-capture reuse of unchanged live surfaces (e.g. terminals).
+    private var stamps: [String: Stamp] = [:]
     /// Least recently used first.
     private var order: [String] = []
     /// Encodes a picture this cache keeps compressed, wherever it is called (a test injects one it can hold).
-    public var encode: @Sendable (CGImage) async -> (data: Data, image: CGImage)? = { PreviewImageCache.compressed($0, quality: 0.8) }
+    public var encode: @Sendable (CGImage) async -> (data: Data, image: CGImage)? = { PreviewImageCache.compressed($0, quality: PreviewImageCache.defaultJPEGQuality) }
 
     public init(capacityBytes: Int = 32 << 20) {
         self.capacityBytes = capacityBytes
@@ -40,8 +51,22 @@ public final class PreviewImageCache {
         return image
     }
 
+    /// Returns `key`'s cached image when its owner and content generation are unchanged and the cached capture
+    /// already covers `targetSize`, skipping redundant GPU readback on repeated hovers or periodic card ticks.
+    public func stampedImage(for key: String, owner: ObjectIdentifier, generation: UInt64, covering targetSize: CGSize) -> CGImage? {
+        guard let stamp = stamps[key], stamp.owner == owner, stamp.generation == generation,
+              stamp.requestedSize.width >= targetSize.width - 0.5,
+              stamp.requestedSize.height >= targetSize.height - 0.5 else { return nil }
+        return image(for: key)
+    }
+
     public func insert(_ image: CGImage, for key: String) {
         insert(image, for: key, cost: Self.cost(image))
+    }
+
+    public func insert(_ image: CGImage, for key: String, owner: ObjectIdentifier, generation: UInt64, requestedSize: CGSize) {
+        insert(image, for: key)
+        if images[key] != nil { stamps[key] = Stamp(owner: owner, generation: generation, requestedSize: requestedSize) }
     }
 
     /// Keeps `image` at `cost` bytes: an image that decodes from compressed data when drawn (ImageIO, no cache)
@@ -60,6 +85,7 @@ public final class PreviewImageCache {
 
     public func remove(_ key: String) {
         guard images.removeValue(forKey: key) != nil else { return }
+        stamps.removeValue(forKey: key)
         totalBytes -= costs.removeValue(forKey: key) ?? 0
         order.removeAll { $0 == key }
     }

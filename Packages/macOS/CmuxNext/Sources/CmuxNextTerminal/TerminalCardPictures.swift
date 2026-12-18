@@ -15,7 +15,7 @@ public import CoreGraphics
 @MainActor
 public final class TerminalCardPictures {
     /// A kept picture's longest side, in pixels: a hover card's thumbnail at most.
-    public static let side: CGFloat = 640
+    public static let side: CGFloat = 960
 
     /// Keeps `image` as tab `key`'s picture.
     public typealias Save = @MainActor (_ key: String, _ image: CGImage) -> Void

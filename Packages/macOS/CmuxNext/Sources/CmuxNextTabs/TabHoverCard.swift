@@ -308,11 +308,17 @@ final class TabHoverCardController: HoverCardSource {
         coordinator.contentChanged(Self.targetID(id))
     }
 
+    /// Target Retina pixel size for the active tab hover card (uses the actual widened card width, not static `restWidth`).
+    static func thumbnailPixelSize(cardSize: CGSize, backingScale: CGFloat) -> CGSize {
+        let scale = max(backingScale, 1)
+        return CGSize(width: (cardSize.width * scale).rounded(.up), height: (cardSize.height * scale).rounded(.up))
+    }
+
     private func loadThumbnail(for id: TabID) {
-        guard thumbnails.image(for: id) == nil, let provider = previewProvider else { return }
-        thumbnailTask?.cancel()
         let scale = strip?.window?.backingScaleFactor ?? 2
-        let size = CGSize(width: TabHoverCardView.thumbnailSize.width * scale, height: TabHoverCardView.thumbnailSize.height * scale)
+        let size = Self.thumbnailPixelSize(cardSize: body?.currentThumbnailSize ?? TabHoverCardView.thumbnailSize, backingScale: scale)
+        guard thumbnails.needsUpgrade(for: id, targetPixelSize: size), let provider = previewProvider else { return }
+        thumbnailTask?.cancel()
         let target = Self.targetID(id)
         let asked = ContinuousClock.now
         thumbnailTask = Task { [weak self] in
@@ -321,7 +327,7 @@ final class TabHoverCardController: HoverCardSource {
             // No picture (a page still loading, one never captured): the placeholder stays, and the
             // next hover asks again.
             guard let image else { return }
-            self.thumbnails.insert(image, for: id)
+            self.thumbnails.insert(image, for: id, requestedSize: size)
             // It takes the placeholder's place in the same frame, so the card keeps its size; a picture
             // at hand is drawn at once, a slow one fades in.
             self.body?.setThumbnail(image, fades: ContinuousClock.now - asked > Self.instantPicture)

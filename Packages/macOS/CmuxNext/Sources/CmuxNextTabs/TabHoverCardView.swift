@@ -21,11 +21,12 @@ import QuartzCore
 /// under it are plain text on the title's leading edge.
 final class TabHoverCardView: NSView {
     private static var padding: CGFloat { HoverCardStyle.shared.padding }
-    static var thumbnailSize: CGSize {
-        // 16:10, inside a card as wide as a full tab.
-        let width = restWidth - 2 * padding
+    static var thumbnailSize: CGSize { thumbnailSize(cardWidth: restWidth) }
+    static func thumbnailSize(cardWidth: CGFloat) -> CGSize {
+        let width = max(1, cardWidth - 2 * padding)
         return CGSize(width: width, height: (width * 10 / 16).rounded())
     }
+    var currentThumbnailSize: CGSize { Self.thumbnailSize(cardWidth: max(cardWidth, Self.restWidth)) }
 
     /// The card's width with no long path: a tab at its widest.
     static var restWidth: CGFloat { Metrics.tabMaxWidth }
@@ -100,6 +101,8 @@ final class TabHoverCardView: NSView {
         thumbnail.layer?.cornerCurve = .continuous
         thumbnail.layer?.masksToBounds = true
         thumbnail.layer?.contentsGravity = .resizeAspectFill
+        thumbnail.layer?.minificationFilter = .trilinear
+        thumbnail.layer?.magnificationFilter = .linear
         placeholderIcon.imageScaling = .scaleProportionallyUpOrDown
         placeholderIcon.translatesAutoresizingMaskIntoConstraints = false
         thumbnail.addSubview(placeholderIcon)
@@ -263,10 +266,7 @@ final class TabHoverCardView: NSView {
         updateTitleWidth()
     }
 
-    /// 16:10 across the card inside its padding.
-    private static func thumbnailHeight(cardWidth: CGFloat) -> CGFloat {
-        ((cardWidth - 2 * padding) * 10 / 16).rounded()
-    }
+    private static func thumbnailHeight(cardWidth: CGFloat) -> CGFloat { thumbnailSize(cardWidth: cardWidth).height }
 
     /// The status line beside its dot: "Needs input · 40s · Opus 5.5" on one line when it fits, else the model whole on
     /// a second line, never a cut name ("Needs input · 40s · O…", the #64979 readback).
@@ -375,6 +375,7 @@ final class TabHoverCardView: NSView {
         performWithTheme {
             layer.backgroundColor = Palette.hoverFill.cgColor
         }
+        layer.contentsScale = window?.backingScaleFactor ?? 2
         layer.actions = landing ? ["contents": Motion.crossfadeAction] : nil
         Motion.hoverCards.transaction(landing ? .crossfade : nil) { layer.contents = image }
     }
