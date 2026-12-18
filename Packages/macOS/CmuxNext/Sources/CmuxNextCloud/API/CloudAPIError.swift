@@ -61,7 +61,7 @@ public enum CloudAPIError: Error, Sendable, Equatable, Codable, CustomStringConv
 
 extension CloudDaemon {
     /// `cmux_cloud_api`'s `Failure` JSON (`kind` and its fields) as the ``CloudAPIError`` case it names.
-    static func daemonFailure(_ error: [String: Any], call: String, baseURL: URL) -> CloudAPIError {
+    nonisolated static func daemonFailure(_ error: [String: Any], call: String, baseURL: URL) -> CloudAPIError {
         func text(_ name: String) -> String? { (error[name] as? String).flatMap { $0.isEmpty ? nil : $0 } }
         switch text("kind") {
         case "timed_out": return .timedOut(text("path") ?? "cloud.\(call)")
