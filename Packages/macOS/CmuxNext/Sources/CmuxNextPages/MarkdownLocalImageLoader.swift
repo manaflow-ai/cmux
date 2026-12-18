@@ -4,7 +4,8 @@ public import Foundation
 /// Serves local images referenced by a Markdown page (`__asset/<token>/<relative>` or
 /// `__asset/<token>/?path=<absolute>`), bounded to the open document's folder or user-chosen
 /// workspace roots after symlink resolution.
-public nonisolated enum MarkdownLocalImageLoader {
+public nonisolated struct MarkdownLocalImageLoader {
+    public nonisolated init() {}
     public static let imageTypes: [String: String] = [
         "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp",
         "svg": "image/svg+xml", "avif": "image/avif", "ico": "image/x-icon", "bmp": "image/bmp",

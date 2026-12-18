@@ -3,7 +3,8 @@ public import Foundation
 /// Resolves relative and local `file://` absolute link targets of a Markdown file off the main actor.
 /// Symlinks are resolved before every folder or workspace-root boundary check; absolute targets outside
 /// both boundaries are never stat'd ahead of time and are marked `outside` so following asks the host.
-public nonisolated enum MarkdownLinkResolution {
+public nonisolated struct MarkdownLinkResolution {
+    public nonisolated init() {}
     public enum TargetKind: String, Sendable, Equatable {
         case markdown
         case file
