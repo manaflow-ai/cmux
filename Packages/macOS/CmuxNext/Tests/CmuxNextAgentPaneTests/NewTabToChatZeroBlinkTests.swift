@@ -90,7 +90,7 @@ struct NewTabToChatZeroBlinkTests {
     }
 
     @Test func newTabThemeEventCarriesMatchingAgentPaneChatTheme() throws {
-        let tokens = ThemeTokens.default
+        let tokens = try Self.makeView(newTab: true).themeTokens
         let newTabEvent = try #require(AgentPageEvent.theme(tokens, surface: .newTabPage))
         let agentEvent = try #require(AgentPageEvent.theme(tokens, surface: .agentPane))
 
