@@ -16,12 +16,10 @@ use serde_json::{Value, json};
 pub(crate) mod ask_gate;
 
 pub(super) const NAME: &str = "wrap_up";
-/// What every chat with the tool is told: when to call it and how.
-pub(super) const STEER: &str = "Skip the recap for short answers or plain conversation. \
-After changes or multi-step work, end your answer with a brief recap of results and gaps. \
-Call wrap_up as your last step only when a \
-decision waits on the person (ask and actions) or after a correction or a failed then working \
-command (learned); its recap is one line and is not shown. Then end the turn.";
+/// What every chat with the tool is told: optional capability only, never a workflow mandate.
+pub(super) const STEER: &str = "Optional: use wrap_up only when already genuinely blocked on a \
+user-only decision (ask and actions)—never invent questions, recaps, or permission prompts, and \
+defer to user instructions and native question tools; its recap is one line and is not shown.";
 /// The most answers the box draws.
 const MAX_ACTIONS: usize = 2;
 /// The longest answer a button takes.
@@ -43,14 +41,14 @@ pub(crate) use crate::memory_inbox::{
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "Ask the person one decision under your answer. An answer button sends the person's next message; a {label, run} answer runs cmux customize try, keep, revert or go.",
+        "description": "Optional: render a non-blocking choice card under your reply only when already blocked on a user decision. Buttons send the next message or run cmux customize.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "recap": {"type": "string", "description": format!("One line on the turn, not shown: the recap goes in your answer; at most {MAX_RECAP} characters (trimmed above {RECAP_CEILING}).")},
+                "recap": {"type": "string", "description": format!("One-line summary, not shown in the card; at most {MAX_RECAP} characters (trimmed above {RECAP_CEILING}).")},
                 "ask": {"type": "string", "description": format!("Only a decision the person must make, at most {MAX_ASK} characters. Never ask them to click or switch tabs: focus or capture it yourself. An unanswered one still waits: do not ask it again.")},
                 "actions": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "object", "properties": {"label": {"type": "string"}, "run": {"type": "object", "properties": {"customize": {"type": "string", "enum": ["try", "keep", "revert", "go"]}, "target": {"type": "string", "description": "pr:N, branch:B, sha:S, dir:PATH or a profile; go: the pr:N tried on."}, "minutes": {"type": "integer", "description": "How long it stays on, 1 to 240."}}, "required": ["customize"]}}, "required": ["run"]}]}, "description": format!("With ask, up to {MAX_ACTIONS} buttons of at most {MAX_ACTION} characters, preferred first (default Yes, Not now). After a customization, {{customize: \"try\", target: \"pr:123\", minutes: 15}} tries it on (the card then offers Keep and Revert, and Go for a pr:N: merge-ready at the head seen); or customize keep or revert.")},
-                "learned": {"type": "array", "items": {"type": "string"}, "description": format!("After a correction or a failed then working command: up to {MAX_LEARNED} one-line project facts to accept, at most {MAX_FACT} characters each.")}
+                "learned": {"type": "array", "items": {"type": "string"}, "description": format!("Optional, after a user correction: up to {MAX_LEARNED} one-line project facts, at most {MAX_FACT} characters each.")}
             },
             "required": ["recap"]
         }

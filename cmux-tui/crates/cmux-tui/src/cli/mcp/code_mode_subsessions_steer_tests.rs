@@ -9,6 +9,7 @@ fn the_exec_description_names_parallel_subsessions_only_where_present() {
     assert!(text.contains("cmux.subsessions_start_session"), "{text}");
     assert!(text.contains("Promise.all"), "{text}");
     assert!(text.contains("automatically reports back"), "{text}");
+    assert!(text.contains("native subagents"), "{text}");
     let without = descriptors(&[json!({"name": "pane_split"})], false);
     assert!(!without[0]["description"].as_str().unwrap().contains("subsessions_start_session"));
 }

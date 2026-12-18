@@ -414,7 +414,9 @@ async fn mcp_instructions(server: &str, session_env: &str) -> String {
 #[tokio::test]
 async fn the_session_servers_say_when_to_start_and_when_to_suggest() {
     let sub = mcp_instructions("subsession-mcp", acpmux::subsession_mcp::SESSION_ENV).await;
-    assert!(sub.contains("start_session only when the user asked"), "{sub}");
+    assert!(sub.contains("start_session starts a child cmux agent session"), "{sub}");
+    assert!(!sub.contains("only when the user asked"), "{sub}");
+    assert!(!sub.contains("otherwise offer"), "{sub}");
     for tool in [
         "workspace_open_url",
         "notification_create",
@@ -426,4 +428,6 @@ async fn the_session_servers_say_when_to_start_and_when_to_suggest() {
     }
     let offers = mcp_instructions("offer-mcp", acpmux::offer_mcp::SESSION_ENV).await;
     assert!(offers.contains("offer_session") && offers.contains("suggest_tasks"), "{offers}");
+    assert!(!offers.contains("instead of doing it inline"), "{offers}");
+    assert!(!offers.contains("only when the user asked"), "{offers}");
 }

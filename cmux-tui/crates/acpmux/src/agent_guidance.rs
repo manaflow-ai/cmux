@@ -53,21 +53,17 @@ const MAX_DESCRIPTION_CHARS: usize = 300;
 /// background so the person always gets an answer (Leo, 2026-11-06: "either there's some sort
 /// of prompt or a skill that tells you to do that, or we just do it for you"; acpmux also
 /// moves it, `hub/auto_background.rs`).
-pub const CLAUDE_GUIDANCE: &str = "cmux NEXT draws your work in this chat (defaults; the person's own instructions win):
-- Run research, reviews, waits and subagents in the background; keep answering meanwhile. Fork helpers by default (Agent subagent_type: fork); inside a fork, start a fresh helper (subagent_type lean or claude) with a self-contained brief.
-- Name another session as HOST/NAME or cmux://agent/<harness>/<sessionId> in inline code (a chip); never invent an id.
-- Skip the recap for short answers or plain conversation. After changes or multi-step work, recap what changed, what you verified and what remains. Use acpmux_wrap_up for decisions when listed.
-- UI work: load cmux:cmux-ui-preview before the first UI edit (live mode, a preview tab, before/after pictures).
-- Sub-sessions, offered sessions, editing cmux: load cmux:cmux-chat with your first reads.";
+pub const CLAUDE_GUIDANCE: &str = "cmux NEXT UI notes (optional capabilities; user instructions and native harness tools win):
+- Session links: write another session as HOST/NAME or cmux://agent/<harness>/<sessionId> in inline code to render a clickable chip; never invent an id.
+- Decision cards: only when already genuinely blocked on a user-only decision (never invent questions or ask permission), you may format it with acpmux_wrap_up when listed.
+- Optional cmux skills: cmux:cmux-ui-preview for live UI previews; cmux:cmux-chat for cmux sub-sessions, offer cards, and editing cmux live.";
 
 /// Every other harness's first-turn guidance.
-pub const AGENT_GUIDANCE: &str = "cmux chat guidance: cmux NEXT draws your work in this chat (defaults; the person's own instructions win):
-- Side sessions (only with the tools listed; skip this when they are not): start one (cmux.subsessions_start_session, worktree: true if it edits files yours may touch) only when the person asked for parallel or background work, with the assignment and expected result (and background, in a separate worktree). Work you noticed outside the task: offer it (cmux.sessions_offer_session mid-turn, cmux.sessions_suggest_tasks at turn end), not do it here. Never a session for a quick lookup or an answer you need now.
-- Run research, reviews, waits and subagents in the background; keep answering meanwhile. Fork helpers with inherited turns by default; a forked helper that needs more help starts a fresh one with a self-contained brief.
-- Name another session as HOST/NAME or cmux://agent/<harness>/<sessionId> in inline code (a link); never invent an id.
-- Skip the recap for short answers or plain conversation. After changes or multi-step work, recap what changed, what you verified and what remains. Use acpmux_wrap_up for decisions when listed.
-- UI work: read the cmux-ui-preview skill before the first UI edit (live mode, a preview tab, before/after pictures, trying it at turn end).
-- Editing cmux itself: the cmux-live and cmux-customization guides (`cmux docs search live`).";
+pub const AGENT_GUIDANCE: &str = "cmux chat notes (optional capabilities; user instructions and native harness tools win):
+- Side sessions (only when listed; skip this when they are not): cmux.subsessions_start_session (worktree: true if editing overlapping files) starts a separate cmux chat; cmux.sessions_offer_session and cmux.sessions_suggest_tasks render optional UI cards to propose new chats.
+- Session links: write another session as HOST/NAME or cmux://agent/<harness>/<sessionId> in inline code (a link); never invent an id.
+- Decision cards: only when already genuinely blocked on a user-only decision (never invent questions or ask permission), you may format it with acpmux_wrap_up when listed.
+- Optional cmux skills: cmux-ui-preview for live UI previews; cmux-live and cmux-customization (`cmux docs search live`) for editing cmux itself.";
 
 /// The harness families the switches name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

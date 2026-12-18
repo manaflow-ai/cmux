@@ -8,11 +8,11 @@ fn skill(root: &Path, dir: &str, text: &str) {
 #[test]
 fn families_get_their_own_guidance() {
     let on = Switches { claude: true, codex: true, other: true, user_skills: true };
-    // Claude Code: the rules a cut skill listing would hide, then the skill for the rest.
+    // Claude Code: concise optional cmux UI capability notes without behavioral overstepping.
     let claude = first_turn_text(Family::Claude, &on, &[]).unwrap();
-    assert!(claude.contains("cmux:cmux-chat") && claude.contains("first reads"), "{claude}");
-    for rule in ["background", "HOST/NAME", "recap", "acpmux_wrap_up", "cmux:cmux-ui-preview"] {
-        assert!(claude.contains(rule), "{rule} missing: {claude}");
+    assert!(claude.contains("cmux:cmux-chat"), "{claude}");
+    for note in ["HOST/NAME", "acpmux_wrap_up", "cmux:cmux-ui-preview"] {
+        assert!(claude.contains(note), "{note} missing: {claude}");
     }
     assert!(claude.len() < AGENT_GUIDANCE.len(), "stays under Codex's: {} bytes", claude.len());
     let codex = first_turn_text(Family::Codex, &on, &[]).unwrap();
@@ -20,15 +20,24 @@ fn families_get_their_own_guidance() {
         "cmux.subsessions_start_session",
         "cmux.sessions_offer_session",
         "cmux.sessions_suggest_tasks",
-        "recap",
+        "acpmux_wrap_up",
         "inline code",
     ] {
         assert!(codex.contains(tool), "{tool} missing: {codex}");
     }
-    // A quick lookup may run a command even when the answer is just a branch name.
+    // Built-in chat notes stay purely factual: no forced recaps, no workflow overrides.
     for text in [&claude, &codex] {
-        assert!(text.contains("Skip the recap for short answers"), "{text}");
-        assert!(text.contains("After changes or multi-step work"), "{text}");
+        assert!(text.contains("genuinely blocked on a user-only decision"), "{text}");
+        assert!(text.contains("never invent questions"), "{text}");
+        for overstep in [
+            "recap",
+            "only when the person asked",
+            "not do it here",
+            "Fork helpers",
+            "Run research, reviews",
+        ] {
+            assert!(!text.contains(overstep), "{overstep} leaked: {text}");
+        }
     }
     // cmux shows no agent to-do list, so no guidance asks for one.
     for text in [&claude, &codex] {

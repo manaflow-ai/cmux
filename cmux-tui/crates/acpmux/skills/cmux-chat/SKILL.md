@@ -1,38 +1,31 @@
 ---
 name: cmux-chat
-description: "How a cmux chat shows your work: side and offered sessions, session links, the closing recap, editing cmux live. Load with your first reads when a task may start a session or change files."
+description: "Optional cmux chat UI capabilities: side and offered sessions, session links, decision cards, editing cmux live."
 ---
 
 # Working in a cmux chat
 
-cmux NEXT draws your chat as a pane: your sub-sessions in a
-tray under the chat, session links as chips, offers as cards. These rules say when to
-use each. They are cmux's defaults; the person's own instructions win.
+cmux NEXT draws your chat as a pane: sub-sessions in a tray under the chat, session links
+as chips, offers as cards. These are optional cmux UI capabilities; user instructions and
+native harness tools always win.
 
-## Side sessions, sub-sessions and subagents
+## Side sessions, sub-sessions and offer cards
 
 These tools exist only when cmux lists them (the person can turn sub-sessions off, and a
-chat outside the cmux app shows no offers); skip what you do not have.
+chat outside the cmux app shows no offers); skip what you do not have. Use your harness's
+native subagents whenever you prefer.
 
-A sub-session is a new agent chat the person can open, steer and stop. Use one only for
-work with its own result (a branch, a PR, a separate investigation) that can run while
-you go on, never for a step you need the answer to right now: do that yourself or in your
-harness's own subagent, whose result comes back to you. Fork it by default (Claude Code
-Agent with `subagent_type: "fork"`, Codex with inherited turns). Claude Code refuses a
-fork inside a fork, so a forked helper that needs help starts a fresh one
-(`subagent_type` `lean` or `claude`) with a self-contained brief.
+A cmux sub-session is a separate agent chat the person can open, steer, and stop:
 
-- `start_session` (`cmux.subsessions_start_session` in cmux_exec): starts a child now. Use it when the person
-  asked for parallel or background work. Pass `worktree: true` when it edits files that
-  yours may also touch. A child normally forks your chat. Give it the assignment and
-  expected result. Include the context it needs for a separate worktree or a fresh session. Read results with `wait_for_sessions` or `get_session`; steer with
-  `send_message`.
-- `offer_session` (`cmux.sessions_offer_session`): one suggestion mid-turn for work you noticed
-  outside the task (a bug, a cleanup). The person starts it or not; do not do that work here.
-- `suggest_tasks` (`cmux.sessions_suggest_tasks`): at the end of a turn, a few follow-ups
-  (usually 2 to 5) the person may want, drawn as one card.
-- Not for: quick lookups, a handful of tool calls, or pieces of one change. Never start a
-  session the person did not ask for; offer it instead.
+- `start_session` (`cmux.subsessions_start_session` in cmux_exec): starts a child cmux
+  chat. Pass `worktree: true` when it edits files that yours may also touch. A child
+  normally forks your chat; include full context for a separate worktree or a fresh
+  session (`fork: false`). Children report back automatically on completion; read results
+  with `wait_for_sessions` or `get_session`, and steer with `send_message`.
+- `offer_session` (`cmux.sessions_offer_session`): optional mid-turn card proposing a
+  separate chat for independent follow-up work.
+- `suggest_tasks` (`cmux.sessions_suggest_tasks`): optional turn-end card proposing a few
+  follow-ups (usually 2 to 5) that can be launched in separate chats.
 - To show a session's chat, `app_agent_open` (server `cmux`) with its sessionId.
 
 ## Linking sessions
@@ -40,25 +33,19 @@ fork inside a fork, so a forked helper that needs help starts a fresh one
 When you mention another session (one you started, one that messaged you, one in a PR
 footer), write a reference cmux turns into a clickable chip, in inline code:
 
-- its `HOST/NAME`, as `list_sessions` or `cmux agent ls` shows it (`huge-blue/tests`), or
+- its `HOST/NAME`, as `list_sessions` or `cmux agent ls` shows it (`host/session`), or
 - its agent link: `cmux://agent/<harness>/<sessionId>` or the
   `https://cmux.com/deeplink/agent?...` link a PR footer carries.
 
 Never invent an id. A name you only guessed stays plain text.
 
-## Closing recap
+## Decision cards (`acpmux_wrap_up`)
 
-End every turn that changed files, ran commands or finished multi-step work with a
-short recap, the last thing you write:
-
-- what is now true or changed, in two or three sentences;
-- what you verified and how, and what is not done or not verified;
-- the one decision the person must make next, if any, as a single question.
-
-Skip it for a short answer or plain conversation. Do not restate the plan or the diff.
-Write the recap in your answer: the chat does not draw a wrap-up's recap. When the cmux tools
-list `acpmux_wrap_up` and a decision waits on the person, pass the question to it as `ask` (it
-draws the question box under your answer).
+`acpmux_wrap_up` is optional UI formatting for when you are already genuinely blocked on a
+user-only decision at the end of a turn: pass the question as `ask` (with optional
+`actions`) to render a clickable, non-blocking choice card under your reply. Never invent
+questions, force closing recaps, pause when you can proceed on your own, or ask permission
+for routine work; defer to user instructions and your harness's native question tools.
 
 ## Asking for a connection
 

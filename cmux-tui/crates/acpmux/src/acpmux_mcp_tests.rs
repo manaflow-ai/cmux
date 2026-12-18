@@ -1373,8 +1373,8 @@ fn github_status_is_listed_with_its_instruction() {
     assert!(crate::mcp_hint::names(&all).any(|n| n == crate::github_status::TOOL));
     let text = instructions(&all).unwrap();
     assert!(text.contains("call github_status"), "{text}");
-    assert!(text.contains("bg_start"), "{text}");
-    assert!(text.contains("as one batch of independent tool calls"), "{text}");
+    assert!(text.contains("bg_start") && text.contains("native background tools"), "{text}");
+    assert!(!text.contains("as one batch") && !text.contains("not your own background shell"), "{text}");
     let scoped = allowed(all.clone(), Some("acpmux_github_status"));
     assert_eq!(crate::mcp_hint::names(&scoped).collect::<Vec<_>>(), ["github_status"]);
     assert_eq!(instructions(&scoped).unwrap(), crate::github_status::STEER);
@@ -1389,7 +1389,7 @@ fn wrap_up_is_listed_with_its_instruction() {
     let all = tools_with_artifacts(false);
     assert!(crate::mcp_hint::names(&all).any(|n| n == "wrap_up"));
     let text = instructions(&all).unwrap();
-    assert!(text.contains("wrap_up as your last step only when a decision waits"), "{text}");
+    assert!(text.contains("use wrap_up only when already genuinely blocked"), "{text}");
     let chief = allowed(all, Some(crate::agent_tools::CHIEF_TURN_TOOLS));
     assert!(!crate::mcp_hint::names(&chief).any(|n| n == "wrap_up"));
 }
