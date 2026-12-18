@@ -18,8 +18,8 @@ Two engines run a turn (`OPTCHAT_CHIEF_ENGINE`):
   output resent verbatim and tool results capped at CAP.
 - `acpmux` (default): the Chief on local ACP only. Each turn is a fresh
   acpmux session of the Chief's harness, named `optchat-<home id>-<first
-  id>`, and each summary is one too (see [Harnesses and cache
-  layout](#harnesses-and-cache-layout)); no Messages API is called. The
+  id>`. Summaries normally use a session too. The Morph Ultra text route
+  below sends the memory request directly to the configured provider. The
   harness is one setting (`OPTCHAT_CHIEF_HARNESS`). By default it is
   acpmux's own Claude Code adapter (`claude_stdio`) running `claude`, the
   user's own login. claude-sr (the subrouter pool) only when set; codex
@@ -1092,6 +1092,34 @@ written (55%) with the session key alone. The compactor keeps its
 
 ## Compactor routes
 
+### OpenCode with Morph Ultra
+
+When the compactor uses the standard `opencode acp` harness with
+`morph-ultra/morph-dsv41flash`, its `-1017` variant, or
+`morph-ultra/morph-kimik31`, Chief can send text summaries and its startup
+probe directly to that provider. The request contains the compaction
+instructions, the full memory view selected for the node, the input and
+any size correction. It opens no agent session and offers no tools.
+Turns, image descriptions, reaction classification and memory reviews keep
+their existing routes.
+
+This requires an explicit model and a literal HTTPS OpenAI-compatible
+provider in the user's global `opencode/opencode.json` under the XDG config
+directory. Chief reads the endpoint and key together, forwards configured
+`X-` headers, and refuses redirects. Custom launchers, configuration
+overrides, model remapping, alternate harnesses and unsupported settings
+keep using OpenCode. An HTTP failure follows the normal memory retry policy
+without sending the request through a second transport.
+
+Within a Chief, concurrent text calls share each model's input and output
+budget. A request reserves an estimate and then charges actual uncached
+input and output. When the provider throttles calls, workers share its
+retry delay and one request checks for recovery. The `node` trace records
+`transport` as `chat.completions`, with token counts summed across size
+retries.
+
+### Claude and other routes
+
 The team subrouter serves Claude Code clients: a raw Messages API call for a
 Claude model gets `429 rate_limit_error` every time (checked live on
 2026-10-04), so a compactor that calls the API there builds no node that
@@ -1100,7 +1128,7 @@ waits at most 1 s on compaction, see Deviations from the spec). The route is
 acpmux unless `OPTCHAT_COMPACTOR=api`:
 
 - `acpmux` (default):
-  each node is built in its own acpmux session of `OPTCHAT_COMPACTOR_HARNESS`
+  on the Claude route, each node is built in its own acpmux session of `OPTCHAT_COMPACTOR_HARNESS`
   (claude-sr), as `mux/host/src/compactor.ts` does. The session runs with the
   `deny-all` policy and the compactor's own acpmux presets
   (`optchat-compact-<home id>-slot-<k>`, one per slot), which it requires: when acpmux refuses the

@@ -1676,13 +1676,6 @@ fn start(
             let effort = compactor_effort
                 .clone()
                 .or_else(|| crate::compactor::compactor_effort(compactor_family));
-            let text = format!(
-                "{} at effort {} in deny-all {compactor_harness} sessions through acpmux",
-                compactor_model
-                    .as_deref()
-                    .unwrap_or("the harness's default model"),
-                effort.as_deref().unwrap_or("default")
-            );
             let fallback = config
                 .fallback_model
                 .as_deref()
@@ -1706,6 +1699,16 @@ fn start(
                 .with_model_fallback(env("OPTCHAT_CHIEF_MODEL"))
                 .with_warm(crate::compactor::WARM_SESSIONS)
                 .shared();
+            let text = match main.direct_compactor_model() {
+                Some(id) => format!("{id} via OpenCode's configured chat completions endpoint"),
+                None => format!(
+                    "{} at effort {} in deny-all {compactor_harness} sessions through acpmux",
+                    compactor_model
+                        .as_deref()
+                        .unwrap_or("the harness's default model"),
+                    effort.as_deref().unwrap_or("default")
+                ),
+            };
             // Memory compaction, image descriptions, reaction classification,
             // and the nightly memory review all follow the turns' harness:
             // `main` serves its own route, another route's compactor is built
