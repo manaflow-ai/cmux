@@ -42,11 +42,13 @@ impl Hub {
                 tracing::error!("late answer could not inspect the current turn: {error}");
                 return;
             }
-        }
-            || session.read_meta(|m| {
-                m.last_turn.as_ref().and_then(|t| t.get("status")).and_then(Value::as_str)
-                    != Some("failed")
-            });
+        } || session.read_meta(|m| {
+            m.last_turn
+                .as_ref()
+                .and_then(|t| t.get("status"))
+                .and_then(Value::as_str)
+                != Some("failed")
+        });
         if later {
             return;
         }
@@ -58,7 +60,11 @@ impl Hub {
             "turn_end",
             json!({"stopReason": stop, "turnId": id, "turnSeq": seq}),
         );
-        let status = if stop.as_str() == Some("cancelled") { "cancelled" } else { "completed" };
+        let status = if stop.as_str() == Some("cancelled") {
+            "cancelled"
+        } else {
+            "completed"
+        };
         self.append_stamped_turn_result(session, json!({"status": status, "stopReason": stop, "detail": "late_answer", "turnSeq": seq, "turnId": id, "promptId": failed.get("promptId"), "trigger": failed.get("trigger")}));
         self.save_meta(session);
     }
