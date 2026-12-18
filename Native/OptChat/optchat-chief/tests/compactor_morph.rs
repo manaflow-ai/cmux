@@ -2,9 +2,9 @@
 //! its configured text endpoint is unavailable.
 mod common;
 
-use common::{FakeAgents, default_script, slots};
+use common::{default_script, slots};
 use optchat_chief::acpmux::{Acpmux, AgentEvent, AgentPort, Family};
-use optchat_chief::compactor::{AcpmuxCompactor, compactor_spec};
+use optchat_chief::compactor::AcpmuxCompactor;
 use optchat_chief::paths::Paths;
 use serde_json::json;
 
@@ -75,9 +75,9 @@ fn run_probe(real: bool) {
     }
 
     let dir = tempfile::tempdir().unwrap();
-    let agents = FakeAgents::new(default_script());
+    let agents = common::FakeAgents::new(default_script());
     let home = dir.path();
-    let mut spec = compactor_spec(
+    let mut spec = optchat_chief::compactor::compactor_spec(
         &Paths::new(home),
         home,
         "opencode",

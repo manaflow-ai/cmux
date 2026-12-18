@@ -1,15 +1,15 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::Path;
-use std::sync::{Arc, mpsc::Sender};
+use std::sync::Arc;
 use std::thread;
 
 use cmux_chief::acp::AcpmuxEvent;
-use optchat_host::{CompactPrompt, Config, Kind, OptChat, SystemClock, probe};
+use optchat_host::{CompactPrompt, Config, Kind, OptChat, SystemClock};
 
 use super::*;
 use crate::acpmux::{AgentPort, SessionSpec, TurnSignal};
-use crate::compactor::{Slots, compactor_spec};
+use crate::compactor::Slots;
 use crate::paths::Paths;
 use crate::trace::Trace;
 
@@ -33,7 +33,7 @@ impl AgentPort for Catalog {
         _: &str,
         _: Vec<Value>,
         _: &str,
-        _: Sender<TurnSignal>,
+        _: std::sync::mpsc::Sender<TurnSignal>,
     ) -> Result<(), String> {
         unreachable!()
     }
@@ -73,7 +73,7 @@ fn server(
 ) -> (Arc<AcpmuxCompactor>, thread::JoinHandle<Vec<Value>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    let spec = compactor_spec(
+    let spec = crate::compactor::compactor_spec(
         &Paths::new(home),
         home,
         "opencode",
@@ -156,7 +156,8 @@ fn probe_leaf_size_retry_and_merge_use_only_the_compaction_contract() {
         ],
     );
     let system = crate::prompt::compactor_system_text();
-    assert_eq!(probe(model.as_ref(), &system).unwrap(), "user: ping");
+    let ping = optchat_host::probe(model.as_ref(), &system).unwrap();
+    assert_eq!(ping, "user: ping");
     let config = Config {
         prompt: CompactPrompt::Custom(system.clone()),
         ..Config::default()
@@ -202,16 +203,8 @@ fn probe_leaf_size_retry_and_merge_use_only_the_compaction_contract() {
     assert!(!input(2).contains(&"界".repeat(200)));
     assert!(input(3).contains("merge lines"));
     assert!(input(3).contains(leaf));
-    assert!(
-        model
-            .morph
-            .as_ref()
-            .unwrap()
-            .nodes
-            .lock()
-            .unwrap()
-            .is_empty()
-    );
+    let morph = model.morph.as_ref().unwrap();
+    assert!(morph.nodes.lock().unwrap().is_empty());
     let events = traces(dir.path());
     let nodes: Vec<_> = events.iter().filter(|v| v["ev"] == "node").collect();
     assert_eq!(nodes.len(), 3);
@@ -236,7 +229,7 @@ fn rate_limit_is_returned_once_without_an_agent_retry_or_a_leaked_body() {
             json!({"detail": "private upstream detail"}),
         )],
     );
-    let error = probe(model.as_ref(), "system").unwrap_err();
+    let error = optchat_host::probe(model.as_ref(), "system").unwrap_err();
     assert_eq!(
         crate::host::probe_retry_wait(&error.message, 0),
         Some(Duration::from_secs(17))
@@ -245,16 +238,10 @@ fn rate_limit_is_returned_once_without_an_agent_retry_or_a_leaked_body() {
     assert_eq!(handle.join().unwrap().len(), 1);
     let events = traces(dir.path());
     assert!(!format!("{events:?}").contains("private upstream detail"));
-    assert!(
-        events
-            .iter()
-            .any(|v| v["status"] == 429 && v["retry_after_s"] == 17)
-    );
-    assert!(
-        events
-            .iter()
-            .any(|v| v["node"] == "probe" && v["ok"] == false)
-    );
+    let throttle = events.iter().find(|v| v["status"] == 429).unwrap();
+    assert_eq!(throttle["retry_after_s"], 17);
+    let probe = events.iter().find(|v| v["node"] == "probe").unwrap();
+    assert_eq!(probe["ok"], false);
 }
 
 #[test]
@@ -278,7 +265,7 @@ fn never_store_reasoning_tool_calls_or_partial_summaries() {
 #[test]
 fn nonstandard_harness_or_explicit_effort_stays_on_the_agent() {
     let dir = tempfile::tempdir().unwrap();
-    let spec = compactor_spec(
+    let spec = crate::compactor::compactor_spec(
         &Paths::new(dir.path()),
         dir.path(),
         "opencode",
@@ -329,7 +316,7 @@ fn long_limits_park_nodes_and_shared_waits_make_no_second_request() {
         vec![("429 Too Many Requests\r\nRetry-After: 1800", json!({}))],
     );
     for _ in 0..2 {
-        let error = probe(model.as_ref(), "system").unwrap_err();
+        let error = optchat_host::probe(model.as_ref(), "system").unwrap_err();
         assert!(
             optchat_host::capacity_wait(&error.message).unwrap() > optchat_host::MAX_RETRY_WAIT
         );
@@ -392,12 +379,12 @@ fn oversized_errors_keep_the_input_without_disclosing_provider_text() {
         assert!(built.stand_in && built.oversized.is_some());
         assert!(built.text.contains("UNIT-36"));
     }
-    let err = probe(model.as_ref(), "system").unwrap_err();
+    let err = optchat_host::probe(model.as_ref(), "system").unwrap_err();
     assert!(!optchat_host::oversized_request(&err.message));
     let notice = crate::host::probe_notice(CompactRoute::Acpmux, &err.message).unwrap();
     assert!(notice.contains("OpenCode provider"));
     assert!(!notice.contains("Claude"));
-    let err = probe(model.as_ref(), "system").unwrap_err();
+    let err = optchat_host::probe(model.as_ref(), "system").unwrap_err();
     assert!(crate::host::probe_retry_wait(&err.message, 0).is_some());
     assert_eq!(handle.join().unwrap().len(), 4);
     assert!(!format!("{:?}", traces(dir.path())).contains("private"));
