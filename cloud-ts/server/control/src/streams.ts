@@ -4,7 +4,7 @@
 // plane itself (an HTTP route reads or writes it through a StreamEnd).
 
 import type { Ext, MachineInfo, Principal } from "@cloud-ts/protocol";
-import { StreamEnd, getChan, randomChan, setChan, streamParse } from "@cloud-ts/protocol/ext/index";
+import { STREAM_WINDOW, StreamEnd, getChan, randomChan, setChan, streamParse } from "@cloud-ts/protocol/ext/index";
 import { visibleTo } from "./control.ts";
 import type { FeatureCtx, LiveClient } from "./features/types.ts";
 
@@ -19,6 +19,42 @@ export type LocalStream = {
   closed: Promise<Record<string, unknown>>;
   close(): void;
 };
+
+/** A local channel's HTTP response body, granting byte credit as the client reads. */
+export function localStreamBody(stream: LocalStream): ReadableStream<Uint8Array> {
+  let pending = 0;
+  let ctl!: ReadableStreamDefaultController<Uint8Array>;
+  const ack = () => {
+    if (pending && (ctl.desiredSize ?? 0) > 0) {
+      stream.end.consume(pending);
+      pending = 0;
+    }
+  };
+  return new ReadableStream<Uint8Array>(
+    {
+      start(c) {
+        ctl = c;
+        stream.end.onData(
+          (d) => {
+            c.enqueue(new Uint8Array(d));
+            pending += d.length;
+            ack();
+          },
+          () => {
+            c.close();
+            stream.close();
+          },
+        );
+        void stream.closed.then((b) => {
+          if (typeof b.error === "string") c.error(new Error(b.error));
+        });
+      },
+      pull: ack,
+      cancel: () => stream.close(),
+    },
+    new ByteLengthQueuingStrategy({ highWaterMark: STREAM_WINDOW / 2 }),
+  );
+}
 
 /** The machine a principal may use, resumed when it is paused. Null: no such machine for them. */
 export async function machineFor(ctx: FeatureCtx, id: string, p: Principal | null): Promise<MachineInfo | null> {
