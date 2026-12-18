@@ -1495,6 +1495,13 @@
   flex-wrap: wrap;
   gap: var(--look-px-6);
 }
+/* The changelog is the title block's quiet text action. When the title wraps on a narrow card,
+   keep its ink on the same column as the title and status instead of carrying the standard button
+   inset into the second line. Its hover fill still covers the whole action. */
+:root[data-settings-look="refined"] .settings .update-hero-title .update-changelog {
+  padding-inline: 0;
+}
+
 
 :root[data-settings-look="refined"] .settings .ver-pill {
   display: inline-flex;
