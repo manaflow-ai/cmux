@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50224951495",
+  "recorded_at": "2026-12-18T04:43:29Z",
+  "reason": "cmux-tui b61b0b83c2cc changes the image's cmux-tui (pinned eee9330ae71e)",
+  "dry_run": false,
+  "cmux_tui": "b61b0b83c2cc11c63546772a526271be5c9f8940",
+  "fixes": [
+    {
+      "sha": "255db2aef2e0160682d3bab284250fdbbd162cd4",
+      "mergedAt": "2026-12-17T20:06:16-08:00",
+      "subject": "perf(chief): compact Morph text directly, probe input 28,290 → 962 tokens (#86388)"
+    },
+    {
+      "sha": "01a7664a70e4444b018a5a2c5d60cb283d26fbf9",
+      "mergedAt": "2026-12-17T20:06:03-08:00",
+      "subject": "fix(antigravity): wire subagent transcripts, run_workflow card, and send_message UI (#85628)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T04:43:29Z",
+    "snapshot_id": "sh-5acf0c5630604f83ba478367e2e48ff1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50224951495): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c19bf371af2bb954d87b5e230bd0b75f931ac55c",
+    "image": "cloud-native-auto-b61b0b83-50224951495-1",
+    "revision": "ci-50224951495-1",
+    "at": "2026-12-18T04:43:29Z"
+  },
+  "rolled_back": false
+}
