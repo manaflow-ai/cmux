@@ -350,19 +350,7 @@ struct Pending {
     /// Requests whose client cancelled them (`request_cancel.rs`): their answers, which may
     /// still come, are dropped on purpose and logged, never taken as orphans.
     cancelled: crate::request_cancel::Cancelled,
-}
-
-impl Pending {
-    /// The waiter of answer `id`; None when nobody waits, and a cancelled request's late answer
-    /// is then dropped and logged.
-    fn take(&mut self, id: &Id) -> Option<oneshot::Sender<Result<Value, RpcError>>> {
-        let k = key(id);
-        let tx = self.map.remove(&k);
-        if tx.is_none() {
-            self.cancelled.take_late(&k, "agent");
-        }
-        tx
-    }
+    order: requests::AnswerOrder,
 }
 
 /// Where a cancelled request's `$/cancel_request` goes: the ACP agent's stdin, or its host.
@@ -652,6 +640,7 @@ pub struct ChildAgent {
     /// Set once acpmux ends the agent on purpose (MDM's off, `end_managed_full_access`): its
     /// turn's end leaves the chat idle and no failover runs its prompt again (review 3 of #26034).
     ended_on_purpose: std::sync::atomic::AtomicBool,
+    pub(crate) answer_writes: std::sync::Mutex<[u64; 3]>,
     /// The question preview format its command was pinned to, for a direct
     /// start (a host's is recorded where the host starts, `hub/hosts.rs`).
     pub preview_format: Option<crate::questions::PreviewFormat>,
@@ -688,6 +677,7 @@ struct CodexLink {
     /// Held from a translator call until its lines are queued for stdin, so
     /// the reader and writers send them in the translator's order.
     order: Mutex<()>,
+    to_hub: Mutex<()>,
 }
 
 /// A started agent's process (or, in the simulation, its in-process stand-in) and its pipes:
@@ -950,6 +940,7 @@ impl ChildAgent {
             tr: crate::codex_app_server::translator_for_person(codex_for_person),
             inbound: inbound.clone(),
             order: Mutex::new(()),
+            to_hub: Mutex::new(()),
         });
         // A delivery may have updated or removed the machine's secrets since
         // daemon startup. Never build a process env from stale cached values.
@@ -998,6 +989,7 @@ impl ChildAgent {
             map: HashMap::new(),
             orphans: Default::default(),
             cancelled: Default::default(),
+            order: Default::default(),
         }));
         let agent = Arc::new(Self {
             name: name.to_owned(),
@@ -1017,6 +1009,7 @@ impl ChildAgent {
             launch: std::sync::Mutex::new(launch),
             retired: std::sync::Mutex::new(false),
             ended_on_purpose: std::sync::atomic::AtomicBool::new(false),
+            answer_writes: std::sync::Mutex::new([0; 3]),
             generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
             preview_format,
             run_class,
@@ -1277,6 +1270,7 @@ impl ChildAgent {
                         let order = cx.order.lock().await;
                         let split = crate::codex_app_server::split(cx.tr.from_server(&raw));
                         agent_for_exit.codex_lines(split.server, None).await;
+                        let _to_hub = cx.to_hub.lock().await;
                         drop(order);
                         for m in &split.hub {
                             if !matches!(m, Message::Response { .. }) {

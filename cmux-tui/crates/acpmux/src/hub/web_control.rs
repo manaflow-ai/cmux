@@ -589,13 +589,13 @@ impl Hub {
                 -32000,
                 format!(
                     "this session's permission settings do not ask before it acts ({}); a paired device cannot prompt it or answer its permissions until the local user sets ask or deny-all",
-                    why["why"].as_str().unwrap_or_default()
+                    why.get("why").and_then(Value::as_str).unwrap_or_default()
                 ),
             )
             .with_data(json!({
                 "reason": "remote.policy_not_asking",
-                "policy": why["policy"],
-                "rules": why["rules"],
+                "policy": why.get("policy").cloned().unwrap_or(Value::Null),
+                "rules": why.get("rules").cloned().unwrap_or(Value::Null),
                 "harness": meta.harness,
             })));
         }
@@ -826,6 +826,18 @@ pub(crate) enum ModeWrite {
     ConfigOptions(Value),
     /// Sets `mode_set_by_cmux` under the same `meta` lock as the mode write, when the mode matches.
     MarkSetByCmux(String),
+}
+
+impl ModeWrite {
+    /// The mode-state part this write updates. The cmux marker changes the same current-mode
+    /// state as `CurrentMode`, so it must share that ordering partition.
+    pub(crate) fn part(&self) -> Option<usize> {
+        match self {
+            Self::Modes(_) => Some(0),
+            Self::CurrentMode(_) | Self::HarnessCurrentMode(_) | Self::MarkSetByCmux(_) => Some(1),
+            Self::ConfigOptions(_) => Some(2),
+        }
+    }
 }
 
 /// RAII guard held while a cmux-initiated synthetic `full-access` `session/set_mode` request is

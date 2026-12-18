@@ -93,14 +93,14 @@ impl Hub {
             cmux_bounded::Driver::<super::forward_wait::ForwardWait, tokio::time::Instant>::new(
                 super::forward_wait::ForwardWait::asked(bound),
             );
-        let answer = tokio::select! {
-            answer = child.request(m, params) => {
+        let (answer, place) = tokio::select! {
+            answer = child.request_in_order(m, params) => {
                 wait.feed(super::forward_wait::Event::Answered);
                 answer
             }
             () = wait.expired() => {
                 wait.expire_due();
-                Err(super::forward_wait::no_answer(m, bound))
+                (Err(super::forward_wait::no_answer(m, bound)), 0)
             }
         };
         let mut res = match answer {
@@ -122,6 +122,14 @@ impl Hub {
                 return Err(e);
             }
         };
+        if matches!(
+            m,
+            method::SESSION_SET_MODE
+                | method::SESSION_SET_CONFIG_OPTION
+                | method::SESSION_SET_MODEL
+        ) {
+            child.drain_inbound().await;
+        }
         if let Some(opts) = res.get_mut("configOptions") {
             session.read_meta(|meta| super::muse_effort::options(meta, opts));
         }
@@ -149,9 +157,7 @@ impl Hub {
                 if let Some(asked) = asked_mode {
                     writes.push(ModeWrite::MarkSetByCmux(asked));
                 }
-                if !writes.is_empty() {
-                    self.write_mode_state(session, writes);
-                }
+                self.write_answer_mode_state(session, &child, place, writes);
             }
             method::SESSION_SET_CONFIG_OPTION => {
                 let mut writes = Vec::new();
@@ -171,12 +177,21 @@ impl Hub {
                 if let Some(mode) = &asked_option_mode {
                     writes.push(ModeWrite::MarkSetByCmux(mode.clone()));
                 }
-                if !writes.is_empty() {
-                    self.write_mode_state(session, writes);
-                }
+                self.write_answer_mode_state(session, &child, place, writes);
             }
             method::SESSION_SET_MODEL => {
-                self.absorb_session_response(session, &res);
+                let mut writes = Vec::new();
+                if let Some(modes) = res.get("modes").filter(|v| !v.is_null()) {
+                    writes.push(ModeWrite::Modes(modes.clone()));
+                }
+                if let Some(opts) = res.get("configOptions").filter(|v| !v.is_null()) {
+                    writes.push(ModeWrite::ConfigOptions(opts.clone()));
+                }
+                self.write_answer_mode_state(session, &child, place, writes);
+                if let Some(models) = res.get("models").filter(|v| !v.is_null()) {
+                    session.meta.lock().unwrap_or_else(|e| e.into_inner()).models =
+                        Some(models.clone());
+                }
             }
             _ => {}
         }
@@ -196,6 +211,34 @@ impl Hub {
             self.approve_pending_tools(session).await;
         }
         Ok(res)
+    }
+
+    /// Writes the mode state an answer reported, but never lets an earlier answer overwrite a
+    /// part already written by a later answer. The answer place is assigned by the agent reader,
+    /// so waiter wake-up order cannot change the resulting state. Place 0 is an unordered write.
+    pub(crate) fn write_answer_mode_state(
+        &self,
+        session: &Session,
+        child: &crate::agent::ChildAgent,
+        place: u64,
+        writes: Vec<ModeWrite>,
+    ) {
+        let mut newest = child.answer_writes.lock().unwrap_or_else(|e| e.into_inner());
+        let writes: Vec<ModeWrite> = writes
+            .into_iter()
+            .filter(|write| {
+                let Some(part) = write.part() else { return true };
+                let Some(newest) = newest.get_mut(part) else { return true };
+                if place != 0 && place < *newest {
+                    return false;
+                }
+                *newest = (*newest).max(place);
+                true
+            })
+            .collect();
+        if !writes.is_empty() {
+            self.write_mode_state(session, writes);
+        }
     }
 
     pub async fn set_mode(

@@ -188,7 +188,7 @@ impl ChildAgent {
                             None => Ok(result.unwrap_or(Value::Null)),
                         };
                         let mut p = self.pending.lock().await;
-                        if let Some(tx) = p.map.remove(&key(&id)) {
+                        if let Some(tx) = p.answered(&key(&id)) {
                             let _ = tx.send(answer);
                         } else if !p.cancelled.take_late(&key(&id), "agent host") {
                             p.orphans.push(&id, answer);
