@@ -17,8 +17,8 @@ final class KeyboardPopCarry {
     /// The keyboard's height from the screen's bottom edge to lay out on, while a pop holds it.
     private(set) var held: CGFloat?
     @ObservationIgnored private var hold: MobileKeyboardPopHold?
-    /// The keyboard's overlap of the screen as last followed.
-    @ObservationIgnored private var followed: CGFloat = 0
+    /// The keyboard height the screen was last laid out on, outside a hold (`keyboard(inset:)`).
+    @ObservationIgnored private var laidOut: CGFloat = 0
     @ObservationIgnored private weak var view: UIView?
     @ObservationIgnored private let observers = Observers()
 
@@ -42,37 +42,29 @@ final class KeyboardPopCarry {
         }
     }
 
-    private func keyboardChanged(end: CGRect?) {
-        guard let end, let hold, let view, let window = view.window else { return }
-        if hold.holds(keyboardEnd: end) {
-            guard held == nil else { return }
-            held = followed
-            // The hosting view may already have laid the screen out on the hide inside the keyboard's
-            // animation, which the interactive pop runs with the finger: the row's move down stayed
-            // on as a drawn offset after `held` put it back without one, and the composer was drawn
-            // a keyboard's height too high through the swipe (iOS 26.5 and 27.2). Laid out again
-            // here, in the same animation, the move back runs beside it and the two cancel.
-            if let screen = Self.screenView(of: view) {
-                screen.setNeedsLayout()
-                screen.layoutIfNeeded()
-            }
-            return
-        }
-        let frame = window.convert(end, from: window.screen.coordinateSpace)
-        let page = view.convert(view.bounds, to: window)
-        followed = MobileKeyboardReservation(keyboardFrameInWindow: frame, viewFrameInWindow: page).height
-        // The keyboard came back where it was after a cancelled swipe: the inset has it again.
-        if held != nil { held = nil }
+    /// The keyboard height to lay the screen out on, from SwiftUI's keyboard inset (`inset`).
+    ///
+    /// Read as the screen's body is made. The hosting view lays the screen out on the hide UIKit posts as
+    /// the pop starts, inside the keyboard's animation, before any keyboard observer of ours runs; the
+    /// interactive pop then drives that animation with the finger. Holding only from the notification put
+    /// the row back without an animation while the move down stayed on as a drawn offset, and the composer
+    /// was drawn a keyboard's height too high through the swipe. So a lower inset while a pop carries the
+    /// screen away keeps the height laid out before it, from the first layout of the hide.
+    func keyboard(inset: CGFloat) -> CGFloat {
+        if let held { return held }
+        if inset < laidOut, let view, MobileKeyboardPopHold.popCarrying(view) != nil { return laidOut }
+        laidOut = inset
+        return inset
     }
 
-    /// The view of the controller that hosts `view` (the tab screen's hosting view).
-    private static func screenView(of view: UIView) -> UIView? {
-        var current: UIView? = view
-        while let candidate = current {
-            if candidate.next is UIViewController { return candidate }
-            current = candidate.superview
+    private func keyboardChanged(end: CGRect?) {
+        guard let end, let hold else { return }
+        if hold.holds(keyboardEnd: end) {
+            if held == nil { held = laidOut }
+            return
         }
-        return nil
+        // The keyboard came back where it was after a cancelled swipe: the inset has it again.
+        if held != nil { held = nil }
     }
 
     /// The notification observers, removed with the carry.

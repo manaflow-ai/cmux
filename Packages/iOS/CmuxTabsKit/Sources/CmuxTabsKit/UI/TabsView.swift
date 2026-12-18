@@ -67,7 +67,7 @@ public struct TabsView<Source: TabsDataSource>: View {
                                safeLeading: outer.safeAreaInsets.leading, safeTrailing: outer.safeAreaInsets.trailing,
                                // Through a back swipe that carries the screen away, the keyboard as it was
                                // before (`KeyboardPopCarry`).
-                               keyboard: popCarry.held ?? (kb > outer.safeAreaInsets.bottom + 1 ? kb : 0))
+                               keyboard: popCarry.keyboard(inset: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0))
                         // The window controls' corner on iPad: the top
                         // row starts past it, as a navigation bar's leading items do. A corner the
                         // side inset already clears (iPhone Duo's rounded screen corner) moves nothing.
