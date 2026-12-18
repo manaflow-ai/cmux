@@ -42,6 +42,45 @@ class SwiftTestDebugInfoTests(unittest.TestCase):
             text=True, stdin=subprocess.DEVNULL,
         )
 
+    def test_daemon_build_and_both_skip_build_runs_share_the_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ci = root / "scripts/ci"
+            ci.mkdir(parents=True)
+            (root / "Packages/macOS/CmuxNext").mkdir(parents=True)
+            (ci / SCRIPT.name).write_bytes(SCRIPT.read_bytes())
+            calls = root / "calls"
+            # Intercept the timeout boundary. No compiler, daemon, network or host cleanup.
+            for path, body in (
+                (root / "git", 'if [ "$1" = rev-parse ]; then echo "$PWD"; fi'),
+                (root / "uname", "echo Darwin"),
+                (root / "pkill", "exit 0"),
+                (root / "launchctl", "exit 1"),
+                (ci / "swiftpm-build-cap.sh", "exit 0"),
+                (ci / "timeout.sh", 'shift 2; echo "$*" >> "$CALLS"'),
+            ):
+                path.write_text("#!/bin/sh\n" + body + "\n")
+                path.chmod(0o755)
+            env = {"PATH": f"{root}:{os.environ['PATH']}", "CALLS": str(calls), "RUNNER_TEMP": tmp,
+                   "CMUX_CI_CPU_BUDGET": "3"}
+            script = ROOT / "scripts/ci/cmux-next-steps/daemon-test-fleet-step.sh"
+            for overrides, flags in [
+                ({}, ["-debug-info-format", "none", "--disable-index-store", "--jobs", "3"]),
+                ({"CMUX_SWIFT_SANITIZE": "address", "CMUX_SWIFT_TEST_INDEX_STORE": "auto",
+                  "CMUX_CI_CPU_BUDGET": ""}, []),
+            ]:
+                calls.write_text("")
+                result = subprocess.run(["bash", str(script)], cwd=root, env={**env, **overrides},
+                                        capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                commands = [line.split() for line in calls.read_text().splitlines()]
+                builds = [cmd for cmd in commands if cmd[:2] == ["swift", "build"]]
+                self.assertEqual(builds, [["swift", "build", "--build-tests", *flags]])
+                runs = [cmd for cmd in commands if cmd[0].endswith("swift-test-with-hang-sampler.sh")]
+                self.assertEqual(len(runs), 2)
+                for cmd in runs:
+                    self.assertEqual(cmd[1:cmd.index("--skip-build")], flags)
+
     def test_bash_syntax_valid(self) -> None:
         res = subprocess.run(["bash", "-n", str(SCRIPT)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(res.returncode, 0, res.stderr)

@@ -82,9 +82,16 @@ sampler=../../../scripts/cmux-next/swift-test-with-hang-sampler.sh
 
 step "Select Xcode" . 5 ./scripts/select-ci-xcode.sh || finish
 step "Web bundles" . 30 bash scripts/ci/ensure-web-bundles.sh || true
+# Match the Swift test step's debug, index and worker settings on every invocation.
+# Older checkouts can predate the shared helper.
+swift_test_debug_info_args=()
+if [[ -f "$root/scripts/ci/swift-test-debug-info.sh" ]]; then
+  # shellcheck source=../swift-test-debug-info.sh
+  source "$root/scripts/ci/swift-test-debug-info.sh" || exit 2
+fi
 built=0
 bash "$root/scripts/ci/swiftpm-build-cap.sh" "$root/$pkg" 18 24
-if step "Build package and tests" "$pkg" 60 swift build --build-tests; then
+if step "Build package and tests" "$pkg" 60 swift build --build-tests ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"}; then
   built=1
 fi
 [[ "$built" == 1 ]] || finish
@@ -98,9 +105,9 @@ fi
 CMUX_TUI_TREE_WAIT_SECONDS=120 step "Fetch the same-tree cmux-tui" . 50 scripts/cmux-next/pin-cmux-tui.sh fetch || finish
 step "Check the same-tree cmux-tui serves the app's daemon capabilities" . 2 scripts/cmux-next/check-daemon-capabilities.sh || true
 CMUX_NEXT_TEST_HANG_SECONDS=900 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=6 \
-  step "Run the live-daemon suites" "$pkg" 20 "$sampler" --skip-build \
+  step "Run the live-daemon suites" "$pkg" 20 "$sampler" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --skip-build \
   --filter '^(CmuxNextDaemonTests|CmuxNextMobileTests)\.|FirstLaunchTests|MarkdownPageFindTests|FileSourceSwitchTests|ClassicImportTests|ClassicMigrationTests|ClassicUpgradeSimulationTests' \
   --skip BranchStateResourcesTests || true
 CMUX_NEXT_TEST_HANG_SECONDS=480 step "Run state-resource regressions" "$pkg" 10 \
-  "$sampler" --skip-build --no-parallel --filter BranchStateResourcesTests || true
+  "$sampler" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --skip-build --no-parallel --filter BranchStateResourcesTests || true
 finish
