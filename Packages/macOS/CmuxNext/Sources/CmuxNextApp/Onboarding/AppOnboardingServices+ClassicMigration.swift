@@ -57,19 +57,27 @@ extension AppOnboardingServices {
     @discardableResult
     private func runLaunchMigration(firstWorkspace: String?, asks: Bool) async -> Bool {
         guard classicMigrationRunsAtLaunch else { owner.setup.classicSettled(); return false }
+        var restoringToast: CmuxToastHandle?
         let notice: String
         var done = false
         do {
             let accept: @MainActor (ClassicImportPreview) async -> ClassicImportAnswer = { _ in .accepted }
             let seam = owner.classicMigrationConfirmation ?? (asks ? nil : accept)
             let outcome = try await owner.setup.classicMigration(seam: seam, offer: { $0.setupOffer }, dialog: { self.services.daemon.logger.notice("first run: classic import asks by its dialog (card shows=\(self.owner.setup.shows, privacy: .public))"); return await self.confirmClassicImport($0) },
-                                                                 imported: { !$0.opened.isEmpty }) { try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0) }
+                                                                 imported: { !$0.opened.isEmpty }) {
+                try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0) { [weak self] fraction in
+                    guard fraction < 1, restoringToast == nil, let self else { return }
+                    restoringToast = ClassicImportStrings.restoringToast(in: self.services.windows.active?.window)
+                }
+            }
+            restoringToast?.dismiss()
             let ended = outcome.failures.isEmpty && outcome.decision?.reason != "classic_running"
             // An update from classic restores quietly: no "imported" toast over the person's own work.
             guard owner.setup.classicAnswer != .declined, let said = outcome.opened.isEmpty ? outcome.notice : (asks ? owner.classicImportNotice : nil) else { return ended }
             notice = said
             done = ended
         } catch {
+            restoringToast?.dismiss()
             services.daemon.logger.error("classic migration failed: \(String(describing: error), privacy: .public)")
             guard await ClassicDockSnapshot.hasSavedSession(in: owner.classicSessionsDirectory, work: services.work) else { return false }
             (notice, owner.classicImportNotice) = (ClassicImportStrings.failed, ClassicImportStrings.failed)
@@ -229,6 +237,10 @@ extension AppOnboardingServices {
         let run = ClassicMigrationRunState(
             client: client, outcome: outcome, mode: mode, plan: plan, groups: groups, hosts: hosts, parksBackgroundTerminals: parksBackgroundTerminals, progress: progress,
             targets: plan.windows.indices.map { $0 == 0 ? windows.targetWindow(preferring: firstWindow) : UUID().uuidString.lowercased() })
+
+        // Announce the run before the first workspace finishes. Without this initial tick, a
+        // launch with a slow first workspace looks idle until restoration is already underway.
+        progress?(0)
 
         // One window after another: creating windows side by side was five
         // times slower on the fleet (0.6 against 3 workspaces a second at 512).
