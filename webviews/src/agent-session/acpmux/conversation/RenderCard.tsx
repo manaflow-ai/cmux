@@ -6,6 +6,11 @@
 // Pages start live automatically whenever the native sandboxed frame endpoint is available; if a
 // file-backed page fails to read from disk, the card offers Run to retry. Open hands the page to
 // the side panel beside the chat (ArtifactPanel.tsx), with its source a tab away.
+// A page runs only while its card is within a screen of the viewport (useInView): a long chat, or
+// one reopened with many cards, starts no frame, reads no file and runs no script for a card far
+// from the reader, and a card scrolled a screen away drops its frame and keeps its height, so a
+// page's timers and animation never run unseen (Leo, 2026-12-17: "make sure that it doesnt slow
+// down the app").
 import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { readRenderPage } from "../chips/host";
 import { useT } from "../i18n";
@@ -16,11 +21,30 @@ import { ArtifactContext } from "./artifactPreview";
 import { ChevronDown, Expand, PlayTriangle } from "./icons";
 import "./cardFit.css";
 import type { AcpmuxActivity } from "../model";
-import { renderRunKey, RenderActionContext, useRenderFrame } from "./renderFrame";
-import { RenderPages, renderCall, type RenderCall } from "./renderCall";
+import { renderRunKey, RenderActionContext, type RenderActionPayload, useRenderFrame } from "./renderFrame";
+import { RENDER_FRAME_MIN_HEIGHT, RenderPages, renderCall, type RenderCall } from "./renderCall";
 import { renderFrameURL } from "./renderCardModel";
 /// The tallest a card draws until the reader expands it.
 const COLLAPSED_MAX_HEIGHT = 560;
+
+/// Whether an element is within a screen of the viewport now (not latched, unlike useNearViewport):
+/// false until the observer's first answer, true at once where there is no IntersectionObserver.
+function useInView(element: Element | null): boolean {
+  const [inView, setInView] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (!element || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries.at(-1);
+        if (entry) setInView(entry.isIntersecting);
+      },
+      { rootMargin: "100% 0px" },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+  return inView;
+}
 
 /// `card` is a render tool call's card key (renderCall.ts `renderPages`): Open hands it with the page.
 export function RenderCard({ call, card, actions }: { call: RenderCall; card?: string; actions?: ReactNode }) {
@@ -33,19 +57,22 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   const [loadedHtml, setLoadedHtml] = useState<string | undefined>(() => (call.html ? call.html : undefined));
   const [loadAttempt, setLoadAttempt] = useState(0);
   const effectiveHtml = call.html || loadedHtml || "";
-  const { frame, height } = useRenderFrame(effectiveHtml, onAction ? { onAction } : undefined);
+  const [cardElement, setCardElement] = useState<HTMLDivElement | null>(null);
+  const inView = useInView(cardElement);
+  // The page's last reported height, kept while its frame is dropped off screen.
+  const [reportedHeight, setReportedHeight] = useState<number>();
+  const height = reportedHeight ?? RENDER_FRAME_MIN_HEIGHT;
   const [expanded, setExpanded] = useState(false);
   const [running, setRunning] = useState(() => Boolean(endpoint));
   const [left, setLeft] = useState(false);
-  const loads = useRef(0);
   useEffect(() => {
     setRunning(Boolean(endpoint));
     setLoadedHtml(call.html ? call.html : undefined);
+    setReportedHeight(undefined);
     setLeft(false);
-    loads.current = 0;
   }, [runKey, call.html, endpoint]);
   useEffect(() => {
-    if (!endpoint || !running || effectiveHtml || !call.path) return;
+    if (!endpoint || !running || !inView || effectiveHtml || !call.path) return;
     let cancelled = false;
     void readRenderPage(call.path)
       .then((html) => {
@@ -59,7 +86,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
     return () => {
       cancelled = true;
     };
-  }, [endpoint, running, effectiveHtml, call.path, loadAttempt]);
+  }, [endpoint, running, inView, effectiveHtml, call.path, loadAttempt]);
   const openArtifact = () => {
     if (!open) return;
     if (effectiveHtml) {
@@ -75,7 +102,6 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   };
   const run = () => {
     if (!endpoint) return;
-    loads.current = 0;
     setLeft(false);
     setLoadAttempt((value) => value + 1);
     setRunning(true);
@@ -88,7 +114,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   if (!endpoint && call.html && artifactGallery())
     return <InlinePreview key={call.html} kind="html" code={call.html} lang="html" label={title} actions={actions} />;
   return (
-    <div className="acpmux-render-card cv-fit" data-running={active ? "true" : "false"}>
+    <div ref={setCardElement} className="acpmux-render-card cv-fit" data-running={active ? "true" : "false"}>
       <div className="acpmux-render-card-head cv-fit-row">
         <span
           className="acpmux-render-card-title cv-fit-text"
@@ -147,25 +173,76 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
       )}
       {active && endpoint && effectiveHtml && (
         <div className="acpmux-render-card-well">
-          <iframe
-            ref={frame}
-            className="acpmux-render-card-frame"
-            src={endpoint}
-            title={title}
-            sandbox="allow-scripts"
-            allow=""
-            referrerPolicy="no-referrer"
-            onLoad={() => {
-              // Load #1 is the bootstrap document; Load #2 is `document.open/write/close`. Any load
-              // after that indicates an unexpected navigation attempt, so unmount the frame.
-              loads.current += 1;
-              if (loads.current > 2) setLeft(true);
-            }}
-            style={{ height: expanded ? height : Math.min(height, COLLAPSED_MAX_HEIGHT) }}
-          />
+          {inView ? (
+            <LiveRenderFrame
+              endpoint={endpoint}
+              html={effectiveHtml}
+              title={title}
+              onAction={onAction}
+              maxHeight={expanded ? undefined : COLLAPSED_MAX_HEIGHT}
+              lastHeight={reportedHeight}
+              onHeight={setReportedHeight}
+              onLeave={() => setLeft(true)}
+            />
+          ) : (
+            <div
+              className="acpmux-render-card-frame"
+              aria-hidden="true"
+              style={{ height: expanded ? height : Math.min(height, COLLAPSED_MAX_HEIGHT) }}
+            />
+          )}
         </div>
       )}
     </div>
+  );
+}
+
+/// One mount of a page's frame: each mount sends the page once it asks (useRenderFrame), so a card
+/// that comes back into view starts its page again in a fresh frame.
+function LiveRenderFrame({
+  endpoint,
+  html,
+  title,
+  onAction,
+  maxHeight,
+  lastHeight,
+  onHeight,
+  onLeave,
+}: {
+  endpoint: string;
+  html: string;
+  title: string;
+  onAction?: (payload: RenderActionPayload) => Promise<void>;
+  maxHeight?: number;
+  /// The height the page reported in an earlier mount: the frame holds it until this mount reports,
+  /// so a card scrolled back into view does not shrink and grow under the reader.
+  lastHeight?: number;
+  onHeight(height: number): void;
+  onLeave(): void;
+}) {
+  const { frame, height: measured, reported } = useRenderFrame(html, onAction ? { onAction } : undefined);
+  const height = reported ? measured : (lastHeight ?? measured);
+  const loads = useRef(0);
+  useEffect(() => {
+    if (reported) onHeight(measured);
+  }, [reported, measured, onHeight]);
+  return (
+    <iframe
+      ref={frame}
+      className="acpmux-render-card-frame"
+      src={endpoint}
+      title={title}
+      sandbox="allow-scripts"
+      allow=""
+      referrerPolicy="no-referrer"
+      onLoad={() => {
+        // Load #1 is the bootstrap document; Load #2 is `document.open/write/close`. Any load
+        // after that indicates an unexpected navigation attempt, so unmount the frame.
+        loads.current += 1;
+        if (loads.current > 2) onLeave();
+      }}
+      style={{ height: maxHeight === undefined ? height : Math.min(height, maxHeight) }}
+    />
   );
 }
 
