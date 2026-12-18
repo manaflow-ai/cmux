@@ -181,3 +181,21 @@ async fn external_codex_never_gets_a_second_prompt_or_owns_the_idle_fallback() {
         assert_eq!(writes("_session/steering"), if legacy { 0 } else { 3 });
     }
 }
+
+#[tokio::test]
+async fn antigravity_stop_after_handoff_survives_the_newer_request_being_dropped() {
+    let (_hub, session) = codex_session("fake", "0").await;
+    let earlier = HandoffSlot::new(&session, "turn");
+    earlier.enter(false);
+    let newer = HandoffSlot::new(&session, "turn");
+    newer.enter(true);
+    assert!(matches!(
+        earlier.finish(&Ok(json!({"stopReason":"end_turn"}))),
+        HandoffOutcome::WaitForNewer
+    ));
+    let stopped = super::super::cancel::forced_answer(false);
+    session.steer_end.send_replace(Some(("turn".to_owned(), stopped.clone())));
+    // The newer request sees the Stop first, and drops while the earlier waiter is asleep.
+    drop(newer);
+    assert_eq!(*session.steer_end.borrow(), Some(("turn".to_owned(), stopped)));
+}
