@@ -241,10 +241,15 @@ elif [[ "$derived_data" != /* ]]; then
   # compile cache with 0 hits in 1200 lookups. Map it to /^dd too so the keys agree.
   read_compilation_cache_settings "" "$PWD/$derived_data"
 fi
-# The host prefix maps can re-read the socket settings. Report the resulting configuration
-# without changing build_cache, which also controls whether the step retries a failure.
+# The kept host root disables caching even when the socket exists. A compiler error
+# there would repeat the same uncached build on the fleet-to-local retry. Keep the
+# independent stall, CAS diagnostic and build-service crash recovery paths below.
+if [[ "${host_root_compilation_cache:-YES}" == NO ]]; then
+  build_cache=host_disabled
+fi
+# Recheck the socket after the prefix maps without changing retry policy for enabled caches.
 reported_cache="$build_cache"
-if [[ "$reported_cache" != cold ]]; then
+if [[ "$reported_cache" != cold && "$reported_cache" != host_disabled ]]; then
   if [[ " ${fleet_cache_settings[*]} " == *" COMPILATION_CACHE_REMOTE_SERVICE_PATH="* ]]; then
     reported_cache=fleet
   else
@@ -429,7 +434,7 @@ if [[ -n "$release_retry" ]] && cmux_next_build_service_crashed "$RUNNER_TEMP/ni
 fi
 [[ "$release_status" -eq 0 || -n "$release_retry" ]] || nightly_compile_red "$RUNNER_TEMP/nightly-release-build.log"
 if [[ -n "$release_retry" ]]; then
-  echo "::warning::$release_retry (status $release_status); retrying the Release build once $([[ $retry_mode == 2 ]] && echo 'without the compilation cache' || echo 'with the local cache')"
+  echo "::warning::$release_retry (status $release_status); retrying the Release build once $([[ $retry_mode == 2 || "$reported_cache" == host_disabled ]] && echo 'without the compilation cache' || echo 'with the local cache')"
   # The one retry. Its failure ends the step red; there is no third build.
   set +e
   run_release_build "$retry_mode" 2>&1 | tee "$RUNNER_TEMP/nightly-release-build-retry.log"

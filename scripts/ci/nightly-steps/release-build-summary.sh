@@ -2,7 +2,7 @@
 # nightly.yml build-nightly-app "Build nightly app (Release)" (app-build-release.sh): the compile cache's
 # last hits line and which cache the build used, into the job summary. Usage: LOG CACHE, where CACHE is
 # fleet, unavailable (fleet-compilation-cache.sh stayed local: no fleet socket), cold (decide asked for
-# a cold cache), fallback (local retry) or disabled (retry without the compilation cache).
+# a cold cache), fallback (local retry), host_disabled (kept host root) or disabled (uncached retry).
 # Optional seconds: setup, host, seed, preflight, build, retry. The checks API returns notices
 # even when the job summary is UI-only. Never forward paths, build output or raw settings.
 set -uo pipefail
@@ -20,6 +20,7 @@ fi
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
   case "$cache" in
     fleet|disabled) kind=$cache ;;
+    host_disabled) kind=disabled ;;
     unavailable|cold) kind=local ;;
     fallback) kind=local_retry ;;
     *) kind=unknown ;;
@@ -45,6 +46,7 @@ fi
     echo "- compile cache: no hits line in the build log"
   fi
   case "$cache" in
+    host_disabled) echo "- cache: disabled for the kept host root" ;;
     disabled) echo "- cache: disabled on retry" ;;
     fleet) echo "- cache: fleet cache" ;;
     unavailable) echo "- cache: local cache (the fleet cache was unavailable)" ;;
