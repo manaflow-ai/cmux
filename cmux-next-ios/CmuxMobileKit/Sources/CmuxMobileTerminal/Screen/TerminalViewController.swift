@@ -1877,6 +1877,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 prunePage = nil
                 readerHoldSpent = false
                 readerHolding = false
+                readerDraining = false
                 pruneWitnesses = []
                 totalsLately = []
                 rebuildAwaitsReport = false
@@ -2098,9 +2099,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // A reader above the end of a full mirror: each batch appends less than the mirror
         // drops at once, so the hold above is judged again before the reader's rows can go.
         let guarded = guardsReader()
-        let lineFeeds: Int? = guarded ? max(32, prunePageLeast / 2) : nil
+        // What waited for a reader who went back to the prompt is fed a few rows a frame, as an agent
+        // writes them: a batch of hundreds of rows drops a page of the mirror and appends most of
+        // one, and the page then stood up to 11 rows short of the end for a frame.
+        let draining = !guarded && !catchUp && readerDraining
+        let lineFeeds: Int? = guarded ? max(32, prunePageLeast / 2) : draining ? Self.readerDrainRows : nil
         let budget = guarded
             ? min(TerminalOutputQueue.interactingBudget, max(1024, prunePageLeast * max(1, surface.grid.columns) / 2))
+            : draining
+            ? Self.readerDrainBudget
             : catchUp
             ? Self.hiddenFeedBudget
             // A pull on the composer is a finger on the page too: each of its frames moves the page's insets and
@@ -2170,6 +2177,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             pacer.drained()
             stopOutputLink()
             readerHoldSpent = false
+            readerDraining = false
         }
     }
 
@@ -2205,6 +2213,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var readerHoldSpent = false
     /// Output waits for the reader (the display link is stopped; `readerHoldMayEnd` starts it).
     private var readerHolding = false
+    /// What waited for the reader is being fed, until the queue is empty (not what went over
+    /// the limit: that goes at once).
+    private var readerDraining = false
+    /// A frame's share of it: 3.6 MB of an agent's redraws in about 2.5 s at 60 frames a second.
+    static let readerDrainBudget = 24 << 10
+    static let readerDrainRows = 48
     /// Rows from the mirror's oldest in which a reader holds the output: three of the pages it
     /// drops (one may be dropped by the batch in flight, one by a row count still to come).
     private var readerHoldRows: Int {
@@ -2234,6 +2248,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private func readerHoldEnded() {
         guard readerHolding else { return }
         readerHolding = false
+        readerDraining = !readerHoldSpent && output.pendingBytes > Self.readerDrainBudget
         probeCount("reader-hold-ended")
         guard readerHoldNotes > 0 else { return }
         readerHoldNotes -= 1

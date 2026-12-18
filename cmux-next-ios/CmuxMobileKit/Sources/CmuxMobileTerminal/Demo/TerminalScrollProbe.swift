@@ -194,6 +194,7 @@ public final class TerminalScrollProbe {
     private static let recentFrames = 4
     private var lastFrame = ""
     private var followBackLog: [String] = []
+    private var topGapLog: [String] = []
     /// Frames in which a following page was more than 20 rows above the newest row.
     private var followLagLog: [String] = []
     private var misplacedLog: [String] = []
@@ -575,11 +576,13 @@ public final class TerminalScrollProbe {
             if empty.empty * 2 > empty.rows { bucket.empty += 1 }
             bucket.leadingEmptyMax = max(bucket.leadingEmptyMax, empty.leading)
         }
-        // (Not under a finger: one that catches the bounce at the top holds the page there, and for the frame or
-        // two before its touch is a drag the page's phase is still the rest the caught bounce ended in.)
-        if sample.phase != .interacting, !sample.fingerDown, -sample.legibleTop > 1.5 * sample.cellHeight {
+        if sample.phase != .interacting, -sample.legibleTop > 1.5 * sample.cellHeight {
             bucket.topGapFrames += 1
             bucket.topGapMaxPt = max(bucket.topGapMaxPt, Double(-sample.legibleTop))
+            if topGapLog.count < 12 {
+                topGapLog.append(String(format: "%.3f %@ [%@] off=%.1f gap=%.1f finger=%@ decelerating=%@ %@", CACurrentMediaTime() - startedAt, key, step,
+                                        sample.offsetY, -sample.legibleTop, sample.fingerDown ? "down" : "up", sample.decelerating ? "y" : "n", sample.note))
+            }
         }
         // A page that follows only goes down: its top edge is on the last frame's row or a newer one
         // (a Jump to bottom that ended short of the newest rows went back up by the composer's height).
@@ -924,7 +927,7 @@ public final class TerminalScrollProbe {
         return ["phases": phases, "gestures": byGesture, "counters": counters, "misplaced": misplacedLog, "blank": blankLog,
                 "rebuilt": rebuilt, "timeline": timeline, "work": workRows, "rebuilds": rebuildRows, "stalls": stallRows,
                 "stallMaxMs": tenth(stallMaxMs), "fling": flung,
-                "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog,
+                "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog, "topGap": topGapLog,
                 "followLag": followLagLog]
     }
 }
