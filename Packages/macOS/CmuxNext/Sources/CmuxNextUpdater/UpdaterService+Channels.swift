@@ -82,3 +82,32 @@ extension UpdaterService {
         return PulledBuild.decode(data)
     }
 }
+
+extension UpdaterService {
+    /// ``switchChannel(to:)`` by name (`stable`, `nightly`, `dev`); nil means the counterpart of
+    /// the running app. On the DEV app `nightly` names cmux NEXT's NIGHTLY, its counterpart.
+    @discardableResult
+    public func switchChannel(named name: String?) throws -> Task<String?, Never> {
+        let counterpart = identity.channelSwitchTarget
+        let requested = name.flatMap { name in
+            counterpart.flatMap { $0.isNamed(name) ? $0 : nil } ?? AppChannelSwitchTarget(rawValue: name.lowercased())
+        }
+        guard let target = requested ?? identity.channelSwitchTarget, name == nil || requested != nil else {
+            throw UpdaterUnavailable.cannotSwitch(to: name ?? "?", from: identity.track)
+        }
+        return try switchChannel(to: target)
+    }
+
+    /// Why switching channels is impossible here (DEV/RC builds have no counterpart), or nil.
+    public var channelSwitchUnavailableReason: String? {
+        guard let target = identity.channelSwitchTarget else {
+            return UpdaterUnavailable.cannotSwitch(to: "stable/nightly", from: identity.track).description
+        }
+        return managedChannelRefusal(target)?.description
+    }
+
+    /// Why installing is impossible here, or nil.
+    public var installUnavailableReason: String? {
+        controller != nil && disabledReason == nil ? nil : UpdaterUnavailable(reason: disabledReason).description
+    }
+}

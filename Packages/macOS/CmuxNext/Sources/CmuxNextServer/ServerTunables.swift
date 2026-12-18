@@ -1,7 +1,7 @@
 public import CmuxNextDesign
 
 /// Debug Settings declarations of the server UI (DEV and NIGHTLY only;
-/// Release keeps the code defaults until Lawrence picks).
+/// Release keeps the code defaults until one is chosen).
 public nonisolated enum ServerTunables {
     public static let section = TunableSection(id: "server", title: "Server", symbol: "server.rack", order: 42)
 

@@ -166,7 +166,7 @@ public struct ClassicImportReply: Decodable, Sendable {
     /// `{"decision": "first_run" | "resume" | "merge" | "skip", "reason": ...}`.
     public struct Decision: Decodable, Sendable, Equatable {
         public var decision: String
-        /// Why it skips: `no_classic_session`, `unchanged`, `classic_running`, `ledger_not_usable`, `in_use_before`, `declined`.
+        /// Why it skips: `no_classic_session`, `unchanged`, `classic_running`, `ledger_not_usable` (`in_use_before`, `declined`: older daemons only).
         public var reason: String?
 
         public var skips: Bool { decision == "skip" }

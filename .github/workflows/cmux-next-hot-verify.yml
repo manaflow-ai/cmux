@@ -351,8 +351,8 @@ jobs:
                 git merge-base "$nightly" "$HEAD_SHA" > /dev/null 2>&1 && break
                 remaining=$((nightly_deadline - SECONDS))
                 (( remaining > 0 )) || break
-                timeout "$remaining" git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch \
-                  --no-recurse-submodules -q --no-tags --filter=blob:none --deepen="$depth" origin \
+                timeout "$remaining" git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-recurse-submodules \
+                  -q --no-tags --filter=blob:none --deepen="$depth" origin \
                   "+$HEAD_SHA:refs/remotes/pr/head" "+$nightly:refs/remotes/pr/nightly" || break
               done
               if git merge-base "$nightly" "$HEAD_SHA" > /dev/null 2>&1; then

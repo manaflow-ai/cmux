@@ -148,6 +148,34 @@ impl UltraUnderlay {
         }
     }
 
+    /// One pass of Auto: what it read (the loss on the way in, the segments sent again and
+    /// those taken back), added to the tunnel's counters, and the connection the delay window
+    /// holds the most of (`held`: window, bytes on the wire, segments queued). A host reads
+    /// them between turns ([`RepairWatch::stats`]): a turn carries only what turned it.
+    pub(crate) fn note_pass(
+        &self,
+        sample: LossSample,
+        resent: u64,
+        taken_back: u64,
+        held: Option<(u32, u32, usize)>,
+    ) {
+        let counters = &self.counters;
+        for (counter, by) in [
+            (&counters.resent, resent),
+            (&counters.taken_back, taken_back),
+            (&counters.lost, sample.lost),
+            (&counters.gaps, sample.gaps),
+        ] {
+            if by > 0 {
+                UltraCounters::add(counter, by);
+            }
+        }
+        let (window, flight, queued) = held.unwrap_or_default();
+        counters.held_window.store(u64::from(window), Ordering::Relaxed);
+        counters.held_flight.store(u64::from(flight), Ordering::Relaxed);
+        counters.held_queued.store(queued as u64, Ordering::Relaxed);
+    }
+
     /// Auto turned the repair data on or off, on this sample and count of resent segments.
     pub(crate) fn note_auto(&self, on: bool, sample: LossSample, resent: u64) {
         if on {
