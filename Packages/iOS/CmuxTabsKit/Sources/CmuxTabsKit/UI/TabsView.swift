@@ -18,6 +18,8 @@ public struct TabsView<Source: TabsDataSource>: View {
     /// The window's own bottom inset, for a host that owns the bottom edge
     /// (`TabsKitTheme.Metrics.ownsBottomEdge`): read as the view is made, then from the probe.
     @State private var windowBottom: CGFloat? = WindowBottomInsetProbe.seed()
+    /// The keyboard as it was before a back swipe that carries the screen away (`KeyboardPopCarry`).
+    @State private var popCarry = KeyboardPopCarry()
 
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
@@ -41,7 +43,9 @@ public struct TabsView<Source: TabsDataSource>: View {
                         : outer.safeAreaInsets.bottom
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, size: full.size, safeTop: outer.safeAreaInsets.top,
                                safeBottom: safeBottom,
-                               keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
+                               // Through a back swipe that carries the screen away, the keyboard as it was
+                               // before (`KeyboardPopCarry`).
+                               keyboard: popCarry.keyboard(inset: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0))
                         // The window controls' corner on iPad (an iPhone app in a window): the top
                         // row starts past it, as a navigation bar's leading items do.
                         .environment(\.tabsKitLeadingCorner, full.containerCornerInsets.topLeading)
@@ -53,6 +57,7 @@ public struct TabsView<Source: TabsDataSource>: View {
             }
             .ignoresSafeArea(.keyboard)
         }
+        .background { KeyboardPopCarry.Probe(carry: popCarry).ignoresSafeArea() }
     }
 }
 
