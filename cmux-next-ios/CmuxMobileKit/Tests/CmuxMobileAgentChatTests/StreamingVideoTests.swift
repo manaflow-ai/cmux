@@ -150,7 +150,7 @@ private func tempDirectory() -> URL {
     /// ahead: those reads are cancelled, so the chunk the player waits on has the link to itself.
     @Test func aSeekCancelsTheOldReadAhead() async throws {
         let chunk = 64 * 1024
-        // The chunks after the first are slow: they are still coming when the person seeks.
+        let source = MemorySource(count: 64 * chunk)
         // The chunks past the second are slow: they are still coming when the person seeks.
         let cache = StreamingVideoCache(source: source, chunkBytes: chunk, directory: tempDirectory(),
                                         readAheadBytes: Int64(4 * chunk))
