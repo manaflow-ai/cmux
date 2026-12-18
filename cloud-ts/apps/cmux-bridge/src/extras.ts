@@ -34,8 +34,8 @@ import type { SessionRecord, SessionStore } from "./state.ts";
 //   cloud_machines   list | resume:<id> | pause:<id> | delete:<id>            the machine list and its menu
 //   cloud_prewarm    [<size>]:[<agent>]                 the person writes a Cloud draft: a standby machine for
 //                                                        its start, where the backend makes them (prewarm.ts)
-//   cloud_wake       typing                             the person writes this chat's next prompt: its machine,
-//                                                        if it sleeps, is woken now. Said to nobody
+//   cloud_wake       typing | click | focus              the person opened, focused or writes in this chat: its
+//                                                        machine, if it sleeps, is woken now. Said to nobody
 //
 // A move takes longer than a page waits for an option, so `cloud_move_from` and `cloud_move`
 // answer at once and the work goes on; every answer carries where things stand in
@@ -195,7 +195,7 @@ export class Extras {
       case CLOUD.wake:
         // A hint: answered at once, and a refusal (a backend without the route, a machine that cannot wake) is the
         // prompt's to say when it is sent.
-        if (s.threadId) void this.host.client.wake(s.threadId).catch((e: unknown) => this.host.log(`wake for typing: ${(e as Error).message}`));
+        if (s.threadId) void this.host.client.wake(s.threadId).catch((e: unknown) => this.host.log(`wake (${value || "typing"}): ${(e as Error).message}`));
         return;
       case CLOUD.prewarm: {
         // The person writes a Cloud draft: a standby for the start that follows. Said to nobody. Answered once the
