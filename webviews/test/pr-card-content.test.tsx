@@ -344,11 +344,14 @@ test("a settled refresh keeps cached details from replaying the load fade", asyn
   const cached = pullRequest();
   const answer = { pullRequest: cached, reading: true };
   const { body, act } = await card(answer);
-  const { resetPullRequestStore } = await import("../src/agent-session/acpmux/chips/pullRequestStore");
+  const { prefetchPullRequest } = await import("../src/agent-session/acpmux/chips/pullRequestStore");
 
   answer.reading = false;
-  resetPullRequestStore();
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 450)));
+  await act(async () => {
+    prefetchPullRequest(PR_URL);
+    await Promise.resolve();
+    await Promise.resolve();
+  });
 
   expect(body.dataset.cardState).toBe("ready");
   expect(body.querySelector("[data-placeholder]")).toBeNull();

@@ -83,8 +83,14 @@ export class LoadFadeWindow {
 /// For one block that loads (a list's body, a card's text): whether its content, shown now, came
 /// after a blank first paint and so fades in once. Content ready at the block's first render never
 /// fades; neither does any later change once the content has shown.
-export function useLoadFade(ready: boolean): boolean {
-  const [phase, setPhase] = useState<"blank" | "shown" | "fade">(ready ? "shown" : "blank");
+export function useLoadFade(ready: boolean, suppress = false): boolean {
+  const [phase, setPhase] = useState<"blank" | "shown" | "fade">(
+    ready && !suppress ? "shown" : suppress ? "shown" : "blank",
+  );
+  if (suppress && phase !== "shown") {
+    setPhase("shown");
+    return false;
+  }
   if (phase === "blank" && ready) {
     const next = entranceAllowed() ? "fade" : "shown";
     setPhase(next);
