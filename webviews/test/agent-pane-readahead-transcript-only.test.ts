@@ -166,7 +166,7 @@ class Daemon {
 // Leave handshake, liveness and test-runner timers on their native clock.
 const nativeSet = globalThis.setTimeout;
 const nativeClear = globalThis.clearTimeout;
-const idle = new Map<number, () => void>();
+const pendingIdle = new Map<number, () => void>();
 let nextHandle = -1;
 const installIdleClock = () => {
   globalThis.setTimeout = new Proxy(nativeSet, {
@@ -174,13 +174,13 @@ const installIdleClock = () => {
       const [callback, delay, ...params] = args;
       if (delay !== 600) return Reflect.apply(target, receiver, args);
       const handle = nextHandle--;
-      idle.set(handle, () => callback(...params));
+      pendingIdle.set(handle, () => callback(...params));
       return handle;
     },
   });
   globalThis.clearTimeout = new Proxy(nativeClear, {
     apply(target, receiver, args) {
-      if (idle.delete(args[0])) return;
+      if (pendingIdle.delete(args[0])) return;
       return Reflect.apply(target, receiver, args);
     },
   });
@@ -191,9 +191,9 @@ async function settle() {
   // One idle generation fits the original 900 ms window. Snapshot after
   // notifications, honor cancellations, then drain the daemon's microtasks.
   await turn();
-  for (const handle of [...idle.keys()]) {
-    const run = idle.get(handle);
-    idle.delete(handle);
+  for (const handle of [...pendingIdle.keys()]) {
+    const run = pendingIdle.get(handle);
+    pendingIdle.delete(handle);
     run?.();
     await turn();
   }
@@ -218,7 +218,7 @@ test("rows that move only for bookkeeping are not read again; a transcript chang
   try {
     // Fail visibly if the client changes its idle delay or scheduling mechanism.
     await turn();
-    expect(idle.size).toBeGreaterThan(0);
+    expect(pendingIdle.size).toBeGreaterThan(0);
     await settle();
     // The first pass reads each recent chat once.
     expect(new Set(daemon.reads).size).toBe(RECENT);
