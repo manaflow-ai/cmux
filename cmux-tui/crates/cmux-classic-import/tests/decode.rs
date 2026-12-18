@@ -102,8 +102,7 @@ fn browser_tabs_agents_and_ended_agents_come_over() {
 /// (`cmux_classic_import::history`); an old plan without it reads as none.
 #[test]
 fn a_terminal_carries_its_panel_id_for_its_history() {
-    let snapshot =
-        decode_one(json!({"stableId": "w", "panels": [terminal(PANEL_A, json!({}))]}));
+    let snapshot = decode_one(json!({"stableId": "w", "panels": [terminal(PANEL_A, json!({}))]}));
     let tab = snapshot.windows[0].workspaces[0].layout.tabs()[0].clone();
     assert_eq!(tab.panel_id.as_deref(), Some(PANEL_A));
     let json = serde_json::to_value(&tab).unwrap();

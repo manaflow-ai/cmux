@@ -269,12 +269,16 @@ fn an_incognito_zsh_or_bash_terminal_keeps_no_own_history() {
 
 #[test]
 fn a_user_who_keeps_no_history_gets_no_terminal_history() {
-    for (name, settings) in [("zsh-nosave", "unset SAVEHIST"), ("zsh-devnull", "SAVEHIST=100\nHISTFILE=/dev/null")] {
+    for (name, settings) in
+        [("zsh-nosave", "unset SAVEHIST"), ("zsh-devnull", "SAVEHIST=100\nHISTFILE=/dev/null")]
+    {
         if let Some(case) = zsh_case(name, settings) {
             assert_opt_out_keeps_none(&case);
         }
     }
-    for (name, settings) in [("bash-unset", "unset HISTFILE"), ("bash-devnull", "HISTFILE=/dev/null")] {
+    for (name, settings) in
+        [("bash-unset", "unset HISTFILE"), ("bash-devnull", "HISTFILE=/dev/null")]
+    {
         if let Some(case) = bash_case(name, settings) {
             assert_opt_out_keeps_none(&case);
         }
@@ -297,7 +301,10 @@ fn a_fish_terminal_keeps_its_own_history() {
         assert!(!a.contains("BRAVO_42"), "not another terminal's: {a:?}");
     }
     let global = fs::read_to_string(&case.global).unwrap_or_default();
-    assert!(global.contains("ALPHA_") && global.contains("BRAVO_"), "fish's own history: {global:?}");
+    assert!(
+        global.contains("ALPHA_") && global.contains("BRAVO_"),
+        "fish's own history: {global:?}"
+    );
     let _ = fs::remove_dir_all(&case.base);
 }
 

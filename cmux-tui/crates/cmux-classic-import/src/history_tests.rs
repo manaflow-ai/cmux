@@ -23,7 +23,9 @@ fn classic_names_the_file_for_the_upper_case_surface_id() {
 #[test]
 fn an_id_that_is_not_a_uuid_names_no_file() {
     let home = Path::new("/Users/me");
-    for id in ["", "../../etc/passwd", "aaaaaaaa-bbbb-cccc-dddd", "zzzzzzzz-bbbb-cccc-dddd-eeeeeeeeeeee"] {
+    for id in
+        ["", "../../etc/passwd", "aaaaaaaa-bbbb-cccc-dddd", "zzzzzzzz-bbbb-cccc-dddd-eeeeeeeeeeee"]
+    {
         assert_eq!(file(home, id), None, "{id}");
     }
 }

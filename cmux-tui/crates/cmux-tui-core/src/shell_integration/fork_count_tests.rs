@@ -328,7 +328,10 @@ fn prepare(base: &Path, bashrc_extra: &str) -> (PathBuf, PathBuf, Vec<(String, S
     // startup: both are part of the cost.
     fs::write(
         zdotdir.join(".zshrc"),
-        format!("PS1='{prompt}'\nHISTFILE='{}'\nHISTSIZE=100\nSAVEHIST=100\n", base.join("zsh_history").display()),
+        format!(
+            "PS1='{prompt}'\nHISTFILE='{}'\nHISTSIZE=100\nSAVEHIST=100\n",
+            base.join("zsh_history").display()
+        ),
     )
     .unwrap();
     fs::write(base.join(".bashrc"), format!("PS1='{prompt}'\n{bashrc_extra}")).unwrap();

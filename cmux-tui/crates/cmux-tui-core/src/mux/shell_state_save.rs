@@ -23,7 +23,9 @@ impl Mux {
 
     /// The session's terminal history directory (`crate::terminal_history`),
     /// beside its output store; `None` without one.
-    pub(crate) fn terminal_history_dir(&self) -> Option<crate::terminal_history::TerminalHistoryDir> {
+    pub(crate) fn terminal_history_dir(
+        &self,
+    ) -> Option<crate::terminal_history::TerminalHistoryDir> {
         self.output_store
             .directory()
             .and_then(Path::parent)

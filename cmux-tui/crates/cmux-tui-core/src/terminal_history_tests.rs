@@ -54,7 +54,10 @@ fn an_incognito_terminal_gets_no_file_and_no_classic_copy() {
     crate::shell_integration::keep_no_history(&mut env);
     assert_eq!(prepare(Some(&dir), &terminal, &mut env, Some(&home)), None);
     assert!(!dir.path(&terminal).exists());
-    assert!(env.iter().all(|(key, _)| key != CLASSIC_HISTORY_ENV), "the key never reaches the shell");
+    assert!(
+        env.iter().all(|(key, _)| key != CLASSIC_HISTORY_ENV),
+        "the key never reaches the shell"
+    );
     let _ = fs::remove_dir_all(root);
 }
 
@@ -73,7 +76,11 @@ fn a_migrated_terminal_starts_with_its_classic_history_once() {
     assert_eq!(fs::read_to_string(&file).unwrap(), "echo one\necho two\n");
     #[cfg(unix)]
     assert_eq!(mode(&file), 0o600, "the file is private");
-    assert_eq!(env, vec![("HOME".to_string(), "/x".to_string())], "the key never reaches the shell");
+    assert_eq!(
+        env,
+        vec![("HOME".to_string(), "/x".to_string())],
+        "the key never reaches the shell"
+    );
 
     // A respawn that names the panel again keeps what the terminal recorded since.
     fs::write(&file, "echo mine\n").unwrap();
