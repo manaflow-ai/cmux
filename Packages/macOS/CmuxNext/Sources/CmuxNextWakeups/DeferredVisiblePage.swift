@@ -2,7 +2,8 @@ import Foundation
 
 /// Defers creation of a cold page until the frame that reveals its workspace has committed.
 @MainActor
-public enum DeferredVisiblePage {
+public struct DeferredVisiblePage {
+    public init() {}
     public static func schedule<Key: Hashable>(
         key: Key,
         isEligible: @escaping @MainActor () -> Bool,
