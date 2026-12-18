@@ -131,10 +131,13 @@ pub(super) const RECIPES: &[Recipe] = &[
             "cmux terminal alpha screen read",
         ],
         read: "wait --until ready: `state` `ready`, or `blocked` with `dialog` and `reason` \
-               (exit 4). terminal list --agents: one record per agent with `name`, `harness`, \
-               `status` (blocked, working, done, idle, unknown; null when the session \
-               ended; `state` is a deprecated alias), `tab_id`, `pane_id` and `last_reply` \
-               (the agent's last answer, one line, at most 200 characters). screen read prints the screen as text \
+               (exit 4). terminal list --agents gives `name`, `harness`, `terminal`, \
+               `status` (blocked, working, done, idle, unknown, ended), `tab_id`, `pane_id` \
+               and `last_reply` \
+               (the agent's last answer, one line, at most 200 characters). \
+               `done` means a finished turn nobody has viewed. `ended` means the agent \
+               exited. Do not send to that terminal. `state` is a deprecated alias of `status`. \
+               screen read prints the screen as text \
                (--details or --json for the whole record).",
     },
     Recipe {
@@ -448,6 +451,10 @@ command), 3 cannot reach the session, 124 a wait timed out (`timed_out: true`).
 A change that failed with `retryable: true` prints an idempotency key: run it again with \
 `--idempotency-key <key>`, which never applies it twice. Before you retry a timed-out \
 create, list first: it may have run.
+A pane, tab or workspace you closed is gone from its list, but its terminal keeps its shell \
+for a short grace: input to it fails `terminal.closed` and `screen read` answers \
+`\"closed\": true`. `cmux closed list` shows what was closed; `cmux closed <id> reopen` \
+brings it back with the same terminal.
 ";
 
 /// The curated scopes with the root help's one-line description of each.

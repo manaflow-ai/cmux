@@ -29,6 +29,10 @@ const POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// Maximum tail bytes read from a child's `transcript.jsonl` during synchronous reconciliation.
 const TAIL_BYTES: u64 = 128 * 1024;
 
+/// Maximum poll ticks spent solely waiting to discover a `conversationId` for unlinked foreground
+/// Antigravity subagents when no linked child is running.
+const MAX_UNLINKED_POLL_TICKS: u32 = 15;
+
 /// Active per-(Hub, session) tailer keys so at most one tailer runs per session.
 fn active_tailers() -> &'static StdMutex<HashSet<(usize, String)>> {
     static ACTIVE: OnceLock<StdMutex<HashSet<(usize, String)>>> = OnceLock::new();
@@ -195,13 +199,13 @@ impl Hub {
         {
             return;
         }
-        let has_running = !session
-            .subagents
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .antigravity_running()
-            .is_empty();
-        if !has_running {
+        let has_parent = session.read_meta(|m| m.agent_session_id.is_some());
+        let has_work = {
+            let tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+            !tree.antigravity_running().is_empty()
+                || (has_parent && !tree.antigravity_unlinked_running().is_empty())
+        };
+        if !has_work {
             return;
         }
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
@@ -219,6 +223,7 @@ impl Hub {
         handle.spawn(async move {
             let mut guard = TailerGuard { key: Some(key) };
             let mut tails: HashMap<String, TailEntry> = HashMap::new();
+            let mut unlinked_only_ticks: u32 = 0;
             loop {
                 let (Some(hub), Some(session)) = (hub_weak.upgrade(), session_weak.upgrade())
                 else {
@@ -228,6 +233,23 @@ impl Hub {
                     break;
                 }
                 let keep = hub.poll_antigravity_subagents(&session, &mut tails).await;
+                let keep = if keep {
+                    let has_linked = !session
+                        .subagents
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .antigravity_running()
+                        .is_empty();
+                    if has_linked {
+                        unlinked_only_ticks = 0;
+                        true
+                    } else {
+                        unlinked_only_ticks = unlinked_only_ticks.saturating_add(1);
+                        unlinked_only_ticks < MAX_UNLINKED_POLL_TICKS
+                    }
+                } else {
+                    false
+                };
                 if !keep {
                     let mut active = active_tailers().lock().unwrap_or_else(|e| e.into_inner());
                     let restarted = !session.purged.load(Ordering::SeqCst)
@@ -265,17 +287,66 @@ impl Hub {
         if session.purged.load(Ordering::SeqCst) {
             return false;
         }
-        let running =
-            session.subagents.lock().unwrap_or_else(|e| e.into_inner()).antigravity_running();
-        if running.is_empty() {
+        let parent_id = session.read_meta(|m| m.agent_session_id.clone());
+        let (mut running, unlinked, already_bound) = {
+            let tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                tree.antigravity_running(),
+                tree.antigravity_unlinked_running(),
+                tree.antigravity_bound_conversations(),
+            )
+        };
+        if running.is_empty() && (unlinked.is_empty() || parent_id.is_none()) {
             return false;
         }
         let homes = self.antigravity_homes_for(session).await;
-        let parent_id = session.read_meta(|m| m.agent_session_id.clone());
+        let mut newly_bound: Vec<(String, String)> = Vec::new();
+        if !unlinked.is_empty()
+            && let Some(parent_cid) = parent_id.clone()
+        {
+            let brain_dirs: Vec<PathBuf> = {
+                let mut dirs: Vec<PathBuf> = homes.iter().map(|h| h.join("brain")).collect();
+                for d in self.antigravity_brain_dirs() {
+                    if !dirs.contains(&d) {
+                        dirs.push(d);
+                    }
+                }
+                dirs
+            };
+            let discovered = tokio::task::spawn_blocking(move || {
+                resolve::discover_unlinked_from_parent_transcript(
+                    &brain_dirs,
+                    &parent_cid,
+                    &unlinked,
+                    &already_bound,
+                )
+            })
+            .await
+            .unwrap_or_default();
+            if !discovered.is_empty() {
+                let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+                for (call_id, conv_id) in discovered {
+                    if tree.bind_antigravity_conversation(&call_id, &conv_id) {
+                        newly_bound.push((call_id, conv_id));
+                    }
+                }
+                running = tree.antigravity_running();
+            }
+        }
+        if running.is_empty() {
+            return parent_id.is_some()
+                && !session
+                    .subagents
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .antigravity_unlinked_running()
+                    .is_empty();
+        }
         let mut work = std::mem::take(tails);
         let running_keys: HashSet<String> = running.iter().map(|(id, _)| id.clone()).collect();
         work.retain(|id, _| running_keys.contains(id));
 
+        let parent_for_tail = parent_id.clone();
         let (updated_tails, deltas) = tokio::task::spawn_blocking(move || {
             let mut deltas = Vec::new();
             for (subagent_id, conv_id) in running {
@@ -291,7 +362,7 @@ impl Hub {
                 let Some(mut file) = open_child_transcript(&homes, &conv_id) else {
                     continue;
                 };
-                if entry.tail.poll_file(&mut file, parent_id.as_deref()).is_err() {
+                if entry.tail.poll_file(&mut file, parent_for_tail.as_deref()).is_err() {
                     continue;
                 }
                 let snap = entry.tail.snapshot().clone();
@@ -314,16 +385,21 @@ impl Hub {
         .unwrap_or_default();
         *tails = updated_tails;
 
+        if !newly_bound.is_empty() {
+            let covered: HashSet<&str> = deltas.iter().map(|d| d.subagent_id.as_str()).collect();
+            let remaining: Vec<(String, String)> =
+                newly_bound.into_iter().filter(|(id, _)| !covered.contains(id.as_str())).collect();
+            if !remaining.is_empty() {
+                self.emit_antigravity_bound(session, remaining);
+            }
+        }
         if !deltas.is_empty() {
             self.emit_antigravity_deltas(session, deltas);
         }
 
-        !session
-            .subagents
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .antigravity_running()
-            .is_empty()
+        let tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+        !tree.antigravity_running().is_empty()
+            || (parent_id.is_some() && !tree.antigravity_unlinked_running().is_empty())
     }
 
     /// Reconciles every running Antigravity background child of `session` against its
@@ -376,11 +452,15 @@ impl Hub {
     }
 
     fn antigravity_brain_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs = Vec::new();
         #[cfg(test)]
         if let Some(dir) = AGY_BRAIN_FOR_TEST.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-            return vec![dir];
+            dirs.push(dir);
         }
-        let mut dirs = vec![self.harness_homes().antigravity.join("brain")];
+        let configured = self.harness_homes().antigravity.join("brain");
+        if !dirs.contains(&configured) {
+            dirs.push(configured);
+        }
         if let Some(home) = dirs::home_dir() {
             let gui_brain = home.join(".gemini/antigravity/brain");
             if !dirs.contains(&gui_brain) {
@@ -520,6 +600,9 @@ fn build_update(delta: &Delta, now_ms: u64) -> (&'static str, Value) {
         }
     }
 }
+
+#[path = "antigravity_subagent_resolve.rs"]
+mod resolve;
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "antigravity_subagents_tests.rs"]

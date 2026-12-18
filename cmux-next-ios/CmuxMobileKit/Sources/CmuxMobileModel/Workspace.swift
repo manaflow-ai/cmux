@@ -265,6 +265,11 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
     /// Here gives it a new shell on the Mac. Optional so older saved copies still decode.
     public var shellEnded: Bool?
     public var hasEndedShell: Bool { kind == .terminal && shellEnded == true }
+    /// A terminal tab the Mac parked (lazy start, `relaunch.on_show`): no shell runs in it until
+    /// its first need, and any read of its screen is such a need. The person opening the tab
+    /// starts it; a grid card never does. Optional so older saved copies still decode.
+    public var startsOnShow: Bool?
+    public var isParked: Bool { kind == .terminal && startsOnShow == true }
 
     /// A Mac tab group, as a member tab sees it.
     public struct TabGroupRef: Hashable, Sendable, Codable {

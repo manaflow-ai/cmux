@@ -468,6 +468,7 @@ public final class LiveCoordinator {
             return NewChatPicker(read: read)
         }
         serveMacStarts()
+        AgentSessionDirectory.shared.accountID = { [weak self] in self?.userID }
         AgentSessionDirectory.shared.makeSource = { [weak self] summary in
             guard let self else { return DisconnectedAgentSource(summary: summary) }
             // The tab's own Mac (tab ids repeat across Macs); a chat of a Mac

@@ -79,7 +79,7 @@ divider catchers and cross-window guards run as before.
 ## Defaults chosen (2026-11-18, the default 2026-12-01)
 
 - On everywhere (Aziz, 2026-12-01; until then off except dev builds tagged `in-tree-pages...`). The default change
-  waits on Leo's word (TBD `in-tree-default`, cmux#72530) before it lands. OFF vs IN on one build is the Debug Settings switch (DEV, NIGHTLY) or `CMUX_IN_TREE_PAGES=0`, plus a relaunch.
+  lands through its PR (TBD `in-tree-default`, cmux#72530) once a `design-propose` run (HQ docs/design/design-propose.md) picks it. OFF vs IN on one build is the Debug Settings switch (DEV, NIGHTLY) or `CMUX_IN_TREE_PAGES=0`, plus a relaunch.
 - Applies at the next launch only: one process never mixes child-window and in-tree pages.
 - The fence deadline is `max(8 ms, one refresh interval)` for the window's own resize and half a refresh interval for a
   resize inside the window (none in a full screen transition), overridable with the existing resize-fence timeout

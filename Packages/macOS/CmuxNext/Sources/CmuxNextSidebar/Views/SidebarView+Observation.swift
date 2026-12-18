@@ -315,7 +315,9 @@ extension SidebarViewComponents {
         if lastState?.onScreen != state.onScreen { list.syncRowStates() }
         // A built-in listed as a row (the Chief in a group) draws its info there: its status or unread change reloads nothing.
         if let old = lastState?.itemInfo, old != state.itemInfo { list.patchItemInfo(from: old, to: state.itemInfo) }
-        if listChanged || lastState?.treeShape != state.treeShape || lastState?.treeStates != state.treeStates { refreshNeedsYou() }
+        // The tray reads `sidebar.sessionTree` too (`SidebarNeedsYou.trayTree`): with nesting drawing the tree, turning it on moves no counter.
+        if listChanged || lastState?.treeShape != state.treeShape || lastState?.treeStates != state.treeStates
+            || lastState?.preferences.sessionTree != state.preferences.sessionTree { refreshNeedsYou() }
         if lastState?.cards != state.cards { cardSlot.show(state.cards); needsLayout = true }
         if lastState?.header != state.header { showHeaderArt(state.header) }
         if chromeChanged || profilesChanged || lastState?.switcherTokens != state.switcherTokens { bandsDirty = true; needsLayout = true }

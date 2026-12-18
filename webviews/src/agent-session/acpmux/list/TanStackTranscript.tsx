@@ -37,7 +37,7 @@ import { keepTabOnScreen } from "../../../ui/tabReach";
 import { useChatVirtualizer } from "../../../ui/useChatVirtualizer";
 import { cssEscape } from "../../../cssEscape";
 import { holdWebSwap } from "../../../pages/shared/webSwap";
-import { useChatDisplay } from "../chatDisplay";
+import { useChatDisplay, useSendScrollsToTop } from "../chatDisplay";
 import { minimapReserve } from "../chatMinimap/paint";
 import { chatColumnOf, useChatSizing } from "../chatWidth";
 import { useComposerSettings } from "../composerSettings";
@@ -64,9 +64,9 @@ import { thumbMotion } from "../conversation/thumbMotion.experiment";
 import { LIVE_THINKING } from "../conversation/turns";
 import { deliberateClick } from "../conversation/useAnchoredCollapse";
 import { useBesideStack } from "../conversation/useBesideStack";
-import { attachUserScrollIntent, userScrollIntent } from "../conversation/userScroll";
+import { attachUserScrollIntent, USER_SCROLL_INTENT_MS, userScrollIntent } from "../conversation/userScroll";
 import { useRowRepositories } from "../conversation/useRowRepositories";
-import { editableTarget } from "../conversation/wheelChain";
+import { editableTarget, wheelScrollsDown } from "../conversation/wheelChain";
 import { noteTranscriptMount } from "../flickerLog";
 import { fillRef } from "../heldFlag";
 import { useT } from "../i18n";
@@ -213,7 +213,11 @@ type SendTopPlan = {
 /// Pure synchronous last-turn viewport floor computed directly from `measurementsCache` during render
 /// so collapsing or expanding a tool call inside an anchored turn adjusts `paddingEnd` in the exact
 /// same DOM commit (zero intermediate spacer shrink, zero browser scrollTop clamp, zero 1-frame jump).
+/// Only with Settings `agentPane.display.sendScrollsToTop` on (`sendTop`, off by default): off, a send
+/// keeps earlier chat in view (issue 51841) and no blank room is held under the newest prompt, so it never
+/// sits at the top of the pane while the agent works.
 function computeSendTopPlan(input: {
+  sendTop: boolean;
   sessionId: string | undefined;
   rows: readonly AcpmuxRow[];
   sentPromptIds: ReadonlySet<string>;
@@ -226,6 +230,7 @@ function computeSendTopPlan(input: {
   prevState: { session: string | undefined; promptId: string | undefined; room: number };
 }): SendTopPlan {
   const {
+    sendTop,
     sessionId,
     rows,
     sentPromptIds,
@@ -237,7 +242,7 @@ function computeSendTopPlan(input: {
     baseBottomPadding,
     prevState,
   } = input;
-  if (canLoadNewer || boxHeight <= 0 || rows.length === 0) {
+  if (!sendTop || canLoadNewer || boxHeight <= 0 || rows.length === 0) {
     return { session: sessionId, promptId: undefined, room: 0, anchored: false };
   }
   const promptIdx = findActiveTurnPromptIndex(rows);
@@ -1497,6 +1502,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const wheelGlideRef = useRef<ReturnType<typeof installWheelGlide> | undefined>(undefined);
   const scrollIntentDirRef = useRef<"up" | "down" | null>(null);
+  /// When the reader last gave input that scrolls this list down (a wheel down the transcript itself
+  /// takes, a down key), until one that goes up. Only it, or a scrollbar drag, brings following back at
+  /// the end: a scroll with no such input behind it (a layout change, the browser's scroll anchoring, an
+  /// inner scroller's wheel) is not the reader's, and following it pulled a scrolled-up reader back down
+  /// while the reply streamed (Leo, 2026-11-07: only the reader's own scroll down, or an explicit action,
+  /// brings a scrolled-up chat back to the bottom; carried from #82771).
+  const readerDownAtRef = useRef<number | undefined>(undefined);
   const upwardWheelPxRef = useRef(0);
   /// Net upward travel of the reader's own scroll events (not this list's writes, not a layout clamp) while
   /// following. WebKit scrolls a passive-wheel scroller on its scrolling thread and can hand the page the
@@ -1806,6 +1818,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       writeGraceRafRef.current = 0;
     }
     scrollIntentDirRef.current = null;
+    readerDownAtRef.current = undefined;
     upwardWheelPxRef.current = 0;
     upwardScrollPxRef.current = 0;
     activeGlideRef.current = false;
@@ -2756,6 +2769,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         !followingRef.current &&
         !canLoadNewer &&
         scrollIntentDirRef.current === "down" &&
+        (draggingThumbRef.current ||
+          userScrollIntent(el).isScrollbarDragging() ||
+          (readerDownAtRef.current !== undefined && now - readerDownAtRef.current <= USER_SCROLL_INTENT_MS)) &&
         delta > 0 &&
         below <= REACHED_END_TOLERANCE &&
         !hasSelectionInside(el)
@@ -2954,7 +2970,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     const glide = installWheelGlide(el);
     wheelGlideRef.current = glide;
     const main = el.closest(".acpmux-stage")?.parentElement?.closest<HTMLElement>(".acpmux-main") ?? null;
-    const scrollByDelta = (delta: number) => writeScrollBy(el, delta, "wheel");
+    // A wheel over the dock or Jump to latest scrolls the transcript from here (`installWheelPassThrough`,
+    // the gutter's drag): it is the reader's own input, so one down may bring following back at the end.
+    const scrollByDelta = (delta: number) => {
+      if (delta > 0) readerDownAtRef.current = performance.now();
+      else if (delta < 0) readerDownAtRef.current = undefined;
+      writeScrollBy(el, delta, "wheel");
+    };
     const removePassThrough = main ? installWheelPassThrough(el, main, scrollByDelta) : undefined;
     const rowsHost = thread.current;
     const gutter = rowsHost
@@ -2978,6 +3000,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const viewH = clientH > 0 ? clientH : lastClientSizeRef.current.h;
       if (px < 0) {
         scrollIntentDirRef.current = "up";
+        readerDownAtRef.current = undefined;
         upwardWheelPxRef.current += -px;
         const top = el.scrollTop;
         const atTop = top <= originRef.current + 1;
@@ -2989,6 +3012,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         inputHandlersRef.current.checkOlder(true, true, viewH > 0 ? { top, viewH, scrollH } : undefined);
       } else {
         scrollIntentDirRef.current = "down";
+        if (wheelScrollsDown(event, el)) readerDownAtRef.current = performance.now();
         upwardWheelPxRef.current = Math.max(0, upwardWheelPxRef.current - px);
         const top = el.scrollTop;
         const scrollH = el.scrollHeight;
@@ -3035,14 +3059,21 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         resizeRestorePendingRef.current = false;
         openAtSettleUntilRef.current = 0;
         scrollIntentDirRef.current = "up";
+        readerDownAtRef.current = undefined;
         inputHandlersRef.current.stopFollowing();
-      } else if (event.key === "PageDown" || event.key === "ArrowDown" || event.key === "End") {
+      } else if (
+        event.key === "PageDown" ||
+        event.key === "ArrowDown" ||
+        event.key === "End" ||
+        (event.key === " " && !event.shiftKey)
+      ) {
+        readerDownAtRef.current = performance.now();
         resizingUntilRef.current = 0;
         resizeRestorePendingRef.current = false;
         openAtSettleUntilRef.current = 0;
         inputHandlersRef.current.stopListGlide();
         scrollIntentDirRef.current = "down";
-        if (event.key !== "PageDown") inputHandlersRef.current.maybeReengageAtBottom();
+        if (event.key !== "PageDown" && event.key !== " ") inputHandlersRef.current.maybeReengageAtBottom();
       }
     };
     const doc = el.ownerDocument;
@@ -3075,6 +3106,20 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         inputHandlersRef.current.prepareDisclosureClose(el, toggle);
       }
     };
+    // A finger drag: moving up scrolls the rows down (the reader's own down input), moving down scrolls up.
+    let touchY: number | undefined;
+    const onTouchStart = (event: TouchEvent) => {
+      touchY = event.touches[0]?.clientY;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY;
+      if (y === undefined || touchY === undefined) return;
+      if (y < touchY - 0.5) readerDownAtRef.current = performance.now();
+      else if (y > touchY + 0.5) readerDownAtRef.current = undefined;
+      touchY = y;
+    };
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: true });
     el.addEventListener("wheel", onNativeWheel, { passive: true });
     el.addEventListener("pointerdown", onPointerDown, { passive: true });
     el.addEventListener("pointerdown", onDisclosurePointerDown, { capture: true, passive: true });
@@ -3086,6 +3131,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     el.addEventListener("keydown", onKeyDown);
     doc.addEventListener("keydown", onDocumentKeyDown);
     return () => {
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
       el.removeEventListener("wheel", onNativeWheel);
       el.removeEventListener("pointerdown", onPointerDown);
       el.removeEventListener("pointerdown", onDisclosurePointerDown, { capture: true });
@@ -3477,12 +3524,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const finalFooter = useMemo(() => finalFooterId(rows), [rows]);
   const [rowFrameCache] = useState(() => new RowFrameCache());
   const sentPromptIds = useSentPrompts(rows, sends, arrivals.switched);
+  const sendScrollsToTop = useSendScrollsToTop();
 
   // Pure geometric last-turn viewport floor computed synchronously during render from
   // `virtualizer.measurementsCache`: when a tool call collapses or expands, React discards any
   // stale-padding render and commits the updated row height + compensating `sendTopRoom` atomically
   // in one DOM pass (0.00 px spacer dip, 0.00 px browser scrollTop clamp, zero 1-frame jump).
   const sendTopPlan = computeSendTopPlan({
+    sendTop: sendScrollsToTop,
     sessionId,
     rows,
     sentPromptIds,

@@ -351,9 +351,7 @@ describe("chatPage", () => {
     for (let i = 0; i < 20; i += 1) {
       store.setAnchor("c", "end");
       expect(store.edge("c", "before")).toBe(1);
-      store.applyBatch([
-        { kind: "chatOp", sid: "c", replay: false, op: { op: "queue", seq: 11 + i, count: i + 1 } },
-      ]);
+      store.applyBatch([{ kind: "chatOp", sid: "c", replay: false, op: { op: "queue", seq: 11 + i, count: i + 1 } }]);
       expect(store.snapshot("c")!.canLoadOlder).toBe(false);
       store.setAnchor("c", { rowId: 1, side: "around" });
       expect(store.edge("c", "after")).toBe(1_024);
@@ -383,7 +381,12 @@ describe("chatPage", () => {
     check();
     send(window(range(5, 20), { hasBefore: true }, false));
     send(window(range(5, 40), { hasBefore: true }, false));
-    expect(store.snapshot("c")!.rows.filter((entry) => entry.gapBefore).map((entry) => entry.id)).toEqual([20, 40]);
+    expect(
+      store
+        .snapshot("c")!
+        .rows.filter((entry) => entry.gapBefore)
+        .map((entry) => entry.id),
+    ).toEqual([20, 40]);
     check();
     send(op({ op: "patch", row: row(20, { rev: 2 }) }));
     check();
@@ -393,7 +396,12 @@ describe("chatPage", () => {
       page: { sid: "c", edition: 1, rows: range(15, 25), hasBefore: true, hasAfter: true },
     });
     check();
-    expect(store.snapshot("c")!.rows.filter((entry) => entry.gapBefore).map((entry) => entry.id)).toEqual([20, 25]);
+    expect(
+      store
+        .snapshot("c")!
+        .rows.filter((entry) => entry.gapBefore)
+        .map((entry) => entry.id),
+    ).toEqual([20, 25]);
     expect(host.page("c", "before")).toBe(true);
     send({
       kind: "chatPage",

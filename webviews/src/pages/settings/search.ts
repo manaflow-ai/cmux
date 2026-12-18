@@ -12,6 +12,7 @@ import {
   type CategoryGroup,
 } from "./categories";
 import { CLOUD_MODELS_FOCUS } from "./router";
+import { menuChoices, WORK_STYLE_KEY } from "./editors/menuChoices";
 import { valueText } from "./format";
 import type { DevicesJoinState } from "./ops";
 import { rowsByKey, type SchemaRow } from "./schema";
@@ -60,6 +61,10 @@ const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   telemetry: ["privacy", "diagnostics"],
   analytics: ["privacy", "diagnostics"],
   zoom: ["font", "size"],
+  // Switch to cmux Classic is a row of Updates' Application card.
+  classic: ["updates"],
+  downgrade: ["updates"],
+  rollback: ["updates"],
 };
 
 export function synonymExpansions(term: string): readonly string[] {
@@ -281,6 +286,11 @@ function staticSearchFields(row: SchemaRow): StaticSearchFields {
     PHASE1_SUMMARIES[row.key] ?? "",
   ].filter(Boolean);
   const help = [text(row.help), row.help?.text ?? ""].filter(Boolean).join(" ");
+  const keywordWords = tokenize(row.keywords.join(" "));
+  if (row.key === WORK_STYLE_KEY) {
+    // Index both visible labels as typed. Splitting on nonletters drops vowel marks in Khmer and Thai.
+    for (const option of menuChoices(row, row.default).options) keywordWords.push(...queryTerms(option.label));
+  }
   const entry: StaticSearchFields = {
     locale: activeLocale,
     displayTitle: displayRaw.toLowerCase(),
@@ -289,7 +299,7 @@ function staticSearchFields(row: SchemaRow): StaticSearchFields {
     groupWords: tokenize(groupTitle),
     categoryWords: tokenize(categoryTitle),
     summaryWords: tokenize(summaryParts.join(" ")),
-    keywordWords: tokenize(row.keywords.join(" ")),
+    keywordWords,
     key: row.key.toLowerCase(),
     keyTokens: tokenize(row.key),
     helpWords: tokenize(help),

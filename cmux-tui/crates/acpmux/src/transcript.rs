@@ -1106,10 +1106,10 @@ fn short_duration(ms: u64) -> String {
     }
 }
 
-/// A message or thought chunk: the words a reader of the chat's own text keeps.
+/// A message, prompt, or thought chunk: the words a reader of the chat's own text keeps.
 fn is_words(update: &Value) -> bool {
     matches!(
         update.get("sessionUpdate").and_then(Value::as_str),
-        Some("agent_message_chunk" | "agent_thought_chunk")
+        Some("agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk")
     )
 }

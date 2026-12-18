@@ -28,10 +28,20 @@ extension TerminalModel {
         controller?.scrollProbeSample(readRows: readRows)
     }
 
+    /// The scroll indicator's thumb in the window's coordinates (a UI test drags it); nil before UIKit made one.
+    public func benchScrollThumbFrame() -> CGRect? {
+        controller?.scrollProbeThumbFrame()
+    }
+
     /// A fling at `velocity` points a second (negative: toward older rows), decelerating like
     /// UIScrollView through the scroll view's own delegate path.
     public func benchFling(velocity: CGFloat) {
         controller?.fling(velocity: velocity)
+    }
+
+    /// A fling up that runs out `pages` screens below the oldest row held.
+    public func benchFlingToNearTop(leaving pages: CGFloat = 0.5) {
+        controller?.flingToNearTop(leaving: pages)
     }
 
     /// A tap on Jump to bottom.

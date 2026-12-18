@@ -228,6 +228,18 @@ import UIKit
         #expect(ChatReadAloud.spokenText(markdown) == "Title See bold and code and the docs. item one quoted")
     }
 
+    /// A chat that leaves the screen stops what it was reading. Before, that first call made the
+    /// speech synthesizer (the speech services and the audio system's devices: 100 ms and more of
+    /// the main thread), inside the tab zoom's first frame when the chat was the tab being left
+    /// (2026-12-14). Nothing was read, so nothing is made.
+    @Test func leavingAChatThatReadNothingMakesNoSynthesizer() {
+        let reader = ChatReadAloud()
+        reader.stopIfReading(chat: "chat-1")
+        reader.stop()
+        #expect(!reader.isReading(ChatReadAloud.id(chat: "chat-1", turn: "t", prompt: false)))
+        #expect(!reader.hasSynthesizer)
+    }
+
     // MARK: Check and Retry Permission
 
     @Test func checkAndRetrySendsTheLostAnswerAgain() {

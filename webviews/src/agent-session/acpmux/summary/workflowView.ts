@@ -303,3 +303,21 @@ export function cardLine(workflow: WorkflowSummary): { agent: string; line: stri
   const line = last && outputLine(last);
   return last && line ? { agent: last.name, line } : undefined;
 }
+
+/// Fallback one-line summary for a workflow that does not report individual sub-agents (e.g.
+/// Antigravity `run_workflow`): its error when failed, its output preview when ended, or its
+/// description while running when distinct from its title.
+export function workflowNoteLine(workflow: WorkflowSummary): string | undefined {
+  if (workflow.agents.length > 0) return undefined;
+  if (workflow.state === "failed") {
+    const err = firstLine(workflow.error) ?? firstLine(workflow.lastMessage);
+    if (err) return err;
+  }
+  if (workflow.state !== "running") {
+    const out = firstLine(workflow.lastMessage);
+    if (out) return out;
+  }
+  const desc = firstLine(workflow.description);
+  if (desc && desc !== workflow.title) return desc;
+  return undefined;
+}
