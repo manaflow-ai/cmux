@@ -430,6 +430,7 @@ pub enum RouteError {
     NotFound(String),
     SecretInline(String),
     Unavailable(String),
+    AccountHomeMismatch(String),
     ChatgptAppServerRequired,
     Failed(String),
 }
@@ -442,6 +443,7 @@ impl RouteError {
             | Self::NotFound(m)
             | Self::SecretInline(m)
             | Self::Unavailable(m)
+            | Self::AccountHomeMismatch(m)
             | Self::Failed(m) => m,
             Self::ChatgptAppServerRequired => {
                 "ChatGPT connections require a codex app-server harness."
@@ -456,6 +458,7 @@ impl RouteError {
             Self::NotFound(_) => Some("route.not_found"),
             Self::SecretInline(_) => Some("route.secret_inline"),
             Self::Unavailable(_) => Some("route.unavailable"),
+            Self::AccountHomeMismatch(_) => Some("route.account_home_mismatch"),
             Self::ChatgptAppServerRequired => Some("chatgpt.app_server_required"),
             Self::BadParams(_) => Some("route.invalid"),
             Self::Failed(_) => None,

@@ -54,6 +54,9 @@ pub struct Retarget {
     /// The model the fork runs, on that harness or the chat's own (`fork_model.rs`): as the
     /// harness lists it, `HARNESS/MODEL` as `-m` spells it too, else the fork is refused.
     pub model: Option<String>,
+    /// Target account route (`Some(Some(id))` for a route, `Some(None)` for the built-in CLI
+    /// login) when switching accounts across isolated homes on a started chat.
+    pub route: Option<Option<String>>,
     /// A remote device (the Web, or a peer forwarding for it) asked: the new harness starts as a
     /// chat that device starts would (`session/new`), remote-origin and in a reviewed asking
     /// mode the server settles (`remote_guard.rs` `settle_web_session_mode`), never in this
@@ -83,6 +86,8 @@ struct Target {
     explicit_model: bool,
     /// [`Retarget::person`].
     person: bool,
+    /// Explicit chat route binding to apply to the fork instead of copying the parent's.
+    route: Option<Option<String>>,
 }
 
 impl Hub {
@@ -255,7 +260,28 @@ impl Hub {
             .as_deref()
             .map(|model| self.rewrite_model(None, &r.agent, &r.profile, model, "session/fork"))
             .transpose()?;
-        if r.agent == parent.harness {
+        let resolved_route = if let Some(requested) = retarget.route.as_ref() {
+            let (dir, state) = crate::routes::places(&cfg);
+            let fam = family.clone();
+            let prof = r.profile.clone();
+            let req = requested.clone();
+            let binding = tokio::task::spawn_blocking(move || {
+                crate::route_account::resolve_fork_route(
+                    dir.as_deref(),
+                    &state,
+                    &fam,
+                    &prof,
+                    req.as_deref(),
+                )
+            })
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))?
+            .map_err(|e| super::route_switch::route_error(&e))?;
+            Some(binding)
+        } else {
+            None
+        };
+        if r.agent == parent.harness && resolved_route.is_none() {
             // The chat's own harness: a model change, or an ordinary fork.
             let own = match retarget.model.as_deref() {
                 Some(m) => Some(self.own_fork_model(
@@ -274,8 +300,20 @@ impl Hub {
             return Err(super::new_request::terminal_harness_refusal(&r.agent));
         }
         let explicit_model = retarget.model.is_some();
+        let same_harness_model = (r.agent == parent.harness)
+            .then(|| {
+                parent
+                    .models
+                    .as_ref()
+                    .and_then(|m| m.get("currentModelId"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| parent.model_request.clone())
+            })
+            .flatten();
         let mut model = retarget
             .model
+            .or(same_harness_model)
             .or_else(|| r.profile.model.clone())
             .map(|model| self.rewrite_model(None, &r.agent, &r.profile, &model, "session/fork"))
             .transpose()?;
@@ -303,6 +341,7 @@ impl Hub {
                 heads,
                 explicit_model,
                 person: retarget.person,
+                route: resolved_route,
             }),
             None,
         ))
@@ -380,6 +419,7 @@ impl Hub {
             start.model.take().map(|model| Retarget {
                 harness: String::new(),
                 model: Some(model),
+                route: None,
                 remote: parent_meta.remote_origin,
                 person: false,
             })
@@ -1245,7 +1285,9 @@ impl Hub {
         let carried =
             session.credential.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|c| {
                 target.as_ref().is_none_or(|t| {
-                    crate::agent_credentials::Family::of_harness(&t.family) == Some(c.family())
+                    t.route.is_none()
+                        && crate::agent_credentials::Family::of_harness(&t.family)
+                            == Some(c.family())
                 })
             });
         meta.owner_credential = carried.is_some();
@@ -1526,7 +1568,12 @@ impl Hub {
             return Err(super::fork_cancel::cancelled_refusal());
         }
         let parent_family = parent_meta.family.as_deref().unwrap_or(&parent_meta.harness);
-        if target.as_ref().is_none_or(|target| target.family == parent_family) {
+        if let Some(route_override) = target.as_ref().and_then(|t| t.route.as_ref()) {
+            let (_, home) = crate::routes::places(&*self.config.read().await);
+            let binding = format!("chat:{}", new.id);
+            crate::routes::set_binding(&home, &binding, route_override.as_deref())
+                .map_err(|e| RpcError::internal(format!("binding fork route: {e}")))?;
+        } else if target.as_ref().is_none_or(|target| target.family == parent_family) {
             let (_, home) = crate::routes::places(&*self.config.read().await);
             crate::routes::copy_chat_binding(&home, &session.id, &new.id)
                 .map_err(|e| RpcError::internal(format!("copying chat route binding: {e}")))?;
