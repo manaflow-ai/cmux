@@ -110,12 +110,18 @@ class Scratch(unittest.TestCase):
         make_entry(self.scratch, "old", 100, 2)
         adjacent = make_entry(self.scratch, "adjacent", 100, 3)
         with open(scratch.lock_path(active), "a") as lock, \
+                unittest.mock.patch.object(scratch, "BASELINE_BYTES", 100), \
                 unittest.mock.patch.object(scratch, "disk_reserve_bytes", return_value=150), \
                 unittest.mock.patch.object(scratch.shutil, "disk_usage") as usage:
             fcntl.flock(lock, fcntl.LOCK_SH)
             usage.side_effect = [unittest.mock.Mock(free=100), unittest.mock.Mock(free=150)]
             self.assertEqual(scratch.prune(self.scratch), ["old"])
         self.assertTrue(active.is_dir() and adjacent.is_dir())
+
+    def test_low_space_does_not_intensify_previous_pruning(self):
+        make_entry(self.scratch, "adjacent", 100, 1)
+        with unittest.mock.patch.object(scratch.shutil, "disk_usage", return_value=unittest.mock.Mock(free=0)):
+            self.assertEqual(scratch.prune(self.scratch), [])
 
     def test_host_disk_overrides_and_invalid_manifest(self):
         manifest = self.store / "mini.json"

@@ -24,12 +24,10 @@ A scratch directory in use is held by a shared flock on
 STORE/spm-scratch/<fingerprint>.lock: `link` starts a small holder process that
 keeps it until the runner ends the job (the runner kills a job's leftover
 processes), or HOLD_SECONDS at most, past the job's timeout, should the runner
-die mid-job and leave it. Before linking, `link` keeps the whole mini's scratch
-under MAX_BYTES, dropping the least recently used directories first, whatever
-runner or Xcode left them, and skipping any another job holds. `link` touches
-the lock file, so its time is the directory's last use, and a directory's size
-is kept in <fingerprint>.size, measured again only once the directory was used
-after it and no job holds it, so a link walks only what changed since.
+die mid-job and leave it. Before linking, reclaim only when free space falls below the
+runner floor plus one job's growth. Retain the old 24 GiB working set
+even then, leaving emergency eviction to the runner's disk tools. The lock file records last use. Recheck
+actual space after each removal because APFS clones may share blocks.
 A directory is dropped by renaming it to .trash-* first, so a half-deleted one
 is never reused; the next run sweeps what a killed removal left. `evict` drops
 every directory no job holds, for disk tooling and for
@@ -41,6 +39,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -49,8 +48,8 @@ import subprocess
 import sys
 
 DEFAULT_STORE = Path("/Users/Shared/cmux-build-fleet/ci")
-# For the whole mini: a full package selection keeps about 8 GiB per toolchain and workspace.
-MAX_BYTES = 24 * 1024**3
+BASELINE_BYTES = 24 * 1024**3
+FLEET_MANIFESTS = (Path.home() / "glaeda-runner/mini-fleet.json", Path.home() / ".config/glaeda/mini-fleet.json")
 SCRATCH = "spm-scratch"
 TRASH = ".trash-"
 HELD = "held"
@@ -177,9 +176,53 @@ def entries(scratch: Path) -> list[Path]:
         return []
 
 
-def prune(scratch: Path, max_bytes: int = MAX_BYTES) -> list[str]:
-    """Drop the least recently used directories no job holds until the mini's scratch fits MAX_BYTES."""
+def disk_reserve_bytes(manifests: tuple[Path, ...] = FLEET_MANIFESTS) -> int:
+    """Match NEXT's runner floor and growth allowance, including single-host overrides."""
+    limits = {"min_free_gib": 30, "job_growth_gib": 20}
+    for manifest in manifests:
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        layers = [data.get("defaults")]
+        hosts = data.get("hosts")
+        if isinstance(hosts, dict) and len(hosts) == 1:
+            host = next(iter(hosts.values()))
+            if isinstance(host, dict):
+                layers.append(host.get("overrides"))
+        for layer in layers:
+            disk = layer.get("disk") if isinstance(layer, dict) else None
+            if isinstance(disk, dict):
+                for key in limits:
+                    value = disk.get(key)
+                    if type(value) in (int, float) and 0 <= value < 2**32:
+                        limits[key] = value
+        break
+    return int(sum(limits.values()) * 1024**3)
+
+
+def prune(scratch: Path, max_bytes: int | None = None) -> list[str]:
+    """Keep warm builds while there is headroom. An explicit byte cap still takes precedence."""
     sweep_trash(scratch)
+    if max_bytes is None:
+        reserve = disk_reserve_bytes()
+        # Serialize pressure checks across runners. A second link can skip
+        # this pass while another runner is already reclaiming space.
+        with open(scratch / ".prune.lock", "a") as guard:
+            try:
+                fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return []
+            if shutil.disk_usage(scratch).free >= reserve:
+                return []
+
+            return prune_oldest(scratch, BASELINE_BYTES, reserve)
+    return prune_oldest(scratch, max_bytes)
+
+
+def prune_oldest(scratch: Path, max_bytes: int, reserve: int | None = None) -> list[str]:
     stats = {entry: tree_stats(entry) for entry in entries(scratch)}
     total = sum(size for size, _ in stats.values())
     dropped = []
@@ -189,6 +232,8 @@ def prune(scratch: Path, max_bytes: int = MAX_BYTES) -> list[str]:
         if drop(entry):
             total -= stats[entry][0]
             dropped.append(entry.name)
+            if reserve is not None and shutil.disk_usage(scratch).free >= reserve:
+                break
     return dropped
 
 
