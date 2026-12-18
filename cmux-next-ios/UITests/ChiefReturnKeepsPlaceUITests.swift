@@ -63,7 +63,8 @@ final class ChiefReturnKeepsPlaceUITests: XCTestCase {
         attach(app, "2-after-reconnect")
 
         XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard is still up after the reconnect\n\(app.debugDescription)")
-        app.keyboards.firstMatch.keys["a"].tap()
+        // Typed into the element with keyboard focus (XCUIElement.typeText fails on a field without it).
+        field.typeText("a")
         XCTAssertEqual(app.textViews["conversation.composer.text"].value as? String, "Hia",
                        "typing still goes into the same field")
     }

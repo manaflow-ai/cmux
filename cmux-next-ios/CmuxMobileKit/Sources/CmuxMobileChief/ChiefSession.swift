@@ -138,7 +138,12 @@ public final class ChiefSession {
             // Only while no Chief is attached: the coordinator names the next
             // Mac before that Mac's backend replaces the current one, and until
             // then what shows is still the current Chief's.
-            if backend is ChiefOfflineBackend {
+            if backend is ChiefOfflineBackend, store.hasLoadedNewest,
+               Self.target(of: backend, macID: macID, previous: chiefTarget) != chiefTarget {
+                // Rows the store kept as it went offline in place are the last Mac's Chief's:
+                // they go with a store of this Mac's (what the phone keeps for it shows).
+                replaceOfflineStore()
+            } else if backend is ChiefOfflineBackend {
                 let previous = chiefTarget
                 chiefTarget = Self.target(of: backend, macID: macID, previous: chiefTarget)
                 store.useTranscriptCache(transcripts, key: transcriptKey)
@@ -296,11 +301,26 @@ public final class ChiefSession {
         unsent?.removeAll()
         ChiefAttachmentBytes.shared.removeAll()
         keptBytes.removeAll()
+        // Rows a store kept as it went offline in place go too.
+        replaceOfflineStore()
     }
 
     /// Swaps the backend (offline to `ChiefDaemonBackend` once a Mac link is
     /// up, or to ``ChiefCloudBackend`` with the Cloud Chief's `identity`).
     public func use(_ backend: any ConversationBackend, identity: ChiefIdentity? = nil) {
+        use(backend, identity: identity, keepsStore: true)
+    }
+
+    /// The store's rows were read for a Chief or an account that no longer shows (another Mac
+    /// named, another account, sign-out) while Chief is offline: a store of its own over the same
+    /// offline backend, which holds no state, shows only what is kept for the one that shows now.
+    private func replaceOfflineStore() {
+        guard backend is ChiefOfflineBackend, store.hasLoadedNewest else { return }
+        use(backend, identity: nil, keepsStore: false)
+    }
+
+    /// ``use(_:identity:)``. `keepsStore`: false makes a new store even for the same Chief.
+    private func use(_ backend: any ConversationBackend, identity: ChiefIdentity?, keepsStore: Bool) {
         // A bench Chief under pressure is this launch's Chief: a Mac link coming up or going
         // away does not replace it (verify/chief-bench.md, "By hand on a phone").
         guard !holdsBenchPressure else { return }
@@ -325,7 +345,9 @@ public final class ChiefSession {
         // (``ConversationStore/rebind(to:)``), so the screen drawing it keeps its place, its
         // composer and its keyboard. Before, a new store rebuilt the screen at the bottom with the
         // keyboard down (Aziz, 2026-12-18). Another Chief gets a store of its own.
-        let rebinds = nextTarget != nil && nextTarget == chiefTarget && (identity == nil || identity == self.identity)
+        // The store's rows are this account's (``storeAccount``): another account's never stay.
+        let rebinds = keepsStore && nextTarget != nil && nextTarget == chiefTarget
+            && (identity == nil || identity == self.identity) && storeAccount == boundAccount
         let carried = outbox != nil && nextTarget != nil && nextTarget == chiefTarget ? unsentRows : []
         if rebinds {
             // Unsent rows and sends waiting for the connection stay in the store, which sends them
@@ -368,6 +390,7 @@ public final class ChiefSession {
             store.rebind(to: backend)
         } else {
             store = ConversationStore(backend: backend)
+            storeAccount = boundAccount
         }
         showKeptPictures()
         attachOutbox()
@@ -435,10 +458,23 @@ public final class ChiefSession {
         let first = boundAccount == nil
         boundAccount = .some(account)
         store.discardKeptTranscript()
+        if !first, store.hasLoadedNewest, backend is ChiefOfflineBackend {
+            // The previous account's rows, kept by a store that went offline in place: they go
+            // with a store of this account's.
+            replaceOfflineStore()
+            return
+        }
         // A store with the server's rows talks to the previous account's backend: it keeps
-        // nothing more (the next backend's store reads this account's history).
-        if first || !store.hasLoadedNewest { store.useTranscriptCache(transcripts, key: transcriptKey) }
+        // nothing more (the next backend's store reads this account's history; ``storeAccount``).
+        if first || !store.hasLoadedNewest {
+            store.useTranscriptCache(transcripts, key: transcriptKey)
+            storeAccount = boundAccount
+        }
     }
+
+    /// The account whose rows the store holds: a backend swap keeps the store only for it
+    /// (``use(_:identity:)``).
+    @ObservationIgnored private var storeAccount: String??
 
     /// The account this session's store was last bound to (nil: never bound).
     @ObservationIgnored private var boundAccount: String??

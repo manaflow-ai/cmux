@@ -349,7 +349,9 @@ final class FakeHomeOwner: @unchecked Sendable {
     }
 
     /// A conversation opened from Home survives the list channel reopening on the same
-    /// link; a new link closes it and tells its screen to ask again.
+    /// link. A new link to the same Mac closes its channel and tells its screen to ask again,
+    /// which gets the same session on the new link's channel, its store kept (the screen keeps
+    /// its place and keyboard, Aziz 2026-12-18); another Mac's link gives a new session.
     @Test func openedConversationsFollowTheLink() async throws {
         let owner = FakeHomeOwner()
         let link = PushLink { request in owner.respond(request) }
@@ -361,9 +363,17 @@ final class FakeHomeOwner: @unchecked Sendable {
         #expect(try await feed.session(for: route) === first)
         #expect(first.identity.chiefID == "agent_codex")
         let epoch = feed.sessionEpoch
+        let firstBackend = ObjectIdentifier(first.backend)
+        let firstStore = ObjectIdentifier(first.store)
         await feed.connect(link: PushLink { request in owner.respond(request) }, macID: "mac-1")
         #expect(feed.sessionEpoch == epoch + 1)
-        #expect(try await feed.session(for: route) !== first)
+        let again = try await feed.session(for: route)
+        #expect(again === first, "the same Mac's new link keeps the open conversation's session")
+        #expect(ObjectIdentifier(again.backend) != firstBackend, "on the new link's channel")
+        #expect(ObjectIdentifier(again.store) == firstStore, "its store kept")
+        await feed.connect(link: PushLink { request in owner.respond(request) }, macID: "mac-2")
+        #expect(feed.sessionEpoch == epoch + 2)
+        #expect(try await feed.session(for: route) !== first, "another Mac's conversation is its own")
     }
 
     /// A row that names its agent opens without the owner's whole list: the list's channel read
