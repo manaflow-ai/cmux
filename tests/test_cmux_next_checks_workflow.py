@@ -1130,7 +1130,8 @@ class PathRoutingStructure(unittest.TestCase):
         self.assertNotIn("workflow_dispatch", cargo_if)
         reducer_steps = [step for step in jobs["swift-test"]["steps"]
                          if "sidebar layout reducer" in step.get("name", "")]
-        self.assertEqual(len(reducer_steps), 3)
+        # Target provisioning is carried by setup-cmux-tui-rust's `targets` input.
+        self.assertEqual(len(reducer_steps), 2)
         for step in reducer_steps:
             self.assertIn("!(github.event_name == 'pull_request' && github.base_ref == 'feat-cmux-next')",
                           step["if"], step["name"])
