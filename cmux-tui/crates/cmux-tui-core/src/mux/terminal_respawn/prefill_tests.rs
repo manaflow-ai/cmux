@@ -319,7 +319,10 @@ fn classic_resume_runs_imported_sessions_when_global_resume_is_enabled() {
     assert!(!classic_prefill(&agent, false).unwrap().run);
     agent.auto_resume = false;
     let imported = classic_prefill(&agent, true).unwrap();
-    assert_eq!(imported.input(&mut screen(PROMPT), true).as_deref(), Some(format!("{text}\r")).as_deref());
+    assert_eq!(
+        imported.input(&mut screen(PROMPT), true).as_deref(),
+        Some(format!("{text}\r")).as_deref()
+    );
     assert_eq!(classic_prefill(&agent, false).unwrap().input(&mut screen(PROMPT), true), None);
     agent.session_id = "bad\ncommand".into();
     assert!(classic_prefill(&agent, true).is_none());
@@ -340,7 +343,10 @@ fn classic_agy_uses_its_conversation_without_an_account_override() {
     let running = classic_prefill(&agent, true).unwrap();
     assert_eq!(running.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
     agent.auto_resume = false;
-    assert_eq!(classic_prefill(&agent, true).unwrap().input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
+    assert_eq!(
+        classic_prefill(&agent, true).unwrap().input(&mut screen(PROMPT), true),
+        Some(format!("{text}\r"))
+    );
     agent.account_directory = Some("/ignored".into());
     assert!(classic_prefill(&agent, true).is_none());
 }

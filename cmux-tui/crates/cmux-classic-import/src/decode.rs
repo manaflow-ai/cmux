@@ -494,7 +494,8 @@ fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Opti
     });
     let local = !flag(terminal, &["isRemoteTerminal", "is_remote_terminal"]);
     let auto_resume = local
-        && ((matching && terminal.get("wasAgentRunning").is_none_or(|v| v.as_bool() == Some(true)))
+        && ((matching
+            && terminal.get("wasAgentRunning").is_none_or(|v| v.as_bool() == Some(true)))
             || normally_ended_claude(value, binding, kind, session, terminal));
     let account_directory = value
         .get("launchCommand")
@@ -530,7 +531,8 @@ fn normally_ended_claude(
         && (turn == Some(false) || (turn.is_none() && running == Some(false)))
         && binding.get("source").and_then(Value::as_str) == Some("agent-hook")
         && binding.get("kind").and_then(Value::as_str).map(str::trim) == Some("claude")
-        && binding.get("checkpointId").and_then(Value::as_str).map(str::trim) == Some(session.trim())
+        && binding.get("checkpointId").and_then(Value::as_str).map(str::trim)
+            == Some(session.trim())
         && binding.get("autoResume").and_then(Value::as_bool) == Some(true)
         && binding.get("launchFlavor").and_then(|v| v.get("kind")).is_none_or(|v| v == "local")
 }

@@ -286,7 +286,8 @@ fn a_first_launch_plans_records_and_a_relaunch_makes_nothing() {
     let mut later: Value = serde_json::from_slice(&std::fs::read(home.session()).unwrap()).unwrap();
     later["createdAt"] = json!(1_791_900_000.0);
     std::fs::write(home.session(), serde_json::to_vec(&later).unwrap()).unwrap();
-    let changed_probe = mux.classic_import_probe(Some(&home.places()), BUNDLE, Mode::Automatic).unwrap();
+    let changed_probe =
+        mux.classic_import_probe(Some(&home.places()), BUNDLE, Mode::Automatic).unwrap();
     assert_eq!(
         changed_probe["decision"],
         json!({"decision": "skip", "reason": "already_migrated"}),
