@@ -3,6 +3,8 @@
 // app-wide switch in Settings; a chat no longer shows it. Rows of the Environment list: Keep
 // Running (the same switch as the composer's cloud button, with the plan's slots) and, in the
 // `where` look, where the chat is allowed to run.
+import { gatedPlaceModes } from "../autoCloudLab";
+import { useAutoCloudLab } from "../chatDisplay";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
@@ -12,6 +14,8 @@ import { Menu, MenuButton, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, M
 import { WithFacts } from "../chips/FactsHoverCard";
 import { MoveProgress } from "../place/MoveProgress";
 import type { MoveView } from "../place/placeModel";
+import { KeepRunningCount } from "../keep-count/KeepRunningCount";
+import type { KeepCount } from "../keep-count/keepCount";
 import { gateAction } from "./blockedAction";
 import { CloudToggle } from "./CloudToggle";
 import type { HybridBlocked, HybridLook, HybridPin, HybridView } from "./hybridModel";
@@ -33,6 +37,9 @@ export type SessionInfoCloudLook = "switch" | "where" | "button";
 
 export type SessionInfoCloudControl = {
   view: HybridView;
+  /// The validated Rust count, only while the keep-running-count experiment is on and its native
+  /// reply is valid. Absent keeps the established `hybrid.slots` row.
+  keepCount?: KeepCount;
   /// Absent while high priority has no wire: the Keep Running row is not drawn.
   setLit?(on: boolean): void;
   setPin(pin: HybridPin): void;
@@ -57,9 +64,20 @@ export type SessionInfoCloudControl = {
 /// Session Info's machine area under its row: the subscription gate's line, then the chat's move as the composer
 /// shows it (MoveProgress `line`: the step and Cancel while it runs, the plain failure, "Still running on ...", and
 /// Retry once it stopped). Nothing while there is neither.
-export function MachinePlaceStatus({ control }: { control: SessionInfoCloudControl }) {
+/// `moveLine` false: the row above is the machine chip's own menu (MachineRowMenu), whose end word already says the
+/// move's state (Copying, Failed) and whose menu holds Cancel and Retry, so no progress line is drawn under it.
+export function MachinePlaceStatus({
+  control,
+  moveLine = true,
+  gateLine = true,
+}: {
+  control: SessionInfoCloudControl;
+  moveLine?: boolean;
+  /// The gate's line (what a move to Cloud needs); none where the row offers no move.
+  gateLine?: boolean;
+}) {
   const t = useT();
-  const gate = machinePlaceGate(control.blocked);
+  const gate = gateLine ? machinePlaceGate(control.blocked) : undefined;
   const move = control.move;
   return (
     <>
@@ -71,7 +89,7 @@ export function MachinePlaceStatus({ control }: { control: SessionInfoCloudContr
           </Button>
         </li>
       )}
-      {move && (
+      {move && moveLine && (
         <li className="acpmux-session-info-row acpmux-machine-place-move" data-move={move.state}>
           <MoveProgress move={move} look="line" onCancel={() => control.cancel?.()} onRetry={() => control.retry?.()} />
         </li>
@@ -184,10 +202,13 @@ export function SessionInfoCloudRows({
   control,
   look = "where",
   toggleLook = "rainbow",
+  runsOn = true,
 }: {
   control: SessionInfoCloudControl;
   look?: SessionInfoCloudLook;
   toggleLook?: HybridLook;
+  /// Whether Runs On's menu (Local, Auto, Cloud: a move of the chat) is drawn.
+  runsOn?: boolean;
 }) {
   const t = useT();
   const { view } = control;
@@ -196,37 +217,50 @@ export function SessionInfoCloudRows({
   const help = view.waiting ? t("hybrid.waiting") : t(view.lit ? "hybrid.keepRunning.help" : "hybrid.auto.help");
   const count = t("hybrid.slots", { used: view.used, total: view.total });
   const setLit = control.setLit;
+  // Runs On's choices come from the app's offered list. AutoCloud is a normal placement choice.
+  const pins = gatedPlaceModes(PINS, useAutoCloudLab());
   return (
     <>
-      {setLit && (
-        <li className="acpmux-session-info-row acpmux-hybrid-row" data-testid="session-info-keep-running">
-          <Icon name="cloud" size={ROW_ICON} row fit />
-          {look === "button" ? (
-            <>
-              <span className="acpmux-session-info-row__name">{name}</span>
-              <span className="acpmux-hybrid-row__count">{count}</span>
-              <CloudToggle view={view} look={toggleLook} form="icon" onChange={setLit} />
-            </>
-          ) : (
-            <WithFacts facts={[{ value: help }]}>
-              {(facts) => (
-                <label {...facts} className="acpmux-session-info-switch">
-                  <span className="acpmux-session-info-row__name">{name}</span>
-                  <span className="acpmux-hybrid-row__count">{count}</span>
-                  <Switch
-                    className="acpmux-session-info-switch__input"
-                    size="md"
-                    aria-label={name}
-                    checked={on}
-                    onCheckedChange={setLit}
-                  />
-                </label>
-              )}
-            </WithFacts>
-          )}
-        </li>
-      )}
-      {(look === "where" || !setLit) && !control.modes?.length && (
+      {setLit &&
+        (control.keepCount ? (
+          <li className="acpmux-session-info-row acpmux-hybrid-row" data-testid="session-info-keep-running">
+            <Icon name="cloud" size={ROW_ICON} row fit />
+            <KeepRunningCount
+              count={control.keepCount}
+              look={look === "button" ? "inline" : "stack"}
+              on={on}
+              onChange={setLit}
+            />
+          </li>
+        ) : (
+          <li className="acpmux-session-info-row acpmux-hybrid-row" data-testid="session-info-keep-running">
+            <Icon name="cloud" size={ROW_ICON} row fit />
+            {look === "button" ? (
+              <>
+                <span className="acpmux-session-info-row__name">{name}</span>
+                <span className="acpmux-hybrid-row__count">{count}</span>
+                <CloudToggle view={view} look={toggleLook} form="icon" onChange={setLit} />
+              </>
+            ) : (
+              <WithFacts facts={[{ value: help }]}>
+                {(facts) => (
+                  <label {...facts} className="acpmux-session-info-switch">
+                    <span className="acpmux-session-info-row__name">{name}</span>
+                    <span className="acpmux-hybrid-row__count">{count}</span>
+                    <Switch
+                      className="acpmux-session-info-switch__input"
+                      size="md"
+                      aria-label={name}
+                      checked={on}
+                      onCheckedChange={setLit}
+                    />
+                  </label>
+                )}
+              </WithFacts>
+            )}
+          </li>
+        ))}
+      {runsOn && (look === "where" || !setLit) && !control.modes?.length && (
         // The row itself opens the menu, as the Environment list's other action rows (the folder,
         // Share Screen) are whole-row buttons; the choice is its muted end value, as the machine
         // row's kind (cmux#56150: a ghost pill here drew WebKit's bezel, the pane has no ui.css).
@@ -250,7 +284,7 @@ export function SessionInfoCloudRows({
               className="acpmux-menu acpmux-picker-menu acpmux-hybrid-pin-menu"
             >
               <MenuRadioGroup value={view.pin} onValueChange={(next) => control.setPin(next as HybridPin)}>
-                {PINS.map((pin) => (
+                {pins.map((pin) => (
                   <MenuRadioItem key={pin} value={pin} closeOnClick>
                     <span className="ui-menu-text">
                       <span className="ui-menu-label">{t(PIN_KEYS[pin])}</span>

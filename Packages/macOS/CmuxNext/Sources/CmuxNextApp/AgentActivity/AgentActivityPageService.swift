@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentActivity
+import CmuxNextAgentLanes
 import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextCompat
@@ -45,8 +46,8 @@ final class AgentActivityPageService {
 
     /// Shows a lane's chat where ``AgentChatJump`` says it lives. Back returns
     /// to where the person jumped from, so a pick is never a dead end.
-    func jump(to lane: AgentActivityLane) {
-        let jump = AgentChatJump.decide(lane: lane, shownIn: services.agentTabs.tab(showing: lane.id),
+    func jump(to lane: AgentActivityLane, target: (tab: String, machine: String?)?) {
+        let jump = AgentChatJump.decide(lane: lane, shownIn: target?.tab, machine: target?.machine,
                                         hasWorkspace: { [services] in services.workspace(id: $0) != nil })
         // The next settled location is its own step, even within one workspace.
         services.locationTrail.noteJump()
@@ -54,8 +55,12 @@ final class AgentActivityPageService {
         paneWait?.cancel()
         paneWait = nil
         switch jump {
-        case .revealTab(let key):
-            if !services.revealTab(key, intent: .raise) { openInFocusedPane(lane.id) }
+        case .revealTab(let key, let machine):
+            if let machine {
+                if !services.revealTab(key, onMachine: machine) { services.registry.refuse(RefusalStrings.noTab(key)) }
+            } else if !services.revealTab(key) {
+                openInFocusedPane(lane.id)
+            }
         case .openInWorkspace(let workspaceID, let session):
             open(session, inWorkspace: workspaceID)
         case .openInFocusedPane(let session):
@@ -107,11 +112,8 @@ final class AgentActivityPageService {
     /// The `cmux://session/<id>` path every session link takes: the focused pane
     /// of the active window.
     private func openInFocusedPane(_ session: String) {
-        do {
-            try DeepLinkNavigator(services: services).open(DeepLink(.session(session, turn: nil)), background: false, asking: false)
-        } catch {
-            services.registry.refuse(String(describing: error))
-        }
+        guard let pane = services.windows.active?.focusedPane else { return services.registry.refuse(MiscHandlerStrings.noPane) }
+        pane.openAgentSession(session)
     }
 
     private func makeSource() -> any AgentActivitySource {

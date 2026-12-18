@@ -1,6 +1,8 @@
 use super::*;
 
-const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_codex_app_server.py");
+fn fake() -> &'static str {
+    crate::manifest_path("/tests/fake_codex_app_server.py")
+}
 
 fn home(name: &str) -> PathBuf {
     let dir =
@@ -108,7 +110,7 @@ async fn a_read_runs_codex_in_the_accounts_home_with_a_file_login_and_maps_its_w
         ("FAKE_CODEX_ARGS".to_owned(), args.display().to_string()),
         ("FAKE_CODEX_HOME_SEEN".to_owned(), seen.display().to_string()),
     ]);
-    let limits = read_with(vec!["python3".into(), FAKE.into()], &dir, env).await.unwrap();
+    let limits = read_with(vec!["python3".into(), fake().into()], &dir, env).await.unwrap();
     assert_eq!(
         limits,
         json!({
@@ -125,5 +127,31 @@ async fn a_read_runs_codex_in_the_accounts_home_with_a_file_login_and_maps_its_w
     assert_eq!(first, ["-c", "cli_auth_credentials_store=\"file\"", "app-server"]);
     let home_seen = std::fs::read_to_string(&seen).unwrap();
     assert_eq!(home_seen.trim(), dir.display().to_string());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An added Antigravity account's usage is read in its own folder, never refused as "not an
+/// account" (it was before) and never the default login's: `agy usage` then answers for the
+/// account the person picked. The built-in login still reads the CLI's own store.
+#[test]
+fn an_added_antigravity_account_reads_usage_in_its_own_home() {
+    let dir = home("agy-target");
+    let account = dir.join("accounts/antigravity-2");
+    let file = routes::file_from_json(&json!({
+        "name": "Antigravity 2",
+        "kind": "direct-subscription",
+        "families": ["antigravity"],
+        "accountHome": account.display().to_string(),
+    }))
+    .unwrap();
+    routes::add(Some(&dir.join("routes")), "antigravity-2", &file, false).unwrap();
+    assert_eq!(
+        target(Some(&dir.join("routes")), "antigravity-2").unwrap(),
+        Target::Antigravity(Some(account))
+    );
+    assert_eq!(
+        target(Some(&dir.join("routes")), antigravity_usage::LOGIN_ID).unwrap(),
+        Target::Antigravity(None)
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -16,7 +16,7 @@ import Foundation
 extension AppActions {
     static func bindHomeConversations(_ services: AppServices) {
         let registry = services.registry
-        registry.bind("home.newMessage", invoke: { invocation in
+        registry.bind("home.newMessage", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let to = invocation["to"]?.stringValue?.trimmingCharacters(in: .whitespaces), !to.isEmpty else {
                 guard services.home.dock.isClassic else { return openDockRoute(HomeDockRoute.newMessage, services) { $0.presentNewMessage() } }
                 homePage(services)?.presentNewMessage()
@@ -34,7 +34,7 @@ extension AppActions {
             guard let page = newMessagePage(services) else { return .refused(RefusalStrings.noNewMessage) }
             page.closeNewMessage(); return .done
         })
-        registry.bind("home.invite", invoke: { invocation in
+        registry.bind("home.invite", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let text = invocation["email"]?.stringValue, !text.isEmpty else {
                 guard services.home.dock.isClassic else { return openDockRoute(HomeDockRoute.newInvite, services) { $0.presentInvite(prefill: "") } }
                 homePage(services)?.presentInvite(prefill: "")
@@ -49,13 +49,13 @@ extension AppActions {
         // Invite to Team: its dialog shows over the active window now (HomeTeamInviteRun).
         let cloud = services.cloud
         registry.bindEffect("home.inviteToTeam", unavailable: {
-            !cloud.isSignedIn ? CloudStrings.signInFirst : cloud.auth.activeTeam.team == nil ? CloudStrings.noTeams : nil
+            HomeMessagingPolicy.peopleUnavailable() ?? (!cloud.isSignedIn ? CloudStrings.signInFirst : cloud.auth.activeTeam.team == nil ? CloudStrings.noTeams : nil)
         }, effect: { invocation in
             guard let team = cloud.auth.activeTeam.team else { return .refused(CloudStrings.noTeams) }
             guard let window = services.windows.active?.window else { return .refused(RefusalStrings.homeNotReady) }
             return HomeTeamInviteRun(auth: cloud.auth, teamID: team.id, teamName: team.displayName).effect(invocation, over: window)
         })
-        registry.bind("home.newChief", invoke: { invocation in
+        registry.bind("home.newChief", unavailable: HomeMessagingPolicy.multipleChiefsUnavailable, invoke: { invocation in
             guard let name = invocation["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
                 guard services.home.dock.isClassic else { return openChannelsRoute(HomeDockRoute.newChief, services) { $0.presentNewChief() } }
                 homePage(services)?.presentNewChief()
@@ -157,7 +157,7 @@ extension AppActions {
         })
         registry.bind("home.switchView", invoke: { switchHomeView(services, $0) })
         registry.bind("home.openConversation", invoke: { invocation in
-            guard let id = invocation["conversation"]?.stringValue, !id.isEmpty else {
+            guard let id = invocation["conversation"]?.stringValue, !id.isEmpty, ChiefProfilePagePolicy.allowsConversation(ConversationID(id), rows: services.home.homeStore.rows, visible: services.home.visibleHomeRows(services.home.homeStore.rows)) else {
                 registry.refuse(RefusalStrings.homeNotReady)
                 return
             }

@@ -42,6 +42,124 @@ public nonisolated struct BrowserDesignModeStrings: Sendable {
         String(localized: "browser.designMode.commentSave", defaultValue: "Return to save", bundle: .localizedModule)
     }
 
+    /// The bubble's button that adds a new pick with its comment.
+    public var commentAddButton: String {
+        String(localized: "browser.designMode.commentAddButton", defaultValue: "Add", bundle: .localizedModule)
+    }
+
+    /// The bubble's button that removes an added pick.
+    public var commentDelete: String {
+        String(localized: "browser.designMode.commentDelete", defaultValue: "Delete", bundle: .localizedModule)
+    }
+
+    /// The bubble's button that closes it and keeps the old comment.
+    public var commentCancel: String {
+        String(localized: "browser.designMode.commentCancel", defaultValue: "Cancel", bundle: .localizedModule)
+    }
+
+    /// The bubble's button that saves an edited comment.
+    public var commentSaveButton: String {
+        String(localized: "browser.designMode.commentSaveButton", defaultValue: "Save", bundle: .localizedModule)
+    }
+
+    /// The Annotate Page dock's button for Select (click an element to comment on it).
+    public var modeSelect: String {
+        String(localized: "browser.designMode.modeSelect", defaultValue: "Select", bundle: .localizedModule)
+    }
+
+    /// The dock's button for Region (drag a box on the page).
+    public var modeRegion: String {
+        String(localized: "browser.designMode.modeRegion", defaultValue: "Region", bundle: .localizedModule)
+    }
+
+    /// The dock's button for Draw (a freehand pen).
+    public var modeDraw: String {
+        String(localized: "browser.designMode.modeDraw", defaultValue: "Draw", bundle: .localizedModule)
+    }
+
+    /// The dock's button for Erase (click a pick to take it away).
+    public var modeErase: String {
+        String(localized: "browser.designMode.modeErase", defaultValue: "Erase", bundle: .localizedModule)
+    }
+
+    /// The dock's button that turns Annotate Page off.
+    public var dockDone: String {
+        String(localized: "browser.designMode.dockDone", defaultValue: "Done", bundle: .localizedModule)
+    }
+
+    /// The dock's Send button: every pick goes to the chosen chat, terminal or Chief.
+    public var dockSend: String {
+        String(localized: "browser.designMode.dockSend", defaultValue: "Send", bundle: .localizedModule)
+    }
+
+    /// The tooltip of the caret beside Send, and its menu's heading ("Send to Claude" in Send's tooltip).
+    public var dockSendTo: String {
+        String(localized: "browser.designMode.dockSendTo", defaultValue: "Send to", bundle: .localizedModule)
+    }
+
+    /// The dock's drag handle.
+    public var dockMove: String {
+        String(localized: "browser.designMode.dockMove", defaultValue: "Move", bundle: .localizedModule)
+    }
+
+    /// The dock's count of picks in words ("1 annotation", "3 annotations"), as the markdown viewer's dock.
+    public func dockCount(_ count: Int) -> String {
+        String(localized: "browser.designMode.dockCount", defaultValue: "\(count) annotations", bundle: .localizedModule)
+    }
+
+    /// The count's words for the runtime, which counts as picks come and go: per plural sample its
+    /// words with `{n}` for the number; the runtime picks the sample whose plural rule matches.
+    public var dockCountForms: [String: String] {
+        var forms: [String: String] = [:]
+        for sample in [0, 1, 2, 3, 5, 11, 21, 101, 1_000_000] {
+            let words = dockCount(sample)
+            let digits = String(sample)
+            guard words.contains(digits) else { continue }
+            forms[digits] = words.replacingOccurrences(of: digits, with: "{n}")
+        }
+        return forms
+    }
+
+    /// The language the dock's words are in, for the runtime's plural rule.
+    public var dockLocale: String {
+        Bundle.localizedModule.preferredLocalizations.first ?? "en"
+    }
+
+    /// The browser's notice when the chosen target could not take the picks.
+    public var sendTargetFailed: String {
+        String(localized: "browser.designMode.sendTargetFailed", defaultValue: "That pane did not take the annotations", bundle: .localizedModule)
+    }
+
+    /// The right-click menu's row that opens the element's comment bubble.
+    public var menuComment: String {
+        String(localized: "browser.designMode.menuComment", defaultValue: "Comment", bundle: .localizedModule)
+    }
+
+    /// The menu's row that copies the element's name, selector and markup.
+    public var menuCopy: String {
+        String(localized: "browser.designMode.menuCopy", defaultValue: "Copy", bundle: .localizedModule)
+    }
+
+    /// The menu's row that copies the element's HTML.
+    public var menuCopyHTML: String {
+        String(localized: "browser.designMode.menuCopyHTML", defaultValue: "Copy HTML", bundle: .localizedModule)
+    }
+
+    /// The menu's row that copies the element's CSS selector.
+    public var menuCopySelector: String {
+        String(localized: "browser.designMode.menuCopySelector", defaultValue: "Copy Selector", bundle: .localizedModule)
+    }
+
+    /// The menu's row that moves the outline to the element's parent.
+    public var menuSelectParent: String {
+        String(localized: "browser.designMode.menuSelectParent", defaultValue: "Select Parent", bundle: .localizedModule)
+    }
+
+    /// The hover label after an element was copied.
+    public var copied: String {
+        String(localized: "browser.designMode.copied", defaultValue: "Copied", bundle: .localizedModule)
+    }
+
     /// The bubble's hint when the workspace's agent chat keeps comment threads (`diff-comments-threads-v1`):
     /// Command-Return adds the pick and sends it to the agent at once.
     public var commentSend: String {

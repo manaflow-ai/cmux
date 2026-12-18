@@ -8,9 +8,108 @@ import tempfile
 import threading
 import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import tab_switch_frames as tsf  # noqa: E402
+import tab_switch_sidebar as scroll  # noqa: E402
+
+
+def stream_event(at, kind="agent_message_chunk", text="word1 "):
+    return json.dumps({"at": at, "kind": kind, "msg": {"params": {"update": {"content": {"text": text}}}}})
+
+
+class SidebarScroll(unittest.TestCase):
+    def test_long_chat_requires_transcript_marker_in_visible_window(self):
+        marker = "tab-switch-fixture-end-100000"
+        driver = mock.Mock()
+        harness = tsf.Harness(None, types.SimpleNamespace(control=None, process=types.SimpleNamespace(pid=12)),
+                              types.SimpleNamespace(session=driver), None)
+        windows = {"windows": [{"window_id": 1, "is_on_screen": False}, {"window_id": 2, "is_on_screen": True}]}
+        driver.tool.side_effect = [windows, {"tree_markdown": "Loading chat"},
+                                   windows, {"elements": [{"label": marker}]}]
+        with mock.patch.object(harness, "chat_tail_in_screenshot", return_value=False) as screenshot:
+            self.assertFalse(harness.chat_tail_rendered(marker))
+            self.assertTrue(harness.chat_tail_rendered(marker))
+        screenshot.assert_called_once_with(marker, {"pid": 12, "window_id": 2, "timeout_ms": 8000})
+        self.assertEqual(driver.tool.call_args.args[0], "get_window_state")
+        self.assertEqual(driver.tool.call_args.args[1]["window_id"], 2)
+
+    def test_long_chat_falls_back_to_fresh_window_pixels_when_accessibility_is_unavailable(self):
+        marker = "tab-switch-fixture-end-100000"
+        driver = mock.Mock()
+        app = types.SimpleNamespace(control=None, process=types.SimpleNamespace(pid=12))
+        with tempfile.TemporaryDirectory() as folder:
+            harness = tsf.Harness(types.SimpleNamespace(out=folder), app, types.SimpleNamespace(session=driver), folder)
+
+            def tool(name, params):
+                if name == "list_windows":
+                    return {"windows": [{"window_id": 2, "pid": 12, "is_on_screen": True}]}
+                self.assertEqual(params["window_id"], 2)
+                if params["include_accessibility_tree"]:
+                    raise tsf.capture.CaptureError("no accessibility tree")
+                self.assertTrue(params["include_screenshot"])
+                with open(params["screenshot_out_file"], "wb") as handle:
+                    handle.write(b"new screenshot")
+                return {}
+
+            ocr = os.path.join(folder, "chat-tail-ocr")
+            with open(ocr, "w", encoding="utf-8"):
+                pass
+            driver.tool.side_effect = tool
+            output = types.SimpleNamespace(stdout=marker, stderr="", returncode=0)
+            with mock.patch.object(tsf.subprocess, "run", return_value=output) as run:
+                self.assertTrue(harness.chat_tail_rendered(marker))
+            screenshot = os.path.join(folder, "chat-tail", "window.png")
+            self.assertEqual(run.call_args.args[0], [ocr, screenshot])
+            with open(os.path.join(folder, "chat-tail", "readback.json"), encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle)["text"], marker)
+
+            driver.tool.side_effect = lambda name, params: {} if params.get("include_screenshot") else tool(name, params)
+            with mock.patch.object(tsf.subprocess, "run", return_value=output) as run:
+                with self.assertRaisesRegex(tsf.Unmeasurable, "no screenshot of chat window 2"):
+                    harness.chat_tail_rendered(marker)
+            run.assert_not_called()
+
+    def test_counts_only_stream_chunks_inside_each_window(self):
+        events = [stream_event(99), stream_event(100), stream_event(110, kind="user_message"),
+                  stream_event(119, text="seeded text"), stream_event(120), stream_event(130), stream_event(149),
+                  stream_event(150)]
+        self.assertEqual(scroll.count_chunks(events, [(100, 120), (130, 150)]), [1, 2])
+
+    def test_requested_streams_without_chunks_cannot_certify_scroll(self):
+        samples = [{"start_unix_ms": 100, "end_unix_ms": 120, "complete": True},
+                   {"start_unix_ms": 130, "end_unix_ms": 150, "complete": True}]
+        one = types.SimpleNamespace(stdout="\n".join(stream_event(at) for at in (110, 140)))
+        two = types.SimpleNamespace(stdout=stream_event(118))
+        with mock.patch.object(scroll.subprocess, "run", side_effect=[one, two]) as run:
+            scroll.verify_load(samples, types.SimpleNamespace(cli="acpmux", env={}), {"one": 100_000, "two": 0}, 2)
+        self.assertEqual(run.call_args_list[0].args[0], ["acpmux", "session", "tail", "one", "--since", "100000"])
+        self.assertEqual(samples[0]["stream_chunks"], {"one": 1, "two": 1})
+        self.assertTrue(samples[0]["complete"])
+        self.assertFalse(samples[1]["complete"])
+
+    def test_a_dispatched_gesture_without_movement_is_incomplete(self):
+        def rows(y):
+            return {"windows": [{"window": "main", "rows": [{"key": "workspace(one)", "in_list": True,
+                    "frame": {"y": 600}, "window_frame": {"y": y, "x": 0, "width": 220, "height": 30}}]}]}
+
+        for y, complete in ((200, False), (-100, True)):
+            with self.subTest(y=y):
+                replies = {"debug.sidebar_rows": iter([rows(200), rows(200), rows(y)]),
+                           "debug.sidebar_perf": iter([{"main_ns": 40}, {"main_ns": 80}]),
+                           "debug.frames": iter([{"running": True},
+                                                 {"running": True, "frames": 2, "refresh_ms": 16.67,
+                                                  "intervals_ms": [16.67, 50.0]}])}
+
+                def call(method, _params):
+                    return next(replies[method]) if method in replies else {"installed": True}
+
+                with mock.patch.object(scroll.time, "sleep"), mock.patch.object(scroll, "EVENTS", 3):
+                    result = scroll.sample(types.SimpleNamespace(call=call))
+                self.assertEqual(result["complete"], complete)
+                self.assertEqual(result["dropped_refresh_slots"], 2)
+                self.assertEqual(result["sidebar_perf_delta"], {"main_ns": 40})
 
 
 class FakeApp:
@@ -81,9 +180,7 @@ class ControlCalls(unittest.TestCase):
         self.assertEqual((sent["action"], sent["args"], sent["focus"]), ("x.y", {"action": "inner"}, True))
 
 
-class DaemonHome(unittest.TestCase):
-    """The app daemon's ACPMUX_HOME recovered from the socket it listens on, so `acpmux new` pairs the two."""
-
+class DaemonSocket(unittest.TestCase):
     def test_hash_matches_the_shared_policy_fixture(self):
         key = "/Library/Application Support/cmux-build-worker/work/steps/efa0692bd81cf13857d13ae1/tmp/amd-clisid-43762/s.sock"
         self.assertEqual(f"{tsf.fnv1a64(key):016x}", "67717e3a5f009619")  # cases/environment.json
@@ -91,58 +188,71 @@ class DaemonHome(unittest.TestCase):
     def test_short_home_keeps_its_own_socket(self):
         self.assertEqual(tsf.acpmux_socket_for("/tmp/h/.acpmux", 501), "/tmp/h/.acpmux/acpmux.sock")
 
-    def test_finds_nightly_and_build_homes_by_alias(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            user = os.path.join(tmp, "x" * 80, "h")
-            build = os.path.join(user, ".acpmux", "builds", "com.cmuxterm.app.debug")
-            os.makedirs(build)
-            nightly = os.path.join(user, ".acpmux")
-            self.assertEqual(tsf.daemon_home_for(tsf.acpmux_socket_for(nightly, 501), user, 501), nightly)
-            self.assertEqual(tsf.daemon_home_for(tsf.acpmux_socket_for(build, 501), user, 501), build)
-            self.assertIsNone(tsf.daemon_home_for("/tmp/acpmux-501/0000000000000000.sock", user, 501))
-            self.assertIsNone(tsf.daemon_home_for(None, user, 501))
-
-
-class DaemonHomeFromLockTest(unittest.TestCase):
-    """Step 74766dab (2026-11-29): neither the daemon's env nor the build homes named the home; the daemon.lock it holds
-    open does."""
-
-    def test_finds_the_home_of_the_daemon_serving_the_socket(self):
-        rows = [(10, 1, "/x/acpmux daemon run"), (11, 1, "/y/acpmux daemon run"), (12, 1, "/z/other")]
-        files = {10: ["/h/a/daemon.lock", "/tmp/acpmux-501/aaaa.sock"],
-                 11: ["/h/b/daemon.lock", "/tmp/acpmux-501/bbbb.sock"]}
-        self.assertEqual(tsf.daemon_home_from_lock("/tmp/acpmux-501/bbbb.sock", rows, files.get), "/h/b")
-
-    def test_none_when_no_daemon_serves_it(self):
-        rows = [(10, 1, "/x/acpmux daemon run")]
-        files = {10: ["/h/a/daemon.lock", "/tmp/acpmux-501/aaaa.sock"]}
-        self.assertIsNone(tsf.daemon_home_from_lock("/tmp/acpmux-501/cccc.sock", rows, files.get))
-        self.assertIsNone(tsf.daemon_home_from_lock(None, rows, files.get))
-
-    def test_an_unreadable_process_is_skipped(self):
-        def files(pid):
-            raise OSError("gone")
-        self.assertIsNone(tsf.daemon_home_from_lock("/s.sock", [(10, 1, "acpmux daemon run")], files))
+    def test_long_home_gets_its_own_short_socket(self):
+        home = "/tmp/" + "x" * 96
+        self.assertEqual(tsf.acpmux_socket_for(home, 501), f"/tmp/acpmux-501/{tsf.fnv1a64(home):016x}.sock")
 
 
 class AgentsSetup(unittest.TestCase):
-    """Agents.__init__ as the NIGHTLY runs it: the real Control over a fake socket, only the Mac helpers (the bundle's
-    acpmux and its socket lookup) stubbed. A keyword that clashes with Control.action's own parameters fails here."""
+    def setUp(self):
+        self.socket = FakeApp()
+        self.addCleanup(self.socket.close)
+        home = tempfile.TemporaryDirectory(prefix="tsf-")
+        self.addCleanup(home.cleanup)
+        smoke = types.SimpleNamespace(
+            bundle_info=lambda bundle: ("test.bundle", "cmux"),
+            fresh_env=lambda root, *_: {"HOME": str(root / "h")},
+            login_keychain=lambda env: None,
+        )
+        self.app = tsf.App("/bundle", home.name, smoke)
+        self.app.socket_path = os.path.join(home.name, "c.sock")
+        open(self.app.socket_path, "w").close()
+        with mock.patch.object(tsf.subprocess, "Popen") as launch, mock.patch.object(tsf, "Control") as control:
+            launch.return_value.poll.return_value = None
+            control.return_value.topology.return_value = {"workspaces": ["workspace_1"]}
+            self.app.spawn()
+            self.launch_env = launch.call_args.kwargs["env"]
+        self.addCleanup(self.app.log.close)
+        self.app.control = tsf.Control(self.socket.path)
+        helpers = mock.patch.object(tsf, "mac_helpers", return_value=(None, types.SimpleNamespace(
+            bundled_acpmux=lambda bundle: "/bundle/acpmux"
+        )))
+        self.addCleanup(helpers.stop)
+        helpers.start()
+        self.catalog = {tsf.TURNS_AGENT[0]: {}, tsf.STREAM_AGENT[0]: {}}
 
-    def test_registers_both_test_agents_by_name(self):
-        app = FakeApp()
-        self.addCleanup(app.close)
-        bm = types.SimpleNamespace(FakeChats=types.SimpleNamespace(acpmux_socket=lambda bundle: "/tmp/acpmux.sock"))
-        icl = types.SimpleNamespace(bundled_acpmux=lambda bundle: "/bundle/acpmux")
-        real = tsf.mac_helpers
-        tsf.mac_helpers = lambda: (bm, icl)
-        self.addCleanup(setattr, tsf, "mac_helpers", real)
-        agents = tsf.Agents(types.SimpleNamespace(control=tsf.Control(app.path)), "/bundle")
-        added = [r["params"] for r in app.requests if r["params"].get("action") == "agent.harness.add"]
+    def run_cli(self, args, **kwargs):
+        self.assertEqual(kwargs["env"]["ACPMUX_HOME"], self.app.acpmux_home)
+        self.assertEqual(kwargs["env"]["ACPMUX_SOCKET"], self.app.acpmux_socket)
+        stdout = ""
+        if args[1:] == ["daemon", "start"]:
+            self.assertEqual(self.socket.requests, [])
+        if args[1:] == ["daemon", "harnesses", "--json"]:
+            self.assertEqual(len(self.socket.requests), 2)
+            stdout = json.dumps({"harnesses": self.catalog})
+        return types.SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+
+    def test_registers_both_test_agents_on_the_daemon_used_by_the_app(self):
+        with mock.patch.object(tsf.subprocess, "run", side_effect=self.run_cli):
+            agents = tsf.Agents(self.app, "/bundle")
+        added = [r["params"] for r in self.socket.requests if r["params"].get("action") == "agent.harness.add"]
         self.assertEqual([a["args"]["id"] for a in added], [tsf.TURNS_AGENT[0], tsf.STREAM_AGENT[0]])
         self.assertEqual([a["args"]["name"] for a in added], [tsf.TURNS_AGENT[0], tsf.STREAM_AGENT[0]])
-        self.assertEqual(agents.env["ACPMUX_SOCKET"], "/tmp/acpmux.sock")
-        self.assertEqual(agents.cli, "/bundle/acpmux")
+        self.assertEqual(self.launch_env["ACPMUX_HOME"], self.app.acpmux_home)
+        self.assertEqual(self.launch_env["ACPMUX_SOCKET"], self.app.acpmux_socket)
+        self.assertEqual(agents.env, self.launch_env)
+
+    def test_surfaces_registration_refusal(self):
+        with mock.patch.object(tsf.subprocess, "run", side_effect=self.run_cli), mock.patch.object(
+                self.app.control, "action", return_value={"code": "unavailable", "message": "daemon not running"}):
+            with self.assertRaisesRegex(tsf.Unmeasurable, "registering tab-switch-turns.*daemon not running"):
+                tsf.Agents(self.app, "/bundle")
+
+    def test_refuses_a_catalog_missing_the_stream_fixture(self):
+        del self.catalog[tsf.STREAM_AGENT[0]]
+        with mock.patch.object(tsf.subprocess, "run", side_effect=self.run_cli):
+            with self.assertRaisesRegex(tsf.Unmeasurable, "tab-switch-stream is absent"):
+                tsf.Agents(self.app, "/bundle")
 
 
 class SessionCommands(unittest.TestCase):
@@ -301,6 +411,56 @@ class SettledAndOddities(unittest.TestCase):
         self.assertTrue(s["end_matches_reference"])
         self.assertEqual(s["settled_ms"], 8.0)
         self.assertEqual(s["oddities"], [])
+
+
+class ChatTabReadback(unittest.TestCase):
+    def test_action_error_still_allows_a_tab_confirmed_by_session_id(self):
+        control = mock.Mock()
+        control.action.return_value = {"error": "action returned no destination"}
+        harness = tsf.Harness(None, types.SimpleNamespace(control=control), None, None)
+        harness.pane_id = "pane_1"
+        tabs = [{"id": "tab_other", "agent_session": "other"},
+                {"id": "pending_tab_chat", "agent_session": "chat"},
+                {"id": "tab_chat", "agent_session": "chat"}]
+        harness.pane_tabs = lambda: (tabs, None)
+        self.assertEqual(harness.open_chat_tab("chat"), "tab_chat")
+        control.action.assert_called_once_with("agent.openSessionTab", session="chat", target="pane:pane_1")
+
+    def build_with_late_chat(self, chat_session):
+        control = mock.Mock()
+        control.action.return_value = {}
+        terminal = {"id": "tab_term", "terminal": "term_1"}
+        control.focused_tabs.return_value = ([terminal], {"id": "pane_1"})
+        harness = tsf.Harness(types.SimpleNamespace(), types.SimpleNamespace(control=control), None, self.root)
+        harness.workspace_ids = mock.Mock(side_effect=[[], ["workspace_1"]])
+        harness.open_chat_tab = mock.Mock(side_effect=tsf.Unmeasurable("chat open timed out"))
+        harness.pages_loaded = mock.Mock(return_value=True)
+        harness.calibrate = mock.Mock()
+        chat = {"id": "tab_chat", "agent_session": chat_session}
+        browser = {"id": "tab_chromium"}
+        harness.pane_tabs = mock.Mock(side_effect=[([terminal, chat], None),
+                                                    ([terminal, chat, browser], None),
+                                                    ([terminal, chat, browser], None)])
+        return harness
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="tsw-")
+        self.addCleanup(folder.cleanup)
+        self.root = folder.name
+
+    def test_build_recovers_a_chat_arriving_after_open_timed_out(self):
+        harness = self.build_with_late_chat("chat")
+        with mock.patch.object(tsf.time, "sleep"):
+            harness.build("chat")
+        self.assertEqual(harness.ids, {"terminal": "tab_term", "chat": "tab_chat", "chromium": "tab_chromium"})
+        self.assertEqual(harness.index, {"terminal": 1, "chat": 2, "chromium": 3})
+        self.assertIsNone(harness.chat_note)
+        self.assertEqual(harness.pane_tabs.call_count, 3)
+
+    def test_build_rejects_a_late_chat_for_a_different_session(self):
+        harness = self.build_with_late_chat("other")
+        with mock.patch.object(tsf.time, "sleep"), self.assertRaisesRegex(tsf.Unmeasurable, "unexpected chat tab"):
+            harness.build("chat")
 
 
 class SetupFaultRows(unittest.TestCase):

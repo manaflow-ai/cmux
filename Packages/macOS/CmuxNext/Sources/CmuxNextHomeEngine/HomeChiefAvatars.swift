@@ -52,13 +52,23 @@ public nonisolated struct HomeChiefAvatars: Sendable {
         HomeChiefFiles(muxHome: ChiefHome.brainHome(muxHome: muxHome, chief: chief == Self.defaultChief ? nil : chief))
     }
 
+    /// A restored picture can return at the same path. Drop missing files before the registry
+    /// restores them so observers see the new picture, without probing files on the main actor.
+    @concurrent public static func available(_ faces: [String: HomeChiefAvatar]) async -> [String: HomeChiefAvatar] {
+        faces.filter { _, avatar in
+            guard case .picture(let url) = avatar else { return true }
+            return url.isFileURL && FileManager.checked.fileExists(atPath: url.path)
+        }
+    }
+
     /// The avatar of each Chief in `chiefs` (participant ids) that has one.
-    public func read(chiefs: Set<String>) async -> [String: HomeChiefAvatar] {
+    /// A failed registry request keeps the last known face. A successful empty reply clears it.
+    public func read(chiefs: Set<String>, retaining cached: [String: HomeChiefAvatar] = [:]) async -> [String: HomeChiefAvatar] {
         let refs: [String: String]?
         do { refs = try await registry?.pictureRefs() } catch { refs = nil }
         var avatars: [String: HomeChiefAvatar] = [:]
         for chief in chiefs {
-            if let avatar = await read(chief: chief, refs: refs) { avatars[chief] = avatar }
+            avatars[chief] = await read(chief: chief, refs: refs, retaining: cached[chief])
         }
         return avatars
     }
@@ -68,36 +78,37 @@ public nonisolated struct HomeChiefAvatars: Sendable {
         await read(chiefs: [chief])[chief]
     }
 
-    /// The header's avatar of Chief `chief`: its picture's bytes, else its text, else the bytes of
-    /// the picture file `fallback` (the chosen pet character). Files are read off the main actor.
-    public func headerAvatar(chief: String, fallback: URL?) async -> (text: String?, picture: Data?) {
-        let avatar: (text: String?, picture: Data?)
-        switch await read(chief: chief) {
-        case .picture(let url)?: avatar = (nil, await Task.detached { try? Data(contentsOf: url) }.value)
-        case .text(let text)?: avatar = (text, nil)
-        case nil: avatar = (nil, nil)
+    /// The header's avatar of Chief `chief`: its picture's bytes, else its text. Files are read off the main actor.
+    public func headerAvatar(chief: String) async -> (text: String?, picture: Data?) {
+        await Self.headerAvatar(face: read(chief: chief))
+    }
+
+    /// Read the same cached picture as the tile and the conversation bubbles.
+    public static func headerAvatar(face: HomeChiefAvatar?) async -> (text: String?, picture: Data?) {
+        switch face {
+        case .picture(let url)?: (nil, await Task.detached { try? Data(contentsOf: url) }.value)
+        case .text(let text)?: (text, nil)
+        case nil: (nil, nil)
         }
-        return await Self.orFallback(avatar, fallback)
     }
 
-    /// The header's avatar from a Chief's files alone (a cloud Chief has no registry here), else
-    /// the bytes of `fallback`.
-    public static func headerAvatar(files: HomeChiefFiles, fallback: URL?) async -> (text: String?, picture: Data?) {
-        await orFallback(await Task.detached { files.headerAvatar() }.value, fallback)
-    }
-
-    private static func orFallback(_ avatar: (text: String?, picture: Data?), _ fallback: URL?) async -> (text: String?, picture: Data?) {
-        guard avatar.text == nil, avatar.picture == nil, let fallback else { return avatar }
-        return (nil, await Task.detached { try? Data(contentsOf: fallback) }.value)
+    /// The header's avatar from a Chief's files alone (a cloud Chief has no registry here).
+    public static func headerAvatar(files: HomeChiefFiles) async -> (text: String?, picture: Data?) {
+        await Task.detached { files.headerAvatar() }.value
     }
 
     /// `refs`: the registry's pictures (nil: no registry, or it cannot be reached).
-    private func read(chief: String, refs: [String: String]?) async -> HomeChiefAvatar? {
+    private func read(chief: String, refs: [String: String]?, retaining last: HomeChiefAvatar?) async -> HomeChiefAvatar? {
+        if registry != nil, refs == nil, let last { return last }
         let files = files(chief)
         if let registry, let refs {
             if let sha = refs[chief] {
                 if let cached = await cached(sha) { return cached }
-                if let picture = try? await registry.picture(of: chief) { return await show(picture) }
+                do {
+                    if let picture = try await registry.picture(of: chief) { return await show(picture) ?? last }
+                } catch {
+                    if let last { return last }
+                }
             } else if let moved = await move(files, chief: chief, to: registry) {
                 return await show(moved)
             }

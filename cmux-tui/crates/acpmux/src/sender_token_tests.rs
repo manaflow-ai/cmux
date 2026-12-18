@@ -85,8 +85,19 @@ fn a_named_sender_with_the_token_is_verified_and_nothing_else_is() {
     // A notice's sender too.
     let notice = crate::prompt_provenance::notice(&json!({"sender": "ci-watch"}), "s");
     assert_eq!(label(notice, true)["verifiedBy"], VERIFIED_BY);
+    // A `cmux agent message` the cmux daemon's pump hands over names its sender by `fromName`
+    // beside its cmux address (`cmux agents chat send` from a Chief's turn).
+    let pumped = json!({"kind": "agent_message", "from": "cli", "fromName": "Chief",
+                        "to": "acp:s", "msgId": "m", "threadId": "m", "verified": false});
+    let p = label(pumped.clone(), true);
+    assert_eq!((&p["verified"], &p["verifiedBy"]), (&json!(true), &json!(VERIFIED_BY)), "{p}");
+    // Without a name it stays as it was: the token vouches only for a name.
+    let mut nameless = pumped.clone();
+    nameless.as_object_mut().unwrap().remove("fromName");
+    assert_eq!(label(nameless.clone(), true), nameless);
     // A wrong token, or none: as it was.
     assert_eq!(label(named(), false), named());
+    assert_eq!(label(pumped.clone(), false), pumped);
     // No name: an unverified send stays as it is.
     let unnamed = crate::prompt_provenance::unverified("s", "unix", serde_json::Map::new());
     assert_eq!(label(unnamed.clone(), true), unnamed);
@@ -138,7 +149,7 @@ fn a_daemon_that_does_not_take_the_token_is_never_sent_it() {
 
 /// A send presents what its caller named, else its daemon home's own token, so no sender has to
 /// remember to (Leo, 2026-11-20: "sometimes you guys litearlly dont announce your permissions
-/// apparently which fucks it up").
+/// apparently which messes it up").
 #[cfg(unix)]
 #[test]
 fn a_send_that_names_no_token_presents_its_homes_own() {

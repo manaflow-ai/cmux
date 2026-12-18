@@ -17,10 +17,18 @@ import Foundation
 /// value from another daemon (acpmux `server/secrets.rs`); the person's delivery here is the one way a
 /// value reaches that machine, written to its file by the receiver, and its shells and agents read it there.
 extension CloudHandlers {
-    /// Whether `id` names a Cloud machine (its id, or the `machine_…` resource id of a connected one).
-    static func isCloudMachine(_ id: String, _ context: AppActionContext) -> Bool {
-        let machines = context.services.machines
-        return machines.session(id) != nil || machines.cloud.contains { $0.daemon.identity?.machineResourceID?.rawValue == id }
+    /// Binds secret delivery to SSH machines / acpmux peers (`cloudDeliverSecrets`) and local chats (`agentPane.deliverSecrets`).
+    static func bindOwnMachineSecrets(into registry: ActionRegistry, context: AppActionContext) {
+        bind("cloudDeliverSecrets", registry, reason: { nil }) { invocation in
+            let secrets = KeychainSecrets(), repo = try secrets.repo(invocation), names = try secrets.names(invocation)
+            guard let target = invocation.target, target.kind == .machine, !target.id.isEmpty else {
+                throw ActionFailure(message: CloudStrings.noMachine)
+            }
+            try deliverSecretsToOwnMachine(target.id, names: names, repo: repo, context)
+        }
+        bind("agentPane.deliverSecrets", registry, reason: { nil }) { invocation in
+            try deliverSecretsToChat(invocation, context)
+        }
     }
 
     /// The SSH machine `id` names: its id, else its one sidebar name or destination.

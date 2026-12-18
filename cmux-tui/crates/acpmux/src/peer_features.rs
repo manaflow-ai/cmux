@@ -78,10 +78,10 @@ pub const PEER_FEATURES: &[PeerFeature] = &[
     PeerFeature { id: "harnessInventory", gates: &[m::MUX_HARNESS_INVENTORY] },
     // `acpmux last` asks the daemon for a session's replies only once it lists this
     // (`cli/last_reply.rs`); before, it pages `_acpmux/events`.
-    PeerFeature { id: crate::cli::last_reply::LAST_REPLY_FEATURE, gates: &[m::MUX_LAST] },
+    PeerFeature { id: crate::last_reply::LAST_REPLY_FEATURE, gates: &[m::MUX_LAST] },
     // `acpmux last` reads a session's replies from the daemon's per-chat slot only once it lists
     // this (`cli/last_reply.rs` `slot_replies`, `hub/reply_slot.rs`); the method is last-replies-v1's.
-    PeerFeature { id: crate::cli::last_reply::REPLY_SLOT_FEATURE, gates: &[] },
+    PeerFeature { id: crate::last_reply::REPLY_SLOT_FEATURE, gates: &[] },
     // `server/inventory_watch.rs` `FEATURE` (private to the server).
     PeerFeature { id: "harnessInventoryWatch", gates: &[m::MUX_HARNESS_INVENTORY_WATCH] },
     PeerFeature {
@@ -123,6 +123,11 @@ pub const PEER_FEATURES: &[PeerFeature] = &[
     PeerFeature {
         id: crate::hub::SUBAGENT_TRANSCRIPT_FEATURE,
         gates: &[m::MUX_SUBAGENT_TRANSCRIPT],
+    },
+    // A transcript found by its Agent tool call (`hub/subagent_transcript.rs`).
+    PeerFeature {
+        id: crate::hub::SUBAGENT_TRANSCRIPT_TOOL_USE_FEATURE,
+        gates: &["param:_acpmux/subagent_transcript#toolUseId"],
     },
     PeerFeature { id: crate::hub::NATIVE_HISTORY_FEATURE, gates: &[m::MUX_NATIVE_HISTORY] },
     PeerFeature { id: crate::attach::FEATURE, gates: &[] },

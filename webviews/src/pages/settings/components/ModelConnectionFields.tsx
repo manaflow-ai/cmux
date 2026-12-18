@@ -23,18 +23,23 @@ export function useModelAccess() {
     pending.current = true;
     setChecking(true);
     setResult(null);
-    try {
-      const answer = await store.checkModelsAccess(run);
-      setResult(answer);
-      return answer;
-    } catch {
-      const answer = { failure: t("settingsWindow.models.access.unavailable") };
-      setResult(answer);
-      return answer;
-    } finally {
-      pending.current = false;
-      setChecking(false);
-    }
+    return store
+      .checkModelsAccess(run)
+      .then(
+        (answer) => {
+          setResult(answer);
+          return answer;
+        },
+        () => {
+          const answer = { failure: t("settingsWindow.models.access.unavailable") };
+          setResult(answer);
+          return answer;
+        },
+      )
+      .finally(() => {
+        pending.current = false;
+        setChecking(false);
+      });
   };
   return { state: checking ? "checking" : "idle", result, check, clear: () => setResult(null) };
 }
@@ -198,6 +203,7 @@ export function ConnectionFooter({
   loading = false,
   danger = false,
   connectAction,
+  secondary,
 }: {
   onClose(): void;
   disabled?: boolean;
@@ -207,25 +213,30 @@ export function ConnectionFooter({
   loading?: boolean;
   danger?: boolean;
   connectAction?: string;
+  /** A quiet other way in (a link, never a second button), at the row's start. */
+  secondary?: ReactNode;
 }) {
   return (
-    <footer className="models-footer-buttons">
-      <DialogButton className="ui-button ui-btn" data-variant="subtle" dialogKey="escape" onClick={onClose}>
-        {t("settingsWindow.cancel")}
-      </DialogButton>
-      <DialogButton
-        className="ui-button ui-btn"
-        data-variant="solid"
-        data-danger={danger ? "" : undefined}
-        dialogKey="return"
-        type="submit"
-        data-models-action={connectAction}
-        disabled={disabled || busy || loading}
-      >
-        {loading && <Spinner size={14} loading />}
-        {label ?? t(failed ? "settingsWindow.models.tryAgain" : "settingsWindow.models.connect")}
-      </DialogButton>
-    </footer>
+    <>
+      <footer className="models-footer-buttons">
+        <DialogButton className="ui-button ui-btn" data-variant="subtle" dialogKey="escape" onClick={onClose}>
+          {t("settingsWindow.cancel")}
+        </DialogButton>
+        <DialogButton
+          className="ui-button ui-btn"
+          data-variant="solid"
+          data-danger={danger ? "" : undefined}
+          dialogKey="return"
+          type="submit"
+          data-models-action={connectAction}
+          disabled={disabled || busy || loading}
+        >
+          {loading && <Spinner size={14} loading />}
+          {label ?? t(failed ? "settingsWindow.models.tryAgain" : "settingsWindow.models.connect")}
+        </DialogButton>
+      </footer>
+      {secondary && <div className="models-footer-secondary">{secondary}</div>}
+    </>
   );
 }
 

@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "decide",
+  "step": "Bring the mirror-checkout action from the host's git mirror",
+  "plumbing": true,
+  "note": "copies the mirror-checkout action from the self-hosted runner's git mirror; continue-on-error"
+}

@@ -46,9 +46,9 @@ class WebPerfValidationBoundaryTests(unittest.TestCase):
         )
         jobs = workflow["jobs"]
         measuring = [(key, job) for key, job in jobs.items()
-                     if any("scripts/latency/run.ts" in step.get("run", "") for step in job["steps"])]
+                     if any("scripts/latency/run.ts" in step.get("run", "") for step in job.get("steps", []))]
         validating = [(key, job) for key, job in jobs.items()
-                      if any("scripts/latency/validate.ts" in step.get("run", "") for step in job["steps"])]
+                      if any("scripts/latency/validate.ts" in step.get("run", "") for step in job.get("steps", []))]
         self.assertEqual(len(measuring), 1)
         self.assertEqual(len(validating), 1)
         measure_id, _ = measuring[0]
@@ -56,8 +56,9 @@ class WebPerfValidationBoundaryTests(unittest.TestCase):
         self.assertNotEqual(measure_id, validate_id, "head code can overwrite same-runner policy and tools")
         self.assertIn(measure_id, validator["needs"])
         runs_on = workflow_jobs.single_runs_on(validator)
-        # A fresh one-job runner, never one the head's measurement ran on: #68244 moved it to the owned fleet label.
-        self.assertIn("cmux-fleet-linux-x64", runs_on)
+        # A fresh one-job runner, never one the head's measurement ran on: #68244 moved it to the owned fleet label,
+        # and the retired GCP pool's name gave way to the owned cmux-linux label (Leo: "get rid of the old bad labels").
+        self.assertIn("cmux-linux", runs_on)
         self.assertNotIn("blacksmith", runs_on)
         self.assertNotIn("vars.LINUX_RUNNER", runs_on)
         checkouts = [step for step in validator["steps"] if step.get("uses", "").startswith("actions/checkout@")]

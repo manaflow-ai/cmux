@@ -1,0 +1,24 @@
+# cargo-fuzz target for cmux-chat-markdown: asserts the parser returns what the pre-#84256
+# parser returns (`src/reference/`). Its own workspace, outside cmux-tui's.
+# Run: cd cmux-tui/crates/cmux-chat-markdown/fuzz && cargo +nightly fuzz run parse_differential -- -max_total_time=300
+[package]
+name = "cmux-chat-markdown-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+cmux-chat-markdown = { path = "..", features = ["reference"] }
+
+[workspace]
+
+[[bin]]
+name = "parse_differential"
+path = "fuzz_targets/parse_differential.rs"
+test = false
+doc = false
+bench = false

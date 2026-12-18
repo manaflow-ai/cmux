@@ -1,18 +1,17 @@
 import CmuxNextWakeups
 import Foundation
 
-/// A handoff of this connection's daemon that cuts no request (hq-6d 2026-10-14: a cut Home send is
-/// the "Not Delivered" class). `quietHandoff` holds every new `request` and `resourceRequest`, waits
-/// until none of this connection is in flight, then runs the handoff. When the daemon accepts it,
-/// the held requests go to the next daemon once the connection is ready again; they go on anyway
-/// (and fail as before) when the connection closes for good or after `handoffHoldLimit`. When it
-/// refuses, they go on at once. One handoff at a time: a second waits until the first's hold ends.
+/// Drain in-flight writes before a handoff so a send cannot be cut. Hold new
+/// requests until refusal, reconnect, close, or the accepted handoff deadline.
+/// While waiting for quiet, periodically reopen admission. A terminal start
+/// can take minutes and must not freeze unrelated writes for that long.
 extension DaemonConnection {
     /// The handoff's own requests pass the hold.
     @TaskLocal static var passesHandoffHold = false
-    /// The longest a request waits for the next daemon: the launcher's 60 s wait for the old
-    /// daemon to exit, plus a request deadline.
+    /// Allow the launcher's 60 s exit wait plus a request deadline.
     static let handoffHoldLimit: Duration = .seconds(65)
+    /// The longest a new request waits while the handoff waits for the ones in flight to end.
+    static let handoffQuietHoldLimit: Duration = .seconds(5)
 
     /// Runs `handoff` (true: the daemon accepted it and will exit) with no request in flight.
     public func quietHandoff(_ handoff: @Sendable () async -> Bool) async -> Bool {
@@ -24,7 +23,7 @@ extension DaemonConnection {
                                                accepted: (Result) -> Bool) async -> Result {
         while handoffHold != nil { await withCheckedContinuation { handoffQueue.append($0) } }
         handoffHold = [:]
-        if inFlight > 0 { await withCheckedContinuation { quietWaiters.append($0) } }
+        await waitForQuiet()
         let startSerial = serial
         // concurrency-allow: async binding on the connection actor, always inside a Swift task (no fallback storage, cx-bpcj)
         let result = await Self.$passesHandoffHold.withValue(true) { await handoff() }
@@ -38,14 +37,36 @@ extension DaemonConnection {
         return result
     }
 
+    /// Close admission again once the last pending request finishes.
+    private func waitForQuiet() async {
+        while inFlight > 0, handoffHold != nil {
+            handoffHoldOpen = false
+            let timer = DemandTimer(owner: "DaemonConnection.handoffQuiet", clock: clock)
+            handoffHoldTimer = timer
+            timer.schedule(after: Self.handoffQuietHoldLimit) { [weak self] in await self?.openHandoffHold() }
+            await withCheckedContinuation { quietWaiters.append($0) }
+            timer.cancel()
+            if handoffHoldTimer === timer { handoffHoldTimer = nil }
+        }
+        handoffHoldOpen = false
+    }
+
+    /// Let requests through until quiet without admitting another handoff.
+    func openHandoffHold() {
+        guard let held = handoffHold else { return }
+        handoffHoldOpen = true
+        handoffHold = [:]
+        held.values.forEach { $0.resume() }
+    }
+
     /// A request waits here while a quiet handoff runs (or until its task is cancelled).
     func waitOutHandoff() async {
-        while handoffHold != nil, !Self.passesHandoffHold, !Task.isCancelled {
+        while handoffHold != nil, !handoffHoldOpen, !Self.passesHandoffHold, !Task.isCancelled {
             handoffHoldNext += 1
             let key = handoffHoldNext
             await withTaskCancellationHandler {
                 await withCheckedContinuation { continuation in
-                    if handoffHold == nil { continuation.resume() } else { handoffHold?[key] = continuation }
+                    if handoffHold == nil || handoffHoldOpen { continuation.resume() } else { handoffHold?[key] = continuation }
                 }
             } onCancel: {
                 // task-owner: one hop back to the actor to resume this cancelled request's continuation
@@ -73,6 +94,7 @@ extension DaemonConnection {
     func releaseHandoffHold() {
         guard let held = handoffHold else { return }
         handoffHold = nil
+        handoffHoldOpen = false
         handoffHoldTimer?.cancel()
         handoffHoldTimer = nil
         held.values.forEach { $0.resume() }

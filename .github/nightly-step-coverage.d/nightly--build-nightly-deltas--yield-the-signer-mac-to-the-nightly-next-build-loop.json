@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-deltas",
+  "step": "Yield the signer Mac to the nightly-next build loop",
+  "nightly_only": "waits on the live nightly-next feed and refs between two builds (logic tested by tests/test_nightly_deltas_yield.py)"
+}

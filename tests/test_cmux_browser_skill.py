@@ -16,6 +16,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import ModuleType
 
 
@@ -196,6 +197,32 @@ def test_longer_markdown_fences_are_not_closed_early(validator: ModuleType) -> N
         raise AssertionError(f"longer fence was closed before its matching fence: {blocks}")
 
 
+def test_explicit_skill_references(validator: ModuleType) -> None:
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        skill = root / "skills" / "cmux-browser"
+        metadata = skill / "agents" / "openai.yaml"
+        metadata.parent.mkdir(parents=True)
+        native = root / "skills" / "cmux-computer-use"
+        native.mkdir()
+        (native / "SKILL.md").write_text("---\nname: cmux-computer-use\n---\n", encoding="utf-8")
+        doc = skill / "SKILL.md"
+        doc.write_text("For a separate app, read the\n`cmux-computer-use` skill.\n", encoding="utf-8")
+        metadata.write_text('default_prompt: "Follow the `cmux-computer-use` skill."\n', encoding="utf-8")
+        (skill / "AGENTS.md").write_text("Use `cmux-browser-host` for browser commands.\n", encoding="utf-8")
+        errors = validator._skill_reference_errors(root)
+        if errors:
+            raise AssertionError(f"canonical references or ordinary command names were rejected: {errors}")
+        (root / "skills" / "cmux-cua").mkdir()  # a directory alone is not an installed skill.
+        doc.write_text("For desktop apps use the\n`cmux-cua` skill.\n", encoding="utf-8")
+        metadata.write_text('default_prompt: "Follow the `cmux-missing` skill."\n', encoding="utf-8")
+        errors = validator._skill_reference_errors(root)
+        if len(errors) != 2 or not any("SKILL.md:2:" in e and "'cmux-cua'" in e for e in errors) or not any(
+            "openai.yaml:1:" in e and "'cmux-missing'" in e for e in errors
+        ):
+            raise AssertionError(f"missing canonical skill references were not diagnosed: {errors}")
+
+
 def test_templates_require_a_tab() -> None:
     templates = sorted((ROOT / "skills" / "cmux-browser" / "templates").glob("*.sh"))
     if not templates:
@@ -231,6 +258,7 @@ def main() -> int:
         lambda: test_adjacent_shell_operators_do_not_cross_scope(validator),
         lambda: test_unterminated_substitutions_fail_closed(validator),
         lambda: test_longer_markdown_fences_are_not_closed_early(validator),
+        lambda: test_explicit_skill_references(validator),
         test_templates_require_a_tab,
     ]
     for test in tests:

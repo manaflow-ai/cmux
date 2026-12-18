@@ -33,7 +33,6 @@ public final class MobileHostPairedStore: Sendable {
         var userID: String?
         var generation: UInt64 = 0
         var revision: UInt64 = 0
-        var forgotten: Set<String> = []
         var removals: [Removal: RemovalMarker] = [:]
         var list: MobileHostPairedDevices?
         var file: MobileHostPairedDevicesFile?
@@ -48,7 +47,7 @@ public final class MobileHostPairedStore: Sendable {
         /// The wait before the next read of a refused seal, and the token its read carries.
         var sealRetry: Task<Void, Never>?
         var sealRetryToken: UUID?
-        /// The person's sign-out started (``forgetForSignOut()``): no list is read or published until the
+        /// The person's sign-out started (``revokeForSignOut()``): no list is read or published until the
         /// next ``select(userID:)``.
         var signingOut = false
     }
@@ -124,11 +123,11 @@ public final class MobileHostPairedStore: Sendable {
     public func trusts(_ request: MobileHostPairRequest) -> Bool { current?.decision(for: request) == .trusted }
     public func observe(_ handler: @escaping @Sendable (Change) -> Void) { state.withLock { $0.observers.append(handler) } }
 
-    /// Only the account owner selects. Selecting no account (signed out, or a session that ended by
-    /// itself: a refresh token refused, a Keychain that would not hand the tokens back) trusts no phone
-    /// and keeps the stored list: the same account signing in again is trusted by the phones it
-    /// allowed, as the phone keeps its keys (cmux-next-ios verify/persistence.md). Only the person's
-    /// own sign-out forgets them (``forgetForSignOut()``).
+    /// Only the account owner selects. Selecting no account (the person signed out, or a session that
+    /// ended by itself: a refresh token refused, a Keychain that would not hand the tokens back) trusts no
+    /// phone and keeps the stored list: the same account signing in again is trusted by the phones it
+    /// allowed, as the phone keeps its keys, and another account never reads it (cmux-next-ios
+    /// verify/persistence.md). Only a removal (``forget(id:transport:)``) forgets a phone.
     public func select(userID: String?) {
         let event = state.withLock { state -> (Change, [@Sendable (Change) -> Void])? in
             guard state.userID != userID else { return nil }
@@ -145,16 +144,12 @@ public final class MobileHostPairedStore: Sendable {
         notify(event)
     }
 
-    /// The person signs out of this Mac (before the session ends): the signed-in account's phones are
-    /// forgotten, saved before this returns so a quit cannot miss it, and trusted no more from now on.
-    public func forgetForSignOut() {
+    /// The person signs out of this Mac (before the session ends): from now on no phone is trusted, asked
+    /// about or allowed, in memory only. The stored list stays, so the same account signing in again is
+    /// trusted by the phones it allowed with no Allow (Aziz, 2026-12-17); removing a phone is explicit.
+    public func revokeForSignOut() {
         let event = state.withLock { state -> (Change, [@Sendable (Change) -> Void])? in
-            guard let user = state.userID else { return nil }
-            if let file = state.file {
-                file.saveInBackground(MobileHostPairedDevices(userID: user))
-            } else {
-                state.forgotten.insert(user)
-            }
+            guard state.userID != nil else { return nil }
             let removed = state.list?.devices ?? []
             // A read in flight from before this belongs to an older generation and counts for nothing.
             state.generation &+= 1
@@ -183,8 +178,8 @@ public final class MobileHostPairedStore: Sendable {
         await reload()
     }
 
-    /// Wire synchronously before selecting the account, so even a same-turn sign-out
-    /// queues its seal revocation before the quit's drain of the state files.
+    /// Wire synchronously before selecting the account, so even a same-turn removal
+    /// queues its save before the quit's drain of the state files.
     ///
     /// - Parameters:
     ///   - lastQuitCutOff: Whether the last quit's record names the list as cut off (``MobileHostPairedDevicesFile``).
@@ -201,8 +196,6 @@ public final class MobileHostPairedStore: Sendable {
                 let file = MobileHostPairedDevicesFile(directory: directory, seal: seal(name),
                                                        lastQuitCutOff: lastQuitCutOff, cutOffSettled: cutOffSettled)
                 state.file = file
-                for user in state.forgotten { file.saveInBackground(MobileHostPairedDevices(userID: user)) }
-                state.forgotten = []
                 return file
             }
         }
@@ -211,6 +204,9 @@ public final class MobileHostPairedStore: Sendable {
     public func reload() async {
         await read(retry: nil)
     }
+
+    /// Whether the seal stayed refused past the waits in this run (``State/memoryOnly``).
+    public var isMemoryOnly: Bool { state.withLock { $0.memoryOnly } }
 
     /// Reads the selected account's list. `retry`: the pending wait for a refused seal ended; any other
     /// read while that wait is pending is left to it, so one refusal never starts two chains of waits.

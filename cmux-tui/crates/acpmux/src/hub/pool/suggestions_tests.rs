@@ -25,6 +25,7 @@ fn key(prompt_suggestions: Option<bool>) -> PoolKey {
         model: None,
         effort: None,
         binding: None,
+        session_rules: None,
     }
 }
 
@@ -96,8 +97,8 @@ fn a_change_to_cmux_tools_leaves_a_pooled_key_unmatched() {
         })
     };
     let env = std::collections::BTreeMap::new();
-    let on = tool_servers(tools(r#"{"agents": {"cmuxMcp": "on"}}"#), &env, None);
-    let off = tool_servers(tools(r#"{"agents": {"cmuxMcp": "off"}}"#), &env, None);
+    let on = tool_servers(tools(r#"{"agents": {"cmuxMcp": "on"}}"#), &env, None, None);
+    let off = tool_servers(tools(r#"{"agents": {"cmuxMcp": "off"}}"#), &env, None, None);
     assert_eq!(on, "cmux,answer:on");
     assert_eq!(off, "answer:off");
     // Through the pool: a spare started with `cmux` is discarded once the answer is off, and the
@@ -152,16 +153,16 @@ fn an_http_cmux_entry_leaves_a_pooled_codex_key_unmatched() {
     let env = std::collections::BTreeMap::new();
     let argv = vec![fake.to_string_lossy().into_owned(), "app-server".to_owned()];
     let codex = || Some(crate::agent_tools::CodexLaunch { cwd: &work, argv: &argv, answer: None });
-    let before = tool_servers(tools(), &env, codex());
+    let before = tool_servers(tools(), &env, codex(), None);
     codex_answers(root.path(), Some("http"));
-    let after = tool_servers(tools(), &env, codex());
+    let after = tool_servers(tools(), &env, codex(), None);
     assert!(before.starts_with("cmux,answer:on,cmux-entry:"), "{before}");
     assert!(after.starts_with("answer:on,cmux-entry:"), "{after}");
     // Through the pool: the spare started before the entry is discarded, not served.
     let with = |servers: &str| PoolKey { tool_servers: servers.to_owned(), ..key(None) };
     assert!(!served(with(&before), &with(&after)));
     // Not Codex: the person's Codex config does not matter.
-    assert_eq!(tool_servers(tools(), &env, None), "cmux,answer:on");
+    assert_eq!(tool_servers(tools(), &env, None, None), "cmux,answer:on");
 }
 
 /// A Codex spare keys on Codex's answer for the person's own `cmux` entry (none, a stdio entry
@@ -184,10 +185,10 @@ fn a_persons_stdio_cmux_entry_leaves_a_pooled_codex_key_unmatched() {
     };
     let argv = vec![fake.to_string_lossy().into_owned(), "app-server".to_owned()];
     let codex = || Some(crate::agent_tools::CodexLaunch { cwd: &work, argv: &argv, answer: None });
-    let before = tool_servers(tools(), &env("off"), codex());
+    let before = tool_servers(tools(), &env("off"), codex(), None);
     codex_answers(root.path(), Some("/opt/cmux"));
-    let off = tool_servers(tools(), &env("off"), codex());
-    let on = tool_servers(tools(), &env("on"), codex());
+    let off = tool_servers(tools(), &env("off"), codex(), None);
+    let on = tool_servers(tools(), &env("on"), codex(), None);
     assert!(
         before.starts_with("answer:off,cmux-entry:") && !before.contains("entry-env"),
         "{before}"
@@ -200,7 +201,7 @@ fn a_persons_stdio_cmux_entry_leaves_a_pooled_codex_key_unmatched() {
     // A session cut off from cmux's tools carries `off` whatever the answer.
     let mut cut = env("on");
     cut.insert(crate::agent_tools::SWITCH_ENV.to_owned(), "0".to_owned());
-    let cut_off = tool_servers(tools(), &cut, codex());
+    let cut_off = tool_servers(tools(), &cut, codex(), None);
     assert!(
         cut_off.starts_with("answer:off,") && cut_off.ends_with(",cmux-entry-env:off"),
         "{cut_off}"
@@ -208,7 +209,7 @@ fn a_persons_stdio_cmux_entry_leaves_a_pooled_codex_key_unmatched() {
     assert!(!served(with(&on), &with(&cut_off)));
     // Another command in the person's entry, as Codex answers: another key.
     codex_answers(root.path(), Some("/opt/other"));
-    let moved = tool_servers(tools(), &env("off"), codex());
+    let moved = tool_servers(tools(), &env("off"), codex(), None);
     assert!(!served(with(&off), &with(&moved)), "{off} / {moved}");
 }
 
@@ -219,8 +220,61 @@ fn the_answer_is_in_the_key_when_no_cmux_server_resolves() {
     let none = crate::agent_tools::AgentTools { cmux_for_agents: true, ..Default::default() };
     let off_now = crate::agent_tools::AgentTools::default();
     let env = std::collections::BTreeMap::new();
-    let (on, off) = (tool_servers(none, &env, None), tool_servers(off_now, &env, None));
+    let (on, off) = (tool_servers(none, &env, None, None), tool_servers(off_now, &env, None, None));
     assert_eq!((on.as_str(), off.as_str()), ("answer:on", "answer:off"));
     let with = |servers: &str| PoolKey { tool_servers: servers.to_owned(), ..key(None) };
     assert!(!served(with(&on), &with(&off)));
+}
+
+/// An Antigravity pooled spare keys on its trimmed server list (without `cmux-subsessions` or
+/// `cmux-sessions`), so its pool key stays distinct from other families and toggling subsessions
+/// or offers does not invalidate a warm Antigravity spare.
+#[cfg(unix)]
+#[test]
+fn antigravity_pool_key_trims_overlapping_servers_and_stays_separate_from_other_families()
+-> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tempfile::tempdir()?;
+    let cmux = root.path().join("cmux");
+    std::fs::write(&cmux, "#!/bin/sh\nexit 0\n")?;
+    std::fs::set_permissions(&cmux, std::fs::Permissions::from_mode(0o755))?;
+    let resolve_tools = |subsessions: bool, offers: bool| {
+        crate::agent_tools::resolve(&crate::agent_tools::Inputs {
+            enabled: true,
+            bin_dir: Some(root.path().to_owned()),
+            cmux_json: Some(r#"{"agents": {"cmuxMcp": "on"}}"#.to_owned()),
+            state_dir: root.path().join("state"),
+            acpmux: Some(crate::self_command::SelfCommand::new(
+                std::path::PathBuf::from("/usr/local/bin/acpmux"),
+                vec![],
+            )),
+            secrets: true,
+            offers,
+            subsessions,
+            forum: false,
+            displays: None,
+            hosted: true,
+            hosted_cloud: false,
+            github: false,
+            desktop_lease: None,
+        })
+    };
+    let env = std::collections::BTreeMap::new();
+    let agy_on = tool_servers(resolve_tools(true, true), &env, None, Some("antigravity"));
+    let agy_off = tool_servers(resolve_tools(false, false), &env, None, Some("antigravity"));
+    let other = tool_servers(resolve_tools(true, true), &env, None, Some("opencode"));
+    assert!(!agy_on.contains(crate::subsession_mcp::SERVER_NAME), "{agy_on}");
+    assert!(!agy_on.contains(crate::offer_mcp::SERVER_NAME), "{agy_on}");
+    assert!(agy_on.contains(crate::agent_tools::CMUX_SERVER), "{agy_on}");
+    assert!(agy_on.contains(crate::acpmux_mcp_names::SERVER_NAME), "{agy_on}");
+    assert!(agy_on.contains(crate::computer_use::mcp::SERVER_NAME), "{agy_on}");
+    assert!(agy_on.contains(crate::secret_mcp::SERVER_NAME), "{agy_on}");
+    assert!(agy_on.contains(crate::hosted_mcp::SERVER_NAME), "{agy_on}");
+    assert_eq!(agy_on, agy_off, "toggling trimmed servers leaves Antigravity pool key unchanged");
+    assert!(other.contains(crate::subsession_mcp::SERVER_NAME), "{other}");
+    assert!(other.contains(crate::offer_mcp::SERVER_NAME), "{other}");
+    let with = |servers: &str| PoolKey { tool_servers: servers.to_owned(), ..key(None) };
+    assert!(!served(with(&agy_on), &with(&other)));
+    assert!(served(with(&agy_on), &with(&agy_off)));
+    Ok(())
 }

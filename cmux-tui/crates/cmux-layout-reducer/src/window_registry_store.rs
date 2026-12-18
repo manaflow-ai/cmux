@@ -77,39 +77,152 @@ pub struct Answer {
     pub owner: Option<String>,
 }
 
+/// Explicit launch-restore phase replacing the coupled `is_launching` and
+/// `provisional` fields.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum BootPhase {
+    /// Launch restore is running (`is_launching == true`), carrying any
+    /// launch-snapshot provisional window membership.
+    Launching { provisional: BTreeMap<String, Vec<String>> },
+    /// Launch restore is not running (`is_launching == false`), while
+    /// un-cleared provisional launch-snapshot membership remains queryable
+    /// until [`Store::clear_provisional`].
+    Seeded { provisional: BTreeMap<String, Vec<String>> },
+    /// Live registry with no launch restore active and no provisional entries.
+    #[default]
+    Live,
+}
+
+impl BootPhase {
+    pub fn phase_label(&self) -> &'static str {
+        match self {
+            Self::Launching { .. } => "launching",
+            Self::Seeded { .. } => "seeded",
+            Self::Live => "live",
+        }
+    }
+}
+
+/// Explicit gather lock phase replacing `gathering: bool` (matches the flat
+/// boolean wire format and Swift `WindowRegistryStore` across JSON/FFI
+/// round-trips).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GatherPhase {
+    #[default]
+    Idle,
+    Active,
+}
+
+impl GatherPhase {
+    pub fn phase_label(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Active => "active",
+        }
+    }
+
+    pub fn is_active(self) -> bool {
+        match self {
+            Self::Idle => false,
+            Self::Active => true,
+        }
+    }
+}
+
 /// The holder of the app's registry (`WindowRegistryStore`), owned by its `WindowManager`, the
 /// only writer.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(from = "StoreWire", into = "StoreWire")]
 pub struct Store {
-    #[serde(default)]
     pub value: Registry,
-    /// Membership of windows drawn from the daemon's launch snapshot before the live registry is
-    /// restored; cleared by the restore ([`Store::clear_provisional`]).
-    #[serde(default)]
-    pub provisional: BTreeMap<String, Vec<String>>,
-    /// True from the launch window until the saved windows are restored from the live tree.
-    #[serde(default)]
-    pub is_launching: bool,
+    /// Launch-restore lifecycle and provisional launch-snapshot membership;
+    /// cleared by the restore ([`Store::clear_provisional`]).
+    pub boot_phase: BootPhase,
     /// Each workspace's window kind: true while an incognito window lists it or it is discarded,
     /// false while a normal window lists it, absent while no window does.
-    #[serde(default)]
     pub incognito_by_workspace: BTreeMap<String, bool>,
     /// The window that lists each workspace (`Registry::owner`), absent while none does.
-    #[serde(default)]
     pub owner_by_workspace: BTreeMap<String, String>,
     /// The kind and owner last written for each workspace they answer for.
-    #[serde(default)]
     pub answered: BTreeMap<String, Answer>,
     /// Windows that list no guests until they next enter a space outside a gather.
-    #[serde(default)]
     pub gather_sources: BTreeSet<String>,
-    #[serde(default)]
-    pub gathering: bool,
-    #[serde(default)]
+    /// Gather lock phase (`gathering` on the wire).
+    pub gather_phase: GatherPhase,
     pub close_work: CloseWork,
-    #[serde(default)]
     pub membership_work: MembershipWork,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoreWire {
+    #[serde(default)]
+    value: Registry,
+    #[serde(default)]
+    provisional: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    is_launching: bool,
+    #[serde(default)]
+    incognito_by_workspace: BTreeMap<String, bool>,
+    #[serde(default)]
+    owner_by_workspace: BTreeMap<String, String>,
+    #[serde(default)]
+    answered: BTreeMap<String, Answer>,
+    #[serde(default)]
+    gather_sources: BTreeSet<String>,
+    #[serde(default)]
+    gathering: bool,
+    #[serde(default)]
+    close_work: CloseWork,
+    #[serde(default)]
+    membership_work: MembershipWork,
+}
+
+impl From<StoreWire> for Store {
+    fn from(wire: StoreWire) -> Self {
+        let boot_phase = if wire.is_launching {
+            BootPhase::Launching { provisional: wire.provisional }
+        } else if !wire.provisional.is_empty() {
+            BootPhase::Seeded { provisional: wire.provisional }
+        } else {
+            BootPhase::Live
+        };
+        let gather_phase = if wire.gathering { GatherPhase::Active } else { GatherPhase::Idle };
+        Self {
+            value: wire.value,
+            boot_phase,
+            incognito_by_workspace: wire.incognito_by_workspace,
+            owner_by_workspace: wire.owner_by_workspace,
+            answered: wire.answered,
+            gather_sources: wire.gather_sources,
+            gather_phase,
+            close_work: wire.close_work,
+            membership_work: wire.membership_work,
+        }
+    }
+}
+
+impl From<Store> for StoreWire {
+    fn from(store: Store) -> Self {
+        let (is_launching, provisional) = match store.boot_phase {
+            BootPhase::Launching { provisional } => (true, provisional),
+            BootPhase::Seeded { provisional } => (false, provisional),
+            BootPhase::Live => (false, BTreeMap::new()),
+        };
+        let gathering = store.gather_phase.is_active();
+        Self {
+            value: store.value,
+            provisional,
+            is_launching,
+            incognito_by_workspace: store.incognito_by_workspace,
+            owner_by_workspace: store.owner_by_workspace,
+            answered: store.answered,
+            gather_sources: store.gather_sources,
+            gathering,
+            close_work: store.close_work,
+            membership_work: store.membership_work,
+        }
+    }
 }
 
 /// Whether `old` and `new` give every workspace the same window kind and owner.
@@ -127,17 +240,98 @@ impl Store {
         Store::default()
     }
 
+    /// Stable combined label of [`BootPhase`] and [`GatherPhase`] for
+    /// accessibility and debug inspection.
+    pub fn phase_label(&self) -> &'static str {
+        match (&self.boot_phase, self.gather_phase) {
+            (BootPhase::Launching { .. }, GatherPhase::Idle) => "launching",
+            (BootPhase::Launching { .. }, GatherPhase::Active) => "launching_gathering",
+            (BootPhase::Seeded { .. }, GatherPhase::Idle) => "seeded",
+            (BootPhase::Seeded { .. }, GatherPhase::Active) => "seeded_gathering",
+            (BootPhase::Live, GatherPhase::Idle) => "live",
+            (BootPhase::Live, GatherPhase::Active) => "live_gathering",
+        }
+    }
+
+    /// Whether the launch restore is currently active.
+    pub fn is_launching(&self) -> bool {
+        match self.boot_phase {
+            BootPhase::Launching { .. } => true,
+            BootPhase::Seeded { .. } | BootPhase::Live => false,
+        }
+    }
+
+    /// Transitions [`BootPhase`] between launching and live/seeded without
+    /// discarding provisional entries until [`Store::clear_provisional`].
+    pub fn set_launching(&mut self, launching: bool) {
+        let current = std::mem::take(&mut self.boot_phase);
+        self.boot_phase = match (current, launching) {
+            (BootPhase::Launching { provisional }, true)
+            | (BootPhase::Seeded { provisional }, true) => BootPhase::Launching { provisional },
+            (BootPhase::Live, true) => BootPhase::Launching { provisional: BTreeMap::new() },
+            (BootPhase::Launching { provisional }, false)
+            | (BootPhase::Seeded { provisional }, false) => {
+                if provisional.is_empty() {
+                    BootPhase::Live
+                } else {
+                    BootPhase::Seeded { provisional }
+                }
+            }
+            (BootPhase::Live, false) => BootPhase::Live,
+        };
+    }
+
+    /// Sets (or with `None`, removes) window `id`'s launch-snapshot membership.
+    pub fn set_provisional(&mut self, id: String, ids: Option<Vec<String>>) {
+        match (&mut self.boot_phase, ids) {
+            (
+                BootPhase::Launching { provisional } | BootPhase::Seeded { provisional },
+                Some(ids),
+            ) => {
+                provisional.insert(id, ids);
+            }
+            (BootPhase::Live, Some(ids)) => {
+                self.boot_phase = BootPhase::Seeded { provisional: BTreeMap::from([(id, ids)]) };
+            }
+            (BootPhase::Launching { provisional }, None) => {
+                provisional.remove(&id);
+            }
+            (BootPhase::Seeded { provisional }, None) => {
+                provisional.remove(&id);
+                if provisional.is_empty() {
+                    self.boot_phase = BootPhase::Live;
+                }
+            }
+            (BootPhase::Live, None) => {}
+        }
+    }
+
+    /// Launch-snapshot provisional membership for window `id`, if present.
+    pub fn provisional_entry(&self, id: &str) -> Option<&[String]> {
+        match &self.boot_phase {
+            BootPhase::Launching { provisional } | BootPhase::Seeded { provisional } => {
+                provisional.get(id).map(Vec::as_slice)
+            }
+            BootPhase::Live => None,
+        }
+    }
+
+    /// Whether a gather is currently active.
+    pub fn is_gathering(&self) -> bool {
+        self.gather_phase.is_active()
+    }
+
     /// A Move Space into window `id` that takes workspaces from `givers` begins: the givers stop
     /// viewing shared spaces, `id` views them again ([`Store::gather`]).
     pub fn gather_begin(&mut self, id: &str, givers: &[String]) {
         self.gather_sources.remove(id);
         self.gather_sources.extend(givers.iter().cloned());
-        self.gathering = true;
+        self.gather_phase = GatherPhase::Active;
     }
 
     /// The gather ended: sources no longer registered are dropped.
     pub fn gather_end(&mut self) {
-        self.gathering = false;
+        self.gather_phase = GatherPhase::Idle;
         let value = &self.value;
         self.gather_sources.retain(|id| value.window(id).is_some());
     }
@@ -158,8 +352,11 @@ impl Store {
 
     /// Window `id` entered a space: outside a gather it views shared spaces again.
     pub fn space_entered(&mut self, id: &str) {
-        if !self.gathering {
-            self.gather_sources.remove(id);
+        match self.gather_phase {
+            GatherPhase::Idle => {
+                self.gather_sources.remove(id);
+            }
+            GatherPhase::Active => {}
         }
     }
 
@@ -176,7 +373,7 @@ impl Store {
         launch_window: Option<&str>,
         saved: Option<&[String]>,
     ) -> bool {
-        self.is_launching
+        self.is_launching()
             && (Some(id) == launch_window || saved.is_some_and(|s| s.iter().any(|w| w == id)))
     }
 
@@ -196,14 +393,17 @@ impl Store {
 
     /// Drops every launch-snapshot membership.
     pub fn clear_provisional(&mut self) {
-        self.provisional.clear();
+        match &mut self.boot_phase {
+            BootPhase::Launching { provisional } => provisional.clear(),
+            BootPhase::Seeded { .. } | BootPhase::Live => self.boot_phase = BootPhase::Live,
+        }
     }
 
     /// Workspaces window `id` lists, in order.
     pub fn members(&self, id: &str) -> Vec<String> {
         match self.value.window(id) {
             Some(window) => window.workspace_ids.clone(),
-            None => self.provisional.get(id).cloned().unwrap_or_default(),
+            None => self.provisional_entry(id).map(<[String]>::to_vec).unwrap_or_default(),
         }
     }
 
@@ -245,13 +445,14 @@ impl Store {
     ) -> BTreeSet<String> {
         let registry = &self.value;
         let window = registry.window(id);
-        let launch: HashSet<&str> = match window {
-            None => self
-                .provisional
-                .get(id)
-                .map(|ids| ids.iter().map(String::as_str).collect())
-                .unwrap_or_default(),
-            Some(_) => HashSet::new(),
+        let launch: HashSet<&str> = match (window, &self.boot_phase) {
+            (None, BootPhase::Launching { provisional } | BootPhase::Seeded { provisional }) => {
+                provisional
+                    .get(id)
+                    .map(|ids| ids.iter().map(String::as_str).collect())
+                    .unwrap_or_default()
+            }
+            (None, BootPhase::Live) | (Some(_), _) => HashSet::new(),
         };
         let mut unlisted = BTreeSet::new();
         self.close_work.show_calls += 1;
@@ -447,15 +648,8 @@ impl Store {
             StoreAction::GatherEnd => self.gather_end(),
             StoreAction::SpaceEntered { id } => self.space_entered(&id),
             StoreAction::HoldOwnSpace { id } => self.hold_own_space(&id),
-            StoreAction::SetLaunching { launching } => self.is_launching = launching,
-            StoreAction::SetProvisional { id, ids } => match ids {
-                Some(ids) => {
-                    self.provisional.insert(id, ids);
-                }
-                None => {
-                    self.provisional.remove(&id);
-                }
-            },
+            StoreAction::SetLaunching { launching } => self.set_launching(launching),
+            StoreAction::SetProvisional { id, ids } => self.set_provisional(id, ids),
             StoreAction::ClearProvisional => self.clear_provisional(),
             StoreAction::RestoresSession { id, launch_window, saved } => {
                 value =

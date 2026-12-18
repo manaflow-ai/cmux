@@ -1,4 +1,4 @@
-import { HARNESS_OVERRIDES, METADATA_PROVIDERS, type HarnessOverride, type HarnessSource } from "./overrides";
+import { HARNESS_OVERRIDES, METADATA_PROVIDERS, SEARCH_WORDS, type HarnessOverride, type HarnessSource } from "./overrides";
 import type {
   CatalogHarness,
   EffortValue,
@@ -41,7 +41,15 @@ export function projectCatalog(
     names[providerId] = { name: provider.name };
     for (const model of provider.models) models[`${providerId}/${model.id}`] = modelInfo(model);
   }
-  return { schemaVersion: 1, generatedAt: now.toISOString(), source, harnesses, models, providers: names };
+  return {
+    schemaVersion: 1,
+    generatedAt: now.toISOString(),
+    source,
+    harnesses,
+    models,
+    providers: names,
+    searchWords: SEARCH_WORDS,
+  };
 }
 
 function readFeed(feed: unknown): Map<string, FeedProvider> {
@@ -62,10 +70,10 @@ function projectHarness(override: HarnessOverride, providers: Map<string, FeedPr
     if (!provider) continue;
     for (const model of provider.models) if (selected(model, source)) listed.push({ model, provider });
   }
-  const models = listed
+  const visible = listed
     .map(({ model, provider }) => harnessModel(override, model, provider, providers))
-    .filter((model) => !override.models?.[model.id]?.hidden)
-    .sort(byGroupThenNewest(override, listed));
+    .filter((model) => !override.models?.[model.id]?.hidden);
+  const models = dropSpecializedVariants(override, visible, listed).sort(byGroupThenNewest(override, listed));
   addFamilyAliases(override, models, listed);
   const defaultModel = models.some((model) => model.id === override.defaultModel)
     ? override.defaultModel
@@ -84,7 +92,8 @@ function projectHarness(override: HarnessOverride, providers: Map<string, FeedPr
   };
 }
 
-/** The override's feed rules, for clients that read the feed themselves (types.ts `HarnessFeed`). */
+/** The override's feed rules, for older acpmux builds that still read the feed themselves (types.ts
+ *  `HarnessFeed`); current clients read only this catalog. */
 function feedRules(override: HarnessOverride): NonNullable<CatalogHarness["feed"]> {
   const hidden = Object.entries(override.models ?? {})
     .filter(([, model]) => model.hidden)
@@ -131,6 +140,40 @@ function harnessModel(
     Object.entries(override.models?.[model.id] ?? {}).filter(([key]) => key !== "hidden"),
   ) as Partial<HarnessModel>;
   return { ...result, ...extra };
+}
+
+function releaseLine(id: string): string {
+  const leaf = id.includes("/") ? id.slice(id.lastIndexOf("/") + 1) : id;
+  return leaf
+    .split("-")
+    .filter((part) => part.length > 0 && !/^[0-9.]+$/.test(part))
+    .join("-");
+}
+
+/** Omits specialized sub-line variants whose id extends a canonical family model in the same
+ *  family (for example `model-2-a-specialized` alongside `model-2-a` in family `model-a`),
+ *  so later-dated variants never jump ahead of the flagship line in catalog fallbacks. */
+function dropSpecializedVariants(
+  override: HarnessOverride,
+  models: HarnessModel[],
+  listed: { model: FeedModel }[],
+): HarnessModel[] {
+  if (override.modelSource !== "catalog" || override.runsAnyModel || override.groupByProvider) {
+    return models;
+  }
+  const familyById = new Map(listed.map(({ model }) => [model.id, text(model.family)]));
+  const bases = models.filter((model) => {
+    const fam = familyById.get(model.id);
+    return fam !== undefined && releaseLine(model.id) === fam;
+  });
+  return models.filter((model) => {
+    if (model.id === override.defaultModel) return true;
+    const fam = familyById.get(model.id);
+    if (!fam || !releaseLine(model.id).startsWith(`${fam}-`)) return true;
+    return !bases.some(
+      (base) => base.id !== model.id && familyById.get(base.id) === fam && model.id.startsWith(`${base.id}-`),
+    );
+  });
 }
 
 /** Groups follow the override's family order, then the newest member (the feed's key order is

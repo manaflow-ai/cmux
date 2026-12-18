@@ -2,7 +2,7 @@ public import CmuxNextControl
 
 #if DEBUG || CMUX_BENCH_HOOKS
 /// A test seam (DEBUG and bench builds only; a release router drops every `debug.*` method): holds the close warning's
-/// daemon read (``DaemonService/closeReadStarts()``, before `DestructiveConfirmation.runningPrograms` asks the terminals)
+/// daemon read (``DaemonService/closeReadStarts()``, before ``DaemonService/runningProgramNames(in:)`` asks the terminals)
 /// until a test releases it, so a journey types inside that read in every round, on any host (P0 close-then-type: the
 /// first key after Cmd-W went into the closing terminal while the read was open). No product timing: a build without
 /// the debug methods has no hold, and an armed hold that nobody releases ends after ``limit``.

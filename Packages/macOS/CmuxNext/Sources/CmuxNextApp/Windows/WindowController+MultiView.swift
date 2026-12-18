@@ -1,7 +1,10 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextAppCore
 import CmuxNextBridge
+import CmuxNextCompat
+import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextHomeEngine
@@ -27,45 +30,46 @@ extension WindowController {
     /// the turn that shows a workspace or a page, so no frame shows the old arrangement.
     func arrangeOnScreen() {
         let multi = SidebarTunables.multiViewOn, docking = LayoutTunables.dockedWorkspaces.value
-        // The Chief panel (`WindowController+ChiefPanel`): floating over the stage or docked beside it, never over Home.
         let panel = syncChiefPanel()
-        guard multi || docking || panel != nil else { return leaveMultiView() }
-        guard let content else {
-            // A top page or the connecting view fills the content area: no workspace is on screen.
-            clearArrangement()
-            return setOnScreen([])
-        }
-        let shown = content.workspace.id
+        guard multi || docking || panel != nil else { dockState.lastArrangedShownID = nil; return leaveMultiView() }
+        let shown = content?.workspace.id
         let members = services.windows.registry.members(of: state.id)
         let listed = Set(members)
         let alive = { (id: String) in id == shown || (listed.contains(id) && self.services.machines.workspace(id: id) != nil) }
-        // The frame (docked-workspace-DESIGN.md W3 to W5): docks of workspaces that left go, selecting a hidden
-        // docked workspace shows its dock, and the stage keeps its workspace while a dock has the focus.
         var docks = docking ? state.docks : WindowDocks()
-        // A workspace Toggle opened for an empty edge docks once the daemon reports it.
-        for (id, edge) in pendingDocks where alive(id) {
-            pendingDocks[id] = nil
-            if docking { docks.dock(id, at: edge) }
-        }
+        let creatingRight = dockState.pending.first { $0.value.edge == .right && $0.value.isSidebarPanel }?.key
+        dockState.drain(into: &docks, docking: docking, alive: alive)
         let home = frameHome
         docks.prune { alive($0) && $0 != home } // Home never docks as a workspace (an older build's record may hold it)
-        _ = docks.reveal(shown)
-        let stage = docks.isEmpty ? shown : docks.stage(focused: shown, previous: state.stageWorkspaceID,
-                                                         recency: state.workspaceRecency, listed: members)
+        guard let content, let shown else {
+            if docking, state.docks != docks {
+                state.docks = docks
+                if docks.isEmpty { state.stageWorkspaceID = nil }
+                services.windows.recordSaver.stateDidChange(state)
+            }
+            dockState.lastArrangedShownID = nil
+            clearArrangement()
+            return setOnScreen([])
+        }
+        dockState.revealIfSelectionChanged(shown, in: &docks)
+        let arrangement = WindowFrameArrangement(shown: shown, docks: docks, previous: state.stageWorkspaceID, recency: state.workspaceRecency,
+                                                 listed: members, viewSet: state.viewSet, multi: multi, alive: alive)
+        let (stage, set) = (arrangement.stage, arrangement.set)
         if docking, state.docks != docks || state.stageWorkspaceID != (docks.isEmpty ? nil : stage) {
             state.docks = docks
             state.stageWorkspaceID = docks.isEmpty ? nil : stage
             services.windows.recordSaver.stateDidChange(state)
         }
-        let set = multi ? state.viewSet.flatMap { stage.map($0.contains) == true ? $0 : nil }?
-            .pruned { $0 == stage || alive($0) }
-            .flatMap { $0.ids.count > 1 ? $0 : nil } : nil
         if state.viewSet != set {
             state.viewSet = set
             services.windows.recordSaver.stateDidChange(state)
         }
+        // Keep the persisted visibility and focus authoritative throughout the slide.
+        let motion = root.rightDockMotion
+        motion.update(&docks, creating: creatingRight, in: root.contentHost) { [weak self] in self?.arrangeOnScreen() }
+        root.syncRightDockMotion()
         guard set != nil || !docks.visible.isEmpty || panel != nil else {
-            clearArrangement()
+            clearArrangement(keepDockState: true)
             return setOnScreen([shown])
         }
         let stageIDs = set?.ids ?? stage.map { [$0] } ?? []
@@ -75,13 +79,13 @@ extension WindowController {
         }
         let host = root.contentHost
         // Companions that left the frame go off screen; the ones in it come on.
-        for (id, controller) in parked where views[id] == nil && controller.contentView.superview === host && !controller.contentView.isHidden && id != state.workspaceID {
+        for (id, controller) in parked where views[id] == nil && controller.contentView.superview === host && !controller.contentView.isHidden && id != state.workspaceID && controller.contentView !== root.paintHold.kept { // the hold takes the view it keeps away
             controller.contentView.isHidden = true
             controller.park(serial: controller.parkedSerial)
         }
         for (id, view) in views {
             // A companion coming on screen draws its attention rings again (parking stopped following them).
-            if view.isHidden || view.superview !== host { parked[id]?.followAttention() }
+            if view.isHidden || view.superview !== host || parked[id]?.isOffScreen == true { parked[id]?.followAttention() }
             if view.superview !== host {
                 host.addSubview(view)
                 view.reparentRootedThemeScope()
@@ -89,30 +93,39 @@ extension WindowController {
             }
             view.autoresizingMask = []
             view.isHidden = false
+            root.notifyContentAreaMotionIfActive(for: view)
         }
         let gap = Self.multiViewGap, geometry = WindowFrameGeometry(gap: Self.multiViewGap)
         let floating = Set(docks.visible.filter { $0.mode == .overlay }.map(\.workspace))
-        for (id, view) in views { view.applyDockedWorkspaceChrome(floating: floating.contains(id)) }
+        for (id, view) in views { view.applyDockedWorkspaceChrome(workspace: id, in: docks) }
         var front = Set(floating.compactMap { views[$0].map(ObjectIdentifier.init) })
         if panel != nil, let panelView = chiefPanelView { front.insert(ObjectIdentifier(panelView)) } // above every workspace
         host.stackFloatingDocks(front: front)
         let frame = docks
-        host.arrangeContent = { [weak self] bounds in
+        host.arrangeContent = { [weak self, weak host] bounds in
+            guard let dockHost = host else { return }
             // A docked Chief takes its edge first; a floating one leaves the stage the whole area.
             let area = panel.flatMap { self?.chiefPanelView?.place($0, in: bounds, gap: gap) } ?? CGRect(origin: .zero, size: bounds.size)
-            let placement = geometry.place(frame, in: area)
-            var frames = placement.docks.map { (id: $0.workspace, frame: $0.frame) }
-            if let set {
-                frames += set.frames(in: placement.stage, gap: gap)
-            } else if let stage {
-                frames.append((stage, placement.stage))
-            }
-            for (id, frame) in frames {
-                // The host is not flipped: the frame's y runs down.
-                views[id]?.frame = CGRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height).integral
+            let placement = motion.placement(frame, geometry: geometry, in: area)
+            placement.arrange(views, stageID: stage, stageFrames: set?.frames(in: placement.stage, gap: gap), host: dockHost, gap: gap, availableWidth: area.width) { [weak self] id, extent in
+                guard let self, self.state.docks.resizeRight(id, extent: extent) else { return }
+                self.frameDidChange()
             }
         }
         setOnScreen(Set(views.keys))
+    }
+
+    /// Where the arrangement puts the shown workspace's `view`, read by `WindowRootView.show` before it reveals it.
+    func arrangedFrame(of view: NSView) -> CGRect? {
+        guard let content, view === content.contentView else { return nil }
+        let shown = content.workspace.id, multi = SidebarTunables.multiViewOn, docking = LayoutTunables.dockedWorkspaces.value
+        let panel = chiefPanelBelongsOnScreen ? state.chiefPanel : nil, members = services.windows.registry.members(of: state.id), listed = Set(members), home = frameHome
+        let alive = { (id: String) in id == shown || (listed.contains(id) && self.services.machines.workspace(id: id) != nil) }
+        var docks = docking ? state.docks : WindowDocks()
+        docks.prune { alive($0) && $0 != home }
+        if shown != dockState.lastArrangedShownID { _ = docks.reveal(shown) } // `revealIfSelectionChanged`, unrecorded
+        return WindowFrameArrangement(shown: shown, docks: docks, previous: state.stageWorkspaceID, recency: state.workspaceRecency, listed: members, viewSet: state.viewSet, multi: multi, alive: alive)
+            .frame(of: shown, docks: docks, panel: panel, in: root.contentHost.bounds, gap: Self.multiViewGap, motion: root.rightDockMotion)
     }
 
     /// A sidebar workspace dropped on `edge` of a pane of a shown workspace (`WorkspaceDropTarget.beside`), the one
@@ -137,24 +150,15 @@ extension WindowController {
     }
 
     /// The edge of the workspace on screen under `screenPoint` (screen coordinates) that one sidebar workspace dragged
-    /// there goes beside: the nearest edge, when the point is within `besideEdgeBand` of the content from it. The drag
+    /// there goes beside: the nearest edge, when the point is within `WorkspaceViewSet.besideEdgeBand` of the content from it. The drag
     /// takes it where the layout has no split edge (`WorkspaceDragResolver.outcome`): Home's pinned dock takes no drop,
     /// and a screen edge dock band would merge the workspace into a new dock of the shown one.
     func besideEdge(at screenPoint: CGPoint, dragging ids: [String], group: String?) -> TabDropEdge? {
         guard SidebarTunables.multiViewOn, group == nil, ids.count == 1, let target = content(atScreen: screenPoint),
               ids.first != target.workspace.id, let window = target.contentView.window else { return nil }
         let view = target.contentView
-        let rect = window.convertToScreen(view.convert(view.bounds, to: nil))
-        guard rect.width > 0, rect.height > 0, rect.contains(screenPoint) else { return nil }
-        // Screen y runs up.
-        let x = (screenPoint.x - rect.minX) / rect.width, y = (screenPoint.y - rect.minY) / rect.height
-        let distances: [(edge: TabDropEdge, distance: CGFloat)] = [(.left, x), (.right, 1 - x), (.bottom, y), (.top, 1 - y)]
-        guard let nearest = distances.min(by: { $0.distance < $1.distance }), nearest.distance <= Self.besideEdgeBand else { return nil }
-        return nearest.edge
+        return WorkspaceViewSet.besideEdge(at: screenPoint, in: window.convertToScreen(view.convert(view.bounds, to: nil)))
     }
-
-    /// How far in from an edge of the shown workspace (a fraction of its size) a drop still goes beside it there.
-    static var besideEdgeBand: CGFloat { 0.25 }
 
     /// A press in a workspace shown beside the focused one focuses it first, so the press lands in focused content.
     /// The view the press hits decides, so a sheet, popover or floating pane over it keeps the press.
@@ -181,12 +185,7 @@ extension WindowController {
     /// The workspaces that may be on screen beside the shown one: Floating docks first (they are on top), then the
     /// `sidebar.multiView` set, the other docks and the stage's workspace while a dock has the focus.
     private var besideIDs: [String] {
-        let visible = LayoutTunables.dockedWorkspaces.value ? state.docks.visible : []
-        var ids = visible.filter { $0.mode == .overlay }.map(\.workspace) + (state.viewSet?.ids ?? [])
-        ids += visible.filter { $0.mode != .overlay }.map(\.workspace)
-        if LayoutTunables.dockedWorkspaces.value, let stage = state.stageWorkspaceID { ids.append(stage) }
-        var seen = Set<String>()
-        return ids.filter { seen.insert($0).inserted }
+        WindowFrameArrangement.besideIDs(docks: LayoutTunables.dockedWorkspaces.value ? state.docks : nil, stage: state.stageWorkspaceID, viewSet: state.viewSet)
     }
 
     /// The workspace on screen whose layout has screen `screenID` (a drop's column or dock anchor).
@@ -221,6 +220,12 @@ extension WindowController {
         guard let (workspace, daemon) = services.machines.workspace(id: id) else { return nil }
         if let kept = parked[id], kept.workspace === workspace, kept.daemon === daemon { return kept }
         parked[id]?.teardown()
+        if let warmed = prewarm.take(id, fits: { prewarmFits($0, workspace, daemon) }) { // a hover built it: it goes beside the shown one
+            park(warmed)
+            warmed.contentView.setParked(false) // mounted at alpha 0 and paused: it draws and works beside the shown one now
+            warmed.followAttention()
+            return warmed
+        }
         let controller = WorkspaceContentController(workspace: workspace, daemon: daemon, services: services, state: state, parked: true, parentThemeScope: themeScope)
         park(controller)
         return controller
@@ -228,20 +233,21 @@ extension WindowController {
 
     /// One workspace fills the content area again: the others leave the screen (the one a page covers stays for the
     /// root's own swap).
-    private func clearArrangement() {
-        let host = root.contentHost
+    private func clearArrangement(keepDockState: Bool = false) {
+        if !keepDockState { root.rightDockMotion.reset() }
+        root.syncRightDockMotion()
+        let host = root.contentHost, shown = (content ?? state.workspaceID.flatMap { parked[$0] })?.contentView
+        // The shown workspace (or the one a page covers) fills the area, also when sized beside a panel that did not mount.
+        if let view = shown, view.superview === host, view.frame != host.bounds || !view.autoresizingMask.contains(.width) { view.frame = host.bounds; view.autoresizingMask = [.width, .height] }
         guard host.arrangeContent != nil else { return }
+        WindowDockDivider.remove(from: host)
         host.arrangeContent = nil
         for (id, controller) in parked where controller.contentView.superview === host && id != state.workspaceID {
+            controller.contentView.applyDockedWorkspaceChrome(floating: false)
             controller.contentView.isHidden = true
             controller.park(serial: controller.parkedSerial)
         }
-        // The workspace a page covers fills the content area again too, so a page closing shows no half-size frame.
-        if let view = (content ?? state.workspaceID.flatMap { parked[$0] })?.contentView {
-            view.applyDockedWorkspaceChrome(floating: false)
-            view.frame = host.bounds
-            view.autoresizingMask = [.width, .height]
-        }
+        if let view = shown { view.applyDockedWorkspaceChrome(floating: false); view.frame = host.bounds; view.autoresizingMask = [.width, .height] }
     }
 
     /// The toggle went off: back to one workspace, and nothing of the set kept.
@@ -269,12 +275,41 @@ extension WindowController: WindowDockFrame {
     var frameStageWorkspaceID: String? { get { state.stageWorkspaceID } set { state.stageWorkspaceID = newValue } }
     var frameShownWorkspaceID: String? { content?.workspace.id }
     var frameMembers: [String] { services.windows.registry.members(of: state.id) }
+    var frameRecency: [String] { state.workspaceRecency }
     func frameShow(_ id: String, thisWindow: Bool) { services.windows.show(workspaceID: id, in: state, from: thisWindow ? .thisWindow : .anywhere) }
-    func frameCreateWorkspace(cwd: String?) async -> String? { await services.windows.createWorkspace(cwd: cwd, into: state.id) }
-    func frameDockWhenReported(_ id: String, at edge: DockEdge) {
-        pendingDocks[id] = edge
-        frameDidChange()
+    func frameLeaveHiddenDock(to stageID: String) {
+        ActionRunScope.$current.withValueInTask(ActionRunScope(origin: ActionRunScope.current?.origin ?? .user, allowsViewChange: true)) {
+            services.windows.show(workspaceID: stageID, in: state, from: .thisWindow)
+        }
     }
+    func frameCreateWorkspace(cwd: String?) async -> String? { await services.windows.createWorkspace(cwd: cwd, into: state.id) }
+    /// Workspace `id` is this window's dock, or is being made into one: it keeps the empty Dock page when it has no tab.
+    func holdsDock(_ id: String) -> Bool { state.docks.isDocked(id) || dockState.pending[id] != nil }
+    func frameBeginDockCreation(at edge: DockEdge) -> Bool { dockState.beginCreation(at: edge) }
+    func frameFinishDockCreation(at edge: DockEdge, workspace id: String?) { dockState.finishCreation(at: edge, workspace: id); if id != nil { frameDidChange() } }
+    func frameCreateDockWorkspace(at edge: DockEdge, cwd: String?) async -> String? {
+        let key = WorkspaceKey.generate(), daemon = services.daemon, registry = services.registry
+        dockState.reserve(key.rawValue, at: edge)
+        let quiet = ActionRunScope(origin: ActionRunScope.current?.origin ?? .user, allowsViewChange: false)
+        let browsers = daemon.supports(DaemonCapability.frontendBrowserTabs.rawValue)
+        let plan = edge == .right ? await DockSidebarSeed.plan(browsers: browsers, work: services.work, log: { daemon.logger.error("dock.json: \($0, privacy: .public)") }) : DockSidebarSeed.Plan()
+        if plan.broken { registry.refuse(RefusalStrings.dockConfigBroken) }
+        if edge == .right, plan.opensEmptyPage { // the empty Dock page, no tab
+            do { try await DockSidebarSeed.createEmpty(key, on: daemon, home: services.machines.local, room: state.profileID) } catch { dockState.cancelReservation(key.rawValue); return nil }
+            frameClaim(key.rawValue); return key.rawValue
+        }
+        var spawn = WorkspaceSpawn(cwd: cwd, name: edge == .right ? RefusalStrings.dockWorkspaceName : nil, key: key)
+        if edge == .right { spawn.placesBySetting = false }
+        if let first = DockSidebarSeed.firstTerminal(plan) { (spawn.cwd, spawn.command, spawn.env) = (first.directory, first.command, first.env) }
+        let id: String
+        do { id = try await ActionRunScope.$current.withValue(quiet) { try await services.windows.createWorkspace(spawn, on: daemon, into: state.id) } } // concurrency-allow: binds quiet claim inside this create
+        catch { dockState.cancelReservation(key.rawValue); daemon.logger.error("create dock workspace failed: \(String(describing: error), privacy: .public)"); return nil }
+        let engine: BrowserEngine = if case .open(let choice) = services.cache.browserTabs.resolve(requested: nil) { choice.engine } else { .webkit }
+        if plan.needsFill { registry.track(DockSidebarSeed.fill(plan, workspace: id, daemon: daemon, engine: engine)) }
+        return id
+    }
+    func frameDockWhenReported(_ id: String, at edge: DockEdge) { frameDockWhenReported(id, at: edge, hidden: false) }
+    func frameDockWhenReported(_ id: String, at edge: DockEdge, hidden: Bool) { dockState.dockWhenReported(id, at: edge, hidden: hidden); frameDidChange() }
     func frameClaim(_ id: String) { services.windows.claim(workspaceID: id, in: state, select: false) }
     func frameSaveRecord() { services.windows.recordSaver.stateDidChange(state) }
     var frameHome: String? { services.home.dock.isClassic ? nil : services.windowHomes.home(in: state.id)?.id }

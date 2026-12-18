@@ -1,0 +1,20 @@
+{
+  "id": "drawer-over-host-bar",
+  "title": "A pushed workspace's tab drawer stays over the navigation bar: Back and Tabs stay faded out while it is open, through the app leaving and coming back (a screenshot, the app switcher) and a light/dark change, and come back when it closes",
+  "source": [
+    "regression:drawer-over-host-bar"
+  ],
+  "kit": [],
+  "ui": [
+    "DrawerOverHostBarUITests",
+    "WorkspacePushToolbarMorphUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/HostNavigationBarAlpha.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabDrawer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NavigationBarPassThrough.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/NavigationBarOwner.swift",
+    "cmux-next-ios/UITests/DrawerOverHostBarUITests.swift"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "id": "chief-caption-before-video",
+  "title": "A message's text comes before its attachments, in the order it was written: Chief's \"Recorded it on the Mac:\" sits above the Mac recording it introduces, its pictures and documents follow, the lowest balloon carries the tail, and VoiceOver reads the parts in the same order (ConversationMessage.bubbleParts; the Mac rows follow it too)",
+  "source": [
+    "lawrence:2026-12-07-caption-before-video"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ChiefLocalVideoTests"
+  ],
+  "ui": [
+    "ChiefMacVideoCaptureUITests"
+  ],
+  "swift": [
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationBubbleOrderTests"},
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationAccessibilityTextTests"},
+    {"package": "Packages/iOS/CmuxConversation", "filter": "MacBubbleOrderTests"}
+  ],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationBubbleOrder.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationAccessibilityText.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/MessageCellLayout.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationCells.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationMacUI/MacConversationRows.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefWire.swift",
+    "cmux-next-ios/UITests/ChiefMacVideoCaptureUITests.swift"
+  ]
+}

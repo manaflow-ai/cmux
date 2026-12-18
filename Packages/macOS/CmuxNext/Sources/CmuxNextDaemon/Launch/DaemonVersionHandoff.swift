@@ -28,11 +28,14 @@ final class DaemonHandoffState: Sendable {
     }
 
     private let state = Mutex(State())
+    private let enabled: Bool
+
+    init(enabled: Bool = true) { self.enabled = enabled }
 
     /// Records a handoff to `bundled` of the daemon `pid`; false when this
     /// launcher already handed off to that build.
     func begin(bundled: String, pid: Int32) -> Bool {
-        state.withLock {
+        enabled && state.withLock {
             guard $0.handedOffTo.insert(bundled).inserted else { return false }
             $0.exiting = pid
             return true
@@ -42,7 +45,7 @@ final class DaemonHandoffState: Sendable {
     /// Claims the one handoff to `bundled` without marking a daemon exiting, so connects go on
     /// reaching the running daemon until ``exit(pid:)``; false when it was already claimed.
     func reserve(bundled: String) -> Bool {
-        state.withLock { $0.handedOffTo.insert(bundled).inserted }
+        enabled && state.withLock { $0.handedOffTo.insert(bundled).inserted }
     }
 
     /// The daemon `pid` is exiting for the handoff ``reserve(bundled:)`` claimed.
@@ -181,8 +184,7 @@ extension DaemonLauncher {
                 // The bundled build folds what its first start would (a new agent roster version)
                 // while this daemon serves the app.
                 await premigrateRegistry(logger: logger)
-                self.handoff.exit(pid: identity.pid)
-                let handedOff = await requestHandoff(identity: identity, using: connection)
+                let handedOff = await requestHandoff(identity: identity, using: connection, reserved: true)
                 await onHandoffEnd?(handedOff)
             }
             return .handOffAfterPremigrate(running: running, bundled: target)
@@ -301,9 +303,36 @@ extension DaemonLauncher {
 
     /// Sent with no request of `connection` in flight; requests made meanwhile go to the next
     /// daemon (`DaemonConnection.quietHandoff`), so a handoff never cuts a Home send.
-    private func requestHandoff(identity: DaemonIdentity, using connection: DaemonConnection) async -> Bool {
-        await connection.quietHandoff { [self] in
-            await shutDown(identity) { try await connection.request($0) }
+    private func requestHandoff(identity: DaemonIdentity, using connection: DaemonConnection, reserved: Bool = false) async -> Bool {
+        // A premigration can finish after a successor has already subscribed. Check
+        // before waiting for quiet and again after the wait, before marking an exit.
+        if reserved, await connection.ready?.serves(identity) != true { return false }
+        return await connection.quietHandoff { [self] in
+            guard await connection.ready?.serves(identity) == true else {
+                if !reserved { handoff.cancel(pid: identity.pid) }
+                return false
+            }
+            if reserved { handoff.exit(pid: identity.pid) }
+            if configuration.binaryIsBundled, identity.supports(Self.takeOverCapability) { return await takeOver(identity) }
+            return await shutDown(identity) { try await connection.request($0) }
+        }
+    }
+
+    /// The owner capability for a warm takeover (RFD 0082 path 4, `cmux-tui-core` `server/takeover.rs`).
+    static let takeOverCapability = "daemon-takeover-v1"
+
+    /// Warm takeover (RFD 0082 path 4): `server ensure --take-over-from PID:GENERATION` starts the
+    /// bundled owner beside the running one, which hands it the listening socket and the session, so
+    /// the socket never goes away and views resume from their offsets instead of a replay from row 0.
+    /// No stop is sent. The old owner exits once it handed over; nothing waits that out, since the
+    /// socket already reaches the new owner. False when the takeover failed; the old owner then runs on.
+    private func takeOver(_ identity: DaemonIdentity) async -> Bool {
+        defer { handoff.cancel(pid: identity.pid) }
+        do {
+            _ = try await ensure(takingOverFrom: identity)
+            return true
+        } catch {
+            return false
         }
     }
 

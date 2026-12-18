@@ -202,6 +202,91 @@ pub fn spacing_ms(used_fraction: f64) -> u64 {
     }
 }
 
+/// Whether an automatic pass waits for the host: its 1-minute load is at or over its cores
+/// (`overloaded`) and the disk is under 90% used. A pass reads every worktree on the machine
+/// (`git status`, `ls-files --others --ignored`, `rev-list`, `merge-tree` per folder: about five
+/// git processes a second over 1,215 worktrees), so at 87% used its 10-minute spacing kept one
+/// running back to back on a person's Mac at load 50-90 (2026-12-04), with git at 200% CPU. It
+/// is tried again at the next look (a tick or a session going idle), so it runs once the host
+/// is under its cores; from 90% the disk outranks the load and it runs regardless.
+pub fn waits_for_load(overloaded: bool, used_fraction: f64) -> bool {
+    overloaded && used_fraction < 0.90
+}
+
+/// What a running automatic pass asks before each git it runs: whether it gives way to the host
+/// now. `None` outside an automatic pass (a clean someone asked for never waits).
+type GiveWay = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+/// The running pass's hook and the instant past which it never gives way.
+static GIVE_WAY: std::sync::Mutex<Option<(GiveWay, std::time::Instant)>> =
+    std::sync::Mutex::new(None);
+
+/// How long a pass that gives way sleeps before it asks again.
+const GIVE_WAY_NAP: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// While held, every git the pass runs first waits while `gives_way` says so, never past the
+/// pass's [`crate::pass::BUDGET`] from now (one wall-clock end that all of the pass's workers
+/// share). [`waits_for_load`] gated only a pass's start: one started on a quiet host kept reading
+/// every worktree for hours while the load climbed past the cores, git the host's top
+/// system-time user, and it freed nothing.
+#[must_use = "the pass stops giving way when the guard is dropped"]
+pub struct GivingWay(());
+
+impl Drop for GivingWay {
+    fn drop(&mut self) {
+        *GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
+/// Makes the pass now running give way while `gives_way` is true; ends when the guard drops.
+pub fn give_way_while(gives_way: impl Fn() -> bool + Send + Sync + 'static) -> GivingWay {
+    give_way_until(gives_way, std::time::Instant::now() + crate::pass::BUDGET)
+}
+
+fn give_way_until(
+    gives_way: impl Fn() -> bool + Send + Sync + 'static,
+    until: std::time::Instant,
+) -> GivingWay {
+    *GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some((std::sync::Arc::new(gives_way), until));
+    GivingWay(())
+}
+
+/// Held by every test that installs or reads the process-wide hook, so they never overlap.
+#[cfg(test)]
+pub(crate) static HOOK_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn current_hook() -> Option<(GiveWay, std::time::Instant)> {
+    GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+/// Waits while the running pass gives way, never past its end or after its guard drops. Returns
+/// how many naps it took.
+pub(crate) fn give_way() -> u32 {
+    let Some((gives_way, until)) = current_hook() else { return 0 };
+    let still_held = || {
+        current_hook().is_some_and(|(now_held, _)| std::sync::Arc::ptr_eq(&now_held, &gives_way))
+    };
+    wait_while(&*gives_way, &still_held, until, GIVE_WAY_NAP)
+}
+
+/// Naps `nap` at a time while the guard is `still_held`, `gives_way` says so and `until` is ahead.
+fn wait_while(
+    gives_way: &dyn Fn() -> bool,
+    still_held: &dyn Fn() -> bool,
+    until: std::time::Instant,
+    nap: std::time::Duration,
+) -> u32 {
+    let mut naps = 0;
+    loop {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() || !still_held() || !gives_way() {
+            return naps;
+        }
+        std::thread::sleep(nap.min(left));
+        naps += 1;
+    }
+}
+
 /// What the numbers say about the next pass.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -19,8 +19,17 @@ extension SidebarListViewComponents {
     /// (16% of the main thread while scrolling 1,000 rows, perf round 2). A view in another superview
     /// (a lift) leaves it, and a view the pool evicts leaves the list.
     func recycle(_ view: SidebarRowView) {
+        release(view)
+        if view.superview === self { view.isHidden = true } else { view.removeFromSuperview() }
+        for evicted in rowPool.put(view) where evicted.superview === self { evicted.removeFromSuperview() }
+    }
+    /// What a view sheds when it stops standing for its row, parked (`recycle`) or handed straight to another row
+    /// (`scrollView(for:leavers:)`): its pending closes and fades, its fold clip, a stuck header's raise and veil, its
+    /// springs and its hover.
+    func release(_ view: SidebarRowView) {
         // Invalidate before stopping springs: their completion may still arrive after this view is reused.
         view.reuseGeneration &+= 1
+        if view.closingEnd != nil { geometryPass.foldingRows[ObjectIdentifier(view)] = nil }
         view.closingEnd = nil
         fadingRows[ObjectIdentifier(view)] = nil
         view.clearFoldClip()
@@ -35,12 +44,11 @@ extension SidebarListViewComponents {
             hoveredKey = nil
             view.clearHoverImmediately()
         }
-        if view.superview === self { view.isHidden = true } else { view.removeFromSuperview() }
-        for evicted in rowPool.put(view) where evicted.superview === self { evicted.removeFromSuperview() }
     }
     /// A close owns only the lifetime it started in; a calm reload can already have reused its view.
     func finishLeaving(_ view: SidebarRowView, generation: Int) {
         guard view.reuseGeneration == generation else { return }
+        geometryPass.foldingRows[ObjectIdentifier(view)] = nil
         fadingRows[ObjectIdentifier(view)] = nil
         guard !rowViews.values.contains(where: { $0 === view }) else { return }
         recycle(view)

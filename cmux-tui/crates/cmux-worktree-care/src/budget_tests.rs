@@ -3,6 +3,61 @@ use super::*;
 const MIN: u64 = 60_000;
 const GIB: u64 = 1 << 30;
 
+#[test]
+fn a_pass_gives_way_while_asked_and_never_past_its_end() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::{Duration, Instant};
+    let nap = Duration::from_millis(10);
+    let held = || true;
+    let asked = AtomicU32::new(0);
+    let once = || asked.fetch_add(1, Ordering::Relaxed) == 0;
+    let far = Instant::now() + Duration::from_secs(60);
+    assert_eq!(wait_while(&once, &held, far, nap), 1);
+    assert_eq!(asked.load(Ordering::Relaxed), 2);
+    // The end is one instant every worker shares: a later waiter gets only what is left.
+    let end = Instant::now() + Duration::from_millis(50);
+    wait_while(&|| true, &held, end, nap);
+    assert!(Instant::now() >= end);
+    assert_eq!(wait_while(&|| true, &held, end, nap), 0);
+}
+
+#[test]
+fn a_waiter_stops_when_the_guard_drops() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::{Duration, Instant};
+    let checks = AtomicU32::new(0);
+    let held_twice = || checks.fetch_add(1, Ordering::Relaxed) < 2;
+    let far = Instant::now() + Duration::from_secs(60);
+    assert_eq!(wait_while(&|| true, &held_twice, far, Duration::from_millis(10)), 2);
+}
+
+#[test]
+fn a_git_read_gives_way_and_a_dropped_guard_ends_it() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::{Duration, Instant};
+    let _serial = HOOK_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Other tests' git reads pass through give_way() too; the short end bounds their wait.
+    let asked = std::sync::Arc::new(AtomicU32::new(0));
+    let counter = std::sync::Arc::clone(&asked);
+    let end = Instant::now() + Duration::from_millis(100);
+    let guard = give_way_until(
+        move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            true
+        },
+        end,
+    );
+    let dir = std::env::temp_dir();
+    assert!(crate::git::read(&dir, &[], &["--version"]).is_ok());
+    assert!(Instant::now() >= end);
+    assert!(asked.load(Ordering::Relaxed) >= 1);
+    drop(guard);
+    let started = Instant::now();
+    assert!(crate::git::read(&dir, &[], &["--version"]).is_ok());
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(give_way(), 0);
+}
+
 fn s(at_min: u64, used_gib: u64) -> Sample {
     Sample { at_ms: at_min * MIN, used: used_gib * GIB, total: 100 * GIB }
 }
@@ -103,6 +158,17 @@ fn a_predicted_crossing_within_the_interval_is_pressure_now() {
     assert!(!later.budget_pressure());
     let flat = plan(&settings, 0.60, &forecast_in(None));
     assert!(!flat.predicted);
+}
+
+#[test]
+fn an_automatic_pass_waits_while_the_host_is_past_its_cores_until_the_disk_is_critical() {
+    // 87% used at load 73 on 15 cores (2026-12-04): the pass waits.
+    assert!(waits_for_load(true, 0.87));
+    // The same disk on a quiet host: it runs.
+    assert!(!waits_for_load(false, 0.87));
+    // From 90% the disk comes first, whatever the load.
+    assert!(!waits_for_load(true, 0.90));
+    assert!(!waits_for_load(true, 0.97));
 }
 
 #[test]

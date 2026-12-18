@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { ComposerAttachment } from "./attachments";
 import { postNative } from "./native";
+import { annotationAttachmentName, type ResponseAnnotation, numberedAnnotations } from "./annotations/annotationModel";
 
 /// Design mode's card for one browser pick (Swift `AgentPaneDesignSelection`), pushed by the host as
 /// the `designSelection` event (plans/cmux-next/design-mode-DESIGN.md).
@@ -61,4 +62,30 @@ export function useReleasedPicks(attachments: readonly ComposerAttachment[]): vo
     previous.current = attachments;
     if (ids.length) void postNative("designSelection.released", { ids }).catch(() => undefined);
   }, [attachments]);
+}
+
+/// The crops of `annotations` (browser picks) and the files on their comments as attachments, sent
+/// after the prompt's text in the annotations' order: each crop named for its number in the block the
+/// agent reads ("Annotation 2.png": a file name for the agent, not words for the person), each file
+/// for its number and its own name ("Annotation 2 - plan.png", as the block names it).
+export function annotationShots(annotations: readonly ResponseAnnotation[], session?: string): ComposerAttachment[] {
+  return numberedAnnotations(annotations, session).flatMap((annotation) => [
+    ...(annotation.image
+      ? [
+          {
+            id: `${annotation.id}-shot`,
+            kind: "image" as const,
+            name: `Annotation ${annotation.number}.png`,
+            mimeType: annotation.image.mimeType,
+            size: Math.floor((annotation.image.data.length * 3) / 4),
+            data: annotation.image.data,
+          },
+        ]
+      : []),
+    ...(annotation.attachments ?? []).map((file): ComposerAttachment => ({
+      ...file,
+      id: `${annotation.id}-file-${file.id}`,
+      name: annotationAttachmentName(annotation.number, file.name),
+    })),
+  ]);
 }

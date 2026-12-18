@@ -3,6 +3,7 @@
 pub mod chat;
 pub mod ffi;
 pub mod page;
+pub mod sender_token;
 pub mod tokio_list;
 pub mod wire;
 
@@ -164,6 +165,18 @@ struct MirrorState {
     origin_states: HashMap<String, OriginState>,
 }
 
+impl MirrorState {
+    /// Release parent bookkeeping after the last child leaves, keeping caller-owned wants.
+    fn release_empty_parent(&mut self, parent: &(String, String)) {
+        self.parent_children.remove(parent);
+        self.parent_facts.remove(parent);
+        if self.internal_wanted.remove(parent) && !self.caller_wanted.contains(parent) {
+            self.wanted.remove(parent);
+            self.pending_wanted_ids.remove(parent);
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 struct ParentFacts {
     /// The daemon has answered this key, including with `missing`/`gone`.
@@ -231,6 +244,9 @@ pub struct Client<T = Summary> {
     stale_folder_pages: HashSet<String>,
     deferred_folder_pages: HashMap<String, Page>,
     limits: Limits,
+    /// The protocol the daemon chose and the capabilities both sides have, once its hello came.
+    protocol: u16,
+    capabilities: Vec<String>,
     line: Vec<u8>,
     next_id: u64,
     next_sid: u64,
@@ -285,6 +301,8 @@ where
             stale_folder_pages: HashSet::new(),
             deferred_folder_pages: HashMap::new(),
             limits: Limits::default(),
+            protocol: wire::PROTOCOL,
+            capabilities: Vec::new(),
             line: Vec::new(),
             next_id: 1,
             next_sid: 1,
@@ -358,7 +376,7 @@ where
             let id = self.next_id;
             self.next_id += 1;
             self.upgrade_id = Some(Value::from(id));
-            let request = serde_json::json!({"jsonrpc":"2.0","id":id,"method":"_acpmux/v2","params":{"protocol":2,"surfaces":self.surfaces}});
+            let request = serde_json::json!({"jsonrpc":"2.0","id":id,"method":"_acpmux/v2","params":{"protocol":wire::PROTOCOL,"minProtocol":wire::MIN_PROTOCOL,"surfaces":self.surfaces}});
             self.send.push_back(format!("{request}\n").into_bytes());
         }
     }
@@ -418,6 +436,16 @@ where
 
     pub fn limits(&self) -> &Limits {
         &self.limits
+    }
+
+    /// The v2 protocol this connection speaks, chosen by the daemon from this build's range.
+    pub fn protocol(&self) -> u16 {
+        self.protocol
+    }
+
+    /// Whether the daemon's hello named `capability` as one both sides have.
+    pub fn has_capability(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|c| c == capability)
     }
     pub fn is_fallback(&self) -> bool {
         self.phase == Phase::Fallback
@@ -809,11 +837,7 @@ where
     }
 
     fn queue_hello(&mut self) {
-        let _ = self.queue_request(Request::Hello(Hello {
-            client_kind: "acpmux-client".into(),
-            protocol: 2,
-            identity: None,
-        }));
+        let _ = self.queue_request(Request::Hello(Hello::ours("acpmux-client", None)));
     }
 
     fn push_change(&mut self, change: Change<T>, sid: Option<String>, bytes: u64, charge: bool) {
@@ -1048,12 +1072,7 @@ where
             false
         };
         if parent_empty {
-            mirror.parent_children.remove(&parent);
-            mirror.parent_facts.remove(&parent);
-            if mirror.internal_wanted.remove(&parent) && !mirror.caller_wanted.contains(&parent) {
-                mirror.wanted.remove(&parent);
-                mirror.pending_wanted_ids.remove(&parent);
-            }
+            mirror.release_empty_parent(&parent);
         }
     }
 
@@ -1081,12 +1100,7 @@ where
             .filter_map(|(parent, children)| children.is_empty().then_some(parent.clone()))
             .collect();
         for parent in empty_parents {
-            mirror.parent_children.remove(&parent);
-            mirror.parent_facts.remove(&parent);
-            if mirror.internal_wanted.remove(&parent) && !mirror.caller_wanted.contains(&parent) {
-                mirror.wanted.remove(&parent);
-                mirror.pending_wanted_ids.remove(&parent);
-            }
+            mirror.release_empty_parent(&parent);
         }
         mirror.parent_facts.retain(|id, _| {
             mirror.held.contains_key(id) || mirror.parent_children.contains_key(id)
@@ -1312,6 +1326,15 @@ where
                     self.protocol_error("malformed hello");
                     return;
                 };
+                // A daemon picks from this build's range; one outside it is a daemon this
+                // build cannot read, so the connection ends instead of misreading frames.
+                let protocol = reply.protocol();
+                if !(wire::MIN_PROTOCOL..=wire::PROTOCOL).contains(&protocol) {
+                    self.protocol_error("unsupported protocol");
+                    return;
+                }
+                self.protocol = protocol;
+                self.capabilities = wire::shared_capabilities(&reply.capabilities);
                 self.limits = reply.limits;
                 self.phase = Phase::Ready;
                 self.queue_subscriptions();
@@ -2308,7 +2331,7 @@ pub mod tokio_driver {
         W: AsyncWrite + Unpin,
     {
         client.connected();
-        let mut buf = [0_u8; 16 * 1024];
+        let mut buf = vec![0_u8; 16 * 1024]; // On the heap, never in this future (#73990).
         let mut pending = Vec::new();
         loop {
             while let Some(bytes) = client.take_send() {

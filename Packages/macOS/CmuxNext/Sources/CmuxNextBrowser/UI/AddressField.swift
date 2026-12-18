@@ -9,7 +9,9 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
     override var densityFont: NSFont { OmnibarStyle.font }
     /// The bar's inks (`OmnibarInk`), not the theme's: the field draws on the bar's fill, glass or card.
     override var themedTextColor: NSColor { OmnibarStyle.textPrimary } // theme-scoped
-    override var themedPlaceholderColor: NSColor { OmnibarStyle.textSecondary } // theme-scoped
+    override var themedPlaceholderColor: NSColor { // theme-scoped
+        isInNewTabRow ? OmnibarStyle.newTabMutedInk : OmnibarStyle.textSecondary
+    }
     /// The theme's caret when it reads on the bar, else the primary ink.
     override var themedCaretColor: NSColor { // theme-scoped
         let ink = OmnibarStyle.ink
@@ -23,11 +25,11 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
     /// Show Full URLs", "Manage Search Engines…").
     var extraMenuItems: (() -> [NSMenuItem])?
     weak var sink: (any OmnibarFieldEditorSink)? {
-        didSet { (cell as? AddressFieldCell)?.editor.sink = sink }
+        didSet { (cell as? AddressFieldCell)?.setSink(sink) }
     }
     /// Bench marks (`debug.omnibar_bench`): nil outside a bench run.
     var probe: ((String) -> Void)? {
-        didSet { (cell as? AddressFieldCell)?.editor.probe = probe }
+        didSet { (cell as? AddressFieldCell)?.setProbe(probe) }
     }
 
     override class var cellClass: AnyClass? {
@@ -60,6 +62,13 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
     // (a read-only sign-in bar): Cmd-L would do nothing there. The bar still
     // takes it, to select and copy the address.
     override var acceptsFirstResponder: Bool { super.acceptsFirstResponder || (isEnabled && isSelectable) }
+
+    /// A new width while the field edits (a window or divider resize) moves the fade over a long address's hidden
+    /// ends (`OmnibarFieldEditor.updateOverflowFade`).
+    override func layout() {
+        super.layout()
+        editor?.updateOverflowFade()
+    }
 
     override func textDidChange(_ notification: Notification) {
         super.textDidChange(notification)
@@ -210,6 +219,7 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
             layout.ensureLayout(for: layout.documentRange)
         }
         editor.needsDisplay = true
+        (editor as? OmnibarFieldEditor)?.settleLine() // the line has a new width: its fade and the caret's room follow
     }
 
     // theme-scoped: called only inside performWithTheme
@@ -233,7 +243,7 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
         case .compactURL(let url):
             let attributed = NSMutableAttributedString(string: text, attributes: [
                 .font: font,
-                .foregroundColor: ink.secondaryColor,
+                .foregroundColor: OmnibarStyle.urlPathColor(for: self, default: ink.secondaryColor),
             ])
             let host = BrowserURLDisplay.hostRange(in: text, for: url) ?? NSRange(location: 0, length: (text as NSString).length)
             attributed.addAttribute(.foregroundColor, value: primary, range: host)

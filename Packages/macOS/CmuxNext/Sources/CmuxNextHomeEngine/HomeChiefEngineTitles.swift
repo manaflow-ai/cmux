@@ -1,10 +1,11 @@
 import CmuxNextDaemon
 import CmuxNextHomeModel
+import CmuxNextSettings
 import Foundation
 
-/// The pickers' items and their "Default" titles for one snapshot: "Default"
-/// alone says nothing, so for a field the owner has not chosen it names what the
-/// brain runs ("Default (claude)", "Default (Opus 5.5)"), from the brain's report.
+/// The pickers' items for one snapshot, and the rows that stand for what runs while a field is not
+/// chosen: the pickers show "Opus 5.5" and "Medium", never "Default" (Lucas 2026-12-08). The
+/// "Default (…)" titles remain for a pinned FFI older than the standing rows.
 /// The rules are Rust's `chief_settings.engineTitles` (cmux-home-rules `chief_settings/engine.rs`).
 nonisolated struct HomeChiefEngineTitles {
     var harnesses: [(value: String, title: String)]
@@ -16,15 +17,24 @@ nonisolated struct HomeChiefEngineTitles {
     var defaultHarness: String
     var defaultModel: String
     var defaultEffort: String
+    /// The model row that stands for what runs while no model is chosen (the release Default runs,
+    /// if known). Nil for an explicit choice or when the harness has not identified the model.
+    var standingModel: String?
+    /// The effort level that stands for what runs while no effort is chosen. Nil when one is chosen.
+    var standingEffort: String?
     /// Whether the Speed row shows: the turns' harness runs a fast tier, and the shown model
     /// does not say it has none (or the Chief is on Fast now, so it can be turned off).
     var offersFast: Bool
 
     /// - Parameter listed: this Mac's acpmux harness ids, offered after the official engines.
     init(_ snapshot: HomeChiefSnapshot, recents: [String] = [], listed: [String] = []) {
+        // A harness can report "default" in place of a release. Let the rules match its
+        // resolved release to a menu alias, including on older versions of engineTitles.
+        var input = HomeChiefSnapshotWire(snapshot)
+        if input.effective?.model == "default" || input.effective?.model == "" { input.effective?.model = nil }
         let reply: Reply? = try? HomeRules.call(
             "chief_settings.engineTitles",
-            Request(snapshot: HomeChiefSnapshotWire(snapshot), recents: recents, listed: listed, strings: HomeChiefRuleStrings()))
+            Request(snapshot: input, recents: recents, listed: listed, strings: HomeChiefRuleStrings()))
         harnesses = reply?.harnesses.map { ($0.value, $0.title) } ?? []
         models = reply?.models.map { ($0.value, $0.title) } ?? []
         menu = HomeChiefModelMenu(entries: reply?.menu.entries.map(\.entry) ?? [])
@@ -32,7 +42,74 @@ nonisolated struct HomeChiefEngineTitles {
         defaultHarness = reply?.defaultHarness ?? HomeEngineStrings.defaultValue
         defaultModel = reply?.defaultModel ?? HomeEngineStrings.defaultValue
         defaultEffort = reply?.defaultEffort ?? HomeEngineStrings.defaultValue
+        standingModel = reply?.standingModel
+        standingEffort = reply?.standingEffort
         offersFast = reply?.offersFast ?? false
+        if reply != nil, snapshot.model == nil, standingModel == models.first?.value {
+            checkFirstRow(input)
+        }
+    }
+
+    /// Older engineTitles replies select the first row for both an unknown and an unlisted model.
+    /// Keep the library's release and alias matching, including context variants.
+    private mutating func checkFirstRow(_ snapshot: HomeChiefSnapshotWire) {
+        let model = snapshot.effective?.model ?? snapshot.models.first { $0.id == "default" }?.resolvedModel
+        guard let id = model, !id.isEmpty, id != "default" else {
+            standingModel = nil
+            return
+        }
+        guard id != standingModel else { return }
+        if !models.contains(where: { $0.value == id }) {
+            guard HomeChiefModelMenu.release(of: id, in: snapshot.models) == nil else { return }
+            models.append((id, HomeChiefModelMenu.name(of: id, in: snapshot.models)))
+        }
+        standingModel = id
+    }
+
+    /// Whether `value` is the standing row of `field` ("model", "effort") while `shown` has none chosen.
+    func isStanding(_ value: String?, of field: String?, shown: HomeChiefSnapshot) -> Bool {
+        guard let value else { return field == "model" && shown.model == nil && standingModel == nil }
+        switch field {
+        case "model": return shown.model == nil && value == standingModel
+        case "effort": return shown.effort == nil && value == standingEffort
+        default: return false
+        }
+    }
+
+    /// `snapshot`, with this Mac's catalog models and efforts for its harness while the brain lists none.
+    static func listing(_ snapshot: HomeChiefSnapshot, catalog: CmuxNextDaemon.JSONValue?) -> HomeChiefSnapshot {
+        guard snapshot.models.isEmpty, let catalog else { return snapshot }
+        let harness = snapshot.harness ?? snapshot.effective?.harness ?? ChiefBackend.claude.id
+        let models = HomeChiefOnboardingChief.catalogModels(harness, catalog: catalog, keepDefault: true)
+        guard !models.isEmpty else { return snapshot }
+        var listed = snapshot
+        listed.models = models
+        if listed.efforts.isEmpty {
+            listed.efforts = models.first(where: { $0.id != "default" && $0.efforts?.isEmpty == false })?.efforts ?? []
+        }
+        return listed
+    }
+
+    /// `value` as the daemon's JSON type: the same cases, so no encode and decode.
+    nonisolated static func daemonJSON(_ value: CmuxNextSettings.JSONValue) -> CmuxNextDaemon.JSONValue {
+        switch value {
+        case .null: .null
+        case .bool(let bool): .bool(bool)
+        case .number(let number): .number(number)
+        case .string(let string): .string(string)
+        case .array(let array): .array(array.map(daemonJSON))
+        case .object(let object): .object(object.mapValues(daemonJSON))
+        }
+    }
+
+    /// ``efforts`` without a level the app has no name for (``named(_:)``): what the Effort rows offer.
+    var namedEfforts: [(value: String, title: String)] { Self.named(efforts) }
+
+    /// The levels the app has a name for: one it does not know shows as its raw id ("ultra"), out of
+    /// place in a picker (Lucas 2026-12-08: "remove ultra from here"). Every level when it knows none.
+    static func named(_ efforts: [(value: String, title: String)]) -> [(value: String, title: String)] {
+        let named = efforts.filter { $0.title != $0.value }
+        return named.isEmpty ? efforts : named
     }
 
     /// "Default (value)", or "Default" when the brain did not say (or says "default").
@@ -67,6 +144,8 @@ nonisolated struct HomeChiefEngineTitles {
         var defaultHarness: String
         var defaultModel: String
         var defaultEffort: String
+        var standingModel: String?
+        var standingEffort: String?
         var offersFast: Bool
     }
 }

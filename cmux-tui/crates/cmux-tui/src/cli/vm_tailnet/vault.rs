@@ -25,7 +25,7 @@ const VAULT_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// What the vault keeps: the node's name (its MagicDNS name), the vault revision it was written at,
 /// and its state (base64).
-pub(super) struct KeptNode {
+pub(in crate::cli) struct KeptNode {
     pub(super) name: String,
     pub(super) revision: u64,
     pub(super) state: Secret,
@@ -34,13 +34,13 @@ pub(super) struct KeptNode {
 /// The vault's lease on the node: the VM that holds it (none between holders) and the epoch every
 /// claim and release moves on, so a late write from an old holder is refused.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Lease {
+pub(in crate::cli) struct Lease {
     pub(super) holder: Option<String>,
     pub(super) epoch: u64,
 }
 
 /// The user's vault, as far as the node goes. A fake stands in for it in tests.
-pub(super) trait NodeVault {
+pub(in crate::cli) trait NodeVault {
     /// Keeps `state` as the node `name`; `Ok` is the vault revision.
     fn put(&self, name: &str, state: &Secret) -> Result<u64, String>;
     /// The kept node, or `None` when the vault keeps none.

@@ -11,7 +11,7 @@ import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../../ui/Tabs";
-import { useStore } from "../context";
+import { useCardMemory, useStore } from "../context";
 import { ConnectionsPanel } from "./ConnectionsPanel";
 import { Switch } from "../editors/ToggleEditor";
 import type { HubCall, HubConnection, HubRule, HubRuleFields, HubRun, HubState } from "../ops";
@@ -366,27 +366,26 @@ function AddRule({ busy, onRun, onDone }: { busy: boolean; onRun: Run; onDone: (
 export function IntegrationsHubCard() {
   const store = useStore();
   const pauseId = useId();
-  const [state, setState] = useState<HubState | null>(null);
+  const [state, setState] = useCardMemory<HubState>("integrationsHub");
   const [busy, setBusy] = useState(false);
   const [addingRule, setAddingRule] = useState(false);
   const [picked, setPicked] = useState<HubTab | null>(null);
   const [connectionsSignal, setConnectionsSignal] = useState(0);
   const refresh = useCallback(async () => {
     setState(await store.runHub({ action: "refresh" }));
-  }, [store]);
+  }, [store, setState]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
   const run = useCallback<Run>(
-    async (gesture) => {
+    (gesture) => {
       setBusy(true);
-      try {
-        setState(await store.runHub(gesture));
-      } finally {
-        setBusy(false);
-      }
+      return store
+        .runHub(gesture)
+        .then(setState)
+        .finally(() => setBusy(false));
     },
-    [store],
+    [store, setState],
   );
   const overview = state?.overview ?? null;
   const ready = overview?.ok === true && overview.available ? overview : null;

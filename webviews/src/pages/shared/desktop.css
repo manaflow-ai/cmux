@@ -125,7 +125,6 @@ body {
   --ds-radius-control: var(--cmux-button-radius, 8px); /* every button: the tab's corner (Metrics.buttonCornerRadius; Lawrence 2026-11-12, buttons round as tabs) */
   --ds-radius-popup: 8px;
   --ds-radius-card: 14px; /* today's card radius; grid.md moves it to 12 after a gallery comparison */
-  --ds-radius-composer: 18px; /* today's composer radius; grid.md moves it to 12 after a gallery comparison */
   --ds-radius-menu: var(--cmux-menu-highlight-radius); /* AppKit's menu highlight (menu-metrics) */
   --ds-radius-full: 999px; /* a capsule at any height: the 999px the app's round tracks and badges draw; Tailwind's own rounded-full stays as it is */
   /* glass chrome (level): chrome docked on the window where no native glass is under the page: panes, bars, rails, side tabs, sticky headers and the minimap; over the App's own window glass the page draws text only (design/glass-system.md, rule 1) */
@@ -295,7 +294,7 @@ body {
 /* design-scale:end */
 
 /* FLOATING MATERIAL B1 (experiment floating-material, ui/glass/floatingMaterial.experiment.ts; off by default,
-   the default needs Leo's word; RFD 0207 "Floating material to B1"). design-system-decisions B1: one floating
+   the default is a design-propose PR; RFD 0207 "Floating material to B1"). design-system-decisions B1: one floating
    material on the web, the theme surface at 88% in light and dark, blur 32, saturate 1. Under `b1` the
    floating levels take it: popover 72/24 -> 88/32, menu 80/32 (72 dark) -> 88/32, chip 60/24 -> 88/32 (a
    tooltip's host-fitted --cmux-tooltip-tint still wins over the chip fallback), the transient web tint
@@ -503,8 +502,9 @@ input[type="range"] {
 /* Everything clickable shows the arrow, its label and icons too, as in a native macOS app (user
    2026-10-30: "change all pointers back to cursor-default"; this replaces Leo's 2026-10-21 pointing
    hand). Zero specificity (:where), so a surface's own meaningful cursor still wins: text in a
-   field, a resize or drag cursor, zoom-in on an image. No sheet sets `cursor: pointer`
-   (clickable-cursor.test.ts, scripts/cmux-next/check-default-cursor.py).
+   field, a resize or drag cursor, zoom-in on an image. No sheet sets `cursor: pointer`, apart
+   from links in chat replies (Lucas 2026-12-05: agent-session/acpmux/chips/linkCursor.css;
+   clickable-cursor.test.ts, scripts/cmux-next/check-default-cursor.py).
    What is inside a clickable thing takes its cursor by inheritance (`cursor` inherits): the arrow
    over its label inside selectable text, since only `.selectable` itself sets the I-beam's `auto`
    (above), not its descendants, and a surface's own cursor on the clickable thing too, so a sent or
@@ -939,6 +939,12 @@ label:not([for]):has(:is(input, select, textarea):disabled):not(
   --cmux-hover-reveal-out-ease: cubic-bezier(0.42, 0, 1, 1);
   --cmux-hover-reveal-in-transition: opacity var(--cmux-hover-reveal-in) var(--cmux-hover-reveal-in-ease);
   --cmux-hover-reveal-out-transition: opacity var(--cmux-hover-reveal-out) var(--cmux-hover-reveal-out-ease);
+  /* HOVER GRACE: how long a row of controls revealed by a message's hover stays after the pointer leaves
+     it, so a hand that overshoots on its way to a button still finds it there (Leo, 2026-12-15: "i hover
+     near here and the hoverable area is only the box making the icons at the bottom show up... then my
+     mouse goes over and it goes out of the picture"). A wait, not motion: Reduce Motion keeps it.
+     conversation.css --cv-reveal-delay applies it; test/hover-reveal-reach-grace.browser.test.ts holds it. */
+  --cmux-hover-grace: calc(var(--cmux-motion-micro) + var(--cmux-motion-quick));
 }
 /* Reduce Motion or motion off: shown and hidden at once. */
 :root:is([data-agent-motion="off"], [data-agent-motion="reduced"], [data-cmux-motion="off"], [data-cmux-motion="reduced"]) {
@@ -1011,7 +1017,7 @@ label:not([for]):has(:is(input, select, textarea):disabled):not(
   --grid-queue-trail-center: calc(22px * var(--cmux-interface-scale, 1)); /* Trailing glyph center from the right edge. */
   --grid-composer-block-inset: calc(10px * var(--cmux-interface-scale, 1)); /* Control inset from the top and bottom of a one-line composer. */
   --grid-composer-box: calc(48px * var(--cmux-interface-scale, 1)); /* One-line composer height. */
-  --grid-composer-radius: calc(16px * var(--cmux-interface-scale, 1)); /* Composer corner radius, concentric with the + chip: its 8 corner plus the inset. */
+  --acpmux-composer-radius: calc(16px * var(--cmux-interface-scale, 1)); /* Composer corner radius, concentric with the + chip: its 8 corner plus the inset. */
   --grid-composer-quiet-row-gap: calc(4px * var(--cmux-interface-scale, 1)); /* Gap below composer box. */
   --grid-composer-quiet-row-height: calc(28px * var(--cmux-interface-scale, 1)); /* Quiet row height. */
   --grid-composer-quiet-row-text: calc(14px * var(--cmux-interface-scale, 1)); /* First quiet chip text at leading glyph left edge. */

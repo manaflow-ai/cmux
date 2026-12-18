@@ -90,6 +90,7 @@ import { useTurnWaterfall } from "./useTurnWaterfall";
 import { groupDisclosureKey, runDisclosureKey, runShape, thoughtIds, runLinks } from "./turnRowsModel";
 import { WithFacts } from "../chips/FactsHoverCard";
 import { Button } from "../../../ui/Button";
+import { releaseFlagOn } from "../../../experiments/releaseFlags";
 
 /// Parts of a closed line after a " · ", failures in the failure red (workedOutcome.ts).
 function WorkedParts({ parts }: { parts: readonly WorkedPart[] }) {
@@ -606,7 +607,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
       if (retrying) return;
       runRetry(recovery.run, recovery.label);
     });
-  // A failed turn's card goes once the chat went on and a later turn finished (turns.ts
+  // A failed turn's card goes once the chat went on and the agent answered after it (turns.ts
   // `markRecovered`), or once the person closed it with its × (cmux#48434). The footer's own Retry
   // stays for the turn that is still the chat's last.
   const chat = useContext(SteerChatContext);
@@ -629,6 +630,12 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
     !row.githubConnect
   )
     return null;
+  // The failed footer's always-shown line belongs to a failure still live: its card shows, or its
+  // Retry does. Once the card expired or closed and no Retry is left, the row is the turn's history,
+  // hover-only like any other (an expired one that gave no answer takes no line, turns.ts
+  // isEmptyFooter), so no Fork stands alone at rest where the error was (Leo, 2026-12-01,
+  // ask-0242614a7c: "these errant fork buttons need to go").
+  const liveFailure = failed && !waiting && (showsCard || Boolean(footerRetry) || Boolean(retryModels));
   // A failure reads as the turn's answer does: its own block above the footer row, never squeezed
   // into it (Codex, Claude desktop). The row is one quiet line under the answer's left edge; it
   // shows on hover or keyboard focus, and always for a failed turn (VirtualTranscript marks the
@@ -665,7 +672,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
       )}
       <div
         className={
-          failed && !waiting
+          liveFailure
             ? "cv-turn-actions cv-turn-actions--failed"
             : isEmptyFooter(row.resumable ? { ...row, resumable: undefined } : row)
               ? "cv-turn-actions cv-turn-actions--empty"
@@ -825,7 +832,8 @@ function TurnFailure({
   // The cmux model router refused the turn: no paid plan and no credits, or credits that do not cover
   // the call (accessOffer.ts; Leo 2026-10-26: "we offer them to add credits or add their own api key").
   // A paid plan lifts both, so Add Credits… leads as the card's one filled button.
-  const accessOffer = kind === "needs-credits" ? access : undefined;
+  // No Add Credits… while pricing is off by release flag: the card says why the turn was refused.
+  const accessOffer = kind === "needs-credits" && releaseFlagOn("pricingRelease") ? access : undefined;
   const accessLeads = accessOffer !== undefined;
   const accessButtons = accessOffer && (
     <Button bare type="button" className="cv-turn-auth-action cv-turn-error__primary" onClick={accessOffer.addCredits}>

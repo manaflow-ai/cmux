@@ -30,6 +30,9 @@ for d in $PATH; do
   [ -n "$d" ] || continue
   [ "$d" = "$self" ] && continue
   [ "$d/gh" -ef "$0" ] && continue
+  if [ -n "${API_CALL_LOG_GH_BUDGET_ACTIVE:-}" ] && [ "$d/gh" -ef "$API_CALL_LOG_GH_BUDGET_ACTIVE" ]; then
+    continue
+  fi
   case ":${API_CALL_LOG_GH_SEEN:-}:" in *":$d/gh:"*) continue ;; esac
   if [ -x "$d/gh" ] && [ ! -d "$d/gh" ]; then
     real="$d/gh"
@@ -48,6 +51,13 @@ if [ -z "$real" ]; then
   exit 127
 fi
 
+# When --install captured this shim, let the budget wrapper own the call. Its
+# callbacks log and check the reserve for each token it tries.
+if [ -z "$reentry" ] && [ -n "${API_CALL_LOG_GH_BUDGET_WRAPPER:-}" ] && [ "$real" -ef "$API_CALL_LOG_GH_BUDGET_WRAPPER" ]; then
+  set +f
+  exec "$real" "$@"
+fi
+
 if [ -n "$reentry" ]; then
   export API_CALL_LOG_GH_SEEN="$API_CALL_LOG_GH_SEEN:$real"
   set +f
@@ -58,7 +68,7 @@ export API_CALL_LOG_GH_SEEN="$real" API_CALL_LOG_GH_PID="$$"
 word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
 
 {
-  cmd="" sub="" ep="" meth="" fields="" n=0 skip="" take=""
+  cmd="" sub="" ep="" meth="" fields="" n=0 skip="" take="" bundle=""
   for a in "$@"; do
     if [ -n "$skip" ]; then
       [ "$take" = method ] && meth=$a
@@ -70,6 +80,8 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
       --method=*) meth=${a#--method=}; continue ;;
       -f | -F | --field | --raw-field | --input) skip=1 fields=1; continue ;;
       --field=* | --raw-field=* | --input=*) fields=1; continue ;;
+      -b | --bundle) skip=1 bundle=1; continue ;;
+      --bundle=*) bundle=1; continue ;;
       -H | --header | -q | --jq | -t | --template | --hostname | --cache | -p | --preview | -R | --repo) skip=1; continue ;;
       -*) continue ;;
     esac
@@ -138,6 +150,8 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
               out=$(printf 'gh-call\t%s\t%s\t%s\tcore\t%s\tGET /rate_limit [gh-bucket tok=%s]' "$stamp" \
                 "$(clean "${GITHUB_WORKFLOW:-}")" "$(clean "${GITHUB_JOB:-}")" "$b" "$fp")
               printf '%s\n' "$out" >>"$sink" 2>/dev/null || printf '%s\n' "$out" >>"${API_CALL_LOG_DIR:-/nonexistent}/pending.log" 2>/dev/null
+              # The attest reserve (below) starts from this read.
+              printf '%s %s %s\n' "$(date +%s)" "$(printf '%s' "$b" | cut -f2)" "$(printf '%s' "$b" | cut -f3)" >"$API_CALL_LOG_DIR/reserve-$fp" 2>/dev/null
               ;;
           esac
         fi
@@ -153,18 +167,37 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
 # more than the pace line allows, sleeps until it is on pace: the same line as github_token_pace.py, 4% at the open,
 # then an even share of the rest each minute, plus 0-30 s of jitter. Bounded: at most one read per token every 30 s
 # or 25 calls, at most 120 s a call and 600 s a job. A read that fails is on pace. API_CALL_LOG_PACE=off skips it.
+# Only a bulk caller is paced: a job's first API_CALL_LOG_PACE_FROM (40) core calls never read or sleep. A sleep
+# bills the runner for every second of it and only moves a few calls later in the same hour, so it buys nothing for
+# a job that makes a handful; a loop of hundreds is what drains the hour, and it is still paced from its 41st call.
+# Risk evidence slept 120 s of a 162 s job for about ten calls (cmux#70814, #70872; cmuxterm-hq
+# docs/handbook/billed-runner-sleeps-for-pace.md).
+# A wait that cannot reach the line or the reset inside that bound is not taken: it only holds the runner and the call
+# spends the same quota 2 minutes later (12-01 09-12Z, after #71020: resolve, post and path-route jobs slept 120 s
+# 1,015-1,856 calls ahead, 13-23 minutes off the line, and the call still met "rate limit exceeded").
 # It changes only when a call starts, never its argv, output or status. One `job-token-pace:` line per wait.
+# A call that spends no core quota is never paced: `gh attestation verify --bundle FILE` checks a local Sigstore
+# bundle against the Sigstore trust root and asks the GitHub API nothing, yet NIGHTLY 47225896809 (2026-12-03)
+# slept 120 s before one in "Bundle the cmux-tui client" (that step's p95 over the last 10 runs: 139 s; p50 17 s).
+offline=""
+[ "${cmd:-}" = attestation ] && [ "${sub:-}" = verify ] && [ -n "${bundle:-}" ] && offline=1
 if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "${meth:-}" != GRAPHQL ] &&
-  [ "${ep:-}" != /rate_limit ] && [ -d "$API_CALL_LOG_DIR" ]; then
+  [ "${ep:-}" != /rate_limit ] && [ -z "$offline" ] && [ -d "$API_CALL_LOG_DIR" ]; then
   {
     st="$API_CALL_LOG_DIR/pace-$fp"
     now=$(date +%s)
-    last=0 calls=0 spent=0
-    [ -f "$st" ] && read -r last calls spent <"$st"
+    last=0 calls=0 spent=0 total=0
+    [ -f "$st" ] && read -r last calls spent total <"$st"
     case "$last$calls$spent" in *[!0-9]* | "") last=0 calls=0 spent=0 ;; esac
-    calls=$((calls + 1))
-    if [ $((now - last)) -lt 30 ] && [ "$calls" -lt 25 ]; then
-      printf '%s %s %s\n' "$last" "$calls" "$spent" >"$st"
+    case $total in "" | *[!0-9]*) total=0 ;; esac
+    calls=$((calls + 1)) total=$((total + 1))
+    from=${API_CALL_LOG_PACE_FROM:-40}
+    case $from in "" | *[!0-9]*) from=40 ;; esac
+    if [ "$total" -le "$from" ]; then
+      # Not a bulk caller yet: no read, no sleep (see the note above).
+      printf '%s %s %s %s\n' "$last" "$calls" "$spent" "$total" >"$st"
+    elif [ $((now - last)) -lt 30 ] && [ "$calls" -lt 25 ]; then
+      printf '%s %s %s %s\n' "$last" "$calls" "$spent" "$total" >"$st"
     else
       left=$((600 - spent))
       [ "$left" -gt 120 ] && left=120
@@ -183,6 +216,7 @@ if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "$
               allowed = int(l * (0.04 + 0.96 * share)); a = u - allowed
               if (a <= 0 || l <= 0) { print 0; exit }
               s = a / (l * 0.96 / 60) * 60; if (s > r - n) s = r - n; if (s <= 0) { print 0; exit }
+              if (s > left) { print 0; exit }
               s += rand() * 30; if (s > left) s = left; print int(s + 0.999) }')
             case $due in *[!0-9]* | "") due=0 ;; esac
             if [ "$due" -gt 0 ]; then
@@ -198,10 +232,84 @@ if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "$
             ;;
         esac
       fi
-      printf '%s 0 %s\n' "$(date +%s)" "$((spent + waited))" >"$st"
+      printf '%s 0 %s %s\n' "$(date +%s)" "$((spent + waited))" "$total" >"$st"
     fi
   } >/dev/null 2>&1 </dev/null
 fi
 
+# The attest reserve (RFD 0006 one route per token, RFD 0265 the shared hour): NIGHTLY's attest
+# (actions/attest-build-provenance) can only spend the job token, so when routine jobs drained the GITHUB_TOKEN hour
+# its "Pause before attesting again" step slept until the reset (up to 42 min). A routine core call on a token whose
+# hour has fewer than API_CALL_LOG_RESERVE_FLOOR (200) calls left now fails at once with gh's own "API rate limit
+# exceeded" text, as it would a minute later at zero, so a TOKENS loop moves to its next token and the last 200
+# calls stay for the jobs that set API_CALL_LOG_RESERVE=on (nightly.yml). GET /rate_limit costs no quota; it is
+# read at most once per token every 15 s a job, and the job's first-call bucket read (above) seeds it. A read that
+# fails holds nothing back. Local gh commands (auth, config, help, version, an offline attestation verify) are never
+# held. API_CALL_LOG_RESERVE_FLOOR=0 turns it off. One `job-token-reserve:` line per held call.
+# gh_app_token.sh's wrapper next on PATH, holding a live App token, sends a github.token call as the App first (its
+# calls come back here as re-entries, which hold nothing), so github.token's hour is not this call's budget. Until
+# 2026-12-13 the hold came first: the golden verdict's status and ref writes were held on a spent job-token hour while
+# the App's hour was whole, and feat-cmux-next read red (cmux run 49146291759).
+app_first=""
+app_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-app-token"
+caller_tok=${GH_TOKEN:-${GITHUB_TOKEN:-}}
+if [ -z "$reentry" ] && [ -n "$caller_tok" ] && [ -s "$app_dir/token" ] && [ "$real" -ef "$app_dir/bin/gh" ] &&
+  [ "$(printf '%s' "$caller_tok" | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null; } | cut -d' ' -f1)" = \
+    "$(cat "$app_dir/fallback.sha256" 2>/dev/null)" ]; then
+  app_first=1
+fi
+unset caller_tok
+held=""
+if [ -z "$app_first" ] && [ "${API_CALL_LOG_RESERVE:-}" != on ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ -d "${API_CALL_LOG_DIR:-/nonexistent}" ] &&
+  [ "${meth:-}" != GRAPHQL ] && [ "${ep:-}" != /rate_limit ] && [ -z "${offline:-}" ]; then
+  case ${cmd:-} in
+    "" | "?" | auth | config | help | version | alias | completion | extension | browse) ;;
+    *)
+      case $fp in
+        [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+          _reserve_left() {
+            floor=${API_CALL_LOG_RESERVE_FLOOR:-200}
+            case $floor in "" | *[!0-9]*) floor=200 ;; esac
+            [ "$floor" -gt 0 ] || return 0
+            rs="$API_CALL_LOG_DIR/reserve-$fp"
+            now=$(date +%s) at=0 left="" reset=0
+            [ -f "$rs" ] && read -r at left reset <"$rs"
+            case "$at$reset" in *[!0-9]* | "") at=0 reset=0 ;; esac
+            case $left in *[!0-9]* | "") left="" ;; esac
+            if [ -z "$left" ] || [ $((now - at)) -ge 15 ] || [ "$now" -ge "$reset" ]; then
+              if command -v timeout >/dev/null 2>&1; then lim="timeout 15"; else lim=""; fi
+              b=$(API_CALL_LOG_GH_PROBE=1 GH_PROMPT_DISABLED=1 $lim "$real" api rate_limit \
+                --jq '.resources.core | "\(.used)\t\(.remaining)\t\(.reset)"' 2>/dev/null | head -n 1)
+              case $b in
+                [0-9]*"$(printf '\t')"[0-9]*"$(printf '\t')"[0-9]*)
+                  left=$(printf '%s' "$b" | cut -f2) reset=$(printf '%s' "$b" | cut -f3)
+                  printf '%s %s %s\n' "$now" "$left" "$reset" >"$rs"
+                  ;;
+                *) left="" ;;
+              esac
+            fi
+            if [ -n "$left" ] && [ "$left" -lt "$floor" ] && [ "$now" -lt "$reset" ]; then
+              printf '%s %s %s %s' "$now" "$left" "$floor" "$reset"
+            fi
+          }
+          held=$(_reserve_left 2>/dev/null </dev/null)
+          unset -f _reserve_left
+          ;;
+      esac
+      ;;
+  esac
+fi
+if [ -n "$held" ]; then
+  set -- $held
+  {
+    out=$(printf 'job-token-reserve: gh-shim at=%s left=%s floor=%s reset=%s workflow=%s job=%s tok=%s call=%s' \
+      "$1" "$2" "$3" "$4" "$(printf '%s' "${GITHUB_WORKFLOW:-}" | tr '\t\r\n' '   ')" \
+      "$(printf '%s' "${GITHUB_JOB:-}" | tr '\t\r\n' '   ')" "$fp" "${meth:-GH} ${ep:-${cmd:-}}")
+    printf '%s\n' "$out" >>"${sink:-$API_CALL_LOG_DIR/pending.log}" 2>/dev/null ||
+      printf '%s\n' "$out" >>"$API_CALL_LOG_DIR/pending.log" 2>/dev/null
+  } >/dev/null 2>&1 </dev/null
+  echo "gh: API rate limit exceeded: this token's hour has $2 core calls left, held for NIGHTLY attest and publish until $4 (scripts/ci/api_call_log/gh, API_CALL_LOG_RESERVE_FLOOR=$3)" >&2
+  exit 1
+fi
 set +f
 exec "$real" "$@"

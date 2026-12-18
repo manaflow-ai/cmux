@@ -195,14 +195,91 @@ fn activity_cursor_forwards_target_window_to_inner_sink() {
 
     let rig = rig();
     let inner = Arc::new(TargetRecorder::default());
-    let sink = super::ActivityCursor {
-        reporter: Arc::new(rig.reporter),
-        inner: inner.clone(),
-    };
+    let sink = super::ActivityCursor { reporter: Arc::new(rig.reporter), inner: inner.clone() };
     sink.set_target_window("s1", Some("42"));
     sink.set_target_window("s1", None);
     assert_eq!(
         *inner.0.lock().unwrap(),
         vec![("s1".to_string(), Some("42".to_string())), ("s1".to_string(), None)]
     );
+}
+
+#[test]
+fn activity_notifications_contain_only_operational_metadata() {
+    let rig = rig();
+    rig.reporter.note_target("s1", "Fixture", "window-fixture", safari());
+    let initial = rig.take();
+    assert_eq!(initial.len(), 1);
+    for event in [
+        CursorEvent::Typing {
+            session: "s1".into(),
+            label: "Fixture".into(),
+            at: Some(Point { x: 10.0, y: 20.0 }),
+            text: "synthetic-private-text".into(),
+        },
+        CursorEvent::Keys {
+            session: "s1".into(),
+            label: "Fixture".into(),
+            at: None,
+            keys: "synthetic-private-key-sequence".into(),
+        },
+        CursorEvent::Refused {
+            session: "s1".into(),
+            label: "Fixture".into(),
+            at: None,
+            reason: "synthetic-private-diagnostic".into(),
+            ends: true,
+        },
+    ] {
+        rig.advance(super::MIN_INTERVAL_MS);
+        rig.reporter.note_cursor(&event);
+        let lines = rig.take();
+        assert_eq!(
+            lines,
+            vec![json!({
+                "type": "activity",
+                "session": "s1",
+                "label": "Fixture",
+                "app": {"id": "com.apple.Safari", "name": "Safari", "pid": 4242},
+                "at_ms": rig.now.load(Ordering::SeqCst)
+            })]
+        );
+    }
+}
+
+#[test]
+fn ending_a_session_discards_its_last_target_and_cursor_without_affecting_peers() {
+    let rig = rig();
+    rig.reporter.note_target("s1", "Fixture one", "77", safari());
+    rig.reporter.note_cursor(&click("s1", 1.0));
+    rig.reporter.note_target(
+        "s2",
+        "Fixture two",
+        "88",
+        App { id: "example.fixture".into(), name: "Fixture".into(), pid: Some(42) },
+    );
+    rig.reporter.note_cursor(&click("s2", 2.0));
+    rig.take();
+
+    rig.reporter.note_cursor(&CursorEvent::Hide { session: "s1".into() });
+    assert_eq!(rig.take(), vec![json!({"type": "activity", "session": "s1", "ended": true})]);
+    assert!(rig.reporter.window_of("s1").is_none());
+    assert!(rig.reporter.point_of("s1").is_none());
+    assert_eq!(rig.reporter.window_of("s2"), Some(("88".into(), Some(42))));
+    assert_eq!(rig.reporter.point_of("s2").map(|(point, _)| point.x), Some(2.0));
+
+    rig.reporter.note_cursor(&click("s1", 3.0));
+    let lines = rig.take();
+    assert_eq!(lines.len(), 1);
+    assert!(lines.iter().all(|line| line.get("app").is_none()));
+    assert!(rig.reporter.window_of("s1").is_none());
+
+    rig.reporter.clear();
+    let ended = rig.take();
+    assert_eq!(ended.len(), 2);
+    assert!(ended.iter().all(|line| line["ended"] == true));
+    for session in ["s1", "s2"] {
+        assert!(rig.reporter.window_of(session).is_none());
+        assert!(rig.reporter.point_of(session).is_none());
+    }
 }
