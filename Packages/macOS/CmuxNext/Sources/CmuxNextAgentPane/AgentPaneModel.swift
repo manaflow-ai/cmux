@@ -200,7 +200,6 @@ public final class AgentPaneModel {
     @ObservationIgnored var onToast: ((CmuxToast) -> Void)?
     /// The page's floating glass the App draws under the page.
     @ObservationIgnored public let hostGlass = AgentPaneHostGlass()
-    /// Nil until this page publishes its controls. An explicit empty list hides them.
     public private(set) var publishedTabRowTools: [PaneTabRowTool]?
     public var tabRowTools: [PaneTabRowTool] { publishedTabRowTools ?? [] }
     @ObservationIgnored public var onTabRowToolInvoked: ((String, String?) -> Void)?
@@ -984,8 +983,7 @@ public final class AgentPaneModel {
     }
 
     func setTabRowTools(_ tools: [PaneTabRowTool]?) {
-        guard publishedTabRowTools != tools else { return }
-        publishedTabRowTools = tools
+        if publishedTabRowTools != tools { publishedTabRowTools = tools }
     }
 
     func setCheckpointAvailable(_ available: Bool) {

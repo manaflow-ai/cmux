@@ -111,9 +111,9 @@ final class PaneToolbar: PaneControlsRefreshing {
             view.openURL(url)
             model.onTabRowToolInvoked?(id, menuItemID)
         }
-        let tools = state.nativeItems ?? model?.loadingTabRowTools(view.nativeItems, forChat: state.target != nil && state.kind == nil) ?? []
-        view.isPaneFocused = state.isFocused; update(target: state.behind ? target : state.target, kind: state.behind ? kind : state.kind,
-               zoomed: state.zoomed, pinned: state.pinned, paneKinds: state.paneKinds, nativeItems: tools, nativeEnabled: state.nativeEnabled)
+        view.isPaneFocused = state.isFocused
+        update(target: state.behind ? target : state.target, kind: state.behind ? kind : state.kind, zoomed: state.zoomed, pinned: state.pinned, paneKinds: state.paneKinds,
+               nativeItems: state.nativeItems ?? AgentPaneTabRowTools.loading(view.nativeItems, forChat: model != nil && state.target != nil && state.kind == nil), nativeEnabled: state.nativeEnabled)
     }
 
     private static func state(_ pane: PaneController) -> State {
