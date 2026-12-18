@@ -71,6 +71,10 @@ pub struct Section {
 pub struct Choice {
     pub value: String,
     pub title: Text,
+    /// What the choice does, the row's summary while it is set (Swift `SettingChoice.summary`);
+    /// absent on most choices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<Text>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

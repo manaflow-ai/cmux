@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show Now Playing"
+            "value" : "Show Media Player"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "إظهار قيد التشغيل الآن"
+            "value" : "إظهار مشغّل الوسائط"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prikaži Sada se reproducira"
+            "value" : "Prikaži medijski plejer"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vis Afspilles nu"
+            "value" : "Vis medieafspiller"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "„Aktuelle Wiedergabe“ anzeigen"
+            "value" : "Mediaplayer anzeigen"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mostrar Reproduciendo ahora"
+            "value" : "Mostrar reproductor multimedia"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Afficher À l’écoute"
+            "value" : "Afficher le lecteur multimédia"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mostra In riproduzione"
+            "value" : "Mostra il lettore multimediale"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "再生中を表示"
+            "value" : "メディアプレーヤーを表示"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "បង្ហាញ​អ្វី​ដែល​កំពុង​ចាក់"
+            "value" : "បង្ហាញកម្មវិធីចាក់មេឌៀ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "지금 재생 중 보기"
+            "value" : "미디어 플레이어 보기"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vis Spilles nå"
+            "value" : "Vis mediespiller"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pokaż Teraz odtwarzane"
+            "value" : "Pokaż odtwarzacz multimediów"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mostrar Tocando Agora"
+            "value" : "Mostrar player de mídia"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Показывать «Сейчас играет»"
+            "value" : "Показывать медиаплеер"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "แสดงกำลังเล่น"
+            "value" : "แสดงเครื่องเล่นสื่อ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Şimdi Çalıyor’u Göster"
+            "value" : "Medya Oynatıcıyı Göster"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Показувати «Зараз грає»"
+            "value" : "Показувати медіаплеєр"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hiện Đang phát"
+            "value" : "Hiện trình phát đa phương tiện"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "显示正在播放"
+            "value" : "显示媒体播放器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "顯示正在播放"
+            "value" : "顯示媒體播放器"
           }
         }
       }

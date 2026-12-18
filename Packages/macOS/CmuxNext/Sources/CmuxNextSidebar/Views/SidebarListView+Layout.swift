@@ -518,6 +518,7 @@ extension SidebarListViewComponents {
             guard let content = blockContent(id, includeGap: true) else { return }
             view.region.activeItem = activeTopItem
             view.region.selectedWorkspaces = selectedWorkspaces
+            view.region.alphaValue = blockAlpha(id)
             if springsRows, animated { view.springShow(content, width: bounds.width) } else { view.show(content, width: bounds.width, animated: animated) }
         case let (.group(id), view as GroupHeaderRowView):
             // The model's own group when the cache (rebuilt on reload) lags it: a held drag shows the live sections.
