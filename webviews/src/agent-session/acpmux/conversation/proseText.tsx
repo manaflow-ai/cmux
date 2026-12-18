@@ -18,6 +18,8 @@ import { ClaimMark } from "./ClaimMark";
 import { splitClaims } from "./claimMarks";
 import { AnnotationRef } from "../annotations/AnnotationRef";
 import { DIRECTIVE_RE } from "../annotations/annotationModel";
+import { HelperLinkChip } from "./HelperLinkChip";
+import type { HelperLinkIndex } from "./helperLinks";
 
 function linkedGithubText(
   text: string,
@@ -27,19 +29,26 @@ function linkedGithubText(
   quietCommits = false,
   bare = true,
   links = true,
+  helpers?: HelperLinkIndex,
 ): ReactNode[] {
   // A link's label: its paths and URLs are its text, inside the link's one chip.
   if (!links) return [text];
-  if (!enabled) return linkedText(text, key);
-  // Every id the prose names, in reading order (proseIds.ts): a pull request or issue, a commit,
-  // a nightly build or an Actions run. An id inside a URL or a path is part of it.
-  const refs = proseIds(text, { repository, quietCommits, bare });
+  if (!enabled && !helpers?.targets.length) return linkedText(text, key);
+  // Every id the prose names, in reading order (proseIds.ts): a child helper, a pull request or
+  // issue, a commit, a nightly build or an Actions run. An id inside a URL or a path is part of it.
+  const refs = proseIds(text, { repository, quietCommits, bare, github: enabled, helpers });
   if (!refs.length) return linkedText(text, key);
   const out: ReactNode[] = [];
   let at = 0;
   refs.forEach((reference, index) => {
     if (reference.start > at) out.push(...linkedText(text.slice(at, reference.start), `${key}-${index}-before`));
-    if (reference.kind === "commit" && reference.quiet)
+    if (reference.kind === "helper")
+      out.push(
+        <HelperLinkChip key={`${key}-${index}`} helper={reference.helper}>
+          {reference.text}
+        </HelperLinkChip>,
+      );
+    else if (reference.kind === "commit" && reference.quiet)
       out.push(
         reference.href ? (
           <a key={`${key}-${index}`} className="cv-sha" href={reference.href} rel="noreferrer">
@@ -152,6 +161,7 @@ export function proseText(text: string, key: string, opts: InlineOptions): React
                       opts.commits === "quiet",
                       opts.linkBareReferences !== false,
                       !opts.insideLink,
+                      opts.helpers,
                     ),
                     `${current}-${at}`,
                   )
@@ -168,6 +178,7 @@ export function proseText(text: string, key: string, opts: InlineOptions): React
                 opts.commits === "quiet",
                 opts.linkBareReferences !== false,
                 !opts.insideLink,
+                opts.helpers,
               ),
               current,
             )

@@ -235,3 +235,20 @@ fn replay_converts_antigravity_steps_into_acp_updates_and_pairs_results() {
         Some(&json!("1: //! Subagent attribution"))
     );
 }
+
+#[test]
+fn replay_normalizes_run_command_and_file_locations() {
+    let lines = vec![json!({
+        "step_index": 1,
+        "type": "PLANNER_RESPONSE",
+        "tool_calls": [
+            {"name": "run_command", "args": {"CommandLine": "\"git status\"", "toolSummary": "\"Git status\""}},
+            {"name": "read_file", "args": {"Path": "\"/repo/src/lib.rs\""}}
+        ]
+    })];
+    let per_line = replay(&lines, 0);
+    let calls = per_line.first().map(Vec::as_slice).unwrap_or(&[]);
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls[0].pointer("/rawInput/command"), Some(&json!("git status")));
+    assert_eq!(calls[1].pointer("/locations/0/path"), Some(&json!("/repo/src/lib.rs")));
+}

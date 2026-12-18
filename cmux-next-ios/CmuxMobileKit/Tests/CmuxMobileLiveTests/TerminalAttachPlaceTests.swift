@@ -173,7 +173,7 @@ final class RunDaemon: @unchecked Sendable {
         defer { session.stop() }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
-        try await waitUntil("the tab to end", within: .seconds(15)) { events.contains { if case .exited = $0 { true } else { false } } }
+        try await waitUntil("the tab to end", within: .seconds(15)) { events.contains(.closedOnMac) }
         #expect(daemon.attached.isEmpty)
         #expect(everyAttachNamedItsPlace(daemon))
     }

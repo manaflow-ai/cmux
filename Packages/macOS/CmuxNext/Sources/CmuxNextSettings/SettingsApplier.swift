@@ -53,6 +53,8 @@ public final class SettingsApplier {
         if design.interfaceScale != interfaceScale { design.interfaceScale = interfaceScale }
         let agentPaneZoom = CGFloat(min(max(snapshot.agentPaneZoom, AgentPaneZoomSetting.range.lowerBound), AgentPaneZoomSetting.range.upperBound))
         if design.agentPaneZoom != agentPaneZoom { design.agentPaneZoom = agentPaneZoom }
+        let chiefZoom = CGFloat(min(max(snapshot.chiefZoom, ChiefZoomSetting.range.lowerBound), ChiefZoomSetting.range.upperBound))
+        if design.chiefZoom != chiefZoom { design.chiefZoom = chiefZoom }
         if design.animationSpeed != snapshot.animationSpeed { design.animationSpeed = snapshot.animationSpeed }
         if design.enabledAnimations != snapshot.animationKinds.enabled { design.enabledAnimations = snapshot.animationKinds.enabled }
         if design.paneAnimations != snapshot.paneAnimations { design.paneAnimations = snapshot.paneAnimations }

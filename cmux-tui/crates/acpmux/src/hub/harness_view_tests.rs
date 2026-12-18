@@ -104,3 +104,101 @@ async fn harness_view_cost_bench() {
     );
     hub.shutdown_all().await;
 }
+
+fn opencode_config() -> Config {
+    let mut cfg = Config::default();
+    let profile = serde_json::from_value(json!({"argv": ["/bin/opencode", "acp"]})).unwrap();
+    cfg.harnesses.insert("opencode".into(), profile);
+    cfg.defaults.entry("opencode".into()).or_default().model = Some("configured".into());
+    cfg
+}
+
+#[test]
+fn opencode_compaction_keeps_policy_profiles_and_routing_on_the_agent() {
+    let cfg = opencode_config();
+    assert_eq!(plain_opencode(&cfg, false), Some("/bin/opencode"));
+    assert!(plain_opencode(&cfg, true).is_none());
+    for overrides in [
+        json!({"env": {"OPENCODE_CONFIG": "/private/account"}}),
+        json!({"prefer": ["opencode-private"]}),
+        json!({"effort": "high"}),
+        json!({"permissionMode": "ask"}),
+    ] {
+        let mut cfg = opencode_config();
+        cfg.defaults.insert("opencode".into(), serde_json::from_value(overrides).unwrap());
+        assert!(plain_opencode(&cfg, false).is_none());
+    }
+    for overrides in [
+        json!({"argv": ["wrapper", "acp"]}),
+        json!({"argv": ["opencode", "acp", "--custom"]}),
+        json!({"env": {"OPENCODE_CONFIG": "alt"}}),
+        json!({"family": "other"}),
+        json!({"kind": "terminal"}),
+        json!({"fallback": "other"}),
+    ] {
+        let mut cfg = opencode_config();
+        let mut profile = json!({"argv": ["opencode", "acp"]});
+        profile.as_object_mut().unwrap().extend(overrides.as_object().unwrap().clone());
+        cfg.harnesses.insert("opencode".into(), serde_json::from_value(profile).unwrap());
+        assert!(plain_opencode(&cfg, false).is_none());
+    }
+}
+
+#[test]
+fn opencode_compaction_checks_the_effective_child_environment() {
+    let mut env = std::collections::BTreeMap::from([("HOME".to_owned(), "/home/test".to_owned())]);
+    let mut settings = crate::agent_env::AgentEnv::default();
+    let normal = opencode_dirs(&env, &settings).unwrap();
+    assert_eq!(normal["config"], "/home/test/.config/opencode");
+    assert_eq!(normal["data"], "/home/test/.local/share/opencode");
+    env.insert("XDG_DATA_HOME".into(), "/other".into());
+    assert_ne!(opencode_dirs(&env, &settings), Some(normal));
+    env.insert("OPENCODE_CONFIG_CONTENT".into(), "machine override".into());
+    assert!(opencode_dirs(&env, &settings).is_none());
+    env.remove("OPENCODE_CONFIG_CONTENT");
+    settings.set.insert("OPENCODE_CONFIG".into(), "custom".into());
+    assert!(opencode_dirs(&env, &settings).is_none());
+    settings.set.clear();
+    settings.exclude.push("XDG_*".into());
+    assert!(opencode_dirs(&env, &settings).is_none());
+}
+
+#[tokio::test]
+async fn opencode_compaction_reads_current_settings_without_walking_chats() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = tmp.path().join("node_modules/opencode-ai/bin/opencode.exe");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, "#!/bin/sh").unwrap();
+    assert!(!stock_opencode(bin.to_str().unwrap(), tmp.path()));
+    assert!(!stock_opencode("opencode", tmp.path()));
+    std::fs::write(&bin, b"\x7fELF").unwrap();
+    let wrapper = tmp.path().join("opencode");
+    std::fs::write(&wrapper, "#!/bin/sh").unwrap();
+    assert!(!stock_opencode(wrapper.to_str().unwrap(), tmp.path()));
+    std::fs::remove_file(&wrapper).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&bin, &wrapper).unwrap();
+    #[cfg(not(unix))]
+    let wrapper = bin;
+    let mut cfg = opencode_config();
+    cfg.harnesses.get_mut("opencode").unwrap().argv[0] = wrapper.display().to_string();
+    let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
+    let dirs = current_opencode_dirs(wrapper.to_str().unwrap());
+    let params = json!({"opencodeCompaction": dirs});
+    let denied = json!({"opencodeCompaction": false});
+    SESSION_WALKS.with(|w| w.set(0));
+    assert_eq!(hub.harnesses_reply(&params, true).await.unwrap(), denied);
+    assert_eq!(
+        hub.harnesses_reply(&json!({"opencodeCompaction": "relative"}), false).await.unwrap(),
+        denied
+    );
+    let expected = dirs.is_some() && crate::lockdown::current().is_none();
+    assert_eq!(
+        hub.harnesses_reply(&params, false).await.unwrap(),
+        json!({"opencodeCompaction": expected})
+    );
+    hub.config.write().await.harnesses.remove("opencode");
+    assert_eq!(hub.harnesses_reply(&params, false).await.unwrap(), denied);
+    assert_eq!(SESSION_WALKS.with(std::cell::Cell::get), 0);
+    hub.shutdown_all().await;
+}
