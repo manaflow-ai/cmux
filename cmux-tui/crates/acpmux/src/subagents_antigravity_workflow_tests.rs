@@ -37,8 +37,8 @@ fn script_path_run_workflow_maps_to_workflow_subagent_with_masked_args_digest() 
     assert_eq!(running[0]["id"], CALL);
     assert_eq!(running[0]["parent"], Value::Null);
     assert_eq!(running[0]["kind"], "workflow");
-    assert_eq!(running[0]["name"], "audit_prs");
-    assert_eq!(running[0]["task"], "Audit open PRs across packages");
+    assert_eq!(running[0]["name"], "Audit open PRs across packages");
+    assert!(running[0].get("task").is_none(), "nothing repeats the title: {running:?}");
     assert_eq!(running[0]["scriptPath"], "/tmp/workflows/audit_prs.py");
     assert_eq!(running[0]["toolCallId"], CALL);
     assert_eq!(running[0]["state"], "running");
@@ -46,7 +46,7 @@ fn script_path_run_workflow_maps_to_workflow_subagent_with_masked_args_digest() 
     let digest = running[0]["argsDigest"].as_str().expect("argsDigest must be set");
     assert_eq!(digest.len(), 32);
     assert!(!running[0].to_string().contains("secret-value"), "raw Args must never leak");
-    assert_eq!(tree.running_now(true), vec![(CALL, Some("audit_prs"))]);
+    assert_eq!(tree.running_now(true), vec![(CALL, Some("Audit open PRs across packages"))]);
 }
 
 #[test]
@@ -73,8 +73,38 @@ fn background_launched_run_workflow_stays_running_on_completed_tool_call() {
     assert_eq!(events[0]["kind"], "workflow");
     assert_eq!(events[0]["state"], "running");
     assert_eq!(events[0]["name"], "Fan out code review");
-    assert!(events[0].get("background").is_none());
-    assert_eq!(tree.running_now(true), vec![(CALL, Some("Fan out code review"))]);
+    assert_eq!(events[0]["background"], true, "its task outlives the turn: {events:?}");
+    assert_eq!(events[0]["runId"], "wf_task-4");
+    assert_eq!(tree.running_now(false), vec![(CALL, Some("Fan out code review"))]);
+    assert_eq!(
+        tree.antigravity_workflow_tasks(),
+        vec![(CALL.to_owned(), "6a5e1856".to_owned(), "task-4".to_owned())]
+    );
+
+    // Its agents' conversations open from its rows; others do not.
+    let agent = "a7b0b963-b8ce-44ab-8d68-bebd3578aab7";
+    tree.note_antigravity_workflow_agents(CALL, vec![agent.to_owned(), "../escape".to_owned()]);
+    assert_eq!(tree.antigravity_conversation_for(Some(agent), None).as_deref(), Some(agent));
+    assert_eq!(tree.antigravity_conversation_for(Some("../escape"), None), None);
+    assert_eq!(tree.antigravity_conversation_for(Some("42d6d751"), None), None);
+
+    tree.end_antigravity_workflow_task(CALL);
+    assert!(tree.antigravity_workflow_tasks().is_empty());
+}
+
+#[test]
+fn launch_receipt_with_an_unsafe_task_is_not_read() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    let input = json!({"Description": "Escape", "Script": "log(1)"});
+    annotate(&mut tree, workflow_call("in_progress", input.clone()));
+    let mut launched = workflow_call("completed", input);
+    launched["content"] = json!([{"type": "content", "content": {"type": "text",
+        "text": "Tool is running as a background task with task id: ../../etc/task-4"}}]);
+    let events = annotate(&mut tree, launched);
+    assert_eq!(events[0]["state"], "running");
+    assert!(events[0].get("runId").is_none());
+    assert!(tree.antigravity_workflow_tasks().is_empty());
 }
 
 #[test]
@@ -139,8 +169,8 @@ fn inline_script_without_description_falls_back_to_workflow_and_first_code_line(
     });
 
     let events = annotate(&mut tree, workflow_call("in_progress", input));
-    assert_eq!(events[0]["name"], "Workflow");
-    assert_eq!(events[0]["task"], "phase(\"Discover\")");
+    assert_eq!(events[0]["name"], "phase(\"Discover\")");
+    assert!(events[0].get("task").is_none());
     assert!(events[0].get("argsDigest").is_none());
 }
 
@@ -155,7 +185,7 @@ fn nameless_run_workflow_update_preserves_name_and_stamps_started_at() {
     });
 
     let running = annotate(&mut tree, workflow_call("in_progress", input));
-    assert_eq!(running[0]["name"], "audit_prs");
+    assert_eq!(running[0]["name"], "Audit open PRs across packages");
     assert_eq!(running[0]["startedAt"], 1_700_000_000_000u64);
 
     tree.set_clock(1_700_000_004_000);
@@ -170,7 +200,7 @@ fn nameless_run_workflow_update_preserves_name_and_stamps_started_at() {
     );
     assert_eq!(done.len(), 1, "{done:?}");
     assert_eq!(done[0]["kind"], "workflow");
-    assert_eq!(done[0]["name"], "audit_prs");
+    assert_eq!(done[0]["name"], "Audit open PRs across packages");
     assert_eq!(done[0]["startedAt"], 1_700_000_000_000u64);
     assert_eq!(done[0]["state"], "completed");
     assert_eq!(done[0]["lastMessage"], "All clear");

@@ -13,7 +13,14 @@
 //! workflow `completed` with its output preview.
 //!
 //! Emitting `kind: "workflow"` and `toolCallId` lets the webview fold the raw `run_workflow` tool
-//! call into its workflow card and Session Info workflow list.
+//! call into its workflow card and Session Info workflow list. Its title is the call's
+//! `Description` (Leo, 2026-12-17, of a card titled `land_prs`: "UHH THIS IS NOT RENDERED WELL"),
+//! the script's file stem only when it has none.
+//!
+//! A background launch names its task (`task id: <conversationId>/task-N`): the workflow is then
+//! background work (`background: true`, its `runId` `wf_task-N`), and
+//! `hub/antigravity_workflows.rs` reads that task's log for its phases and agents and the parent's
+//! transcript for its end.
 
 use super::{SubagentTree, truncate_last_message};
 use serde_json::{Value, json};
@@ -55,16 +62,14 @@ impl SubagentTree {
         let script = text(input, "Script");
         let script_name = script_path.and_then(script_stem);
 
-        let task = description.or_else(|| script.and_then(first_script_line));
-
         event.insert("kind".into(), json!("workflow"));
-        if let Some(name) = script_name.or(description) {
+        // The title says what the workflow does; nothing under it repeats it.
+        if let Some(name) =
+            description.or(script_name).or_else(|| script.and_then(first_script_line))
+        {
             event.insert("name".into(), json!(name));
         } else if !self.names.contains_key(call) {
             event.insert("name".into(), json!("Workflow"));
-        }
-        if let Some(task) = task {
-            event.insert("task".into(), json!(task));
         }
         if let Some(path) = script_path {
             event.insert("scriptPath".into(), json!(path));
@@ -83,6 +88,15 @@ impl SubagentTree {
             Some("cancelled") => "cancelled",
             Some("completed") => {
                 if output.is_some_and(is_background_launch) {
+                    if let Some((conversation, task)) = output.and_then(background_task) {
+                        self.antigravity
+                            .workflow_tasks
+                            .insert(call.to_owned(), format!("{conversation}/{task}"));
+                        self.was_background.insert(call.to_owned());
+                        self.background.insert(call.to_owned());
+                        event.insert("runId".into(), json!(format!("wf_{task}")));
+                        event.insert("background".into(), json!(true));
+                    }
                     "running"
                 } else {
                     if let Some(reply) = output {
@@ -100,6 +114,76 @@ impl SubagentTree {
         self.label(call, &mut event);
         Some(vec![Value::Object(event)])
     }
+}
+
+impl SubagentTree {
+    /// The background `run_workflow` tasks that have not ended: `(toolCallId, conversationId,
+    /// task)`, where `task` (`task-N`) names `brain/<conversationId>/.system_generated/tasks/<task>.log`.
+    pub(crate) fn antigravity_workflow_tasks(&self) -> Vec<(String, String, String)> {
+        let mut tasks: Vec<_> = self
+            .antigravity
+            .workflow_tasks
+            .iter()
+            .filter_map(|(call, task)| {
+                let (conversation, task) = split_task(task)?;
+                Some((call.clone(), conversation.to_owned(), task.to_owned()))
+            })
+            .collect();
+        tasks.sort();
+        tasks
+    }
+
+    /// The workflow task ended: its log is no longer read, its agents stay openable.
+    pub(crate) fn end_antigravity_workflow_task(&mut self, call: &str) {
+        self.antigravity.workflow_tasks.remove(call);
+        self.background.remove(call);
+    }
+
+    /// Records the conversations a workflow's agents run in, so its rows open them
+    /// (`antigravity_conversation_for`).
+    pub(crate) fn note_antigravity_workflow_agents(
+        &mut self,
+        call: &str,
+        conversations: Vec<String>,
+    ) {
+        let conversations: Vec<String> =
+            conversations.into_iter().filter(|c| is_plain(c)).take(MAX_WORKFLOW_AGENTS).collect();
+        if self.antigravity.workflows.contains(call) {
+            self.antigravity.workflow_agents.insert(call.to_owned(), conversations);
+        }
+    }
+
+    /// `conversation` when it is one of this chat's workflow agents.
+    pub(super) fn antigravity_workflow_conversation(&self, conversation: &str) -> Option<String> {
+        self.antigravity
+            .workflow_agents
+            .values()
+            .any(|agents| agents.iter().any(|c| c == conversation))
+            .then(|| conversation.to_owned())
+    }
+}
+
+/// How many agent conversations one workflow remembers.
+const MAX_WORKFLOW_AGENTS: usize = 512;
+
+/// An id safe as one path component: ASCII letters, digits, `-` and `_`.
+fn is_plain(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// `<conversationId>/task-N` split, each part plain.
+fn split_task(task: &str) -> Option<(&str, &str)> {
+    let (conversation, task) = task.rsplit_once('/')?;
+    (is_plain(conversation) && is_plain(task) && task.starts_with("task-"))
+        .then_some((conversation, task))
+}
+
+/// The task a background launch receipt names (`... task id: <conversationId>/task-N`).
+fn background_task(output: &str) -> Option<(&str, &str)> {
+    let (_, rest) = output.split_once("task id:")?;
+    split_task(rest.split_whitespace().next()?)
 }
 
 /// `key`'s nonempty trimmed string in `v`.

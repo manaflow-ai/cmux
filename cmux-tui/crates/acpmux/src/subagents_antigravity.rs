@@ -44,6 +44,12 @@ pub(super) struct State {
     pub(super) agents: HashSet<String>,
     #[serde(default)]
     pub(super) workflows: HashSet<String>,
+    /// Background `run_workflow` tasks not yet ended, `toolCallId -> <conversationId>/task-N`.
+    #[serde(default)]
+    pub(super) workflow_tasks: HashMap<String, String>,
+    /// The agent conversations of each workflow, by its `toolCallId`.
+    #[serde(default)]
+    pub(super) workflow_agents: HashMap<String, Vec<String>>,
     #[serde(skip)]
     pub(super) pending_manage: HashMap<String, Value>,
     #[serde(skip)]
@@ -56,6 +62,8 @@ impl State {
     pub(super) fn adopt(&mut self, other: Self) {
         self.agents.extend(other.agents);
         self.workflows.extend(other.workflows);
+        self.workflow_tasks.extend(other.workflow_tasks);
+        self.workflow_agents.extend(other.workflow_agents);
     }
 }
 
@@ -329,7 +337,9 @@ impl SubagentTree {
         {
             return Some(cid.to_owned());
         }
-        None
+        agent_id
+            .filter(|id| is_plain_id(id))
+            .and_then(|id| self.antigravity_workflow_conversation(id))
     }
 
     /// The recipient a Claude Code `SendMessage` or Antigravity `send_message` call names, for
