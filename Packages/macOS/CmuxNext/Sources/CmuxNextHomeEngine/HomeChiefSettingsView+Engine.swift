@@ -14,6 +14,7 @@ extension HomeChiefSettingsView {
     /// paired server's (a cloud Chief), then a read of it.
     @discardableResult
     public func use(_ source: any HomeChiefEngineSource) -> Task<Void, Never> {
+        summaryRead?.cancel()
         self.source = source
         engineSourceID = UUID()
         engineWrite = nil
@@ -81,6 +82,7 @@ extension HomeChiefSettingsView {
         changeFailed = false
         engineReadID = UUID()
         let sourceID = engineSourceID
+        summaryRead?.cancel()
         let previous = engineWrite
         let writeID = UUID()
         engineWriteID = writeID
@@ -100,6 +102,9 @@ extension HomeChiefSettingsView {
             case .success(let snapshot):
                 // Keep the last accepted pick for rollback without moving the controls mid-write.
                 if latest { show(snapshot) } else { shownEngine = snapshot }
+                if latest, fields.keys.contains("compactor_harness") {
+                    summaryRead = HomeChiefPickerMenu.refreshSummaryModels(in: self, after: snapshot)
+                }
                 onEngineChanged()
             case .failure(let error):
                 guard latest else { return }
@@ -142,6 +147,7 @@ extension HomeChiefSettingsView {
     /// The card closed: a note about a change is said and seen, so the next open starts clear. A
     /// picture's note, set after its open panel closed the card, waits for the next open.
     func cardClosed() {
+        summaryRead?.cancel()
         vault.close()
         connections.close()
         guard changeFailed else { return }
@@ -207,38 +213,8 @@ extension HomeChiefSettingsView {
     /// The Harness picker's Connect other models… item, which opens Settings > Models.
     static let connectModels = "__connect-models__"
 
-    /// The Harness picker as Settings > Chief's Backend menu (``HomeChiefBackendList``): this Mac's
-    /// backends (every one the model picker lists that a Chief can run on), Claude Code selected
-    /// while none is chosen, and Connect other models… last. A brain on another host lists the brain's own harnesses.
     func fillHarness(_ snapshot: HomeChiefSnapshot, _ shown: HomeChiefEngineTitles) {
-        let titles = Dictionary(shown.harnesses.map { ($0.value, $0.title) }, uniquingKeysWith: { first, _ in first })
-        let list: [HomeChiefBackendList.Backend] = if source.isLocal, let listedAnswer {
-            HomeChiefBackendList.parse(listedAnswer, particleOpen: DesignSettings.shared.releaseGate("particleInferenceRelease")) { id in
-                HomeChiefBackendList.displayName(id, given: titles[id], fallback: { _ in id.chiefHarnessName })
-            }
-        } else {
-            shown.harnesses.map { pick in
-                HomeChiefBackendList.Backend(
-                    id: pick.value,
-                    name: HomeChiefBackendList.displayName(pick.value, given: pick.title, fallback: { _ in pick.value.chiefHarnessName })
-                )
-            }
-        }
-        let menu = HomeChiefBackendList.options(list, harness: snapshot.harness)
-        harness.removeAllItems()
-        for row in menu.rows {
-            // Added as items, not by title: two ids can read as one name, and addItem(withTitle:) keeps only one.
-            let item = NSMenuItem(title: row.unavailable == nil ? row.name : HomeEngineStrings.backendUnavailable(row.name),
-                                  action: nil, keyEquivalent: "")
-            item.representedObject = row.id
-            item.toolTip = row.unavailable ?? (row.name == row.id ? nil : row.id)
-            harness.menu?.addItem(item)
-        }
-        harness.menu?.addItem(.separator())
-        let connect = NSMenuItem(title: HomeEngineStrings.connectOtherModels, action: nil, keyEquivalent: "")
-        connect.representedObject = Self.connectModels
-        harness.menu?.addItem(connect)
-        harness.selectItem(at: max(0, menu.rows.firstIndex { $0.id == menu.selected } ?? 0))
+        HomeChiefPickerMenu.fillHarness(harness, snapshot: snapshot, shown: shown, listedAnswer: source.isLocal ? listedAnswer : nil)
     }
 
     /// The pickers, in the card's order.
