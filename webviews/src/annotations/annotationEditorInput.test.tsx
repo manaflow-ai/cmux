@@ -159,6 +159,12 @@ function mountEditor(
   range.setStart(textNode, 0);
   range.setEnd(textNode, 9);
   const rect = new DOMRect(40, options?.selectionY ?? 200, 100, 20);
+  const RangeProto = doc.defaultView!.Range.prototype as unknown as {
+    getClientRects?: () => DOMRectList;
+    getBoundingClientRect?: () => DOMRect;
+  };
+  RangeProto.getClientRects = () => [rect] as unknown as DOMRectList;
+  RangeProto.getBoundingClientRect = () => rect;
   range.getClientRects = () => [rect] as unknown as DOMRectList;
   range.getBoundingClientRect = () => rect;
 
@@ -379,8 +385,8 @@ test("above-placed editor stays bottom-anchored across newline add/delete withou
   const editor = doc.querySelector<HTMLElement>(".cv-annotation-editor")!;
   const field = doc.querySelector<HTMLTextAreaElement>(".cv-annotation-editor__field")!;
   expect(editor.dataset.anchor).toBe("bottom");
-  // spanTop (240) - GAP (8) = 232: bottom edge stays pinned here for every line count.
-  expect(editor.style.top).toBe("232px");
+  // spanTop (above the marker at 215) - GAP (8) = 207: bottom edge stays pinned here for every line count.
+  expect(editor.style.top).toBe("207px");
   expect(editor.style.height).toBe("44px");
   expect(field.style.height).toBe("24px");
 
@@ -402,7 +408,7 @@ test("above-placed editor stays bottom-anchored across newline add/delete withou
   ] as const) {
     await setInput(Array.from({ length: count }, (_, i) => `line ${i + 1}`).join("\n"), 24);
     expect(editor.dataset.anchor).toBe("bottom");
-    expect(editor.style.top).toBe("232px");
+    expect(editor.style.top).toBe("207px");
     expect(editor.style.height).toBe(editorHeight);
     expect(field.style.height).toBe(fieldHeight);
     expect(field.scrollTop).toBe(0);
@@ -411,7 +417,7 @@ test("above-placed editor stays bottom-anchored across newline add/delete withou
   // Past the 4-line cap, height stays capped and user/caret scrollTop is preserved.
   await setInput("1\n2\n3\n4\n5", 24);
   expect(editor.dataset.anchor).toBe("bottom");
-  expect(editor.style.top).toBe("232px");
+  expect(editor.style.top).toBe("207px");
   expect(editor.style.height).toBe("116px");
   expect(field.style.height).toBe("96px");
   expect(field.scrollTop).toBe(24);
@@ -425,7 +431,7 @@ test("above-placed editor stays bottom-anchored across newline add/delete withou
   ] as const) {
     await setInput(Array.from({ length: count }, (_, i) => `line ${i + 1}`).join("\n"), 12);
     expect(editor.dataset.anchor).toBe("bottom");
-    expect(editor.style.top).toBe("232px");
+    expect(editor.style.top).toBe("207px");
     expect(editor.style.height).toBe(editorHeight);
     expect(field.style.height).toBe(fieldHeight);
     expect(field.scrollTop).toBe(0);
@@ -438,7 +444,7 @@ test("below-placed editor stays top-anchored when unclamped and bottom-anchored 
   // Selection near top of clip (y = 20, bottom = 40) places the editor below at top = 48px.
   const { render } = mountEditor(doc, "one", linesHeight, {
     selectionY: 20,
-    clip: { top: 0, bottom: 130 },
+    clip: { top: 0, bottom: 132 },
   });
   await render();
 
@@ -456,22 +462,22 @@ test("below-placed editor stays top-anchored when unclamped and bottom-anchored 
     });
   };
 
-  // Line 2 (48 + 68 = 116 <= 122) stays top-anchored at 48px.
+  // Line 2 (48 + 68 = 116 <= 124) stays top-anchored at 48px.
   await setInput("one\ntwo");
   expect(editor.dataset.anchor).toBe("top");
   expect(editor.style.top).toBe("48px");
   expect(editor.style.height).toBe("68px");
 
-  // Line 3 (48 + 92 = 140 > 122) clamps at clip.bottom - GAP (122px) and anchors to the bottom edge;
-  // growing to line 4 keeps that bottom edge stationary at 122px instead of snapping top upward.
+  // Line 3 (48 + 92 = 140 > 124) clamps at clip.bottom - GAP (124px) and anchors to the bottom edge;
+  // growing to line 4 (height 116 <= clip band 116) keeps that bottom edge stationary at 124px instead of snapping top upward.
   await setInput("one\ntwo\nthree");
   expect(editor.dataset.anchor).toBe("bottom");
-  expect(editor.style.top).toBe("122px");
+  expect(editor.style.top).toBe("124px");
   expect(editor.style.height).toBe("92px");
 
   await setInput("one\ntwo\nthree\nfour");
   expect(editor.dataset.anchor).toBe("bottom");
-  expect(editor.style.top).toBe("122px");
+  expect(editor.style.top).toBe("124px");
   expect(editor.style.height).toBe("116px");
 });
 
