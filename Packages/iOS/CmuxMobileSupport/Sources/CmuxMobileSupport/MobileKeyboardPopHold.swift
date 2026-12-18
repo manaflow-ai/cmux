@@ -95,7 +95,9 @@ public final class MobileKeyboardPopHold {
         serial += 1
         let mine = serial
         state = .returning(held: held, serial: mine)
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.returnWindow) { [weak self] in
+        // A deadline, not a sync: the keyboard may never come back (another field took it).
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.returnWindow))
             guard let self, case let .returning(_, current) = self.state, current == mine else { return }
             self.state = .idle
             self.onRelease?()
