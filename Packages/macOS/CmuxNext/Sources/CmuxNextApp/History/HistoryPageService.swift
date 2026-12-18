@@ -173,7 +173,7 @@ extension TabContentCache {
                 },
                 cloudRd: { _ in nil },
                 displayName: RemoteViewTabRecord(url: url).flatMap { $0.cloudDesktop ? services.machines.cloudMachineBadge(machine: $0.host) : nil },
-                personInput: nil, upstreamPermissions: services.macScreenPages.remoteUpstreamPermissions,
+                personInput: nil, upstreamPermissions: makeRemoteUpstreamPermissions(for: services.macScreenPages),
                 connectionTarget: RemoteViewTabRecord(url: url).flatMap { record in record.cloudDesktop ? services.machines.cloudMachineConnectionTarget(machine: record.host) : nil }, loginKeychain: services.loginKeychain)
             page.onNavigate = { [weak self] target in
                 pages.forget(key)
