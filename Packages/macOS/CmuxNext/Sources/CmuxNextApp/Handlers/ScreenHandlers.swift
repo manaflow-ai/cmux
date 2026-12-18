@@ -36,11 +36,11 @@ enum ScreenHandlers {
         })
         registry.bind("screen.duplicate", invoke: { invocation in
             guard let ref = ctx.screen(invocation), ctx.require(DaemonCapability.screenMetadata.rawValue, on: ref.daemon) else { return }
-            ScreenCommands.duplicate(ref)
+            ScreenCommands.duplicate(ctx.actingScreens(invocation, ref).map { ScreenRef(workspace: ref.workspace, screen: $0, daemon: ref.daemon, content: ref.content) })
         })
         registry.bind("screen.close", invoke: { invocation in
             guard let ref = ctx.screen(invocation) else { return }
-            ScreenCommands.close([ref.screen], in: ref.workspace, daemon: ref.daemon, services: ctx.services)
+            ScreenCommands.close(ctx.actingScreens(invocation, ref), in: ref.workspace, daemon: ref.daemon, services: ctx.services)
         })
         // Which screens each takes is Rust's (cmux-window-rules `workspaces::screen_close`).
         let closeVariants: [(ActionID, WindowRules.ScreenClose)] = [("screen.closeOthers", .others), ("screen.closeToRight", .toRight),
@@ -48,8 +48,12 @@ enum ScreenHandlers {
         for (id, verb) in closeVariants {
             registry.bind(id, invoke: { invocation in
                 guard let ref = ctx.screen(invocation) else { return }
-                let all = ref.workspace.screens
-                let screens = WindowRules().screenClose(verb, index: ref.index, pinned: all.map(\.pinned)).filter(all.indices.contains).map { all[$0] }
+                let all = ref.workspace.screens, kept = ctx.actingScreens(invocation, ref)
+                var screens = WindowRules().screenClose(verb, index: ref.index, pinned: all.map(\.pinned)).filter(all.indices.contains).map { all[$0] }
+                if verb == .others, kept.count > 1, let bar = ref.content?.screenBar.model {
+                    let closed = Set(bar.closedByCloseOthers(keepingAll: kept.map { StripTabID($0.id) }).map(\.rawValue))
+                    screens = all.filter { closed.contains($0.id) } // Close Other Screens keeps the whole selection, as for tabs
+                }
                 guard !screens.isEmpty else { return ctx.refuse(ScreenStrings.noOtherScreens) }
                 ScreenCommands.close(screens, in: ref.workspace, daemon: ref.daemon, services: ctx.services)
             })
@@ -105,12 +109,12 @@ enum ScreenHandlers {
             guard let id = invocation["workspace"]?.targetValue?.id ?? invocation["workspace"]?.stringValue,
                   let target = ctx.services.workspace(id: id) ?? ctx.refuse(RefusalStrings.noWorkspace(invocation["workspace"]?.stringValue ?? "")) else { return }
             guard target !== ref.workspace else { return ctx.refuse(ScreenStrings.sameWorkspace) }
-            ScreenCommands.move(ref.screen, toWorkspace: target, daemon: ref.daemon, services: ctx.services)
+            ScreenCommands.move(ctx.actingScreens(invocation, ref), toWorkspace: target, daemon: ref.daemon, services: ctx.services)
         })
         for (id, newWindow) in [("screen.moveToNewWorkspace", false), ("screen.moveToNewWindow", true)] as [(ActionID, Bool)] {
             registry.bind(id, invoke: { invocation in
                 guard let ref = ctx.screen(invocation), ctx.require(DaemonCapability.screenMetadata.rawValue, on: ref.daemon) else { return }
-                ScreenCommands.moveToNewWorkspace(ref.screen, daemon: ref.daemon, services: ctx.services, newWindow: newWindow)
+                ScreenCommands.moveToNewWorkspace(ctx.actingScreens(invocation, ref), daemon: ref.daemon, services: ctx.services, newWindow: newWindow)
             })
         }
     }

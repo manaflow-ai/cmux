@@ -5,7 +5,7 @@ import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextLayout
 
-/// Screen name, color, icon, and pin actions.
+/// Screen name, color, icon, and pin actions; color, icon and pin act on the bar's selection (`actingScreens`).
 enum ScreenAppearanceHandlers {
     static func bind(into registry: ActionRegistry, context ctx: AppActionContext) {
         registry.bindEffect("screen.rename", effect: { invocation in
@@ -27,41 +27,43 @@ enum ScreenAppearanceHandlers {
             guard let raw = invocation["color"]?.stringValue, GroupColor(rawValue: raw) != nil else {
                 return .refused(RefusalStrings.colorArgumentRequired)
             }
-            return ScreenCommands.setColor(ref.screen, raw, daemon: ref.daemon)
+            return ctx.services.registry.effect(on: ctx.actingScreens(invocation, ref), of: "screen.setColor", invocation) { ScreenCommands.setColor($0, raw, daemon: ref.daemon) }
         })
         for color in GroupColor.allCases {
-            registry.bindEffect(ActionID(rawValue: "screen.color.\(color.rawValue)"), effect: { invocation in
+            let id = ActionID(rawValue: "screen.color.\(color.rawValue)")
+            registry.bindEffect(id, effect: { invocation in
                 guard let ref = metadataTarget(invocation, ctx) else { return .done }
-                return ScreenCommands.setColor(ref.screen, color.rawValue, daemon: ref.daemon)
+                return ctx.services.registry.effect(on: ctx.actingScreens(invocation, ref), of: id, invocation) { ScreenCommands.setColor($0, color.rawValue, daemon: ref.daemon) }
             })
         }
         registry.bindEffect("screen.clearColor", effect: { invocation in
             guard let ref = metadataTarget(invocation, ctx) else { return .done }
-            return ScreenCommands.setColor(ref.screen, nil, daemon: ref.daemon)
+            return ctx.services.registry.effect(on: ctx.actingScreens(invocation, ref), of: "screen.clearColor", invocation) { ScreenCommands.setColor($0, nil, daemon: ref.daemon) }
         })
         registry.bind("screen.setIcon", invoke: { invocation in
             guard let ref = metadataTarget(invocation, ctx) else { return }
-            let history = IconHistory.screen(ctx), screen = ref.screen
+            let history = IconHistory.screen(ctx), screens = ctx.actingScreens(invocation, ref)
             if let icon = invocation["icon"]?.stringValue.flatMap(ScreenHandlers.nonEmpty) {
-                return change(history, screen, to: icon, origin: invocation.origin)
+                return screens.forEach { change(history, $0, to: icon, origin: invocation.origin) }
             }
             guard let anchor = ctx.services.iconPicker.activeWindowAnchor() ?? ctx.refuse(ScreenStrings.iconArgumentRequired) else { return }
             ctx.services.iconPicker.pick(current: ref.screen.icon, target: "screen:\(ref.screen.id)", at: anchor,
                                          assets: IconAssetStore.owner(ref.daemon)) { result in
                 switch result {
-                case .set(let icon): change(history, screen, to: icon, origin: .user)
-                case .clear: change(history, screen, to: nil, origin: .user)
+                case .set(let icon): screens.forEach { change(history, $0, to: icon, origin: .user) }
+                case .clear: screens.forEach { change(history, $0, to: nil, origin: .user) }
                 case .cancel: break
                 }
             }
         })
         registry.bind("screen.clearIcon", invoke: { invocation in
             guard let ref = metadataTarget(invocation, ctx) else { return }
-            change(IconHistory.screen(ctx), ref.screen, to: nil, origin: invocation.origin)
+            ctx.actingScreens(invocation, ref).forEach { change(IconHistory.screen(ctx), $0, to: nil, origin: invocation.origin) }
         })
         registry.bindEffect("screen.togglePin", effect: { invocation in
             guard let ref = metadataTarget(invocation, ctx) else { return .done }
-            return ScreenCommands.setPinned(ref.screen, !ref.screen.pinned, daemon: ref.daemon)
+            let screens = ctx.actingScreens(invocation, ref), pin = ctx.screensPin(screens, ref) // Pin Screens, as Pin Tabs
+            return ctx.services.registry.effect(on: screens, of: "screen.togglePin", invocation) { ScreenCommands.setPinned($0, pin, daemon: ref.daemon) }
         })
         // The menu row names the toggle's result (Leo 2026-11-29: "there also needs to be the option to unpin").
         ActionTargetTitles.set("screen.togglePin", in: registry) { ctx.screen($0).map { $0.screen.pinned ? PinStrings.unpinScreen : PinStrings.pinScreen } }

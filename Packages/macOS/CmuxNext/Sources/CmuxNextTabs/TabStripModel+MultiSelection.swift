@@ -3,10 +3,11 @@
 // active tab that changes from elsewhere.
 extension TabStripModel {
     /// A click on `id` with `click`'s modifiers. Returns the tab to make active (send `.select`),
-    /// nil when the active tab stays. A strip without multi-selection takes every click as plain.
+    /// nil when the active tab stays. Every strip takes Cmd- and Shift-click (the pane tab bar, the
+    /// vertical tab list and the screen bar): there is no opt-out, so no strip can ship without it.
     public func click(_ id: TabID, _ click: TabMultiSelection.Click) -> TabID? {
         var selection = multiSelection
-        let next = selection.click(id, allowsMultiSelection ? click : .plain, order: orderedTabs.map(\.id), active: selectedID)
+        let next = selection.click(id, click, order: orderedTabs.map(\.id), active: selectedID)
         if selection != multiSelection { multiSelection = selection }
         return next
     }

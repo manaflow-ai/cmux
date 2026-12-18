@@ -106,14 +106,6 @@ import Testing
         #expect(strip.selectedTabIDs == ids("p0"), "a switch to another tab ends it")
     }
 
-    @Test func aStripWithoutMultiSelectionTakesEveryClickAsPlain() {
-        let tabs = (0..<3).map { TabItem(id: TabID("s\($0)"), title: "Screen \($0)") }
-        let strip = TabStripModel(tabs: tabs, selectedID: "s0", allowsMultiSelection: false)
-        click(strip, "s2", .toggle)
-        #expect(strip.selectedID == TabID("s2"))
-        #expect(!strip.multiSelection.isMultiple)
-    }
-
     // MARK: Actions on the selection
 
     @Test func theMenuActsOnTheSelectionWithTheClickedTabFirst() {

@@ -10,11 +10,11 @@ import Observation
 
 /// The bottom screen tab bar of one workspace: a `TabStripView` whose tabs
 /// are the workspace's screens (tab sizing, hover card, drag reorder,
-/// groups). It mirrors the daemon through `ScreenBarMapping` and turns
-/// strip intents into `ScreenCommands` / `ScreenGroupCommands`.
+/// groups, Cmd- and Shift-click selection). It mirrors the daemon through
+/// `ScreenBarMapping` and turns strip intents into `ScreenCommands` / `ScreenGroupCommands`.
 @MainActor
 final class ScreenBarController {
-    let model = TabStripModel(style: .chrome, showsNewTabButton: true, allowsMultiSelection: false) // screen actions take one screen
+    let model = TabStripModel(style: .chrome, showsNewTabButton: true)
     let view: TabStripView
     private unowned let content: WorkspaceContentController
     private let preview: ScreenPreviewSource
@@ -134,6 +134,9 @@ final class ScreenBarController {
                 return view.discardPendingReorder()
             }
             ScreenCommands.move(screen, to: to, daemon: daemon)
+        case .reorderTabs(let order): // a drop of several selected screens
+            guard daemon.supports(DaemonCapability.screenMetadata.rawValue) else { return view.discardPendingReorder() }
+            ScreenCommands.reorder(toward: order.map(\.rawValue), in: workspace, daemon: daemon) { [weak self] in self?.view.discardPendingReorder() }
         case .newTab:
             ScreenCommands.create(in: workspace, daemon: daemon, content: content)
         case .pin(let id), .unpin(let id):
@@ -144,7 +147,7 @@ final class ScreenBarController {
         case .renameCommitted(let id, let name):
             if let screen = screen(id) { services.registry.settle(ScreenCommands.rename(screen, to: name, daemon: daemon), of: "screen.rename", ActionInvocation()) }
         case .duplicate(let id):
-            if let ref = ref(id) { ScreenCommands.duplicate(ref) }
+            if let ref = ref(id) { ScreenCommands.duplicate([ref]) }
         case .dragBegan(let start):
             guard let screen = screen(start.tabID) else { return view.restoreDetachedTab(start.tabID) }
             let session = ScreenDragSession(services: services, screen: screen, daemon: daemon, source: workspace,
@@ -156,7 +159,7 @@ final class ScreenBarController {
             view.restoreDetachedGroup(start.groupID)
         case .toggleGroupCollapsed, .moveGroup, .addToGroup, .removeFromGroup, .group, .createGroup:
             handleGroup(intent)
-        case .moveToNewSplit, .moveToNewColumn, .reorderTabs, .toggleAudioMute, .toggleZoom:
+        case .moveToNewSplit, .moveToNewColumn, .toggleAudioMute, .toggleZoom:
             break
         }
     }
@@ -220,6 +223,11 @@ final class ScreenBarController {
     private func contextMenu(for target: TabContextTarget) -> NSMenu? {
         let registry = content.services.registry
         let menu = switch target {
+        case .tab(let id, let selection) where selection.count > 1:
+            // On one of several selected screens the rows act on all of them (`actingScreens`) and say so, as the tab menu.
+            registry.makeContextMenu(for: .screen, target: ActionTargetRef(kind: .screen, id: id.rawValue),
+                                     arguments: ActionInvocation.tabSelectionArguments)
+                .namingScreenSelection(pins: model.pinsAll(selection))
         case .tab(let id, _):
             registry.makeContextMenu(for: .screen, target: ActionTargetRef(kind: .screen, id: id.rawValue))
         case .group(let id), .savedGroup(let id):

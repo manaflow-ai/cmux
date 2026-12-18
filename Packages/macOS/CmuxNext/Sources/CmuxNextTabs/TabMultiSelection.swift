@@ -131,6 +131,18 @@ public struct TabSelectionMove: Hashable, Sendable {
         return result
     }
 
+    /// Every one-item move, in order, that takes `current` to `target` (``nextStep(from:toward:)``
+    /// applied until they agree): for a list whose moves are sent at once, without reading each echo.
+    public static func steps(from current: [TabID], toward target: [TabID]) -> [(id: TabID, index: Int)] {
+        var order = current, steps: [(id: TabID, index: Int)] = []
+        while steps.count < target.count, let step = nextStep(from: order, toward: target) {
+            order.removeAll { $0 == step.id }
+            order.insert(step.id, at: min(step.index, order.count))
+            steps.append(step)
+        }
+        return steps
+    }
+
     /// The next one-tab move (the tab and its final display index) that brings `current` closer to
     /// `target`, nil once they agree. The App moves a multi-tab drop one tab at a time (the daemon
     /// moves one tab per command), reading the order each move left. Tabs only one side has are left out.

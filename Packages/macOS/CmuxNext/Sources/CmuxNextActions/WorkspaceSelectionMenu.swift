@@ -6,12 +6,7 @@ extension NSMenu {
     /// is unpinned); else it unpins. `mutes`: Mute mutes them (one plays sound); else it unmutes.
     @discardableResult
     public func namingWorkspaceSelection(pins: Bool, mutes: Bool) -> NSMenu {
-        for item in items {
-            item.submenu?.namingWorkspaceSelection(pins: pins, mutes: mutes)
-            guard let id = ActionRegistry.menuRun(of: item)?.id, let title = Self.workspaceSelectionTitle(id, pins: pins, mutes: mutes) else { continue }
-            item.title = title
-        }
-        return self
+        namingSelection { Self.workspaceSelectionTitle($0, pins: pins, mutes: mutes) }
     }
 
     /// The title of `id`'s row while it acts on several selected workspaces; nil keeps the
