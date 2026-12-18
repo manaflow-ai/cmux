@@ -1217,3 +1217,47 @@ fn a_memory_picker_offers_only_prepared_available_profiles_and_honors_a_host_pin
             .all(|r| r["harness"] == "codex" && r["name"].is_string())
     );
 }
+
+#[test]
+fn the_summary_menu_follows_its_own_harness_while_chat_stays_on_claude() {
+    use optchat_chief::acpmux::Family;
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = brain(
+        dir.path(),
+        &[("claude-sr", Family::Claude), ("codex", Family::Codex)],
+    )
+    .with_compactor_options(vec!["claude-sr".into(), "codex".into()]);
+    let pick = |harness: &str, model: &str| EngineRequest::Set {
+        turn_routing: None,
+        harness: None,
+        model: None,
+        effort: None,
+        speed: None,
+        compactor_speed: None,
+        compactor_harness: Some(harness.to_owned()),
+        compactor_model: Some(model.to_owned()),
+        reactions: Default::default(),
+    };
+    let summary_models = |report: &Value| {
+        report["offered"]["compactors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["model"].is_string())
+            .map(|row| json!([row["harness"], row["model"]]))
+            .collect::<Vec<_>>()
+    };
+    let prior = engine(&mut b, EngineRequest::Show);
+    assert!(summary_models(&prior).contains(&json!(["claude-sr", "opus"])));
+    let codex = engine(&mut b, pick("codex", "default"));
+    assert_eq!(summary_models(&codex), [json!(["codex", "gpt-6-sol"])]);
+    let saved = engine(&mut b, pick("codex", "gpt-6-sol"));
+    let reopened = engine(&mut b, EngineRequest::Show);
+    for report in [codex, saved, reopened] {
+        assert_eq!(report["engine"]["harness"], "claude-sr");
+        assert_eq!(report["offered"]["models"], prior["offered"]["models"]);
+        assert_eq!(summary_models(&report), [json!(["codex", "gpt-6-sol"])]);
+    }
+    let reset = engine(&mut b, pick("default", "default"));
+    assert_eq!(summary_models(&reset), summary_models(&prior));
+}
