@@ -18,47 +18,26 @@
       ]
     },
     {
-      "title": "Open an agent chat",
-      "cmux": [
-        "action",
-        "run",
-        "palette.newAgentChat",
-        "--focus"
-      ],
+      "title": "Open a fake agent chat with context usage",
+      "chat": {
+        "prompt": "Reply with exactly PONG",
+        "expect": "PONG",
+        "harness": "fake",
+        "cwd": "Projects/session-info",
+        "show": true,
+        "timeout": 30
+      }
+    },
+    {
+      "title": "Wait for context usage",
       "wait": 2
     },
     {
-      "title": "Start fake agent harness",
-      "rpc": {
-        "method": "debug.agent_pane",
-        "params": {
-          "action": "new_chat",
-          "harness": "fake"
-        }
-      },
-      "wait": 2
+      "title": "Open Session Info on the focused agent pane",
+      "action": "agentPane.toggleSessionInfo"
     },
     {
-      "title": "Seed context usage",
-      "rpc": {
-        "method": "debug.agent_pane",
-        "params": {
-          "action": "send_prompt",
-          "text": "Reply with exactly PONG"
-        }
-      },
-      "wait": 3
-    },
-    {
-      "title": "Open Session Info on the agent pane",
-      "cmux": [
-        "action",
-        "run",
-        "agentPane.toggleSessionInfo",
-        "--target",
-        "{pane}",
-        "--focus"
-      ],
+      "title": "Wait for panel",
       "wait": 3
     },
     {
