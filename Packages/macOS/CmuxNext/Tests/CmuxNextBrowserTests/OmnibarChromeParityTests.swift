@@ -261,6 +261,60 @@ struct OmnibarChromeParityTests {
         #expect(bar.controller.applier.textWrites == writesBefore)
     }
 
+    @Test func previewFollowsTheHighlightedRowsLoadedIcon() async throws {
+        let (bar, window) = bar()
+        defer { window.closeTestWindowAndOverlay() }
+        let url = try #require(URL(string: "https://example.com/"))
+        let page = BrowserSuggestion(kind: .history, title: "Example", detail: "", url: url, score: 1)
+        let search = BrowserSuggestion(kind: .search, title: "example", detail: "", url: url, score: 0)
+        var requests = 0
+        bar.rowFavicon = { _, _ in
+            requests += 1
+            return NSImage(size: NSSize(width: 32, height: 32))
+        }
+        var state = reduce(OmnibarState(), typed("example")).0
+        state.popup.rows = [page, search]
+        state.popup.selected = 0
+        state.popup.source = .keyboard
+        let presentation = OmnibarPresentation(state)
+        #expect(presentation.chip == .input(symbol: "globe"))
+        bar.chip.indicator = PageInfoIndicator(symbol: "globe", isTriggerable: false)
+        bar.showRows(presentation.rows, highlighted: presentation.highlighted)
+        let row = try #require(bar.panel.rowViews.first)
+        let icon = try #require(bar.chip.subviews.compactMap { $0 as? NSImageView }.first)
+        bar.layoutSubtreeIfNeeded()
+        let frame = icon.frame
+        await row.faviconTask?.value
+        let favicon = try #require(row.icon.image)
+        #expect(row.showsFavicon)
+        #expect(icon.image === favicon)
+        bar.chip.repaintInk()
+        #expect(icon.contentTintColor == nil)
+        bar.layoutSubtreeIfNeeded()
+        #expect(icon.frame == frame)
+
+        // A search row keeps its magnifier: only a globe takes a site icon.
+        state = reduce(state, [.key(.down)]).0
+        #expect(OmnibarPresentation(state).chip == .input(symbol: PageInfoIndicator.searchSymbol))
+        bar.chip.indicator = PageInfoIndicator(symbol: PageInfoIndicator.searchSymbol, isTriggerable: false)
+        bar.highlightRow(state.popup.highlighted)
+        #expect(icon.image !== favicon)
+        #expect(icon.contentTintColor != nil)
+        bar.chip.indicator = PageInfoIndicator(symbol: "globe", isTriggerable: false)
+        state = reduce(state, [
+            .rowHover(row: 0, pointer: CGPoint(x: 10, y: 10)),
+            .rowHover(row: 0, pointer: CGPoint(x: 20, y: 10)),
+        ]).0
+        bar.highlightRow(state.popup.highlighted)
+        #expect(icon.image === favicon)
+        bar.highlightRow(nil)
+        #expect(icon.image !== favicon)
+        bar.highlightRow(0)
+        bar.showRows([search], highlighted: 0)
+        #expect(icon.image !== favicon)
+        #expect(requests == 1)
+    }
+
     /// The suggestion card keeps its row views while the user types: rows
     /// change their text in place (Chromium `OmniboxResultView::SetMatch`),
     /// they are not torn down and rebuilt per keystroke.

@@ -245,11 +245,7 @@ public final class AddressBarView: NSView {
             density.bind(badges.trailingAnchor.constraint(equalTo: trailingAnchor)) { -OmnibarStyle.badgesTrailingInset },
             badges.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
-        panel.onPick = { [weak self] row, disposition in
-            self?.commitMarkedText()
-            self?.controller.send(.rowClick(row: row, disposition))
-        }
-        panel.onHover = { [weak self] row, pointer in self?.controller.send(.rowHover(row: row, pointer: pointer)) }
+        configureSuggestionPanel()
         keptCard.onDrop = { [weak self] in
             self?.panel.dismiss()
             self?.updateChrome()

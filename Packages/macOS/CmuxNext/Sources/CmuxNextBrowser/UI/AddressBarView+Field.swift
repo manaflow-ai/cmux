@@ -31,6 +31,15 @@ extension AddressBarView: OmnibarPopupSurface {
         controller.send(.pasteAndGo(text))
     }
 
+    func configureSuggestionPanel() {
+        panel.onPick = { [weak self] row, disposition in
+            self?.commitMarkedText()
+            self?.controller.send(.rowClick(row: row, disposition))
+        }
+        panel.onPreviewFavicon = { [weak self] in self?.chip.previewFavicon = $0 }
+        panel.onHover = { [weak self] row, pointer in self?.controller.send(.rowHover(row: row, pointer: pointer)) }
+    }
+
     func showRows(_ rows: [BrowserSuggestion], highlighted: Int?) {
         keptCard.end() // the rows are this tab's own
         guard let window else { return }
