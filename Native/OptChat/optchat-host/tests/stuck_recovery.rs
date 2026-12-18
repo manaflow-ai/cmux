@@ -207,7 +207,7 @@ fn check_stuck_merges(limit: Option<usize>) {
     let jobs = limit.unwrap_or(optchat_core::JOBS) as u64;
     let mut next = 0;
     // Enough messages for more stuck merges than there are slots.
-    while (chat.status().stuck.len() as u64) < jobs + 4 && next < 8 * jobs {
+    while (chat.status().stuck.len() as u64) < jobs + 4 && next < 32 * jobs {
         chat.append(Kind::User, &long(next)).unwrap();
         next += 1;
         wait_settled(&chat);

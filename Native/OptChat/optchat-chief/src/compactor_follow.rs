@@ -72,6 +72,20 @@ impl RouteInputs {
 /// Claude Haiku on a Claude route; else the turns' model on the turns' own
 /// harness; else the harness's default.
 pub fn route(choice: &EngineChoice, inputs: &RouteInputs) -> Route {
+    // A direct choice names the account file. Keep that identity even if
+    // its harness disappeared on restart, so for_node can refuse the call.
+    if inputs.set_harness.is_none()
+        && inputs.set_model.is_none()
+        && let Some(model) = choice.compactor_model.as_deref()
+        && model.starts_with("direct:morph-ultra/")
+        && let Some(harness) = &choice.compactor_harness
+    {
+        return Route {
+            harness: harness.clone(),
+            family: inputs.family(harness),
+            model: Some(model.to_owned()),
+        };
+    }
     // A set harness only when its presets are there: a followable one, or
     // the Claude route (an open-source brain or a family whose slots could
     // not be prepared compacts on the Claude route).
@@ -244,22 +258,28 @@ impl FollowingCompactor {
         model
     }
 
-    /// The current active route and its compactor, logging once on route switch.
-    fn current(&self) -> (Route, Arc<dyn RouteCompactor>) {
-        let route = self.route();
-        let model = self.for_route_logged(&route);
-        (route, model)
-    }
-
-    /// The compactor `node` runs on: the one it took, else the current
-    /// route's (built the first time, and logged when the route changes).
-    fn for_node(&self, node: NodeId) -> Arc<dyn RouteCompactor> {
+    /// Each node stays on the route of its first call, including followups.
+    fn for_node(&self, node: NodeId) -> Result<Arc<dyn RouteCompactor>, ModelError> {
         if let Some(model) = lock(&self.nodes).get(&node) {
-            return model.clone();
+            return Ok(model.clone());
         }
-        let (_, model) = self.current();
+        let route = self.route();
+        if route
+            .model
+            .as_deref()
+            .is_some_and(|m| m.starts_with("direct:morph-ultra/"))
+            && self
+                .inputs
+                .as_ref()
+                .is_some_and(|i| !i.followable.contains_key(&route.harness))
+        {
+            return Err(ModelError::setup(
+                "The selected Morph Ultra API profile is unavailable. Check the memory summary model.",
+            ));
+        }
+        let model = self.for_route_logged(&route);
         lock(&self.nodes).insert(node, model.clone());
-        model
+        Ok(model)
     }
 }
 
@@ -320,7 +340,7 @@ impl crate::brain::ReactionJudge for FollowingCompactor {
 
 impl CompactModel for FollowingCompactor {
     fn call(&self, request: &CompactRequest, followups: &[Followup]) -> Result<Reply, ModelError> {
-        self.for_node(request.node).call(request, followups)
+        self.for_node(request.node)?.call(request, followups)
     }
 
     fn call_started(
@@ -329,7 +349,7 @@ impl CompactModel for FollowingCompactor {
         followups: &[Followup],
         started: &dyn Fn(),
     ) -> Result<Reply, ModelError> {
-        self.for_node(request.node)
+        self.for_node(request.node)?
             .call_started(request, followups, started)
     }
 

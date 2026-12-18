@@ -1204,7 +1204,9 @@ fn a_memory_picker_offers_only_prepared_available_profiles_and_honors_a_host_pin
             ("opencode", Family::Other),
         ],
     );
+    b = b.with_compactor_harness(Some("gemini".into()));
     let report = engine(&mut b, EngineRequest::Show);
+    assert_eq!(report["engine"]["auxiliary_harness"], "gemini");
     assert_eq!(report["offered"]["compactors"], json!([]));
     let mut b = b.with_compactor_options(vec!["codex".into(), "opencode".into()]);
     let report = engine(&mut b, EngineRequest::Show);

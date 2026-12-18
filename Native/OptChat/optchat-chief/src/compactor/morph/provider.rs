@@ -58,7 +58,7 @@ impl Provider {
             return Ok(None);
         }
         let direct = model.strip_prefix("direct:");
-        if direct.is_none() && !plain_plugins(&dir).unwrap_or(false) {
+        if direct.is_none() && !plain_plugins(&dir, &home, &owner.spec.work).unwrap_or(false) {
             return Ok(None);
         }
         Ok(Self::read(&dir, direct.unwrap_or(model)))
@@ -234,7 +234,7 @@ fn unmodified(cwd: &Path, home: &Path, managed: &Path, data: &Path) -> Option<bo
 
 // An explicit API pick names opencode.json itself. A normal OpenCode
 // route must honor plugins, which can change authentication at runtime.
-fn plain_plugins(dir: &Path) -> Option<bool> {
+fn plain_plugins(dir: &Path, home: &Path, work: &Path) -> Option<bool> {
     let file = std::fs::read(dir.join("opencode.json")).ok()?;
     let config: Value = serde_json::from_slice(&file).ok()?;
     for name in ["plugin", "plugins"] {
@@ -243,9 +243,15 @@ fn plain_plugins(dir: &Path) -> Option<bool> {
         {
             return Some(false);
         }
-        let path = dir.join(name);
-        if path.try_exists().ok()? && std::fs::read_dir(path).ok()?.next().is_some() {
-            return Some(false);
+        let cwd = work.join("shared");
+        let roots = [dir.to_owned(), home.join(".opencode")]
+            .into_iter()
+            .chain(cwd.ancestors().map(|p| p.join(".opencode")));
+        for root in roots {
+            let path = root.join(name);
+            if path.try_exists().ok()? && std::fs::read_dir(path).ok()?.next().is_some() {
+                return Some(false);
+            }
         }
     }
     Some(true)
@@ -283,6 +289,26 @@ mod tests {
         assert!(Provider::read(dir.path(), "other/morph-dsv41flash").is_none());
         std::fs::write(dir.path().join("opencode.jsonc"), "{}").unwrap();
         assert!(Provider::read(dir.path(), MODEL).is_none());
+    }
+
+    #[test]
+    fn ordinary_routes_honor_project_plugins_without_a_config_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        std::fs::write(dir.join("opencode.json"), config().to_string()).unwrap();
+        let check = || plain_plugins(dir, dir, &dir.join("work"));
+        assert_eq!(check(), Some(true));
+        for path in [
+            "work/shared/.opencode/plugins/account.js",
+            "work/.opencode/plugin/token.ts",
+            ".opencode/plugins/account.js",
+        ] {
+            let file = dir.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "").unwrap();
+            assert_eq!(check(), Some(false));
+            std::fs::remove_file(file).unwrap();
+        }
     }
 
     #[test]

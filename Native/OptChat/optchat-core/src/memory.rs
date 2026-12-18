@@ -687,9 +687,17 @@ impl Memory {
             }
             // When both queues are backlogged, leave a quarter (at least one)
             // for imported history. A lone side can use the full host budget.
+            // Budget sleepers separately by kind. Otherwise a few broken
+            // merges can hold every worker forever, even for new messages.
+            let mut occupied = [0usize; 2];
+            if limit < 2 * JOBS {
+                for node in &self.busy {
+                    occupied[usize::from(node.l > 0)] += 1;
+                }
+            }
             let mut waiting = [false; 2];
             for id in &candidates {
-                if !self.busy.contains(id) {
+                if !self.busy.contains(id) && occupied[usize::from(id.l > 0)] < limit {
                     waiting[self.imported_side(*id) as usize] = true;
                 }
             }
@@ -728,13 +736,12 @@ impl Memory {
                 // is none, so free nodes are built even with JOBS running.
                 // Each side has its own JOBS, as in the reference client.
                 let side = self.imported_side(id) as usize;
-                // A parked retry owns a sleeping worker. Reserve a bounded
-                // second set for other failures, never one per ready node.
-                let can_start = limit == 2 * JOBS || self.busy.len() < 2 * limit;
-                if can_start
+                let kind = usize::from(id.l > 0);
+                if occupied[kind] < limit
                     && running[side] < JOBS.min(caps[side])
                     && running[0] + running[1] < limit
                 {
+                    occupied[kind] += 1;
                     running[side] += 1;
                     self.live_streak = if limit == 1 && side == 0 && waiting[1] {
                         self.live_streak.saturating_add(1)
