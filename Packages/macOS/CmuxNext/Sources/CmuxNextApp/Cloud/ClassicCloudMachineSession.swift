@@ -44,6 +44,7 @@ final class ClassicCloudMachineSession {
         status = "connecting"
         let vmID = machineID
         let vms = vms, link = link, daemon = daemon, fingerprint = deviceFingerprint, deviceName = deviceName
+        // task-owner: one reconnect task per session; it ends when attach/enroll and daemon startup finish.
         Task { [weak self] in
             do {
                 let fingerprint = try await fingerprint()
@@ -66,6 +67,7 @@ final class ClassicCloudMachineSession {
         status = "offline"
         daemon.shutdownConnection()
         let link = link
+        // task-owner: one short link teardown task; no retained state survives disconnect.
         Task { await link.disconnect() }
     }
 
