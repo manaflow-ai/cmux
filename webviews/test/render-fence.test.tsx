@@ -29,8 +29,15 @@ const replacements: Record<string, unknown> = {
     unobserve() {}
     disconnect() {}
   },
+  // Every card is in view (RenderCard.tsx useInView): a render card frames its page only near the reader.
   IntersectionObserver: class {
-    observe() {}
+    callback: (entries: Array<{ isIntersecting: boolean }>) => void;
+    constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) {
+      this.callback = callback;
+    }
+    observe() {
+      this.callback([{ isIntersecting: true }]);
+    }
     unobserve() {}
     disconnect() {}
   },
