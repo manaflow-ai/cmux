@@ -695,6 +695,7 @@ pub async fn serve_owner(
             | GithubAction::Comment
             | GithubAction::DraftPr
             | GithubAction::PrCreate
+            | GithubAction::Land
     ) {
         let args = gh_args(&request);
         let mut guard = crate::server::github_write_leaks::Guard {
