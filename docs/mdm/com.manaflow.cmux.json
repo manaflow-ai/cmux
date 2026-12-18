@@ -82,6 +82,12 @@
       "title" : "Chat Code Font",
       "type" : "string"
     },
+    "agentPane.display.code.harmonizedColor" : {
+      "default" : false,
+      "description" : "Tint inline code and prose hierarchy from the active theme's accent and terminal palette.",
+      "title" : "Harmonized Code Color",
+      "type" : "boolean"
+    },
     "agentPane.display.code.scale" : {
       "description" : "Code as a share of the chat's text size. Empty uses the Markdown viewer's.",
       "maximum" : 1.25,

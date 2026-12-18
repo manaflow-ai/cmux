@@ -49,7 +49,14 @@ export default agentPaneEntry({
     "dense-reply": {
       snapshot,
       display: {},
-      note: "Dense technical reply with headings, bold lead-ins, inline code tokens, links, and Worked for 21s metadata.",
+      note: "Default setting off (monochrome); use Compare arms to compare Baseline against Variants A, B, and C.",
+    },
+    "setting-enabled": {
+      snapshot,
+      display: {
+        "agentPane.display.code.harmonizedColor": true,
+      },
+      note: "Settings > Chat > Chat Text > Harmonized Code Color enabled (activates Variant B: Theme-Accent Harmonized).",
     },
   },
   experiment: {

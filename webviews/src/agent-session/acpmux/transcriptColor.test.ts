@@ -2,7 +2,13 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import { experimentArm } from "../../experiments/experiment";
 import { applyChatDisplay, resolveChatDisplay } from "./chatDisplay";
-import { transcriptColorAttribute, transcriptColorLook, type TranscriptColorArm } from "./transcriptColor.experiment";
+import {
+  CODE_HARMONIZED_COLOR_KEY,
+  resolveTranscriptColorArm,
+  transcriptColorAttribute,
+  transcriptColorLook,
+  type TranscriptColorArm,
+} from "./transcriptColor.experiment";
 
 function fakeRoot() {
   const styles = new Map<string, string>();
@@ -21,8 +27,9 @@ function fakeRoot() {
   };
 }
 
-describe("transcript semantic color experiment", () => {
+describe("transcript semantic color setting and experiment", () => {
   test("defaults to off and exposes three distinct visual arms", () => {
+    expect(CODE_HARMONIZED_COLOR_KEY).toBe("agentPane.display.code.harmonizedColor");
     expect(transcriptColorLook.defaultArm).toBe("off");
     expect(Object.keys(transcriptColorLook.arms)).toEqual(["off", "periwinkle", "harmonized", "editorial"]);
     expect(experimentArm(transcriptColorLook, { overrides: {}, stored: {} })).toBe("off");
@@ -30,6 +37,16 @@ describe("transcript semantic color experiment", () => {
     expect(transcriptColorAttribute("periwinkle")).toBe("periwinkle");
     expect(transcriptColorAttribute("harmonized")).toBe("harmonized");
     expect(transcriptColorAttribute("editorial")).toBe("editorial");
+  });
+
+  test("resolves harmonized arm from agentPane.display.code.harmonizedColor when off by default", () => {
+    expect(resolveTranscriptColorArm({}, "off")).toBe("off");
+    expect(resolveTranscriptColorArm({ [CODE_HARMONIZED_COLOR_KEY]: false }, "off")).toBe("off");
+    expect(resolveTranscriptColorArm({ [CODE_HARMONIZED_COLOR_KEY]: "on" }, "off")).toBe("off");
+    expect(resolveTranscriptColorArm({ [CODE_HARMONIZED_COLOR_KEY]: true }, "off")).toBe("harmonized");
+    // Explicit non-default experiment arm still wins for gallery A/B comparison.
+    expect(resolveTranscriptColorArm({ [CODE_HARMONIZED_COLOR_KEY]: false }, "periwinkle")).toBe("periwinkle");
+    expect(resolveTranscriptColorArm({ [CODE_HARMONIZED_COLOR_KEY]: true }, "editorial")).toBe("editorial");
   });
 
   test("applyChatDisplay leaves data-transcript-color unset on off and toggles each arm cleanly", () => {
@@ -45,7 +62,7 @@ describe("transcript semantic color experiment", () => {
     }
 
     // High-contrast mode takes precedence and clears semantic tinting.
-    applyChatDisplay(root.el, display, "high", "periwinkle");
+    applyChatDisplay(root.el, display, "high", "harmonized");
     expect(root.attrs.has("data-transcript-color")).toBe(false);
 
     applyChatDisplay(root.el, display, "off", "off");

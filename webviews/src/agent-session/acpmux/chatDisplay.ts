@@ -37,7 +37,12 @@ import {
   highContrastLookValues,
   type HighContrastChatVariable,
 } from "./highContrastLook.experiment";
-import { transcriptColorAttribute, transcriptColorLook, type TranscriptColorArm } from "./transcriptColor.experiment";
+import {
+  resolveTranscriptColorArm,
+  transcriptColorAttribute,
+  transcriptColorLook,
+  type TranscriptColorArm,
+} from "./transcriptColor.experiment";
 import { threadMinimapLayout } from "./threadMinimap/layout.experiment";
 import {
   CHAT_UI_FONT_KEY,
@@ -714,7 +719,7 @@ function showChatDisplay(values: Values): void {
   configureKeyStyle(raw);
   const readingValues = readingLookValues(raw, experimentArm(readingLook));
   const nextHighContrastArm = experimentArm(highContrastLook);
-  const nextTranscriptColorArm = experimentArm(transcriptColorLook);
+  const nextTranscriptColorArm = resolveTranscriptColorArm(raw, experimentArm(transcriptColorLook));
   const next = resolveChatDisplay(highContrastLookValues(readingValues, nextHighContrastArm));
   const minimap = raw[CHAT_MINIMAP_KEY] === true;
   const renderPipeline = raw["experiments.chat_render_pipeline"] === true;
