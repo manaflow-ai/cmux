@@ -35,9 +35,9 @@ fn redesigned_menus_have_no_more_dumpster_and_stay_concise() {
         // Rename + Color + ResetColor collapse into MenuIdentityHeader, Mark Read/Unread are
         // mutually exclusive, and Dismiss Highlight hides when quiet.
         ("workspaceRow", 15),
-        // tab has 15 raw entries before target filtering hides `tabGroup.removeTab` (when
-        // ungrouped) and `terminal.connectedDevices` (when unshared).
-        ("tab", 15),
+        // tab has 16 raw entries with Fork Conversation before target filtering hides
+        // `tabGroup.removeTab` (when ungrouped) and `terminal.connectedDevices` (when unshared).
+        ("tab", 16),
         ("pane", 7),
         ("cloudMachine", 11),
         ("agentChat", 3),
@@ -176,6 +176,7 @@ fn trimmed_bloat_drawers_stay_out_of_context_menus_and_in_catalog() {
         "tabGroup.removeTab",
         "tab.moveToNewWindow",
         "palette.copySurfaceLink",
+        "palette.forkAgentConversation",
         "closeTab",
         "closeOtherTabsInPane",
         "closeTabsToRight",
@@ -186,8 +187,6 @@ fn trimmed_bloat_drawers_stay_out_of_context_menus_and_in_catalog() {
     let chat = context_menus::referenced_ids(&menu_entries("agentChat"));
     for gone in [
         "home.messageAbout",
-        "palette.forkAgentConversationTo",
-        "palette.forkAgentConversationRight",
         "appearance.changeBackground",
         "workspace.setTheme",
         "appearance.background.followDesktop",
