@@ -6,24 +6,26 @@ import UIKit
 /// App Review 5.1.2(i): before the first message goes to Chief, the person is told that
 /// what they write, attach or say goes to the AI services that run Chief on their Mac, and
 /// which companies those are (``ChiefAIProviders``, from the Mac's engine report), and agrees
-/// ("Agree and Send"). An agreement covers the services it named: when Chief's engine moves to
-/// another company (Codex after Claude, or an engine the phone cannot name), the next send asks
-/// again for that one. Chief's info page turns sharing off again (``ChiefSettingsView``); with it
-/// off, a send asks again.
+/// ("Agree and Send").
+///
+/// The question is asked once per installation of the app: one flag in this app's own
+/// UserDefaults, not per account, Mac, Chief or engine, and not in the Keychain. Signing out
+/// and in, another account, another Mac, another engine, a relaunch or an update never ask
+/// again; deleting the app removes the flag, so a reinstall asks again. Chief's info page
+/// turns sharing off (``ChiefSettingsView``); with it off, the next send asks again.
 ///
 /// Mock content (Debug, the mock account) sends nothing to any AI provider, so it counts
 /// as agreed unless a launch sets the key explicitly
 /// (`-cmuxMobile.chief.aiSharingConsent NO`, as the App Review gate's reviewer path does).
 public enum ChiefAIConsent {
-    /// Sharing on or off: on after an agreement, off after the info page's switch.
+    /// The install's one answer: YES after "Agree and Send" (or the info page's switch turned
+    /// on), NO after the switch turned off, absent until asked. Not an account preference
+    /// (`AppStore.isAccountPreference`), so sign-out leaves it.
     public static let key = "cmuxMobile.chief.aiSharingConsent"
-    /// What the agreements covered (``ChiefAIProviders/keys``). Absent beside a YES saved before
-    /// the question named the engine's own company: that question named Anthropic (Claude) and
-    /// OpenAI, so the YES still covers a Claude or Codex Chief (``legacyKeys``).
-    public static let providersKey = "cmuxMobile.chief.aiSharingProviders"
-    /// What a YES from the fixed question ("Anthropic (Claude) and OpenAI") agreed to.
-    static let legacyKeys: Set<String> = [ChiefAIProviders.Provider.anthropic.rawValue,
-                                          ChiefAIProviders.Provider.openai.rawValue]
+    /// What builds before the once-per-install answer recorded beside a YES: the companies
+    /// each agreement covered, so another engine asked again. Read by nothing now; a YES
+    /// stands whatever it lists, and the next answer removes it.
+    static let legacyProvidersKey = "cmuxMobile.chief.aiSharingProviders"
 
     /// The person's own answer in this process. It wins over what UserDefaults reads back:
     /// a launch argument (`-cmuxMobile.chief.aiSharingConsent NO`) sits in the argument
@@ -31,45 +33,33 @@ public enum ChiefAIConsent {
     /// the draft never went (the App Review gate's reviewer path, run 45334322455).
     /// Written and read on the main thread only (the alert's action, Chief's info toggle, the send gate).
     nonisolated(unsafe) private static var answered: Bool?
+    /// Where the answer lives: the app's own UserDefaults. Tests swap in a suite of their own,
+    /// to run the real sign-out and account switch over it.
+    nonisolated(unsafe) static var defaults: UserDefaults = .standard
 
-    /// Sharing is on (an agreement stands and was not turned off). The services it covers are
-    /// ``isGranted(for:)``'s question.
-    public static var isOn: Bool {
+    /// Whether a message may go to Chief without asking: this installation agreed and sharing
+    /// was not turned off since, whichever account, Mac or engine Chief is on now.
+    public static var isGranted: Bool {
         if let answered { return answered }
-        let defaults = UserDefaults.standard
+        // Mock content with no answer yet: nothing goes to any AI, nothing to ask.
         guard defaults.object(forKey: key) != nil else { return DeveloperOptions.mockContentEnabled }
         return defaults.bool(forKey: key)
     }
 
-    /// Whether a message may go to `providers` without asking: sharing is on and an agreement
-    /// covered each of them.
-    public static func isGranted(for providers: ChiefAIProviders) -> Bool {
-        guard isOn else { return false }
-        let defaults = UserDefaults.standard
-        // Mock content with no answer yet: nothing goes to any AI, nothing to ask.
-        if answered == nil, defaults.object(forKey: key) == nil { return true }
-        return providers.keys.isSubset(of: agreedKeys)
+    /// "Agree and Send", or sharing turned on in Chief's info.
+    public static func agree() {
+        record(true)
     }
 
-    /// The services the standing agreements covered.
-    static var agreedKeys: Set<String> {
-        guard let stored = UserDefaults.standard.stringArray(forKey: providersKey) else { return legacyKeys }
-        return Set(stored)
-    }
-
-    /// "Agree and Send", or sharing turned on in Chief's info: `providers` join what is agreed.
-    public static func agree(to providers: ChiefAIProviders) {
-        let before: Set<String> = isOn ? agreedKeys : []
-        answered = true
-        UserDefaults.standard.set(true, forKey: key)
-        UserDefaults.standard.set(before.union(providers.keys).sorted(), forKey: providersKey)
-    }
-
-    /// Sharing turned off in Chief's info: every agreement ends, and the next send asks again.
+    /// Sharing turned off in Chief's info: the next send asks again.
     public static func withdraw() {
-        answered = false
-        UserDefaults.standard.set(false, forKey: key)
-        UserDefaults.standard.set([String](), forKey: providersKey)
+        record(false)
+    }
+
+    private static func record(_ value: Bool) {
+        answered = value
+        defaults.set(value, forKey: key)
+        defaults.removeObject(forKey: legacyProvidersKey)
     }
 
     /// Tests: forget this process's answer, so UserDefaults decides again.
@@ -128,7 +118,7 @@ public enum ChiefAIConsent {
         let alert = UIAlertController(title: title, message: message(for: providers), preferredStyle: .alert)
         alert.view.accessibilityIdentifier = "chief.aiConsent"
         alert.addAction(UIAlertAction(title: agreeTitle, style: .default) { _ in
-            agree(to: providers)
+            agree()
             agreed()
         })
         alert.addAction(UIAlertAction(title: privacyTitle, style: .default) { _ in

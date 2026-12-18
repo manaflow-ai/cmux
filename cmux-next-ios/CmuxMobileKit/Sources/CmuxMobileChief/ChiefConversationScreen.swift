@@ -446,14 +446,14 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         // The conversation asks this before every send path (Send, Return, the effect
         // picker, voice, polls, Send Now); Not Now keeps the draft and sends nothing.
         // The question names the services of the engine Chief runs on (the Mac's engine
-        // report); an agreement covers those, so a move to another company asks again.
+        // report); it is asked once per installation of the app (``ChiefAIConsent``).
         // This Chief's outbox has no room for one more (``ChiefSendOutbox/refusal(messages:mediaBytes:)``):
         // the message stays in the field and the screen says why.
         conversation.onSendRefused = { [weak self] refusal in self?.holdRefusedMessage(refusal) }
         conversation.sendGate = { [weak self] retry in
             // The App Review demo Mac's Chief answers in the phone and shares nothing with any AI: no ask.
             guard let self, self.asksAIConsent, !(self.session.backend is ReviewDemoChiefBackend),
-                  !ChiefAIConsent.isGranted(for: self.session.aiProviders) else { return true }
+                  !ChiefAIConsent.isGranted else { return true }
             if self.presentedViewController == nil {
                 // Agreeing sends it, unless Chief can't take sends yet: then the draft stays.
                 self.present(ChiefAIConsent.alert(for: self.session.aiProviders) { [weak self] in
