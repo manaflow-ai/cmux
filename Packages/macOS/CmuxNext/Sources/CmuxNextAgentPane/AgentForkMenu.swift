@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 import CmuxNextActions
 
 /// Destination choices are secondary to the one-step Fork action on every surface.
