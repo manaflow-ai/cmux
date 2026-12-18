@@ -323,8 +323,14 @@ await requireBrowserLane("new-tab-to-chat-zero-blink-frames.test.ts", async () =
       // Sample frame-by-frame screenshots every ~60-100ms across Enter -> session/new (~600ms) -> settle.
       const targets = [40, 120, 240, 420, 560, 615, 660, 740, 900, 1150];
       for (let i = 0; i < targets.length; i += 1) {
-        const wait = targets[i]! - (performance.now() - tEnter);
-        if (wait > 0) await Bun.sleep(wait);
+        await page.waitForFunction(
+          (ms) => {
+            const state = (window as unknown as { __zeroBlink: { frames: { at: number }[] } }).__zeroBlink;
+            return state.frames.length > 0 && state.frames.at(-1)!.at >= ms;
+          },
+          targets[i]!,
+          { timeout: totalMs + 30_000 },
+        );
         const elapsed = Math.round(performance.now() - tEnter);
         await page.screenshot({
           path: path.join(captureDir, `t${String(i + 1).padStart(2, "0")}_${String(elapsed).padStart(4, "0")}ms.png`),
