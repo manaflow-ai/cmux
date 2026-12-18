@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50237567572",
+  "recorded_at": "2026-12-18T06:18:57Z",
+  "reason": "cmux-tui 77f532127997 changes the image's cmux-tui (pinned f63334f1178c)",
+  "dry_run": false,
+  "cmux_tui": "77f532127997d700caa4a2abc486f3cc7715acbe",
+  "fixes": [
+    {
+      "sha": "11fdcc88227ffc355b47e05cda7c92bd98df25c0",
+      "mergedAt": "2026-12-17T21:46:02-08:00",
+      "subject": "fix(acpmux): preserve reply segment and row for identical messageId across interleaved tool calls (#86441)"
+    },
+    {
+      "sha": "c40b9536bf81d57f35bdc08ff38557ca10fe13f5",
+      "mergedAt": "2026-12-17T21:35:08-08:00",
+      "subject": "fix: keep reintroduced Usage surface removed (#86246)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T06:18:57Z",
+    "snapshot_id": "sh-38015eebb1674c5fb0fe19f3a5facdd0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50237567572): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0cf5307b48381d5f30ffee28946224f0fd2db0c0",
+    "image": "cloud-native-auto-77f53212-50237567572-1",
+    "revision": "ci-50237567572-1",
+    "at": "2026-12-18T06:18:57Z"
+  },
+  "rolled_back": false
+}
