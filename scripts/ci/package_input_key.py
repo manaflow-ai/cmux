@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # this script's siblings, under `python3 -I` too
-from select_package_tests import GLOBAL_INPUTS, UNRELATED_PREFIXES, UNRELATED_SUFFIXES, input_prefixes, package_dirs, under
+from select_package_tests import GLOBAL_INPUTS, UNRELATED_PREFIXES, UNRELATED_SUFFIXES, dependency_reader, input_prefixes, package_dirs
 
 VERSION = 1
 
@@ -51,21 +51,41 @@ def package_keys(root: Path, packages: list[str], extras: list[str], revision: s
     if missing:
         raise SystemExit(f"package not found under Packages/*/: {', '.join(missing)}")
     entries = tree_entries(root, revision)
-    prefixes = {name: input_prefixes(root, name, dirs) for name in dirs}
-    known = set().union(*prefixes.values())
-    shared = sorted(
-        (path, oid) for path, oid in entries.items()
-        if any(under(path, global_input.rstrip("/") + "/") or path == global_input for global_input in GLOBAL_INPUTS)
-        or not (path.startswith("Packages/") or any(under(path, prefix) for prefix in known)
-                or path.startswith(UNRELATED_PREFIXES) or path.endswith(UNRELATED_SUFFIXES))
-    )
+    dependencies = dependency_reader(root)
+    # All packages classify known paths, including packages outside this selection.
+    owners: dict[str, list[str]] = {}
+    selected = set(packages)
+    for name in dirs:
+        for prefix in input_prefixes(root, name, dirs, dependencies=dependencies):
+            bucket = owners.setdefault(prefix.rstrip("/"), [])
+            if name in selected:
+                bucket.append(name)
+
+    global_paths = {path.rstrip("/") for path in GLOBAL_INPUTS}
+    inputs: dict[str, list[tuple[str, str]]] = {name: [] for name in packages}
+    shared = []
+    for path in sorted(entries):
+        # Include the path itself for gitlinks. Nested dependencies can reach
+        # the same file more than once, but the original union hashed it once.
+        row = (path, entries[path])
+        ancestor = path
+        targets: set[str] = set()
+        known = False
+        common = False
+        while ancestor:
+            if ancestor in owners:
+                known = True
+                targets.update(owners[ancestor])
+            if ancestor in global_paths:
+                common = True
+            ancestor = ancestor.rpartition("/")[0]
+        for name in targets:
+            inputs[name].append(row)
+        if common or not (known or path.startswith("Packages/")
+                          or path.startswith(UNRELATED_PREFIXES) or path.endswith(UNRELATED_SUFFIXES)):
+            shared.append(row)
     shared_key = digest(VERSION, sorted(extras), shared)
-    return {
-        name: digest(shared_key, name, sorted(
-            (path, oid) for path, oid in entries.items() if any(under(path, prefix) for prefix in prefixes[name])
-        ))
-        for name in packages
-    }
+    return {name: digest(shared_key, name, inputs[name]) for name in packages}
 
 
 def main(argv: list[str]) -> int:
