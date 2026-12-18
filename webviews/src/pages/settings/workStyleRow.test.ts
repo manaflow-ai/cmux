@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import "./testCatalog";
 import { menuChoices, pickMenuChoice } from "./editors/menuChoices";
 import { PHASE1_PAGES, PHASE1_TITLES } from "./phase1Overhaul";
 import { rowsByKey } from "./schema";
@@ -6,7 +7,7 @@ import type { SettingsStore } from "./store";
 
 // The first-run choice (Agents First or Terminal First, `tabs.newTabTemplate`) had no row in the Phase 1
 // layout, so a person could not find it in Settings after the first run. It is now General's first row,
-// Work style: GUI or Terminals.
+// Work style: Composer or Terminals.
 const KEY = "tabs.newTabTemplate";
 const row = rowsByKey.get(KEY)!;
 
@@ -16,11 +17,11 @@ describe("General > Workflow > Work style", () => {
     expect(PHASE1_TITLES[KEY]).toBe("Work style");
   });
 
-  test("shows GUI and Terminals", () => {
+  test("shows Composer and Terminals", () => {
     expect(menuChoices(row, "terminal")).toEqual({
       selected: "terminal",
       options: [
-        { value: "minimal", label: "GUI" },
+        { value: "minimal", label: "Composer" },
         { value: "terminal", label: "Terminals" },
       ],
     });
@@ -29,7 +30,7 @@ describe("General > Workflow > Work style", () => {
     }
   });
 
-  test("Terminals saves terminal, GUI clears the key", () => {
+  test("choosing Terminals saves the override and Composer clears it", () => {
     const calls: string[] = [];
     const store = {
       set: (key: string, value: unknown) => (calls.push(`set ${key} ${String(value)}`), Promise.resolve()),

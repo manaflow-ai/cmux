@@ -1832,6 +1832,11 @@ extension LiveCoordinator {
               session.workspaces.daemon != nil, !session.workspacesLost,
               let data = store.macData[macID], case .cache = data.source else { return }
         store.handleMacData(.received(count: data.count), macID: macID)
+        // The kept channel can make a complete cached list live again without publishing a new
+        // tree. Clear the read marker here too, otherwise Workspaces stays in its Updating… state
+        // until the Mac sends another change. A partial list keeps the marker because
+        // `listWhole` still sees `showsFirstRows`.
+        noteListReading(session, false)
     }
 
     /// A Mac's terminal tabs say it is offline once its link has been down
