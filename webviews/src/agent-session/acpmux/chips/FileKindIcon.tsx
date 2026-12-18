@@ -1,8 +1,8 @@
-// A file chip's icon by the file's language or kind (fileKindIcon.experiment.ts): defaults to
-// crisp brand-colored 14px inline language glyphs (`lang-brand`) with muted, monochrome, and
-// legacy generic arms available in the gallery.
+// A file chip's icon by the file's kind or language (fileKindIcon.experiment.ts): defaults to
+// generic typed icons (page, braces, terminal) while `experiments.fileLanguageIcons` (Settings >
+// Advanced > Experiments, off by default) switches live to crisp 14px brand-colored language glyphs.
 import { useContext } from "react";
-import { experimentArm } from "../../../experiments/experiment";
+import { useExperimentArm } from "../../../experiments/useExperimentArm";
 import { CodeBrackets, FileDoc, TerminalSquare } from "../conversation/icons";
 import { FileLangGlyph } from "./FileLangGlyph";
 import { fileKindIcon } from "./fileKindIcon.experiment";
@@ -10,7 +10,8 @@ import { FileKindIconArmContext, fileKind, fileLang, isLanguageIconArm } from ".
 
 export function FileKindIcon({ path, size = 16, className }: { path: string; size?: number; className?: string }) {
   const override = useContext(FileKindIconArmContext);
-  const arm = override ?? experimentArm(fileKindIcon);
+  const settingArm = useExperimentArm(fileKindIcon);
+  const arm = override ?? settingArm;
   if (isLanguageIconArm(arm)) {
     const kind = fileKind(path);
     const lang = fileLang(path);

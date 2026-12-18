@@ -1,10 +1,22 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { setExperimentSwitches } from "../../../experiments/switches";
 import { FileKindIcon } from "./FileKindIcon";
 import { FileKindIconArmContext, type LanguageIconArm } from "./fileKindIconModel";
 
+afterEach(() => setExperimentSwitches({}));
+
 describe("FileKindIcon", () => {
-  test("defaults to crisp 14px brand-colored language glyphs when no override is set", () => {
+  test("preserves the generic typed default arm while experiments.fileLanguageIcons is off", () => {
+    const html = renderToStaticMarkup(
+      <FileKindIcon path="/repo/crates/agent/src/agent_guidance.rs" className="cv-chip__icon" />,
+    );
+    expect(html).toContain("cv-file-kind--code");
+    expect(html).not.toContain("cv-file-lang");
+  });
+
+  test("switches to crisp 14px brand-colored language glyphs when experiments.fileLanguageIcons is enabled", () => {
+    setExperimentSwitches({ fileLanguageIcons: true });
     const html = renderToStaticMarkup(
       <FileKindIcon path="/repo/crates/agent/src/agent_guidance.rs" className="cv-chip__icon" />,
     );
@@ -13,16 +25,6 @@ describe("FileKindIcon", () => {
     expect(html).toContain("cv-file-lang--lang-brand");
     expect(html).toContain('width="14"');
     expect(html).toContain('height="14"');
-  });
-
-  test("preserves the generic typed arm when explicitly selected", () => {
-    const html = renderToStaticMarkup(
-      <FileKindIconArmContext.Provider value="typed">
-        <FileKindIcon path="/repo/crates/agent/src/agent_guidance.rs" />
-      </FileKindIconArmContext.Provider>,
-    );
-    expect(html).toContain("cv-file-kind--code");
-    expect(html).not.toContain("cv-file-lang");
   });
 
   for (const arm of ["lang-brand", "lang-muted", "lang-mono"] as const satisfies readonly LanguageIconArm[]) {
