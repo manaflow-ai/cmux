@@ -638,7 +638,7 @@ extension ChatNativeRowCell: UIContextMenuInteractionDelegate {
         guard let bubble = menuBubble,
               let snapshot = contentView.resizableSnapshotView(from: bubble, afterScreenUpdates: false, withCapInsets: .zero) else { return nil }
         let parameters = UIPreviewParameters()
-        parameters.visiblePath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: bubble.size), cornerRadius: 20)
+        parameters.visiblePath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: bubble.size), cornerRadius: CmuxMobileChatPresentation.standard.userBubbleRadius)
         parameters.backgroundColor = .clear
         let preview = UITargetedPreview(view: snapshot, parameters: parameters,
                                         target: UIPreviewTarget(container: contentView, center: CGPoint(x: bubble.midX, y: bubble.midY)))

@@ -160,7 +160,7 @@ struct ChatNativeLayout: @unchecked Sendable {
     }
 
     static func make(_ kind: MarkdownBlock.Kind, expanded: Bool, width: CGFloat, styles: NativeTextStyles, wrapCode: Bool) -> ChatNativeLayout? {
-        let body = styles.font(.body)
+        let body = styles.chatProse
         switch kind {
         case .paragraph(let source):
             if ChatInlineText.needsWeb(source) { return nil }
@@ -199,7 +199,7 @@ struct ChatNativeLayout: @unchecked Sendable {
     /// `MarkdownListView`: rows 8 pt apart, a marker column at least 14 pt wide (trailing
     /// aligned, on the first baseline), 8 pt to the text, 20 pt per depth plus 4.
     private static func listLayout(_ list: MarkdownList, width: CGFloat, styles: NativeTextStyles) -> ChatNativeLayout? {
-        let body = styles.font(.body)
+        let body = styles.chatProse
         var drawn = Drawn()
         var y: CGFloat = 0
         for (index, item) in list.items.enumerated() {

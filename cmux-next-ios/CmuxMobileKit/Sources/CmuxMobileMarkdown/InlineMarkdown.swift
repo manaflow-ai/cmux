@@ -98,11 +98,12 @@ public struct MarkdownFilePath: Equatable, Sendable {
 struct InlineText: View {
     let source: String
     var font: Font = .body
+    var lineSpacing: CGFloat = 5
 
     var body: some View {
         Text(InlineMarkdownCache.shared.attributed(source))
             .font(font)
-            .lineSpacing(5)
+            .lineSpacing(lineSpacing)
             .fixedSize(horizontal: false, vertical: true)
     }
 }

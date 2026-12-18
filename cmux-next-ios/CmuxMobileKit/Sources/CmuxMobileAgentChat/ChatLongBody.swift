@@ -29,7 +29,7 @@ struct ChatLongBody: View {
         // A notice short of the long fold draws whole; opened from its line (`NoticeFoldLine`, any notice
         // of more than one line) it draws whole too, with Show less to fold it back.
         if !folds || (level == 0 && !ChatLongFold.folds(text)) {
-            MarkdownView(markdown: text, margin: 0)
+            MarkdownView(markdown: text, margin: 0, chatStyle: true)
         } else {
             let shown = ChatLongFold.shown(text, level: level)
             VStack(alignment: .leading, spacing: 6) {
@@ -43,7 +43,7 @@ struct ChatLongBody: View {
                     // open's 60 to 80 ms frame. The card shows the chunk whole: Show more opens the next one.
                     ChatNativeMarkdownBody(text: shown.text, drawsCode: true)
                 } else {
-                    MarkdownView(markdown: shown.text, margin: 0)
+                    MarkdownView(markdown: shown.text, margin: 0, chatStyle: true)
                         .mask(alignment: .top) { Self.fade(on: level == 0 && !shown.endsInCode) }
                 }
                 foldRow(level: level, shown: shown)

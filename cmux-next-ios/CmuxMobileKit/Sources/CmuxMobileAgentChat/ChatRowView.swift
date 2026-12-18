@@ -245,7 +245,7 @@ struct MarkdownBlockRow: View {
     let block: MarkdownBlock
 
     var body: some View {
-        MarkdownBlockView(block: block, margin: 20)
+        MarkdownBlockView(block: block, margin: 20, chatStyle: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .textSelection(.enabled)
             .overlay {

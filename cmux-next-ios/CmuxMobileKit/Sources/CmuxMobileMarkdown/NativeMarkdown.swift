@@ -30,6 +30,20 @@ public struct NativeTextStyles: @unchecked Sendable {
         UIFont.monospacedSystemFont(ofSize: size, weight: weight)
     }
 
+    /// Chat prose and activity rows use the Mac transcript's fixed roles instead
+    /// of inheriting the larger screen `body` and `subheadline` styles.
+    public var chatProse: UIFont {
+        UIFontMetrics(forTextStyle: .body).scaledFont(for: UIFont.systemFont(ofSize: CmuxMobileChatPresentation.standard.proseFontSize), compatibleWith: traits)
+    }
+
+    public var chatActivity: UIFont {
+        UIFontMetrics(forTextStyle: .body).scaledFont(for: UIFont.systemFont(ofSize: CmuxMobileChatPresentation.standard.activityFontSize), compatibleWith: traits)
+    }
+
+    public var chatCode: UIFont {
+        UIFontMetrics(forTextStyle: .footnote).scaledFont(for: UIFont.monospacedSystemFont(ofSize: CmuxMobileChatPresentation.standard.codeFontSize, weight: .regular), compatibleWith: traits)
+    }
+
     /// A `@ScaledMetric` value: `value` at the default size, scaled like `style`.
     public func scaled(_ value: CGFloat, relativeTo style: UIFont.TextStyle) -> CGFloat {
         UIFontMetrics(forTextStyle: style).scaledValue(for: value, compatibleWith: traits)
@@ -119,10 +133,10 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
     /// of about this length, each placed where its lines are in the whole run (the chat's long agent messages:
     /// one label of 9,000 pt was drawn whole, on screen or not, the frame it came into view).
     public static func make(markdown: String, width: CGFloat, styles: NativeTextStyles,
-                            lineSpacing: CGFloat? = nil, pieceLength: Int? = nil) -> NativeMarkdownLayout {
+                            lineSpacing: CGFloat? = nil, pieceLength: Int? = nil, chat: Bool = false) -> NativeMarkdownLayout {
         let document = MarkdownDocument(parsing: markdown)
         if document.needsWebRenderer { return NativeMarkdownLayout(blocks: [], height: 0, needsWeb: true) }
-        var builder = Builder(width: width, styles: styles)
+        var builder = Builder(width: width, styles: styles, chat: chat)
         builder.lineSpacing = lineSpacing
         builder.pieceLength = pieceLength
         for block in document.blocks { builder.add(block.kind) }
@@ -132,9 +146,9 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
     /// `make` for blocks already parsed: a run of a document's blocks laid out alone (the chat draws its code
     /// blocks as its own card between such runs, `ChatNativeMarkdownBody`).
     public static func make(blocks: [MarkdownBlock.Kind], width: CGFloat, styles: NativeTextStyles,
-                            lineSpacing: CGFloat? = nil, pieceLength: Int? = nil) -> NativeMarkdownLayout {
+                            lineSpacing: CGFloat? = nil, pieceLength: Int? = nil, chat: Bool = false) -> NativeMarkdownLayout {
         if blocks.contains(where: \.needsWebRenderer) { return NativeMarkdownLayout(blocks: [], height: 0, needsWeb: true) }
-        var builder = Builder(width: width, styles: styles)
+        var builder = Builder(width: width, styles: styles, chat: chat)
         builder.lineSpacing = lineSpacing
         builder.pieceLength = pieceLength
         for kind in blocks { builder.add(kind) }
@@ -168,13 +182,15 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
         var lineSpacing: CGFloat?
         /// `make`'s `pieceLength`: nil keeps a run in one label.
         var pieceLength: Int?
+        let chat: Bool
 
-        init(width: CGFloat, styles: NativeTextStyles) {
+        init(width: CGFloat, styles: NativeTextStyles, chat: Bool = false) {
             self.width = width
             self.styles = styles
+            self.chat = chat
         }
 
-        var body: UIFont { styles.font(.body) }
+        var body: UIFont { chat ? styles.chatProse : styles.font(.body) }
         var lineHeight: CGFloat { lineHeight(of: body) }
         /// A text line's pitch in `font`: markdown.css's 1.6, or the font's height plus `lineSpacing`.
         func lineHeight(of font: UIFont) -> CGFloat {

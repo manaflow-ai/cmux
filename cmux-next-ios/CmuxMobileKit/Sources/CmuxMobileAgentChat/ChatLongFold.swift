@@ -1,3 +1,4 @@
+import CmuxMobileDesign
 import Foundation
 
 /// A long message body in the transcript opens folded: its first lines, the last of them fading, and a
@@ -19,7 +20,7 @@ enum ChatLongFold {
     static let foldBytes = 1_400
     static let foldLines = 16
     /// The preview: at most this many lines and bytes of the head.
-    static let previewLines = 10
+    static var previewLines: Int { CmuxMobileChatPresentation.standard.messagePreviewVisibleLines }
     static let previewBytes = 900
     /// Each Show more opens about this much more.
     static let chunkBytes = 8_000

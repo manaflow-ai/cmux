@@ -29,8 +29,8 @@ struct ChatNativeWidgets {
             return attachments.isEmpty && NextStepAsk.replyQuote(text) == nil ? prompt(text, id: id, expanded: expanded) : nil
         case .thought(_, let isLive):
             guard !isLive, case .thought(let words, _) = kind else { return nil }
-            return header(symbol: "brain", symbolColor: .secondaryLabel, title: "Thought",
-                          key: DisclosureContent.opens(thought: words) ? "thought-\(id)" : nil)
+            return header(symbol: "brain", symbolColor: .secondaryLabel, title: CmuxMobileChatPresentation.thoughtPreview(words),
+                          key: CmuxMobileChatPresentation.thoughtOpens(words) ? "thought-\(id)" : nil)
         case .tool(let call):
             // A call that returned images shows one at its edge: its SwiftUI row draws it.
             return call.isRunning || call.hasImages ? nil : tool(call)
@@ -54,7 +54,7 @@ struct ChatNativeWidgets {
     /// it when the answer follows. Open or closed it keeps one height, so it stays native.
     private func worked(_ line: MacTurnFold.Line) -> Layout {
         var drawn = Drawn()
-        let font = styles.font(.subheadline)
+        let font = styles.chatActivity
         let label = text(line.label, font, .secondaryLabel, lineBreak: .byWordWrapping)
         let chevron: Layout.Symbol? = line.empty ? nil : {
             let font = fixed(11, weight: .semibold)
@@ -124,8 +124,9 @@ struct ChatNativeWidgets {
     /// twenty lines it folds (`PromptFold`): those lines, the last faded, and Show more in the
     /// bubble's bottom; opened (`expanded`), all of it and Show less.
     private func prompt(_ prompt: String, id: String, expanded: Bool) -> Layout {
-        let attributed = text(prompt, styles.font(.body), .cmuxMobileChatBubbleText, lineBreak: .byWordWrapping, lineSpacing: 4)
-        let maxText = UserBubble.maxWidth(in: width) - 32
+        let bubble = CmuxMobileChatPresentation.standard
+        let attributed = text(prompt, styles.chatProse, .cmuxMobileChatBubbleText, lineBreak: .byWordWrapping, lineSpacing: max(0, bubble.proseLineHeight - styles.chatProse.lineHeight))
+        let maxText = UserBubble.maxWidth(in: width) - 2 * bubble.userBubblePaddingHorizontal
         let cut = PromptFold.cut(attributed, width: maxText)
         let shown = cut.map { expanded ? attributed : PromptFold.folded(attributed, at: $0, width: maxText) } ?? attributed
         // The height UILabel draws: n lines 4 pt apart, a fallback font's taller line (emoji, CJK in
@@ -137,23 +138,23 @@ struct ChatNativeWidgets {
         // The Show more row takes the bubble's bottom padding as its own (`.cv-user__bubble > .cv-user__more`).
         let more = cut == nil ? 0 : PromptFold.rowHeight
         let textWidth = cut == nil ? min(measured.width, maxText) : maxText
-        let bubble = CGSize(width: textWidth + 32, height: textHeight + 22 + more)
-        let x = width - bubble.width
+        let bubbleSize = CGSize(width: textWidth + 2 * bubble.userBubblePaddingHorizontal, height: textHeight + 2 * bubble.userBubblePaddingVertical + more)
+        let x = width - bubbleSize.width
         var drawn = Drawn()
-        drawn.boxes.append(.init(frame: CGRect(x: x, y: 0, width: bubble.width, height: bubble.height), fill: .cmuxMobileChatBubble, radius: 20))
-        drawn.texts.append(.init(text: shown, frame: CGRect(x: x + 16, y: 11, width: bubble.width - 32, height: textHeight)))
+        drawn.boxes.append(.init(frame: CGRect(x: x, y: 0, width: bubbleSize.width, height: bubbleSize.height), fill: .cmuxMobileChatBubble, radius: bubble.userBubbleRadius))
+        drawn.texts.append(.init(text: shown, frame: CGRect(x: x + bubble.userBubblePaddingHorizontal, y: bubble.userBubblePaddingVertical, width: bubbleSize.width - 2 * bubble.userBubblePaddingHorizontal, height: textHeight)))
         if cut != nil {
             let words = PromptFold.label(open: expanded)
-            let label = text(words, styles.font(.subheadline), .secondaryLabel)
+            let label = text(words, styles.chatActivity, .secondaryLabel)
             let labelSize = size(label)
-            let rowY = 11 + textHeight + 4
-            drawn.texts.append(.init(text: label, frame: CGRect(x: x + 16, y: rowY + (20 - labelSize.height) / 2,
+            let rowY = bubble.userBubblePaddingVertical + textHeight + 4
+            drawn.texts.append(.init(text: label, frame: CGRect(x: x + bubble.userBubblePaddingHorizontal, y: rowY + (20 - labelSize.height) / 2,
                                                          width: labelSize.width, height: labelSize.height)))
             // The row is the bubble's whole bottom, down through its padding.
-            drawn.hits.append(.init(frame: CGRect(x: x, y: rowY - 4, width: bubble.width, height: bubble.height - rowY + 4),
+            drawn.hits.append(.init(frame: CGRect(x: x, y: rowY - 4, width: bubbleSize.width, height: bubbleSize.height - rowY + 4),
                                     hit: .toggle(PromptFold.key(rowID: id)), label: words, isDisclosure: !expanded))
         }
-        return Layout(content: .drawn(drawn), height: bubble.height)
+        return Layout(content: .drawn(drawn), height: bubbleSize.height)
     }
 
     // MARK: Tool rows
@@ -164,7 +165,7 @@ struct ChatNativeWidgets {
     /// width stays out of the title's, so the title wraps the same either way.
     private func header(symbol: String, symbolColor: UIColor, title: String, key: String?) -> Layout {
         var drawn = Drawn()
-        let font = styles.font(.subheadline)
+        let font = styles.chatActivity
         let titleText = text(title, font, .secondaryLabel, lineBreak: .byWordWrapping)
         let chevron = chevronSymbol()
         let avail = width - 18 - 8 - 4 - chevron.frame.width
@@ -198,7 +199,7 @@ struct ChatNativeWidgets {
     /// (commands) or middle (paths), a failed exit code, the chevron.
     private func tool(_ call: ACPToolCall) -> Layout {
         var drawn = Drawn()
-        let font = styles.font(.subheadline)
+        let font = styles.chatActivity
         let (verb, object) = wording.verb(call)
         let verbText = text(verb, font, .secondaryLabel, lineBreak: .byWordWrapping)
         let chevron = chevronSymbol()
@@ -242,7 +243,7 @@ struct ChatNativeWidgets {
     private func group(_ calls: [ACPToolCall]) -> Layout {
         var drawn = Drawn()
         let failed = calls.contains(where: \.isFailed)
-        let font = styles.font(.subheadline)
+        let font = styles.chatActivity
         let summary = text(MacToolRun.label(calls), font, .secondaryLabel, lineBreak: .byWordWrapping)
         let chevron = chevronSymbol()
         var duration: NSAttributedString?
@@ -278,13 +279,13 @@ struct ChatNativeWidgets {
 
     // MARK: Diff snippet
 
-    /// `DiffSnippet`: one card per file, a 44 pt header that opens the diff, the first 12
+    /// `DiffSnippet`: one card per file, a 44 pt header that opens the diff, the first 8
     /// changed lines (400 once shown in full) in a sideways scroll area, "Show N more lines".
     private func snippet(_ call: ACPToolCall, files: [ChatDiffCache.EditPreview], expanded: Bool) -> Layout {
         var drawn = Drawn()
         var y: CGFloat = 0
         let footnote = styles.font(.footnote)
-        let codeSize = styles.scaled(13, relativeTo: .footnote)
+        let codeSize = styles.scaled(CmuxMobileChatPresentation.standard.codeFontSize, relativeTo: .body)
         let mono = UIFont.monospacedSystemFont(ofSize: codeSize, weight: .regular)
         for (index, edit) in files.enumerated() {
             if index > 0 { y += 8 }
@@ -342,7 +343,7 @@ struct ChatNativeWidgets {
                 drawn.hits.append(.init(frame: CGRect(x: 0, y: y, width: width, height: 44), hit: .toggle("diff-\(call.id)"), label: more.string))
                 y += 44 + 2
             }
-            drawn.boxes.append(.init(frame: CGRect(x: 0, y: top, width: width, height: y - top), fill: .cmuxMobileCodeBackground, radius: 20, bordered: true))
+            drawn.boxes.append(.init(frame: CGRect(x: 0, y: top, width: width, height: y - top), fill: .cmuxMobileCodeBackground, radius: CmuxMobileChatPresentation.standard.cardRadius, bordered: true))
         }
         return Layout(content: .drawn(drawn), height: y)
     }
@@ -352,7 +353,7 @@ struct ChatNativeWidgets {
     /// `EditedFilesCard`: "N files changed +a −d … Review ›" over one row per file.
     private func editedFiles(_ changes: DiffChangeSet) -> Layout {
         var drawn = Drawn()
-        let subheadline = styles.font(.subheadline)
+        let subheadline = styles.chatActivity
         let semibold = UIFont.systemFont(ofSize: subheadline.pointSize, weight: .semibold)
         let mid: CGFloat = 24
         placeSymbol(&drawn, "plus.forwardslash.minus", fixed(14), .label, x: 16, width: symbolSize("plus.forwardslash.minus", fixed(14)).width, midY: mid)
@@ -403,7 +404,7 @@ struct ChatNativeWidgets {
                                     label: "\(file.fileName), \(file.additions) additions, \(file.deletions) deletions", file: fileIndex))
             y += 44
         }
-        drawn.boxes.insert(.init(frame: CGRect(x: 0, y: 0, width: width, height: y), fill: .cmuxMobileCard, radius: 20), at: 0)
+        drawn.boxes.insert(.init(frame: CGRect(x: 0, y: 0, width: width, height: y), fill: .cmuxMobileCard, radius: CmuxMobileChatPresentation.standard.cardRadius), at: 0)
         return Layout(content: .drawn(drawn), height: y)
     }
 
