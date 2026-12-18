@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextDesign
 import Observation
 
 extension NotificationCenterService {
@@ -21,23 +22,21 @@ extension NotificationCenterService {
             for await _ in ObservationStream({ [weak self] in self?.viewedFacts(store) ?? ViewedTabsFacts(revision: 0, tabs: []) }) {
                 guard let self else { return }
                 // A tab a strip press is moving is focused, not looked at (`viewHolds`).
-                let all = self.viewedTabs(store)
-                let viewed = self.unheld(all)
+                let all = self.viewedTabs(store), viewed = self.unheld(all)
                 for tab in viewed { self.interacted(.focus, tab: tab) }
-                self.clearTabMarks(entering: viewed, held: Set(all.map(\.id)).subtracting(viewed.map(\.id)))
+                self.clearTabMarks(entering: viewed, heldKeys: Set(all.filter { self.viewHolds.contains($0.id) }.map(self.highlightKey(for:))))
             }
         }
     }
 
-    /// Clears the manual mark (Mark Tab Unread, `TabUnreadMark`) of each tab
-    /// that came into view since the last pass. A tab marked while viewed
-    /// keeps the mark until it is viewed again. A `held` tab counts as in view
-    /// all along: its move brought it no look, so it keeps its mark.
-    func clearTabMarks(entering viewed: [TabModel], held: Set<String> = []) {
-        let entered = Set(TabUnreadMark.entered(viewed.map(\.id), previous: viewedTabIDs.union(held)))
-        viewedTabIDs = Set(viewed.map(\.id)).union(held)
-        for tab in viewed where tab.markedUnread && entered.contains(tab.id) {
+    /// Clears the manual mark (``TabUnreadMark``) of each tab that came into view from another tab when dismissal clears
+    /// on focus. ``ViewedTabMarks`` keeps a key across a short focus loss; a held (moved) tab counts as in view all along.
+    func clearTabMarks(entering viewed: [TabModel], heldKeys: Set<HighlightKey> = []) {
+        let entered = viewedTabMarks.advance(viewed: viewed.map { highlightKey(for: $0) }, held: heldKeys)
+        guard !entered.isEmpty, preferences.dismissal == .focus else { return }
+        for tab in viewed where tab.markedUnread && entered.contains(highlightKey(for: tab)) {
             guard let daemon = owner(of: tab) else { continue }
+            if DesignSettings.shared.attention.flashesOnEntry(.focus) { entryReads.insert(tab.id) }
             try? TabUnreadMark.set(false, tab: tab, daemon: daemon)
         }
     }

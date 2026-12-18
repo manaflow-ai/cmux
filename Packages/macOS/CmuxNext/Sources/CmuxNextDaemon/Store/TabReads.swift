@@ -29,6 +29,24 @@ import Foundation
     /// reused numbers made look the same, neither absorbs it nor rolls it back.
     private var sending: [String: String] = [:]
 
+    private struct MarkedUnreadDriver {
+        var alive: @MainActor () -> Bool
+        var current: @MainActor () -> Bool
+        var write: @MainActor (Bool) async throws -> Void
+    }
+
+    private struct MarkedUnreadSlot {
+        let token: UInt64
+        weak var tab: TabModel?
+        let task: Task<Void, Never>
+        var driver: MarkedUnreadDriver
+    }
+
+    /// Active serialized `markedUnread` write loop per live `TabModel` instance, so rapid toggles
+    /// send in order and never race out-of-order RPCs to the daemon.
+    private var markedUnreadSlots: [ObjectIdentifier: MarkedUnreadSlot] = [:]
+    private var nextMarkedUnreadSlotToken: UInt64 = 0
+
     public init() {}
 
     /// Sends `attempt` until it is answered while `stands()` holds; `refused` gets the daemon's refusal, `answered`
@@ -89,15 +107,90 @@ import Foundation
         }
     }
 
+    /// Sets or clears `tab`'s Mark as Unread through one serialized writer per tab: shown at once,
+    /// sent in order until answered, and rolled back only on a refusal or daemon change. A newer
+    /// toggle while a write is in flight supersedes it without spawning a concurrent RPC.
+    @discardableResult
+    public func setMarkedUnread(_ marked: Bool, of tab: TabModel, alive: @escaping @MainActor () -> Bool = { true },
+                                current: @escaping @MainActor () -> Bool = { true },
+                                _ write: @escaping @MainActor (Bool) async throws -> Void) -> Task<Void, Never> {
+        let key = ObjectIdentifier(tab)
+        let seq = tab.expectMarkedUnread(marked)
+        tab.beginMarkedUnreadWrite(seq: seq)
+        let driver = MarkedUnreadDriver(alive: alive, current: current, write: write)
+        if var existing = markedUnreadSlots[key], existing.tab === tab {
+            existing.driver = driver
+            markedUnreadSlots[key] = existing
+            return existing.task
+        }
+        nextMarkedUnreadSlotToken &+= 1
+        let token = nextMarkedUnreadSlotToken
+        let pause = pause
+        // task-owner: markedUnreadSlots[key]; ends once the latest pending write settles, refuses, or leaves the daemon
+        let task = Task { @MainActor [weak self, weak tab] in
+            var settled = false
+            defer {
+                if self?.markedUnreadSlots[key]?.token == token {
+                    self?.markedUnreadSlots[key] = nil
+                    tab?.endMarkedUnreadWrites()
+                }
+                if !settled, let tab, let pending = tab.currentPendingMarkedUnread {
+                    tab.dropExpectedMarkedUnread(pending.marked, seq: pending.seq)
+                }
+            }
+            while let self, let tab, let pending = tab.currentPendingMarkedUnread,
+                  let slot = self.markedUnreadSlots[key], slot.token == token, !Task.isCancelled {
+                var backoff = Backoff(initial: .milliseconds(250), maximum: .seconds(5), jitter: 0.1)
+                while tab.currentPendingMarkedUnread?.seq == pending.seq, !Task.isCancelled {
+                    let activeDriver = self.markedUnreadSlots[key]?.driver ?? slot.driver
+                    guard activeDriver.alive(), activeDriver.current() else {
+                        tab.dropExpectedMarkedUnread(pending.marked, seq: pending.seq)
+                        settled = true
+                        return
+                    }
+                    do {
+                        tab.noteMarkedUnreadSending(pending.marked)
+                        defer { if tab.currentPendingMarkedUnread?.seq != pending.seq { tab.noteMarkedUnreadSending(nil) } }
+                        try await activeDriver.write(pending.marked)
+                        let afterDriver = self.markedUnreadSlots[key]?.driver ?? activeDriver
+                        guard afterDriver.alive(), afterDriver.current() else {
+                            if tab.currentPendingMarkedUnread?.seq == pending.seq {
+                                tab.dropExpectedMarkedUnread(pending.marked, seq: pending.seq)
+                                settled = true
+                                return
+                            }
+                            break
+                        }
+                        if tab.currentPendingMarkedUnread?.seq == pending.seq {
+                            tab.finishMarkedUnreadWrite(seq: pending.seq)
+                            settled = true
+                            return
+                        }
+                        break
+                    } catch where PersonalWriteLedger.isUnanswered(error) {
+                        await pause(&backoff)
+                    } catch {
+                        tab.dropExpectedMarkedUnread(pending.marked, seq: pending.seq)
+                        if tab.currentPendingMarkedUnread == nil {
+                            settled = true
+                            return
+                        }
+                        break
+                    }
+                }
+            }
+        }
+        markedUnreadSlots[key] = MarkedUnreadSlot(token: token, tab: tab, task: task, driver: driver)
+        return task
+    }
+
     /// Clears `tab`'s Mark as Unread the same way: shown read at once, `write` goes until answered, and only the
     /// daemon's refusal rolls it back. The record's echo of the clear ends it.
     @discardableResult
     public func clearMarkedUnread(of tab: TabModel, alive: @escaping @MainActor () -> Bool = { true },
                                   current: @escaping @MainActor () -> Bool = { true },
                                   _ write: @escaping @MainActor () async throws -> Void) -> Task<Void, Never> {
-        tab.expectMarkedUnread(false)
-        return send(stands: { tab.expectsMarkedUnread(false) }, current: { alive() && current() },
-                    refused: { _ in tab.dropExpectedMarkedUnread(false) }, write)
+        setMarkedUnread(false, of: tab, alive: alive, current: current) { _ in try await write() }
     }
 
     /// Clears the agent's mark `request` on `tab` (already shown cleared, ``TabModel/expectAttentionClear()``) the same
