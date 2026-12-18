@@ -34,11 +34,11 @@ public struct AgentSessionSummary: Hashable, Sendable, Identifiable {
     /// The harness `harness` (an acpmux harness id) as people name it.
     public static func displayName(harness: String) -> String {
         switch harness.lowercased() {
-        case "claude": "Claude"
-        case "claude-cr": "Claude (CodeRouter)"
-        case "codex": "Codex"
-        case "opencode": "OpenCode"
-        case "": "Agent"
+        case "claude": return "Claude"
+        case "claude-cr": return "Claude (CodeRouter)"
+        case "codex": return "Codex"
+        case "opencode": return "OpenCode"
+        case "": return "Agent"
         default:
             if let brand = AgentBrandCatalog.brand(for: harness),
                let name = AgentBrandCatalog.agents.first(where: { $0.brand == brand })?.name {
