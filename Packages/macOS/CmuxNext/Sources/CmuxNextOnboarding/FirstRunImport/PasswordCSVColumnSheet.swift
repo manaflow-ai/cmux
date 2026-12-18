@@ -1,7 +1,7 @@
 import AppKit
-import CmuxNextBrowserImport
+package import CmuxNextBrowserImport
 import CmuxNextDesign
-import Foundation
+package import Foundation
 
 /// The column sheet (cx-d0d.65): a password CSV whose header names no website
 /// or password column that cmux knows. The person matches the website,
@@ -9,27 +9,29 @@ import Foundation
 /// names and the row count only, never a value (``PasswordCSVHeader`` refuses
 /// a first row that looks like a sign-in).
 @MainActor
-enum PasswordCSVColumnSheet {
+package enum PasswordCSVColumnSheet {
     private static let url = "url", username = "username", password = "password", none = "none"
 
     /// The person's match, or nil when they cancelled.
-    static func choose(_ header: PasswordCSVHeader, fileName: String) async -> PasswordCSVColumns? {
+    package static func choose(_ header: PasswordCSVHeader, fileName: String, bundle: Bundle) async -> PasswordCSVColumns? {
+        let strings = PasswordCSVColumnStrings(bundle: bundle)
+        let guide = PasswordCSVGuideStrings(bundle: bundle)
         let options = header.names.enumerated().map { index, name in
-            CmuxDialogOption(label: name.isEmpty ? PasswordCSVColumnStrings.unnamed(index + 1) : name, value: String(index))
+            CmuxDialogOption(label: name.isEmpty ? strings.unnamed(index + 1) : name, value: String(index))
         }
         let guess = guess(header.names)
         let spec = CmuxDialogSpec(usesTransientMaterial: true,
-            title: PasswordCSVColumnStrings.title,
-            lines: [PasswordCSVColumnStrings.message(fileName, rows: header.rows)],
+            title: strings.title,
+            lines: [strings.message(fileName, rows: header.rows)],
             fields: [
-                .choice(id: url, label: PasswordCSVColumnStrings.website, options: options, selected: String(guess.url)),
-                .choice(id: username, label: PasswordCSVColumnStrings.username,
-                        options: [CmuxDialogOption(label: PasswordCSVColumnStrings.none, value: none)] + options,
+                .choice(id: url, label: strings.website, options: options, selected: String(guess.url)),
+                .choice(id: username, label: strings.username,
+                        options: [CmuxDialogOption(label: strings.none, value: none)] + options,
                         selected: guess.username.map(String.init) ?? none),
-                .choice(id: password, label: PasswordCSVColumnStrings.password, options: options, selected: String(guess.password)),
+                .choice(id: password, label: strings.password, options: options, selected: String(guess.password)),
             ],
-            buttons: [CmuxDialogButton(id: "cancel", title: PasswordCSVGuideStrings.cancel, role: .cancel),
-                      CmuxDialogButton(id: "import", title: PasswordCSVColumnStrings.importTitle, role: .default)],
+            buttons: [CmuxDialogButton(id: "cancel", title: guide.cancel, role: .cancel),
+                      CmuxDialogButton(id: "import", title: strings.importTitle, role: .default)],
             identifier: "cmux.dialog.passwordCSV.columns")
         let scope: CmuxDialogScope = (NSApp.mainWindow ?? NSApp.keyWindow).map { .window($0) } ?? .app
         let answer = await CmuxDialogCenter.shared.present(spec, in: scope)
@@ -54,23 +56,25 @@ enum PasswordCSVColumnSheet {
 }
 
 /// Strings of the column sheet (table Passwords).
-nonisolated enum PasswordCSVColumnStrings {
-    private static func t(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, table: "Passwords", bundle: .module.inAppLanguage)
+nonisolated private struct PasswordCSVColumnStrings {
+    let bundle: Bundle
+
+    private func t(_ key: StaticString, _ value: String.LocalizationValue) -> String {
+        String(localized: key, defaultValue: value, table: "Passwords", bundle: bundle)
     }
 
-    static var title: String { t("passwords.csv.columns.title", "Match the Columns") }
-    static func message(_ file: String, rows: Int) -> String {
+    var title: String { t("passwords.csv.columns.title", "Match the Columns") }
+    func message(_ file: String, rows: Int) -> String {
         String(format: t("passwords.csv.columns.message",
                          "cmux doesn’t know the columns of “%1$@” (rows: %2$lld). Choose the column that holds each part."),
                file, rows)
     }
-    static var website: String { t("passwords.csv.columns.website", "Website:") }
-    static var username: String { t("passwords.csv.columns.username", "Username:") }
-    static var password: String { t("passwords.csv.columns.password", "Password:") }
-    static var none: String { t("passwords.csv.columns.none", "None") }
-    static var importTitle: String { t("passwords.csv.columns.import", "Import") }
-    static func unnamed(_ number: Int) -> String {
+    var website: String { t("passwords.csv.columns.website", "Website:") }
+    var username: String { t("passwords.csv.columns.username", "Username:") }
+    var password: String { t("passwords.csv.columns.password", "Password:") }
+    var none: String { t("passwords.csv.columns.none", "None") }
+    var importTitle: String { t("passwords.csv.columns.import", "Import") }
+    func unnamed(_ number: Int) -> String {
         String(format: t("passwords.csv.columns.unnamed", "Column %lld"), number)
     }
 }

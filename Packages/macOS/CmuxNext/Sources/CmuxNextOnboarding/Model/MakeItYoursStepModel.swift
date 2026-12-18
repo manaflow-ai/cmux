@@ -172,6 +172,7 @@ public final class MakeItYoursStepModel {
     public private(set) var setupShelf = false
 
     @ObservationIgnored public let source: (any FirstRunChoicesSource)?
+    @ObservationIgnored private var supplementalBackgrounds: [FirstRunBackground] = []
     @ObservationIgnored private var read: Task<Void, Never>?
     @ObservationIgnored private var refresh: Task<Void, Never>?
 
@@ -207,7 +208,24 @@ public final class MakeItYoursStepModel {
             let found = await source.backgrounds()
             guard let self, !Task.isCancelled else { return }
             backgrounds = found
+            mergeSupplementalBackgrounds()
             loaded = true
+        }
+    }
+
+    /// Registers extra selectable backgrounds (such as living Metal shaders in Setup Modal) so
+    /// they remain merged into `backgrounds` regardless of load order.
+    public func setSupplementalBackgrounds(_ extra: [FirstRunBackground]) {
+        supplementalBackgrounds = extra
+        mergeSupplementalBackgrounds()
+    }
+
+    private func mergeSupplementalBackgrounds() {
+        guard !supplementalBackgrounds.isEmpty else { return }
+        let existing = Set(backgrounds.map(\.id))
+        let additions = supplementalBackgrounds.filter { !existing.contains($0.id) }
+        if !additions.isEmpty {
+            backgrounds.append(contentsOf: additions)
         }
     }
 
