@@ -1,5 +1,5 @@
-// l10n-allow-file: harness mode names and descriptions appear exactly as each harness's own app shows them (like model names), never reworded by cmux. Menu headings and the Recommended badge are pane strings (Localizable.xcstrings).
-// The mode menu lists the harness's OWN modes, labels, descriptions and order (Leo 2026-10-21: "WHY ARE YOU HALLUCINATING THINGS?"). acpmux and the Codex bridge report mode ids; unlisted harnesses show what they report.
+// l10n-allow-file: harness mode names and descriptions stay concise English mode labels (like model names). Menu headings and badges (Recommended, Default) are pane strings (Localizable.xcstrings).
+// The mode menu lists each harness's real enforced ACP / bridge modes in a consistent strict-to-permissive trust ladder with distinct progressive icons; unlisted harnesses show what they report.
 
 import type { StringKey } from "./i18n";
 import { OPEN_CODE_ASK, OPEN_CODE_FULL } from "./openCodePolicy";
@@ -21,7 +21,7 @@ export const OPENCODE_ACCESS_ROWS: readonly HarnessModeRow[] = [
   },
 ];
 
-export type ModeIconName = "hand" | "terminal-shield" | "shield-alert";
+export type ModeIconName = "eye" | "lock" | "file-edit" | "hand" | "terminal-shield" | "shield-check" | "shield-alert";
 
 export type HarnessModeRow = {
   /** Mode id reported over ACP (`availableModes[].id`). */
@@ -30,36 +30,87 @@ export type HarnessModeRow = {
   description: string;
   /** The harness marks this mode as its recommended one. */
   recommended?: boolean;
-  /** The row's icon as the harness's menu draws it; none means no icon column. */
+  /** Optional subtle badge shown beside the mode title (e.g. Recommended, Default). */
+  badge?: StringKey;
+  /** Semantic progressive-trust icon for the menu row and trigger chip. */
   icon?: ModeIconName;
 };
 
 export type HarnessModeMenu = {
   /** Menu heading, a pane string. `undefined` uses the picker's own "Mode" label. */
   heading?: StringKey;
-  /** Rows show number keys 1 to 9, as Claude Code's mode menu does. */
+  /** Rows show number keys 1 to 9 beside the trailing check column. */
   numbered: boolean;
   rows: readonly HarnessModeRow[];
   /** Ids only acpmux or a bridge adds: shown only while current. */
   hidden: readonly string[];
   /** Mode skipping every approval (acpmux `FULL_ACCESS_MODES`, hub/start_mode.rs): where acpmux starts a chat when none was chosen. */
-  highest: string;
+  highest?: string;
   /** Mode a Cloud-machine chat starts in when it asks: a start level that asks, or a machine held to the remote `ask` policy (team machine, phone), uses the asking mode (acpmux `web_modes.rs`: Claude's `ASKING_MODES` first row, Codex bridge's `BRIDGE_ASKING_MODES`). The person's own machine uses [`cloudStartMode`].
-   *  `name` labels a mode the menu does not list (the bridge's `ask`). */
-  remoteStart: { id: string; name?: string };
+   *  `name` labels a mode the menu does not list. */
+  remoteStart?: { id: string; name?: string };
   /** One more mode a Cloud start may be picked into besides the asking and highest ones (Claude Code's Auto). A new Cloud chat with no pick starts in the highest mode (cmux-tui agent_session_start_auto.rs `cloud_default_mode`). */
   cloudPickable?: string;
 };
 
-/** Claude Code's Mode menu: five permission modes (`--permission-mode` ids), in its order. */
+/** Antigravity's trust ladder: four real ACP/stand-in permission levels ordered strict to permissive. */
+const ANTIGRAVITY: HarnessModeMenu = {
+  numbered: true,
+  rows: [
+    {
+      id: "default",
+      name: "Default",
+      description: "Ask before edits and commands, per your permission settings",
+      icon: "lock",
+    },
+    {
+      id: "accept-edits",
+      name: "Accept edits",
+      description: "Approve file edits in the workspace; ask before commands",
+      icon: "file-edit",
+    },
+    {
+      id: "auto",
+      name: "Auto",
+      description: "Approve edits and safe commands in sandbox; ask if risky",
+      icon: "shield-check",
+    },
+    {
+      id: "full-access",
+      name: "Full access",
+      description: "Run actions without asking",
+      icon: "shield-alert",
+    },
+  ],
+  hidden: [],
+};
+
+/** Claude Code's Mode menu: five permission modes (`--permission-mode` ids), ordered strict to permissive. */
 const CLAUDE: HarnessModeMenu = {
   numbered: true,
   rows: [
-    { id: "auto", name: "Auto", description: "Claude handles permission decisions", recommended: true },
-    { id: "default", name: "Manual", description: "Always ask before making changes" },
-    { id: "acceptEdits", name: "Accept edits", description: "Automatically accept all file edits" },
-    { id: "plan", name: "Plan", description: "Create a plan before making changes" },
-    { id: "bypassPermissions", name: "Bypass permissions", description: "Accepts all permissions" },
+    { id: "plan", name: "Plan", description: "Create a plan before making changes", icon: "eye" },
+    { id: "default", name: "Manual", description: "Always ask before making changes", icon: "lock" },
+    {
+      id: "acceptEdits",
+      name: "Accept edits",
+      description: "Automatically accept all file edits",
+      icon: "file-edit",
+    },
+    {
+      id: "auto",
+      name: "Auto",
+      description: "Claude handles permission decisions",
+      recommended: true,
+      badge: "picker.modeRecommended",
+      icon: "shield-check",
+    },
+    {
+      id: "bypassPermissions",
+      name: "Bypass permissions",
+      description: "Accepts all permissions",
+      icon: "shield-alert",
+    },
   ],
   hidden: [],
   highest: "bypassPermissions",
@@ -69,22 +120,35 @@ const CLAUDE: HarnessModeMenu = {
   cloudPickable: "auto",
 };
 
-/** Codex's approval menu. Bridge (cmux-codex-acp `config.rs` `MODES`) runs Codex's default as `agent`, full access as `agent-full-access`; Approve for me shows once reported as `auto-review`. Bridge `ask` and `read-only` are acpmux policy modes, not Codex's menu. */
+/** Codex's approval menu: every real bridge mode (cmux-codex-acp `config.rs` `MODES`: `read-only`, `ask`, `agent`, `agent-full-access`, plus `auto-review` when reported), ordered strict to permissive. */
 const CODEX: HarnessModeMenu = {
   heading: "picker.codexApprovalHeading",
-  numbered: false,
+  numbered: true,
   rows: [
     {
+      id: "read-only",
+      name: "Read only",
+      description: "Read-only sandbox; asks before any edit or write command",
+      icon: "eye",
+    },
+    {
+      id: "ask",
+      name: "Ask",
+      description: "Always ask before every file edit and command",
+      icon: "lock",
+    },
+    {
       id: "agent",
-      name: "Ask for approval",
-      description: "Always ask to edit external files and use the internet",
-      icon: "hand",
+      name: "Workspace auto",
+      description: "Edit and run in workspace; ask for external files and internet",
+      badge: "picker.default",
+      icon: "terminal-shield",
     },
     {
       id: "auto-review",
       name: "Approve for me",
       description: "Only ask for actions detected as potentially unsafe",
-      icon: "terminal-shield",
+      icon: "shield-check",
     },
     {
       id: "agent-full-access",
@@ -93,7 +157,7 @@ const CODEX: HarnessModeMenu = {
       icon: "shield-alert",
     },
   ],
-  hidden: ["ask", "read-only"],
+  hidden: [],
   highest: "agent-full-access",
   // cmux-codex-acp `config.rs` `MODES` names it "Ask".
   remoteStart: { id: "ask", name: "Ask" },
@@ -112,7 +176,7 @@ export function harnessModeMenu(
 /** Family's highest permission level (Claude's Bypass permissions, Codex's Full access): the mode to show and start in when nothing chose one (Leo 2026-10-23: "if you don't know what to switch to, typically just switch to the highest permission level"). None for unlisted harnesses. */
 export function highestMode(family: string | undefined, harness: string | undefined): HarnessModeRow | undefined {
   const menu = familyMenu(family, harness);
-  return menu?.rows.find((row) => row.id === menu.highest);
+  return menu?.highest ? menu.rows.find((row) => row.id === menu.highest) : undefined;
 }
 
 /** Asking mode a new chat starts in on a Cloud machine when it asks (`remoteStart`), named as the harness's menu names it. None for unlisted harnesses: the machine decides and the chip shows its generic label. */
@@ -121,7 +185,7 @@ export function remoteStartMode(
   harness: string | undefined,
 ): { id: string; name: string } | undefined {
   const menu = familyMenu(family, harness);
-  if (!menu) return undefined;
+  if (!menu?.remoteStart) return undefined;
   const { id, name } = menu.remoteStart;
   return { id, name: menu.rows.find((row) => row.id === id)?.name ?? name ?? id };
 }
@@ -151,8 +215,8 @@ export function cloudStartMode(
 /** Modes a Cloud start can be picked into: asking mode, `cloudPickable` (Claude's Auto) and highest level. Other non-asking modes (Accept edits) need the person's own proof, which a Cloud start does not carry. None for unlisted harnesses. */
 export function cloudPickableModes(family: string | undefined, harness: string | undefined): string[] | undefined {
   const menu = familyMenu(family, harness);
-  if (!menu) return undefined;
-  return [menu.remoteStart.id, menu.cloudPickable, menu.highest].filter((id): id is string => id !== undefined);
+  if (!menu?.remoteStart && !menu?.highest) return undefined;
+  return [menu.remoteStart?.id, menu.cloudPickable, menu.highest].filter((id): id is string => id !== undefined);
 }
 
 /** Agent a Cloud machine starts when the send names none: acpmux's default, Claude (default_harness.rs). */
@@ -208,6 +272,7 @@ export function harnessModeName(family: string | undefined, harness: string | un
 function familyMenu(family: string | undefined, harness: string | undefined): HarnessModeMenu | undefined {
   const of = (value: string | undefined) => {
     const id = (value ?? "").toLowerCase();
+    if (id === "antigravity" || id.startsWith("antigravity-") || id.startsWith("antigravity_")) return ANTIGRAVITY;
     if (id === "claude" || id.startsWith("claude-") || id.startsWith("claude_")) return CLAUDE;
     if (id === "codex" || id.startsWith("codex-") || id.startsWith("codex_")) return CODEX;
     return undefined;
@@ -216,7 +281,7 @@ function familyMenu(family: string | undefined, harness: string | undefined): Ha
 }
 
 export type ReportedMode = { id: string; name: string; description?: string };
-export type ShownMode = ReportedMode & { recommended?: boolean; icon?: ModeIconName };
+export type ShownMode = ReportedMode & { recommended?: boolean; badge?: StringKey; icon?: ModeIconName };
 
 /** Rows to show for what the harness reported: the family's own rows in its order and labels, then other reported modes as reported (`hidden` ones only while `current`, so the button can name them). */
 export function shownModes(
@@ -233,6 +298,7 @@ export function shownModes(
       name: row.name,
       description: row.description,
       ...(row.recommended ? { recommended: true } : {}),
+      ...(row.badge ? { badge: row.badge } : {}),
       ...(row.icon ? { icon: row.icon } : {}),
     }));
   const known = new Set(menu.rows.map((row) => row.id));

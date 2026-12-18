@@ -102,3 +102,38 @@ fn config_only_mode_uses_the_reported_value_and_never_guesses_a_default() {
     options[0]["currentValue"] = json!("other");
     assert_eq!(permission_modes(None, Some(&options)), None);
 }
+
+#[test]
+fn of_probed_orders_codex_and_claude_modes_strict_to_permissive() {
+    let codex = modes(&["ask", "read-only", "agent", "agent-full-access"]);
+    let got_codex = super::of_probed("codex", Some(&codex), None).expect("codex modes");
+    let codex_ids: Vec<&str> = got_codex["availableModes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert_eq!(codex_ids, vec!["read-only", "ask", "agent", "agent-full-access"]);
+
+    let codex_with_review =
+        modes(&["ask", "read-only", "agent", "auto-review", "agent-full-access"]);
+    let got_review =
+        super::of_probed("codex", Some(&codex_with_review), None).expect("codex review modes");
+    let review_ids: Vec<&str> = got_review["availableModes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert_eq!(review_ids, vec!["read-only", "ask", "agent", "auto-review", "agent-full-access"]);
+
+    let claude = modes(&["auto", "default", "acceptEdits", "plan", "bypassPermissions"]);
+    let got_claude = super::of_probed("claude", Some(&claude), None).expect("claude modes");
+    let claude_ids: Vec<&str> = got_claude["availableModes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert_eq!(claude_ids, vec!["plan", "default", "acceptEdits", "auto", "bypassPermissions"]);
+}

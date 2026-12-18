@@ -670,10 +670,10 @@ async fn modes_are_claude_codes_own_labels_descriptions_and_order() {
         })
         .collect();
     let want = [
-        ("auto", "Auto", "Claude handles permission decisions"),
+        ("plan", "Plan", "Create a plan before making changes"),
         ("default", "Manual", "Always ask before making changes"),
         ("acceptEdits", "Accept edits", "Automatically accept all file edits"),
-        ("plan", "Plan", "Create a plan before making changes"),
+        ("auto", "Auto", "Claude handles permission decisions"),
         ("bypassPermissions", "Bypass permissions", "Accepts all permissions"),
     ];
     let want: Vec<(String, String, String)> =
@@ -684,7 +684,7 @@ async fn modes_are_claude_codes_own_labels_descriptions_and_order() {
     let mode = options.as_array().unwrap().iter().find(|o| o["id"] == "mode").unwrap();
     let values: Vec<&str> =
         mode["options"].as_array().unwrap().iter().filter_map(|o| o["value"].as_str()).collect();
-    assert_eq!(values, ["auto", "default", "acceptEdits", "plan", "bypassPermissions"]);
+    assert_eq!(values, ["plan", "default", "acceptEdits", "auto", "bypassPermissions"]);
 }
 
 /// A chat started with a versioned family name (`opus-5-5`, as a picker or

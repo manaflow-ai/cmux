@@ -215,7 +215,7 @@ async function pickModel(family: string, row: "first" | "running" = "first") {
 /// The Mode chip's face.
 const pill = () => host.querySelector<HTMLElement>(".acpmux-access .acpmux-mode-text")?.firstChild?.textContent ?? "";
 const modeItems = () => [...doc().querySelectorAll<HTMLElement>(".acpmux-access-item")];
-const itemName = (row: HTMLElement) => row.querySelector(".acpmux-access-name")?.textContent ?? row.textContent ?? "";
+const itemName = (row: HTMLElement) => row.querySelector(".acpmux-menu-label")?.textContent ?? row.textContent ?? "";
 async function openModeMenu() {
   const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
   await act(async () => void openPicker("Mode"));
@@ -362,17 +362,17 @@ test("Claude (Bypass permissions) -> Gemini/Antigravity -> Claude -> Antigravity
   expect(agyMenu.rows.some((row) => row.includes("Full access"))).toBe(true);
 
   // Pick a different mode for Antigravity; the running Claude chat stays untouched.
-  await pickMode("Ask");
-  expect(pill()).toBe("Ask");
+  await pickMode("Default");
+  expect(pill()).toBe("Default");
   expect(modeSent).toEqual([]);
 
   // Back to Claude: restores Bypass permissions.
   await pickModel("Claude Code", "running");
   expect(pill()).toBe("Bypass permissions");
 
-  // Back to Antigravity: restores Ask (the mode last picked for Antigravity).
+  // Back to Antigravity: restores Default (the mode last picked for Antigravity).
   await pickModel("Antigravity");
-  expect(pill()).toBe("Ask");
+  expect(pill()).toBe("Default");
   expect((await heldFork())?.mode).toBe("default");
 });
 

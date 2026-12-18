@@ -166,15 +166,41 @@ function rows() {
 }
 const heading = () => text(dom.window.document.querySelector(".acpmux-access-menu .acpmux-access-heading"));
 
-test("a Claude chat's menu is Claude Code's own Mode menu, in its order, with its keys", async () => {
+const ANTIGRAVITY_REPORTED: Mode[] = [
+  { id: "default", name: "Default", description: "Ask before edits and commands, per your permission settings." },
+  { id: "accept-edits", name: "Accept edits", description: "Approve file edits in the workspace without asking." },
+  { id: "auto", name: "Auto", description: "Approve edits and safe commands; ask before irreversible actions." },
+  { id: "plan", name: "Plan", description: "Plan carefully before executing a task." },
+  { id: "full-access", name: "Full access", description: "Run actions without asking." },
+];
+
+test("a Claude chat's menu orders modes strict to permissive with progressive icons and keys", async () => {
   await render(summary("claude", "bypassPermissions", CLAUDE_REPORTED));
   expect(heading()).toBe("");
-  expect(rows().map(({ name, description, key, badge }) => ({ name, description, key, badge }))).toEqual([
-    { name: "Auto", description: "Claude handles permission decisions", key: "1", badge: "Recommended" },
-    { name: "Manual", description: "Always ask before making changes", key: "2", badge: "" },
-    { name: "Accept edits", description: "Automatically accept all file edits", key: "3", badge: "" },
-    { name: "Plan", description: "Create a plan before making changes", key: "4", badge: "" },
-    { name: "Bypass permissions", description: "Accepts all permissions", key: "5", badge: "" },
+  expect(rows().map(({ name, description, key, badge, icon }) => ({ name, description, key, badge, icon }))).toEqual([
+    { name: "Plan", description: "Create a plan before making changes", key: "1", badge: "", icon: "eye" },
+    { name: "Manual", description: "Always ask before making changes", key: "2", badge: "", icon: "lock" },
+    {
+      name: "Accept edits",
+      description: "Automatically accept all file edits",
+      key: "3",
+      badge: "",
+      icon: "file-edit",
+    },
+    {
+      name: "Auto",
+      description: "Claude handles permission decisions",
+      key: "4",
+      badge: "Recommended",
+      icon: "shield-check",
+    },
+    {
+      name: "Bypass permissions",
+      description: "Accepts all permissions",
+      key: "5",
+      badge: "",
+      icon: "shield-alert",
+    },
   ]);
   expect(rows().find((row) => row.checked)?.name).toBe("Bypass permissions");
   const all = dom.window.document.body.textContent ?? "";
@@ -182,37 +208,52 @@ test("a Claude chat's menu is Claude Code's own Mode menu, in its order, with it
   expect(all).not.toContain("Full access");
 });
 
-test("a Codex chat's menu is Codex's own approval menu, with its icons and descriptions", async () => {
+test("a Codex chat's menu exposes all real bridge modes strict to permissive with progressive icons", async () => {
   await render(summary("codex", "agent-full-access", CODEX_REPORTED));
   expect(heading()).toBe("");
-  expect(rows().map(({ name, description, icon, key }) => ({ name, description, icon, key }))).toEqual([
+  expect(rows().map(({ name, description, icon, badge, key }) => ({ name, description, icon, badge, key }))).toEqual([
     {
-      name: "Ask for approval",
-      description: "Always ask to edit external files and use the internet",
-      icon: "hand",
-      key: "",
+      name: "Read only",
+      description: "Read-only sandbox; asks before any edit or write command",
+      icon: "eye",
+      badge: "",
+      key: "1",
+    },
+    {
+      name: "Ask",
+      description: "Always ask before every file edit and command",
+      icon: "lock",
+      badge: "",
+      key: "2",
+    },
+    {
+      name: "Workspace auto",
+      description: "Edit and run in workspace; ask for external files and internet",
+      icon: "terminal-shield",
+      badge: "Default",
+      key: "3",
     },
     {
       name: "Approve for me",
       description: "Only ask for actions detected as potentially unsafe",
-      icon: "terminal-shield",
-      key: "",
+      icon: "shield-check",
+      badge: "",
+      key: "4",
     },
     {
       name: "Full access",
       description: "Unrestricted access to the internet and any file on your computer",
       icon: "shield-alert",
-      key: "",
+      badge: "",
+      key: "5",
     },
   ]);
   expect(rows().find((row) => row.checked)?.name).toBe("Full access");
   const all = dom.window.document.body.textContent ?? "";
   expect(all).not.toContain("Normal");
-  expect(all).not.toContain("Read Only");
 });
 
-test("a Codex chat on today's bridge (no auto review) shows Codex's rows it reports", async () => {
-  // The bridge's real four ids: ask and read-only are acpmux's policy modes, not Codex's menu.
+test("a Codex chat on today's bridge (no auto review) exposes all four real bridge modes", async () => {
   await render(
     summary(
       "codex",
@@ -221,11 +262,50 @@ test("a Codex chat on today's bridge (no auto review) shows Codex's rows it repo
     ),
   );
   expect(heading()).toBe("");
-  expect(rows().map(({ name, icon, checked }) => ({ name, icon, checked }))).toEqual([
-    { name: "Ask for approval", icon: "hand", checked: true },
-    { name: "Full access", icon: "shield-alert", checked: false },
+  expect(rows().map(({ name, icon, badge, checked }) => ({ name, icon, badge, checked }))).toEqual([
+    { name: "Read only", icon: "eye", badge: "", checked: false },
+    { name: "Ask", icon: "lock", badge: "", checked: false },
+    { name: "Workspace auto", icon: "terminal-shield", badge: "Default", checked: true },
+    { name: "Full access", icon: "shield-alert", badge: "", checked: false },
   ]);
   expect(dom.window.document.body.textContent ?? "").not.toContain("Approve for me");
+});
+
+test("an Antigravity chat's menu orders its four trust levels with distinct progressive icons", async () => {
+  await render(summary("antigravity", "full-access", ANTIGRAVITY_REPORTED));
+  expect(heading()).toBe("");
+  expect(
+    rows().map(({ name, description, icon, key, checked }) => ({ name, description, icon, key, checked })),
+  ).toEqual([
+    {
+      name: "Default",
+      description: "Ask before edits and commands, per your permission settings",
+      icon: "lock",
+      key: "1",
+      checked: false,
+    },
+    {
+      name: "Accept edits",
+      description: "Approve file edits in the workspace; ask before commands",
+      icon: "file-edit",
+      key: "2",
+      checked: false,
+    },
+    {
+      name: "Auto",
+      description: "Approve edits and safe commands in sandbox; ask if risky",
+      icon: "shield-check",
+      key: "3",
+      checked: false,
+    },
+    {
+      name: "Full access",
+      description: "Run actions without asking",
+      icon: "shield-alert",
+      key: "4",
+      checked: true,
+    },
+  ]);
 });
 
 test("the mode button shows the mode's symbol and its label", async () => {
