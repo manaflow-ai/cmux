@@ -86,6 +86,11 @@ impl Brain {
         if self.phase != Phase::Idle || !self.queue.iter().any(Queued::wakes) || !self.ready() {
             return;
         }
+        // A late refusal belongs ahead of any newer messages. The Codex extension
+        // answers separately from the original prompt, including at a turn boundary.
+        if !self.steering.is_empty() {
+            return;
+        }
         // An adopted turn session still runs (an update relaunch): it ends
         // first, then its resume runs.
         if self.orphan_wait.is_some() {
@@ -1081,6 +1086,19 @@ impl Brain {
     /// batches, past the read cursor, with their images described like a
     /// turn's own. False: the write failed (the host stops).
     pub(super) fn log_delivered(&mut self, items: &[Queued]) -> bool {
+        if !self.record_turn_input(items) {
+            return false;
+        }
+        let images: Vec<super::images::TurnImage> = items
+            .iter()
+            .flat_map(|i| i.images.iter().cloned())
+            .collect();
+        self.describe_images(&images);
+        true
+    }
+
+    /// Stop preserves these inputs for Continue without starting image work.
+    pub(super) fn record_turn_input(&mut self, items: &[Queued]) -> bool {
         self.taint_approval(items);
         if items.iter().any(super::automations::is_automation_note) {
             self.turn_from_automation = true;
@@ -1102,11 +1120,6 @@ impl Brain {
             return false;
         }
         self.set_cursor(self.state.logged_seq);
-        let images: Vec<super::images::TurnImage> = items
-            .iter()
-            .flat_map(|i| i.images.iter().cloned())
-            .collect();
-        self.describe_images(&images);
         true
     }
 
@@ -1118,7 +1131,7 @@ impl Brain {
         if self.phase != Phase::Running {
             return;
         }
-        if matches!(self.settings.engine, Engine::Acpmux) {
+        if self.uses_acpmux_turn() {
             self.try_steer();
         }
     }
@@ -1136,7 +1149,7 @@ impl Brain {
             self.save();
         }
         // Messages that came before the turn's session existed go in now.
-        if first && self.phase == Phase::Running && matches!(self.settings.engine, Engine::Acpmux) {
+        if first && self.phase == Phase::Running && self.uses_acpmux_turn() {
             self.try_steer();
         }
     }
@@ -1656,7 +1669,10 @@ impl Brain {
         let done_conversation = conversation.clone();
         // A turn stopped for a newer message posts nothing: the next turn,
         // which starts now with that message, answers both.
-        let superseded = outcome.cancelled && self.stop_wanted;
+        // A wake can finish normally before its cancel arrives. Its draft is
+        // still superseded, but an unrelated harness failure remains visible.
+        let superseded = self.stop_wanted
+            && (outcome.cancelled || (self.wake_run.is_some() && outcome.error.is_none()));
         self.trace_end(key, &outcome, superseded);
         // A failure names the harness that ran the turn, and the one it
         // stood in for when acpmux moved the session onto a fallback.

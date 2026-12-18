@@ -63,7 +63,9 @@ impl ChildAgent {
             id,
             method: method.to_owned(),
             armed: true,
-            forget_on_drop: false,
+            // A steering receipt has a bounded lifetime. If the caller
+            // times out there is no listener left for the eventual answer.
+            forget_on_drop: method == crate::rpc::method::CODEX_STEERING,
         };
         let msg = Message::request(id, method, params);
         let answer = async {

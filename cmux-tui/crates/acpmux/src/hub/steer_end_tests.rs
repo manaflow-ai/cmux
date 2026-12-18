@@ -29,3 +29,29 @@ fn agents_that_steer_without_saying_so_are_known_by_name() {
     assert!(answers_earlier_prompt_early(Some(&json!({"name": "Antigravity ACP Server"}))));
     assert!(!answers_earlier_prompt_early(Some(&json!({"name": "OpenCode"}))));
 }
+
+#[test]
+fn only_external_codex_with_host_owned_fallback_uses_the_extension() {
+    let init = |name: &str, version: &str| {
+        json!({"agentInfo": {"name": name, "version": version},
+               "_meta": {"steering": {"supported": true}}})
+    };
+    let name = "@agentclientprotocol/codex-acp";
+    for version in ["", "unknown", "1.10.0", "2.3.99", "2.4.0-beta.1"] {
+        assert!(!init_supports_steering(&init(name, version)));
+    }
+    for version in ["2.4.0", "2.10.0", "3.0.0"] {
+        let external = init(name, version);
+        assert!(init_supports_steering(&external));
+        assert_eq!(steer_wire(external.get("agentInfo")), SteerWire::Codex);
+        assert!(!init_supports_steering(&json!({"agentInfo": external["agentInfo"]})));
+    }
+    for name in ["cmux-codex-acp", "Claude Code", "pi"] {
+        let other = init(name, "1.0.0");
+        assert!(init_supports_steering(&other));
+        assert_eq!(steer_wire(other.get("agentInfo")), SteerWire::Prompt);
+    }
+    assert!(!init_supports_steering(&json!({"agentInfo": {"name": "pi"}})));
+    assert!(codex_steer_result(json!({"outcome": "startedNewTurn"})).is_err());
+    assert!(!steer_entered_turn(&codex_steer_result(json!({"outcome": "failed"}))));
+}

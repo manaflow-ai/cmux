@@ -992,6 +992,9 @@ pub struct Brain {
     /// The steer on its way into the running turn (`steer.rs`), and the
     /// last steer's number.
     steering: Vec<steer::Steering>,
+    /// Codex can answer the original prompt before it acknowledges a
+    /// correction. Keep both answer IDs in one reply even in that order.
+    deferred_turn_end: Option<(String, Box<TurnOutcome>)>,
     /// The turn (its key) a written but unread steer was taken back from
     /// (`steer.rs`): its session is not kept (turns.rs `keep_turn_session`).
     steer_left: Option<String>,
@@ -1377,6 +1380,7 @@ impl Brain {
             owner_stopped: false,
             interrupt: Arc::new(crate::turn::Interrupt::new()),
             steering: Vec::new(),
+            deferred_turn_end: None,
             steer_left: None,
             withdrawing: None,
             backgrounded: None,
@@ -1963,10 +1967,22 @@ impl Brain {
             }
             Input::Draft(draft) => self.turn_draft(&draft),
             Input::Run(update) => self.turn_run(*update),
-            Input::Steered { id, result } => self.steered(id, result),
+            Input::Steered { id, result } => {
+                self.steered(id, result);
+                self.release_turn_end();
+            }
             Input::SteersWithdrawn { key, all } => self.steers_withdrawn(&key, all),
             Input::SteerBackgrounded { key, moved } => self.steer_backgrounded(&key, moved),
-            Input::TurnEnded { key, outcome } => self.turn_ended(&key, *outcome),
+            Input::TurnEnded { key, outcome } => {
+                if self.steering.iter().any(|s| s.key == key) {
+                    // The normal answer and the receipt use separate waiters on
+                    // every adapter. Bound this final wait even if a child dies.
+                    self.steer_due = Some((Instant::now() + steer::STEER_DEADLINE, key.clone()));
+                    self.deferred_turn_end = Some((key, outcome));
+                } else {
+                    self.turn_ended(&key, *outcome);
+                }
+            }
             Input::Notice { key, text } => self.notice(key, text),
             Input::CompactorStatus(status) => self.compactor_status(status),
             Input::CompactorStuck(notice) => self.compactor_stuck(notice),
@@ -2487,7 +2503,11 @@ impl Brain {
     /// A handoff was asked and no turn runs (none in flight, no adopted turn
     /// session it waits for): the brain stops. True when it stopped.
     pub(super) fn handoff_if_idle(&mut self) -> bool {
-        if self.handoff_at.is_none() || self.phase != Phase::Idle || self.orphan_wait.is_some() {
+        if self.handoff_at.is_none()
+            || self.phase != Phase::Idle
+            || self.orphan_wait.is_some()
+            || !self.steering.is_empty()
+        {
             return false;
         }
         if self.fatal.is_none() {
@@ -2710,9 +2730,9 @@ impl Brain {
         };
         let wakes = item.wakes();
         let owner = item.is_owner_message();
-        // A person's message for the running wake run lifts its cost limit
-        // (memory.rs): the person is answered whatever the run cost.
-        if owner && same {
+        // A native wake that a person joins lifts its cost limit. On acpmux
+        // the person starts a fresh turn with their own budget instead.
+        if owner && same && !self.uses_acpmux_turn() {
             self.lift_wake_budget();
         }
         self.queue.push_back(item);
@@ -2764,9 +2784,23 @@ impl Brain {
         self.side_of(turn.conversation.as_deref())
     }
 
+    /// The active turn can be a direct fallback while the configured engine
+    /// is still acpmux. Direct turns take input at a tool boundary.
+    fn uses_acpmux_turn(&self) -> bool {
+        !self.turn_gateway_fallback && matches!(self.settings.engine, Engine::Acpmux)
+    }
+
+    /// Moving an item from the queue into an unacknowledged request must
+    /// not advance a read cursor or discharge a reply obligation.
+    fn unread_inputs(&self) -> impl Iterator<Item = &Queued> {
+        self.queue
+            .iter()
+            .chain(self.steering.iter().flat_map(|s| &s.items))
+    }
+
     /// Whether a human message of `conversation` (None: main) is queued.
     fn queued_messages_of(&self, conversation: Option<&str>) -> bool {
-        self.queue.iter().any(|q| {
+        self.unread_inputs().any(|q| {
             q.conversation.as_deref() == conversation && matches!(q.source, Source::Message { .. })
         })
     }

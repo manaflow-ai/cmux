@@ -538,11 +538,65 @@ pub struct Preset {
     pub system_prompt: Option<String>,
 }
 
+/// The original prompt may finish before an independently acknowledged
+/// steer. The turn worker must not kill its agent before the receipt can
+/// reach the other waiter. This only holds teardown for the same session.
+#[derive(Default)]
+struct Receipts {
+    pending: Mutex<HashMap<String, usize>>,
+    changed: std::sync::Condvar,
+}
+
+struct Receipt(Arc<Receipts>, String);
+
+impl Receipts {
+    fn register(self: &Arc<Self>, session: &str) -> Receipt {
+        let mut counts = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *counts.entry(session.to_owned()).or_default() += 1;
+        Receipt(self.clone(), session.to_owned())
+    }
+
+    fn drain(&self, session: &str) {
+        let counts = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A lost or permanently unanswered receipt cannot hold teardown.
+        drop(
+            self.changed
+                .wait_timeout_while(counts, Duration::from_secs(3), |counts| {
+                    counts.contains_key(session)
+                }),
+        );
+    }
+}
+
+impl Drop for Receipt {
+    fn drop(&mut self) {
+        let mut counts = self
+            .0
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(n) = counts.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                counts.remove(&self.1);
+                self.0.changed.notify_all();
+            }
+        }
+    }
+}
+
 /// The real port: one connection at a time to the acpmux daemon.
 pub struct Acpmux {
     socket: PathBuf,
     client: Mutex<Option<Arc<RpcClient>>>,
     turns: Arc<Mutex<HashMap<String, TurnRoute>>>,
+    receipts: Arc<Receipts>,
     /// The turn sessions' preset, used when installed (else a turn runs with
     /// the harness's own configuration, and host.log says so).
     preset: Option<Preset>,
@@ -581,6 +635,7 @@ impl Acpmux {
             socket,
             client: Mutex::new(None),
             turns: Arc::new(Mutex::new(HashMap::new())),
+            receipts: Arc::default(),
             preset,
             required,
             ready: Mutex::new(HashSet::new()),
@@ -762,22 +817,35 @@ impl Acpmux {
             mux["steerNow"] = json!(true);
         }
         // Written now, on the caller's thread: steers keep their order.
+        let receipt = self.receipts.register(session);
         let answer = self.client()?.start(
             "session/prompt",
             json!({"sessionId": session, "prompt": blocks, "_meta": {"acpmux": mux}}),
         );
         // No timeout: acpmux answers when the harness took the message,
         // however long the running tool (or the codex turn) takes.
-        Ok(Box::new(move || match answer.recv() {
-            // Taken back unread (the person's X in the pane, or the Chief's
-            // own withdraw): not delivered.
-            Ok(Ok(v)) if v.get("stopReason").and_then(Value::as_str) == Some("withdrawn") => {
-                Err("steer: withdrawn before the agent read it".into())
+        Ok(Box::new(move || {
+            let _receipt = receipt;
+            match answer.recv() {
+                // Taken back unread (the person's X in the pane, or the Chief's
+                // own withdraw): not delivered.
+                Ok(Ok(v)) if v.get("stopReason").and_then(Value::as_str) == Some("withdrawn") => {
+                    Err("steer: withdrawn before the agent read it".into())
+                }
+                // Claude Code: `steered` at its echo; codex-acp: its own answer.
+                Ok(Ok(_)) => Ok(()),
+                Ok(Err(RpcError::Remote { kind, message, .. }))
+                    if !matches!(
+                        kind.as_deref(),
+                        Some(DAEMON_RESTARTING | "steer.receipt_unknown")
+                    ) && !message.contains("agent process closed")
+                        && !message.contains("agent response channel dropped") =>
+                {
+                    Err(format!("steer: {message}"))
+                }
+                Ok(Err(e)) => Err(format!("steer.receipt_unknown: {e}")),
+                Err(_) => Err("steer.receipt_unknown: the acpmux connection closed".into()),
             }
-            // Claude Code: `steered` at its echo; codex-acp: its own answer.
-            Ok(Ok(_)) => Ok(()),
-            Ok(Err(e)) => Err(format!("steer: {e}")),
-            Err(_) => Err("steer: the acpmux connection closed".into()),
         }))
     }
 
@@ -1721,6 +1789,7 @@ impl AgentPort for Acpmux {
     }
 
     fn end_session(&self, session: &str) -> Result<(), String> {
+        self.receipts.drain(session);
         self.turns
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

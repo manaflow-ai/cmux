@@ -301,6 +301,11 @@ impl Brain {
     pub(super) fn owner_stop(&mut self) -> Value {
         let turn = self.phase == Phase::Running;
         if turn {
+            if let Some(active) = self.state.turn.as_mut() {
+                active.owner_stopped = true;
+                active.pending_steer.clear();
+            }
+            self.stop_turn_input();
             if self.turn_side().is_none() {
                 let answers = self
                     .state
@@ -318,11 +323,12 @@ impl Brain {
                         .collect(),
                     requires_approval: self.turn_ask,
                 });
-                self.save();
             }
+            self.save();
             self.owner_stopped = true;
             self.interrupt.request_hard();
             (self.log)("the owner stopped the running turn");
+            self.release_turn_end();
         }
         json!({"stopped": turn})
     }

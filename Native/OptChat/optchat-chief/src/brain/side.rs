@@ -375,8 +375,7 @@ impl Brain {
     /// The floor of `conversation` (None: main) whose handled seq is
     /// `handled`: one before its first message still queued, else `handled`.
     pub(super) fn floor_of(&self, conversation: Option<&str>, handled: u64) -> u64 {
-        self.queue
-            .iter()
+        self.unread_inputs()
             .filter(|q| q.conversation.as_deref() == conversation)
             .filter_map(|q| match q.source {
                 Source::Message { seq, .. } => Some(seq),

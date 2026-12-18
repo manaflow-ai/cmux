@@ -551,7 +551,24 @@ impl WorkFold {
         let work = &mut self.work;
         // A record the fold would leave as it is counts by its head's `hostSeq` alone.
         let last_turn_open = work.turn.as_ref().is_some_and(|t| t.0 >= last_turn);
-        if !reads(head, self.current, last_turn_open) {
+        // A Codex extension receipt can follow turn_result. Limit the
+        // extra journal work to its own responses and settlement records.
+        let extension = self.current
+            && ((head.dir == "out" && head.kind == method::CODEX_STEERING)
+                || (!work.late_codex.is_empty()
+                    && ((head.dir == "in" && head.kind == "response")
+                        || (head.dir == "mux"
+                            && matches!(
+                                head.kind,
+                                "queued"
+                                    | "steer_read"
+                                    | "steer_withdrawn"
+                                    | "steer_returned"
+                                    | "queue_removed"
+                                    | "prompt_refused"
+                                    | "user_message"
+                            )))));
+        if !extension && !reads(head, self.current, last_turn_open) {
             if self.current
                 && head.kind != "permission_withdrawn"
                 && let Some(h) = head.host_seq.filter(|&h| h > work.last_host_seq)
@@ -642,6 +659,9 @@ impl WorkFold {
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
+                work.steer_prompts.clear();
+                work.codex_steers.clear();
+                work.late_codex.clear();
                 // A new harness runs no carried turn of the old one's.
                 work.carry_next = None;
                 work.turn_carried = false;
@@ -687,6 +707,8 @@ impl WorkFold {
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
+                work.steer_prompts.clear();
+                work.codex_steers.clear();
                 work.doing = Default::default();
             }
             ("mux", "turn_control") => {
@@ -707,7 +729,21 @@ impl WorkFold {
                     next.set("control", json!(Control::Web.as_str()));
                 }
             }
+            (
+                "mux",
+                "queued" | "steer_read" | "steer_withdrawn" | "steer_returned" | "queue_removed"
+                | "prompt_refused" | "user_message",
+            ) if current => {
+                if let Some(prompt) = e.msg.get("promptId").and_then(Value::as_str) {
+                    work.late_codex.retain(|_, (_, id, _)| id != prompt);
+                }
+            }
             ("mux", "turn_result") => {
+                if e.msg.get("stopReason").and_then(Value::as_str) == Some("cancelled")
+                    || e.msg.get("status").and_then(Value::as_str) == Some("cancelled")
+                {
+                    work.late_codex.retain(|id, _| !work.codex_steers.contains(id));
+                }
                 work.carry_next = e.msg.get("carriedTo").filter(|c| !c.is_null()).map(|c| {
                     let from = work.turn.as_ref().map(|t| t.1.clone());
                     let from = from
@@ -728,6 +764,8 @@ impl WorkFold {
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
+                work.steer_prompts.clear();
+                work.codex_steers.clear();
                 work.doing = Default::default();
             }
             // A subagent's updates are not the turn's own (`permissions.rs` `on_update`).
@@ -803,16 +841,29 @@ impl WorkFold {
                     }
                 }
             }
-            ("out", method::SESSION_PROMPT) if current && work.turn.is_some() => {
+            ("out", method::SESSION_PROMPT | method::CODEX_STEERING)
+                if current && work.turn.is_some() =>
+            {
                 let id = e.msg.get("id").cloned();
                 // A steer into the running turn is not the turn's prompt: its
                 // answer (Claude Code's `steered`) does not end the turn.
                 let steer =
                     e.msg.pointer("/params/_meta/steer").and_then(Value::as_bool) == Some(true);
-                if steer && (work.prompt_request.is_some() || work.turn_carried) {
+                if e.kind == method::CODEX_STEERING
+                    || (steer && (work.prompt_request.is_some() || work.turn_carried))
+                {
+                    if e.kind == method::CODEX_STEERING
+                        && let Some(id) = &id
+                    {
+                        work.codex_steers.insert(id.to_string());
+                    }
                     let prompt = e.msg.pointer("/params/_meta/promptId").and_then(Value::as_str);
                     if let (Some(id), Some(prompt)) = (&id, prompt) {
                         work.steer_prompts.insert(id.to_string(), prompt.to_owned());
+                        if e.kind == method::CODEX_STEERING {
+                            work.late_codex
+                                .insert(id.to_string(), (id.clone(), prompt.to_owned(), None));
+                        }
                     }
                     work.steers.extend(id.map(|id| (id, None)));
                 } else {
@@ -820,11 +871,25 @@ impl WorkFold {
                     // A carried turn's steers may go in before its prompt.
                     if !work.turn_carried {
                         work.steers.clear();
+                        work.steer_prompts.clear();
+                        work.codex_steers.clear();
                     }
                 }
             }
             ("in", "response") if current => {
                 let id = e.msg.get("id");
+                if !work.late_codex.is_empty()
+                    && let Some(wire) = id
+                {
+                    let key = wire.to_string();
+                    if let Some((_, _, answer)) = work.late_codex.get_mut(&key) {
+                        if super::super::unread_steer::refused(&e.msg, true) {
+                            *answer = Some(e.msg.clone());
+                        } else {
+                            work.late_codex.remove(&key);
+                        }
+                    }
+                }
                 if work.prompt_request.is_some() && id == work.prompt_request.as_ref() {
                     work.prompt_response = Some(e.msg.clone());
                 } else if let Some(steer) =
@@ -956,7 +1021,8 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
                 && (matches!(
                     head.kind,
                     "response" | agent_host::QUEUED_METHOD | agent_host::WRITTEN_METHOD
-                ) || (turn_open && head.kind == method::SESSION_PROMPT))
+                ) || (turn_open
+                    && matches!(head.kind, method::SESSION_PROMPT | method::CODEX_STEERING)))
         }
         "in" => {
             // An open turn's records: the model's signs of work, its tools, steers' answers.
