@@ -2656,33 +2656,80 @@ jobs:
     # One job joins every head shard after the parallel head and early-base work.
     name: react-apps-base-check
     steps:
-      # The base is the merge commit's first parent, the commit the head shards
-      # were merged onto (their prScope diff is HEAD^1 too). pull_request.base.sha
-      # lags it once the base moves: #27045's replay ran on a base 12 commits
-      # older, where agent-pane-no-capsules still passed, so a red the merge
-      # parent already had (#27019's capsule bars) was charged to the change.
-      - name: Checkout the merge commit
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
-        with:
-          fetch-depth: 2
-          # Green heads only join results and compare in webviews/. Keep both
-          # commits and fetch the rest of the base only for a possible replay.
-          filter: blob:none
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /.github/actions/
-            /.node-version
-            /scripts/ci/
-            /webviews/package.json
-          persist-credentials: false
-
       # Each head shard's artifact in a folder of its own name (no merge-multiple: every shard has the same file names).
       - name: Download head webview results
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
           pattern: react-apps-head-results-shard*
           path: ${{ runner.temp }}/head-shards
+
+      # A hint for materialization only. The join below still checks the exact
+      # matrix and the parent still decides replay. A lone artifact can unpack
+      # directly into head-shards. Avoid a second fetch on a known red.
+      - name: Plan the replay checkout
+        id: plan
+        run: |
+          python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["RUNNER_TEMP"]) / "head-shards"
+          name = "webviews-head-results.json"
+          maps = list(root.glob("react-apps-head-results-shard*/" + name))
+          if (root / name).is_file():
+              maps.append(root / name)
+          for path in maps:
+              try:
+                  results = json.loads(path.read_bytes())
+              except (OSError, ValueError, RecursionError):
+                  break
+              if not isinstance(results, dict) or any(v is not True for v in results.values()):
+                  break
+          else:
+              if maps:
+                  print("paths<<END")
+                  print("/.github/actions/")
+                  print("/.node-version")
+                  print("/scripts/ci/")
+                  print("/webviews/package.json")
+                  print("END")
+          PY
+
+      # The base is the merge commit's first parent, the commit the head shards
+      # were merged onto (their prScope diff is HEAD^1 too). pull_request.base.sha
+      # lags it once the base moves: #27045's replay ran on a base 12 commits
+      # older, where agent-pane-no-capsules still passed, so a red the merge
+      # parent already had (#27019's capsule bars) was charged to the change.
+      # Green maps need the comparison tools only. Keep this set literal so the
+      # workflow guards can verify every local action and script it reaches.
+      - name: Checkout the sparse merge commit
+        if: ${{ steps.plan.outputs.paths != '' }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/
+            /.node-version
+            /scripts/ci/
+            /scripts/cmux-next/private-bun.sh
+            /scripts/cmux-next/web-bundle-key.py
+            /scripts/cmux-next/build-web-bundles.sh
+            /webviews/package.json
+          persist-credentials: false
+
+      # A red or unreadable map needs the complete base tree. Select it before
+      # fetching so replay never expands a sparse checkout after setup.
+      - name: Checkout the full merge commit
+        if: ${{ !(steps.plan.outputs.paths != '') }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          fetch-depth: 2
+          persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
@@ -3157,7 +3204,9 @@ jobs:
       # two); the base replay passed every one. A change with more than 25 is not flaking.
       - name: Check out the head again
         if: ${{ steps.base.outputs.rerun == 'true' }}
-        run: git checkout -q --detach "$GITHUB_SHA"
+        run: |
+          git sparse-checkout disable
+          git checkout -q --detach "$GITHUB_SHA"
 
       - name: Use the head's bun
         if: ${{ steps.base.outputs.rerun == 'true' }}
