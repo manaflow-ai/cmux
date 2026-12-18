@@ -1927,7 +1927,14 @@ struct GroupHeaderLabel: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(group.displayName)
-        .accessibilityValue(group.isCollapsed ? "Collapsed, \(count) workspaces" : "Expanded")
+        .accessibilityValue(Self.stateValue(collapsed: group.isCollapsed, count: count))
+    }
+
+    /// VoiceOver's value for the header, keyed with plural variations: "\(count) workspaces" had no
+    /// singular, so a collapsed group of one read "Collapsed, 1 workspaces".
+    static func stateValue(collapsed: Bool, count: Int) -> String {
+        collapsed ? String(localized: "mobile.workspaces.group.collapsedCount \(count)", bundle: .module)
+            : String(localized: "mobile.workspaces.group.expanded", bundle: .module)
     }
 
     private var swatch: Color {
