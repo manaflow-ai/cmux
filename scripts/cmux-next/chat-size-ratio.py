@@ -13,7 +13,7 @@ is launched on that home (bench_memory.launch, ACPMUX_HOME) --runs times, and ea
   open_ms          the chat opened in a new workspace (agent.openSessionWorkspace, then goToWorkspace, as
                    chat-open-bench.py's sidebar case) to its first content, by the app's own debug.chat_open_trace;
                    the size's value is the p50 over its launches
-  scroll_frame_ms  the p95 frame interval of a --fling-seconds fling up through the transcript (debug.agent_pane fling,
+  scroll_frame_ms  the p95 frame interval of a --fling-seconds fling up --fling-px px of the transcript (debug.agent_pane fling,
                    then perf_stats raw: the page's requestAnimationFrame intervals, as agent-engine-bench.py); the
                    size's value is the median over its launches of each launch's p95 over its --flings flings
   key_paint_ms     keydown to paint in the chat's composer, p95 over --keys keys (debug.key, the page's typing_stats
@@ -129,10 +129,15 @@ def stat_p95(obj) -> float | None:
     return number(obj)
 
 
-def fling_p95(fling: dict) -> float | None:
+def fling_p95(fling: dict, asked_px: float | None = None) -> float | None:
     """One fling's p95 frame interval: from the page's raw intervals (perf_stats raw) when it kept them, else the
-    fling reply's own p95_ms. A fling that failed or never stopped has none."""
+    fling reply's own p95_ms. A fling that failed or never stopped has none, nor one that went less far than
+    `asked_px` (a chat shorter than that): every size flings the same distance in the same time, so its frames
+    measure the chat, not the speed. Flung to the top of the scroller instead, a 100 MB chat's fling crossed its
+    1,000,000 px of room for older history in 3 s, about 20 times the 1 MB chat's speed."""
     if not isinstance(fling, dict) or fling.get("error") or fling.get("running"):
+        return None
+    if asked_px is not None and (number(fling.get("distance_px")) or 0) < asked_px - 1:
         return None
     samples = (fling.get("perf_stats") or {}).get("samples") if isinstance(fling.get("perf_stats"), dict) else None
     if isinstance(samples, list) and samples:
@@ -154,7 +159,7 @@ def run_values(run: dict) -> dict:
     """One launch's reading on each axis (None: no reading). A launch that failed (`error`) reads nothing."""
     if not isinstance(run, dict) or run.get("error"):
         return {axis: None for axis in AXIS_NAMES}
-    flings = [fling_p95(f) for f in run.get("flings") or []]
+    flings = [fling_p95(f, number(run.get("fling_px"))) for f in run.get("flings") or []]
     loaded, unloaded = number(run.get("daemon_loaded_mb")), number(run.get("daemon_unloaded_mb"))
     return {
         "open_ms": number(run.get("open_ms")),
@@ -462,12 +467,15 @@ def one_launch(bm, app_path: str, home: str, session: str, opts) -> dict:
             return out
         flings = []
         for _ in range(opts.flings):
-            fling = pane(sock, "fling", seconds=opts.fling_seconds, wait=True, timeout=max(60, opts.fling_seconds + 30))
+            fling = pane(sock, "fling", seconds=opts.fling_seconds, distance_px=opts.fling_px, wait=True,
+                         timeout=max(60, opts.fling_seconds + 30))
             fling["perf_stats"] = pane(sock, "perf_stats", raw=True)
             flings.append(fling)
             if not alive("a fling"):
                 return out
+        out["fling_px"] = opts.fling_px
         out["flings"] = [{"p95_ms": f.get("p95_ms"), "frames": f.get("frames"), "error": f.get("error"),
+                          "distance_px": f.get("distance_px"), "viewports_per_frame": f.get("viewports_per_frame"),
                           "running": f.get("running"), "perf_stats": {"samples": (f.get("perf_stats") or {}).get("samples")}}
                          for f in flings]
         typed = typing(sock, opts.keys)
@@ -540,6 +548,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--runs", type=int, default=3, help="launches per size")
     parser.add_argument("--flings", type=int, default=2)
     parser.add_argument("--fling-seconds", type=float, default=3)
+    parser.add_argument("--fling-px", type=float, default=20_000,
+                        help="how far each fling goes up from the newest row, the same at every size")
     parser.add_argument("--keys", type=int, default=40)
     parser.add_argument("--settle", type=float, default=8,
                         help="the app goes quiet before each memory read; it waits at most max(20, 3x this) s")
@@ -554,6 +564,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(error))
     if opts.runs < 1 or opts.flings < 1 or opts.keys < 1:
         parser.error("--runs, --flings and --keys must be at least 1")
+    if opts.fling_px <= 0:
+        parser.error("--fling-px must be positive")
     if opts.rows_from:
         with open(opts.rows_from) as handle:
             result = json.load(handle)
