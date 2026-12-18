@@ -346,6 +346,10 @@ path = "tests/test_commit_authors.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_codex_emulator.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_compile_string_catalogs.py"
 lane = "linux-guard"
 
