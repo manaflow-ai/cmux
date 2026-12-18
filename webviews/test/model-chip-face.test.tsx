@@ -267,6 +267,26 @@ test("a chat restored from the list, before its session attaches, draws one logo
   expect(wrong).toEqual([]);
 }, 900_000);
 
+test("an Antigravity chat previews the Codex release name while the profile only lists its id", async () => {
+  const { holdFork, clearHeldFork } = await import("../src/agent-session/acpmux/forkHold");
+  const model = "gpt-6.3-astra";
+  const profile = { id: "codex-work", name: "Work", family: "codex", models: [{ id: model, name: model }] };
+  holdFork({ sessionId: "s-1", harness: profile.id, model, effort: "high" });
+  try {
+    await draw(
+      {
+        ...base(),
+        catalog: [...catalog, profile],
+        summary: summary("gemini", GEMINI.id, "low"),
+      } as unknown as Snapshot,
+      true,
+    );
+    expect(chip()).toMatchObject({ name: "GPT-6.3-Astra", effort: "High" });
+  } finally {
+    act(() => clearHeldFork("s-1"));
+  }
+});
+
 test("a held pick of another harness's model draws one logo for that pick, never the chat's harness", async () => {
   const { holdFork, clearHeldFork } = await import("../src/agent-session/acpmux/forkHold");
   const wrong: string[] = [];
