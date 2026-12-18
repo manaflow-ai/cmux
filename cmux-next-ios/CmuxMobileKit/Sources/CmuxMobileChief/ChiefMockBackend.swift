@@ -16,7 +16,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoB
     let engine: Engine
     public let liveFeed = ChiefLiveFeed()
     /// Chief's failed replies: `-cmux-mobile-chief-fail-next-reply` fails the first one, as the
-    /// Mac's brain posts a failed turn (ChiefFailureToastUITests).
+    /// Mac's brain posts a failed turn (ChiefFailedReplyTryAgainUITests).
     public let failureLog = ChiefFailureLog()
 
     /// `sleep` paces Chief (pass a no-op in tests); `now` stamps messages.

@@ -113,8 +113,6 @@ public struct ChiefConversationScreen: View {
                         .ignoresSafeArea(edges: .top)
                 }
             }
-            // A failed turn: the app's top toast with Try Again, under the header as above.
-            .modifier(ChiefFailureToast(session: session))
             .navigationBarOwned(.hidden)
             .navigationBarBackButtonHidden()
             .navigationDestination(isPresented: $showsInfo) {
@@ -482,7 +480,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     // MARK: Chief's questions
 
-    /// The bar under the header: the Mac away (``ChiefQuestionBar``). A failed turn is the app's top toast (``ChiefFailureToast``).
+    /// The bar under the header: the Mac away (``ChiefQuestionBar``). A failed turn offers Try Again under its reply in the transcript.
     lazy var questionBar: UIHostingController<ChiefQuestionBar> = {
         var bar = ChiefQuestionBar(session: session)
         bar.resized = { [weak self] in self?.view.setNeedsLayout() }

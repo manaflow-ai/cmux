@@ -88,6 +88,9 @@ struct MessageRowModel: Hashable {
     var poll: PollRowModel? = nil
     /// "Show Original" / "View Translation" and friends under a translated bubble.
     var translation: ConversationTranslationCaption? = nil
+    /// The app's button under this message ("Try Again" under a failed reply,
+    /// ``ConversationStore/messageAction``): its title.
+    var action: String? = nil
 }
 
 /// The rows each message produced last time, with what they were built
@@ -103,6 +106,7 @@ final class ConversationRowMemo {
         var translation: String?
         var caption: ConversationTranslationCaption?
         var quoted: ConversationMessage?
+        var action: String?
     }
 
     /// A class, so a hit only bumps its generation in place.
@@ -442,7 +446,8 @@ enum ConversationRowBuilder {
         let presentation = context.translations.presentation(for: original)
         let inputs = ConversationRowMemo.Inputs(
             message: original, entry: entry, translation: presentation?.text, caption: presentation?.caption,
-            quoted: original.replyToID.flatMap { ConversationRunPlan.threadRoot(of: $0, message: context.store.message(id:)) }
+            quoted: original.replyToID.flatMap { ConversationRunPlan.threadRoot(of: $0, message: context.store.message(id:)) },
+            action: action(for: original, store: context.store)
         )
         if let cached = memo.entries[original.rowID], cached.inputs == inputs {
             rows.append(contentsOf: cached.rows)
@@ -536,8 +541,15 @@ enum ConversationRowBuilder {
             hasMyReaction: ConversationFeatures.iOSTapbacks && message.reactions.contains { $0.participantID == meID },
             meID: meID,
             linkSplit: ConversationLinkSplit.split(text: message.text, preview: message.linkPreview),
-            translation: translation?.caption
+            translation: translation?.caption,
+            action: action(for: original, store: store)
         ), store: store)))
+    }
+
+    /// The title of the app's button under `message`, when it has one (``ConversationStore/messageAction``).
+    private static func action(for message: ConversationMessage, store: ConversationStore) -> String? {
+        guard let action = store.messageAction, action.messageID == message.id else { return nil }
+        return action.title
     }
 
     private static func firstName(_ name: String) -> String {
