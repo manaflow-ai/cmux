@@ -5,14 +5,15 @@ use std::time::Duration;
 
 const WAIT: Duration = Duration::from_secs(20);
 
-async fn unsent_steer_after_completion(steer_only: bool) {
+async fn codex_session(name: &str, version: &str) -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
     let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         // At normal CPU class (`cpu_class.rs`), as in the hermetic integration tests: at
         // background class a loaded fleet Mac did not end the stand-in's steer turn in 20 s.
         "harnesses": {"fake": {
-            "argv": ["/usr/bin/env", "FAKE_CODEX_STEER=1", "python3", fake],
+            "argv": ["/usr/bin/env", "FAKE_CODEX_STEER=1", format!("FAKE_AGENT_NAME={name}"),
+                     format!("FAKE_AGENT_VERSION={version}"), "python3", fake],
             "env": {"ACPMUX_SESSION_CPU_CLASS": "normal"},
         }},
         "defaultHarness": "fake",
@@ -25,6 +26,11 @@ async fn unsent_steer_after_completion(steer_only: bool) {
         .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..Default::default() })
         .await
         .unwrap();
+    (hub, session)
+}
+
+async fn unsent_steer_after_completion(steer_only: bool) {
+    let (hub, session) = codex_session("fake", "0").await;
     let mut events = hub.subscribe();
     let running = {
         let (hub, session) = (hub.clone(), session.clone());
@@ -106,4 +112,72 @@ async fn an_unsent_steer_gets_its_own_turn_after_another_steer_finishes() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unsent_steer_only_refuses_the_completed_turns_answer() {
     unsent_steer_after_completion(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn external_codex_never_gets_a_second_prompt_or_owns_the_idle_fallback() {
+    for version in ["1.10.0", "2.4.0"] {
+        let (hub, session) = codex_session("@agentclientprotocol/codex-acp", version).await;
+        let mut events = hub.subscribe();
+        let blocks = |text: &str| vec![json!({"type": "text", "text": text})];
+        let running = {
+            let (hub, session) = (hub.clone(), session.clone());
+            tokio::spawn(async move {
+                hub.prompt(&session, blocks("external codex"), "test", false).await
+            })
+        };
+        tokio::time::timeout(WAIT, async {
+            loop {
+                let event = events.recv().await.unwrap();
+                if event.record.msg["params"]["update"]["content"]["text"] == "turn: external codex"
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let original = session.turn().unwrap().turn_id;
+        for text in ["adjust", "too late"] {
+            let opts = PromptOptions { steer_only: true, ..Default::default() };
+            let result = tokio::time::timeout(
+                WAIT,
+                hub.prompt_with(&session, blocks(text), "test", true, opts),
+            )
+            .await
+            .unwrap();
+            if version == "1.10.0" {
+                assert!(result.unwrap_err().message.starts_with("steer.unavailable"));
+            } else if text == "adjust" {
+                assert_eq!(result.unwrap()["stopReason"], "steered");
+            } else {
+                assert!(
+                    result.unwrap_err().message.starts_with(crate::claude_stdio::STEER_NO_TURN)
+                );
+            }
+            assert_eq!(session.turn().unwrap().turn_id, original);
+        }
+        let legacy = version == "1.10.0";
+        if legacy {
+            hub.cancel(&session).await.unwrap();
+        } else {
+            // The first turn ends just before promptRequired. The fallback owns a fresh turn.
+            let answer = tokio::time::timeout(
+                WAIT,
+                hub.prompt(&session, blocks("ordinary follow-up"), "test", true),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(answer["stopReason"], "end_turn");
+            assert_ne!(answer["_meta"]["acpmux"]["turnId"], original);
+        }
+        let end = tokio::time::timeout(WAIT, running).await.unwrap().unwrap().unwrap();
+        assert_eq!(end["stopReason"], if legacy { "cancelled" } else { "end_turn" });
+        let records = hub.events(&session.id, 0, 100_000).unwrap();
+        let writes =
+            |kind: &str| records.iter().filter(|r| r.dir == "out" && r.kind == kind).count();
+        assert_eq!(writes("session/prompt"), if legacy { 1 } else { 2 });
+        assert_eq!(writes("_session/steering"), if legacy { 0 } else { 3 });
+    }
 }

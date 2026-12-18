@@ -701,6 +701,8 @@ pub struct Agents {
     pub failed_steers: usize,
     /// Steers are answered only when the turn ends (codex-acp).
     pub steer_at_end: bool,
+    /// The write succeeds but the adapter replies that the turn has ended.
+    pub steer_refused: bool,
     /// `withdraw_steer` drops an unread steer (Claude Code's
     /// `cancel_async_message`); else it answers false, as an agent that
     /// cannot take one back.
@@ -789,6 +791,7 @@ impl FakeAgents {
         }
         inner.steers.push((session.to_owned(), blocks));
         inner.steer_ids.push((prompt_id.to_owned(), now));
+        let refused = inner.steer_refused;
         let at_end = inner.steer_at_end;
         let turn = inner.answered_turns;
         // acpmux echoes the steer (a mux `user_message`) to the turn.
@@ -802,10 +805,13 @@ impl FakeAgents {
         self.changed.notify_all();
         let me = self.me.upgrade().expect("alive");
         Ok(Box::new(move || {
-            // codex-acp answers a steer only when the turn ends.
+            // Some adapters answer a steer only when the turn ends.
             let mut inner = me.inner.lock().unwrap();
             while at_end && inner.answered_turns == turn && !inner.moved {
                 inner = me.changed.wait(inner).unwrap();
+            }
+            if refused {
+                return Err("steer: no running turn".into());
             }
             Ok(())
         }))

@@ -628,6 +628,27 @@ def codex_prompt(rid, params):
             return
         codex_turns[sid] = [rid]
     update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "turn: " + text}})
+    if text == "ordinary follow-up":
+        with lock:
+            codex_turns.pop(sid)
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text == "external codex":
+        # An ordinary overlapping prompt cancels the original. Only the
+        # steering extension can add input without replacing the turn.
+        for _ in range(600):
+            with lock:
+                if rid not in codex_turns.get(sid, []):
+                    return
+                joined = len(codex_turns[sid]) > 1
+            if joined or sid in cancelled:
+                break
+            time.sleep(0.01)
+        with lock:
+            ids = codex_turns.pop(sid)
+        for request in ids:
+            send({"jsonrpc": "2.0", "id": request, "result": {"stopReason": "cancelled"}})
+        return
     # "codex-502-once: X" reports a terminal Codex stream failure with the HTTP
     # status nested in codexErrorInfo, then succeeds when acpmux resumes the turn.
     # The generic text is intentional: continuation must preserve the structured
@@ -3009,7 +3030,7 @@ def main():
             send({"jsonrpc": "2.0", "id": rid, "result": {
                 "protocolVersion": 1,
                 "_meta": {"steering": {"supported": "1" in (os.environ.get("FAKE_CODEX_STEER"), os.environ.get("FAKE_CLAUDE_STEER"))}},
-                "agentInfo": {"name": os.environ.get("FAKE_AGENT_NAME", "fake"), "version": "0"},
+                "agentInfo": {"name": os.environ.get("FAKE_AGENT_NAME", "fake"), "version": os.environ.get("FAKE_AGENT_VERSION", "0")},
                 "agentCapabilities": {"loadSession": os.environ.get("FAKE_NO_LOAD") != "1", "sessionCapabilities": {**({} if os.environ.get("FAKE_NO_FORK") == "1" else {"fork": {}}), **({"resume": {}} if os.environ.get("FAKE_SUPPORTS_RESUME") == "1" else {})},
                                       # FAKE_MCP_HTTP=1: it takes HTTP MCP servers, as Codex
                                       # (cmux-codex-acp) and Claude Code do.
@@ -3342,6 +3363,16 @@ def main():
                 import time as clock  # main() binds `time` locally
                 while not os.path.exists(hold):
                     clock.sleep(0.02)
+        elif m == "_session/steering" and os.environ.get("FAKE_CODEX_STEER") == "1":
+            if params.get("_meta") != {"steering": {"idleBehavior": "promptRequired"}}:
+                send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "unsafe idle fallback"}})
+            else:
+                if prompt_text(params) == "ordinary follow-up":
+                    with lock:
+                        original = codex_turns.pop(params["sessionId"])[0]
+                    send({"jsonrpc": "2.0", "id": original, "result": {"stopReason": "end_turn"}})
+                outcome = "injected" if prompt_text(params) == "adjust" else "promptRequired"
+                send({"jsonrpc": "2.0", "id": rid, "result": {"outcome": outcome}})
         elif m == "_session/goal":
             # codex-acp's goal control. FAKE_GOAL_LOG=<path>: append its params as one JSON line.
             # Unanswered, as codex-acp answers a `set` only once the goal's turns are over.

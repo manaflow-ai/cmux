@@ -294,3 +294,166 @@ fn mid_turn_a_turn_that_cannot_be_steered_stops_once_its_running_tool_ends() {
     h.settle_posts();
     assert!(host_posts(&h).is_empty(), "{:?}", host_posts(&h));
 }
+
+fn family_harness(name: &str, family: &str) -> Harness {
+    use optchat_chief::acpmux::Family;
+    use std::sync::{Arc, Mutex};
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = settings(dir.path());
+    config.harness = name.into();
+    config
+        .families
+        .insert(config.harness.clone(), Family::from_name(family));
+    config.other_preset = Some("optchat-chief-other-1a2b3c4d".into());
+    config.codex_preset = Some("optchat-chief-codex-1a2b3c4d".into());
+    let owner = Arc::new(Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Owner::default()
+    }));
+    // Hold the first turn open until its prompt is answered. A pre-recorded
+    // turn_end would win the race with a cancel before the fake even read it.
+    let base = default_script();
+    let script: Script = Box::new(move |turn, blocks| {
+        let mut events = base(turn, blocks);
+        if turn == 0 {
+            events.pop();
+        }
+        events
+    });
+    let h = Harness::configured(
+        dir,
+        script,
+        owner,
+        config,
+        Arc::new(|line| eprintln!("{line}")),
+    );
+    let mut inner = h.agents.inner.lock().unwrap();
+    inner.system_prompts = true;
+    inner.catalog = Some(serde_json::json!({
+        "defaultHarness": name, "harnesses": {
+            (name): {"kind": "acp", "family": family, "argv": [format!("/usr/bin/{name}")]}
+        }
+    }));
+    drop(inner);
+    h
+}
+
+fn codex_harness() -> Harness {
+    family_harness("codex-acp", "codex")
+}
+
+#[test]
+fn codex_a_written_steer_is_not_delivered_until_acknowledged() {
+    let mut h = codex_harness();
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner.steering = true;
+        inner.steer_at_end = true;
+    }
+    running(&mut h, "original");
+    h.say("user_local", "pending correction");
+    h.agents.wait_steers(1);
+    assert!(
+        !h.log()
+            .iter()
+            .any(|(_, line)| line.contains("pending correction"))
+    );
+    h.agents.hold(false);
+    h.settle_posts();
+    assert_eq!(
+        h.log()
+            .iter()
+            .filter(|(k, t)| k == "user" && t.contains("pending correction"))
+            .count(),
+        1
+    );
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+}
+
+#[test]
+fn codex_a_refused_steer_and_a_second_correction_keep_their_order() {
+    let mut h = codex_harness();
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner.steering = true;
+        inner.steer_refused = true;
+    }
+    running(&mut h, "original");
+    h.say("user_local", "correction one");
+    h.say("user_local", "correction two");
+    until_cancels(&mut h, 1);
+    h.agents.hold(false);
+    h.settle_posts();
+    let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.steers.len(), 1);
+    assert_eq!(inner.prompts.len(), 2);
+    let text = serde_json::to_string(&inner.prompts[1]).unwrap();
+    assert!(text.find("correction one").unwrap() < text.find("correction two").unwrap());
+    drop(inner);
+    for line in ["correction one", "correction two"] {
+        assert_eq!(
+            h.log()
+                .iter()
+                .filter(|(k, t)| k == "user" && t.contains(line))
+                .count(),
+            1
+        );
+    }
+    assert!(host_posts(&h).is_empty());
+}
+
+#[test]
+fn codex_explicit_stop_owns_an_unacknowledged_steer() {
+    let mut h = codex_harness();
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner.steering = true;
+        inner.steer_at_end = true;
+        inner.steer_refused = true;
+    }
+    running(&mut h, "original");
+    h.say("user_local", "please check this");
+    h.agents.wait_steers(1);
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(optchat_chief::brain::Input::Stop { reply });
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    h.agents.hold(false);
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    assert!(h.owner.lock().unwrap().sends().is_empty());
+}
+
+#[test]
+fn family_followups_use_the_running_turn_only_when_the_adapter_accepts_them() {
+    for (name, can_steer) in [
+        ("antigravity", true),
+        ("opencode", true),
+        ("gemini", false),
+        ("pi", false),
+    ] {
+        let mut h = family_harness(name, name);
+        h.agents.inner.lock().unwrap().steering = can_steer;
+        running(&mut h, "original");
+        h.say("user_local", "include the correction");
+        if can_steer {
+            h.agents.wait_steers(1);
+        } else {
+            until_cancels(&mut h, 1);
+        }
+        h.agents.hold(false);
+        h.settle_posts();
+        let inner = h.agents.inner.lock().unwrap();
+        assert_eq!(inner.prompts.len(), if can_steer { 1 } else { 2 }, "{name}");
+        assert_eq!(inner.cancels.is_empty(), can_steer, "{name}");
+        drop(inner);
+        assert_eq!(
+            h.log()
+                .iter()
+                .filter(|(k, t)| k == "user" && t.contains("include the correction"))
+                .count(),
+            1,
+            "{name}"
+        );
+        assert!(host_posts(&h).is_empty(), "{name}");
+    }
+}
