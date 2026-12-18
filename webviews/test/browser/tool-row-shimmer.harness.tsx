@@ -17,6 +17,12 @@ globalThis.__cmuxPaneStrings = { en: strings.en };
 const params = new URLSearchParams(location.search);
 const motion = params.get("motion");
 if (motion) document.documentElement.dataset.cmuxMotion = motion;
+const band = params.get("band");
+if (band) {
+  document.documentElement.dataset.thinkingBand = "";
+  document.documentElement.style.setProperty("--cv-shimmer-band", band);
+}
+const mode = params.get("mode");
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const call = (tool: Partial<Tool> & { id: string }): AcpmuxActivity => ({
@@ -45,6 +51,34 @@ const rows = [
   { state: "done", item: call({ id: "done-command", kind: "execute", command: "bun run fixture" }) },
 ] as const;
 
+const openedRows = [
+  {
+    state: "running",
+    item: call({
+      id: "detail-short",
+      kind: "execute",
+      title: "Check failing CI checks on open PRs",
+      status: "in_progress",
+      endedAt: undefined,
+      inputSummary: JSON.stringify({
+        CommandLine: "gh pr checks --json name,state",
+        toolSummary: "Check failing CI checks on open PRs",
+      }),
+    }),
+  },
+  {
+    state: "running",
+    item: call({
+      id: "detail-wrap",
+      kind: "other",
+      title: "Check failing CI checks across open pull requests and collect recent build logs for every workflow",
+      status: "in_progress",
+      endedAt: undefined,
+      inputSummary: JSON.stringify({ query: "failing ci checks" }),
+    }),
+  },
+] as const;
+
 function App() {
   return (
     <main
@@ -55,7 +89,7 @@ function App() {
           "--agent-page-bg": "#202124",
           "--agent-text": "#f5f5f1",
           "--font-ui": "system-ui",
-          width: "760px",
+          width: mode === "opened" ? "100%" : "760px",
           padding: "24px",
           boxSizing: "border-box",
         } as CSSProperties
@@ -63,7 +97,7 @@ function App() {
     >
       <div className="acpmux-row" style={{ position: "relative", width: "100%" }}>
         <div className="cv-tools" data-fixture-column>
-          {rows.map(({ state, item }) => (
+          {(mode === "opened" ? openedRows : rows).map(({ state, item }) => (
             <div key={item.tool!.id} data-fixture-state={state}>
               {item.tool!.command ? <CommandRow item={item} /> : <ToolRow item={item} />}
             </div>
