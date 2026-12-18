@@ -1087,7 +1087,7 @@ def app_built(jobs: Sequence[Mapping[str, Any]]) -> bool:
 
 
 def reserved_runner(job: Mapping[str, Any]) -> str | None:
-    """The one runner a job asked for by its own label (`glaeda-runner-<name>`), if any.
+    """The one runner a job asked for by its own label (`glaeda-runner-<name>` or its plain twin `cmux-runner-<name>`), if any.
 
     Only honoured for a nightly build (assess(reserved=True)): nightly.yml names the runner kept for it
     (vars.CI_NIGHTLY_TRUSTED_RUNNER, vars.CI_NIGHTLY_NEXT_TRUSTED_RUNNER) beside the trusted pool, so the
@@ -1095,7 +1095,7 @@ def reserved_runner(job: Mapping[str, Any]) -> str | None:
     runner, but only as a preference the rescue may override (pr_runner_pool.py's warm affinity).
     """
     for label in job.get("labels") or []:
-        if str(label).startswith(RUNNER_LABEL_PREFIX):
+        if str(label).startswith((RUNNER_LABEL_PREFIX, "cmux-runner-")):
             return str(label)
     return None
 
@@ -5149,6 +5149,13 @@ def open_head_guard(api: GitHub, target: Target, sleep: Callable[[float], None],
         jobs = read(lambda: api.jobs(target.run_id, target.attempt), sleep, log)
         if len(jobs) >= MAX_JOB_PAGES * 100:
             raise OpenHeadStarted(f"the run lists {len(jobs)} jobs, maybe more, so none can be shown unstarted")
+        # failover_loses exempts the placement itself. Its successful result must still
+        # be present in this attempt before we cancel and request that specific job.
+        if plan is not None:
+            current = [job for job in jobs if job.get("id") == plan.job_id]
+            if (len(current) != 1 or current[0].get("status") != "completed"
+                    or current[0].get("conclusion") != "success"):
+                raise OpenHeadStarted(f"placement job {plan.job_id} is missing or no longer successful")
         taken = sorted(str(job.get("name") or job.get("id")) for job in jobs if failover_loses(job, plan))
         if taken:
             raise OpenHeadStarted(f"{', '.join(taken)} started before the cancel")

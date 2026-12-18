@@ -460,23 +460,22 @@ class LiveState:
         return snapshot
 
 
-def _slots(raw: str | None) -> dict[str, int]:
-    """Parse positive, valid owned-pool capacities from CI configuration."""
+def _configured_slots(raw: str | None) -> dict[str, int]:
+    """Parse positive pool and role capacities from CI configuration."""
     try:
         data = json.loads(raw or "{}")
     except (TypeError, ValueError):
         return {}
     if not isinstance(data, dict):
         return {}
-    result: dict[str, int] = {}
-    for label, count in data.items():
-        try:
-            count = int(count)
-        except (TypeError, ValueError):
-            continue
-        if OWNED.fullmatch(str(label)) and count > 0:
-            result[str(label)] = count
-    return result
+    # Match pr_runner_pool's whole-number contract for both pools and roles.
+    return {label: count for label, count in data.items()
+            if type(count) is int and count > 0 and OWNED_FAMILY.fullmatch(label)}
+
+
+def _slots(raw: str | None) -> dict[str, int]:
+    """E2E callers need only pool capacities, never roles on those same machines."""
+    return {label: count for label, count in _configured_slots(raw).items() if OWNED.fullmatch(label)}
 
 
 def wait_on_owned(env: Mapping[str, str], *, head: str, repository: str) -> bool:
@@ -525,14 +524,8 @@ def state_from(*, jobs: int, env: Mapping[str, str], fork: bool, runners: Sequen
     owned: list[Pool] = []
     if runners is not None:
         xcode_app = env.get("CMUX_CI_XCODE_APP_PR", "")
-        # Every configured label, role labels too (write_outputs() reads them the same way).
-        try:
-            raw_slots = json.loads(env.get("CI_OWNED_POOL_SLOTS") or "{}")
-        except (TypeError, ValueError):
-            raw_slots = {}
-        configured = {str(label) for label in raw_slots} if isinstance(raw_slots, dict) else set()
-        labels = {label for label in _slots(env.get("CI_OWNED_POOL_SLOTS"))
-                  if owned_matches_xcode(label, xcode_app)}
+        configured = _configured_slots(env.get("CI_OWNED_POOL_SLOTS"))
+        labels = {label for label in configured if OWNED.fullmatch(label) and owned_matches_xcode(label, xcode_app)}
         # Only the configured class pools: a runner can carry an owned-looking
         # label (the aws Macs' glaeda-std-xcode-26.3, five runners per Mac)
         # that is not a pool PR compiles should land on.
@@ -753,13 +746,8 @@ def write_outputs(choice: Choice, jobs: int, path: str | None = None,
     """Write the stable output names consumed by ci.yml and ci-macos.yml."""
     env = {} if env is None else env
     values = {key: "" for key in ("runner", "xcode_app", "retry_runner", "shard_runner", "owned_jobs", "root_runner", "side_runner", "light_side_runner", "light_side_jobs", "gui_runner", "admission_runner", "admission_route", "admission_warm")}
-    configured = set()
-    try:
-        raw_slots = json.loads(env.get("CI_OWNED_POOL_SLOTS", "{}"))
-        if isinstance(raw_slots, dict):
-            configured = {str(label) for label in raw_slots}
-    except (TypeError, ValueError):
-        pass
+    configured = _configured_slots(env.get("CI_OWNED_POOL_SLOTS"))
+
     def role_label(role: str) -> str:
         """Return the configured role label for the selected owned pool."""
         return role_label_of(choice.label, role) if choice.owned else ""

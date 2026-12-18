@@ -34,6 +34,8 @@ REGISTERED_ELSEWHERE = {
     # Its pull_request and push triggers on feat-cmux-next run it there many times a day; main's
     # cmux-next-ios-verify-resume.yml (check_run runs only main's copy) dispatches it on feat-cmux-next.
     "cmux-next-ios-verify-auto.yml": "pull_request and push triggers on feat-cmux-next",
+    # Workflow 391616609: its former pull_request trigger on feat-cmux-next ran it there; the post-merge batch calls it.
+    "gallery-health.yml": "registered by its former pull_request trigger on feat-cmux-next (workflow 391616609)",
 }
 
 # The ways a workflow names the workflow it starts: github-script's

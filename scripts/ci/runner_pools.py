@@ -1343,7 +1343,7 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
 
     `covered` (evidence_covers()) names the labels whose marks may expire; None lets every mark expire.
     `starts_now` and `online` are owned_readings(): with them a pool's label must show proof of its kind
-    (PER_JOB_PROOF); None for either is no evidence of that kind, and nothing is refused on it. `waits`
+    (PER_JOB_PROOF); None for either is no evidence of that kind: nothing is refused on it, and no pool moves onto a persistent label without an online count (LiveOnly). `waits`
     (slow_waits()) moves the slow marks; None keeps them and every pool's spill as they are."""
     lines: list[str] = []
     marks: dict[str, str] = {}
@@ -1398,6 +1398,11 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
                and online.get(label, 0 if roster_read and sized_owned(label) else None) == 0
                and label not in served_now}
     skipped = set(marks) | offline | {label for label in known if unproven(label, served)}
+    # Leo, 2026-12-17: "jobs only to labels with live runners". A persistent label with no runner count this
+    # pass (no fresh snapshot, or its roster did not list it) is not proven live: a pool never moves onto it
+    # (the 2026-12-17 incident put linux* on cmux-fleet-linux-x64 with 0 online). A pool already on it stays.
+    unverified = {label for label in known if persistent(label) and label not in offline
+                  and label not in served_now and (online is None or label not in online)}
     slow = {label: since for label, since in (current.get(SLOW_KEY) or {}).items()
             if label in known and SLOW_SPILL.match(label)}
     if waits is None:
@@ -1438,14 +1443,21 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
         for label in candidates:
             if label in offline and current.get(name) == label:
                 lines.append(f"pools.{name}: {label} has no runner online; passed over")
-        chosen = next((label for label in candidates if label not in skipped and not needs_proof(name, label)), None)
+        for label in candidates:
+            if label in unverified and label not in skipped and current.get(name) not in (None, label):
+                lines.append(f"pools.{name}: {label} has no runner count this pass (no fresh janitor snapshot, or its "
+                             "roster did not list it); not moved onto")
+        chosen = next((label for label in candidates if label not in skipped and not needs_proof(name, label)
+                       and not (label in unverified and current.get(name) not in (None, label))), None)
         if candidates and unproven(candidates[0], served) and current.get(name) == candidates[0]:
             lines.append(f"pools.{name}: no runner has ever taken a job on {candidates[0]}; passed over")
         if chosen is None:
             # Every member is dead: the first member, never a size outside the declared members (allowed()).
-            chosen = candidates[0]
+            kept = current.get(name) if current.get(name) in candidates else None
+            # Never switch onto a dead label: keep the current member; with none, the declared first member.
+            chosen = kept or candidates[0]
             if current.get(name) != chosen:
-                lines.append(f"pools.{name}: every member is dead ({', '.join(candidates)}); keeping the first member")
+                lines.append(f"pools.{name}: every member is dead ({', '.join(candidates)}); keeping {chosen}")
         if chosen in slow:
             spill, why = spill_target(candidates, chosen, skipped, current.get(name), waits)
             if spill is not None:
