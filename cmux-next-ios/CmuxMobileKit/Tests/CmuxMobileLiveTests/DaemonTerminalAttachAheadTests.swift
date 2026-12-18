@@ -147,7 +147,8 @@ import Testing
     }
 
     /// The shell ended while the attach waited for its page: the page shows its last screen and
-    /// the "[Detached]" line at once, nothing held for a claim no Mac will answer.
+    /// hears its end at once, nothing held for a claim no Mac will answer. (No terminal id to ask
+    /// the Mac by, so the stream's end is the terminal's: ``DaemonTerminalDetach``.)
     @Test func aPageAdoptingAnAttachWhoseShellEndedShowsItsLastScreen() async throws {
         let daemon = FakeTerminalDaemon()
         daemon.afterAttach = nil
@@ -159,14 +160,15 @@ import Testing
         session.reclaimWait = .seconds(30)
         #expect(session.startAhead {})
         try await waitUntil { session.isAttached }
-        session.handle(FakeTerminalDaemon.line(["event": "detached", "surface": 7, "reason": "shell exited"]))
+        session.handle(FakeTerminalDaemon.line(["event": "detached", "surface": 7]))
 
         var events: [TerminalSessionEvent] = []
         session.resize(columns: 50, rows: 20)
         session.start { events.append($0) }
         let text = events.compactMap { if case .output(let data) = $0 { String(decoding: data, as: UTF8.self) } else { nil } }.joined()
         #expect(text.contains("$ "), "the page never got the last screen: \(events)")
-        #expect(text.contains("[Detached"), "the page never got the detached line: \(events)")
+        #expect(events.contains(.closedOnMac), "the page never heard the end: \(events)")
+        #expect(!text.contains("no longer open"), "the end was written into the terminal: \(text)")
     }
 
     @Test func anAttachAheadLetGoClosesItsChannel() async throws {

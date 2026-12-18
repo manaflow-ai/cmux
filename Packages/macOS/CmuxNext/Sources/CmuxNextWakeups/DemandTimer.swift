@@ -150,9 +150,9 @@ public final class DemandTimer: Sendable {
         return { try await clock.sleep(until: deadline, tolerance: nil) }
     }
 
-    /// A tenth of the delay, at most 100 ms, at least 1 ms: the kernel may join nearby deadlines into one wake.
+    /// A tenth of the delay, at most 5 s, at least 1 ms: the kernel may join nearby deadlines into one wake.
     private static func leeway(_ nanos: Int) -> DispatchTimeInterval {
-        .nanoseconds(min(max(nanos / 10, 1_000_000), 100_000_000))
+        .nanoseconds(min(max(nanos / 10, 1_000_000), 5_000_000_000))
     }
 
     private static func nanoseconds(_ duration: Duration) -> UInt64 {

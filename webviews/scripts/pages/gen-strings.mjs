@@ -217,9 +217,9 @@ export const PAGES = {
       // Settings > Accounts' device sign-in and account list (logins done right).
       { file: "webviews/src/pages/shared/signIn/Localizable.xcstrings" },
       {
-        // Connect Claude's one click and its progress line, the chat's connect card's own words.
+        // Share the chat connect card and the new tab composer label with Settings.
         file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
-        keys: (all) => all.filter((key) => key.startsWith("connect.")),
+        keys: (all) => all.filter((key) => key.startsWith("connect.") || key === "newTab.template.composer"),
       },
       // Settings > Integrations > Connections: the shared connect card and All connections.
       { file: "webviews/src/pages/shared/connect/Localizable.xcstrings" },
