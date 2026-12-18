@@ -52,3 +52,17 @@ fn suggest_tasks_schema_and_request_forward_cwd() {
     assert_eq!(req["model"], "opus");
     assert!(req.get("ignored").is_none());
 }
+
+#[test]
+fn follow_up_cards_leave_turn_timing_and_task_choice_to_the_agent() {
+    let descriptions = tools();
+    let notes = std::iter::once(INSTRUCTIONS).chain(
+        descriptions.as_array().unwrap().iter().map(|tool| tool["description"].as_str().unwrap()),
+    );
+    for note in notes {
+        for steer in ["instead of doing it", "do not do", "end your turn"] {
+            assert!(!note.contains(steer), "{note}");
+        }
+    }
+    assert!(INSTRUCTIONS.contains("only when the user asked"));
+}

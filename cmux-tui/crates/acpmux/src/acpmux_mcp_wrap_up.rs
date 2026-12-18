@@ -1,7 +1,6 @@
-//! The `acpmux` MCP server's `wrap_up` tool: the agent's own end-of-turn box. The agent calls it
-//! as the last step of a turn that leaves the person a decision, with one short `ask` and one or
-//! two `actions` (the answers, drawn as buttons), or after a correction with `learned` facts. Its
-//! `recap` is a one-line summary that the pane does not draw: the recap goes in the agent's answer.
+//! The `acpmux` MCP server's `wrap_up` tool can display a decision card with a short
+//! `ask` and up to two `actions` (answer buttons), or record `learned` project facts.
+//! Its `recap` is a one-line summary that the pane does not draw.
 //! The call reaches the chat's transcript as an ordinary ACP tool call with its typed input, and
 //! the cmux NEXT agent pane draws its question as the next-step box under the answer (webviews
 //! `conversation/wrapUp.ts`); a click sends that answer as the person's next prompt. The tool itself only checks the input and says so: nothing is
@@ -16,10 +15,10 @@ use serde_json::{Value, json};
 pub(crate) mod ask_gate;
 
 pub(super) const NAME: &str = "wrap_up";
-/// What every chat with the tool is told: when to call it and how.
-pub(super) const STEER: &str = "Call wrap_up as your last step only when a \
-decision waits on the person (ask and actions) or after a correction or a failed then working \
-command (learned); its recap is one line and is not shown. Then end the turn.";
+/// Capability summary for clients that display the MCP server instructions.
+pub(super) const STEER: &str = "Optional decision card: wrap_up shows ask and actions under \
+your answer. It does not block. The required one-line recap is hidden. Optional learned holds \
+project facts.";
 /// The most answers the box draws.
 const MAX_ACTIONS: usize = 2;
 /// The longest answer a button takes.
@@ -45,10 +44,10 @@ pub(super) fn tool() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "recap": {"type": "string", "description": format!("One line on the turn, not shown: the recap goes in your answer; at most {MAX_RECAP} characters (trimmed above {RECAP_CEILING}).")},
+                "recap": {"type": "string", "description": format!("One line on the turn, not shown, at most {MAX_RECAP} characters (trimmed above {RECAP_CEILING}).")},
                 "ask": {"type": "string", "description": format!("Only a decision the person must make, at most {MAX_ASK} characters. Never ask them to click or switch tabs: focus or capture it yourself. An unanswered one still waits: do not ask it again.")},
                 "actions": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "object", "properties": {"label": {"type": "string"}, "run": {"type": "object", "properties": {"customize": {"type": "string", "enum": ["try", "keep", "revert", "go"]}, "target": {"type": "string", "description": "pr:N, branch:B, sha:S, dir:PATH or a profile; go: the pr:N tried on."}, "minutes": {"type": "integer", "description": "How long it stays on, 1 to 240."}}, "required": ["customize"]}}, "required": ["run"]}]}, "description": format!("With ask, up to {MAX_ACTIONS} buttons of at most {MAX_ACTION} characters, preferred first (default Yes, Not now). After a customization, {{customize: \"try\", target: \"pr:123\", minutes: 15}} tries it on (the card then offers Keep and Revert, and Go for a pr:N: merge-ready at the head seen); or customize keep or revert.")},
-                "learned": {"type": "array", "items": {"type": "string"}, "description": format!("After a correction or a failed then working command: up to {MAX_LEARNED} one-line project facts to accept, at most {MAX_FACT} characters each.")}
+                "learned": {"type": "array", "items": {"type": "string"}, "description": format!("Up to {MAX_LEARNED} one-line project facts to accept, at most {MAX_FACT} characters each.")}
             },
             "required": ["recap"]
         }
@@ -150,7 +149,7 @@ pub(super) fn check(args: &Value) -> Result<(Value, Vec<String>), String> {
         }
         kept
     };
-    let recap = text("recap").ok_or("recap is required: two or three sentences on what changed")?;
+    let recap = text("recap").ok_or("recap is required: one line on the turn")?;
     let recap = cut("recap", recap, RECAP_CEILING, &mut notes);
     let ask = text("ask").map(|a| cut("ask", a, MAX_ASK, &mut notes));
     // A reversible decision handed to the person is the agent's to make (`ask_gate`): refused
@@ -295,9 +294,9 @@ pub(super) fn call(args: &Value) -> Value {
         Ok((shown, mut notes)) => {
             notes.splice(0..0, said);
             let text = if shown.get("ask").is_some_and(Value::is_string) {
-                "Shown to the person under your answer, with the question. End your turn now; their answer comes as their next message."
+                "Question shown under your answer. A button click arrives as the next message."
             } else {
-                "Recorded. With no question the chat draws nothing, so your answer must hold the recap. End your turn now."
+                "Recorded. No question was shown."
             };
             let text = if notes.is_empty() {
                 text.to_owned()

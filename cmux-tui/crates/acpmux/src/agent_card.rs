@@ -304,7 +304,7 @@ const CAPABILITIES: &[Capability] = &[
         id: "ask",
         server: Some(crate::acpmux_mcp_names::SERVER_NAME),
         places: &[],
-        line: "Ask the person a question with answer buttons (wrap_up's ask) instead of stopping.",
+        line: "Optional question with answer buttons (wrap_up's ask).",
         detail: "wrap_up with `ask` and up to two answers draws a card; the click arrives as the person's next message.",
     },
     Capability {
@@ -339,7 +339,7 @@ const CAPABILITIES: &[Capability] = &[
         id: "offers",
         server: Some(crate::offer_mcp::SERVER_NAME),
         places: &[],
-        line: "Offer the person a follow-up chat as a card (offer_session, suggest_tasks).",
+        line: "Optional follow-up chat cards (offer_session, suggest_tasks).",
         detail: "offer_session and suggest_tasks draw cards the person starts with one click.",
     },
     Capability {

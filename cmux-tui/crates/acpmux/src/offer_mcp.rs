@@ -4,8 +4,8 @@
 //! shows a chip, and the person starts the parallel chat or dismisses it.
 //! Codex gets the same server through its MCP config.
 //!
-//! `suggest_tasks` (cx-lo9yf) offers one or more follow-ups at the end
-//! of a turn: one `_acpmux/offer_session` per task, all with one fresh
+//! `suggest_tasks` (cx-lo9yf) offers one or more follow-ups:
+//! one `_acpmux/offer_session` per task, all with one fresh
 //! `groupId`, which the chat shows as one card.
 
 use crate::client::Client;
@@ -26,7 +26,7 @@ pub const MAX_PROMPT_CHARS: usize = 20_000;
 fn tools() -> Value {
     json!([{
         "name": "offer_session",
-        "description": "Offer the user a new chat, running in parallel, for work you noticed that is outside the task at hand (a bug, a follow-up, a cleanup). cmux shows the offer as a chip in this chat; if the user accepts, a new agent session starts with your prompt (in a new git worktree when worktree is true) while this chat goes on. Returns at once: do not wait for an answer, and do not do that work here. If the user starts it, it becomes your sub-session (get_session and wait_for_sessions read it) and its reply comes back to this chat as a message when its first turn ends. Offer only work the user is likely to want, at most a few per task. Use it for one suggestion in the middle of a turn; for follow-ups at the end of a turn, use suggest_tasks.",
+        "description": "Show a suggestion for one new chat. Returns at once. If the user accepts, a sub-session starts with your prompt and no chat history, in a new git worktree when worktree is true. Its first reply comes back here. get_session and wait_for_sessions read it.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -41,7 +41,7 @@ fn tools() -> Value {
         }
     }, {
         "name": "suggest_tasks",
-        "description": "At the end of a turn, suggest a few follow-up tasks (usually 2 to 5) the user may want to run next, each in its own new chat in parallel: independent work your turn led to (tests or docs for what you built, a related bug you saw, the next step of a plan). cmux shows them together as one card in this chat; the user starts any or all of them, or has you do one here. Returns at once: do not do these tasks yourself and do not wait for an answer; end your turn with your usual summary. Suggest only tasks that stand alone and that the user is likely to want, not steps of the current task. Each prompt must carry its own context: a new chat starts with none of this chat's history. A started task becomes your sub-session, and when its first turn ends its reply comes back to this chat as a message. For one suggestion in the middle of a turn, use offer_session instead.",
+        "description": "Show several optional follow-up tasks as one card. Returns at once. The user can start any or all in separate chats, or request one here. Each prompt needs its own context because new chats start without this chat's history. Each started task becomes a sub-session whose first reply comes back here.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -69,9 +69,8 @@ fn tools() -> Value {
 }
 
 /// What the server tells the agent once, at `initialize` (MCP `instructions`).
-pub const INSTRUCTIONS: &str = "Side work the user did not ask for (a bug, a follow-up, a \
-cleanup): offer it with offer_session (one task) or suggest_tasks (several) instead of doing it \
-inline or only mentioning it; start a session yourself only when the user asked for one.";
+pub const INSTRUCTIONS: &str = "Optional follow-up cards: offer_session (one task) or \
+suggest_tasks (several). Start a session yourself only when the user asked for one.";
 
 /// The server for the session in its env, its calls on `daemon`'s connection
 /// (`tools_mcp.rs`: one process serves it with acpmux's other servers).

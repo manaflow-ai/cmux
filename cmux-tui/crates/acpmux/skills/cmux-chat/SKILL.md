@@ -27,12 +27,10 @@ fork inside a fork, so a forked helper that needs help starts a fresh one
   yours may also touch. A child normally forks your chat. Give it the assignment and
   expected result. Include the context it needs for a separate worktree or a fresh session. Read results with `wait_for_sessions` or `get_session`; steer with
   `send_message`.
-- `offer_session` (`cmux.sessions_offer_session`): one suggestion mid-turn for work you noticed
-  outside the task (a bug, a cleanup). The person starts it or not; do not do that work here.
-- `suggest_tasks` (`cmux.sessions_suggest_tasks`): at the end of a turn, a few follow-ups
-  (usually 2 to 5) the person may want, drawn as one card.
-- Not for: quick lookups, a handful of tool calls, or pieces of one change. Never start a
-  session the person did not ask for; offer it instead.
+- `offer_session` (`cmux.sessions_offer_session`) shows one optional follow-up.
+- `suggest_tasks` (`cmux.sessions_suggest_tasks`) groups several follow-ups in one card.
+  The person chooses whether to start a chat. Each new prompt needs its own context.
+- Never start a session the person did not ask for.
 - To show a session's chat, `app_agent_open` (server `cmux`) with its sessionId.
 
 ## Linking sessions
@@ -48,8 +46,8 @@ Never invent an id. A name you only guessed stays plain text.
 
 ## Decisions (`acpmux_wrap_up`)
 
-When the cmux tools list `acpmux_wrap_up` and a decision waits on the person, pass the
-question to it as `ask` (it draws the question box under your answer).
+When listed, `acpmux_wrap_up` can show a decision card under your answer. Its `ask` is
+the question. The call returns immediately and a click sends the person's next message.
 
 ## Asking for a connection
 

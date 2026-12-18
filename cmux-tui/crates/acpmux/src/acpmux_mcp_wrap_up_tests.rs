@@ -215,9 +215,12 @@ fn the_answer_says_the_box_was_drawn_and_echoes_none_of_it() {
         structured,
         "the receipt grew with the input"
     );
-    assert!(result["content"][0]["text"].as_str().unwrap().contains("End your turn now"));
+    let receipt = result["content"][0]["text"].as_str().unwrap();
+    assert!(receipt.contains("next message"));
+    assert!(!receipt.contains("End your turn"));
     // Without an ask the answer says so, and a refusal still refuses.
     let plain = call(&json!({"recap": "Done."}));
+    assert_eq!(plain["content"][0]["text"], "Recorded. No question was shown.");
     assert_eq!(
         plain["structuredContent"],
         json!({"drawn": true, "question": false, "answers": 0, "facts": 0})
@@ -374,7 +377,7 @@ fn the_gate_turns_on_from_the_settings_file_and_the_env_wins() {
 
 #[test]
 fn steer_does_not_force_a_closing_recap() {
-    assert!(STEER.contains("wrap_up as your last step only when a decision waits"), "{STEER}");
+    assert!(STEER.contains("Optional decision card: wrap_up"), "{STEER}");
     assert!(!STEER.contains("Skip the recap") && !STEER.contains("brief recap"), "{STEER}");
     assert!(!STEER.contains("end your answer"), "{STEER}");
 }

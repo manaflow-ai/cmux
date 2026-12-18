@@ -18,7 +18,7 @@
 //!   (name, description, path) so the agent reads one when it applies.
 //!
 //! The text is captured when the session is created (`context_inventory::snapshot_session`),
-//! so the Context viewer shows exactly what the chat got. Switches, all on by default, are
+//! so the Context viewer shows exactly what the chat got. Guidance defaults off, user skills on. See the
 //! settings keys (schemas/settings/source/agent-guidance.json):
 //! `agents.guidance.claude`, `agents.guidance.codex`, `agents.guidance.otherAgents` and
 //! `agents.guidance.userSkills`.
@@ -56,16 +56,16 @@ const MAX_DESCRIPTION_CHARS: usize = 300;
 pub const CLAUDE_GUIDANCE: &str = "cmux NEXT draws your work in this chat (defaults; the person's own instructions win):
 - Run research, reviews, waits and subagents in the background; keep answering meanwhile. Fork helpers by default (Agent subagent_type: fork); inside a fork, start a fresh helper (subagent_type lean or claude) with a self-contained brief.
 - Name another session as HOST/NAME or cmux://agent/<harness>/<sessionId> in inline code (a chip); never invent an id.
-- Use acpmux_wrap_up for decisions when listed.
+- Optional decision cards: acpmux_wrap_up when listed.
 - UI work: load cmux:cmux-ui-preview before the first UI edit (live mode, a preview tab, before/after pictures).
 - Sub-sessions, offered sessions, editing cmux: load cmux:cmux-chat with your first reads.";
 
 /// Every other harness's first-turn guidance.
 pub const AGENT_GUIDANCE: &str = "cmux chat guidance: cmux NEXT draws your work in this chat (defaults; the person's own instructions win):
-- Side sessions (only with the tools listed; skip this when they are not): start one (cmux.subsessions_start_session, worktree: true if it edits files yours may touch) only when the person asked for parallel or background work, with the assignment and expected result (and background, in a separate worktree). Work you noticed outside the task: offer it (cmux.sessions_offer_session mid-turn, cmux.sessions_suggest_tasks at turn end), not do it here. Never a session for a quick lookup or an answer you need now.
+- Side sessions (only with the tools listed; skip this when they are not): start one (cmux.subsessions_start_session, worktree: true if it edits files yours may touch) only when the person asked for parallel or background work, with the assignment and expected result (and background, in a separate worktree). Optional follow-up cards: cmux.sessions_offer_session or cmux.sessions_suggest_tasks. Never a session for a quick lookup or an answer you need now.
 - Run research, reviews, waits and subagents in the background; keep answering meanwhile. Fork helpers with inherited turns by default; a forked helper that needs more help starts a fresh one with a self-contained brief.
 - Name another session as HOST/NAME or cmux://agent/<harness>/<sessionId> in inline code (a link); never invent an id.
-- Use acpmux_wrap_up for decisions when listed.
+- Optional decision cards: acpmux_wrap_up when listed.
 - UI work: read the cmux-ui-preview skill before the first UI edit (live mode, a preview tab, before/after pictures, trying it at turn end).
 - Editing cmux itself: the cmux-live and cmux-customization guides (`cmux docs search live`).";
 
