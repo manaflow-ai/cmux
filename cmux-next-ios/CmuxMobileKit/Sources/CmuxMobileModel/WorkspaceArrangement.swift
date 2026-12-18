@@ -319,7 +319,8 @@ public struct SidebarArrangement: Equatable, Sendable {
                 out[i].color = look.color
                 out[i].isCollapsed = look.isCollapsed
                 out[i].room = look.room ?? out[i].room
-                out[i].isArchived = look.isArchived
+                // Nil unless archived: the Mac's group payload has no such field for a live group.
+                out[i].isArchived = look.isArchived ? true : nil
             }
             if let place = rank[id] {
                 out[i].index = place

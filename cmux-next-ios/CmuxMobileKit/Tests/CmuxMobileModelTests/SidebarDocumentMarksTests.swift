@@ -83,6 +83,8 @@ import Testing
         let ordered = list.filter { !$0.isPinned }.sorted { ($0.sidebarIndex ?? .max) < ($1.sidebarIndex ?? .max) }
         #expect(ordered.map(\.id) == ["p", "a", "z", "l", "m", "o"])
         #expect(groups.first { $0.id == "g2" }?.isArchived == true)
+        // A live group stays nil, as the Mac sends it (SidebarArrangementTests.theDocumentPlacesItsGroups).
+        #expect(groups.first { $0.id == "g1" }?.isArchived == nil)
         #expect(byID["m"]?.group?.isArchived == true)
     }
 
