@@ -38,8 +38,12 @@ impl Hub {
         session: &Arc<Session>,
         prompt_id: Option<String>,
         answer: tokio::sync::oneshot::Receiver<Result<Value, RpcError>>,
+        codex: bool,
     ) -> tokio::sync::oneshot::Receiver<Result<Value, RpcError>> {
-        let Some(prompt_id) = prompt_id.filter(|id| !id.is_empty()) else { return answer };
+        let prompt_id = prompt_id.filter(|id| !id.is_empty());
+        if !codex && prompt_id.is_none() {
+            return answer;
+        }
         let (tx, rx) = tokio::sync::oneshot::channel();
         let (hub, session) = (self.clone(), session.clone());
         // Cancelled with the hub (a shutdown, an update): `tx` drops, as a dropped answer drops
@@ -47,7 +51,9 @@ impl Hub {
         // (`steer_answered_unread`).
         self.scope.spawn_until_cancelled("unread-steer", async move {
             let Ok(answer) = answer.await else { return };
-            if matches!(&answer, Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
+            let answer = if codex { answer.and_then(super::steer_end::codex_steer_result) } else { answer };
+            if let Some(prompt_id) = prompt_id
+                && matches!(&answer, Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
             {
                 hub.requeue_unread_steer(&session, &prompt_id);
             }
@@ -64,10 +70,14 @@ impl Hub {
         session: &Arc<Session>,
         prompt_id: Option<&str>,
         logged: &Value,
+        codex: bool,
     ) {
         let Some(prompt_id) = prompt_id.filter(|id| !id.is_empty()) else { return };
         let message = logged.pointer("/error/message").and_then(Value::as_str);
-        if message.is_some_and(|m| m.starts_with(crate::claude_stdio::STEER_NO_TURN)) {
+        let refused = codex && logged.get("result").is_some_and(|value| {
+            matches!(super::steer_end::codex_steer_result(value.clone()), Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
+        });
+        if refused || message.is_some_and(|m| m.starts_with(crate::claude_stdio::STEER_NO_TURN)) {
             self.requeue_unread_steer(session, prompt_id);
         }
     }

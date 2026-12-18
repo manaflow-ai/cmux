@@ -3368,7 +3368,8 @@ def main():
                 while not os.path.exists(hold):
                     clock.sleep(0.02)
         elif m == "_session/steering" and os.environ.get("FAKE_CODEX_STEER") == "1":
-            if params.get("_meta") != {"steering": {"idleBehavior": "promptRequired"}}:
+            meta = params.get("_meta", {})
+            if meta.get("steering") != {"idleBehavior": "promptRequired"} or not meta.get("promptId") or not meta.get("steer"):
                 send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "unsafe idle fallback"}})
             else:
                 if prompt_text(params) == "ordinary follow-up":

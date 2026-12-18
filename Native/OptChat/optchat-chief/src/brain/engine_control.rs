@@ -324,6 +324,7 @@ impl Brain {
             self.owner_stopped = true;
             self.interrupt.request_hard();
             (self.log)("the owner stopped the running turn");
+            self.release_turn_end();
         }
         json!({"stopped": turn})
     }

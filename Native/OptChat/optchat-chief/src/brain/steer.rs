@@ -74,7 +74,7 @@ impl Brain {
         let Some(turn) = self.state.turn.as_ref() else {
             return false;
         };
-        if self.stop_wanted || self.owner_stopped {
+        if self.stop_wanted || self.owner_stopped || self.deferred_turn_end.is_some() {
             return false;
         }
         let (key, session) = (turn.key.clone(), turn.session_id.clone());
@@ -206,6 +206,42 @@ impl Brain {
             self.maybe_start_turn();
             return;
         }
+        if steer.codex
+            && let Err(reason) = &result
+            && (reason.contains("steer.receipt_unknown")
+                || reason.contains("waiting for a steer failed")
+                || reason.contains("acpmux connection closed"))
+        {
+            // A transport failure after handoff is not proof of refusal.
+            // Replaying may repeat an external action. Retain the person's
+            // words, tell them which delivery was uncertain, and never let
+            // an automatic reply retry resubmit the instruction.
+            let ids = self.answers_of(&steer.items);
+            let conversation = steer
+                .items
+                .first()
+                .and_then(|item| item.conversation.clone())
+                .or_else(|| self.state.conversation.clone());
+            self.log_items(&steer.items, |_, _| {});
+            self.set_cursor(self.state.logged_seq);
+            self.reply_not_needed(&ids);
+            if !ids.is_empty()
+                && let Some(conversation) = conversation
+            {
+                let note = super::answer_entry(
+                    conversation,
+                    &format!("unconfirmed-{}-{id}", steer.key),
+                    "I couldn't confirm whether Codex received this follow-up. I didn't resend it because that could repeat the action.",
+                    ids,
+                    Vec::new(),
+                );
+                self.state.outbox.push(note);
+                self.save();
+                self.flush_outbox();
+            }
+            self.maybe_start_turn();
+            return;
+        }
         match result {
             Ok(()) if steer.logged => {}
             Ok(()) => {
@@ -256,6 +292,15 @@ impl Brain {
             }
         }
         self.maybe_start_turn();
+    }
+
+    pub(super) fn release_turn_end(&mut self) {
+        if self.steering.iter().any(|s| s.codex) {
+            return;
+        }
+        if let Some((key, outcome)) = self.deferred_turn_end.take() {
+            self.turn_ended(&key, *outcome);
+        }
     }
 
     /// An explicit Stop covers corrections accepted for this turn up to

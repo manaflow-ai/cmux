@@ -71,13 +71,15 @@ pub(super) fn steer_wire(info: Option<&Value>) -> SteerWire {
     }
 }
 
-fn codex_steer_result(answer: Value) -> Result<Value, RpcError> {
+pub(super) fn codex_steer_result(answer: Value) -> Result<Value, RpcError> {
     match answer.get("outcome").and_then(Value::as_str) {
         Some("injected") => Ok(json!({"stopReason": "steered"})),
         Some("promptRequired" | "failed") => {
             Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN))
         }
-        _ => Err(RpcError::internal("codex-acp returned an unexpected steering outcome")),
+        _ => Err(RpcError::internal(
+            "steer.receipt_unknown: codex-acp returned an unexpected steering outcome",
+        )),
     }
 }
 
@@ -130,14 +132,22 @@ struct HandoffSlot<'a> {
     session: &'a Session,
     turn_id: &'a str,
     seq: std::sync::atomic::AtomicU64,
+    previous: std::sync::OnceLock<Option<String>>,
 }
 
 impl<'a> HandoffSlot<'a> {
     fn new(session: &'a Session, turn_id: &'a str) -> Self {
-        Self { session, turn_id, seq: std::sync::atomic::AtomicU64::new(NO_HANDOFF_SEQ) }
+        Self {
+            session,
+            turn_id,
+            seq: std::sync::atomic::AtomicU64::new(NO_HANDOFF_SEQ),
+            previous: std::sync::OnceLock::new(),
+        }
     }
 
     fn enter(&self, steer: bool) {
+        self.previous
+            .get_or_init(|| self.session.steer_end.borrow().as_ref().map(|(id, _)| id.clone()));
         let mut all = handoffs();
         let g = if !steer {
             let h = all.entry(self.session.id.clone()).or_default();
@@ -164,8 +174,14 @@ impl<'a> HandoffSlot<'a> {
     /// A forced Stop can wake both requests together. Dropping the newer one must
     /// never replace that Stop with the earlier prompt's provisional end_turn.
     fn publish(&self, value: Value) {
+        let Some(previous) = self.previous.get() else { return };
         self.session.steer_end.send_if_modified(|current| {
-            if current.as_ref().is_some_and(|(turn, _)| turn == self.turn_id) {
+            // Compare and publish together. Even a stale callback from an
+            // older turn cannot replace a new turn's Stop.
+            if current
+                .as_ref()
+                .is_some_and(|(turn, _)| turn == self.turn_id || previous.as_ref() != Some(turn))
+            {
                 return false;
             }
             *current = Some((self.turn_id.to_owned(), value));
@@ -410,12 +426,14 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
             drop(input_handoff);
         };
         let method = if codex_steer {
-            crate::no_panic::JsonExt::set(
-                &mut params,
-                "_meta",
-                json!({"steering": {"idleBehavior": "promptRequired"}}),
-            );
-            "_session/steering"
+            // Keep the durable prompt correlation. A daemon taking over the
+            // request still owns the fallback for a promptRequired answer.
+            let meta = params
+                .get_mut("_meta")
+                .and_then(Value::as_object_mut)
+                .ok_or_else(|| RpcError::internal("steering metadata missing"))?;
+            meta.insert("steering".into(), json!({"idleBehavior": "promptRequired"}));
+            method::CODEX_STEERING
         } else {
             method::SESSION_PROMPT
         };
@@ -433,7 +451,9 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
         // broken adapter must not leave the queue waiting forever for its receipt.
         tokio::time::timeout(std::time::Duration::from_secs(15), send)
             .await
-            .map_err(|_| RpcError::internal("codex-acp did not acknowledge steering"))?
+            .map_err(|_| {
+                RpcError::internal("steer.receipt_unknown: codex-acp did not acknowledge steering")
+            })?
             .and_then(codex_steer_result)
     };
     tokio::pin!(request);
@@ -847,6 +867,12 @@ impl Hub {
                     return Err(stopped_steer_refused());
                 }
             }
+        }
+        if inbox_notice
+            && matches!(&answer, Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
+        {
+            // A transport write does not mean the adapter consumed the notice.
+            self.inbox_notice_unwritten(session, &prompt_id);
         }
         let answer = if unread {
             self.steer_stopped_unread(session, &prompt_id, turn_id);

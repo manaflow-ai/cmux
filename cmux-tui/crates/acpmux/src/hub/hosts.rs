@@ -86,6 +86,9 @@ pub(super) struct OpenWork {
     /// (`Value::to_string`): one its agent answers `STEER_NO_TURN` goes back to the queue
     /// (`unread_steer.rs`).
     steer_prompts: HashMap<String, String>,
+    /// Extension replies acknowledge an injection and can never end the turn.
+    #[serde(default)]
+    codex_steers: std::collections::HashSet<String>,
     /// Agent requests to this host with no logged answer: (id, method,
     /// params, hostSeq).
     requests: Vec<(Value, String, Option<Value>, Option<u64>)>,
@@ -1134,14 +1137,15 @@ impl Hub {
                     let mut steer_answers = Vec::new();
                     for (id, logged) in &work.steers {
                         let prompt = work.steer_prompts.get(&id.to_string()).cloned();
+                        let codex = work.codex_steers.contains(&id.to_string());
                         // Answered in the host's log already: the turn ended while no daemon
                         // ran, or a shutdown cancelled the last daemon's watch of the answer.
                         if let Some(logged) = logged {
-                            self.steer_answered_unread(session, prompt.as_deref(), logged);
+                            self.steer_answered_unread(session, prompt.as_deref(), logged, codex);
                             continue;
                         }
                         let answer = child.await_response(id.clone()).await;
-                        let answer = self.unread_steer_runs_next(session, prompt, answer);
+                        let answer = self.unread_steer_runs_next(session, prompt, answer, codex);
                         if rx.is_some() {
                             steer_answers.push(answer);
                         }

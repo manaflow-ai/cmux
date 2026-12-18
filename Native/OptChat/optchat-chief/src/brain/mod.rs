@@ -992,6 +992,9 @@ pub struct Brain {
     /// The steer on its way into the running turn (`steer.rs`), and the
     /// last steer's number.
     steering: Vec<steer::Steering>,
+    /// Codex can answer the original prompt before it acknowledges a
+    /// correction. Keep both answer IDs in one reply even in that order.
+    deferred_turn_end: Option<(String, Box<TurnOutcome>)>,
     /// The turn (its key) a written but unread steer was taken back from
     /// (`steer.rs`): its session is not kept (turns.rs `keep_turn_session`).
     steer_left: Option<String>,
@@ -1377,6 +1380,7 @@ impl Brain {
             owner_stopped: false,
             interrupt: Arc::new(crate::turn::Interrupt::new()),
             steering: Vec::new(),
+            deferred_turn_end: None,
             steer_left: None,
             withdrawing: None,
             backgrounded: None,
@@ -1963,10 +1967,19 @@ impl Brain {
             }
             Input::Draft(draft) => self.turn_draft(&draft),
             Input::Run(update) => self.turn_run(*update),
-            Input::Steered { id, result } => self.steered(id, result),
+            Input::Steered { id, result } => {
+                self.steered(id, result);
+                self.release_turn_end();
+            }
             Input::SteersWithdrawn { key, all } => self.steers_withdrawn(&key, all),
             Input::SteerBackgrounded { key, moved } => self.steer_backgrounded(&key, moved),
-            Input::TurnEnded { key, outcome } => self.turn_ended(&key, *outcome),
+            Input::TurnEnded { key, outcome } => {
+                if self.steering.iter().any(|s| s.key == key && s.codex) {
+                    self.deferred_turn_end = Some((key, outcome));
+                } else {
+                    self.turn_ended(&key, *outcome);
+                }
+            }
             Input::Notice { key, text } => self.notice(key, text),
             Input::CompactorStatus(status) => self.compactor_status(status),
             Input::CompactorStuck(notice) => self.compactor_stuck(notice),
