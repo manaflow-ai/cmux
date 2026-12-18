@@ -554,6 +554,13 @@ impl Brain {
         self.withdrawing = None;
         if all && self.steer_left.as_deref() == Some(key) {
             self.steer_left = None;
+            // The original message remains behind the durable read cursor.
+            // A restart during cancellation must deliver this proven-unread
+            // correction instead of treating its dispatch as ambiguous.
+            if let Some(turn) = self.state.turn.as_mut().filter(|t| t.key == key) {
+                turn.pending_steer.clear();
+                self.save();
+            }
         }
         if current {
             self.interrupt_for_person("steer unread past the deadline");
