@@ -15,6 +15,13 @@ import Testing
 ///    (loaded lazily on Show details) and keeps the single panel's `ignoresMouseEvents` steady.
 /// 3. Rapidly switching workspaces cancels stale async thumbnail refresh tasks via generation tokens.
 /// 4. Sweeping inside an active key window coalesces WindowServer top-window queries per frame.
+private nonisolated final class SweepCancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    nonisolated func set() { lock.withLock { value = true } }
+    nonisolated func get() -> Bool { lock.withLock { value } }
+}
+
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct SidebarHoverFastSweepTests {
     private struct Rig {
@@ -136,16 +143,10 @@ struct SidebarHoverFastSweepTests {
         @MainActor final class State {
             var continuations: [TabID: CheckedContinuation<CGImage?, Never>] = [:]
         }
-        final class CancelFlag: @unchecked Sendable {
-            private let lock = NSLock()
-            private var value = false
-            func set() { lock.withLock { value = true } }
-            func get() -> Bool { lock.withLock { value } }
-        }
         let tabA = TabID("tab-a")
         let tabB = TabID("tab-b")
         let state = State()
-        let cancelledA = CancelFlag()
+        let cancelledA = SweepCancelFlag()
         let thumbnails = SidebarTabThumbnails { tab, _ in
             await withTaskCancellationHandler {
                 await withCheckedContinuation { cont in
