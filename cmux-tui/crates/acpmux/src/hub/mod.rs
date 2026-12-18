@@ -927,6 +927,17 @@ pub struct TurnInfo {
     pub device: Option<String>,
 }
 
+/// The first automatic retry's Codex busy error, held until reconciliation decides whether it
+/// should be visible in the durable turn log.
+#[derive(Clone)]
+pub struct DeferredCodexBusyError {
+    pub(crate) error: RpcError,
+    pub(crate) turn_id: String,
+    pub(crate) turn_seq: u64,
+}
+
+pub type DeferredCodexBusy = Arc<StdMutex<Option<DeferredCodexBusyError>>>;
+
 /// Options for `Hub::prompt_with`.
 #[derive(Default)]
 pub struct PromptOptions {
@@ -952,6 +963,14 @@ pub struct PromptOptions {
     /// example after its daemon connection closed: also look in the
     /// session's log, which outlives a daemon restart.
     pub resend: bool,
+    /// Start a fresh internal attempt for this prompt id after a transient failure has been
+    /// reconciled. This is used by auto-resume when an agent reports that its real turn was still
+    /// running: the public prompt id remains stable, while the completed failed outcome is retired.
+    #[doc(hidden)]
+    pub retry_new_attempt: bool,
+    /// Hold the exact Codex busy error from an automatic retry until reconciliation completes.
+    #[doc(hidden)]
+    pub deferred_codex_busy: Option<DeferredCodexBusy>,
     /// The rules the prompt runs under, checked again at dispatch.
     pub control: Control,
     /// A native Cloud mobile prompt: apply the phone's asking-mode policy,

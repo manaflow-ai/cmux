@@ -3,6 +3,47 @@
 use super::*;
 
 impl ChildAgent {
+    /// End the Codex app-server turn that survived an acpmux interruption. Codex reports this
+    /// state as a busy prompt, while acpmux may have already settled the corresponding turn.
+    pub(crate) async fn reconcile_codex_turn(&self) -> Result<(), RpcError> {
+        let Some(link) = self.codex.as_ref() else {
+            return Err(RpcError::internal("Codex turn reconciliation is unavailable"));
+        };
+        let codex = &link.turns;
+        let Some(expected) = codex.active_turn() else {
+            return Err(RpcError::internal(
+                "Codex reported a busy turn but no active turn is known",
+            ));
+        };
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+
+        if codex.completed(&expected) {
+            return Ok(());
+        }
+        // Written straight to the app-server, not through the translator: Codex only refuses a
+        // prompt as busy when the translator does not know the running turn (one it knows queues
+        // the prompt), and then the translator turns `session/cancel` into no `turn/interrupt`.
+        // The string id never collides with the translator's numeric ids, and the translator
+        // drops the answer to an id it did not send.
+        let interrupt = serde_json::json!({
+            "id": format!("acpmux-reconcile-{}", expected.1),
+            "method": "turn/interrupt",
+            "params": {"threadId": expected.0.clone(), "turnId": expected.1.clone()},
+        });
+        let order = link.order.lock().await;
+        let written = self.codex_lines(vec![interrupt], None).await;
+        drop(order);
+        if !written {
+            return Err(RpcError::internal(
+                "Codex turn interrupt failed: the app-server's stdin is closed",
+            ));
+        }
+        if codex.wait_for_completion_until(&expected, deadline).await {
+            return Ok(());
+        }
+        Err(RpcError::internal("timed out waiting for Codex turn completion after interrupt"))
+    }
+
     /// Send a request and wait for its response.
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
         self.request_with_hook(method, params, None, || {}).await

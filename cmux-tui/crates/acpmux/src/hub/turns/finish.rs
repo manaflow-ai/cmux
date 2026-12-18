@@ -4,6 +4,38 @@
 use super::*;
 
 impl Hub {
+    /// Settle a prompt's turn and retain any carried turn for the caller to start.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::hub) async fn finish_prompt_turn(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        child: &Arc<ChildAgent>,
+        result: Result<Value, RpcError>,
+        prompt_id: &str,
+        turn_id: &str,
+        turn_seq: u64,
+        deferred_codex_busy: Option<DeferredCodexBusy>,
+        joined: &super::digest::DigestTurn,
+        trigger: bool,
+    ) -> (Result<Value, RpcError>, Option<Box<super::carried_turn::NextTurn>>) {
+        let carried = self.next_carried(session, turn_id, &result);
+        let result = self
+            .finish_turn(
+                session,
+                child,
+                result,
+                prompt_id,
+                turn_id,
+                turn_seq,
+                deferred_codex_busy,
+                Some(joined),
+                trigger,
+                carried.as_deref(),
+            )
+            .await;
+        (result, carried)
+    }
+
     /// Settle a turn once its `session/prompt` answered (or failed), also one recovered from an
     /// adopted agent host: `turn_end`/`turn_error`, `turn_result` and the session status.
     pub(in crate::hub) async fn finish_turn(
@@ -14,6 +46,7 @@ impl Hub {
         prompt_id: &str,
         turn_id: &str,
         turn_seq: u64,
+        deferred_codex_busy: Option<DeferredCodexBusy>,
         joined: Option<&super::digest::DigestTurn>,
         trigger: bool,
         next: Option<&super::carried_turn::NextTurn>,
@@ -545,11 +578,25 @@ impl Hub {
                     }
                 }
                 Err(e) => {
-                    let mut record = json!({"error": e.message, "code": e.code, "turnId": turn_id, "turnSeq": turn_seq});
-                    if let Some(o) = record.as_object_mut() {
-                        o.extend(crate::recovery::fields(e));
+                    let defer = deferred_codex_busy.as_ref().is_some_and(|_| {
+                        crate::turn_errors::is_codex_turn_already_running(e.code, &e.message)
+                    });
+                    if defer {
+                        if let Some(marker) = deferred_codex_busy.as_ref() {
+                            *marker.lock().unwrap_or_else(|p| p.into_inner()) =
+                                Some(DeferredCodexBusyError {
+                                    error: e.clone(),
+                                    turn_id: turn_id.to_owned(),
+                                    turn_seq,
+                                });
+                        }
+                    } else {
+                        let mut record = json!({"error": e.message, "code": e.code, "turnId": turn_id, "turnSeq": turn_seq});
+                        if let Some(o) = record.as_object_mut() {
+                            o.extend(crate::recovery::fields(e));
+                        }
+                        self.append(session, "mux", "turn_error", record);
                     }
-                    self.append(session, "mux", "turn_error", record);
                     self.note_model_refusal(session, &e.message);
                     self.goal_turn_ended(session, prompt_id, false);
                     // A turn acpmux ended as stalled holds nothing for the person's Resume: its

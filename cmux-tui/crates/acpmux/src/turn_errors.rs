@@ -233,6 +233,13 @@ pub fn is_resume_id_in_use(message: &str) -> bool {
     m.contains("409") && m.contains("resume id in use")
 }
 
+/// Whether a Codex app-server refused a prompt because its provider turn is still running.
+/// Match both the JSON-RPC code and the complete message so unrelated busy errors do not enter
+/// turn reconciliation.
+pub(crate) fn is_codex_turn_already_running(code: i64, message: &str) -> bool {
+    code == -32603 && message == "a turn is already running in this session"
+}
+
 /// Whether `message` is the agent refusing a prompt because a turn of its own still runs: the
 /// Codex app-server's "a turn is already running in this session". Codex keeps a turn open while
 /// it retries "Selected model is at capacity" inside it, and a prompt sent meanwhile (an inbox

@@ -132,7 +132,8 @@ async fn a_refused_new_attempt_does_not_reuse_an_old_acceptance_receipt() {
         &json!({"promptId": "reused", "queued": true, "generation": "old"}),
     );
     session.prompts.lock().unwrap().clear();
-    let next = begin_outcome(&session, "reused").expect("the refused retry creates an outcome");
+    let next =
+        begin_outcome(&session, "reused", false).expect("the refused retry creates an outcome");
     let next_token = outcome_token(&next);
     keep_acceptance(
         &session,

@@ -221,6 +221,9 @@ impl ChildAgent {
         }
         let mut s = String::new();
         for l in lines {
+            if let Some(cx) = &self.codex {
+                cx.turns.register_line(&l);
+            }
             let safe = crate::codex_app_server::redact(&l);
             (self.tap)(
                 Direction::Out,

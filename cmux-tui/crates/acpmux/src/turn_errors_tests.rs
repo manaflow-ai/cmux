@@ -18,6 +18,19 @@ fn a_resume_id_in_use_is_retried_never_final() {
 }
 
 #[test]
+fn only_codexs_exact_busy_turn_error_enters_reconciliation() {
+    assert!(is_codex_turn_already_running(-32603, "a turn is already running in this session"));
+    for (code, message) in [
+        (-32000, "a turn is already running in this session"),
+        (-32603, "A turn is already running in this session"),
+        (-32603, "a turn is already running in this session."),
+        (-32603, "a worktree cleanup pass or report is already running"),
+    ] {
+        assert!(!is_codex_turn_already_running(code, message), "{code}: {message}");
+    }
+}
+
+#[test]
 fn a_prompt_refused_while_the_agents_own_turn_runs_is_retried_never_final() {
     // The Codex app-server's words (2026-12-13).
     let m = "a turn is already running in this session";

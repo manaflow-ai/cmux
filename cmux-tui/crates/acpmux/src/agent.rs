@@ -688,6 +688,8 @@ struct CodexLink {
     /// Held from a translator call until its lines are queued for stdin, so
     /// the reader and writers send them in the translator's order.
     order: Mutex<()>,
+    /// The turn the app-server says is running ([`codex_turn::Turns`]).
+    turns: codex_turn::Turns,
 }
 
 /// A started agent's process (or, in the simulation, its in-process stand-in) and its pipes:
@@ -950,6 +952,7 @@ impl ChildAgent {
             tr: crate::codex_app_server::translator_for_person(codex_for_person),
             inbound: inbound.clone(),
             order: Mutex::new(()),
+            turns: codex_turn::Turns::default(),
         });
         // A delivery may have updated or removed the machine's secrets since
         // daemon startup. Never build a process env from stale cached values.
@@ -1274,6 +1277,7 @@ impl ChildAgent {
                             let safe = crate::codex_app_server::logged(&raw);
                             tap(Direction::In, &Message::notification(&kind, safe), None);
                         }
+                        cx.turns.observe(&raw);
                         let order = cx.order.lock().await;
                         let split = crate::codex_app_server::split(cx.tr.from_server(&raw));
                         agent_for_exit.codex_lines(split.server, None).await;
@@ -1925,3 +1929,6 @@ mod fence_tests;
 /// Review findings F1 and F4 of #41285 on a cancelled agent request (`request_cancel.rs`).
 #[cfg(test)]
 mod cancel_tests;
+mod codex_turn;
+#[cfg(all(test, acpmux_tests_rest))]
+mod codex_turn_tests;

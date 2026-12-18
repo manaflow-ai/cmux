@@ -617,6 +617,8 @@ impl Hub {
                 let _ = tx.send(v);
             })),
             resend: true,
+            retry_new_attempt: false,
+            deferred_codex_busy: None,
             // A Web start is checked against the target in the remote guard,
             // and its turn there is a Web turn (the remote floor).
             control: if r.web { crate::hub::Control::Web } else { crate::hub::Control::Local },
