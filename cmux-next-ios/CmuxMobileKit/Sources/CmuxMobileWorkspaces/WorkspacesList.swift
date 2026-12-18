@@ -1489,7 +1489,16 @@ struct WorkspacesToolbar: View, Equatable {
     let model: Model
     let host: WorkspacesList
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.model == b.model }
+    /// Equal when only the order of the target Mac's folders moved (agents at work): the bar items,
+    /// New Workspace's menu with them, are not re-hosted for it (`NewWorkspaceButton.==`).
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        var x = a.model, y = b.model
+        guard Set(x.recents) == Set(y.recents), x.recents.count == y.recents.count,
+              x.tap?.start == y.tap?.start,
+              x.agentDestinations.map(\.menuKey) == y.agentDestinations.map(\.menuKey) else { return false }
+        (x.recents, x.tap, x.agentDestinations) = (y.recents, y.tap, y.agentDestinations)
+        return x == y
+    }
 
     var body: some View {
         let model = model
@@ -2338,6 +2347,12 @@ struct NewAgentChatDestination: Equatable, Identifiable {
     var mac: MacDevice
     var folders: [String]
     var id: String { mac.id }
+    /// The Mac and its folders, in any order: what New Workspace's menu is rebuilt for.
+    var menuKey: MenuKey { MenuKey(mac: mac, folders: Set(folders)) }
+    struct MenuKey: Equatable {
+        var mac: MacDevice
+        var folders: Set<String>
+    }
 
     /// Every Mac the phone can create on whose agents are set up, with at least one folder.
     @MainActor
@@ -2381,11 +2396,17 @@ struct NewWorkspaceButton: View, Equatable {
     var unavailable: () -> Void = {}
     let create: (NewWorkspaceStart, String?) -> Void
 
-    /// Its values, not `creator` or `create` (actions only).
+    /// Its values, not `creator` or `create` (actions only), and the folders as sets, not in their
+    /// order. The Mac's recent folders are ordered by activity, which agents at work move several
+    /// times a second; a new order rebuilt the menu, and a menu rebuilt while it is open re-lays out
+    /// under the finger (Aziz, 2026-12-17: Open Recent "looks like it's being cut in half momentarily
+    /// with one half sliding up"). So the menu keeps the order it was built with until its folders,
+    /// or anything else in it, change. The tap's folder (the hint's words) is read again at the tap.
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.target == b.target && a.showsMacPicker == b.showsMacPicker && a.sameNames == b.sameNames && a.recents == b.recents
-            && a.tap == b.tap && a.options == b.options && a.macs == b.macs && a.canNewGroup == b.canNewGroup
-            && a.agentDestinations == b.agentDestinations && a.browsesFolders == b.browsesFolders
+        a.target == b.target && a.showsMacPicker == b.showsMacPicker && a.sameNames == b.sameNames
+            && Set(a.recents) == Set(b.recents) && a.recents.count == b.recents.count
+            && a.tap?.start == b.tap?.start && a.options == b.options && a.macs == b.macs && a.canNewGroup == b.canNewGroup
+            && a.agentDestinations.map(\.menuKey) == b.agentDestinations.map(\.menuKey) && a.browsesFolders == b.browsesFolders
     }
     /// Open Folder…: the typed path, and why the last one was refused.
     @State private var openingFolder = false
