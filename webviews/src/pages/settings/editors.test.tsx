@@ -372,7 +372,7 @@ describe("editors", () => {
     expect(row().querySelector("input.number")).toBeNull();
   });
 
-  test("Work style thumbnails save Terminal or restore the default GUI", async () => {
+  test("Work style thumbnails save Terminal or restore Composer", async () => {
     const key = "tabs.newTabTemplate";
     page = await renderPage({ path: "/settings/general" });
     const row = rowElement(page.container, key);

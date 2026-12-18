@@ -1,15 +1,14 @@
 import type { SchemaRow } from "../schema";
 import type { SettingsStore } from "../store";
-import { text } from "../strings";
+import { t, text } from "../strings";
 
 // Its own .ts file, not MenuEditor.tsx's exports: a component file that also exports helpers loses
 // Fast Refresh (scripts/check-refresh-exports.mjs).
 
-/** Work Style (`tabs.newTabTemplate`): Terminals is `terminal` (Cmd-T opens a terminal); every other
- * value, unset or a retired template such as `classic`, is GUI (`minimal`, Cmd-T opens the New Tab
- * page). GUI clears the key, as the first run's Make cmux Yours does for Agents First. */
+/** Composer is the default, including for retired templates such as classic.
+ * Picking it clears the override, just as the first-run choice does. */
 export const WORK_STYLE_KEY = "tabs.newTabTemplate";
-const GUI = "minimal";
+const COMPOSER = "minimal";
 
 /** A menu row's shown value and its choices, as MenuEditor and its face (EditorFace) draw them. */
 export function menuChoices(
@@ -18,8 +17,11 @@ export function menuChoices(
 ): { selected: string; options: { value: string; label: string }[] } {
   if (row.key === WORK_STYLE_KEY) {
     return {
-      selected: value === "terminal" ? "terminal" : GUI,
-      options: (row.choices ?? []).map((choice) => ({ value: choice.value, label: text(choice.title) })),
+      selected: value === "terminal" ? "terminal" : COMPOSER,
+      options: (row.choices ?? []).map(({ value }) => ({
+        value,
+        label: value === "terminal" ? t("settings.section.terminal") : t("newTab.template.composer"),
+      })),
     };
   }
   const unset = value === null || value === undefined;
@@ -35,7 +37,7 @@ export function menuChoices(
 
 /** A menu row's pick: the unset choice resets the row. */
 export function pickMenuChoice(store: SettingsStore, row: SchemaRow, next: string): void {
-  if (row.key === WORK_STYLE_KEY && next === GUI) {
+  if (row.key === WORK_STYLE_KEY && next === COMPOSER) {
     void store.reset(row.key);
     return;
   }

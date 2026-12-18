@@ -1,5 +1,4 @@
 import { useStore } from "../context";
-import { t } from "../strings";
 import { menuChoices, pickMenuChoice } from "./menuChoices";
 import type { EditorProps } from "./types";
 
@@ -75,7 +74,7 @@ export function WorkStyleEditor({ row, value, disabled, labelId }: EditorProps) 
             onChange={() => pickMenuChoice(store, row, option.value)}
           />
           <WorkStylePreview terminal={option.value === "terminal"} />
-          <span>{option.value === "terminal" ? t("settings.section.terminal") : option.label}</span>
+          <span>{option.label}</span>
         </label>
       ))}
     </div>
