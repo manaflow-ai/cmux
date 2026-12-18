@@ -41,6 +41,43 @@ class DigestCacheTest(unittest.TestCase):
         m.DIGESTS.bind(self.root)
         return m
 
+    def test_highlights_only_invalidate_when_a_tip_is_possible(self):
+        import subprocess
+        from pathlib import Path
+        from unittest.mock import patch
+
+        root = Path(self.root)
+        m = self.fresh()
+        note = root / "release-notes/next/highlights/chief.md"
+        note.parent.mkdir(parents=True)
+        rel = note.relative_to(root).as_posix()
+
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.org",
+                            "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                           cwd=root, check=True, capture_output=True)
+
+        def commit(text):
+            note.write_text(text)
+            git("add", rel)
+            git("commit", "-m", "note")
+
+        git("init")
+        commit("title: Chief\n\nReconnected.")
+        with patch.object(m, "source_inputs", return_value=[m.HIGHLIGHT_GLOB]), \
+                patch.object(m, "toolchain_identity", return_value="test"):
+            before = m.source_key(root)
+            commit("title: Chief reconnects\n\nReconnected.")
+            self.assertEqual(before, m.source_key(root))
+            self.assertEqual(m.tip_inputs(root, "HEAD^", "HEAD"), [])
+            self.assertIsNone(m.tip_inputs(root, "unknown", "HEAD"))
+            commit("title: Chief\r\n TiP : agent.browser\r\n\r\nReconnected.")
+            self.assertNotEqual(before, m.source_key(root))
+            self.assertEqual(m.tip_inputs(root, "HEAD^", "HEAD"), [rel])
+            commit("title: Chief\n\nReconnected.")
+            self.assertEqual(before, m.source_key(root))
+            self.assertEqual(m.tip_inputs(root, "HEAD^", "HEAD"), [rel])
+
     def test_hit_matches_read_and_survives_a_new_process(self):
         m = self.fresh()
         want = m._read_digest(self.file)
