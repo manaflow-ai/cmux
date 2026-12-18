@@ -17,9 +17,9 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
   // work cannot execute before that frame paints. WebKit's zero-delay timers can miss several
   // frames under load, so use a posted task there. Chromium keeps the timer path because its
   // prioritized scheduler can sit behind unrelated queued work.
+  const userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent;
+  const webKit = /AppleWebKit/.test(userAgent) && !/(Chrome|Chromium|CriOS|Edg)/.test(userAgent);
   const afterPaintTask = (done: () => void) => {
-    const userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent;
-    const webKit = /AppleWebKit/.test(userAgent) && !/(Chrome|Chromium|CriOS|Edg)/.test(userAgent);
     if (!webKit || typeof MessageChannel === "undefined") {
       setTimeout(done, 0);
       return;
@@ -32,7 +32,13 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
     channel.port2.postMessage(0);
   };
   const afterPaint = (done: () => void) => {
-    requestAnimationFrame(() => afterPaintTask(done));
+    requestAnimationFrame(() => {
+      // WebKit may run a posted-message task before the paint that follows the rAF which
+      // scheduled it. Give that engine one more display callback so transcript layout cannot
+      // feed back into the same ResizeObserver delivery.
+      if (webKit) requestAnimationFrame(() => afterPaintTask(done));
+      else afterPaintTask(done);
+    });
   };
   const flush = () => {
     scheduled = false;
