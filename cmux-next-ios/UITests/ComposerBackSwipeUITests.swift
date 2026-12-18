@@ -151,6 +151,10 @@ final class ComposerBackSwipeUITests: XCTestCase {
         var bad: [String] = []
         var largest: CGFloat = 0
         for frame in sliding {
+            // Where the composer belongs on this frame: its rest place moved by the screen's x. A
+            // finished swipe takes it past the window's right edge, where nothing is drawn.
+            let expectedX = restField.minX - rest.pageX + frame.pageX
+            if expectedX >= frame.pageWidth - 1 { continue }
             guard frame.count == 1, let field = frame.field else {
                 bad.append("\(frame.text): \(frame.count) composers drawn")
                 continue

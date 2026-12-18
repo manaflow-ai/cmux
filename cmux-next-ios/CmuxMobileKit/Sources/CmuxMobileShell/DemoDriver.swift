@@ -185,11 +185,12 @@ struct DemoDriver {
             ChiefSources.shared.showDemoCloudChief(named: "Atlas")
             shell.tab = .chief
         case "chief-pushed":
-            // A Cloud Chief's conversation pushed over Home, for the back swipe (ComposerBackSwipeUITests).
+            // The Mac Chief's conversation pushed over the Chief tab's root (a Cloud Chief "Atlas" is the
+            // default, so the Mac's is not the root), for the back swipe (ComposerBackSwipeUITests).
             ChiefSources.shared.showDemoCloudChief(named: "Atlas")
             shell.tab = .chief
-            await pause(1.0)
-            shell.openInChief(.chief(.cloud))
+            await pause(1.5)
+            shell.openInChief(.chief(.mac))
         case "new-message-forward":
             // A11: Forward from a Chief's select mode opens Home's New Message with the draft
             // (the conversation's own select and Forward paths, driven by its lab verbs).
