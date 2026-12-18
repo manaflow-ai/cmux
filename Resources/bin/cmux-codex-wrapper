@@ -29,6 +29,13 @@ cmux_codex_wrapper_effective_uid() {
     [[ "$cmux_codex_wrapper_uid" =~ ^[0-9]+$ ]]
 }
 
+# Keep each caller's logical or physical pwd resolution, but split $0 once.
+case "$0" in
+    */*) cmux_codex_wrapper_parent="${0%/*}"
+         cmux_codex_wrapper_parent="${cmux_codex_wrapper_parent:-/}" ;;
+    *)   cmux_codex_wrapper_parent=. ;;
+esac
+
 cmux_codex_wrapper_is_self_or_shim() {
     local candidate="$1"
     [[ -n "$candidate" ]] || return 1
@@ -104,7 +111,7 @@ find_real_codex() {
         fi
     fi
     local self_dir
-    self_dir="$(cd "$(dirname "$0")" && pwd)"
+    self_dir="$(cd "$cmux_codex_wrapper_parent" && pwd)"
     local IFS=:
     for d in $PATH; do
         [[ "$d" == "$self_dir" ]] && continue
@@ -123,7 +130,7 @@ resolve_hook_cmux_bin() {
         return 0
     fi
 
-    self_dir="$(cd "$(dirname "$0")" && pwd)"
+    self_dir="$(cd "$cmux_codex_wrapper_parent" && pwd)"
     bundled_cli="$self_dir/cmux"
     if [[ -x "$bundled_cli" ]]; then
         printf '%s' "$bundled_cli"
@@ -141,7 +148,7 @@ resolve_hook_cmux_bin() {
 
 cmux_codex_load_skill_link_policy() {
     local self_dir resource_dir policy
-    self_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)" || return 1
+    self_dir="$(cd "$cmux_codex_wrapper_parent" 2>/dev/null && pwd -P)" || return 1
     resource_dir="${self_dir%/bin}"
     policy="$resource_dir/cmux-cua/link-policy.sh"
     [[ -r "$policy" ]] || return 1
@@ -179,7 +186,7 @@ cmux_codex_client_policy_loaded=""
 cmux_codex_load_client_policy() {
     [[ "$cmux_codex_client_policy_loaded" == "1" ]] && return 0
     local self_dir resource_dir policy
-    self_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)" || return 1
+    self_dir="$(cd "$cmux_codex_wrapper_parent" 2>/dev/null && pwd -P)" || return 1
     resource_dir="${self_dir%/bin}"
     policy="$resource_dir/cmux-cua/client-policy.sh"
     [[ -r "$policy" ]] || return 1
@@ -224,7 +231,7 @@ cmux_codex_global_skill_install_enabled() {
 
 cmux_codex_reconcile_skill_links() {
     local self_dir resource_dir source_dir install_requested=0
-    self_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)" || return 1
+    self_dir="$(cd "$cmux_codex_wrapper_parent" 2>/dev/null && pwd -P)" || return 1
     resource_dir="${self_dir%/bin}"
     source_dir="$resource_dir/cmux-cua"
     [[ -f "$source_dir/SKILL.md" ]] || return 1
