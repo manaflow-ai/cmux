@@ -169,6 +169,43 @@ async fn stored_env(c: &mut Rpc, name: &str) -> Value {
 }
 
 #[tokio::test]
+async fn only_chief_codex_sessions_disable_the_adapters_prompt_suggestions() {
+    let d = Daemon::start("suggestions");
+    let id = home_id(&d.dir.join("mux"));
+    let mut chief = Rpc::connect(&d.socket).await;
+    let key = "CODEX_ACP_PROMPT_SUGGESTIONS";
+    for (harness, preset, expected) in [
+        ("fcodex", None, ""),
+        ("fcodex", Some(format!("optchat-chief-codex-{id}")), "false"),
+        ("fcodex", Some(format!("optchat-compact-{id}-slot-0")), "false"),
+        ("fcodex", Some(format!("optchat-sub-{id}-codex")), "false"),
+        // Reusing the same slot on another family must clear the Codex flag.
+        ("fgemini", Some(format!("optchat-compact-{id}-slot-0")), ""),
+    ] {
+        let mut meta = json!({"harness": harness});
+        if let Some(name) = &preset {
+            let r = chief
+                .call("_acpmux/presets", json!({"name": name, "set": {"harness": harness}}))
+                .await;
+            assert!(r.get("error").is_none(), "{r}");
+            meta["preset"] = json!(name);
+        }
+        let r = chief
+            .call(
+                "session/new",
+                json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": meta}}),
+            )
+            .await;
+        let session = r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{r}"));
+        assert_eq!(
+            chief.prompt_text(session, &format!("env: {key}")).await,
+            format!("{key}={expected}"),
+            "{harness} {preset:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_chief_outside_the_app_installs_its_built_in_presets_without_env() {
     let d = Daemon::start("install");
     // The default Chief: the id of the daemon's own Chief home.
