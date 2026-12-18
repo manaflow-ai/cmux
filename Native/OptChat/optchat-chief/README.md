@@ -5,10 +5,9 @@ An OptChat Chief for cmux-next Home. It keeps the brain-host contract of
 acpmux session with the turn loop of Victor Taelin's OptChat spec: every human
 message is logged into one endless OptChat memory, and every turn is a fresh
 model call that reads the memory's view (about 128 KB of one-line summaries of
-the whole chat) plus the new messages. The compactor that builds the summaries
-runs inside the host: on the team subrouter each summary is one short-lived,
-deny-all acpmux session of the normal harness (claude-sr), see
-[Compactor routes](#compactor-routes).
+the whole chat, with recent messages kept verbatim) plus the new messages.
+Chief builds summaries in the background. You can choose a separate
+[compactor](#compactor-routes) in Home without changing the model you talk to.
 
 Two engines run a turn (`OPTCHAT_CHIEF_ENGINE`):
 
@@ -393,7 +392,8 @@ marks (decision 2026-10-08; see Cache marks and TTL).
 ## Engine: harness, model and effort per turn
 
 `$MUX_HOME/optchat/engine.json` (0600) holds `harness`, `model`, `effort`,
-`compactor_harness` and `compactor_model`; a missing field is the env default.
+`speed`, `compactor_harness`, `compactor_model` and `compactor_speed`. Missing
+fields use the host defaults.
 The host reads the turn fields at EACH turn start, so a change applies from
 the next turn and a running turn finishes on its engine. A turn on a Claude
 harness gets the cached layout and the `optchat-chief-<home id>` preset; on
@@ -401,12 +401,15 @@ codex, AGENTS.md (always written) and `optchat-chief-codex-<home id>`; both
 presets are installed at start. A harness acpmux does not know keeps the
 default. Each change is a `note` in the memory ("engine changed to
 harness=... model=... effort=... (was ...)") and an `engine` trace event;
-`turn.start`/`turn.end` record the engine that answered. The compactor fields
-apply at the next host start. `optchat-chief engine show|set` (and `chief
-engine ...` inside a turn) read and write the file; the app's Home shows an
-engine bar over the Chief conversation (harness, model and effort pickers,
-the last turn's engine, latency, tool calls, cache hit rate and cost) that
-writes the same file.
+`turn.start`/`turn.end` record the engine that answered. The next summary uses the latest
+compactor choice. A summary already in progress finishes on its original
+model. Host environment overrides take precedence.
+
+Home on Mac and iPhone, `cmux chief engine`, and `optchat-chief engine
+show|set` use the same file. In Home, Automatic clears the compactor
+harness, model and speed together. The compactor follows the turn harness
+when supported. Claude uses Haiku by default. Other harnesses use the
+turn model or their own default.
 
 ### Open-source brains (Hermes, OpenClaw)
 
@@ -591,8 +594,8 @@ replies).
 | `OPTCHAT_ANTHROPIC_API_KEY` | none | `x-api-key` for that URL; else `ANTHROPIC_API_KEY` for the official API only, or for another URL with `OPTCHAT_SEND_KEY_TO_BASE_URL=1`; else `subrouter` (no real key) |
 | `OPTCHAT_COMPACTOR` | `acpmux` | how summaries are built; `api` only when set (see Compactor routes) |
 | `OPTCHAT_COMPACTOR_HARNESS` | the Chief's harness | acpmux route: the harness of the compactor sessions |
-| `OPTCHAT_COMPACTOR_MODEL` | `claude-sonnet-5-5` on a Claude harness, else the harness's default | acpmux route: their model (the refusal fallback `claude-sonnet-5` exists on a Claude harness only) |
-| `OPTCHAT_COMPACTOR_SESSIONS` | `16` | compactor sessions that prompt at once (1-64) |
+| `OPTCHAT_COMPACTOR_MODEL` | `claude-haiku-5-5` on Claude, otherwise the matching turn model or harness default | override the model for summaries |
+| `OPTCHAT_COMPACTOR_SESSIONS` | `4` | maximum parallel jobs when idle (1–64). During a turn Chief admits new work up to two jobs. |
 | `OPTCHAT_COMPACTOR_SPARES` | `0` | extra slots where warm compactor sessions start ahead during a backlog (0-16; about 210 MB each) |
 | `OPTCHAT_COMPACTOR_WARM_IDLE_SECS` | `600` | warm compactor sessions end after this long without compactor work |
 | `OPTCHAT_COMPACTOR_EFFORT` | `medium` on a Claude or codex harness, else the harness's default | acpmux route: acpmux `effort` of the compactor sessions (section 4.2 runs the compactor at medium) |
@@ -880,15 +883,11 @@ kind `acp`, and when `sr claude proxy --version` fails it replaces
 claude-sr with a copy of `claude`. On Lawrence's laptop both names ran
 the external claude-acp adapter on 2026-10-05.
 
-The Chief runs purely on local ACP: turns and summaries are acpmux
-sessions, and the harness is one setting, `OPTCHAT_CHIEF_HARNESS` (the
-Chief record in the app can carry the same value later). The default,
-claude-sr, is acpmux's own Claude Code adapter (`cmux-tui/crates/acpmux/src/claude_stdio`,
-first-party since 2026-09-17; it drives `claude -p` over stream-json and
-`sr claude proxy` gives it the subrouter's account pool). The compactor
-follows the Chief's harness unless `OPTCHAT_COMPACTOR_HARNESS` says
-otherwise. Changing the value needs no code change; each family gets the
-layout its cache needs. The family is what acpmux says the harness is
+Local ACP turns default to the user's own `claude` login, driven by
+acpmux's Claude Code adapter. Set `OPTCHAT_CHIEF_HARNESS` or choose a
+harness in Home to change it. The subrouter pool (`claude-sr`) requires
+an explicit choice. Changing the harness selects its cache layout.
+The family is what acpmux says the harness is
 (`_acpmux/harnesses`: a declared `family`, else the harness kind and
 command, so `claude-stdio` or a `claude` command is Claude and a
 `codex-acp` command is codex), read once at host start; a harness's name
@@ -1092,29 +1091,38 @@ written (55%) with the session key alone. The compactor keeps its
 
 ## Compactor routes
 
-### OpenCode with Morph Ultra
+### Pi and OpenCode with Morph Ultra
 
-When the compactor uses a native `opencode acp` installation with
-`morph-ultra/morph-dsv41flash`, its `-1017` variant, or
-`morph-ultra/morph-kimik31`, Chief can send text summaries and its startup
-probe directly to that provider. The request contains the compaction
-instructions, the full memory view selected for the node, the input and
-any size correction. It opens no agent session and offers no tools.
-Turns, image descriptions, reaction classification and memory reviews keep
-their existing routes.
+Choose the Morph Ultra account under Pi or OpenCode in the summary
+picker. Chief can send text summaries and the startup probe straight to
+that account's configured Chat Completions endpoint. This skips agent
+startup and tools. The request contains the summary instructions, the
+selected memory for the node, the input and any size correction. Turns,
+image descriptions, reaction classification and memory reviews keep
+their own routes.
 
-This requires an explicit model and a literal HTTPS OpenAI-compatible
-provider in the user's global `opencode/opencode.json` under the XDG config
-directory. After queueing, Chief asks the local acpmux daemon to check the
-active profile, defaults and lockdown rules. The daemon checks that the
-executable has a standard installation path and that both processes see
-the same home, configuration and data directories. Older daemons, custom launchers,
-alternate harnesses, model remapping and configuration overrides keep using
-OpenCode. Chief checks for managed and project files and an active OpenCode
-organization before using the global file. It reads the endpoint and key
-together, forwards configured `X-` headers and refuses redirects. An HTTP
-failure follows the normal memory retry policy without sending the request
-through a second transport.
+Chief reads a literal HTTPS endpoint and key together from Pi's
+`~/.pi/agent/models.json` or OpenCode's `opencode/opencode.json` in the
+XDG config directory. A configured proxy stays in use. Before a call,
+Chief checks the active acpmux profile, account directories and routing
+rules. It refuses redirects. An explicit direct choice uses the static
+provider configuration independently of extensions or plugins. If that
+account cannot be used, the request fails without switching accounts.
+For an ordinary harness choice, custom provider resolution stays with
+the harness. Once a request is sent, an HTTP error follows the memory
+retry policy without sending it again through a second transport.
+
+For example, select Kimi K3.1 on Pi, then restore Automatic with the
+second command.
+
+```sh
+cmux chief engine --compactor-harness pi --compactor-model direct:morph-ultra/morph-kimik31 --compactor-speed default
+cmux chief engine --compactor-harness default --compactor-model default --compactor-speed default
+```
+
+Use `opencode` for an OpenCode account. The DeepSeek model names are
+`morph-dsv41flash` and `morph-dsv41flash-1017` under the same
+`direct:morph-ultra/` prefix.
 
 Within a Chief, concurrent text calls share each model's input and output
 budget. A request reserves an estimate and then charges actual uncached
@@ -1159,7 +1167,7 @@ acpmux unless `OPTCHAT_COMPACTOR=api`:
   transcript of it is deleted, and host.log gets one line with the node's
   seconds, prompts and token use (`compactor node <id> (<model>): 9.8 s, 1
   prompt(s), uncached .. cache write .. cache read .. output .., $..`). At
-  most COMPACTOR_SESSIONS (16) compactor sessions prompt at once, main and
+  most COMPACTOR_SESSIONS (4 by default) compactor sessions prompt at once, main and
   fallback model together; the main compactor keeps up to WARM_SESSIONS (4)
   of them started ahead while no node waits, so the next turn's nodes prompt
   a ready Claude Code process (one node per session: each node needs a

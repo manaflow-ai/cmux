@@ -814,8 +814,8 @@ fn start(
         ),
         env: pinned.clone(),
     };
-    // One setting picks the harness of turns and compactor alike.
-    // engine.json's compactor fields apply at host start (engine.rs).
+    // Prepare the initial compactor. FollowingCompactor reads the saved
+    // choice again for each new summary (compactor_follow.rs).
     let engine_choice_file = crate::engine::load(&crate::engine::path(home));
     let chief_set = env("OPTCHAT_CHIEF_HARNESS").or_else(|| env("MUX_HARNESS"));
     let compactor_override = env("OPTCHAT_COMPACTOR_HARNESS");

@@ -107,10 +107,11 @@ enum HomeChiefPickerMenu {
         guard let harness = snapshot.compactorHarness, snapshot.compactorModel == nil,
               snapshot.compactors.contains(where: { $0.harness == harness && $0.catalogPending == true }) else { return nil }
         let source = view.source
-        // task-owner: a new pick, host switch or closed card cancels these three reads.
+        // task-owner: a new pick, host switch or closed card cancels the remaining reads.
         return Task { [weak view] in
             defer { if !Task.isCancelled { view?.pendingSummaryRead = false } }
-            for seconds in [1, 2, 4] {
+            // The final read covers acpmux’s first probe retry after 10 seconds.
+            for seconds in [1, 2, 4, 8] {
                 do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
                 guard !Task.isCancelled, view != nil else { return }
                 let answer = await Task.detached(priority: .utility) { try? await source.read() }.value
