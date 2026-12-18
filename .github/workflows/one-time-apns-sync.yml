@@ -91,6 +91,58 @@ jobs:
           for (const [name, value] of Object.entries(values)) fs.writeFileSync(path.join(process.argv[3], name), value, { mode: 0o600 })
           NODE
 
+          # Validate the provider credential before changing the Worker. A fake token must get a
+          # token-level rejection for every production topic. TopicDisallowed means the key would
+          # repair one app while leaving the other app broken, so do not install it.
+          node - "$RUNNER_TEMP" <<'NODE'
+          const fs = require('fs')
+          const crypto = require('crypto')
+          const http2 = require('http2')
+          const dir = process.argv[2]
+          const p8 = fs.readFileSync(`${dir}/APNS_KEY_P8`, 'utf8')
+          const keyId = fs.readFileSync(`${dir}/APNS_KEY_ID`, 'utf8')
+          const teamId = fs.readFileSync(`${dir}/APNS_TEAM_ID`, 'utf8')
+          const b64 = (value) => Buffer.from(value).toString('base64url')
+          const unsigned = `${b64(JSON.stringify({ alg: 'ES256', kid: keyId }))}.${b64(JSON.stringify({ iss: teamId, iat: Math.floor(Date.now() / 1000) }))}`
+          const signature = crypto.createSign('sha256').update(unsigned).sign({ key: p8, dsaEncoding: 'ieee-p1363' })
+          const jwt = `${unsigned}.${signature.toString('base64url')}`
+          const fakeToken = 'ab'.repeat(32)
+          const topics = ['dev.cmux.app.internal', 'com.cmux.app']
+          const probe = (topic) => new Promise((resolve, reject) => {
+            const client = http2.connect('https://api.push.apple.com')
+            client.once('error', reject)
+            const req = client.request({
+              ':method': 'POST',
+              ':path': `/3/device/${fakeToken}`,
+              authorization: `bearer ${jwt}`,
+              'apns-topic': topic,
+              'apns-push-type': 'alert',
+              'apns-priority': '10',
+              'content-type': 'application/json'
+            })
+            let status = 0
+            let body = ''
+            req.setEncoding('utf8')
+            req.on('response', (headers) => { status = Number(headers[':status'] ?? 0) })
+            req.on('data', (chunk) => { body += chunk })
+            req.on('end', () => {
+              client.close()
+              let reason = ''
+              try { reason = JSON.parse(body).reason ?? '' } catch {}
+              resolve({ topic, status, reason })
+            })
+            req.end(JSON.stringify({ aps: { alert: { title: 'cmux credential validation' } } }))
+          })
+          Promise.all(topics.map(probe)).then((results) => {
+            for (const result of results) {
+              if (result.status !== 400 || result.reason !== 'BadDeviceToken') {
+                throw new Error(`${result.topic}: APNs returned ${result.status} ${result.reason || 'unknown'}, expected 400 BadDeviceToken`)
+              }
+              console.log(`${result.topic}: APNs accepted provider authorization (fake token rejected)`)
+            }
+          }).catch((error) => { console.error(error.message); process.exit(1) })
+          NODE
+
           cd "$GITHUB_WORKSPACE/cmux-next-ios/backend"
           for name in APNS_KEY_P8 APNS_KEY_ID APNS_TEAM_ID; do
             printf '%s' "$(cat "$RUNNER_TEMP/$name")" | bunx wrangler@4 secret put "$name" --env prod
