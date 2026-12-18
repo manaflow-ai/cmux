@@ -66,6 +66,7 @@ mod beside;
 mod copy;
 pub(in crate::cli) mod cu_upgrade;
 mod daemon_updates;
+mod health;
 mod helper;
 mod live;
 mod replaced;
@@ -1230,6 +1231,7 @@ fn run_try(
         }
         Plan::Live { files, helper, .. } => {
             let daemon = app_daemon(&app);
+            let probe = health::probe_for_app(stream.as_mut());
             // A Team-signed app (a NIGHTLY) runs only its team's bin files: its launcher refuses an
             // ad-hoc executable and Cloud sign-in breaks under one (2026-12-06: `app try SHA`
             // swapped the ad-hoc bin/cmux into NIGHTLY). So every live try into it, by hand or from
@@ -1260,6 +1262,15 @@ fn run_try(
                     )
                 })
             });
+            let result = health::finish_live(
+                &app,
+                result,
+                store,
+                &daemon,
+                probe.as_ref(),
+                &mut phases,
+                &mut receipt,
+            );
             finish(global, store, receipt, result, phases, started, &commit, &app, changed_out)
         }
     }
@@ -1487,8 +1498,8 @@ fn finish(
             .replace("{seconds}", &seconds),
     };
     println!("{line}");
-    if let Some(helper_line) = helper_line {
-        println!("{helper_line}");
+    for extra in helper_line.into_iter().chain(health::human_line(&receipt)) {
+        println!("{extra}");
     }
     0
 }
