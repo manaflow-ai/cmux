@@ -35,14 +35,14 @@ test("incremental find rescans only a changed tail", () => {
   ]);
 });
 
-test("incremental find invalidates the prefix when history is prepended or edited", () => {
+test("incremental find reuses the kept suffix when older history is prepended and rescans edits", () => {
   const first = row("turn-1", "first answer");
   const second = row("turn-2", "second answer");
   const initial = findMatchesIncremental([first, second], "answer");
 
   const prepended = row("turn-0", "old answer");
   const afterPrepend = findMatchesIncremental([prepended, first, second], "answer", initial.cache);
-  expect(afterPrepend.scannedRows).toBe(3);
+  expect(afterPrepend.scannedRows).toBe(1);
   expect(afterPrepend.matches.map(({ rowIndex, rowId }) => ({ rowIndex, rowId }))).toEqual([
     { rowIndex: 0, rowId: "turn-0" },
     { rowIndex: 1, rowId: "turn-1" },

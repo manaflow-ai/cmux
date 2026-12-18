@@ -134,7 +134,11 @@ impl Hub {
     /// executor (`hosts.rs` `read_whole_log`) by [`Hub::subagents_from_log`], from the adoption
     /// checkpoint of the host's incarnation when there is one (`hosts/checkpoint.rs`); this
     /// applies what it found.
-    pub(super) fn seed_subagents(&self, session: &Session, tree: crate::subagents::SubagentTree) {
+    pub(super) fn seed_subagents(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        tree: crate::subagents::SubagentTree,
+    ) {
         let (running_before, running_after) = {
             let mut live = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
             let before = live.running_count();
