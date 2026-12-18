@@ -248,6 +248,15 @@ const openFolds: Play = async (ctx) => {
     if (!next) break;
     next.dataset.goldenFold = String(round);
     const named = `[data-golden-fold="${round}"]`;
+    // The matrix runner clicks through Playwright's trusted mouse at the fold's center, so a fold
+    // under the floating stage (the composer, the "needs you" pill) takes no click: the pill does.
+    // A look's composer or metrics move that stage (Studio's under #64163). Bring each fold to the
+    // top of the transcript first, clear of anything that floats over the bottom.
+    const scroller = ctx.document.querySelector<HTMLElement>(".acpmux-scroll");
+    if (scroller) {
+      const offset = next.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      await ctx.scroll({ selector: ".acpmux-scroll" }, Math.max(0, scroller.scrollTop + offset - 16));
+    }
     await ctx.click({ selector: named });
     await ctx.waitFor(() => ctx.document.querySelector(named)?.getAttribute("aria-expanded") !== "false");
   }
