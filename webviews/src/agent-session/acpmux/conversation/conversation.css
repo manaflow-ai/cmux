@@ -3779,10 +3779,15 @@ body {
   :root:not([data-status-indicators="static"]):not([data-cmux-motion="off"]):not([data-cmux-motion="reduced"])
     .cv-tool.is-live
     .cv-row-shimmer {
-    /* A still clip: the band moves inside it, so the words' box (ToolRow's cut-label check) never grows. */
+    /* A still clip: the band moves inside it, so the words' box (ToolRow's cut-label check) never grows.
+       Inherit padding with border-box sizing so expanded is-whole-open rows (which add padding-block
+       to align line 1 with the icon) keep the lit overlay on the exact same baseline instead of
+       ghosting above the title. */
     display: block;
     position: absolute;
     inset: 0;
+    box-sizing: border-box;
+    padding: inherit;
     overflow: hidden;
     pointer-events: none;
     user-select: none;
