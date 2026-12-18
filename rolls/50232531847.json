@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50232531847",
+  "recorded_at": "2026-12-18T05:41:15Z",
+  "reason": "cmux-tui ceb036fff5a8 changes the image's cmux-tui (pinned d1fed61cbd53)",
+  "dry_run": false,
+  "cmux_tui": "ceb036fff5a814f43bec3a94a03a4f6e1050b34a",
+  "fixes": [
+    {
+      "sha": "ceb036fff5a814f43bec3a94a03a4f6e1050b34a",
+      "mergedAt": "2026-12-17T21:09:10-08:00",
+      "subject": "fix(acpmux): scope Antigravity subagent tool calls, briefs, and omitted conversationIds (#86404)"
+    },
+    {
+      "sha": "bca3e0ff9b50b19a4f5f17d2b4ef61dfcb13734a",
+      "mergedAt": "2026-12-18T05:01:02Z",
+      "subject": "perf(acpmux): pipeline per-session live-log load with host adoption and advance restore points at turn end (#86397)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T05:41:15Z",
+    "snapshot_id": "sh-9996c9f1d8954a3985cce5095fbbb82d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50232531847): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6ef21ba752c92d57d75d89f93c74cd2f47e01415",
+    "image": "cloud-native-auto-ceb036ff-50232531847-1",
+    "revision": "ci-50232531847-1",
+    "at": "2026-12-18T05:41:15Z"
+  },
+  "rolled_back": false
+}
