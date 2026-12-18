@@ -70,7 +70,7 @@ impl PersonGate {
         if !harnesses.is_empty() {
             out.insert("harnesses".into(), Value::Array(harnesses));
         }
-        if let started = params.get("startedFolder").filter(|v| !v.is_null()) {
+        if let Some(started) = params.get("startedFolder").filter(|v| !v.is_null()) {
             let folder = ident(Some(started), 4096)
                 .filter(|p| p.starts_with('/'))
                 .ok_or_else(|| bad("startedFolder is absolute"))?;
