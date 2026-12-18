@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50272918900",
+  "recorded_at": "2026-12-18T10:17:00Z",
+  "reason": "cmux-tui 498d46735862 changes the image's cmux-tui (pinned 9b6db4591fff)",
+  "dry_run": false,
+  "cmux_tui": "498d4673586212802da85bcd0bba002fd538f08e",
+  "fixes": [
+    {
+      "sha": "498d4673586212802da85bcd0bba002fd538f08e",
+      "mergedAt": "2026-12-18T09:51:35Z",
+      "subject": "acpmux-tui: remove the unused permission dialog and its mouse actions (#86460)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T10:17:00Z",
+    "snapshot_id": "sh-56d6fea05f184543ab7ba3812fe3573d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50272918900): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "65d61e803f9cd1eaa2877a88de42b5fb16bc799f",
+    "image": "cloud-native-auto-498d4673-50272918900-1",
+    "revision": "ci-50272918900-1",
+    "at": "2026-12-18T10:17:00Z"
+  },
+  "rolled_back": false
+}
