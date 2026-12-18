@@ -109,13 +109,60 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: min(bounds.width, bounds.height))
         let side = bounds.height
         let iconSize = icon.intrinsicContentSize
-        icon.frame = NSRect(x: (side - iconSize.width) / 2, y: (side - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
+        icon.frame = NSRect(x: (side - iconSize.width) / 2 + inkSkew, y: (side - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
         // The label's frame holds its text and its 2 pt padding on each side
         // (`naturalSize`); `intrinsicContentSize` is the text alone, and a
         // frame that narrow cut the last glyph ("File" lost its "e" edge).
         // The text itself still starts `side` points in.
         let size = text.naturalSize
         text.frame = NSRect(x: side - 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+    }
+
+    /// How much further the glyph's ink starts from its box's top than from its box's left, in points: the chip moves its
+    /// icon that far right, so what the eye sees sits as far from the bar's side as from its top (Lawrence 2026-12-06:
+    /// "top and left padding must be identical"; the box already is, `OmnibarStyle.iconInset(icon:)`). A glyph's ink is
+    /// not square in its box: the tune icon's starts half a point lower than it starts in. The across move keeps the
+    /// glyph on the rows a tab's icon takes (``OmnibarStyle/chipCenterShift``). Measured once per image and scale.
+    private var inkSkew: CGFloat {
+        guard let image = icon.image else { return 0 }
+        let scale = window?.backingScaleFactor ?? 2
+        if let skew = measuredSkew, skew.image === image, skew.scale == scale { return skew.value }
+        let value = Self.inkSkew(image, scale: scale)
+        measuredSkew = (image, scale, value)
+        return value
+    }
+    private var measuredSkew: (image: NSImage, scale: CGFloat, value: CGFloat)?
+
+    /// How far right the chip moves `image` so its ink starts as far from the chip's left as from its top: the image's
+    /// first lit row less its first lit column (from the top-left), in points, on the pixel grid of `scale`:
+    /// pixels past 2% alpha, as a 2x capture of the bar counts the ink (`OmnibarIconCornerTests`); 0 when it draws
+    /// nothing. The glyph is rasterized through Core Graphics into an alpha-only buffer whose rows run top to bottom
+    /// (as `StatusMarkArt.inkBounds` reads a symbol).
+    static func inkSkew(_ image: NSImage, scale: CGFloat) -> CGFloat {
+        let transform = NSAffineTransform()
+        transform.scale(by: scale)
+        var proposed = CGRect(origin: .zero, size: image.size)
+        guard image.size.width > 0, let cg = image.cgImage(forProposedRect: &proposed, context: nil, hints: [.ctm: transform]) else { return 0 }
+        let width = cg.width, height = cg.height
+        var alpha = [UInt8](repeating: 0, count: width * height)
+        let drawn = alpha.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue)
+            else { return false }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return 0 }
+        var top: Int?, left = width
+        for (index, value) in alpha.enumerated() where value > 5 {
+            if top == nil { top = index / width }
+            left = min(left, index % width)
+        }
+        guard let top else { return 0 }
+        let pixelsPerPoint = CGFloat(width) / image.size.width
+        // The chip centers the image on both axes: a canvas wider than tall starts its ink that much further in.
+        let canvas = (image.size.width - image.size.height) / 2
+        return ((CGFloat(top - left) / pixelsPerPoint + canvas) * scale).rounded() / scale
     }
 
     // MARK: Mouse and keyboard
@@ -146,6 +193,13 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
             refreshFill()
             applyTint()
         }
+        needsLayout = true
+    }
+
+    /// The ink is measured at the window's scale (``inkSkew``).
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
     }
 
     /// The page a drag that starts on the chip carries; nil: no drag.
