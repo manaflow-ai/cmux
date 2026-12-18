@@ -218,9 +218,9 @@ import UIKit
         }
     }
 
-    /// The reader scrolls to the top themselves and rests there; the page they asked for fails (the
-    /// source answers with nothing and older turns still on the Mac). Nothing moves, so nothing asks
-    /// again: the block offers "Load earlier messages" instead of staying empty.
+    /// The reader scrolls up to the top and lets go; the page they asked for fails (the source answers
+    /// with nothing and older turns still on the Mac). Nothing reads while the list is still: the top
+    /// of the list carries "Load earlier messages" in the block above the first row.
     @Test func aFailedPageAtTheTopOffersLoadEarlier() async throws {
         try await onTheSteadyList(.pages) {
             let chat = try await chat()
@@ -234,14 +234,16 @@ import UIKit
             chat.store.apply(.earlierPage([], hasEarlier: true))
             await chat.frames(60)
             guard chat.source.asks == asks else { return }  // Asked again on its own: not a dead end either.
+            // Above the reader, where the next scroll up reaches it (a scroll there asks again on its own too).
             let list = chat.controller.transcriptList
-            #expect(offersLoadEarlier(chat), """
+            let frame = list.edgeSpinners.loadEarlierFrame
+            #expect(list.offersLoadEarlier && frame != nil, """
                 the failed page left the top with nothing to load more with: offers \(list.offersLoadEarlier) \
-                frame \(String(describing: list.edgeSpinners.loadEarlierFrame)) fromTop \(chat.fromTop) \
-                room \(list.topRest) loading \(chat.store.isLoadingEarlier) earlier \(chat.store.hasEarlierHistory) \
-                needsMac \(chat.store.olderNeedsMac) waiting \(list.steadyWaitingTurns) seeking \(chat.store.isSeeking) \
-                tracking \(chat.scroll.isTracking) decel \(chat.scroll.isDecelerating) spinner \(list.edgeSpinners.isShowing(.top))
+                frame \(String(describing: frame)) fromTop \(chat.fromTop) loading \(chat.store.isLoadingEarlier)
                 """)
+            if let frame, let first = list.layout.items.first, let top = list.layout.top(of: first.id) {
+                #expect(frame.maxY <= top, "the control is over the first row: \(frame), rows from \(top)")
+            }
             chat.controller.transcriptList.edgeSpinners.tapLoadEarlier()
             await until(chat) { chat.source.asks > asks }
             #expect(chat.source.asks == asks + 1)
