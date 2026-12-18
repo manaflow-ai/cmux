@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50240141398",
+  "recorded_at": "2026-12-18T06:35:53Z",
+  "reason": "cmux-tui 6e82e33e27cd changes the image's cmux-tui (pinned 77f532127997)",
+  "dry_run": false,
+  "cmux_tui": "6e82e33e27cd7f7672fd82484f0fced6c097f322",
+  "fixes": [
+    {
+      "sha": "6e82e33e27cd7f7672fd82484f0fced6c097f322",
+      "mergedAt": "2026-12-17T22:14:16-08:00",
+      "subject": "ios mirror: a keyframe on a slow link is not followed by another, and the target stays near what the link carries (#86118)"
+    },
+    {
+      "sha": "053c80fcd0ef9d588ce48dd5780ef6509c93f8fb",
+      "mergedAt": "2026-12-17T22:13:17-08:00",
+      "subject": "Support fork conversation destinations in tab menus (#86436)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T06:35:53Z",
+    "snapshot_id": "sh-c7b017b7f65043bfbe886a269872b344",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50240141398): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4a13d233aba085da21dc4e5e7ba4f717f9610dce",
+    "image": "cloud-native-auto-6e82e33e-50240141398-1",
+    "revision": "ci-50240141398-1",
+    "at": "2026-12-18T06:35:53Z"
+  },
+  "rolled_back": false
+}
