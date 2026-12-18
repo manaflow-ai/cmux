@@ -1854,6 +1854,48 @@ export default agentPaneEntry({
         summary(5.6, { status: "completed", durationMs: 14_000 }),
       ]),
     },
+    "github-references-predicted": {
+      note: 'Leo 2026-12-07, of "#74561", "#74564", "cmux-infra#1470", "hq#50346" and "hq#50261" drawn as text: "how come we lost more links here", "i feel like the chat should be able to predict them tho". A leo-workspace chat on a Mac with cmuxterm-hq and cmux-infra checkouts: hq#N is cmuxterm-hq (its abbreviation), cmux-infra#N is manaflow-ai/cmux-infra, a bare #N (and "follow-ups #N", whose word is no repository) takes the repository named before it in its sentence, confirmed by the pull request cache. #812 after the hq references, which cmuxterm-hq does not have, stays text: never hq\'s or the folder\'s guess.',
+      ready: { githubRepository: "teamleaderleo/leo-workspace" },
+      native: {
+        "git.githubRepository": { repository: "teamleaderleo/leo-workspace" },
+        "project.list": {
+          projects: ["/Users/leo/leo-workspace", "/Users/leo/cmuxterm-hq", "/Users/leo/cmux-infra-wt"],
+          repos: {
+            "/Users/leo/leo-workspace": {
+              root: "/Users/leo/leo-workspace",
+              name: "leo-workspace",
+              github: "teamleaderleo/leo-workspace",
+            },
+            "/Users/leo/cmuxterm-hq": {
+              root: "/Users/leo/cmuxterm-hq",
+              name: "cmuxterm-hq",
+              github: "manaflow-ai/cmuxterm-hq",
+            },
+          },
+        },
+      },
+      chipHost: {
+        pullRequests: Object.fromEntries([
+          cached("manaflow-ai/cmux", 74550, "chat links: runs and SHAs"),
+          cached("manaflow-ai/cmux", 74561, "chat links: follow-up"),
+          cached("manaflow-ai/cmux", 74564, "chat links: second follow-up"),
+          cached("manaflow-ai/cmux-infra", 1470, "runner pool"),
+          cached("manaflow-ai/cmuxterm-hq", 50346, "land-judge"),
+          cached("manaflow-ai/cmuxterm-hq", 50261, "land-judge follow-up"),
+        ]),
+      },
+      snapshot: chat([
+        user("What landed?", 4),
+        assistant(
+          "Merged cmux#74550; its follow-ups #74561 and #74564 are green.\n\n" +
+            "- cmux-infra#1470: the runner pool\n" +
+            "- hq#50346 and hq#50261: land-judge, and #812 is still open",
+          3.8,
+        ),
+        summary(3.8, { status: "completed", durationMs: 6_000 }),
+      ]),
+    },
     "github-references-same-number": {
       note: "A bare #843 is a pull request in both leo-workspace (the folder's) and cmux (which the chat linked): the chip names its repository.",
       ...LEO_WORKSPACE,
