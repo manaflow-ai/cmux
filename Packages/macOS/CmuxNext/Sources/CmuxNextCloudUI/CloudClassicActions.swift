@@ -1,5 +1,6 @@
 public import CmuxNextAgentPane
 public import CmuxNextCloud
+public import CmuxNextDaemon
 public import Foundation
 
 /// A cmux Cloud classic VM's actions from the composer (`cloudMachine.resume|open|migrate`): Resume wakes it on
