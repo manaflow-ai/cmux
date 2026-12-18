@@ -551,6 +551,14 @@ class IdleGpuDiskTests(unittest.TestCase):
         self.assertEqual(got[cron.IDLE_COVERAGE_ROW]["p95"], 2)
         self.assertEqual(got[cron.IDLE_WINDOW_ROW]["p95"], cron.GOAL_WINDOW_S, "NOW scores only windows this long")
 
+    def test_partial_capture_names_the_refused_score_gate(self):
+        report = self.settled_report()
+        report["samples"].append(windowed(dict(SETTLED_TEN, label="settled-11", workspaces=11),
+                                           {"app": 0.4}, 0.5))
+        report["samples"][-1]["disk_write_unmeasured_pids"] = [999]
+        reasons = cron.score_refusal(report, 0.4)
+        self.assertIn("settled-11: disk write attribution incomplete", reasons)
+
     def test_partial_capture_keeps_diagnostics_without_goal_values(self):
         for missing in ("settled-11", "pane", "gpu", "disk", "pid", "engine", "baseline", "empty", "short"):
             with self.subTest(missing=missing):

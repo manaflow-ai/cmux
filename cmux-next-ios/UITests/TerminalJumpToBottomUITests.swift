@@ -61,8 +61,13 @@ final class TerminalJumpToBottomUITests: XCTestCase {
         let hide = app.buttons["Hide Toolbar"]
         let window = app.windows.firstMatch.frame
         let rowY = (keyboardKey.frame.midY - window.minY) / window.height
+        // The drag starts on the scroller's last visible key: Customize Keys
+        // is pinned at the row's end, outside the scroller, and a drag that
+        // starts on it (dx 0.92 on an iPhone 17 Pro) scrolls nothing.
+        let pinned = app.buttons["terminal.key.customize"]
+        let fromX = pinned.exists ? (pinned.frame.minX - 24 - window.minX) / window.width : 0.92
         for _ in 0..<8 where !(hide.exists && hide.isHittable) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: rowY))
+            app.coordinate(withNormalizedOffset: CGVector(dx: fromX, dy: rowY))
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: rowY)))
         }
         XCTAssertTrue(hide.waitForExistence(timeout: 5), "Hide Toolbar at the row's end\n\(app.debugDescription)")

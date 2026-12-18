@@ -13,15 +13,20 @@ public nonisolated struct DaemonChiefAvatarRegistry: ChiefAvatarRegistry {
         case unexpected
     }
 
-    private let connection: DaemonConnection?
+    private let connection: @Sendable () async -> DaemonConnection?
 
     /// - Parameter connection: the app's connection to this Mac's Chief owner (nil: unreachable).
     public init(connection: DaemonConnection?) {
-        self.connection = connection
+        self.connection = { connection }
+    }
+
+    /// The settings card can outlive a connection, including when restored before launch completes.
+    public init(currentConnection: @escaping @MainActor @Sendable () -> DaemonConnection?) {
+        self.connection = { await currentConnection() }
     }
 
     private func send(_ operation: String, _ params: [String: JSONValue], mutation: Bool) async throws -> JSONValue {
-        guard let connection else { throw Failure.unreachable }
+        guard let connection = await connection() else { throw Failure.unreachable }
         var params = params
         params["machine"] = .string("current")
         params["session"] = .string("current")

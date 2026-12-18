@@ -414,8 +414,7 @@ jobs:
         if: "!cancelled() && steps.upload-retain-unsigned-resume-provenance.outcome == 'failure' && (inputs.nightly_next_unsigned_run != '')"
         uses: *a-upload
         with: *w-retry-8
-      - 
-        name: Clear stale git locks (self-hosted reused workspace)
+      - name: Clear stale git locks (self-hosted reused workspace)
         if: inputs.nightly_next_unsigned_run == ''
         shell: bash
         run: |
@@ -424,8 +423,7 @@ jobs:
           if [ -d "$ws/.git/modules" ]; then
             find "$ws/.git/modules" -type f -name "*.lock" -delete 2>/dev/null || true
           fi
-      - 
-        name: Checkout build ref
+      - name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && (runner.environment != 'self-hosted' || inputs.decide_track == 'nightly')
         uses: *a-checkout
         timeout-minutes: 45
@@ -447,8 +445,7 @@ jobs:
           c="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           mkdir -p .github/actions/mirror-checkout
           git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x && echo "ready=true" >> "$GITHUB_OUTPUT"
-      - 
-        name: Checkout publication tooling at the workflow commit (host git mirror)
+      - name: Checkout publication tooling at the workflow commit (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
         continue-on-error: true
@@ -476,12 +473,10 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
-      - 
-        name: Select Xcode
+      - name: Select Xcode
         if: &same-if-3 inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
         run: ./scripts/select-ci-xcode.sh
-      - 
-        name: Select the SDK of the selected Xcode
+      - name: Select the SDK of the selected Xcode
         if: *same-if-3
         shell: bash
         run: |
@@ -491,15 +486,13 @@ jobs:
       - name: Verify Xcode 27.2
         if: inputs.verify_xcode_27_2
         run: bash scripts/ci/nightly-steps/inline-05-verify-xcode-27-2.sh
-      - 
-        name: Clear build outputs a persistent runner kept
+      - name: Clear build outputs a persistent runner kept
         if: *same-if-3
         run: scripts/ci/clear-dirs.sh remote-daemon-assets
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.nightly_next_unsigned_run == ''
         run: if [ -f scripts/ci/gh_budget_wait.sh ]; then bash scripts/ci/gh_budget_wait.sh --install; fi
-      - 
-        name: Fetch the Chromium engine
+      - name: Fetch the Chromium engine
         if: *same-if-3
         env:
           CMUX_CEF_R2_ACCOUNT_ID: ${{ secrets.CMUX_CEF_R2_ACCOUNT_ID }}
@@ -508,8 +501,7 @@ jobs:
           CMUX_CEF_R2_ENV_FILE: /dev/null
           GH_TOKEN: ${{ secrets.CMUX_CEF_READ_TOKEN }}
         run: bash -e scripts/ci/nightly-steps/app-fetch-chromium-engine.sh
-      - 
-        name: Start Release DerivedData empty
+      - name: Start Release DerivedData empty
         id: release-derived-data
         if: *same-if-3
         env:
@@ -555,15 +547,13 @@ jobs:
           NIGHTLY_PRODUCT_EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
           NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: *prod-pw-readers
         run: if [ -f scripts/ci/nightly-arm64-product.sh ]; then bash scripts/ci/nightly-arm64-product.sh lookup >> "$GITHUB_OUTPUT"; fi
-      - 
-        name: Compute Xcode compilation cache key
+      - name: Compute Xcode compilation cache key
         if: &same-if-1 (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         id: compilation-cache-key
         env:
           CACHE_KEY_TRACK: *same-decide-track-4
         run: bash scripts/ci/nightly-steps/app-compilation-cache-key.sh
-      - 
-        name: Restore Xcode compilation cache
+      - name: Restore Xcode compilation cache
         id: compilation-cache-restore
         if: (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly' || steps.release-derived-data.outputs.mode == '') && (inputs.decide_cold_cache != 'true')) && !env.LEFT_SLOT
         uses: ./.github/actions/cache-restore
@@ -588,8 +578,7 @@ jobs:
             cmux-next-ios/rust -> target/cmux-mobile-host-app
           shared-key: nightly-next-rust-helpers-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', 'Native/OptChat/optchat-chief/Cargo.lock', 'cmux-next-ios/rust/Cargo.lock', '.cargo/config.toml') }}
           cache-all-crates: true
-      - 
-        name: Fetch the resolved cmux-tui tree companions
+      - name: Fetch the resolved cmux-tui tree companions
         if: (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc') && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && inputs.client_tree_pending != 'true' && !env.LEFT_SLOT
         env:
           CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
@@ -598,21 +587,18 @@ jobs:
           CMUX_TUI_CLIENT_COMMIT: ${{ inputs.client_commit }}
           CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
         run: bash scripts/ci/nightly-steps/app-fetch-tree-companions.sh
-      - 
-        name: Stand in for the acpmux companion while the tree publishes
+      - name: Stand in for the acpmux companion while the tree publishes
         if: (inputs.nightly_next_unsigned_run == '' && inputs.client_tree_pending == 'true') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/inline-07-stand-in-for-the-acpmux-compan.sh
-      - 
-        name: Select the GitHub App pool for cmux-tui tree reads
+      - name: Select the GitHub App pool for cmux-tui tree reads
         if: github.repository == 'manaflow-ai/cmux' && inputs.nightly_next_unsigned_run == '' && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true' && !env.LEFT_SLOT
         continue-on-error: true
         timeout-minutes: 1
         env:
           CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
         run: python3 scripts/ci/ci_pool_tokens.py
-      - 
-        name: Prefetch the cmux-tui client while the tree publishes
-        if: (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc') && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && inputs.client_tree_pending == 'true' && !env.LEFT_SLOT
+      - name: Prefetch the cmux-tui client while the tree publishes
+        if: inputs.decide_rc_prepare == '' && (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc') && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && inputs.client_tree_pending == 'true' && !env.LEFT_SLOT
         continue-on-error: true
         env:
           CMUX_TUI_TREE_READ_TOKEN: &tree-read-token ${{ env.CI_POOL_GH_TOKEN }}
@@ -624,22 +610,19 @@ jobs:
           CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
           TRACK: *same-decide-track-4
         run: bash scripts/ci/nightly-steps/app-prefetch-pending-cmux-tui.sh start
-      - 
-        name: Start building in-tree acpmux for the compilation cache
+      - name: Start building in-tree acpmux for the compilation cache
         if: &same-if-26 (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && inputs.client_tree_pending != 'true' && !env.LEFT_SLOT
         env:
           CMUX_NEXT_ACPMUX_ARCHS: *same-nightly-compile-archs-14
         run: bash scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh start
-      - 
-        name: Prepare the OptChat Chief cache key
+      - name: Prepare the OptChat Chief cache key
         id: chief-cache-key
         if: &shared-if-7 (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc')) && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         env:
           SOURCE_KEY: ${{ inputs.client_chief_key }}
           ARCHS: ${{ env.NIGHTLY_COMPILE_ARCHS }}
         run: bash scripts/ci/nightly-steps/chief-cache-key.sh
-      - 
-        name: Restore the OptChat Chief cache
+      - name: Restore the OptChat Chief cache
         id: chief-cache-restore
         if: steps.chief-cache-key.outputs.cache_key != '' && !env.LEFT_SLOT
         continue-on-error: true
@@ -649,21 +632,18 @@ jobs:
           key: ${{ steps.chief-cache-key.outputs.save_key }}
           restore-keys: |
             ${{ steps.chief-cache-key.outputs.restore_prefix }}
-      - 
-        name: Build the OptChat Chief (cmux-next)
+      - name: Build the OptChat Chief (cmux-next)
         id: chief-build
         if: *shared-if-7
         run: bash scripts/ci/nightly-steps/chief-build.sh
-      - 
-        name: Resolve the iPhone host build identity
+      - name: Resolve the iPhone host build identity
         id: mobile-host-key
         if: *shared-if-7
         continue-on-error: true
         env:
           SOURCE_KEY: ${{ inputs.client_mobile_host_source_key }}
         run: bash scripts/ci/nightly-steps/app-mobile-host-key.sh
-      - 
-        name: Restore the published iPhone host
+      - name: Restore the published iPhone host
         id: mobile-host-cache
         if: steps.mobile-host-key.outputs.key != ''
         continue-on-error: true
@@ -671,8 +651,7 @@ jobs:
         with: &mobile-host-cache-inputs
           path: .nightly-mobile-host
           key: nightly-mobile-host-v1-${{ steps.mobile-host-key.outputs.key }}
-      - 
-        name: Build the cmux-next iPhone host (cmux-mobile-host)
+      - name: Build the cmux-next iPhone host (cmux-mobile-host)
         id: mobile-host-build
         if: *shared-if-7
         env:
@@ -705,41 +684,35 @@ jobs:
       - name: Sanitize Swift package cache
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && steps.release-derived-data.outputs.mode == ''
         run: python3 scripts/ci/sanitize-xcode-source-packages-cache.py .spm-cache
-      - 
-        name: Restore pinned Bun 1.4.4 from the CI cache bucket
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: *shared-if-7
         shell: bash
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
-      - 
-        name: Set up Bun (cmux-next web bundles)
+      - name: Set up Bun (cmux-next web bundles)
         if: *shared-if-7
         uses: &a-setup-bun oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-      - 
-        name: Restore pinned Bun 1.4.4 for the one-job webview check
+      - name: Restore pinned Bun 1.4.4 for the one-job webview check
         if: &one-webview-bun-if (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc')) && !env.LEFT_SLOT
         shell: bash
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
-      - 
-        name: Set up Bun (cmux-next web bundles)
+      - name: Set up Bun (cmux-next web bundles)
         if: *one-webview-bun-if
         uses: *a-setup-bun
         with:
           bun-version: "1.4.4"
-      - 
-        name: Read the build tree's Node pin (cmux-next web bundles)
+      - name: Read the build tree's Node pin (cmux-next web bundles)
         id: web-node-pin
         if: *shared-if-7
         run: bash scripts/ci/nightly-steps/inline-08-read-the-build-tree-s-node-pin.sh
-      - 
-        name: Restore pinned Node from the CI cache bucket
+      - name: Restore pinned Node from the CI cache bucket
         if: *shared-if-7
         shell: bash
         continue-on-error: true
@@ -748,24 +721,20 @@ jobs:
           # Cache transport is optional; the pinned installer and PATH check remain below.
           CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS: "90"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ steps.web-node-pin.outputs.node_version }}" || true
-      - 
-        name: Setup Node (cmux-next web bundles)
+      - name: Setup Node (cmux-next web bundles)
         if: *shared-if-7
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version: ${{ steps.web-node-pin.outputs.node_version }}
-      - 
-        name: Check node is on PATH (cmux-next web bundles)
+      - name: Check node is on PATH (cmux-next web bundles)
         if: *shared-if-7
         timeout-minutes: 12
         run: scripts/ci/ensure-setup-node.sh "${{ steps.web-node-pin.outputs.node_version }}"
-      - 
-        name: Source key of the web bundles (cmux-next)
+      - name: Source key of the web bundles (cmux-next)
         id: app-web-key
         if: *shared-if-7
         run: scripts/ci/nightly-steps/inputs-web-bundles.sh key
-      - 
-        name: Restore the published web bundles (cmux-next)
+      - name: Restore the published web bundles (cmux-next)
         id: app-web-r2
         if: *shared-if-7
         continue-on-error: true
@@ -777,8 +746,7 @@ jobs:
           backend: r2
           path: web-bundles-out
           key: cmux-next-web-bundles-v1-${{ steps.app-web-key.outputs.key }}
-      - 
-        name: Restore the published web bundles from files.cmux.com (cmux-next)
+      - name: Restore the published web bundles from files.cmux.com (cmux-next)
         id: app-web-files
         if: (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc')) && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && steps.app-web-r2.outputs.cache-hit != 'true' && steps.app-web-key.outputs.key != ''
         continue-on-error: true
@@ -795,8 +763,7 @@ jobs:
           pattern: cmux-nightly-web-bundles
           path: ${{ runner.temp }}/nightly-inputs/web
           merge-multiple: true
-      - 
-        name: Build the web bundles (cmux-next)
+      - name: Build the web bundles (cmux-next)
         if: *shared-if-7
         env:
           CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
@@ -807,12 +774,10 @@ jobs:
           COLD_CACHE: ${{ inputs.decide_cold_cache }}
           STORE_SIGNING_KEY: ${{ secrets.CMUX_STORE_SIGNING_KEY }}
         run: bash scripts/ci/nightly-steps/app-build-web-bundles.sh
-      - 
-        name: Finish fetching the Chromium engine
+      - name: Finish fetching the Chromium engine
         if: *same-if-3
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" chromium-engine
-      - 
-        name: Finish building in-tree acpmux for the compilation cache
+      - name: Finish building in-tree acpmux for the compilation cache
         if: *same-if-26
         run: bash scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh join
 
@@ -875,13 +840,11 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.golden-shadow-token.outputs.token || github.token }}
         run: bash scripts/ci/nightly-steps/shadow-compare-golden.sh
-      - 
-        name: Bundle the OptChat Chief and the iPhone host
+      - name: Bundle the OptChat Chief and the iPhone host
         id: chief-bundle
         if: *shared-if-7
         run: bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
-      - 
-        name: Read whether the OptChat Chief was rebuilt
+      - name: Read whether the OptChat Chief was rebuilt
         id: chief-cache-result
         if: steps.chief-cache-key.outputs.cache_key != '' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/chief-cache-result.sh
@@ -892,14 +855,12 @@ jobs:
         with:
           path: ${{ steps.chief-cache-key.outputs.cache_root }}
           key: ${{ steps.chief-cache-key.outputs.save_key }}
-      - 
-        name: Cache the iPhone host for unchanged inputs
+      - name: Cache the iPhone host for unchanged inputs
         if: steps.mobile-host-key.outputs.key != '' && steps.mobile-host-cache.outputs.cache-hit != 'true' && hashFiles('.nightly-mobile-host/manifest.json') != '' && github.event_name == 'push' && (github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')) && !env.LEFT_SLOT
         continue-on-error: true
         uses: *a-cache-save
         with: *mobile-host-cache-inputs
-      - 
-        name: Mark the kept Release DerivedData built (dedicated nightly-next builder)
+      - name: Mark the kept Release DerivedData built (dedicated nightly-next builder)
         if: success() && steps.release-derived-data.outputs.mode != '' && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         run: s="$PUBLISH_TOOLING/ci/nightly_build_state.py"; [[ -f "$s" ]] || s=scripts/ci/nightly_build_state.py; python3 "$s" mark-built
 
@@ -912,26 +873,22 @@ jobs:
           pattern: cmux-nightly-notices
           path: ${{ runner.temp }}/nightly-inputs/notices
           merge-multiple: true
-      - 
-        name: Generate third-party notices (cmux-next)
+      - name: Generate third-party notices (cmux-next)
         if: *shared-if-7
         env:
           CMUX_NOTICES_ALLOW_CARGO: "1"
         run: bash scripts/ci/nightly-steps/app-third-party-notices.sh
-      - 
-        name: Drop the empty Iroh.framework stub (nightly-next)
+      - name: Drop the empty Iroh.framework stub (nightly-next)
         if: *shared-if-7
         run: bash scripts/ci/nightly-steps/app-drop-iroh-stub.sh
       - name: Prove the password-import readers are compiled out (cx-f58x notary test)
         if: inputs.nightly_next_unsigned_run == '' && (inputs.decide_password_readers_out == 'true')
         run: bash scripts/ci/nightly-steps/inline-09-prove-the-password-import-read.sh
-      - 
-        name: Bound Xcode compilation cache size
+      - name: Bound Xcode compilation cache size
         if: *same-if-1
         id: compilation-cache-bound
         run: bash scripts/ci/nightly-steps/app-bound-compilation-cache.sh
-      - 
-        name: Bound the kept Rust target directories (warm nightly-next builder)
+      - name: Bound the kept Rust target directories (warm nightly-next builder)
         if: always() && inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && inputs.decide_track != 'nightly'
         run: bash scripts/ci/nightly-steps/app-bound-rust-targets.sh
       - name: Save Xcode compilation cache
@@ -970,8 +927,7 @@ jobs:
           SENTRY_ORG: manaflow
           SENTRY_PROJECT: cmuxterm-macos
         run: bash -e scripts/ci/nightly-steps/app-upload-dsyms.sh
-      - 
-        name: Resolve immutable SSH daemon metadata
+      - name: Resolve immutable SSH daemon metadata
         if: inputs.nightly_next_unsigned_run == '' && (inputs.decide_build_only != 'true') && !env.LEFT_SLOT
         id: remote_daemon
         env:
@@ -979,14 +935,12 @@ jobs:
           DAEMON_DECIDE_TRACK: *same-decide-track-4
           DECIDE_SHOULD_PUBLISH: ${{ inputs.decide_should_publish }}
         run: bash scripts/ci/nightly-steps/app-resolve-daemon-metadata.sh
-      - 
-        name: Strip unsigned nightly app before transfer
+      - name: Strip unsigned nightly app before transfer
         if: *same-if-1
         run: bash scripts/ci/nightly-steps/inline-10-strip-unsigned-nightly-app-bef.sh
-      - 
-        name: Mint dispatch token
+      - name: Mint dispatch token
         id: tree-dispatch-token
-        if: vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true' && !env.LEFT_SLOT && (github.job != 'nightly-next-one' || env.CMUX_PREBUILT_APP != '1')
+        if: inputs.decide_rc_prepare == '' && vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true' && !env.LEFT_SLOT && (github.job != 'nightly-next-one' || env.CMUX_PREBUILT_APP != '1')
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
@@ -994,8 +948,7 @@ jobs:
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
-      - 
-        name: Bundle the cmux-tui client
+      - name: Bundle the cmux-tui client
         id: install_client
         if: inputs.nightly_next_unsigned_run == '' && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true' && !env.LEFT_SLOT
         env:
@@ -1011,13 +964,23 @@ jobs:
           TREE_CANDIDATES: ${{ inputs.client_tree_candidates }}
           TREE_FALLBACK: ${{ inputs.client_tree_fallback }}
           TRACK: *same-decide-track-4
-          CMUX_TUI_TREE_CLIENT_FALLBACK: ${{ env.NIGHTLY_TREE_MATCH == 'off' && 'on' || 'off' }}
+          CMUX_TUI_TREE_SELF_REQUEST_WAIT_SECONDS: &prepare-no-wait ${{ inputs.decide_rc_prepare && '0' || '' }}
+          CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS: *prepare-no-wait
+          CMUX_TUI_TREE_LIVE_PRODUCER_BUDGET_SECONDS: *prepare-no-wait
+          CMUX_TUI_TREE_CLIENT_FALLBACK: ${{ inputs.decide_rc_prepare == '' && env.NIGHTLY_TREE_MATCH == 'off' && 'on' || 'off' }}
           CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS: "120"
-          CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS: "120"
+          CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS: ${{ inputs.decide_rc_prepare && '0' || '120' }}
           CMUX_TUI_TREE_REJECTED_FALLBACK_WAIT_SECONDS: "1800"
         run: bash scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh
-      - 
-        name: Report the embedded Chromium engine
+      - name: Report missing RC preparation tree
+        if: failure() && inputs.decide_rc_prepare != '' && steps.install_client.outcome == 'failure'
+        env:
+          RC_PIN: ${{ inputs.decide_rc_prepare }}
+          TREE_KEY: *same-cmux-tui-tree-key-8
+        run: |
+          echo "::error::Cannot bundle cmux-tui tree $TREE_KEY for pinned RC $RC_PIN. Check the exact tree and local client build above, then retry preparation. No publisher was requested." >&2
+          exit 1
+      - name: Report the embedded Chromium engine
         if: *same-if-3
         run: bash scripts/ci/nightly-steps/app-report-chromium-engine.sh
       - name: Require the Chromium engine for every RC architecture
@@ -1055,8 +1018,7 @@ jobs:
         env: *artifact-upload-concurrency
         uses: *a-upload
         with: *w-retry-9
-      - 
-        name: Keep the nightly-next dSYMs for publication
+      - name: Keep the nightly-next dSYMs for publication
         if: inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' && inputs.decide_build_only != 'true') && !env.LEFT_SLOT
         continue-on-error: true
         env: *artifact-upload-concurrency
@@ -1068,8 +1030,7 @@ jobs:
           retention-days: 7  # retention-class: publish
           compression-level: 6
           overwrite: true
-      - 
-        name: Keep the cmux-tui client dSYMs for Sentry
+      - name: Keep the cmux-tui client dSYMs for Sentry
         if: inputs.nightly_next_unsigned_run == '' && inputs.decide_track == 'nightly-next' && inputs.decide_build_only != 'true' && env.NIGHTLY_FAST_BUILD == 'true' && !env.LEFT_SLOT
         continue-on-error: true
         env: *artifact-upload-concurrency
@@ -1123,7 +1084,6 @@ jobs:
           if-no-files-found: error
           retention-days: 2  # retention-class: rerun
           overwrite: true
-      - 
-        name: Stop the helper builds still running
+      - name: Stop the helper builds still running
         if: always() && inputs.nightly_next_unsigned_run == ''
         run: python3 scripts/ci/background_build.py stop --state "$RUNNER_TEMP/nightly-helper-builds"

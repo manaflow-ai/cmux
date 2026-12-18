@@ -25861,6 +25861,114 @@
           "isTargetDescription" : false,
           "isTargetName" : false,
           "kind" : "string",
+          "name" : "app",
+          "suggestions" : null,
+          "title" : "App"
+        },
+        {
+          "isAskedInPalette" : false,
+          "isRequired" : false,
+          "isSuppliedByTarget" : false,
+          "isTargetDescription" : false,
+          "isTargetName" : false,
+          "kind" : {
+            "int" : {
+              "max" : 4294967295,
+              "min" : 1
+            }
+          },
+          "name" : "window",
+          "suggestions" : null,
+          "title" : "Window ID"
+        },
+        {
+          "isAskedInPalette" : false,
+          "isRequired" : false,
+          "isSuppliedByTarget" : false,
+          "isTargetDescription" : false,
+          "isTargetName" : false,
+          "kind" : "string",
+          "name" : "device",
+          "suggestions" : null,
+          "title" : "Device"
+        }
+      ],
+      "category" : "tab",
+      "cliName" : "app-pane open",
+      "computed" : {
+        "canonical_action_id" : "appPane.open",
+        "cli" : true,
+        "default_aliases" : [
+
+        ],
+        "is_palette_visible" : true,
+        "palette_family" : null,
+        "palette_suggestion_rank" : null,
+        "palette_tier" : "standard"
+      },
+      "defaultChord" : null,
+      "defaultShortcut" : null,
+      "description" : "Shows one app window live in a new pane tab: its picture at the display's rate, and your keyboard and mouse go to that window's app in the background, so your pointer and front app stay yours. --app takes an app's name or bundle id (its frontmost window) or a window title; --window takes an id from `cmux app-pane list`. Without --device the window is this Mac's; --device names another of your Macs as `tab new-mac-screen` does, with --window.",
+      "focuses" : false,
+      "group" : "TabActionCatalog",
+      "hint" : null,
+      "id" : "appPane.open",
+      "isDebugOnly" : false,
+      "isDestructive" : false,
+      "isGlobalHotKey" : false,
+      "isPersonOnly" : false,
+      "keywords" : [
+        "app",
+        "app pane",
+        "window",
+        "embed",
+        "embed app",
+        "show app",
+        "this mac",
+        "application",
+        "doom",
+        "textedit"
+      ],
+      "mainMenu" : null,
+      "opensWorkspaceContent" : false,
+      "paletteTarget" : null,
+      "paletteTargetSource" : null,
+      "requires" : [
+
+      ],
+      "shortcutFamily" : null,
+      "shortcutLabel" : null,
+      "startsTerminal" : false,
+      "surfacePlan" : {
+        "cli" : "offered",
+        "contextMenuExemption" : null,
+        "contextMenus" : [
+
+        ],
+        "mcpExemption" : null,
+        "palette" : "offered"
+      },
+      "surfaces" : [
+        "palette"
+      ],
+      "symbol" : "macwindow",
+      "targets" : [
+        "pane"
+      ],
+      "title" : "Open App in Pane…",
+      "waitsForKeyedCreate" : false,
+      "waitsForPerson" : false,
+      "waitsForResult" : false
+    },
+    {
+      "arguments" : [
+        {
+          "isAskedInPalette" : false,
+          "isRequired" : false,
+          "isSuppliedByTarget" : false,
+          "isTargetDescription" : false,
+          "isTargetName" : false,
+          "kind" : "string",
           "name" : "device",
           "suggestions" : null,
           "title" : "Device"
