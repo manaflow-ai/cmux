@@ -268,6 +268,8 @@ pub(crate) struct RecordMessages {
     pub recorded: &'static str,
     /// `{areas}`: what the grey areas are.
     pub masked: &'static str,
+    /// The app is a side copy with no Cloud sign-in: nothing is masked.
+    pub unmasked: &'static str,
     /// `{dropped}`: ticks skipped because every capture was still running; `{failed}`: captures the app refused.
     pub skipped: &'static str,
     /// `{dir}`: no ffmpeg, so the frames and their times are the result.
@@ -651,6 +653,7 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         no_frames: "recorded no frame: {error}",
         recorded: "Recorded {frames} frames in {seconds} s ({fps} fps of {asked} asked): {path}",
         masked: "Masked in grey (pixels scripts never get): {areas}",
+        unmasked: "Nothing masked: this app is a side copy with its own fresh state and no Cloud sign-in, so chats, Home and browser pages show (in the person's own app they are grey)",
         skipped: "{dropped} frames skipped while captures were still running, {failed} refused by the app",
         no_ffmpeg: "ffmpeg is not installed, so no movie: the PNG frames, frames.json (their times) and frames.ffconcat are in {dir}. On a Mac with ffmpeg, this makes the movie:",
         encode_failed: "ffmpeg failed ({error}); the PNG frames and frames.json are kept in {dir}",

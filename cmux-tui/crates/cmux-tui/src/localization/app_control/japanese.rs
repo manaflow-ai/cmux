@@ -81,6 +81,7 @@ pub(in super::super) const JAPANESE: AppControlMessages = AppControlMessages {
         no_frames: "フレームを 1 枚も録画できませんでした: {error}",
         recorded: "{seconds} 秒で {frames} フレームを録画しました ({asked} fps 指定のうち {fps} fps): {path}",
         masked: "灰色で隠した領域 (スクリプトには渡さないピクセル): {areas}",
+        unmasked: "何も隠していません: このアプリは独自の新しい状態を持ち Cloud にサインインしていないサイドコピーなので、チャット、Home、ブラウザのページも表示されます (本人のアプリでは灰色になります)",
         skipped: "キャプチャの実行中に {dropped} フレームを飛ばし、{failed} フレームはアプリが拒否しました",
         no_ffmpeg: "ffmpeg がインストールされていないため動画は作りません: PNG フレーム、frames.json (各フレームの時刻)、frames.ffconcat は {dir} にあります。ffmpeg のある Mac では、次のコマンドで動画になります:",
         encode_failed: "ffmpeg が失敗しました ({error})。PNG フレームと frames.json は {dir} に残しています",

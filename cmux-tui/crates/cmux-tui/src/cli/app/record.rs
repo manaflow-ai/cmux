@@ -233,6 +233,8 @@ pub(super) fn run(global: &GlobalArgs, request: Request) -> i32 {
         "height": field(&first, "height"),
         "scale": field(&first, "scale"),
         "masked_areas": masked,
+        // `side-copy`: the app captured raw (a side copy with no Cloud sign-in, SideCopyCapture.swift).
+        "unmasked": field(&first, "unmasked"),
         "frames_dir": place.frames.to_string_lossy(),
     });
     let index = json!({"fps": request.fps, "frames": report_frames});
@@ -533,7 +535,9 @@ pub(super) fn human(report: &Value, messages: &crate::localization::RecordMessag
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    if !areas.is_empty() {
+    if field(report, "unmasked").is_string() {
+        let _ = writeln!(out, "{}", messages.unmasked);
+    } else if !areas.is_empty() {
         let _ = writeln!(out, "{}", messages.masked.replace("{areas}", &areas.join(", ")));
     }
     if field(report, "dropped").as_u64().unwrap_or(0)
