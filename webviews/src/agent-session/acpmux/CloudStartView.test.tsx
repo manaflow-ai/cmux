@@ -10,7 +10,8 @@ import { JSDOM } from "jsdom";
 import { CloudStartView } from "./CloudStartView";
 import { startupChecklist } from "./cloudStartViewModel";
 import cloudStartGallery from "./CloudStartView.gallery";
-import type { CloudStartProgress } from "./cloudStartProgress";
+import { cloudStartBegun, cloudStartEnded, type CloudStartProgress } from "./cloudStartProgress";
+import { cloudV2ConsentAgreed, cloudV2RefusedKey } from "./cloudV2StartRefused";
 import { createGitHubPicker, githubFullName } from "./githubRepos";
 import { settleReact } from "../../../test/support/domTeardown";
 
@@ -177,6 +178,37 @@ test("a failure says the host's words with no spinner, and the New Tab page draw
   expect(html).toContain("No machine free");
   expect(html).not.toContain("cv-spinner");
   expect(html).not.toContain("fix the build");
+});
+
+test("agreeing to shared-data mode leaves a ready card: Retry and This Mac, no failed machine step or alert", async () => {
+  // 2026-12-08: after Agree the card drew as a failed start, the checklist open on a red "Set up a Cloud machine" and
+  // an alert, though nothing had failed: the new chat only waits for the person's Retry click.
+  const consent = cloudStartEnded(cloudStartBegun(cloudV2RefusedKey("s1"), "1+1", undefined), cloudV2RefusedKey("s1"), {
+    ok: false,
+    code: "cloud_inference_consent_needed",
+  });
+  const agreed = cloudV2ConsentAgreed(consent, "s1")!;
+  const calls: string[] = [];
+  const container = installDom();
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <CloudStartView start={agreed} onRetry={() => calls.push("retry")} onRunHere={() => calls.push("run-here")} />,
+    );
+  });
+  const card = container.querySelector(".acpmux-cloud-start")!;
+  expect(card.getAttribute("data-state")).toBe("ready");
+  expect(card.textContent).toContain("1+1");
+  expect(card.textContent).toContain("Shared-data mode is on. Retry sends your prompt again.");
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(container.querySelector(".acpmux-cloud-start__card")).toBeNull();
+  expect(container.querySelector('[data-step-id="machine"]')).toBeNull();
+  const buttons = [...container.querySelectorAll<HTMLButtonElement>("button")];
+  expect(buttons.map((button) => button.dataset.action)).toEqual(["retry", "run-here"]);
+  expect(buttons[0]!.dataset.role).toBe("default");
+  await act(async () => buttons[0]!.click());
+  await act(async () => buttons[1]!.click());
+  expect(calls).toEqual(["retry", "run-here"]);
 });
 
 test("a signed-out send is the first setup step, not a failure: the prompt, the steps, Sign in and ways on", () => {

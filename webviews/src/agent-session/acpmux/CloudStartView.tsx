@@ -25,6 +25,7 @@ import { CloudSetupSteps } from "./conversation/CloudSetupSteps";
 import { cloudSetupStep, type CloudSetupStepsLook } from "./conversation/cloudSetupStep";
 import type { CloudSetupAction } from "./cloudSetup";
 import { cloudInference } from "./cloudV2Inference";
+import { cloudStartReady, CLOUD_START_READY } from "./cloudV2StartRefused";
 import { usePaneLanguage, useT, type Translate } from "./i18n";
 import { cloudPlanRecoveryLabels } from "./cloudPlanRecoveryLabels";
 import type { CloudPlanTeam, CloudPlanTeamRefusal } from "./cloudPlanTeams";
@@ -431,6 +432,7 @@ const POLICY_REFUSALS: ReadonlySet<string> = new Set([
   "cloud_saved_limit",
   "cloud_hours_exhausted",
   "cloud_inference_limit",
+  CLOUD_START_READY,
 ]);
 
 /// A folder too big to copy (cloudStartProgress `tooBig`): each repository inside it starts the chat there, then
@@ -804,6 +806,50 @@ export function CloudStartView({
   const needsGitHub = failed && start.code === "seed.needs_github";
   const sizeLocked = failed && start.code === "cloud_size_locked" ? start.sizeLocked : undefined;
   const planRequired = failed && start.code === "cloud_plan_required";
+  // Nothing failed and nothing is left to fix (a model connected, shared-data mode agreed: cloudV2StartRefused.ts
+  // `CLOUD_START_READY`): the chat waits for the person's Retry, which opens it in a new Cloud chat. Drawn as ready,
+  // with the prompt and its two ways on; never the failed checklist ("Set up a Cloud machine" red) or an alert.
+  if (cloudStartReady(start)) {
+    return (
+      <section className="acpmux-cloud-start" data-state="ready" data-ready="true">
+        {bubble && (
+          <div className="cv-user">
+            <div className="ui-glass cv-user__bubble selectable">{start.task}</div>
+          </div>
+        )}
+        <output className="acpmux-cloud-start__status acpmux-cloud-start__status--ready">
+          <Check size={14} />
+          <span>{start.message ?? t("retry.action")}</span>
+        </output>
+        {(onRetry || onRunHere) && (
+          <span className="acpmux-cloud-ask__actions">
+            {onRetry && (
+              <button
+                type="button"
+                className="acpmux-cloud-ask__button acpmux-cloud-start__retry"
+                data-action="retry"
+                data-role="default"
+                onClick={onRetry}
+              >
+                {/* retry-prompt-ok: Retry sends the start prompt again and starts a billed Cloud machine. */}
+                {t("retry.action")}
+              </button>
+            )}
+            {onRunHere && (
+              <button
+                type="button"
+                className="acpmux-cloud-ask__button"
+                data-action="run-here"
+                onClick={() => onRunHere()}
+              >
+                {planLabels.runHere}
+              </button>
+            )}
+          </span>
+        )}
+      </section>
+    );
+  }
   // No plan, and no team in the way: the pricing dialog over the chat (CloudPricingView), keyed by the start so a
   // new send opens it again. The message stays in the chat behind it.
   // Pricing off by release flag: no plans dialog; the refusal below says a plan is needed, with nothing to buy.
