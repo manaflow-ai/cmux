@@ -289,10 +289,26 @@ struct TabsScreen<Source: TabsDataSource>: View {
         return pins.isEmpty ? 0 : (tabs.firstIndex { !pins.contains($0.id) } ?? tabs.count)
     }
 
+    /// What of its page a grid card shows (`TabsKitCardShape`).
+    private var cardShape: TabsKitCardShape { theme.metrics.cardShape }
+    /// The page's insets under the kit's bars, as its content gets them (`contentContext`).
+    private var pageInsets: EdgeInsets {
+        let barInset = ToolbarLayout.barInset(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom)
+        let top = theme.metrics.barEdge == .top
+        return EdgeInsets(top: top ? barInset : safeTop, leading: safeLeading, bottom: top ? safeBottom : barInset, trailing: safeTrailing)
+    }
+    /// The page's points above and below its content, which a `viewport` card leaves out.
+    private var cardChrome: (top: CGFloat, bottom: CGFloat) {
+        guard cardShape == .viewport else { return (0, 0) }
+        let insets = pageInsets
+        return (insets.top, source.cardBottomChrome(pageSize: size, insets: insets))
+    }
+
     private var overviewLayout: OverviewLayout {
         OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: newTabSlot?.cardCount(in: tabs.map(\.id)) ?? tabs.count,
                        pinned: pinnedCount, safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards,
-                       coveredLeading: coveredLeading, barBottom: hostBarBottom, adaptiveColumns: UIDevice.current.userInterfaceIdiom == .pad)
+                       coveredLeading: coveredLeading, barBottom: hostBarBottom, adaptiveColumns: UIDevice.current.userInterfaceIdiom == .pad,
+                       shape: cardShape, chromeTop: cardChrome.top, chromeBottom: cardChrome.bottom)
     }
 
     private var toolbarLayout: ToolbarLayout {
@@ -904,13 +920,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
 
     private var contentContext: TabsKitContentContext {
-        let barInset = ToolbarLayout.barInset(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom)
-        let top = theme.metrics.barEdge == .top
         let chrome = chrome, theme = theme, strip = showsStrip
         var context = TabsKitContentContext(
             pageSize: size,
-            safeAreaInsets: EdgeInsets(top: top ? barInset : safeTop, leading: safeLeading, bottom: top ? safeBottom : barInset,
-                                       trailing: safeTrailing),
+            safeAreaInsets: pageInsets,
             // A page swipe keeps the page taking input until another tab is active: its keyboard
             // and first responder stay through a swipe that springs back (`ChromeState.contentPaging`).
             isInteractive: zoomState.pageInteractive && (!chrome.swiping || chrome.contentPaging) && !chrome.editing && !chrome.menuOpen,
@@ -1035,7 +1048,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let scale = span.width > 0 ? max(0.01, g.rect.width / span.width) : 1
         // The card's content anchor, moving with the zoom's scale.
         let anchor = overviewLayout.cardAnchorFraction(g.rect.width)
-        let contentOffset = anchor > 0 ? anchor * (activeID.map { source.zoomContentOffset(for: $0, visibleHeight: overviewLayout.cardPageHeight) } ?? 0) : 0
+        let contentOffset = anchor > 0 ? anchor * (activeID.map { source.zoomContentOffset(for: $0, visibleHeight: overviewLayout.cardPageBottom) } ?? 0) : 0
+        // What the card leaves out above its page's content (`OverviewLayout.shownMinY`), reached
+        // with the zoom's scale too. A new tab's page grows from the screen's centre, not from a
+        // card: it is the whole page all the way.
+        let cropTop = newTabZoomID != nil && newTabZoomID == zoomTabId && !newTabZoom.fromLoneSlot ? 0 : anchor * overviewLayout.shownMinY
         let close = phase == .overview ? zoom.chrome.closeOpacity
             : CardChrome.zoomCloseOpacity(progress: state.progress, headingToOverview: phase == .interactive || state.headingToOverview)
         ZStack(alignment: .topLeading) {
@@ -1044,7 +1061,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         }
         .frame(width: size.width, height: size.height)
         .scaleEffect(scale, anchor: .topLeading)
-        .offset(x: -span.minX * scale)
+        .offset(x: -span.minX * scale, y: -cropTop * scale)
         .frame(width: max(1, g.rect.width), height: max(1, g.rect.height), alignment: .topLeading)
         // Live pages beside the active one draw outside its rect (`livePageTabs`).
         .clipShape(PageClip(radius: g.radius, leadingRadius: g.leadingRadius,
@@ -1163,7 +1180,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if let id = newTabZoomID, id == zoomTabId {
             guard newTabZoom.fromLoneSlot else { return newTabZoom.rect(in: fullRect) }
             let lone = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: 1,
-                                      safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: hostBarBottom, adaptiveColumns: UIDevice.current.userInterfaceIdiom == .pad)
+                                      safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: hostBarBottom, adaptiveColumns: UIDevice.current.userInterfaceIdiom == .pad,
+                       shape: cardShape, chromeTop: cardChrome.top, chromeBottom: cardChrome.bottom)
             return lone.zoomScaled(lone.zoomEndpoint(0, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), shown: zoomDriver.shown, variant: zoomState.motion)
         }
         let index: Int
@@ -1309,7 +1327,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // Safari: before the page shrinks into its card, the grid jumps (no
         // animation) so the card is fully on screen.
         let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount,
-                                  safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: hostBarBottom, adaptiveColumns: UIDevice.current.userInterfaceIdiom == .pad)
+                                  safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: hostBarBottom, adaptiveColumns: UIDevice.current.userInterfaceIdiom == .pad,
+                       shape: cardShape, chromeTop: cardChrome.top, chromeBottom: cardChrome.bottom)
         let offset = grid.offset(revealing: index, from: overviewScroll)
         if abs(offset - overviewScroll) > 0.5 {
             var t = Transaction()

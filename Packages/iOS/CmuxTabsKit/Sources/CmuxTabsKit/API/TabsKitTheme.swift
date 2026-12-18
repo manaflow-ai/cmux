@@ -90,6 +90,8 @@ public struct TabsKitTheme: Sendable {
         public var quickSlide: TabsKitQuickSlide = .off
         /// How the dock's preview card becomes the page when the finger lifts (`TabsKitQuickSlideLanding`).
         public var quickSlideLanding: TabsKitQuickSlideLanding = .snapshot
+        /// What of its page a grid card shows, and so its shape (`TabsKitCardShape`).
+        public var cardShape: TabsKitCardShape = .safari
         /// The strip along the leading edge where a page swipe to the next tab never starts: the
         /// host's back swipe starts there (`ContentPaging`; set it to that swipe's own strip).
         public var pageSwipeEdge: CGFloat = 20
