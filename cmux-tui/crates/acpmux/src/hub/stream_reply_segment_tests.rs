@@ -21,11 +21,18 @@ fn replies_with_no_turn_never_reuse_a_segment() {
     assert_eq!(st.reply_segment_for(None, Some("msg_f"), "b"), "-.b.3");
 }
 
-/// A cut (`reply_segment` cleared) starts a new segment of the same message.
+/// A cut (`reply_segment` cleared) preserves the segment for the exact same `messageId` so an
+/// interleaved tool call cannot split one message mid-word, while a different `messageId` or an
+/// unnamed chunk (`None`) still starts a new segment.
 #[test]
-fn a_cut_starts_a_new_segment_of_the_same_message() {
+fn a_cut_reuses_segment_for_same_message_id_and_splits_different_or_unnamed() {
     let mut st = StreamState::default();
-    assert_eq!(st.reply_segment_for(None, Some("msg_a"), "b"), "-.b.1");
+    assert_eq!(st.reply_segment_for(Some("t1"), Some("step-7642"), "b"), "t1.b.1");
     st.reply_segment = None;
-    assert_eq!(st.reply_segment_for(None, Some("msg_a"), "b"), "-.b.2");
+    assert_eq!(st.reply_segment_for(Some("t1"), Some("step-7642"), "b"), "t1.b.1");
+    st.reply_segment = None;
+    assert_eq!(st.reply_segment_for(Some("t1"), Some("step-7643"), "b"), "t1.b.2");
+    assert_eq!(st.reply_segment_for(Some("t1"), None, "b"), "t1.b.3");
+    st.reply_segment = None;
+    assert_eq!(st.reply_segment_for(Some("t1"), None, "b"), "t1.b.4");
 }

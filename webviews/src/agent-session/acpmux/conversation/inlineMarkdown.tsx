@@ -26,6 +26,8 @@ import { proseText } from "./proseText";
 import { AnnotationRef } from "../annotations/AnnotationRef";
 import { DIRECTIVE_RE } from "../annotations/annotationModel";
 import { InlineImage } from "./InlineImage";
+import { HelperLinkChip } from "./HelperLinkChip";
+import { conversationHrefId, helperCodeTarget, type HelperLinkIndex } from "./helperLinks";
 import type { ClaimCheck } from "../model";
 
 const linkIcon = (href: string) => {
@@ -59,6 +61,8 @@ export type InlineOptions = {
   linkBareReferences?: boolean;
   /** The chats the open chat started, whose names draw as chips (started/startedSessions.ts). */
   started?: StartedMentions;
+  /** Child helpers/subagents of this chat, matched ahead of bare GitHub commit SHAs and via `conversation://`. */
+  helpers?: HelperLinkIndex;
   /** A sent prompt's skills by shown name, with their descriptions: each `/name` in the renderer's
    *  plain text draws as a skill word (SkillWord.tsx), never in code. */
   skills?: ReadonlyMap<string, string>;
@@ -167,10 +171,17 @@ function renderInlineNodes(nodes: readonly InlineNode[], opts: InlineOptions, pr
         const named = opts.started?.mentions.find((mention) => mention.text === inner);
         // An annotation marker the agent put in code still reads as "Annotation N" (annotations/AnnotationRef.tsx).
         const directive = !opts.insideLink ? DIRECTIVE_EXACT_RE.exec(inner) : null;
+        const helperCode = !opts.insideLink && opts.helpers ? helperCodeTarget(inner, opts.helpers) : undefined;
         if (directive)
           out.push(<AnnotationRef key={key} index={Number(directive[1])} id={directive[2] || undefined} />);
         else if (named)
           out.push(<StartedSessionChip key={key} mention={named} text={named.text} onOpen={opts.started!.open} />);
+        else if (helperCode)
+          out.push(
+            <HelperLinkChip key={key} helper={helperCode}>
+              {inner.trim()}
+            </HelperLinkChip>,
+          );
         else {
           const path = codePath(inner);
           const code = (
@@ -229,11 +240,17 @@ function renderInlineNodes(nodes: readonly InlineNode[], opts: InlineOptions, pr
           githubRepository: undefined,
           linkGithubReferences: false,
           started: undefined,
+          helpers: undefined,
           claims: undefined,
         };
         // A link to a session (`cmux://session/<id>`) the open chat started opens that chat.
         const linked = /^[a-z][\w+.-]*:\/\/session\/([\w-]+)$/i.exec(node.href)?.[1];
         const named = linked ? opts.started?.mentions.find((mention) => mention.sessionId === linked) : undefined;
+        // An explicit `conversation://<id>` link resolves to a matching child helper/subagent or session.
+        const convId = href ? undefined : conversationHrefId(node.href);
+        const convHelper = convId
+          ? (opts.helpers?.resolveConversation?.(convId) ?? opts.helpers?.resolve(convId, { exactAnyLength: true }))
+          : undefined;
         const app = href ? undefined : appHref(node.href);
         // An agent pointing at an open ask (`cmux://needs-you/<permissionId>`, needsYou/links.ts):
         // a chip that opens the header's Needs you list on it, so the ask is never restated. With the
@@ -249,6 +266,12 @@ function renderInlineNodes(nodes: readonly InlineNode[], opts: InlineOptions, pr
           );
         else if (named)
           out.push(<StartedSessionChip key={key} mention={named} text={node.label} onOpen={opts.started!.open} />);
+        else if (convHelper)
+          out.push(
+            <HelperLinkChip key={key} helper={convHelper}>
+              {linkLabel(node.label, labelOpts)}
+            </HelperLinkChip>,
+          );
         else if (path)
           out.push(
             <PathChip

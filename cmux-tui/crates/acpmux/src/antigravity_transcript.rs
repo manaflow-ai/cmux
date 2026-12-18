@@ -299,7 +299,14 @@ pub fn replay(lines: &[Value], from: usize) -> Vec<Vec<Value>> {
                         let name =
                             tc.get("name").and_then(Value::as_str).unwrap_or("tool").to_owned();
                         let args = tc.get("args");
-                        let raw_input = decode_args(args);
+                        let mut raw_input = decode_args(args);
+                        if name == "run_command"
+                            && let Some(obj) = raw_input.as_object_mut()
+                            && !obj.contains_key("command")
+                            && let Some(cmd) = obj.get("CommandLine").cloned()
+                        {
+                            obj.insert("command".into(), cmd);
+                        }
                         let tool_kind = tool_acp_kind(&name);
                         let title = describe_tool_call(&name, args).unwrap_or_else(|| name.clone());
                         let call_id = format!("step-{step_index}-{idx}");
@@ -309,7 +316,7 @@ pub fn replay(lines: &[Value], from: usize) -> Vec<Vec<Value>> {
                             title.clone(),
                             tool_kind,
                         ));
-                        updates.push(json!({
+                        let mut call_update = json!({
                             "sessionUpdate": "tool_call",
                             "toolCallId": call_id,
                             "name": name,
@@ -317,7 +324,24 @@ pub fn replay(lines: &[Value], from: usize) -> Vec<Vec<Value>> {
                             "kind": tool_kind,
                             "status": "in_progress",
                             "rawInput": raw_input,
-                        }));
+                        });
+                        if matches!(
+                            name.as_str(),
+                            "read_file"
+                                | "view_file"
+                                | "edit_file"
+                                | "write_file"
+                                | "replace_file_content"
+                        ) && let Some(path) = call_update
+                            .pointer("/rawInput/Path")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            && let Some(obj) = call_update.as_object_mut()
+                        {
+                            obj.insert("locations".into(), json!([{"path": path}]));
+                        }
+                        updates.push(call_update);
                     }
                 }
             }
@@ -444,7 +468,16 @@ fn basename(path: &str) -> Option<String> {
     std::path::Path::new(path).file_name().and_then(|n| n.to_str()).map(str::to_owned)
 }
 
-fn unwrap_prompt_message(raw: &str) -> Option<String> {
+/// Extracts `sender=<id>` from an Antigravity inter-agent `[Message]` system envelope.
+pub(crate) fn extract_message_sender(raw: &str) -> Option<&str> {
+    let (_, msg) = raw.split_once("[Message]")?;
+    let head = msg.split_once("content=").map_or(msg, |(h, _)| h);
+    let (_, rest) = head.split_once("sender=")?;
+    let sender = rest.split_whitespace().next()?.trim();
+    (!sender.is_empty()).then_some(sender)
+}
+
+pub(crate) fn unwrap_prompt_message(raw: &str) -> Option<String> {
     if let Some((_, rest)) = raw.split_once("<USER_REQUEST>")
         && let Some((inner, _)) = rest.split_once("</USER_REQUEST>")
     {

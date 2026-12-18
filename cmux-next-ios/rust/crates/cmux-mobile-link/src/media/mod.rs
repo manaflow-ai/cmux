@@ -156,6 +156,23 @@ pub struct OutgoingFrame {
     pub capture_us: u64,
 }
 
+/// The lane's keyframes so far, for the source's log.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeyframeStats {
+    /// Requests the lane passed to the source (the phone's PLI or FIR, a path
+    /// change, a refused frame; rate limited and held back while in debt).
+    pub asked: u64,
+    /// Keyframes the lane took, and keyframes it refused (in debt).
+    pub sent: u64,
+    pub refused: u64,
+    /// Keyframes sent that feedback had not reported whole (every packet, an
+    /// original or its resend) when the next keyframe went.
+    pub incomplete: u64,
+    /// The size of the last keyframe taken and of the largest one.
+    pub last_bytes: u64,
+    pub max_bytes: u64,
+}
+
 /// What the Mac's source hears from the lane.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SenderState {
@@ -176,6 +193,7 @@ pub struct SenderState {
     /// Frames the lane refused: over its byte budget, or waiting for the
     /// keyframe that starts the stream again after such a refusal.
     pub frames_refused: u64,
+    pub keyframes: KeyframeStats,
     /// How long packets sent since the last TWCC feedback have waited for
     /// one (0: none waiting). A working path answers every 25 ms.
     pub feedback_wait_us: u64,
@@ -262,6 +280,7 @@ fn initial_state(config: &SenderConfig) -> SenderState {
         packets_sent: 0,
         nacks_received: 0,
         frames_refused: 0,
+        keyframes: KeyframeStats::default(),
         feedback_wait_us: 0,
     }
 }

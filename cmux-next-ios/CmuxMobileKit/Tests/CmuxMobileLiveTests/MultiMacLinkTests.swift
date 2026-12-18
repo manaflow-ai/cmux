@@ -661,9 +661,12 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         // The redial outlasted the grace: the list went last-known.
         store.handleMacData(.disconnected(at: Date()), macID: "m1")
         store.handleMacData(.connecting, macID: "m1")
+        // A refresh can still have its marker when the kept channel restores the cached rows.
+        store.setMacListReading(true, macID: "m1")
         try #require(store.macDataPhase("m1").isStale)
         live.linkKept(session)
         #expect(store.macDataPhase("m1") == .live)
+        #expect(!store.macListReading.contains("m1"), "a complete kept list is no longer updating")
         // The list's channel was lost under the link: its rebind says when it is live, not this.
         store.handleMacData(.disconnected(at: Date()), macID: "m1")
         session.workspacesLost = true
