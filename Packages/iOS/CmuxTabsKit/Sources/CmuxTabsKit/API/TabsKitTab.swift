@@ -167,6 +167,19 @@ public struct TabsKitNewTabOption: Identifiable, Hashable, Sendable {
     }
 }
 
+/// What the grid's More can ask of the kit, when the host makes that menu
+/// (`TabsDataSource.overviewMenu()`): the steps only the kit can take, done as from the kit's own
+/// controls. The host sets it on `TabsView`'s `overviewRequest`; the kit takes it and sets it back
+/// to nil.
+public enum TabsKitOverviewRequest: Hashable, Sendable {
+    /// A new tab of this option, as from the grid's (+).
+    case newTab(TabsKitNewTabOption)
+    /// Select Tabs, with no tab chosen yet, as from a card's menu.
+    case selectTabs
+    /// Close All Tabs: the kit asks to confirm first.
+    case closeAll
+}
+
 /// A section of a system menu's rows (`TabsKitMenuRows`): the rows between two dividers, under a
 /// header when it has a `title` (what the rows are about: a workspace's name over its actions).
 public struct TabsKitMenuSection {
@@ -197,6 +210,9 @@ public struct TabsKitMenuItem: Identifiable {
     /// Workspace"). Nil: the title. Read by the page menu and by `TabsKitMenuRows`, where the
     /// system's menu reads a row that opens a submenu by its title all the same.
     public var accessibilityLabel: String?
+    /// Drawn in place of `systemImage` by `TabsKitMenuRows` (a system menu): a picture no symbol
+    /// names, such as a color's swatch. Nil: the symbol.
+    public var image: Image?
 
     public init(id: String? = nil, title: String, systemImage: String, isEnabled: Bool = true, isDestructive: Bool = false,
                 action: @escaping @MainActor () -> Void) {

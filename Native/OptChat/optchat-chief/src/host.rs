@@ -15,7 +15,7 @@ use crate::acpmux::{Acpmux, AgentEvent, AgentPort, Family, Preset};
 use crate::brain::{Brain, Engine, Input, Settings, parent_tag};
 use crate::cli::{Flags, env};
 use crate::compactor::{
-    AcpmuxCompactor, CODEX_CACHE_KEY_ENV, CompactRoute, Slots, codex_cache_key, compact_route,
+    AcpmuxCompactor, CompactRoute, Slots, codex_cache_key, codex_preset_env, compact_route,
     compactor_presets, compactor_spec, probe_models,
 };
 use crate::daemon::{self, LinkConfig};
@@ -299,10 +299,7 @@ pub fn turn_preset(
         crate::engine::path(home).display().to_string(),
     );
     if family == Family::Codex {
-        env.insert(
-            CODEX_CACHE_KEY_ENV.to_owned(),
-            codex_cache_key(home, "turn"),
-        );
+        env.extend(codex_preset_env(home, "turn"));
         if let Some(codex) = crate::codex_home::chief_codex(paths) {
             env.insert(
                 crate::codex_home::CODEX_PATH_ENV.to_owned(),
@@ -425,7 +422,7 @@ pub fn subagent_preset(
     // Subagents' cmux calls reach the same app daemon as the Chief's.
     env.extend(pinned.clone());
     if family == Family::Codex {
-        env.insert(CODEX_CACHE_KEY_ENV.to_owned(), codex_cache_key(home, "sub"));
+        env.extend(codex_preset_env(home, "sub"));
     }
     if family == Family::Claude {
         env.insert(

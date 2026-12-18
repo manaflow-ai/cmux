@@ -5655,10 +5655,12 @@ function sendingTo(tool: NonNullable<AcpmuxActivity["tool"]>): Pick<AcpmuxRow, "
       doingSendTo: short(call.sessionId),
       doingSendSession: call.sessionId,
     };
-  // A harness's own message tool (Claude's SendMessage) leaves its run while running, so the line
-  // names it.
-  const to = !call && isRunning(tool) ? agentMessage(tool)?.to : undefined;
-  return to ? { doingSendTo: short(to) } : {};
+  // A harness's own message tool (Claude's SendMessage, Antigravity's send_message) leaves its
+  // run while running, so the line names it.
+  const sent = !call && isRunning(tool) ? agentMessage(tool) : undefined;
+  if (sent?.toName) return { doingSendTo: sent.toName };
+  if (sent?.to) return { doingSendTo: short(sent.to), doingSendSession: sent.to };
+  return {};
 }
 
 function liveShellLabel(tool: NonNullable<AcpmuxActivity["tool"]>): string | undefined {
