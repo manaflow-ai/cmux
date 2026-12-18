@@ -81,6 +81,12 @@ final class TopBarGlassMatchUITests: XCTestCase {
         // The same glass over the same page: within a small luma step of the chip's.
         XCTAssertLessThan(abs(backGlass - chipGlass), 40, "\(name): Back's glass is not the title's: \(reading)")
         XCTAssertLessThan(abs(tabsGlass - chipGlass), 40, "\(name): Tabs' glass is not the title's: \(reading)")
+        // The strip's pair (iOS 26) sits where the bar's does: 16 pt in from each edge, 44 pt circles
+        // centered 84 pt down, so nothing moves when a page of the other appearance swaps one for the other.
+        XCTAssertEqual(back.frame.midX, 38, accuracy: 2, "\(name): Back's place: \(reading)")
+        XCTAssertEqual(back.frame.midY, 84, accuracy: 2, "\(name): Back's place: \(reading)")
+        XCTAssertEqual(tabs.frame.midX, app.frame.width - 38, accuracy: 2, "\(name): Tabs' place: \(reading)")
+        XCTAssertEqual(tabs.frame.midY, 84, accuracy: 2, "\(name): Tabs' place: \(reading)")
         // And all three read the page under them: dark over a dark theme, light over a light one.
         for (label, value) in [("back", backGlass), ("tabs", tabsGlass), ("chip", chipGlass)] {
             if theme == "dark" {
