@@ -190,10 +190,6 @@
    "reason": "named outside this workflow (.github/post-merge-checks.json, .github/workflows/cloud-vm-image-bake.yml), read by name"
   },
   {
-   "step": ".github/workflows/cloud-vm-image-roll.yml::qcow2::cloud-vm-image-qcow2-${{ needs.bake.outputs.revision }}",
-   "reason": "named outside this workflow (.github/workflows/cmux-vmd-host-artifacts.yml), read by name"
-  },
-  {
    "step": ".github/workflows/cloud-wake-echo.yml::wake-echo::wake-echo",
    "reason": "named outside this workflow (scripts/ci/cancel_superseded_pr_runs.py, scripts/ci/pr-trigger-paths.json), read by name"
   },
@@ -387,10 +383,6 @@
   },
   {
    "step": ".github/workflows/cmux-vm.yml::migrate-staging::cmux-vm-migrate-staging-receipts",
-   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
-  },
-  {
-   "step": ".github/workflows/cmux-vmd-host-artifacts.yml::publish::cmux-vmd-host-manifest",
    "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
   },
   {
