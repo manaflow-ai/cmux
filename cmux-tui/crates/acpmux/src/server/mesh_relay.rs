@@ -418,13 +418,12 @@ impl Beat {
         }
     }
 
-    /// A heartbeat now (at once while the minute's [`HEARTBEAT_BUDGET`] has room), and its taking, waited
-    /// for at most `within`.
-    pub(crate) async fn now(&self, within: Duration) {
+    /// Request a heartbeat now and return whether the hub took it within `within`.
+    pub(crate) async fn now(&self, within: Duration) -> bool {
         let want = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let mut listed = self.listed.subscribe();
         self.nudge.notify_one();
-        let _ = tokio::time::timeout(within, listed.wait_for(|n| *n >= want)).await;
+        matches!(tokio::time::timeout(within, listed.wait_for(|n| *n >= want)).await, Ok(Ok(_)))
     }
 
     /// The requests a heartbeat reading the sessions now covers.

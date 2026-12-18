@@ -153,10 +153,15 @@ async fn a_listing_told_over_the_circuit_answers_the_ask_before_or_after_it() {
         async move { listed_over_circuit(&late, PEER).await }
     });
     tokio::time::sleep(Duration::from_millis(20)).await;
-    let told = json!({"transferId": late, "listed": true, "listedMs": 90});
+    let told = json!({
+        "transferId": late, "listed": false, "listingAcknowledged": false, "listedMs": 5000,
+    });
     note_listed(PEER, Some(&late), &told).unwrap();
     let answer = tokio::time::timeout(Duration::from_secs(2), asking).await.unwrap().unwrap();
-    assert_eq!(answer["listedMs"], 90);
+    assert_eq!(answer["listed"], false);
+    assert_eq!(answer["listingAcknowledged"], false);
+    assert_eq!(answer["listedMs"], 5000);
+    assert_eq!(answer["via"], "circuit");
 }
 
 /// Only the circuit a move was answered on tells that move's listing; an ask naming another
