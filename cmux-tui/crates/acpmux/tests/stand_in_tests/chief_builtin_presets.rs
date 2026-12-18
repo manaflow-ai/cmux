@@ -170,13 +170,27 @@ async fn stored_env(c: &mut Rpc, name: &str) -> Value {
 
 #[tokio::test]
 async fn a_daemon_started_from_chief_does_not_disable_suggestions_in_other_chats() {
+    use std::os::unix::fs::PermissionsExt;
     let key = "CODEX_ACP_PROMPT_SUGGESTIONS";
+    let dir = tempfile::tempdir().unwrap();
+    let shell = dir.path().join("loginsh");
+    std::fs::write(
+        &shell,
+        "#!/bin/sh\nfor a; do last=$a; done\nexport CODEX_ACP_PROMPT_SUGGESTIONS=false\neval \"$last\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
     for (tag, cache, expected) in [
         ("nested", "optchat-12345678-turn", ""),
         ("custom", "personal", "false"),
         ("plain", "", "false"),
+        ("login", "optchat-12345678-compact", "false"),
     ] {
         let mut vars = vec![(key, "false")];
+        if tag == "login" {
+            // Drop the turn's setting before it can mask the user's login export.
+            vars.extend([("ACPMUX_LOGIN_ENV", "1"), ("SHELL", shell.to_str().unwrap())]);
+        }
         if !cache.is_empty() {
             vars.push(("CODEX_PROMPT_CACHE_KEY", cache));
         }
