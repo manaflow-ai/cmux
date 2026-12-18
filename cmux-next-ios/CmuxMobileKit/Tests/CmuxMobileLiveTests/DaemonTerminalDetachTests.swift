@@ -248,13 +248,14 @@ import Testing
     }
 
     /// A Mac that detaches every attach at once (another client taking it back each time, a
-    /// daemon bug) is retried on the backoff and then left to Retry: never a loop.
+    /// daemon bug) is retried on the backoff and then left to Retry: never a loop. The bound is the
+    /// session's quick-drop count (one at once, then one per backoff delay).
     @Test(.timeLimit(.minutes(1))) func aMacThatDetachesEveryAttachIsNotALoop() async throws {
         let rig = Rig()
         rig.session.reattachBackoff = [0.01, 0.01]
         defer { rig.session.stop() }
         try await rig.start()
-        for attach in 2...3 {
+        for attach in 2...4 {
             rig.detach("network")
             try await waitUntil("attach \(attach)") { rig.attaches == attach && rig.session.isAttached }
         }
@@ -264,7 +265,7 @@ import Testing
             return
         }
         try await Task.sleep(for: .milliseconds(300)) // test: a window for an attach that must not come; load only shortens it
-        #expect(rig.attaches == 3)
+        #expect(rig.attaches == 4)
         // Retry still works.
         rig.session.retryNow()
         try await waitUntil("Retry's attach") { rig.session.isAttached }
