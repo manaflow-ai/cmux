@@ -487,6 +487,8 @@ impl Hub {
             // Whether it changed how many subagents run (`subagents_running`, the hover card's count)
             // or the latest ones the sidebar nests under the chat (`recentSubagents`).
             let mut running_changed = false;
+            let mut antigravity_bound: Vec<(String, String)> = Vec::new();
+            let mut antigravity_brief: Option<(String, String)> = None;
             if d == "in"
                 && msg.method() == Some(crate::rpc::method::SESSION_UPDATE)
                 && let Some(params) = value.get_mut("params")
@@ -517,10 +519,15 @@ impl Hub {
                 // native roots (the current one and the earlier ones a daemon restart
                 // forgot) before handling updates so echoed root activity cannot
                 // create a phantom child; replay keeps live/background semantics.
-                let (own, retired) = {
+                let (own, retired, is_antigravity) = {
                     let meta = tap_session.meta.lock().unwrap_or_else(|e| e.into_inner());
-                    (meta.agent_session_id.clone(), meta.retired_agent_session_ids.clone())
+                    (
+                        meta.agent_session_id.clone(),
+                        meta.retired_agent_session_ids.clone(),
+                        super::stream::is_antigravity_meta(&meta),
+                    )
                 };
+                let live = !kind.ends_with(".replay");
                 let mut tree = tap_session.subagents.lock().unwrap_or_else(|e| e.into_inner());
                 tree.set_own(own.as_deref());
                 tree.set_chat(&tap_session.id);
@@ -529,7 +536,18 @@ impl Hub {
                 let recent_before = tree.recent_revision();
                 tree.set_roots(own.iter().chain(&retired).map(String::as_str));
                 tree.set_clock(crate::store::now_ms());
-                subagent = tree.annotate_live(params, !kind.ends_with(".replay"));
+                if live
+                    && is_antigravity
+                    && let Some(update) = params.get("update")
+                {
+                    antigravity_bound = tap_hub.resolve_antigravity_before_annotate(
+                        &mut tree,
+                        own.as_deref(),
+                        update,
+                    );
+                    antigravity_brief = tree.take_antigravity_brief(update);
+                }
+                subagent = tree.annotate_live(params, live);
                 background_changed = tree.background_running() != before;
                 // A subagent that ended and one that started in its place keep the count but
                 // change the list the sidebar nests under the chat (`recentSubagents`).
@@ -687,7 +705,15 @@ impl Hub {
                     tap_session.subagents.lock().unwrap_or_else(|e| e.into_inner()).running_count();
                 tap_hub.subagents_running(&tap_session, count);
             }
-            if background_changed && tap_session.read_meta(super::stream::is_antigravity_meta) {
+            if logged && let Some((call_id, prompt)) = antigravity_brief {
+                tap_hub.emit_antigravity_brief(&tap_session, &call_id, &prompt);
+            }
+            if !antigravity_bound.is_empty() {
+                tap_hub.emit_antigravity_bound(&tap_session, antigravity_bound);
+                tap_hub.ensure_antigravity_subagent_tailer(&tap_session);
+            } else if background_changed
+                && tap_session.read_meta(super::stream::is_antigravity_meta)
+            {
                 tap_hub.ensure_antigravity_subagent_tailer(&tap_session);
             }
             // A background shell, a subagent's too (`processes.rs`).

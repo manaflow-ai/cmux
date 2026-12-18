@@ -468,7 +468,16 @@ fn basename(path: &str) -> Option<String> {
     std::path::Path::new(path).file_name().and_then(|n| n.to_str()).map(str::to_owned)
 }
 
-fn unwrap_prompt_message(raw: &str) -> Option<String> {
+/// Extracts `sender=<id>` from an Antigravity inter-agent `[Message]` system envelope.
+pub(crate) fn extract_message_sender(raw: &str) -> Option<&str> {
+    let (_, msg) = raw.split_once("[Message]")?;
+    let head = msg.split_once("content=").map_or(msg, |(h, _)| h);
+    let (_, rest) = head.split_once("sender=")?;
+    let sender = rest.split_whitespace().next()?.trim();
+    (!sender.is_empty()).then_some(sender)
+}
+
+pub(crate) fn unwrap_prompt_message(raw: &str) -> Option<String> {
     if let Some((_, rest)) = raw.split_once("<USER_REQUEST>")
         && let Some((inner, _)) = rest.split_once("</USER_REQUEST>")
     {
