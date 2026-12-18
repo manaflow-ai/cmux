@@ -99,10 +99,10 @@ jobs:
             const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/)
             if (!match) continue
             let value = match[2]
-            if (value.startsWith('"') && !value.endsWith('"')) {
+            if ((value.startsWith('"') && !value.endsWith('"')) || (value.startsWith("'") && !value.endsWith("'"))) {
               while (++index < lines.length) {
                 value += `\n${lines[index]}`
-                if (lines[index].endsWith('"')) break
+                if (lines[index].endsWith('"') || lines[index].endsWith("'")) break
               }
             }
             if (value.startsWith('"') && value.endsWith('"')) {
