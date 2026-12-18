@@ -219,6 +219,52 @@ fn access_line(result: &Value) -> Option<String> {
     Some(format!("{may}{same}.\n"))
 }
 
+fn call(method: &'static str, params: Map<String, Value>, timeout: Option<Duration>) -> AppCommand {
+    AppCommand::Call { method, params: Value::Object(params), timeout, pick: None }
+}
+
+/// The verb's leading word, when it is not an option, and its options.
+fn split<'a>(
+    tail: &'a [String],
+    valued: &[&str],
+    flags: &[&str],
+) -> Result<(Option<&'a str>, Options), UsageError> {
+    let (word, rest) = match tail.split_first() {
+        Some((word, rest)) if !word.starts_with('-') => (Some(word.as_str()), rest),
+        _ => (None, tail),
+    };
+    Ok((word, Options::parse(rest, valued, flags)?))
+}
+
+/// The value given as the leading word or as `--name`: one of them, not empty.
+fn value(
+    word: Option<&str>,
+    options: &Options,
+    name: &str,
+    verb: &str,
+) -> Result<Option<String>, UsageError> {
+    match (word, options.value(name)) {
+        (Some(_), Some(_)) => Err(usage(verb)),
+        (Some(""), None) | (None, Some("")) => Err(usage(verb)),
+        (word, flag) => Ok(word.or(flag).map(str::to_owned)),
+    }
+}
+
+/// `path` (the leading word or `--path`) or `socket`, exactly one, made absolute.
+fn path_or_socket(
+    word: Option<&str>,
+    options: &Options,
+    verb: &str,
+    one_of: &'static str,
+) -> Result<(&'static str, String), UsageError> {
+    let path = value(word, options, "path", verb)?;
+    let socket = options.value("socket").map(str::to_owned);
+    match (path, socket) {
+        (Some(path), None) => Ok(("path", absolute(path))),
+        (None, Some(socket)) if !socket.is_empty() => Ok(("socket", absolute(socket))),
+        _ => Err(UsageError::new(one_of)),
+    }
+}
 /// An added helper as the app finds it: a path names it by where it is, so it goes absolute; an id
 /// or a name goes as typed.
 fn named(helper: String) -> String {

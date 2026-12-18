@@ -340,12 +340,12 @@ public final class ControlSocketServer: Sendable {
             var configuration = baseConfiguration
             configuration.accessMode = accessMode
             let authorizer = ControlAuthorizer(configuration: configuration, peer: peer, consent: consent)
-            let router = self.router
+            let router = self.router, streams = helperStreams
             connection.start { lines in
                 var authorizer = authorizer
                 for await line in lines {
                     if let request = authorizer.eventStreamRequest(line) {
-                        helperStreams.insert(id, helper: authorizer.helperPID)
+                        streams.insert(id, helper: authorizer.helperPID)
                         // A stream owns the connection until the client hangs up.
                         await router.streamEvents(request, emit: { connection.send($0) }, hangup: { await connection.hangup() })
                         break
