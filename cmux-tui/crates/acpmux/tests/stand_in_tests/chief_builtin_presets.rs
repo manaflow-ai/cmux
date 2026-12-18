@@ -99,6 +99,15 @@ impl Daemon {
 
     /// [`Daemon::start_with`], and `plain` in the daemon's own environment as given.
     fn start_env(tag: &str, extra: &[(&str, &str)], plain: &[(&str, &str)]) -> Self {
+        Self::start_with_flags(tag, extra, plain, &[])
+    }
+
+    fn start_with_flags(
+        tag: &str,
+        extra: &[(&str, &str)],
+        plain: &[(&str, &str)],
+        flags: &[&str],
+    ) -> Self {
         let dir = std::env::temp_dir().join(format!("acb-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("mux")).unwrap();
@@ -122,6 +131,7 @@ impl Daemon {
         let socket = dir.join("s.sock");
         // Stand-in agents (fclaude, fcodex) only; PATH stays the bare GUI one below.
         let mut child = daemon_env::command(&dir, daemon_env::Agents::StandIn, &[])
+            .args(flags)
             .args(["daemon", "run", "--memory", "--ready-fd", "1", "--log", "warn"])
             .env("ACPMUX_HOME", &dir)
             .env("ACPMUX_SOCKET", &socket)
@@ -194,7 +204,7 @@ async fn a_daemon_started_from_chief_does_not_disable_suggestions_in_other_chats
         if !cache.is_empty() {
             vars.push(("CODEX_PROMPT_CACHE_KEY", cache));
         }
-        let d = Daemon::start_env(tag, &[], &vars);
+        let d = Daemon::start_with_flags(tag, &[], &vars, &["--json"]);
         let mut client = Rpc::connect(&d.socket).await;
         let r = client
             .call(
