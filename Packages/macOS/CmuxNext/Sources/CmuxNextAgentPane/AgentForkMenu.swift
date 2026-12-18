@@ -5,7 +5,7 @@ import CmuxNextActions
 @MainActor public struct AgentForkMenu {
     public init() {}
     public static var title: String {
-        ActionCatalog.all.first { $0.id == "palette.forkAgentConversationTo" }?.title ?? ""
+        "Fork Conversation To…"
     }
 
     static let destinations: [(AgentForkDestination, ActionID)] = AgentForkDestination.allCases.map { ($0, $0.actionID) }
@@ -21,7 +21,14 @@ import CmuxNextActions
             for destination in group {
                 guard let id = destinations.first(where: { $0.0 == destination })?.1,
                       let action = ActionCatalog.all.first(where: { $0.id == id }) else { continue }
-                menu.addItem(AgentPaneMenuAction.item(action.title, symbol: action.symbol) {
+                let label: String = switch destination {
+                case .right: "Right"
+                case .left: "Left"
+                case .up: "Above"
+                case .down: "Below"
+                default: action.title
+                }
+                menu.addItem(AgentPaneMenuAction.item(label, symbol: action.symbol) {
                     perform(destination)
                 })
             }
