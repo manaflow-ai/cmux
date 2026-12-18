@@ -1664,7 +1664,7 @@ jobs:
         run: python3 scripts/ci/ci_pool_tokens.py
       - &x20
         name: Prefetch the cmux-tui client while the tree publishes
-        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending == 'true' && !env.LEFT_SLOT
+        if: needs.decide.outputs.rc_prepare == '' && (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending == 'true' && !env.LEFT_SLOT
         continue-on-error: true
         env:
           CMUX_TUI_TREE_READ_TOKEN: &tree-read-token ${{ env.CI_POOL_GH_TOKEN }}
@@ -1985,7 +1985,7 @@ jobs:
         if: always() && inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && needs.decide.outputs.track != 'nightly'
         run: bash scripts/ci/nightly-steps/app-bound-rust-targets.sh
       - name: Save Xcode compilation cache
-        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode == '') && steps.compilation-cache-restore.outputs.cache-hit != 'true' && steps.compilation-cache-bound.outputs.save == 'true'
+        if: inputs.nightly_next_unsigned_run=='' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode=='') && steps.compilation-cache-restore.outputs.cache-matched-key == '' && steps.compilation-cache-bound.outputs.save == 'true'
         uses: ./.github/actions/cache-save
         env: &cache-save-env
           AWS_ACCESS_KEY_ID: ${{ (inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND) == 'r2' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
@@ -2036,7 +2036,7 @@ jobs:
       - &x46-mint
         name: Mint dispatch token
         id: tree-dispatch-token
-        if: vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT && (github.job != 'nightly-next-one' || env.CMUX_PREBUILT_APP != '1')
+        if: needs.decide.outputs.rc_prepare == '' && vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT && (github.job != 'nightly-next-one' || env.CMUX_PREBUILT_APP != '1')
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
@@ -2061,11 +2061,22 @@ jobs:
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
           TREE_FALLBACK: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_fallback }}
           TRACK: *same-decide-track-4
-          CMUX_TUI_TREE_CLIENT_FALLBACK: ${{ env.NIGHTLY_TREE_MATCH == 'off' && 'on' || 'off' }}
+          CMUX_TUI_TREE_SELF_REQUEST_WAIT_SECONDS: &prepare-no-wait ${{ needs.decide.outputs.rc_prepare && '0' || '' }}
+          CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS: *prepare-no-wait
+          CMUX_TUI_TREE_LIVE_PRODUCER_BUDGET_SECONDS: *prepare-no-wait
+          CMUX_TUI_TREE_CLIENT_FALLBACK: ${{ needs.decide.outputs.rc_prepare == '' && env.NIGHTLY_TREE_MATCH == 'off' && 'on' || 'off' }}
           CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS: "120"
-          CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS: "120"
+          CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS: ${{ needs.decide.outputs.rc_prepare && '0' || '120' }}
           CMUX_TUI_TREE_REJECTED_FALLBACK_WAIT_SECONDS: "1800"
         run: bash scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh
+      - name: Report missing RC preparation tree
+        if: failure() && needs.decide.outputs.rc_prepare != '' && steps.install_client.outcome == 'failure'
+        env:
+          RC_PIN: ${{ needs.decide.outputs.rc_prepare }}
+          TREE_KEY: *same-cmux-tui-tree-key-8
+        run: |
+          echo "::error::Cannot bundle cmux-tui tree $TREE_KEY for pinned RC $RC_PIN. Check the exact tree and local client build above, then retry preparation. No publisher was requested." >&2
+          exit 1
       - &x47
         name: Report the embedded Chromium engine
         if: *same-if-3
@@ -3155,8 +3166,6 @@ jobs:
           DOWNLOADED: ${{ steps.signing-download.outcome }}
         run: |
           set -euo pipefail
-          # No checkout cleans a reused workspace. Even a failed download must leave no old keychain script.
-          # A runner's _work can point to a mounted volume. Compare directory identities and stay in cwd.
           ws="${GITHUB_WORKSPACE:?}"
           if [[ "$ws" != /* || ! "$ws" -ef . || . -ef / || ! -d "${HOME:?}" || . -ef "$HOME" ]]; then
             echo "::error::Refusing signer cleanup (workspace=$ws, cwd=$(pwd -P))"
@@ -3303,7 +3312,7 @@ jobs:
           CMUX_NEXT_LANGUAGE_PACKS_BASE_URL: https://files-next.cmux.com/language-packs
           CMUX_NEXT_TOOL_PACKS: ${{ needs.decide.outputs.track == 'nightly-next' && (vars.CMUX_NEXT_LANGUAGE_PACKS || '1') != '0' && (vars.CMUX_NEXT_TOOL_PACKS || '1') != '0' && '1' || '' }}
           CMUX_NEXT_TOOL_PACKS_BASE_URL: https://files-next.cmux.com/tool-packs
-          CMUX_NEXT_TOOL_PACKS_TOOLS: ${{ vars.CMUX_NEXT_TOOL_PACKS == '1' && '' || 'cmux-cloud-v2-bridge' }}
+          CMUX_NEXT_TOOL_PACKS_TOOLS: ''
           CMUX_CEF_REUSE_FRAMEWORK: ${{ runner.temp }}/cef-reuse/Chromium Embedded Framework.framework
         run: bash scripts/ci/nightly-steps/sign-app-bundle-step.sh
 
@@ -3341,7 +3350,6 @@ jobs:
         with: *w-retry-12
       - &x66
         name: Delete signing keychain before runtime checks
-        # Only the no-checkout signer must admit this run's scripts before cleanup.
         if: &admitted-keychain-cleanup always() && (github.job == 'nightly-next-one' || env.CMUX_SIGNER_INPUTS_ADMITTED == 'true')
         run: ./scripts/ci/signing-keychain.sh delete
       - name: Start the signed-app checks (they run during notarization)
@@ -6367,7 +6375,6 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ steps.warm-fetch-token.outputs.token || github.token }}
         run: &warm-checkout-run |
-          # The pinned overlay replaces both scripts in .publish-tooling while Bash is reading them.
           stage=$(mktemp -d "$RUNNER_TEMP/warm-checkout.XXXXXXXX")
           trap 'rm -rf "$stage"' EXIT
           cp .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh \
@@ -6426,7 +6433,6 @@ jobs:
             const run = require('child_process').spawnSync('bash', ['scripts/ci/nightly-steps/prebuild-take.sh'], {stdio: 'inherit'})
             if (run.status !== 0) core.setFailed(`prebuild-take.sh exited ${run.status ?? run.signal}`)
       - *x14
-      # Requires a verified app; the standalone runner has no builder job.
       - name: Stop when no prebuilt app arrived (the signer does not compile)
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && !(github.actor == 'nightly-one-mac' && startsWith(runner.name, 'nightly-one-mac-') && needs.nightly-next-build.result == 'skipped')
         run: |
@@ -6442,7 +6448,6 @@ jobs:
           PREBUILT_HELPER_SHA256: ${{ needs.nightly-next-build.outputs.helper_sha256 || needs.nightly-next-prebuild.outputs.helper_sha256 }}
           PREBUILT_LICENSES_SHA256: ${{ needs.nightly-next-build.outputs.licenses_sha256 || needs.nightly-next-prebuild.outputs.licenses_sha256 }}
         run: python3 scripts/ci/nightly_prebuild.py install
-      # The verified app supplies the arm64 helper and license trees.
       - name: Install Zig
         if: &one-need-zig inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT && !(env.NIGHTLY_LOCAL_HELPER_HIT == 'true' && env.NIGHTLY_LOCAL_LICENSES_HIT == 'true' && vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE != '1')
         run: bash scripts/ci/nightly-steps/inline-03-install-zig.sh
@@ -6459,7 +6464,6 @@ jobs:
         if: *one-need-zig
         env: {KEY: *zig-key}
         run: bash scripts/ci/nightly-steps/zig-cache-kept.sh check
-      # Restore only, no save: docs/ci/nightly-workflow-notes.md#note-15
       - &one-zig-cache
         name: Cache Zig packages
         if: &same-if-23 inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT && !(env.NIGHTLY_LOCAL_HELPER_HIT == 'true' && env.NIGHTLY_LOCAL_LICENSES_HIT == 'true' && vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE != '1')
@@ -6515,7 +6519,6 @@ jobs:
         env:
           CMUX_NOTICES_ALLOW_CARGO: "1"
         run: bash scripts/ci/nightly-steps/app-third-party-notices.sh start
-      # The standalone runner brings its own client; only the companion is needed here.
       - name: Fetch the resolved cmux-tui tree companions
         if: *fetch-tree-companions
         timeout-minutes: 5
@@ -6659,7 +6662,6 @@ jobs:
           python3 scripts/ci/asc_developer_id_app.py check \
             --bundle-id com.cmuxterm.app.next --name "cmux NEXT" --profile-name "cmux NEXT Developer ID" \
             | tee -a "$GITHUB_STEP_SUMMARY"
-      # Only a failed-job retry retains the first attempt's resolved build.
       - name: Download the encrypted Nightly checkpoint
         id: checkpoint-download
         if: >-
@@ -6958,7 +6960,6 @@ jobs:
           compression-level: 0
           retention-days: 3  # retention-class: report
       - name: Upload nightly variant artifacts
-        # A newer feed under the publish lease retires this push. Keep equal builds and recovery artifacts.
         if: >-
           !env.LEFT_SLOT && !(github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' &&
           github.run_attempt == '1' && needs.decide.outputs.track == 'nightly-next' &&
@@ -7200,7 +7201,6 @@ jobs:
       - *x13
       - *x2
       - *reuse-local-helper
-      # The builder has a Mac; a slow optional lookup yields to its local build.
       - &inline-helper-reuse
         name: Find an earlier helper with the same inputs
         id: reuse

@@ -492,24 +492,58 @@ fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Opti
             && binding.get("checkpointId").and_then(Value::as_str) == Some(session)
             && binding.get("launchFlavor").and_then(|v| v.get("kind")).is_none_or(|v| v == "local")
     });
+    let hook = binding.filter(|_| matching);
+    let was_running = terminal.get("wasAgentRunning").is_none_or(|v| v.as_bool() == Some(true));
     let auto_resume = matching
-        && terminal.get("wasAgentRunning").is_none_or(|v| v.as_bool() == Some(true))
+        && (was_running || normally_ended_claude(terminal, value, kind, hook))
         && !flag(terminal, &["isRemoteTerminal", "is_remote_terminal"]);
     let account_directory = value
         .get("launchCommand")
         .and_then(Value::as_object)
         .and_then(|launch| account_directory(launch, kind))
-        .or_else(|| binding.filter(|_| matching).and_then(|b| account_directory(b, kind)));
+        .or_else(|| hook.and_then(|b| account_directory(b, kind)));
+    let recorded = text(value, &["workingDirectory", "working_directory"]);
+    let launched = value
+        .get("launchCommand")
+        .and_then(Value::as_object)
+        .and_then(|launch| text(launch, &["workingDirectory"]));
+    // Claude files a conversation under the folder it started in, and
+    // `claude --resume <id>` finds it only from there. Classic's binding pins
+    // that folder (`AgentResumeWorkingDirectory`); the agent's own folder
+    // follows Claude's later `cd`s. Other harnesses reopen where they worked.
+    let working_directory = if kind == "claude" {
+        hook.and_then(|b| text(b, &["cwd"])).or(launched).or(recorded)
+    } else {
+        recorded.or(launched)
+    };
     Some(Agent {
         auto_resume,
         account_directory,
         harness: kind.to_string(),
         session_id: session.to_string(),
-        working_directory: text(value, &["workingDirectory", "working_directory"])
-            .or_else(|| text(value.get("launchCommand")?.as_object()?, &["workingDirectory"]))
-            .or(directory)
-            .map(str::to_string),
+        working_directory: working_directory.or(directory).map(str::to_string),
     })
+}
+
+/// Classic's `NormallyEndedClaudeResumePolicy`: a Claude with no prompt turn
+/// in flight resumes on its own, saved as running or not, when its agent-hook
+/// binding (`hook`, already checked against this session and a local launch)
+/// has auto-resume on. With no turn marker only a saved stop proves the turn
+/// ended. Classic can save a Claude at its prompt as `wasAgentRunning: false`
+/// (a launcher on `PATH`, or a save after the quit stopped it), and relaunched
+/// it anyway; the import does the same.
+fn normally_ended_claude(
+    terminal: &Map<String, Value>,
+    agent: &Map<String, Value>,
+    kind: &str,
+    hook: Option<&Map<String, Value>>,
+) -> bool {
+    let Some(hook) = hook else { return false };
+    let turn_ended = match agent.get("hadActivePromptTurn").and_then(Value::as_bool) {
+        Some(active) => !active,
+        None => terminal.get("wasAgentRunning").and_then(Value::as_bool) == Some(false),
+    };
+    kind == "claude" && turn_ended && hook.get("autoResume").and_then(Value::as_bool) == Some(true)
 }
 
 /// Classic can retain just the hook binding for a running session or after exit.

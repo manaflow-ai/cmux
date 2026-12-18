@@ -381,7 +381,7 @@ impl App {
                     .and_then(|s| s.get("cwd").and_then(Value::as_str))
                     .unwrap_or("")
                     .to_owned();
-                self.status = crate::links::open(&link.target, &cwd);
+                self.status = crate::links::open(&self.scope, &link.target, &cwd);
                 self.selection = None;
                 return;
             }

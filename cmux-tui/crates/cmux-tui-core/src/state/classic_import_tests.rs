@@ -739,6 +739,66 @@ fn the_newest_channel_is_read_and_a_broken_one_falls_back() {
 
 /// `outline: true` plans the same workspaces with every tab's scrollback left
 /// out; without it a terminal's scrollback is its replay text.
+/// The way back for a Claude tab an earlier import left at a shell: close
+/// its workspace, then Import Workspaces from Classic cmux. Classic's save is
+/// never changed, so the manual run reopens the workspace from it, and the
+/// Claude classic saved at its prompt as not running resumes on its own, in
+/// the folder Claude filed the conversation under.
+#[test]
+fn a_reimport_after_closing_resumes_the_claude_an_earlier_import_left_waiting() {
+    let mux = Mux::new_for_test("classic-import-claude-again", SurfaceOptions::default());
+    let home = home(true);
+    // Folders that exist: a missing one opens at home instead.
+    let repo = home.0.join("repo");
+    let feature = repo.join("worktrees/feature");
+    std::fs::create_dir_all(&feature).unwrap();
+    let (repo, feature) = (repo.to_string_lossy(), feature.to_string_lossy());
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(home.session()).unwrap()).unwrap();
+    let panel = saved["windows"][0]["tabManager"]["workspaces"][0]["panels"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|panel| panel["type"] == "terminal")
+        .unwrap();
+    panel["terminal"] = json!({
+        "workingDirectory": feature,
+        "wasAgentRunning": false,
+        "agent": {"kind": "claude", "sessionId": "e1d5db88-aee2-4bd4-bd53-496152785a85",
+                  "hadActivePromptTurn": false, "workingDirectory": feature},
+        "resumeBinding": {"source": "agent-hook", "kind": "claude", "autoResume": true,
+                          "checkpointId": "e1d5db88-aee2-4bd4-bd53-496152785a85",
+                          "cwd": repo, "launchFlavor": {"kind": "local"}}
+    });
+    std::fs::write(home.session(), serde_json::to_vec(&saved).unwrap()).unwrap();
+    let agents = |reply: &Value| -> Vec<Value> {
+        let mut found = Vec::new();
+        fn walk(node: &Value, found: &mut Vec<Value>) {
+            match node {
+                Value::Object(map) => {
+                    if let Some(agent) = map.get("agent").filter(|agent| !agent.is_null()) {
+                        found.push(agent.clone());
+                    }
+                    map.values().for_each(|value| walk(value, found));
+                }
+                Value::Array(items) => items.iter().for_each(|value| walk(value, found)),
+                _ => {}
+            }
+        }
+        walk(&reply["plan"], &mut found);
+        found
+    };
+    let first = plan(&mux, &home, Mode::Automatic);
+    run(&mux, &home, &first, "update");
+    assert_eq!(plan(&mux, &home, Mode::Automatic)["plan"], Value::Null);
+    // None of next-<n> is open here: the person closed the workspace.
+    let again = plan(&mux, &home, Mode::Manual);
+    let claude = agents(&again);
+    assert_eq!(claude.len(), 1, "{again}");
+    assert_eq!(claude[0]["session_id"], "e1d5db88-aee2-4bd4-bd53-496152785a85");
+    assert_eq!(claude[0]["auto_resume"], true);
+    assert_eq!(claude[0]["working_directory"], json!(repo));
+}
+
 #[test]
 fn an_outline_plan_leaves_scrollback_out() {
     let mux = Mux::new_for_test("classic-import-outline", SurfaceOptions::default());

@@ -136,6 +136,7 @@ import {
   type Checklist,
   type ChecklistFact,
   type PreviousBuild,
+  type ClassicSwitch,
   type CreatedToken,
   type DeveloperTokensRun,
   type DeveloperTokensState,
@@ -923,6 +924,18 @@ export class SettingsStore {
   /** That row's Go Back: the app restarts into the kept build; else the host's reason. */
   async goBackToPreviousBuild(build: string): Promise<string | null> {
     const reply = await this.request("cmux.settings.app_update.rollback", { build });
+    return reply.ok ? null : userMessage(reply.error, SETTINGS_SENTENCES);
+  }
+
+  /** Updates > App Update's Switch to cmux Classic row; null if this app did not replace Classic. */
+  async classicSwitch(): Promise<ClassicSwitch | null> {
+    const reply = await this.request("cmux.settings.app_update.classic", {});
+    return reply.ok ? reply.value : null;
+  }
+
+  /** That row's Switch to Classic: the host asks, then the app quits into Classic; else the host's reason (null: it ran or was cancelled). */
+  async switchToClassic(): Promise<string | null> {
+    const reply = await this.request("cmux.settings.app_update.switch_classic", {});
     return reply.ok ? null : userMessage(reply.error, SETTINGS_SENTENCES);
   }
 

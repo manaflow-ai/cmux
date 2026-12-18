@@ -39,6 +39,9 @@ pub struct Client {
     /// not inherit the app's environment, so this is how `--group` finds the
     /// matching app CLI from a plain shell.
     daemon_cli_path: std::sync::Mutex<Option<std::path::PathBuf>>,
+    /// The home the daemon named at initialize (a local connection's only), where its host
+    /// sender token is ([`Client::sender_token`]).
+    daemon_home: std::sync::Mutex<Option<std::path::PathBuf>>,
     /// The socket this client connected to: a list caller opens its v2 list on it
     /// (`cli/list_read.rs`).
     socket: std::path::PathBuf,
@@ -194,6 +197,7 @@ impl Client {
             daemon_build: std::sync::Mutex::new(None),
             proven_caller_session: std::sync::OnceLock::new(),
             daemon_cli_path: std::sync::Mutex::new(None),
+            daemon_home: std::sync::Mutex::new(None),
             socket: path.to_path_buf(),
             daemon_abi: std::sync::atomic::AtomicU32::new(0),
             daemon_features: std::sync::Mutex::new(Vec::new()),
@@ -272,6 +276,8 @@ impl Client {
         }
         *self.daemon_build.lock_or_recover() =
             init.pointer("/_meta/acpmux/build").and_then(Value::as_str).map(str::to_owned);
+        *self.daemon_home.lock_or_recover() =
+            acpmux_client::sender_token::home_of_initialize(&init);
         *self.daemon_cli_path.lock_or_recover() = init
             .pointer("/_meta/acpmux/cliPath")
             .and_then(Value::as_str)
@@ -346,6 +352,13 @@ impl Client {
     }
 
     /// Whether the daemon listed `feature` or stable capability at initialize.
+    /// The host sender token to present to this daemon (`sender_token::for_daemon`): the one in
+    /// the home it named at initialize, else this CLI's own when this is its own daemon.
+    pub fn sender_token(&self) -> Option<crate::sender_token::Presented> {
+        let home = self.daemon_home.lock_or_recover().clone();
+        crate::sender_token::for_daemon(&self.socket, home.as_deref())
+    }
+
     pub fn daemon_lists(&self, feature: &str) -> bool {
         self.daemon_features.lock_or_recover().iter().any(|f| f == feature)
             || self.daemon_capabilities.lock_or_recover().iter().any(|f| f == feature)

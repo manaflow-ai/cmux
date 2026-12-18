@@ -42,7 +42,7 @@ extension BrowserPageService {
                     params["target"] = .string("tab:" + anchor.id)
                     tab = anchor
                 }
-                let args = arguments(call)
+                let args = try BrowserAgentSignedOut.tabArguments(arguments(call), method: name, call: call)
                 if !args.isEmpty { params["args"] = .object(args) }
                 let request = ControlRequest(id: call.request.id, method: call.method, params: params, callerApp: call.request.callerApp)
                 let derived = ControlCall(request: request, snapshot: call.snapshot, connection: call.connection,

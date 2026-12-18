@@ -184,6 +184,7 @@ extension AppControl {
             "automatic_checks": .bool(status.automaticChecks),
             "automatic_downloads": .bool(status.automaticDownloads),
             "phase": .string(status.phase.rawValue),
+            "install_state": status.installState.map { .string($0.rawValue) } ?? .null,
             "detected_version": status.detectedVersion.map(JSONValue.string) ?? .null,
             "probing": .bool(status.probing),
             "last_probe": status.lastProbe.map(json) ?? .null,
