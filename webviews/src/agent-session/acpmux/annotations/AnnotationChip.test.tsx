@@ -245,7 +245,7 @@ test("a reply distinguishes selections sent as Annotation 1 and keeps their targ
 });
 
 test("reply numbering preserves explicit numbers and stays stable when more citations arrive", async () => {
-  const { replyNumbers } = await import("./ReplyAnnotations");
+  const { replyNumbers } = await import("./replyNumbers");
   const row = {
     kind: "assistant",
     id: "stream",

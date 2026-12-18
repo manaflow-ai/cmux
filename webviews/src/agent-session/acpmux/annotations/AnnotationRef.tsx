@@ -5,7 +5,7 @@ import { useContext, useEffect, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { useT } from "../i18n";
 import { markAnnotationAnswered, sentAnnotation, useSentAnnotationsVersion } from "./annotationModel";
-import { ReplyNumbers } from "./ReplyAnnotations";
+import { ReplyNumbers } from "./replyNumbers";
 import { AnnotationList } from "./AnnotationChip";
 import { useKeptHover } from "./useKeptHover";
 import { revealAnnotation } from "./annotationActions";
