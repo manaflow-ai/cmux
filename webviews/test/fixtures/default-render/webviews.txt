@@ -158,6 +158,7 @@ experiment toasts-v2 = off
 experiment tool-error-look = line
 experiment tool-row-words = plain
 experiment transcript-scroll-pacer = frame
+experiment transcript-semantic-color = off
 experiment turn-end-fold-look = fade
 experiment turn-error-card = card
 experiment turn-fold-replies = answer
