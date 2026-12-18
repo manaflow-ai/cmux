@@ -292,7 +292,10 @@ impl SubagentTree {
                 self.owns(sid)
                     || self.chat.as_deref().is_some_and(|chat| is_child_session(chat, sid))
             })
-            .map(str::to_owned);
+            .map(str::to_owned)
+            .or_else(|| {
+                params.get("update").and_then(|update| self.antigravity_tool_call_owner(update))
+            });
         if let (Some(child), Some(update)) = (owner.as_deref(), params.get("update")) {
             let preview = self.previews.entry(child.to_owned()).or_default();
             match update.get("sessionUpdate").and_then(Value::as_str) {
@@ -1168,6 +1171,10 @@ fn truncate_last_message(text: &str) -> String {
 
 #[path = "subagents_antigravity.rs"]
 mod antigravity;
+pub(crate) use antigravity::{
+    antigravity_tool_call_conversation, conversation_id_from_text, extract_conversation_id,
+    is_antigravity_child_tool_call,
+};
 #[path = "subagents_antigravity_workflow.rs"]
 mod antigravity_workflow;
 #[cfg(all(test, acpmux_tests_rest))]
