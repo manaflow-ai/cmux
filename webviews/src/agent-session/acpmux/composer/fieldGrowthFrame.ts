@@ -1,5 +1,4 @@
 import type { FieldGrowthDetail } from "./fieldGrowthEvent";
-import { afterFrame } from "../perf";
 
 type Growth = { target: HTMLElement; detail: FieldGrowthDetail };
 
@@ -15,10 +14,25 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
   let scheduleToken = 0;
   let releaseToken = 0;
   // ResizeObserver callbacks run before paint. Cross the next frame and then a task so transcript
-  // work cannot execute before that frame paints. `afterFrame` uses the browser's prioritized task
-  // queue where available and a MessageChannel fallback on WebKit, avoiding timer throttling here.
+  // work cannot execute before that frame paints. WebKit's zero-delay timers can miss several
+  // frames under load, so use a posted task there. Chromium keeps the timer path because its
+  // prioritized scheduler can sit behind unrelated queued work.
+  const afterPaintTask = (done: () => void) => {
+    const userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent;
+    const webKit = /AppleWebKit/.test(userAgent) && !/(Chrome|Chromium|CriOS|Edg)/.test(userAgent);
+    if (!webKit || typeof MessageChannel === "undefined") {
+      setTimeout(done, 0);
+      return;
+    }
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      done();
+    };
+    channel.port2.postMessage(0);
+  };
   const afterPaint = (done: () => void) => {
-    requestAnimationFrame(() => afterFrame(done));
+    requestAnimationFrame(() => afterPaintTask(done));
   };
   const flush = () => {
     scheduled = false;
