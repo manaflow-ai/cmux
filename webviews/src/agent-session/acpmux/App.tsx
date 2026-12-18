@@ -8391,6 +8391,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const pendingWake = useRef<ComposerWake | undefined>(undefined);
   /// Where the shown transcript rests now (VirtualTranscript `anchorNow`).
   const transcriptAnchor = useRef<(() => ScrollAnchor | null | undefined) | undefined>(undefined);
+  /// Viewport anchor for Find in Chat: `null` at latest (most recent match), else the visible rows.
+  const readFindAnchor = useCallback(() => {
+    const anchor = transcriptAnchor.current?.();
+    if (anchor === null) return null;
+    return {
+      rowId: anchor?.rowId ?? null,
+      visibleRowIds: transcriptOnScreen.current?.() ?? transcriptInView.current?.() ?? null,
+    };
+  }, []);
   /// Transcript's Toggle Terminal and Chat placement (VirtualTranscript `placeNow`).
   const placeTranscript = useRef<((rowId: string | null) => boolean) | null>(null);
   /// Prompts sent from this pane (every `chat.send`): each puts the transcript at its latest message.
@@ -11791,6 +11800,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                 shown={childRows ? undefined : transcriptRows}
                                                                 openFold={openFold}
                                                                 showHeld={showHeldRuns}
+                                                                readAnchor={childRows ? undefined : readFindAnchor}
                                                                 findRef={findRef}
                                                               >
                                                                 {(find) => (

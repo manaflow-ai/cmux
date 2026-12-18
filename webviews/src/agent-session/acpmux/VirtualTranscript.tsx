@@ -6118,7 +6118,7 @@ function TranscriptView({
   useEffect(() => () => pacing.stop(), [pacing]);
   // Find in Chat: a new current match scrolls its row in (maybe unmounted), then the match itself once
   // drawn; every commit repaints highlights over mounted rows.
-  const findQuery = find?.open ? find.query : "";
+  const findQuery = find?.open ? (find.settledQuery ?? find.query) : "";
   const findTarget = find?.matches[find.active];
   const findTargetRowId = findTarget?.rowId;
   const findTargetOccurrence = findTarget?.occurrence;
