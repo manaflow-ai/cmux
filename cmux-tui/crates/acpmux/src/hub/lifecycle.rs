@@ -862,8 +862,6 @@ impl Hub {
             let _ = Box::pin(self.wake_place(session)).await;
         }
         // Boxed: a start is a deep future, and the stack a caller polls it on is not.
-        let had_session = session.read_meta(|m| m.agent_session_id.is_some());
-        let start_began = std::time::Instant::now();
         let wake = self.wake_began(session);
         let child = match Box::pin(self.reach_or_start(session, profile, stops, &off)).await {
             Ok(child) => child,
@@ -918,13 +916,6 @@ impl Hub {
             let e = stopped_while_starting();
             self.wake_ended(session, wake, Some(&e));
             return Err(e);
-        }
-        if wake.is_some() || had_session {
-            let took_ms = u64::try_from(start_began.elapsed().as_millis()).unwrap_or(u64::MAX);
-            session.last_resume_ms.store(took_ms, Ordering::Relaxed);
-            if took_ms >= super::idle_governor::SLOW_RESUME_THRESHOLD_MS {
-                self.wake_idle_reaper();
-            }
         }
         self.wake_ended(session, wake, None);
         session.launch_backoff.clear();

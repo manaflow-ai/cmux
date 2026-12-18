@@ -52,12 +52,20 @@ async fn hub_next_event_extends_idle_period_for_slow_resuming_sessions_only() {
     assert_eq!(hub.next_event(&session), NextEvent::Unknown);
     assert_eq!(hub.idle_period_for(&session, idle), idle);
 
-    session.last_resume_ms.store(SLOW_RESUME_THRESHOLD_MS - 1, Ordering::Relaxed);
+    session
+        .idle_rhythm
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .record_resume_ms(SLOW_RESUME_THRESHOLD_MS - 1);
     assert_eq!(hub.next_event(&session), NextEvent::Unknown);
     assert_eq!(hub.idle_period_for(&session, idle), idle);
 
     // At or above SLOW_RESUME_THRESHOLD_MS, keep the warm harness for 10 minutes.
-    session.last_resume_ms.store(SLOW_RESUME_THRESHOLD_MS, Ordering::Relaxed);
+    session
+        .idle_rhythm
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .record_resume_ms(SLOW_RESUME_THRESHOLD_MS);
     assert_eq!(hub.next_event(&session), NextEvent::SlowResume);
     assert_eq!(hub.idle_period_for(&session, idle), SLOW_RESUME_IDLE);
 

@@ -100,7 +100,9 @@ impl Hub {
     pub(super) fn next_event(&self, session: &Session) -> NextEvent {
         if self.continuation_waits_far(session, FAR_RESUME) {
             NextEvent::FarResume
-        } else if session.last_resume_ms.load(Ordering::Relaxed) >= SLOW_RESUME_THRESHOLD_MS {
+        } else if session.idle_rhythm.lock().unwrap_or_else(|e| e.into_inner()).last_resume_ms()
+            >= SLOW_RESUME_THRESHOLD_MS
+        {
             NextEvent::SlowResume
         } else if self.bg_notifying_count(session) > 0 {
             NextEvent::BgTask

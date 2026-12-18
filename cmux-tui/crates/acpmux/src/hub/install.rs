@@ -474,7 +474,6 @@ impl Hub {
             hibernated_at: AtomicU64::new(hibernated_at),
             idle_rhythm: StdMutex::new(idle_rhythm),
             wake_cause: StdMutex::new(None),
-            last_resume_ms: AtomicU64::new(0),
             policy_refusal: Default::default(),
             launch_backoff: Default::default(),
             agent_requests: std::sync::atomic::AtomicUsize::new(0),
