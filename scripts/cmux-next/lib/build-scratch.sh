@@ -67,13 +67,28 @@ else:
 payload = {"bytes": 0, "schema": "cmux-warm-start/v1", "run_id": os.environ["GITHUB_RUN_ID"],
            "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"], "source": source,
            "state": "warm" if warm else "cold", "reason": reason + (" (size unmeasured)" if warm else "")}
-target = Path(os.environ["RUNNER_TEMP"]) / "glaeda-warm-start.json"
-with tempfile.NamedTemporaryFile(dir=target.parent, mode="w", delete=False) as stage:
-    json.dump(payload, stage)
-    stage.write("\n")
-try:
-    os.replace(stage.name, target)
-finally:
-    Path(stage.name).unlink(missing_ok=True)
+
+def publish(target):
+    stage = tempfile.NamedTemporaryFile(dir=target.parent, mode="w", delete=False)
+    try:
+        with stage:
+            json.dump(payload, stage)
+            stage.write("\n")
+        os.replace(stage.name, target)
+    finally:
+        Path(stage.name).unlink(missing_ok=True)
+
+
+# The runner reads one job-level file. Keep each invocation with its own
+# timing artifact too, so a later DEV build cannot replace the scheme evidence.
+targets = [Path(os.environ["RUNNER_TEMP"]) / "glaeda-warm-start.json"]
+metrics = os.environ.get("CMUX_BUILD_METRICS_DIR")
+if metrics:
+    targets.append(Path(metrics) / "warm-start.json")
+for target in targets:
+    try:
+        publish(target)
+    except OSError as exc:
+        print(f"warning: could not write {target.name} (errno {exc.errno})", file=sys.stderr)
 PY
 }
