@@ -15,6 +15,15 @@ final class MemorySource: StreamingVideoSource, @unchecked Sendable {
     /// Every read fails with this.
     var alwaysFail: StreamingVideoError?
     var delay: Duration = .zero
+    /// A delay for the read at this offset, over ``delay``.
+    var delayAt: (@Sendable (Int64) -> Duration)?
+    private var _inFlight = 0
+    private var _maxInFlight = 0
+    private var _cancelled = 0
+    /// The most reads that were running at once.
+    var maxInFlight: Int { lock.withLock { _maxInFlight } }
+    /// Reads cancelled while they waited.
+    var cancelled: Int { lock.withLock { _cancelled } }
 
     init(count: Int, key: String = UUID().uuidString) {
         bytes = Data((0..<count).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 7) })
@@ -25,7 +34,15 @@ final class MemorySource: StreamingVideoSource, @unchecked Sendable {
     var reads: [Range<Int64>] { lock.withLock { _reads } }
 
     func read(offset: Int64, length: Int) async throws -> Data {
-        if delay > .zero { try await Task.sleep(for: delay) }
+        lock.withLock { _inFlight += 1; _maxInFlight = max(_maxInFlight, _inFlight) }
+        defer { lock.withLock { _inFlight -= 1 } }
+        let wait = delayAt?(offset) ?? delay
+        if wait > .zero {
+            do { try await Task.sleep(for: wait) } catch {
+                lock.withLock { _cancelled += 1 }
+                throw error
+            }
+        }
         let fail = lock.withLock { () -> Bool in
             if failuresLeft > 0 { failuresLeft -= 1; return true }
             return false
@@ -99,6 +116,48 @@ private func tempDirectory() -> URL {
         #expect(a == source.bytes.subdata(in: 0..<1000))
         #expect(b == source.bytes.subdata(in: 2000..<3000))
         #expect(source.reads == [0..<65_536])
+        await cache.discard()
+    }
+
+    /// Each read from the Mac is a round trip; one chunk at a time capped a stream at a chunk per
+    /// round trip (about 1 Mbit/s over the relay on Aziz's iPhone, 2026-12-17). The read ahead keeps
+    /// several in flight, so playing through eight chunks costs about two round trips, not eight.
+    @Test func theReadAheadKeepsSeveralReadsInFlight() async throws {
+        let source = MemorySource(count: 16 * 64 * 1024)
+        source.delay = .milliseconds(200)
+        let cache = StreamingVideoCache(source: source, chunkBytes: 64 * 1024, directory: tempDirectory(),
+                                        readAheadBytes: 4 * 64 * 1024)
+        let started = ContinuousClock.now
+        var offset: Int64 = 0
+        while offset < 8 * 64 * 1024 {
+            let bytes = try await cache.data(offset: offset, length: 64 * 1024)
+            #expect(bytes == source.bytes.subdata(in: Int(offset)..<Int(offset) + 64 * 1024))
+            offset += 64 * 1024
+        }
+        #expect(source.maxInFlight == 5)
+        #expect(ContinuousClock.now - started < .milliseconds(1000))
+        // Every chunk was read once.
+        #expect(Set(source.reads.map(\.lowerBound)).count == source.reads.count)
+        await cache.discard()
+    }
+
+    /// A seek leaves the read ahead of the old place: those reads are cancelled, so the new place's
+    /// chunk has the link to itself and its first frame comes at once.
+    @Test func aSeekCancelsTheOldReadAhead() async throws {
+        let chunk = 64 * 1024
+        let source = MemorySource(count: 64 * chunk)
+        // The chunks after the first are slow: they are still coming when the person seeks.
+        source.delayAt = { offset in offset > 0 && offset < Int64(32 * chunk) ? .seconds(30) : .zero }
+        let cache = StreamingVideoCache(source: source, chunkBytes: chunk, directory: tempDirectory(),
+                                        readAheadBytes: Int64(4 * chunk))
+        _ = try await cache.data(offset: 0, length: 10)
+        let started = ContinuousClock.now
+        let far = try await cache.data(offset: Int64(40 * chunk), length: 10)
+        #expect(far == source.bytes.subdata(in: 40 * chunk..<40 * chunk + 10))
+        #expect(ContinuousClock.now - started < .seconds(2))
+        // The old place's read ahead (chunks 1 to 4) was dropped.
+        for _ in 0..<50 where source.cancelled < 4 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(source.cancelled == 4)
         await cache.discard()
     }
 

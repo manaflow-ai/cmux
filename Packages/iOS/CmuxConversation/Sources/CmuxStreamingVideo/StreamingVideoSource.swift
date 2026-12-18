@@ -74,4 +74,10 @@ public struct StreamingVideoPolicy {
     /// How long a read waits for its source to come back (a link that dropped and reconnects)
     /// before the player is told the video failed: the file preview's idle limit.
     public static let retryWindow: Duration = .seconds(20)
+    /// How far past the bytes the player asks for a stream fetches at the same time. 6 MiB is about
+    /// six seconds of an 8 Mbit/s phone recording: enough reads in flight to fill a relayed link
+    /// whose round trip is a few hundred milliseconds, and little to throw away after a seek.
+    public static let readAheadBytes: Int64 = 6 << 20
+    /// The most reads one stream has in flight at once.
+    public static let maximumParallelReads = 6
 }

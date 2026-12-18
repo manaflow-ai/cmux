@@ -127,7 +127,8 @@ public struct StreamingVideo {
                     return (entry.id, nil)
                 }
                 let id = UUID().uuidString.lowercased()
-                streams.append((id, source.cacheKey, Stream(cache: StreamingVideoCache(source: source, chunkBytes: chunkBytes))))
+                streams.append((id, source.cacheKey, Stream(cache: StreamingVideoCache(source: source, chunkBytes: chunkBytes,
+                                                                                        readAheadBytes: StreamingVideoPolicy.readAheadBytes))))
                 return (id, streams.count > Self.limit ? streams[streams.count - Self.limit - 1].stream : nil)
             }
             if let evicted { Task { await evicted.cache.discard() } }

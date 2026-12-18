@@ -56,6 +56,17 @@ public actor StreamingVideoCache {
     public nonisolated let fileURL: URL
     private var held = ByteRanges()
     private var inflight: [Int64: Task<Void, any Error>] = [:]
+    /// How many chunks past the one a read waits for are fetched at the same time (``readAheadBytes``
+    /// in chunks). Each read from the Mac is a round trip (the link opens a channel, the Mac answers
+    /// with a header, then the bytes), so one chunk at a time caps a stream at a chunk per round
+    /// trip: over the relay, about 1 Mbit/s for an 8 Mbit/s video (Aziz's iPhone, 2026-12-17).
+    /// Several at once fill the link instead.
+    public nonisolated let readAheadChunks: Int
+    /// The chunk indexes each running ``ensure`` needs, its own and its read ahead: a fetch outside
+    /// all of them when a new read starts was for a place the player left (a seek) and is cancelled.
+    private var windows: [UUID: ClosedRange<Int64>] = [:]
+    /// Which fetch an ``inflight`` entry is, so a cancelled one that ends late leaves a newer one.
+    private var tokens: [Int64: UUID] = [:]
     private var handle: FileHandle?
     private let clock = ContinuousClock()
     private let retryWindow: Duration
@@ -72,10 +83,13 @@ public actor StreamingVideoCache {
     static let lostFor: Duration = .seconds(60)
 
     public init(source: any StreamingVideoSource, chunkBytes: Int = 512 * 1024, directory: URL? = nil,
+                readAheadBytes: Int64 = 0,
                 retryWindow: Duration = StreamingVideoPolicy.retryWindow,
                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.source = source
         self.chunkBytes = max(16 * 1024, chunkBytes)
+        self.readAheadChunks = Int(min(StreamingVideoPolicy.maximumParallelReads - 1,
+                                       max(0, readAheadBytes) / Int64(self.chunkBytes)))
         let folder = directory ?? StreamingVideoCache.defaultDirectory
         self.fileURL = folder.appendingPathComponent(StreamingVideoCache.fileName(for: source.cacheKey))
         self.retryWindow = retryWindow
@@ -105,30 +119,86 @@ public actor StreamingVideoCache {
         return try readHeld(offset..<end)
     }
 
-    /// Makes `range` held, fetching each chunk it touches that is not.
+    /// Makes `range` held, fetching each chunk it touches that is not, and starting the chunks of
+    /// the read ahead (``readAheadChunks``) beside them so the next reads find them held or coming.
     public func ensure(_ range: Range<Int64>) async throws {
+        guard !range.isEmpty else { return }
         let size = Int64(chunkBytes)
+        let last = (range.upperBound - 1) / size
+        let id = UUID()
+        defer { windows[id] = nil }
         var index = range.lowerBound / size
-        while index * size < range.upperBound {
+        var dropped = false
+        var retries = 0
+        while index <= last {
             try Task.checkCancellation()
-            let chunk = index * size..<min(source.byteCount, (index + 1) * size)
-            if !held.contains(chunk) {
-                let task: Task<Void, any Error>
-                if let running = inflight[index] {
-                    task = running
-                } else {
-                    task = Task { try await self.fetch(chunk) }
-                    inflight[index] = task
-                }
+            // What this read needs from here: its chunk and the read ahead past it.
+            windows[id] = index...min(lastChunk, index + Int64(readAheadChunks))
+            if !dropped {
+                dropAbandonedFetches()
+                dropped = true
+            }
+            startWindow(from: index)
+            if !held.contains(chunk(index)) {
+                let task = inflight[index] ?? start(index)
                 do {
                     try await task.value
-                } catch {
-                    if inflight[index] == task { inflight[index] = nil }
-                    throw error
+                } catch is CancellationError where !Task.isCancelled && retries < 3 {
+                    // Another read cancelled this fetch as abandoned between its check and this
+                    // read's window: fetch it again.
+                    retries += 1
+                    continue
                 }
-                if inflight[index] == task { inflight[index] = nil }
             }
+            retries = 0
             index += 1
+        }
+    }
+
+    private var lastChunk: Int64 { max(0, (source.byteCount - 1) / Int64(chunkBytes)) }
+
+    private func chunk(_ index: Int64) -> Range<Int64> {
+        let size = Int64(chunkBytes)
+        return index * size..<min(source.byteCount, (index + 1) * size)
+    }
+
+    /// Starts `index` and the read ahead past it that is neither held nor coming, at most
+    /// ``StreamingVideoPolicy/maximumParallelReads`` at once, none past the file's end.
+    private func startWindow(from index: Int64) {
+        let end = min(lastChunk, index + Int64(readAheadChunks))
+        guard index <= end else { return }
+        for next in index...end where inflight[next] == nil && !held.contains(chunk(next)) {
+            if next > index, inflight.count >= StreamingVideoPolicy.maximumParallelReads { break }
+            _ = start(next)
+        }
+    }
+
+    /// One chunk's fetch, which clears its own entry when it ends (its reader may have gone).
+    private func start(_ index: Int64) -> Task<Void, any Error> {
+        let chunk = self.chunk(index)
+        let token = UUID()
+        let task = Task {
+            defer { self.finished(index, token: token) }
+            try await self.fetch(chunk)
+        }
+        inflight[index] = task
+        tokens[index] = token
+        return task
+    }
+
+    private func finished(_ index: Int64, token: UUID) {
+        guard tokens[index] == token else { return }
+        tokens[index] = nil
+        inflight[index] = nil
+    }
+
+    /// Cancels the fetches no running read wants: the read ahead of a place the player left (a
+    /// seek), so the new place's chunks get the link to themselves.
+    private func dropAbandonedFetches() {
+        for (index, task) in inflight where !windows.values.contains(where: { $0.contains(index) }) {
+            task.cancel()
+            inflight[index] = nil
+            tokens[index] = nil
         }
     }
 
@@ -206,6 +276,7 @@ public actor StreamingVideoCache {
     public func discard() {
         for task in inflight.values { task.cancel() }
         inflight = [:]
+        tokens = [:]
         try? handle?.close()
         handle = nil
         held = ByteRanges()
