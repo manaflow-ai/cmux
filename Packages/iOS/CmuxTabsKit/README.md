@@ -32,9 +32,11 @@ transport or models.
 - **Tab grid.** Two columns of cards with a title row and close button. Cards
   reflow when you close a tab. The bottom bar has (+), a tab count and Done,
   and there is a "Close All Tabs" menu (More, top right). `overviewMenu()`
-  adds your own sections under it: actions for what the tabs belong to (a
-  window, a workspace). A section with a `title` gets a header, and a row
-  can carry a longer `accessibilityLabel` than its title. A host bar that
+  replaces it with your own sections: actions for what the tabs belong to (a
+  window, a workspace). Your rows ask for the kit's own steps (New Tab,
+  Select Tabs, Close All Tabs) through `TabsView`'s `overviewRequest`
+  (`TabsKitOverviewRequest`). A section with a `title` gets a header, and a
+  row can carry a longer `accessibilityLabel` than its title. A host bar that
   draws More itself shows the same sections with `TabsKitMenuRows`.
 - **Zoom transition.** The page shrinks into its card and grows back out.
   It is one interruptible spring: a second tap reverses it mid-flight, and a
@@ -218,7 +220,7 @@ to it: the view re-renders from whatever it reads.
 | `goBack`, `goForward`, `navigate`, `reloadOrStop` | no | Toolbar actions. |
 | `providesHistoryMenus`, `history(_:for:)`, `goToHistoryItem` | no | Long-press menus on back and forward. |
 | `pageMenu(for:)` | no | Page menu groups made of `TabsKitMenuItem`s. |
-| `overviewMenu()` | no | Your sections (`TabsKitMenuSection`) of the grid's More menu, under "Close All Tabs". A section's `title` is its header; a `TabsKitMenuItem` with `children` opens as a submenu. |
+| `overviewMenu()` | no | Your sections (`TabsKitMenuSection`) of the grid's More menu, in place of the kit's "Close All Tabs" (ask for it with `overviewRequest: .closeAll`). A section's `title` is its header; a `TabsKitMenuItem` with `children` opens as a submenu. |
 
 ### Describing a tab
 

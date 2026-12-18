@@ -7,8 +7,8 @@ import CmuxSpinner
 import SwiftUI
 import UIKit
 
-/// Under the chat header: the Mac away. A failed turn is the app's top toast
-/// (``ChiefFailureToast``), and why Chief is unavailable the root's toast.
+/// Under the chat header: the Mac away. A failed turn offers Try Again under its reply in the
+/// transcript, and why Chief is unavailable is the root's toast.
 struct ChiefQuestionBar: View {
     let session: ChiefSession
     /// The bar grew, shrank or went away: its UIKit host lays it out again.

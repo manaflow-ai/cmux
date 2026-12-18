@@ -127,7 +127,9 @@ jobs:
       CMUX_WEB_BUN_VERSION: "1.4.4"
       # publish false (pr-router.yml when no job reads the bundles): the live base is the one build, so the root
       # checkout is the source and the web-source worktree is not written (see that step).
-      WEB_SOURCE_ROOT: ${{ inputs.source_ref != '' && (inputs.publish || inputs.source_ref != github.sha) && format('{0}/web-source', github.workspace) || github.workspace }}
+      # A forced build of the event SHA with no live-base validation neither moves nor overlays the root.
+      # Use that checkout directly. A different ref always gets its own checkout.
+      WEB_SOURCE_ROOT: ${{ inputs.source_ref != '' && (inputs.publish || inputs.source_ref != github.sha) && (inputs.source_ref != github.sha || inputs.validate_live_base || !inputs.force_web) && format('{0}/web-source', github.workspace) || github.workspace }}
     steps:
       # The merge commit (pull_request's default ref) and its first parent, the base it merged onto.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -184,6 +186,10 @@ jobs:
             exit 1
           fi
           git worktree prune
+          if [ "$WEB_SOURCE_ROOT" = "$GITHUB_WORKSPACE" ]; then
+            echo "Using the verified root checkout for the fixed web bundle"
+            exit 0
+          fi
           git worktree add --force --detach web-source "$SOURCE_REF"
 
       - name: Checkout the requested bundle source

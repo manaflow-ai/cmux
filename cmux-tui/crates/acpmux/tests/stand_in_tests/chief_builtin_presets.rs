@@ -99,6 +99,15 @@ impl Daemon {
 
     /// [`Daemon::start_with`], and `plain` in the daemon's own environment as given.
     fn start_env(tag: &str, extra: &[(&str, &str)], plain: &[(&str, &str)]) -> Self {
+        Self::start_with_flags(tag, extra, plain, &[])
+    }
+
+    fn start_with_flags(
+        tag: &str,
+        extra: &[(&str, &str)],
+        plain: &[(&str, &str)],
+        flags: &[&str],
+    ) -> Self {
         let dir = std::env::temp_dir().join(format!("acb-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("mux")).unwrap();
@@ -122,6 +131,7 @@ impl Daemon {
         let socket = dir.join("s.sock");
         // Stand-in agents (fclaude, fcodex) only; PATH stays the bare GUI one below.
         let mut child = daemon_env::command(&dir, daemon_env::Agents::StandIn, &[])
+            .args(flags)
             .args(["daemon", "run", "--memory", "--ready-fd", "1", "--log", "warn"])
             .env("ACPMUX_HOME", &dir)
             .env("ACPMUX_SOCKET", &socket)
@@ -166,6 +176,86 @@ async fn stored_env(c: &mut Rpc, name: &str) -> Value {
     let r = c.call("_acpmux/presets", json!({"name": name})).await;
     assert!(r.get("error").is_none(), "{name}: {r}");
     r["result"]["env"].clone()
+}
+
+#[tokio::test]
+async fn a_daemon_started_from_chief_does_not_disable_suggestions_in_other_chats() {
+    use std::os::unix::fs::PermissionsExt;
+    let key = "CODEX_ACP_PROMPT_SUGGESTIONS";
+    let dir = tempfile::tempdir().unwrap();
+    let shell = dir.path().join("loginsh");
+    std::fs::write(
+        &shell,
+        "#!/bin/sh\nfor a; do last=$a; done\nexport CODEX_ACP_PROMPT_SUGGESTIONS=false\neval \"$last\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for (tag, cache, expected) in [
+        ("nested", "optchat-12345678-turn", ""),
+        ("custom", "personal", "false"),
+        ("plain", "", "false"),
+        ("login", "optchat-12345678-compact", "false"),
+    ] {
+        let mut vars = vec![(key, "false")];
+        if tag == "login" {
+            // Drop the turn's setting before it can mask the user's login export.
+            vars.extend([("ACPMUX_LOGIN_ENV", "1"), ("SHELL", shell.to_str().unwrap())]);
+        }
+        if !cache.is_empty() {
+            vars.push(("CODEX_PROMPT_CACHE_KEY", cache));
+        }
+        let d = Daemon::start_with_flags(tag, &[], &vars, &["--json"]);
+        let mut client = Rpc::connect(&d.socket).await;
+        let r = client
+            .call(
+                "session/new",
+                json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": {"harness": "fcodex"}}}),
+            )
+            .await;
+        let session = r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{r}"));
+        assert_eq!(
+            client.prompt_text(session, &format!("env: {key}")).await,
+            format!("{key}={expected}"),
+            "{tag}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_chief_codex_sessions_disable_the_adapters_prompt_suggestions() {
+    let d = Daemon::start("suggestions");
+    let id = home_id(&d.dir.join("mux"));
+    let mut chief = Rpc::connect(&d.socket).await;
+    let key = "CODEX_ACP_PROMPT_SUGGESTIONS";
+    for (harness, preset, expected) in [
+        ("fcodex", None, ""),
+        ("fcodex", Some(format!("optchat-chief-codex-{id}")), "false"),
+        ("fcodex", Some(format!("optchat-compact-{id}-slot-0")), "false"),
+        ("fcodex", Some(format!("optchat-sub-{id}-codex")), "false"),
+        // Reusing the same slot on another family must clear the Codex flag.
+        ("fgemini", Some(format!("optchat-compact-{id}-slot-0")), ""),
+    ] {
+        let mut meta = json!({"harness": harness});
+        if let Some(name) = &preset {
+            let r = chief
+                .call("_acpmux/presets", json!({"name": name, "set": {"harness": harness}}))
+                .await;
+            assert!(r.get("error").is_none(), "{r}");
+            meta["preset"] = json!(name);
+        }
+        let r = chief
+            .call(
+                "session/new",
+                json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": meta}}),
+            )
+            .await;
+        let session = r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{r}"));
+        assert_eq!(
+            chief.prompt_text(session, &format!("env: {key}")).await,
+            format!("{key}={expected}"),
+            "{harness} {preset:?}"
+        );
+    }
 }
 
 #[tokio::test]

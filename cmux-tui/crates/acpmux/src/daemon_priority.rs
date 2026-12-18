@@ -225,10 +225,15 @@ pub fn own_cgroup() -> Option<String> {
 
 static NICE: OnceLock<Knob> = OnceLock::new();
 
-/// Whether `args` (without the program name) start the daemon: `daemon` or `daemon run`.
+/// Whether `args` (without the program name) start the daemon, including the
+/// hidden `daemon-run` spelling and global flags before the command.
 pub fn is_daemon_run(args: &[std::ffi::OsString]) -> bool {
     let mut words = args.iter().filter(|a| *a != "--json" && *a != "--suppress-reads");
-    words.next().is_some_and(|a| a == "daemon") && words.next().is_none_or(|a| a == "run")
+    match words.next().and_then(|word| word.to_str()) {
+        Some("daemon-run") => true,
+        Some("daemon") => words.next().is_none_or(|a| a == "run"),
+        _ => false,
+    }
 }
 
 /// The daemon's nice, raised as far as the kernel lets it. Call it on the main thread before the

@@ -1,4 +1,5 @@
 import CmuxNextCompat
+import CmuxNextControl
 @testable import CmuxNextApp
 @testable import CmuxNextOnboarding
 import Foundation
@@ -84,6 +85,21 @@ struct FirstLaunchClassicUpgradeTests {
             var walked = AppEnvironment.current([:], arguments: ["cmux"], launch: nightlyLaunch)
             walked.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false, classicSessions: classic)
             #expect(!walked.classicUpgrade)
+        }
+    }
+
+    @Test func classicUpgradeOnlyRunsAcrossThePreTwoToTwoTransition() async throws {
+        let classic = try classicSessionsFolder(["session-com.cmuxterm.app.json"])
+        defer { try? FileManager.default.removeItem(at: classic) }
+        try await withTempDefaults("version-gate-old") { defaults in
+            defaults.set("1.9.9", forKey: "onboarding.v2.lastLaunchVersion")
+            #expect(FirstLaunchOnboarding(defaults: defaults).classicUpgrade(
+                steps: .standard, classicSessions: classic, currentVersion: "2.0.0"))
+        }
+        try await withTempDefaults("version-gate-new") { defaults in
+            defaults.set("2.0.0", forKey: "onboarding.v2.lastLaunchVersion")
+            #expect(!FirstLaunchOnboarding(defaults: defaults).classicUpgrade(
+                steps: .standard, classicSessions: classic, currentVersion: "2.0.1"))
         }
     }
 }
