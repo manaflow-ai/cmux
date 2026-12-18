@@ -360,18 +360,23 @@ class EarlierAttemptBackfill(unittest.TestCase):
                      "head_sha": "a" * 40}
         self.issue = {"number": 9, "body": ns.history_comment([], [],
                       classified={"from": at(0), "to": at(4)})}
+        self.runs = [self.sign]
         self.reads = []
+        self.read_pairs = []
         self.fail_attempt = None
+        self.fail_run = None
         self.writes = []
         self.now = ns.ts(at(50))
 
     def poll(self):
         def api(path, *_):
             if "/workflows/" in path:
-                return {"workflow_runs": [self.sign]}
+                return {"workflow_runs": self.runs}
+            run_id = int(path.split("/runs/", 1)[1].split("/", 1)[0])
             attempt = int(path.split("/attempts/")[1].split("/")[0])
             self.reads.append(attempt)
-            if attempt == self.fail_attempt:
+            self.read_pairs.append((run_id, attempt))
+            if attempt == self.fail_attempt and (self.fail_run is None or self.fail_run == run_id):
                 raise ns.SourceError("transient fixture failure")
             jobs = [job("nightly-next-one", 6, 9, "host", publish_steps(7, 8))] if attempt == 1 else []
             return {"jobs": jobs}
@@ -433,6 +438,33 @@ class EarlierAttemptBackfill(unittest.TestCase):
         self.poll()
         self.assertEqual(self.reads, [4])
         self.assertEqual(len(self.writes), 1)
+
+    def test_unreadable_oldest_rerun_yields_the_next_backfill_turn(self):
+        oldest = dict(self.sign, run_attempt=2)
+        newer = dict(oldest, id=12346, created_at=at(1), run_started_at=at(10))
+        self.runs = [newer, oldest]
+        self.issue["body"] = ns.history_comment([], [ns.unpublished_line(r) for r in self.runs],
+                                               classified={"from": at(0), "to": at(4)})
+        self.fail_attempt = 1
+        self.fail_run = oldest["id"]
+
+        first = self.poll()
+        self.assertEqual(self.read_pairs, [(12345, 1)])
+        self.assertEqual(first["classified"]["to"], at(4))
+        self.assertNotIn("complete", first["classified"])
+
+        self.read_pairs.clear()
+        second = self.poll()
+        self.assertEqual(self.read_pairs, [(12346, 1)])
+        self.assertEqual(second["classified"]["complete"], [[12346, 2]])
+        self.assertEqual(second["classified"]["to"], at(4))
+        saved = ns.parse_history(self.issue["body"])
+        self.assertEqual([(e["build"], e["confirmed"]) for e in saved["feeds"]], [("1234601", True)])
+
+        self.read_pairs.clear()
+        self.poll()
+        self.assertEqual(self.read_pairs, [(12345, 1)])
+        self.assertEqual(len(self.writes), 2, "a lone repeat failure has no progress to save")
 
 
 class ParallelNotes(unittest.TestCase):

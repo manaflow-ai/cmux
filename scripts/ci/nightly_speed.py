@@ -1014,6 +1014,9 @@ def parse_history(body: str) -> Dict[str, Any]:
     span = doc.get("classified") if isinstance(doc, dict) else None
     if sound_span(span):
         out["classified"] = {"from": span["from"], "to": span["to"]}
+        backfill_after = span.get("backfill_after")
+        if type(backfill_after) is int and backfill_after > 0:
+            out["classified"]["backfill_after"] = backfill_after
         for key in ("complete", "examined"):
             entries = span.get(key)
             if isinstance(entries, list):
@@ -1150,6 +1153,7 @@ def record(repo: str, hq_repo: str, newest: int, git_dir: str, base_ref: str, to
     prev_span = hist.get("classified")
     prior_complete = attempts_complete(prev_span)
     examined = attempt_pairs(prev_span, "examined")
+    backfill_after = (prev_span or {}).get("backfill_after")
 
     def known(r: Dict[str, Any]) -> bool:
         return (r.get("id"), r.get("run_attempt") or 1) in seen
@@ -1174,13 +1178,18 @@ def record(repo: str, hq_repo: str, newest: int, git_dir: str, base_ref: str, to
     candidates = [r for r in runs if nightly_run(r, signed) and r.get("status") == "completed"
                   and started(r) >= oldest]
     signs = sorted((r for r in candidates if not known(r)), key=started, reverse=True)[:newest]
-    # Reserve one bounded backfill per pass for already-recorded reruns whose
-    # earlier receipts were not all read. Do not delay new publication receipts.
-    # Legacy history without a span gets one through the ordinary recording path.
+    # Reserve one bounded backfill per pass for already-recorded reruns whose earlier receipts were not all read.
+    # Advance past the previous selection even if its jobs were unreadable. The cursor is scheduling state.
     if newest > 0 and sound_span(prev_span):
         pending = sorted((r for r in candidates if known(r) and (r.get("run_attempt") or 1) > 1
-                          and (r.get("id"), r.get("run_attempt") or 1) not in prior_complete), key=started)
-        signs += pending[:1]
+                          and (r.get("id"), r.get("run_attempt") or 1) not in prior_complete),
+                         key=lambda r: (started(r), r["id"]))
+        if pending:
+            after = next((i + 1 for i, r in enumerate(pending) if r["id"] == backfill_after), 0)
+            selected = pending[after % len(pending)]
+            signs.append(selected)
+            if len(pending) > 1:
+                backfill_after = selected["id"]
     landed = landing_times(git_dir, base_ref, run) if signs else {}
     new_recs, new_unp, whys, extra_feeds, complete = [], [], [], [], set()
 
@@ -1257,6 +1266,8 @@ def record(repo: str, hq_repo: str, newest: int, git_dir: str, base_ref: str, to
     # Whole seconds: the span's end is stored as iso(now), so a fractional now would read past it (covered).
     now = float(int(time.time()))
     state["classified"] = classified_span(prev_span, runs, signed, state, oldest, iso(now), complete, examined)
+    if backfill_after is not None and backfill_after in by_id:
+        state["classified"]["backfill_after"] = backfill_after
     state["feeds"] = feed_list((hist.get("feeds") or []) + extra_feeds, state["records"], now)
     if notes:
         state["feeds"] = identify(state["feeds"], notes, workers=note_workers)
@@ -1671,7 +1682,8 @@ def write_issue(state: Dict[str, Any], hq_repo: str, token: Optional[str], git_d
         previous = old.get("classified")
         new_evidence = any(attempt_pairs(span, key) - attempt_pairs(previous, key)
                            for key in ("examined", "complete"))
-        if not new_evidence and not verified_ids(feeds) - verified_ids(old.get("feeds") or []):
+        moved_backfill = (span or {}).get("backfill_after") != (previous or {}).get("backfill_after")
+        if not (moved_backfill or new_evidence or verified_ids(feeds) - verified_ids(old.get("feeds") or [])):
             return f"#{issue['number']} (nothing new, not written)"
     body = issue_body(records, unpublished, git_dir, run, state.get("pr_attribution"), feeds, span)
     env = {**os.environ, "GH_TOKEN": token or ""}
