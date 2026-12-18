@@ -480,6 +480,26 @@ fn setup_layers(root: &Path) -> (Layers, Refused) {
 /// The customization app's id: its manifest must use it.
 pub const CUSTOMIZE_APP: &str = "local/customize";
 
+/// The former shortcut wrote these exact two files. Ignore only that untouched
+/// demo; editing either file makes the person's app discoverable again.
+fn is_sidebar_starter(package: &Package) -> bool {
+    use sha2::{Digest as _, Sha256};
+
+    if package.id != CUSTOMIZE_APP || package.manifest["name"] != "My views" {
+        return false;
+    }
+    let has_size = |file: &str, size: u64| {
+        package.dir.join(file).metadata().is_ok_and(|m| m.is_file() && m.len() == size)
+    };
+    if !has_size("cmux-app.json", 489) || !has_size("main.js", 2511) {
+        return false;
+    }
+    let Some(manifest) = package.read("cmux-app.json") else { return false };
+    let Some(script) = package.read("main.js") else { return false };
+    let hash = Sha256::new().chain_update(manifest).chain_update(script).finalize();
+    format!("{hash:x}") == "65737e5c15601278a9df9728da5011f00b070e2a82391de1405300c5e7a98bdd"
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum DirKind {
     FirstParty,
@@ -574,7 +594,11 @@ pub fn load_reusing(sources: &Sources, reuse: &Reuse<'_>, listed: &Listed<'_>) -
         .as_ref()
         .filter(|dir| dir.join("cmux-app.json").is_file() || dir.join(V2_MANIFEST).is_file())
     {
-        match read(dir, DirKind::Local) {
+        // A reused package was already checked on its last load.
+        let cached = reuse(dir);
+        let fresh = cached.is_none();
+        match cached.unwrap_or_else(|| package(dir, DirKind::Local)) {
+            Ok(package) if fresh && is_sidebar_starter(&package) => {}
             Ok(package)
                 if package.id == CUSTOMIZE_APP && !catalog.packages.contains_key(CUSTOMIZE_APP) =>
             {
