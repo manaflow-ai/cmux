@@ -9,6 +9,8 @@ fn the_exec_description_names_wrap_up_only_where_it_is() {
     assert!(text.contains("cmux.acpmux_wrap_up({recap, ask, actions})"), "{text}");
     assert!(text.contains("does not block"), "{text}");
     assert!(!text.contains("in place of AskUserQuestion"), "{text}");
+    assert!(!text.contains("two or three plain sentences"), "{text}");
+    assert!(!text.contains("end your answer"), "{text}");
     let without = descriptors(&[json!({"name": "pane_split"})], false);
     assert!(!without[0]["description"].as_str().unwrap().contains("wrap_up"));
 }
