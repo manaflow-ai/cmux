@@ -364,7 +364,8 @@ const fn pref(next: &'static [&'static str], read: Read) -> Preference {
 /// editor command (`code --wait`) is not next's app name; classic's resume
 /// after errors is not next's resume after a restart. Left to next's defaults by
 /// decision (2026-12-17): classic's quit confirmation, unread pane ring and
-/// close-tab warning.
+/// close-tab warning, and classic's titlebar (minimal mode off showed the
+/// title strip): every 2.0 window has the minimal titlebar, whatever classic had.
 const PREFERENCES: &[Preference] = &[
     Preference {
         next: &["browser", "openLinksInCmuxBrowser"],
