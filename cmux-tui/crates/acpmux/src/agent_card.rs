@@ -304,7 +304,7 @@ const CAPABILITIES: &[Capability] = &[
         id: "ask",
         server: Some(crate::acpmux_mcp_names::SERVER_NAME),
         places: &[],
-        line: "Ask the person a question with answer buttons (wrap_up's ask) instead of stopping.",
+        line: "Show a question box with up to two answer buttons (wrap_up's ask) when a user decision is needed.",
         detail: "wrap_up with `ask` and up to two answers draws a card; the click arrives as the person's next message.",
     },
     Capability {
