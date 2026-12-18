@@ -37,8 +37,7 @@ public struct ChiefSettingsView: View {
     @State private var stopNote: String?
     @State private var muted: Bool
     @State private var receipts: Bool
-    /// ``ChiefAIConsent``: on while an agreement covers the AI services of Chief's engine; off,
-    /// the next send asks again.
+    /// ``ChiefAIConsent``: on while this installation's agreement stands; off, the next send asks again.
     @State private var aiConsent: Bool
     /// The window's top safe inset (the status bar): Messages' avatar top.
     @State private var windowSafeTop: CGFloat = Self.lastWindowSafeTop
@@ -64,7 +63,7 @@ public struct ChiefSettingsView: View {
         _muted = State(initialValue: session.isMuted)
         _receipts = State(initialValue: session.sendsReadReceipts)
         _report = State(initialValue: session.engineReport)
-        _aiConsent = State(initialValue: ChiefAIConsent.isGranted(for: session.aiProviders))
+        _aiConsent = State(initialValue: ChiefAIConsent.isGranted)
     }
 
     private var hasControl: Bool { session.control != nil }
@@ -131,8 +130,6 @@ public struct ChiefSettingsView: View {
         .task(id: computer.reload(preferring: session.macID)) { await computer.load(preferring: session.macID) }
         .onChange(of: session.engineReport) { _, newer in
             if !saving { report = newer }
-            // Another engine: the switch says whether an agreement covers its AI services.
-            aiConsent = ChiefAIConsent.isGranted(for: session.aiProviders)
         }
         // Hide Alerts changed elsewhere (Home's pin menu): the switch follows, animated.
         .onChange(of: session.isMuted) { _, on in if muted != on { withAnimation(.default.unlessReduceMotion) { muted = on } } }
@@ -380,12 +377,11 @@ public struct ChiefSettingsView: View {
     /// withdraw here, and a way to report a reply.
     private var aiSection: some View {
         Section {
-            // Only the person's own flip agrees or withdraws (the footer names who); the switch
-            // following another engine changes nothing stored.
+            // Only the person's own flip agrees or withdraws (the footer names who).
             Toggle(String(localized: "mobile.chief.aiConsent.toggle", defaultValue: "Share Messages with AI", bundle: .module),
                    isOn: Binding(get: { aiConsent }, set: { on in
                        aiConsent = on
-                       if on { ChiefAIConsent.agree(to: session.aiProviders) } else { ChiefAIConsent.withdraw() }
+                       if on { ChiefAIConsent.agree() } else { ChiefAIConsent.withdraw() }
                    }))
                 .tint(Color(uiColor: .systemGreen))
                 .accessibilityIdentifier("chief.settings.aiConsent")

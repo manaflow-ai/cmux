@@ -14,9 +14,13 @@ import SwiftUI
         return try ChiefControl.decode(Data(line.utf8), mutation: false)
     }
 
-    @Test func aSeparateImageProviderJoinsTheAgreement() throws {
-        let report = try report(#"{"engine":{"harness":"openclaw","compactor_harness":"pi","auxiliary_harness":"claude"}}"#)
-        #expect(ChiefAIProviders(report).keys == ["harness:openclaw", "harness:pi", "harness:claude"])
+    @Test func theProviderListIncludesASeparateImageService() throws {
+        let known = try report(#"{"engine":{"harness":"codex","compactor_harness":"gemini","auxiliary_harness":"claude"}}"#)
+        #expect(ChiefAIProviders(known).named == [.openai, .google, .anthropic])
+
+        // A configurable service could send data elsewhere. Never name a partial list.
+        let custom = try report(#"{"engine":{"harness":"codex","compactor_harness":"pi","auxiliary_harness":"claude"}}"#)
+        #expect(ChiefAIProviders(custom).named.isEmpty)
     }
 
     @Test func memoryChoiceAndResetLeaveTheTurnModelAlone() throws {
@@ -24,14 +28,14 @@ import SwiftUI
         #expect(old.offered.compactors.isEmpty)
         #expect(old.summarySelection == .automatic)
         let current = try report("""
-        {"engine":{"harness":"codex","model":"chat"},"choice":{"compactor_harness":"pi","compactor_model":"morph-ultra/morph-kimik31"},
-         "offered":{"compactors":[{"harness":"pi","model":"morph-ultra/morph-kimik31","name":"Kimi K3.1"},
+        {"engine":{"harness":"codex","model":"chat"},"choice":{"compactor_harness":"pi","compactor_model":"direct:morph-ultra/morph-kimik31"},
+         "offered":{"compactors":[{"harness":"pi","model":"direct:morph-ultra/morph-kimik31","name":"Kimi K3.1"},
                     {"harness":"private","name":"Hidden","particle":true}]}}
         """)
         let options = current.offered.compactors
         #expect(options.count == 1)
         #expect(options.first?.selection == current.summarySelection)
-        #expect(current.summarySelection.fields == ["compactor_harness": "pi", "compactor_model": "morph-ultra/morph-kimik31",
+        #expect(current.summarySelection.fields == ["compactor_harness": "pi", "compactor_model": "direct:morph-ultra/morph-kimik31",
                                                      "compactor_speed": "default"])
         #expect(old.summarySelection.fields == ["compactor_harness": "default", "compactor_model": "default",
                                                  "compactor_speed": "default"])
