@@ -88,7 +88,10 @@ impl Morph {
             return None;
         }
         let model = spec.model.as_deref()?;
-        let id = model.strip_prefix("morph-ultra/")?;
+        let id = model
+            .strip_prefix("direct:")
+            .unwrap_or(model)
+            .strip_prefix("morph-ultra/")?;
         let budget = owner
             .slots
             .budgets
@@ -136,6 +139,9 @@ impl Morph {
         // Recheck the daemon and resolve the key and endpoint together
         // after queueing. Never keep a revoked provider alive across nodes.
         let result = match (self.resolve)(owner, &self.model) {
+            Ok(None) if self.model.starts_with("direct:") => Err(ModelError::setup(
+                "OpenCode compactor cannot verify the selected Morph Ultra API profile. Check the global provider settings or choose Automatic.",
+            )),
             Ok(None) if followups.is_empty() => return None,
             Ok(None) => Err(ModelError::new(
                 "OpenCode compactor settings changed during retry",
@@ -320,7 +326,7 @@ fn messages(model: &str, request: &CompactRequest, followups: &[Followup]) -> Va
         user.push_str(&last.retry);
     }
     json!({
-        "model": model.trim_start_matches("morph-ultra/"),
+        "model": model.trim_start_matches("direct:").trim_start_matches("morph-ultra/"),
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},

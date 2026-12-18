@@ -272,6 +272,7 @@ impl Brain {
                 // The phone's flag: `model` is what the default runs (no model chosen).
                 "model_is_default": choice.model.is_none() && served_model.is_some(),
                 "effort": engine.effort,
+                "auxiliary_harness": self.auxiliary_harness.as_ref().map(|route| route()),
                 "compactor_harness": choice.compactor_harness,
                 "compactor_model": choice.compactor_model,
                 "speed": engine.speed.as_deref().unwrap_or("default"),

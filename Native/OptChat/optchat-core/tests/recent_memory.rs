@@ -253,3 +253,83 @@ fn one_worker_gives_imports_a_turn_while_foreground_work_keeps_arriving() {
     }
     assert_eq!(imports, [false, false, false, true]);
 }
+
+#[test]
+fn a_legacy_view_of_unmerged_built_rows_is_capped_on_first_use() {
+    let mut memory = Memory::default();
+    let mut log = Log::default();
+    for i in 0..1300 {
+        log.push(&mut memory, Kind::Tool, format!("{i} {}", "q".repeat(490)));
+        if i % 128 == 0 {
+            log.pump(&mut memory);
+        }
+    }
+    log.pump(&mut memory);
+    let previous = optchat_core::Frozen {
+        parts: memory.view().to_vec(),
+        front: memory.len(),
+        previews: vec![],
+        unbuilt: vec![],
+        cuts: vec![],
+        starts: vec![],
+    };
+    assert!(frozen_text(&previous, &log).len() > 4 * VIEW);
+    log.push(&mut memory, Kind::User, "new request".into());
+    let input = turn_input(&memory, &log, Some(&previous), 1);
+    assert!(input.rerendered && input.view.len() <= VIEW);
+    assert!(input.delta.join("").contains("new request"));
+    assert!(frozen_text(&previous, &log).len() > 4 * VIEW);
+}
+
+#[test]
+fn free_parents_keep_the_recent_correction_and_model_requests_stay_small() {
+    let mut log = Log::default();
+    let mut memory = Memory::default();
+    for i in 0..1300 {
+        let (kind, text) = if i == 600 {
+            (Kind::User, "protect this request".into())
+        } else {
+            (Kind::Tool, "x".repeat(235))
+        };
+        log.push(&mut memory, kind, text);
+        log.pump(&mut memory);
+    }
+    let view = turn_input(&memory, &log, None, 0);
+    assert!(view.view.contains("protect this request"));
+    assert!(view.view.len() <= VIEW);
+    let next = log.push(&mut memory, Kind::Echo, "large".repeat(1024));
+    let request =
+        optchat_core::compact_request(&memory, &log, NodeId::new(0, next), String::new()).unwrap();
+    assert!(
+        request.context.len() <= VIEW / 4,
+        "{}",
+        request.context.len()
+    );
+    assert!(request.context.contains("protect this request"));
+}
+
+#[test]
+fn parked_failures_do_not_create_a_worker_for_every_ready_parent() {
+    let mut log = Log::default();
+    let mut memory = Memory::default();
+    for _ in 0..600 {
+        log.push(&mut memory, Kind::Tool, "z".repeat(490));
+    }
+    for _ in 0..16 {
+        let work = memory.pump_limited(&log, 2);
+        for one in work {
+            match one {
+                Work::Free { node, text } => {
+                    log.nodes.insert(node, text);
+                }
+                Work::Model { node } => memory.park(node),
+            }
+        }
+    }
+    assert!(memory.busy().count() <= 4);
+    let short = log.push(&mut memory, Kind::User, "fresh".to_owned());
+    let work = memory.pump_limited(&log, 2);
+    assert!(work
+        .iter()
+        .any(|item| matches!(item,Work::Free{node,..} if node.i==short)));
+}

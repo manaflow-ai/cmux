@@ -661,11 +661,12 @@ impl Store for Db {
             let mut ids = Vec::new();
             while let Some(row) = rows.next()? {
                 let id = NodeId::new(0, row.get::<_, i64>(0)? as u64);
-                if parts
-                    .binary_search_by_key(&id.i, |p| p.start())
-                    .is_ok_and(|k| parts[k] == id)
+                let end = parts.partition_point(|p| p.start() <= id.i);
+                if let Some(part) = parts[..end]
+                    .last()
+                    .filter(|p| p.end() > id.i && ids.last() != Some(*p))
                 {
-                    ids.push(id);
+                    ids.push(*part);
                     if ids.len() == count {
                         break;
                     }

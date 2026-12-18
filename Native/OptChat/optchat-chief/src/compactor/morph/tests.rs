@@ -446,6 +446,8 @@ fn pi_ultra_uses_the_text_endpoint_without_opening_a_coding_session() {
         MODEL,
         "morph-ultra/morph-dsv41flash-1017",
         "morph-ultra/morph-kimik31",
+        "direct:morph-ultra/morph-kimik31",
+        "direct:morph-ultra/morph-dsv41flash",
     ] {
         let dir = tempfile::tempdir().unwrap();
         let (model, handle) = server_for(
@@ -467,7 +469,12 @@ fn pi_ultra_uses_the_text_endpoint_without_opening_a_coding_session() {
         assert_eq!(answer.text, "user: choose beta");
         let calls = handle.join().unwrap();
         assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0]["model"], route.trim_start_matches("morph-ultra/"));
+        assert_eq!(
+            calls[0]["model"],
+            route
+                .trim_start_matches("direct:")
+                .trim_start_matches("morph-ultra/")
+        );
         assert!(calls[0].get("tools").is_none());
         let rows = traces(dir.path());
         assert_eq!(rows[0]["harness"], "pi");

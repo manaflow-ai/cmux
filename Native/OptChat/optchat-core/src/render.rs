@@ -34,6 +34,12 @@ pub fn render_view(memory: &Memory, store: &dyn Store) -> RenderedView {
         .copied()
         .filter(|p| memory.is_built(*p) || !memory.is_imported(p.end() - 1))
         .collect();
+    // The legacy view uses the spec's body budget. Charging addresses
+    // during a normal fold would evict its cached prefix a line at a time.
+    // Cap stalled views here, and always cap the actual turn input below.
+    if memory.view_size() <= crate::VIEW && parts.iter().all(|p| memory.is_built(*p)) {
+        return render_parts(&parts, store);
+    }
     render_parts(
         &bounded_parts(parts, memory, store, &[], crate::VIEW),
         store,
@@ -60,7 +66,7 @@ pub fn render_compact_view(memory: &Memory, store: &dyn Store) -> RenderedView {
 /// their addresses. Reserve recent conversation input, previews, and up
 /// to half the remaining space for older merged history before the tail.
 /// Save the selection itself so a thaw never depends on current load.
-fn bounded_parts(
+pub(crate) fn bounded_parts(
     mut parts: Vec<NodeId>,
     memory: &Memory,
     store: &dyn Store,
@@ -545,7 +551,11 @@ pub fn turn_input(
             && memory.view().iter().any(|p| {
                 p.l > 0 && p.start() <= f.front && f.front < p.end() && memory.is_built(*p)
             });
-        if !(bytes > DELTA_HARD || (bytes > DELTA_MAX && built_past)) {
+        let reusable = !(bytes > DELTA_HARD || (bytes > DELTA_MAX && built_past));
+        if let Some(view) = reusable
+            .then(|| frozen_text(f, store))
+            .filter(|text| text.len() <= crate::VIEW)
+        {
             let mut next = f.clone();
             if memory.len() > f.front && next.cuts.last() != Some(&memory.len()) {
                 next.cuts.push(memory.len());
@@ -557,7 +567,7 @@ pub fn turn_input(
                 next.starts.push(new_from);
             }
             return TurnInput {
-                view: frozen_text(f, store),
+                view,
                 frozen: next,
                 rerendered: false,
                 delta,

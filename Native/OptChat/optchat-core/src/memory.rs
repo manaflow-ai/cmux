@@ -20,7 +20,11 @@ pub trait Store {
             .iter()
             .rev()
             .copied()
-            .filter(|id| id.l == 0 && self.message_kind(id.i) == Kind::User)
+            .filter(|id| {
+                (id.start()..id.end())
+                    .rev()
+                    .any(|i| self.message_kind(i) == Kind::User)
+            })
             .take(count)
             .collect()
     }
@@ -724,7 +728,13 @@ impl Memory {
                 // is none, so free nodes are built even with JOBS running.
                 // Each side has its own JOBS, as in the reference client.
                 let side = self.imported_side(id) as usize;
-                if running[side] < JOBS.min(caps[side]) && running[0] + running[1] < limit {
+                // A parked retry owns a sleeping worker. Reserve a bounded
+                // second set for other failures, never one per ready node.
+                let can_start = limit == 2 * JOBS || self.busy.len() < 2 * limit;
+                if can_start
+                    && running[side] < JOBS.min(caps[side])
+                    && running[0] + running[1] < limit
+                {
                     running[side] += 1;
                     self.live_streak = if limit == 1 && side == 0 && waiting[1] {
                         self.live_streak.saturating_add(1)

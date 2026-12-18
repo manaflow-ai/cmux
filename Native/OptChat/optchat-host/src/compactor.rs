@@ -338,6 +338,8 @@ fn job(shared: Arc<Shared>, request: CompactRequest) {
         }
         built.text
     });
+    // Never retain a large prompt through a provider cooldown.
+    drop(request);
     let mut st = shared.lock();
     if !st.writable() {
         return;
@@ -430,8 +432,10 @@ fn job(shared: Arc<Shared>, request: CompactRequest) {
         };
         st.reports.push(Report::NodeStuck { node, class });
     }
-    if stuck {
-        // Its wait is long: other nodes take its model-call slot meanwhile (67 stuck merges
+    if stuck && !(exhausted && shared.compactor_jobs.is_some()) {
+        // A route-wide cooldown keeps its bounded worker slots. Starting
+        // more workers on the same exhausted provider just repeats the 429.
+        // A node-specific failure is different: other nodes take its model-call slot meanwhile (67 stuck merges
         // held all 64 for days, and no new message was summarized).
         st.memory.park(node);
         drive(&shared, &mut st);

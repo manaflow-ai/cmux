@@ -11,6 +11,8 @@ pub(super) fn load(owner: &AcpmuxCompactor, model: &str) -> Result<Option<Provid
     if !home.is_absolute()
         || std::env::var_os("PI_CODING_AGENT_DIR").is_some()
         || owner.model().as_deref() != Some(model)
+        || (!model.starts_with("direct:")
+            && !plain_extensions(&home, &owner.spec.work).unwrap_or(false))
         || !owner
             .port
             .allows_pi_compaction(&home)
@@ -18,7 +20,38 @@ pub(super) fn load(owner: &AcpmuxCompactor, model: &str) -> Result<Option<Provid
     {
         return Ok(None);
     }
-    Ok(read(&home.join(".pi/agent"), model))
+    Ok(read(
+        &home.join(".pi/agent"),
+        model.strip_prefix("direct:").unwrap_or(model),
+    ))
+}
+
+// A stock pi executable can still load extensions that call registerProvider.
+// Unless the user explicitly selected models.json, leave resolution to Pi.
+fn plain_extensions(home: &Path, work: &Path) -> Option<bool> {
+    if !work.is_absolute() {
+        return None;
+    }
+    let cwd = work.join("shared");
+    for dir in std::iter::once(home.join(".pi/agent")).chain(cwd.ancestors().map(|p| p.join(".pi")))
+    {
+        let extensions = dir.join("extensions");
+        if extensions.try_exists().ok()? && std::fs::read_dir(extensions).ok()?.next().is_some() {
+            return Some(false);
+        }
+        let file = dir.join("settings.json");
+        if file.try_exists().ok()? {
+            let config: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+            for key in ["packages", "extensions"] {
+                if let Some(value) = config.as_object()?.get(key)
+                    && !value.as_array()?.is_empty()
+                {
+                    return Some(false);
+                }
+            }
+        }
+    }
+    Some(true)
 }
 
 pub(super) fn read(dir: &Path, model: &str) -> Option<Provider> {
@@ -114,6 +147,30 @@ mod tests {
     use serde_json::json;
 
     const MODEL: &str = "morph-ultra/morph-kimik31";
+
+    #[test]
+    fn implicit_summary_transport_respects_provider_extensions() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let work = root.join("project");
+        assert_eq!(plain_extensions(root, &work), Some(true));
+        let agent = root.join(".pi/agent");
+        std::fs::create_dir_all(agent.join("extensions")).unwrap();
+        let entry = agent.join("extensions/account.ts");
+        std::fs::write(&entry, "pi.registerProvider('morph-ultra', {})").unwrap();
+        assert_eq!(plain_extensions(root, &work), Some(false));
+        std::fs::remove_file(entry).unwrap();
+        std::fs::write(agent.join("settings.json"), r#"{"packages":["work"]}"#).unwrap();
+        assert_eq!(plain_extensions(root, &work), Some(false));
+        std::fs::remove_file(agent.join("settings.json")).unwrap();
+        std::fs::create_dir_all(work.join(".pi")).unwrap();
+        std::fs::write(
+            work.join(".pi/settings.json"),
+            r#"{"extensions":["./work"]}"#,
+        )
+        .unwrap();
+        assert_eq!(plain_extensions(root, &work), Some(false));
+    }
 
     fn config() -> Value {
         json!({"providers": {"morph-ultra": {

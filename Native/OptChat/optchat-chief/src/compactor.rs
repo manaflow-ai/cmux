@@ -1765,6 +1765,18 @@ impl CompactModel for AcpmuxCompactor {
         {
             return result;
         }
+        // A direct API selection names the global file. Never silently
+        // switch to an agent account when it cannot be used.
+        if self
+            .spec
+            .model
+            .as_deref()
+            .is_some_and(|m| m.starts_with("direct:morph-ultra/"))
+        {
+            return Err(ModelError::setup(
+                "The selected Morph Ultra API route is unavailable. Check the memory summary model.",
+            ));
+        }
         let route = self.harness();
         let result = match self.call_inner(request, followups, started) {
             // The account cannot use the model: the node again, fresh, on the fallback.

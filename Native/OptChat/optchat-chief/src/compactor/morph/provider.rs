@@ -57,7 +57,11 @@ impl Provider {
         {
             return Ok(None);
         }
-        Ok(Self::read(&dir, model))
+        let direct = model.strip_prefix("direct:");
+        if direct.is_none() && !plain_plugins(&dir).unwrap_or(false) {
+            return Ok(None);
+        }
+        Ok(Self::read(&dir, direct.unwrap_or(model)))
     }
 
     fn read(dir: &Path, model: &str) -> Option<Self> {
@@ -226,6 +230,25 @@ fn unmodified(cwd: &Path, home: &Path, managed: &Path, data: &Path) -> Option<bo
         |row| row.get(0),
     )
     .ok()
+}
+
+// An explicit API pick names opencode.json itself. A normal OpenCode
+// route must honor plugins, which can change authentication at runtime.
+fn plain_plugins(dir: &Path) -> Option<bool> {
+    let file = std::fs::read(dir.join("opencode.json")).ok()?;
+    let config: Value = serde_json::from_slice(&file).ok()?;
+    for name in ["plugin", "plugins"] {
+        if let Some(list) = config.get(name)
+            && !list.as_array()?.is_empty()
+        {
+            return Some(false);
+        }
+        let path = dir.join(name);
+        if path.try_exists().ok()? && std::fs::read_dir(path).ok()?.next().is_some() {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 fn literal(s: &str) -> bool {

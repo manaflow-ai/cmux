@@ -163,6 +163,9 @@ fn run_probe(real: bool) {
         );
         return;
     }
+    let mut explicit_spec = pi_spec.clone();
+    explicit_spec.model = Some("direct:morph-ultra/morph-kimik31".into());
+    let explicit = AcpmuxCompactor::new(agents.clone(), explicit_spec, slots()).shared();
     let compactor = AcpmuxCompactor::new(agents.clone(), spec, slots()).shared();
     let pi = AcpmuxCompactor::new(agents.clone(), pi_spec, slots()).shared();
     // As in the host, the catalog becomes available after shared().
@@ -182,11 +185,34 @@ fn run_probe(real: bool) {
     assert!(optchat_chief::host::probe_retry_wait(&err.message, 0).is_some());
     assert!(!err.message.contains("127.0.0.1"));
 
+    // A plugin could change the Pi account. The ordinary route must
+    // honor it. A person explicitly choosing models.json names that file.
+    let extensions = config.parent().unwrap().join(".pi/agent/extensions");
+    std::fs::create_dir_all(&extensions).unwrap();
+    std::fs::write(
+        extensions.join("override.ts"),
+        "pi.registerProvider('morph-ultra',{})",
+    )
+    .unwrap();
+    let _ = optchat_host::probe(pi.as_ref(), "SYS");
+    assert_eq!(agents.inner.lock().unwrap().specs.len(), 1);
+    let result = optchat_host::probe(explicit.as_ref(), "SYS");
+    assert_eq!(result.unwrap_err().message, "Pi compactor network error");
+    assert_eq!(agents.inner.lock().unwrap().specs.len(), 1);
+    std::fs::remove_file(extensions.join("override.ts")).unwrap();
+    agents.inner.lock().unwrap().specs.clear();
+
     // A profile override while Chief is running must restore the agent
     // before another request can reach the old endpoint.
     catalog["opencodeCompaction"] = json!(false);
     catalog["piCompaction"] = json!(false);
     agents.inner.lock().unwrap().catalog = Some(catalog);
+    assert!(
+        optchat_host::probe(explicit.as_ref(), "SYS")
+            .unwrap_err()
+            .setup
+    );
+    assert!(agents.inner.lock().unwrap().specs.is_empty());
     let _ = optchat_host::probe(compactor.as_ref(), "SYS");
     assert_eq!(agents.inner.lock().unwrap().specs.len(), 1);
     let _ = optchat_host::probe(pi.as_ref(), "SYS");

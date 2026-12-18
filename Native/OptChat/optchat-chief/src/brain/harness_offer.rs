@@ -306,8 +306,14 @@ pub(super) fn offered_compactors(
         rows.push(json!({"harness":id, "name":label}));
         let mut seen = BTreeSet::new();
         for (model, title) in crate::compactor::configured_models(id) {
-            seen.insert(model);
-            rows.push(json!({"harness":id,"model":model,"name":format!("{title} · Morph Ultra · {label}")}));
+            // This opt-in names the static provider file. An ordinary Pi
+            // or OpenCode model still honors dynamic extensions and plugins.
+            let source = if id == "pi" {
+                "Pi models.json"
+            } else {
+                "OpenCode opencode.json"
+            };
+            rows.push(json!({"harness":id,"model":format!("direct:{model}"),"name":format!("{title} · Morph Ultra API · {source}")}));
         }
         if id == current {
             for model in models {
