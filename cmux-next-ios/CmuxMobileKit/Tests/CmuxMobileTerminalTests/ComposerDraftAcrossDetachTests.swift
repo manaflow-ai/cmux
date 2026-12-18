@@ -74,7 +74,7 @@ import Testing
         let page = model()
         page.ingest(.connection(.attached))
         page.composerText = "still typing"
-        page.ingest(.connection(.disconnected(line: "Disconnected by Tim's iPad")))
+        page.ingest(.connection(.disconnected(line: "Taken over by Tim's iPad")))
         page.ingest(.connection(.reattaching(mac: "Studio")))
         page.ingest(.connection(.attached))
         #expect(page.composerText == "still typing")

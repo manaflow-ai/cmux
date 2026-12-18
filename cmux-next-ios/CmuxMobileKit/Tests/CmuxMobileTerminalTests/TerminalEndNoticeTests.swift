@@ -44,9 +44,9 @@ import Testing
         let retried = Flag()
         model.reconnect = { retried.on = true }
         model.ingest(.connection(.attached))
-        model.ingest(.connection(.disconnected(line: "Disconnected by Tim's iPad")))
+        model.ingest(.connection(.disconnected(line: "Taken over by Tim's iPad")))
         let notice = try #require(model.pageNotice)
-        #expect(notice.state.text == "Disconnected by Tim's iPad")
+        #expect(notice.state.text == "Taken over by Tim's iPad")
         #expect(!notice.state.showsSpinner, "nothing is on its way")
         #expect(notice.state.offersRetry)
         notice.action?()
@@ -65,7 +65,7 @@ import Testing
     }
 
     @Test func aDisconnectedViewIsNotASendRefusal() {
-        #expect(TerminalConnectionState.disconnected(line: "Disconnected by Tim's iPad").composerNotSentNotice == nil,
+        #expect(TerminalConnectionState.disconnected(line: "Taken over by Tim's iPad").composerNotSentNotice == nil,
                 "a send takes the view back and goes once attached")
         #expect(TerminalConnectionState.disconnected(line: "x").keepsWarmFrame)
         #expect(!TerminalConnectionState.disconnected(line: "x").isReaching)

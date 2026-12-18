@@ -51,7 +51,7 @@ public enum TerminalConnectionState: Sendable, Equatable {
     case failed(message: String)
     /// Someone disconnected this view on purpose (another device, the Mac's person; or another
     /// view took its place). The terminal runs on; only the person attaches again (Retry, or a
-    /// key). `line` is what the page's top toast says ("Disconnected by Tim's iPad").
+    /// key). `line` is what the page's top toast says ("Taken over by Tim's iPad").
     case disconnected(line: String)
     /// Attached: the screen mirrors the Mac's terminal.
     case attached

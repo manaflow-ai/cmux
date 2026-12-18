@@ -52,8 +52,8 @@ enum DaemonTerminalDetach: Equatable, Sendable {
 
     /// The top toast's line after a `disconnected-by` detach (Retry sits beside it).
     nonisolated static func disconnectedMessage(by: String?) -> String {
-        guard let by = by.flatMap({ $0.isEmpty ? nil : $0 }) else { return "Disconnected from this terminal" }
-        return "Disconnected by \(by)"
+        guard let by = by.flatMap({ $0.isEmpty ? nil : $0 }) else { return "Taken over on another device" }
+        return "Taken over by \(by)"
     }
 
     /// The top toast's line after a `superseded` detach (Retry sits beside it).

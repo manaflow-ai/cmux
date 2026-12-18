@@ -24,9 +24,9 @@ import Testing
         #expect(D.classify(reason: "host-shutdown", by: nil, canAskWhere: true) == .reattach)
         #expect(D.classify(reason: "host-shutdown", by: nil, canAskWhere: false) == .reattach)
         #expect(D.classify(reason: "disconnected-by", by: "Tim's iPad", canAskWhere: true)
-            == .heldForPerson(message: "Disconnected by Tim's iPad"))
+            == .heldForPerson(message: "Taken over by Tim's iPad"))
         #expect(D.classify(reason: "disconnected-by", by: nil, canAskWhere: true)
-            == .heldForPerson(message: "Disconnected from this terminal"))
+            == .heldForPerson(message: "Taken over on another device"))
         #expect(D.classify(reason: "superseded", by: nil, canAskWhere: true)
             == .heldForPerson(message: D.supersededMessage))
         // No reason: the stream ended. The Mac decides when it can be asked; otherwise it is the end.
@@ -219,7 +219,7 @@ import Testing
         defer { rig.session.stop() }
         try await rig.start()
         rig.detach(reason, by: ["device_name": "Tim's iPad"])
-        let line = reason == "disconnected-by" ? "Disconnected by Tim's iPad" : DaemonTerminalDetach.supersededMessage
+        let line = reason == "disconnected-by" ? "Taken over by Tim's iPad" : DaemonTerminalDetach.supersededMessage
         #expect(rig.session.connectionState == .disconnected(line: line))
         #expect(rig.states.last == .disconnected(line: line), "the page's toast was told: \(rig.states)")
         #expect(!rig.exited)

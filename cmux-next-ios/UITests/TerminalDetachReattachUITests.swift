@@ -6,7 +6,7 @@ import XCTest
 ///
 /// Now (``DaemonTerminalDetach``): `network`, `host-shutdown` and a stream end attach again by
 /// themselves ("Reconnecting to Demo Mac…" in the page's top toast); `disconnected-by` and
-/// `superseded` wait for the person ("Disconnected by Tim's iPad", "Opened in another view", with
+/// `superseded` wait for the person ("Taken over by Tim's iPad", "Opened in another view", with
 /// Retry); a terminal that exited says "Process exited". Nothing is written into the terminal
 /// (Aziz, 2026-12-17). Keys typed while detached reach the Mac after the reattach: the mock Mac's
 /// shell echoes them.
@@ -30,8 +30,8 @@ final class TerminalDetachReattachUITests: XCTestCase {
     @MainActor func testHostShutdownReattachesDark() throws { try reattaches("host-shutdown", "dark") }
     @MainActor func testStreamEndReattachesLight() throws { try reattaches("none", "light") }
     @MainActor func testStreamEndReattachesDark() throws { try reattaches("none", "dark") }
-    @MainActor func testDisconnectedByWaitsForRetryLight() throws { try waitsForRetry("disconnected-by@Tim's iPad", "Disconnected by Tim's iPad", "light") }
-    @MainActor func testDisconnectedByWaitsForRetryDark() throws { try waitsForRetry("disconnected-by@Tim's iPad", "Disconnected by Tim's iPad", "dark") }
+    @MainActor func testDisconnectedByWaitsForRetryLight() throws { try waitsForRetry("disconnected-by@Tim's iPad", "Taken over by Tim's iPad", "light") }
+    @MainActor func testDisconnectedByWaitsForRetryDark() throws { try waitsForRetry("disconnected-by@Tim's iPad", "Taken over by Tim's iPad", "dark") }
     @MainActor func testSupersededWaitsForRetryLight() throws { try waitsForRetry("superseded", "Opened in another view", "light") }
     @MainActor func testSupersededWaitsForRetryDark() throws { try waitsForRetry("superseded", "Opened in another view", "dark") }
     @MainActor func testTypedWhileDetachedIsSentLight() throws { try typedWhileDetached("light") }
