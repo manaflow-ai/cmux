@@ -1299,9 +1299,9 @@ struct UserBubble: View {
         .accessibilityIdentifier("chat.prompt.more")
     }
 
-    /// 80% of the column, at most 560 pt: on an unfolded foldable's wide screen 80% would
-    /// run a prompt's lines across most of it. The native row measures with the same rule.
-    nonisolated static func maxWidth(in column: CGFloat) -> CGFloat { min(column * 0.7, 560) }
+    /// The Mac chat bubble occupies 78% of its column, capped at 560 pt. Keep the same
+    /// proportion on the phone and the unfolded foldable so wrapping and truncation agree.
+    nonisolated static func maxWidth(in column: CGFloat) -> CGFloat { min(column * 0.78, 560) }
 }
 
 /// A hold on the bubble: its menu when it has one (the bubble lifts as the preview), else the

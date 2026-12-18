@@ -119,8 +119,8 @@ struct ChatNativeWidgets {
 
     // MARK: Prompt
 
-    /// `UserBubble`: body text with 4 pt line spacing in the bubble color, 16/11 pt padding,
-    /// radius 20, at most 80% of the column (`UserBubble.maxWidth`), on the trailing edge. Past
+    /// `UserBubble`: body text with the shared Mac line spacing and padding,
+    /// radius 16, at most 78% of the column (`UserBubble.maxWidth`), on the trailing edge. Past
     /// twenty lines it folds (`PromptFold`): those lines, the last faded, and Show more in the
     /// bubble's bottom; opened (`expanded`), all of it and Show less.
     private func prompt(_ prompt: String, id: String, expanded: Bool) -> Layout {
