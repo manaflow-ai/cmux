@@ -50,11 +50,13 @@ import Testing
         let task = Task { @MainActor in
             await live.relayColdOpen(session, on: oldLink, calls: [Self.call]) { _ in
                 started.continuation.yield(())
-                _ = await release.stream.first(where: { _ in true })
+                var iterator = release.stream.makeAsyncIterator()
+                _ = await iterator.next()
                 return Self.opened
             }
         }
-        _ = await started.stream.first(where: { _ in true })
+        var startedIterator = started.stream.makeAsyncIterator()
+        _ = await startedIterator.next()
 
         live.linkChanged(session, newLink)
         release.continuation.yield(())
@@ -84,11 +86,13 @@ import Testing
         let task = Task { @MainActor in
             await live.relayColdOpen(session, on: link, calls: [Self.call]) { _ in
                 started.continuation.yield(())
-                _ = await release.stream.first(where: { _ in true })
+                var iterator = release.stream.makeAsyncIterator()
+                _ = await iterator.next()
                 return Self.opened
             }
         }
-        _ = await started.stream.first(where: { _ in true })
+        var startedIterator = started.stream.makeAsyncIterator()
+        _ = await startedIterator.next()
 
         live.forgetMac("m1")
         release.continuation.yield(())
