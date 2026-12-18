@@ -97,31 +97,6 @@ import Testing
         #expect(closes.value == 1 && pages.value == 2 && terminals.value == 0, "its last tab closed: it closes, no composer")
     }
 
-    /// An old workspace this app never saw with a pane (its terminals did not survive the update, and no launch snapshot
-    /// showed them) is not a new one: the daemon lost its terminals, so it gets a terminal back, never the New Tab page (a
-    /// text box with a location bar) in its place. A workspace the daemon lost no terminal of still opens the page.
-    @Test func anOldWorkspaceWhoseTerminalsWereLostGetsATerminalNotTheNewTabPage() async throws {
-        typealias Fixture = EmptyWorkspaceRepairCostTests
-        let store = DaemonStore()
-        store.apply(snapshot: DaemonTree(workspaceRevision: 10, workspaces: [Fixture.workspace(1, panes: false), Fixture.workspace(2, panes: false)]))
-        let pages = Count(), terminals = Count()
-        let old = WorkspaceKey(rawValue: "ws-1")
-        let repair = EmptyWorkspaceRepair(store: store, create: { _ in terminals.value += 1; return nil }, close: { _ in },
-                                          cause: { $0 == old ? .terminalLost : .tabClosed }, canCreate: { true }, epoch: { 1 }, isLive: { true })
-        repair.createFirst = { _ in pages.value += 1; return nil }
-        await Fixture.settle { repair.visited >= 2 }
-        let workspace = { (n: Int) in store.workspaces.first { $0.key?.rawValue == "ws-\(n)" } }
-        let lost = try #require(workspace(1)), new = try #require(workspace(2))
-
-        repair.check(lost, opensFirstTab: true) { _ in }
-        await Fixture.settle { terminals.value + pages.value >= 1 }
-        #expect(terminals.value == 1 && pages.value == 0, "the old workspace got the New Tab page instead of its terminal")
-
-        repair.check(new, opensFirstTab: true) { _ in }
-        await Fixture.settle { terminals.value + pages.value >= 2 }
-        #expect(terminals.value == 1 && pages.value == 1, "a new empty workspace still opens the New Tab page")
-    }
-
     /// #17632: a workspace whose last tab closed stays in the sidebar when the
     /// daemon refuses the close once; the next change this repair sees closes
     /// it again instead of leaving it (or refilling it with a terminal).
