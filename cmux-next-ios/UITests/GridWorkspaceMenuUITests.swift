@@ -1,4 +1,3 @@
-import UIKit
 import XCTest
 
 /// The tab grid's More (the top-right ellipsis) has every action on the workspace as a whole
@@ -229,7 +228,8 @@ final class GridWorkspaceMenuUITests: XCTestCase {
         XCTAssertNotEqual(row(app, .unread).label, before, "the read mark's row after one tap")
     }
 
-    /// Copy Link puts the workspace's link on the pasteboard, as its row's Copy Workspace Link.
+    /// Copy Link puts the workspace's link on the pasteboard, as its row's Copy Workspace Link:
+    /// pasted into Rename…'s field (in the app, so no paste prompt), the field holds the link.
     @MainActor
     func testCopyLink() throws {
         let app = openGrid()
@@ -241,7 +241,19 @@ final class GridWorkspaceMenuUITests: XCTestCase {
         }
         copy.tap()
         pause(0.8)
-        XCTAssertTrue(UIPasteboard.general.string?.hasPrefix("cmux://workspace/") == true, "the workspace's link on the pasteboard")
+        openMore(app)
+        row(app, .rename).tap()
+        let alert = app.alerts["Rename Workspace"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5), "Rename Workspace's question\n\(app.debugDescription)")
+        let field = alert.textFields.firstMatch
+        field.press(forDuration: 1.2)
+        let paste = app.menuItems["Paste"].firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "the field's Paste\n\(app.debugDescription)")
+        paste.tap()
+        pause(0.5)
+        shot(app, "copy-link-pasted")
+        XCTAssertTrue((field.value as? String ?? "").contains("cmux://workspace/"), "the pasted link, read \(String(describing: field.value))")
+        alert.buttons["Cancel"].tap()
     }
 
     /// Pin pins, and the row is Unpin the next time the menu opens.

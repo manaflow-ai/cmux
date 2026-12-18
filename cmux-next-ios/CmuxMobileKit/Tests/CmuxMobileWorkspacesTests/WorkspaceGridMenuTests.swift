@@ -207,7 +207,7 @@ import UIKit
         #expect(menu[2].items.first?.title == "Rename…")
         #expect(menu[2].items.first?.accessibilityLabel == "Rename Workspace")
         #expect(menu[3].items.map(\.title) == ["Close All Tabs", "Close Workspace"])
-        #expect(menu[3].items.allSatisfy(\.isDestructive))
+        #expect(menu[3].items.map(\.isDestructive) == [true, true])
         #expect(menu.flatMap(\.items).contains { $0.title == "Pin" || $0.title == "Unpin" })
     }
 
