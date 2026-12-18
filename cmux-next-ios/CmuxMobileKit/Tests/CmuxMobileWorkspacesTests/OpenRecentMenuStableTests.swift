@@ -10,8 +10,8 @@ import UIKit
 /// cut in half momentarily with one half sliding up". The New Workspace menu (Open Recent ▸ the Mac's
 /// folders) was rebuilt each time an agent's work moved a folder up the Mac's recent order, which
 /// a Mac with agents at work does several times a second; a menu rebuilt while it is open re-lays
-/// out under the finger. Its folders are now read once, when the Mac's set of folders changes, not
-/// their order, so agents at work build it no more.
+/// out under the finger. The toolbar now takes a new model only when more than the folders' order
+/// changed (`WorkspacesToolbarReader`), so agents at work build the menu no more.
 @MainActor
 @Suite(.serialized) struct OpenRecentMenuStableTests {
     private func settle(_ seconds: TimeInterval = 0.4) {
