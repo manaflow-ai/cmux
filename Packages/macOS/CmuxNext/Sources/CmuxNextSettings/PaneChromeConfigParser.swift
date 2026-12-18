@@ -1,57 +1,28 @@
 public import CmuxNextDesign
 import CoreGraphics
 
-/// Parses the pane chrome keys under `layout` in cmux.json:
-/// `layout.panePadding` (points, 0 allowed), `layout.paneCornerRadius`
-/// (points, 0 allowed; panes and tabs), `layout.cornerPadding` (points, 0 to 12), `layout.paneSeparation` ("none", "dividers",
-/// "borders" or "cards"; unset follows the legacy `layout.paneBorder`),
-/// `layout.paneBorder` ("subtle" or "none"),
-/// `layout.paneBorderColor` ("#RRGGBB" or "#RRGGBBAA"; unset follows the
-/// Ghostty theme) and `layout.paneBorderWidth` (points, 0.5 to 4; unset is
-/// one device pixel). A bad value is skipped with a diagnostic and falls
-/// back to the default. The ranges and paths are generated from
-/// schemas/settings/source/appearance.json.
+/// Parses the pane chrome keys under `layout` in cmux.json through Rust (`layout.pane_chrome`,
+/// cmux-tui/crates/cmux-config/src/app_ops/layout/chrome.rs, with its tests): `panePadding`,
+/// `paneCornerRadius`, `cornerPadding`, `paneSeparation`, `paneBorder`, `paneBorderColor` and
+/// `paneBorderWidth`, their ranges and diagnostics. A bad value is skipped with a diagnostic and
+/// falls back to the default.
 enum PaneChromeConfigParser {
     static func parse(_ root: JSONValue) -> (overrides: PaneChromeOverrides, diagnostics: [SettingsDiagnostic]) {
-        var overrides = PaneChromeOverrides()
-        var diagnostics: [SettingsDiagnostic] = []
-        guard let layout = root["layout"] else { return (overrides, diagnostics) }
-        guard case .object(let members) = layout else {
-            diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "layout", message: "expected an object"))
-            return (overrides, diagnostics)
+        let reply = SettingsRust.answer("layout.pane_chrome", ["root": root.keeping([["layout"]])])
+        let diagnostics = (reply["diagnostics"]?.arrayValue ?? []).compactMap(SettingsDiagnostic.init(layout:))
+        let members = reply["overrides"]
+        let points = { (key: String) in members?[key]?.doubleValue.map { CGFloat($0) } }
+        let borderColor = members?["borderColor"].flatMap { color -> ThemeRGB? in
+            guard let red = color["red"]?.doubleValue, let green = color["green"]?.doubleValue,
+                  let blue = color["blue"]?.doubleValue, let alpha = color["alpha"]?.doubleValue else { return nil }
+            return ThemeRGB(red: red, green: green, blue: blue, alpha: alpha)
         }
-        overrides.padding = points(members["panePadding"], path: "layout.panePadding",
-                                   range: panePaddingRange, diagnostics: &diagnostics)
-        overrides.cornerRadius = points(members["paneCornerRadius"], path: "layout.paneCornerRadius",
-                                        range: paneCornerRadiusRange, diagnostics: &diagnostics)
-        overrides.cornerPadding = points(members["cornerPadding"], path: "layout.cornerPadding",
-                                         range: cornerPaddingRange, diagnostics: &diagnostics)
-        if let value = members["paneBorder"] {
-            if let text = value.stringValue, let style = PaneBorderStyle(rawValue: text) {
-                overrides.border = style
-            } else {
-                let choices = PaneBorderStyle.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: " or ")
-                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "layout.paneBorder", message: "expected \(choices)"))
-            }
-        }
-        if let value = members["paneSeparation"] {
-            if let text = value.stringValue, let separation = PaneSeparation(rawValue: text) {
-                overrides.separation = separation
-            } else {
-                let choices = PaneSeparation.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")
-                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "layout.paneSeparation", message: "expected one of \(choices)"))
-            }
-        }
-        overrides.borderWidth = points(members["paneBorderWidth"], path: "layout.paneBorderWidth",
-                                       range: paneBorderWidthRange, diagnostics: &diagnostics)
-        if let value = members["paneBorderColor"] {
-            if let color = value.stringValue.flatMap(color(hex:)) {
-                overrides.borderColor = color
-            } else {
-                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "layout.paneBorderColor",
-                                                      message: "expected \"#RRGGBB\" or \"#RRGGBBAA\""))
-            }
-        }
+        let overrides = PaneChromeOverrides(
+            padding: points("padding"), cornerRadius: points("cornerRadius"), cornerPadding: points("cornerPadding"),
+            border: members?["border"]?.stringValue.flatMap(PaneBorderStyle.init(rawValue:)), borderColor: borderColor,
+            borderWidth: points("borderWidth"),
+            separation: members?["separation"]?.stringValue.flatMap(PaneSeparation.init(rawValue:))
+        )
         return (overrides, diagnostics)
     }
 
@@ -61,21 +32,5 @@ enum PaneChromeConfigParser {
         guard digits.count == 6 || digits.count == 8, let value = UInt32(digits, radix: 16) else { return nil }
         guard digits.count == 8 else { return ThemeRGB(hex: value) }
         return ThemeRGB(hex: value >> 8, alpha: Double(value & 0xFF) / 255)
-    }
-
-    private static func points(_ value: JSONValue?, path: String, range: ClosedRange<Double>,
-                               diagnostics: inout [SettingsDiagnostic]) -> CGFloat? {
-        guard let value else { return nil }
-        guard let number = value.doubleValue, number.isFinite else {
-            diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: path, message: "expected a number of points"))
-            return nil
-        }
-        if !range.contains(number) {
-            diagnostics.append(SettingsDiagnostic(
-                kind: .invalidValue, path: path,
-                message: "clamped to \(Int(range.lowerBound))...\(Int(range.upperBound)) points"
-            ))
-        }
-        return CGFloat(min(max(number, range.lowerBound), range.upperBound))
     }
 }
