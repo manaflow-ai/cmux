@@ -755,7 +755,7 @@ async fn forward_inner(
                     &[crate::hub::presence::PEER_FEATURE],
                 ));
             }
-            return Err(crate::author::approval_unsupported(&peer));
+            return Err(crate::author::approval_unsupported(&peer.name, peer.remote_build()));
         }
         // So do a message's attachments, under their caps (`attach.rs`).
         if m == method::SESSION_PROMPT

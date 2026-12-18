@@ -385,7 +385,15 @@ pub fn interactive(registry: Option<&Value>, name: &str) -> bool {
 /// registry's role for a person's own apps (`leo-apps`, "Runs Leo-only apps"). False without a
 /// registry or for a machine it does not list.
 pub fn personal(registry: Option<&Value>, name: &str) -> bool {
-    interactive(registry, name) || machine(registry, name).is_some_and(|m| has_role(m, "leo-apps"))
+    interactive(registry, name)
+        || machine(registry, name).is_some_and(|m| {
+            has_role(m, "leo-apps")
+                // A registry entry marked `placement: "owner-only"` takes only its own sessions,
+                // so no other machine's create is placed on it.
+                || m.get("placement").and_then(Value::as_str) == Some("owner-only")
+                // A registry entry with `lanes.auto_place: false` opts out of automatic picks.
+                || m.pointer("/lanes/auto_place").and_then(Value::as_bool) == Some(false)
+        })
 }
 
 /// Why a move's `--machine auto` never picks `name` (by name or alias), from the registry:

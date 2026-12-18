@@ -375,21 +375,5 @@ fn default_focus_for_user_open(
     if !interactive {
         return false;
     }
-    [
-        "CODEX_CI",
-        "CODEX_THREAD_ID",
-        "CODEX_SESSION_ID",
-        "CODEX_SANDBOX",
-        "CODEX_MANAGED_BY_BUN",
-        "CLAUDECODE",
-        "CLAUDE_CODE",
-        "CLAUDE_CODE_ENTRYPOINT",
-        "CLAUDE_CODE_SESSION_ID",
-        "OPENCODE",
-        "OPENCODE_PORT",
-        "OPENCODE_SESSION_ID",
-        "AI_AGENT",
-    ]
-    .iter()
-    .all(|key| environment.get(*key).is_none_or(|value| value.trim().is_empty()))
+    super::agent_claim::agent_claim(|key| environment.get(key).cloned()).is_none()
 }

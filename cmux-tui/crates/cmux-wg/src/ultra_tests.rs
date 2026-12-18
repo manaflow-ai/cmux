@@ -990,6 +990,26 @@ fn keystrokes_between_a_transfers_datagrams_keep_their_two_parities_each() {
     assert_eq!(small, 300, "a hundred keystrokes and two parities each");
 }
 
+/// On the pair every "still on" line of a 75 s upload read `resent=0 lost=0 gaps=0`: those
+/// were constants, a turn being the only thing that carried counts. The tunnel now counts
+/// what each pass of Auto read, so a host can say what happened between two turns, and
+/// which connection the delay window holds.
+#[test]
+fn what_auto_reads_between_turns_is_counted_for_the_watch() {
+    let (ultra, _) = repairing();
+    let watch = RepairWatch::new(&ultra.counters);
+    ultra.note_auto(true, LossSample::default(), 1);
+    ultra.note_pass(LossSample { lost: 1, gaps: 2, ..LossSample::default() }, 3, 0, None);
+    ultra.note_pass(LossSample::default(), 2, 4, Some((4800, 3600, 40)));
+    let stats = watch.stats().expect("the tunnel lives");
+    assert_eq!((stats.resent, stats.taken_back, stats.lost, stats.gaps), (5, 4, 1, 2));
+    assert_eq!((stats.held_window, stats.held_flight, stats.held_queued), (4800, 3600, 40));
+    ultra.note_pass(LossSample::default(), 0, 0, None);
+    let stats = watch.stats().expect("the tunnel lives");
+    assert_eq!((stats.held_window, stats.held_queued), (0, 0), "nothing is held any more");
+    assert_eq!(stats.resent, 5, "and the counts stay");
+}
+
 fn data_of(counter: u64, len: usize) -> Vec<u8> {
     data([3, 3, 3, 3], counter, len, 1)
 }

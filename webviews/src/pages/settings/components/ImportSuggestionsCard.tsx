@@ -6,6 +6,7 @@ import { parseImportCards, type ImportCardButton, type ImportCardData } from "..
 import { deepEqual, useSettingsSelector, useStore } from "../context";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 import { EmptyCallout } from "./EmptyCallout";
+import { t } from "../strings";
 
 const SYNCED_KINDS = new Set(["claudeCode", "codex", "ghostty"]);
 const CHAT_HISTORY_KINDS = new Set(["claudeCode", "codex"]);
@@ -161,6 +162,8 @@ function groupImportCards(cards: ImportCardData[]): ImportSectionGroup[] {
   const requests: ImportCardData[] = [];
   const browsers: ImportCardData[] = [];
   const workspaces: ImportCardData[] = [];
+  // Other cmux builds on this Mac (`cmux import`): Import adds only; Replace Differing… asks natively first.
+  const installs: ImportCardData[] = [];
   const synced: ImportCardData[] = [];
 
   for (const card of cards) {
@@ -168,6 +171,8 @@ function groupImportCards(cards: ImportCardData[]): ImportSectionGroup[] {
       requests.push(card);
     } else if (SYNCED_KINDS.has(card.kind)) {
       synced.push(card);
+    } else if (card.kind === "cmuxInstall") {
+      installs.push(card);
     } else if (card.kind === "browser") {
       browsers.push(card);
     } else {
@@ -188,6 +193,14 @@ function groupImportCards(cards: ImportCardData[]): ImportSectionGroup[] {
       id: "workspaces",
       title: hasThemes ? "Workspaces & Themes" : "Workspaces",
       cards: workspaces,
+    });
+  }
+  if (installs.length > 0) {
+    groups.push({
+      id: "installs",
+      title: t("settingsPage.import.installs.title"),
+      description: t("settingsPage.import.installs.description"),
+      cards: installs,
     });
   }
   if (synced.length > 0) {

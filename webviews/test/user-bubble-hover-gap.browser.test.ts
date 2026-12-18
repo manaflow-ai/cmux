@@ -67,7 +67,9 @@ await requireBrowserLane("user-bubble-hover-gap.browser.test.ts", async () => {
         const user = users.find((u) => u.querySelector(".cv-user__bubble")?.textContent?.trim() === promptText);
         if (!user) return { found: false, hovered: false, opacity: 0, btnOpacity: 0, hit: "" };
         const actions = user.querySelector<HTMLElement>(".cv-user__actions")!;
-        const copySlot = actions.querySelector<HTMLElement>(".cv-message-footer-row > :not(.cv-user__time)") ?? actions.querySelector<HTMLElement>(".cv-iconbtn")!;
+        const copySlot =
+          actions.querySelector<HTMLElement>(".cv-message-footer-row > :not(.cv-user__time)") ??
+          actions.querySelector<HTMLElement>(".cv-iconbtn")!;
         const hit = document.elementFromPoint(x, y);
         return {
           found: true,
@@ -141,7 +143,10 @@ await requireBrowserLane("user-bubble-hover-gap.browser.test.ts", async () => {
 
       // 3. Under data-transcript-timestamps="always", buttons still honor the 200ms hover grace on slip.
       await page.evaluate(() => document.documentElement.setAttribute("data-transcript-timestamps", "always"));
-      const wideUser = page.locator(".cv-user").filter({ hasText: "What is wrong with shrinking the buttons?" }).first();
+      const wideUser = page
+        .locator(".cv-user")
+        .filter({ hasText: "What is wrong with shrinking the buttons?" })
+        .first();
       await wideUser.scrollIntoViewIfNeeded();
       const bBox = (await wideUser.locator(".cv-user__bubble").first().boundingBox())!;
       const aBox = (await wideUser.locator(".cv-user__actions").first().boundingBox())!;

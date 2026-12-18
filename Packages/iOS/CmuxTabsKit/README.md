@@ -31,7 +31,11 @@ transport or models.
   forward lists the history.
 - **Tab grid.** Two columns of cards with a title row and close button. Cards
   reflow when you close a tab. The bottom bar has (+), a tab count and Done,
-  and there is a "Close All Tabs" menu.
+  and there is a "Close All Tabs" menu (More, top right). `overviewMenu()`
+  adds your own sections under it: actions for what the tabs belong to (a
+  window, a workspace). A section with a `title` gets a header, and a row
+  can carry a longer `accessibilityLabel` than its title. A host bar that
+  draws More itself shows the same sections with `TabsKitMenuRows`.
 - **Zoom transition.** The page shrinks into its card and grows back out.
   It is one interruptible spring: a second tap reverses it mid-flight, and a
   pinch can grab it. Before zooming in, the grid scrolls so the card is fully
@@ -43,6 +47,19 @@ transport or models.
   `showStaticCard(for:)` after pausing the content on its last frame and
   putting that frame in its card; `resumeLiveContent(_:)` restarts it when
   the grid is left, so the zoom still starts from the same pixels.
+  A card opened from the grid whose live page is not mounted (any card but
+  the tab the grid was opened from) zooms as its card, the way Safari grows a
+  tab's snapshot: the tap's frame builds no page and takes none down, so the
+  zoom moves at once. When it lands, your `content(for:)` is built under the
+  card and the card dissolves into it in 90 ms (`LandingPage`). The page the
+  grid was opened from stays mounted, unseen, until then; a zoom turned back
+  to the grid keeps both as they are. `overviewLeavingChanged(_:)` says when
+  a zoom heads from the grid to a page (and when it is turned back): let go
+  there of what a page holds still for the grid, as Safari shows the live
+  page again within 100 ms of the zoom's start. A card tapped while the grid
+  is still arriving opens when the page it leaves is on its card (within 2 pt,
+  about 0.27 s after the zoom out starts moving), not after the curve's
+  settling tail (`TabZoomDriver.endOnArrival`).
   `overviewVisibilityChanged(_:)` and `overviewScrollingChanged(_:)` tell
   you when to stop or hold card updates, and `overviewIdleChanged(_:)` when
   the grid rests (settled, not scrolling): the time to draw a costly card
@@ -93,8 +110,17 @@ transport or models.
   Tabs, Close Tab and, after a separator, Close Other Tabs. With
   `supportsPinning`, pinned tabs (`pinnedTabIDs`, listed first in `tabs`)
   sit as capsules above the grid and `setPinned(_:_:)` pins or unpins.
-  Select Tabs puts checkmarks on the cards and the bar offers Close (Close N
-  Tabs), Pin N Tabs, Copy N Links (`links(for:)`) and Done. With
+  Select Tabs takes the grid's top row: Close (Close N Tabs) and, for a
+  source with rows for it, More (Pin N Tabs, Copy N Links from
+  `links(for:)`) on the leading side, the count as the row's title ("Select
+  Tabs", "3 Selected"; on iPad the bottom bar's label has it) and Done. The row is one layout (`SelectBarLayout`):
+  each part has its own span, the title truncates, and no two overlap at any
+  width or text size. Draw nothing of yours in that row meanwhile
+  (`overviewSelectingChanged(_:)`). Every card, the open tab's too, has one
+  mark in its top trailing corner (an empty ring, or a filled check with an
+  outline round the card, in `theme.colors.selectionFill`, the accent by
+  default) and no close button; a tap anywhere on a card toggles it, and
+  VoiceOver reads Selected or Not Selected on each. With
   `supportsReordering`, dragging from the lifted card moves it to another
   slot (`moveTab(_:to:)`). The swipe and the menu share one UIKit view, so a
   swipe past the slop moves at once and never opens the menu.
@@ -109,7 +135,9 @@ transport or models.
   opens the grid, the page following the finger. A swipe never triggers the
   button it started on.
 - **Status bar.** The style follows each tab's `statusBarStyle`.
-- **Reduce Motion.** Spatial animations become short crossfades.
+- **Reduce Motion.** Spatial animations become short crossfades. The tab
+  zoom is Safari's: no flight, the screen dissolves between the page and the
+  grid in 100 ms (`ScreenDissolve`).
 
 ## Install
 
@@ -190,6 +218,7 @@ to it: the view re-renders from whatever it reads.
 | `goBack`, `goForward`, `navigate`, `reloadOrStop` | no | Toolbar actions. |
 | `providesHistoryMenus`, `history(_:for:)`, `goToHistoryItem` | no | Long-press menus on back and forward. |
 | `pageMenu(for:)` | no | Page menu groups made of `TabsKitMenuItem`s. |
+| `overviewMenu()` | no | Your sections (`TabsKitMenuSection`) of the grid's More menu, under "Close All Tabs". A section's `title` is its header; a `TabsKitMenuItem` with `children` opens as a submenu. |
 
 ### Describing a tab
 

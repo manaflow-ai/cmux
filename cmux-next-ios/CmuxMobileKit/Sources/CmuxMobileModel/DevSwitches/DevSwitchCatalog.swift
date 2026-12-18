@@ -70,5 +70,7 @@ extension DevSwitches {
         .chatStackStill,
         .composeIcons,
         .composeGlyphs,
+        .tabsWorkspacesIcon,
+        .tabsChiefMark,
     ]
 }

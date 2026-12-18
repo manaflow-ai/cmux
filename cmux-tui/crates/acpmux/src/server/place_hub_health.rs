@@ -155,11 +155,14 @@ async fn ask_through(
             None
         }
     };
-    cache.lock().unwrap_or_else(|e| e.into_inner()).answered(
+    let changed = cache.lock().unwrap_or_else(|e| e.into_inner()).answered(
         &host,
         reading,
         crate::store::now_ms(),
     );
+    if changed {
+        crate::peer_health::changes().notify_waiters();
+    }
 }
 
 /// Ask `hosts` again each minute while a placement wants readings (`HubHealth::wanted`).

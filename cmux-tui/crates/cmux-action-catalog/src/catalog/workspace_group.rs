@@ -9,6 +9,9 @@ const GROUP: &str = "WorkspaceGroupActionCatalog";
 
 #[rustfmt::skip]
 pub static ACTIONS: &[Action] = &[
+    // A person's run with no workspace named (the key, the File menu, the sidebar's + and background menus) makes
+    // an empty group, as classic cmux's New Workspace Group and New Empty Workspace Group did; a named workspace
+    // (a row's menu, `--workspace`, automation's shown workspace) joins it (WorkspaceGroupHandlers.newWorkspaceGroup).
     Action {
         id: "newWorkspaceGroup",
         group: GROUP,
@@ -18,7 +21,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "folder.badge.plus",
         surfaces: KEYBOARD | MENU | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarNew", "create", 4)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarNew", "create", 4), Placement::at("sidebarBackground", "create", 0)], ..SurfacePlan::DEFAULT },
         arguments: &[args::NAME.optional()],
         targets: &["workspace"],
         cli_name: "workspace-group create",

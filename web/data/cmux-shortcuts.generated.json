@@ -2043,27 +2043,7 @@
         {
           "id": "openFolder",
           "title": {
-            "en": "Open Folder…",
-            "ar": "فتح مجلد…",
-            "bs": "Otvori folder…",
-            "da": "Åbn mappe…",
-            "de": "Ordner öffnen …",
-            "es": "Abrir carpeta…",
-            "fr": "Ouvrir un dossier…",
-            "it": "Apri cartella…",
-            "ja": "フォルダを開く…",
-            "km": "បើកថត…",
-            "ko": "폴더 열기…",
-            "no": "Åpne mappe …",
-            "pl": "Otwórz folder…",
-            "pt-BR": "Abrir Pasta…",
-            "ru": "Открыть папку…",
-            "th": "เปิดโฟลเดอร์…",
-            "tr": "Klasör Aç…",
-            "uk": "Відкрити теку…",
-            "vi": "Mở thư mục…",
-            "zh-CN": "打开文件夹…",
-            "zh-TW": "開啟資料夾…"
+            "en": "Open Folder…"
           },
           "shortcut": {
             "key": "o",

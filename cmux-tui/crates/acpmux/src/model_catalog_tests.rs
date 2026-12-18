@@ -131,7 +131,10 @@ fn a_name_two_ids_share_is_ambiguous_and_names_both() {
 #[test]
 fn a_family_word_goes_to_its_newest_model() {
     let x = codex();
-    for name in ["astra", "Astra", "Astra 6.2", "astra-6.2", "astra6.2", "codex/astra"] {
+    for name in ["astra", "Astra", "codex/astra", "Astra 6.3"] {
+        assert_eq!(canon(&x, name), "gpt-6.3-astra", "{name}");
+    }
+    for name in ["Astra 6.2", "astra-6.2", "astra6.2"] {
         assert_eq!(canon(&x, name), "gpt-6.2-astra", "{name}");
     }
     for name in ["sol", "Sol 6.2", "sol-6.2"] {

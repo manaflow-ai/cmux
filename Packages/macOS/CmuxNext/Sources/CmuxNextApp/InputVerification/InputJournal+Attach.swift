@@ -16,28 +16,19 @@ extension InputJournal {
                                                   droppedBytes: machine.droppedInputBytes)
             switch event {
             case .start: record.event = "start"
-            case .opened(let ref, let attempt):
-                record.event = "opened"
-                record.link = Self.linkID(ref.link)
-                record.attempt = attempt
+            case .opened(let ref, let attempt): (record.event, record.link, record.attempt) = ("opened", Self.linkID(ref.link), attempt)
             case .openFailed, .openRefused:
                 (record.event, record.attempt) = (event.openEnd?.name ?? "", event.openEnd?.attempt)
-            case .replayDelivered(let ref):
-                record.event = "replay"
-                record.link = Self.linkID(ref.link)
-            case .input(let data):
-                record.event = "input"
-                record.bytes = data.count
+            case .replayDelivered(let ref): (record.event, record.link) = ("replay", Self.linkID(ref.link))
+            case .sustained(let ref): (record.event, record.link) = ("sustained", Self.linkID(ref.link))
+            case .input(let data): (record.event, record.bytes) = ("input", data.count)
             case .resize(let size): record.event = "resize:\(size.cols)x\(size.rows)"
             case .visibility(let visible): record.event = visible ? "visible" : "hidden"
             case .focused: record.event = "focused"
             case .takeOver(let setLatest): record.event = setLatest ? "takeOver:latest" : "takeOver"
-            case .gridAnnounced(let ref, let size):
-                record.event = "grid:\(size.cols)x\(size.rows)"
-                record.link = Self.linkID(ref.link)
+            case .gridAnnounced(let ref, let size): (record.event, record.link) = ("grid:\(size.cols)x\(size.rows)", Self.linkID(ref.link))
             case .ended(let ref, let reason):
-                record.event = "ended:\(reason == .overflow ? "overflow" : "other")"
-                record.link = Self.linkID(ref.link)
+                (record.event, record.link) = ("ended:\(reason == .overflow ? "overflow" : "other")", Self.linkID(ref.link))
             case .reconnect: record.event = "reconnect"
             case .processExited: record.event = "processExited"
             case .processRevived: record.event = "processRevived"

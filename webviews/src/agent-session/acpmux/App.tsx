@@ -184,6 +184,7 @@ import {
 import { holdNewTabAttachments } from "./newtab/remoteAttachmentDraft";
 import { startNewTabTransition } from "./newtab/startTransition";
 import { useNewTabViewShown } from "./newtab/viewShown";
+import { shouldShowNewTab } from "./newTabVisibility";
 import { PendingPaneDraw } from "./paneSnapshotLane";
 import {
   chatFolders,
@@ -288,7 +289,7 @@ import { SecretCard } from "./SecretCard";
 import { ToolCards } from "./toolCards/ToolCards";
 import { type UploadCancelled, type UploadProgressReport, uploadToMachine } from "./cloudUploads";
 import { droppedPaths } from "./composer/intakeFiles";
-import { pushedDropPaths, uploadDropped } from "./composer/dropPush";
+import { pushedDropPaths, pushedPastePaths, uploadDropped } from "./composer/dropPush";
 import { useToolCards } from "./toolCards/toolCardStore";
 import { useComputerUsePreview, useComputerUsePreviewRoom } from "./computerUse/computerUsePreview";
 import {
@@ -417,9 +418,9 @@ import { setQuoteReplySink } from "./conversation/selectionReplyModel";
 import { agentTone, agentTones, pinAgentTone } from "./subagents/agentTones";
 import { useSummaryCard, useSummaryColumn } from "./summary/cardState";
 import { chatHasSummaryContent } from "./summary/summaryContent";
-import { createWorkflowAdapter, workflowDetailRequest, type WorkflowDetailRequest } from "./summary/foldWorkflows";
-import { workflowPaneId, workflowPaneRequest } from "./summary/workflowTranscript";
-import { useWorkflowTranscript } from "./summary/useWorkflowTranscript";
+import { createWorkflowAdapter, workflowDetailRequest } from "./summary/foldWorkflows";
+import { workflowPaneId, workflowPaneRequest, type SubagentTranscriptRequest } from "./summary/workflowTranscript";
+import { useSubagentTranscript, useWorkflowTranscript } from "./summary/useWorkflowTranscript";
 import { SubagentViewCorner } from "./subagents/SubagentViewCorner";
 import { releaseReaderScroll, useHeldWhileScrolling } from "./summary/heldWhileScrolling";
 import type { WorkflowAgent, WorkflowSummary } from "./summary/workflow";
@@ -762,7 +763,7 @@ import { newTabPaintReady, pageShowsWhatItIs } from "./firstPaint";
 import { ShellRuns } from "./shell/shellRuns";
 import { answerBlock, restartOwner, restartReaches } from "./subagents/restart";
 import { bridgedWatch } from "./watchBannerModel";
-import { type SubagentRows, runningGroups, subagentsIn } from "./subagents/subagentRows";
+import { type SubagentRows, runningGroups, subagentFooter, subagentsIn } from "./subagents/subagentRows";
 import { foldOwnLog, subagentPaneView, useOwnLog, needsOwnLog, type OwnLogRecord } from "./subagents/subagentOwnLog";
 import { keptPaneSubagent, paneSubagentShowsUnder } from "./subagents/subagentPaneKeep";
 import { lastReply as lastSubagentReply, SubagentReplyContext } from "./subagents/wholeReport";
@@ -2757,7 +2758,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (kind: DroppedKind, files: File[], gestureAt?: number) =>
       kind === "drop"
         ? pushedDropPaths(files, () => droppedPaths(kind, files, callNative, gestureAt))
-        : droppedPaths(kind, files, callNative, gestureAt),
+        : kind === "paste"
+          ? pushedPastePaths(files, () => droppedPaths(kind, files, callNative, gestureAt))
+          : droppedPaths(kind, files, callNative, gestureAt),
     [],
   );
   const searchFiles = useCallback<FileSearchSource>(
@@ -2948,7 +2951,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [workflows, workflowRequest],
   );
   const readWorkflowAgent = useCallback(
-    (request: WorkflowDetailRequest & { before?: number; after?: number }) =>
+    (request: SubagentTranscriptRequest & { before?: number; after?: number }) =>
       // l10n-allow: internal transport error; the transcript surface renders its own localized state.
       directClient.current?.readWorkflowAgent(request) ?? Promise.reject(new Error("Not connected")),
     [],
@@ -2999,22 +3002,79 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       ),
     [readSubagentLog, shownSessionId, subagentHarness],
   );
+  const selectedSubagent = subagentView ? freshAgents.find((agent) => agent.id === subagentView) : undefined;
+  const chatFamilyOrHarness = (
+    snapshot.summary?.family ??
+    snapshot.summary?.harness ??
+    snapshot.summary?.sessionStart?.harness ??
+    listedSession?.harness ??
+    ""
+  ).toLowerCase();
+  const isAntigravityChat =
+    chatFamilyOrHarness === "antigravity" ||
+    chatFamilyOrHarness === "agy" ||
+    chatFamilyOrHarness.startsWith("antigravity-") ||
+    chatFamilyOrHarness.startsWith("antigravity_") ||
+    chatFamilyOrHarness.startsWith("agy-") ||
+    chatFamilyOrHarness.startsWith("agy_");
+  const subagentPullsTranscript = Boolean(
+    subagentView &&
+    !workflowRequest &&
+    isAntigravityChat &&
+    selectedSubagent &&
+    selectedSubagent.kind !== "workflow" &&
+    selectedSubagent.agentId &&
+    !snapshot.subagentViews?.[subagentView]?.length,
+  );
+  const awaitingAntigravityAgentId = Boolean(
+    subagentView &&
+    !workflowRequest &&
+    isAntigravityChat &&
+    selectedSubagent &&
+    selectedSubagent.kind !== "workflow" &&
+    selectedSubagent.state === "running" &&
+    !selectedSubagent.agentId &&
+    !snapshot.subagentViews?.[subagentView]?.length,
+  );
+  const subagentTranscript = useSubagentTranscript(
+    subagentPullsTranscript ? subagentView : undefined,
+    shownSessionId,
+    subagentPullsTranscript ? selectedSubagent?.agentId : undefined,
+    selectedSubagent,
+    readWorkflowAgent,
+    snapshot.connection,
+  );
+  const pulledTranscript = workflowTranscript.rows
+    ? workflowTranscript
+    : subagentTranscript.rows
+      ? subagentTranscript
+      : undefined;
   // The background tasks panel's drill-in reads a subagent's records by the same rule.
   const backgroundOwnLogReads = useMemo(
     () => ({
       chat: { session: shownSessionId, harness: subagentHarness },
       read: readSubagentLog,
       connected,
+      ...(isAntigravityChat ? { readTranscript: readWorkflowAgent, connection: snapshot.connection } : {}),
     }),
-    [shownSessionId, subagentHarness, readSubagentLog, connected],
+    [
+      shownSessionId,
+      subagentHarness,
+      readSubagentLog,
+      connected,
+      isAntigravityChat,
+      readWorkflowAgent,
+      snapshot.connection,
+    ],
   );
   const { log: ownLogged, loading: ownLoading } = useOwnLog(
-    subagentView && !workflowRequest && subagentReadsOwnLog ? subagentView : undefined,
+    subagentView && !workflowRequest && !subagentPullsTranscript && !awaitingAntigravityAgentId && subagentReadsOwnLog
+      ? subagentView
+      : undefined,
     { session: shownSessionId, harness: snapshot.summary?.harness },
     readSubagentLog,
     connected,
   );
-  const selectedSubagent = subagentView ? freshAgents.find((agent) => agent.id === subagentView) : undefined;
   const childThoughts =
     selectedSubagent && (selectedSubagent.harness || selectedSubagent.model || selectedSubagent.spawnModel)
       ? showsThoughts(chatDetail, {
@@ -3027,7 +3087,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         })
       : chatThoughts;
   const childRows = useMemo(() => {
-    if (workflowTranscript.rows) return workflowTranscript.rows;
+    if (pulledTranscript?.rows) {
+      if (!workflowRequest && selectedSubagent && pulledTranscript.rows.length > 0) {
+        const footer = subagentFooter(selectedSubagent, pulledTranscript.rows);
+        return footer ? [...pulledTranscript.rows, footer] : pulledTranscript.rows;
+      }
+      return pulledTranscript.rows;
+    }
+    if (awaitingAntigravityAgentId) return [];
     if (!subagentView) return undefined;
     const chat = { rows: snapshot.rows, views: snapshot.subagentViews };
     const own = { log: ownLogged, loading: ownLoading };
@@ -3040,7 +3107,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     ownLogged,
     ownLoading,
     workflowLabsEnabled,
-    workflowTranscript.rows,
+    pulledTranscript?.rows,
+    workflowRequest,
+    selectedSubagent,
+    awaitingAntigravityAgentId,
   ]);
   // The changes card names the branch under the Transcript Work Log (turnChanges/sessionRows.ts).
   useEffect(() => setSessionBranch(snapshot.summary?.branch), [snapshot.summary?.branch]);
@@ -4037,10 +4107,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // chat's page.
   const scopedRows = useMemo(() => {
     if (shownSubagent === undefined) return undefined;
+    const fromPulled = shownSubagent === subagentView ? subagentTranscript.rows : undefined;
+    if (fromPulled?.length) return fromPulled;
     const fromChat = snapshot.subagentViews?.[shownSubagent];
     const fromOwn = shownSubagent === subagentView ? ownLogged?.views[shownSubagent] : undefined;
     return (fromOwn?.length ?? 0) > (fromChat?.length ?? 0) ? fromOwn : fromChat;
-  }, [shownSubagent, snapshot.subagentViews, subagentView, ownLogged]);
+  }, [shownSubagent, snapshot.subagentViews, subagentView, ownLogged, subagentTranscript.rows]);
   // Background tasks stays windowed and streams older finished pages on demand so opening it with
   // tens of thousands of finished commands never drains the whole process table over IPC.
   const wholeProcessList = (sessionInfoOn && sessionInfoOpened) || (!sessionInfoOn && summaryCard.shown);
@@ -10682,18 +10754,24 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const renameFromTitle = quick ? undefined : held("title.rename", () => runHeaderAction(HEADER_ACTIONS.rename));
   // Before the handshake the New Tab frame shows (cx-0rpl.10), unless the host failed: then the
   // chat view's error card with Retry shows.
-  const showNewTab =
-    newTab !== undefined &&
+  const showNewTab = shouldShowNewTab({
+    hasNewTab: newTab !== undefined,
     // The tab's Sandboxed result shows in the chat view (SandboxRunView), as does a draft a Sandboxed
     // refusal moved from the New Tab page to the composer (going back would remount the page without it).
     // An unreadable host leaves the page and its draft alone: Sandboxed isn't offered until a read
     // answers, and the chat view offers Check again.
-    sandboxView === undefined &&
-    !sandboxDraftMoved &&
-    cloudLeftPage !== newTabGeneration &&
-    (newTabStartPage === newTabGeneration ||
-      ((sessionSelection?.state === "pending" || !snapshot.sessionId) && snapshot.rows.length === 0)) &&
-    (handshaken || hostError === undefined);
+    hasSandboxView: sandboxView !== undefined,
+    sandboxDraftMoved,
+    cloudLeftPage,
+    newTabGeneration,
+    newTabStartPage,
+    sessionSelectionState: sessionSelection?.state,
+    sessionId: snapshot.sessionId,
+    rowCount: snapshot.rows.length,
+    deferredSwitch: switchView.intent?.shown === false,
+    handshaken,
+    hostError,
+  });
   useNewTabViewShown(showNewTab);
   // If `#nt-boot` was shown at parse time but this page ended up rendering a chat, host error,
   // history view, or classic template instead of minimal `NewTabScreen`, dismiss `#nt-boot` so it
@@ -10784,7 +10862,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   });
   /// The classic page has no Where menu: New Cloud Chat leaves it for the chat composer (as a Cloud
   /// send does, `cloudLeftPage`), which then picks Cloud.
-  const newTabWithoutCloud = showNewTab && !newTab.history && shownTemplate(newTab) === "classic";
+  const newTabWithoutCloud =
+    showNewTab && newTab !== undefined && !newTab.history && shownTemplate(newTab) === "classic";
   useEffect(() => {
     if (!cloudPickPending) return;
     if (newTabWithoutCloud && sandboxOffered && !onOtherMachine) return setCloudLeftPage(newTabGeneration);
@@ -11785,30 +11864,30 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                         : shownSessionId
                                                                     }
                                                                     canLoadOlder={
-                                                                      workflowTranscript.rows
-                                                                        ? workflowTranscript.canLoadOlder
+                                                                      pulledTranscript?.rows
+                                                                        ? pulledTranscript.canLoadOlder
                                                                         : !childRows && snapshot.canLoadOlder
                                                                     }
                                                                     noOlderTurns={
-                                                                      !workflowTranscript.rows &&
+                                                                      !pulledTranscript?.rows &&
                                                                       !childRows &&
                                                                       snapshot.noOlderTurns === true
                                                                     }
                                                                     turnWindowHistory={
-                                                                      !workflowTranscript.rows &&
+                                                                      !pulledTranscript?.rows &&
                                                                       !childRows &&
                                                                       snapshot.turnWindowHistory === true
                                                                     }
                                                                     historyFrom={
-                                                                      workflowTranscript.rows
-                                                                        ? workflowTranscript.historyFrom
+                                                                      pulledTranscript?.rows
+                                                                        ? pulledTranscript.historyFrom
                                                                         : childRows
                                                                           ? undefined
                                                                           : snapshot.historyFrom
                                                                     }
                                                                     onLoadOlder={
-                                                                      workflowTranscript.rows
-                                                                        ? workflowTranscript.loadOlder
+                                                                      pulledTranscript?.rows
+                                                                        ? pulledTranscript.loadOlder
                                                                         : !childRows
                                                                           ? (
                                                                               fill: boolean,
@@ -11831,7 +11910,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                         : undefined
                                                                     }
                                                                     canLoadNewer={
-                                                                      !workflowTranscript.rows &&
+                                                                      !pulledTranscript?.rows &&
                                                                       !childRows &&
                                                                       snapshot.canLoadNewer === true
                                                                     }
@@ -11941,7 +12020,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                       childRows
                                                                         ? {
                                                                             reading:
-                                                                              !workflowTranscript.rows && ownLoading,
+                                                                              awaitingAntigravityAgentId ||
+                                                                              (pulledTranscript
+                                                                                ? !workflowTranscript.rows &&
+                                                                                  pulledTranscript.loading
+                                                                                : ownLoading),
                                                                           }
                                                                         : undefined,
                                                                     )}
@@ -12064,7 +12147,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     onRevoke: () => void callNative("chat.permission_chat.revoke", {}),
     onRefresh: () => void callNative("chat.permission_groups.refresh", {}),
   };
-  const permissionStill = usePermissionUpkeep(snapshot.permissionGroups, permissionActions);
+  const permissionStill = usePermissionUpkeep(
+    snapshot.permissionGroups,
+    permissionActions,
+    true,
+    Boolean(snapshot.sessionId && snapshot.chatAttached && connected && snapshot.connection !== "failed"),
+  );
   const hasPermissionGroups = groupsHoldStack(snapshot.permissionGroups, permissionStill);
   // The open question waits for a prompt sent under it (trustQuestionDrawn): a new or idle chat shows none.
   const trustOpen = trustQuestionDrawn(trustAsk.ask, {
@@ -13130,7 +13218,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     />
   );
   const postOnboardingAgentsNode =
-    postOnboardingAgentsOpen && showNewTab && !newTab.history && !newTab.startsRemote ? (
+    postOnboardingAgentsOpen && showNewTab && newTab !== undefined && !newTab.history && !newTab.startsRemote ? (
       <PostOnboardingAgents
         catalog={pickerCatalog}
         acpmux={snapshot.catalog}
@@ -13415,7 +13503,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     toolCommands,
     holdsForComputerUseSetup,
     // Each pair as the render narrowed it (PaneBody.tsx `NewTabShown`, `CloudStartShown`).
-    ...(showNewTab ? { showNewTab, newTab } : { showNewTab, newTab }),
+    ...(showNewTab && newTab !== undefined
+      ? { showNewTab: true as const, newTab }
+      : { showNewTab: false as const, newTab }),
     ...(cloudStartShown ? { cloudStartShown, cloudStart } : { cloudStartShown, cloudStart }),
   });
   return (
