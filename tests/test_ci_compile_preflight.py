@@ -514,6 +514,18 @@ class PreflightWeb(unittest.TestCase):
         self.assertFalse(self.web(["Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift", "scripts/foo.py"]))
         self.assertFalse(self.web(["docs/handbook/x.md", ".github/workflows/rust-tests.yml"]))
 
+    def test_native_compile_scripts_alone_need_no_web_checkout(self) -> None:
+        # Both partial-clone routes for cmux#86647 started a job that found zero web inputs.
+        files = ["scripts/cmux-next/check-cmux-scheme-compile.sh",
+                 "scripts/cmux-next/check-release-compile.sh",
+                 "scripts/cmux-next/lib/build-scratch.sh",
+                 "scripts/cmux-next/tests/release-compile-fleet-cas.test.sh"]
+        self.assertFalse(self.web(files))
+        self.assertTrue(self.web(files, ("full-ci",)))
+        for path in ("scripts/cmux-next/build-web-bundles.sh", "webviews/src/App.tsx",
+                     "scripts/cmux-next/lib/new-helper.sh", "schemas/x.json"):
+            self.assertTrue(self.web([*files, path]), path)
+
     def test_measure_scripts_skip_only_when_the_other_paths_are_non_web(self) -> None:
         files = ["scripts/measure/launch-matrix.sh", ".github/workflows/changed-tests.yml"]
         self.assertFalse(self.web(files))

@@ -10,7 +10,8 @@ after a newer head of the same pull request was pushed (/tmp/ci140/split.md, cau
 scripts/ci/shed_superseded_runs.py sweeps every 10 minutes but stops only runs that never started.
 
 .github/workflows/ci-pr-superseded-cancel.yml runs this on every `synchronize` of a same-repository pull request:
-it lists the head branch's queued and running runs once per status and cancels each one verdict() names.
+it lists the branch's active runs, then checks the live branch before acting on verdict()'s candidates.
+A delayed synchronize event can otherwise mistake its successor for an older head.
 
 A run is cancelled only when every rule holds (verdict()):
   - it is queued or running, and its commit is not the pushed head (the current head is never touched),
@@ -201,10 +202,21 @@ def main(argv: list[str] | None = None) -> int:
             runs[run["id"]] = run
     cancelled = 0
     lines = []
-    for run in runs.values():
-        why = verdict(run, repo, branch, head, self_id)
-        if why != "cancel":
-            continue
+    candidates = [run for run in runs.values() if verdict(run, repo, branch, head, self_id) == "cancel"]
+    if candidates:
+        # Take the snapshot after the last list. A later push cannot introduce
+        # its new run into this fixed candidate set. Do one read per batch.
+        ref = urllib.parse.quote(branch, safe="")
+        try:
+            code, live = tokens.call("GET", f"{API}/repos/{repo}/branches/{ref}")
+        except Exception:  # noqa: BLE001 - housekeeping must leave the PR green
+            code, live = 0, None
+        if not (code == 200 and isinstance(live, dict) and live.get("name") == branch
+                and live.get("protected") is False and isinstance(live.get("commit"), dict)
+                and live["commit"].get("sha") == head):
+            print("::notice::branch moved, protected or unreadable; skipping superseded cancellation")
+            candidates = []
+    for run in candidates:
         code = 0
         if not dry:
             if tokens.all_held():

@@ -139,7 +139,7 @@ class TokenPools(unittest.TestCase):
             return code, body, {"x-ratelimit-remaining": left}
         return call, sent
 
-    def pass_with(self, answers, runs=(), pools="ghs_pool1 ghs_pool2"):
+    def pass_with(self, answers, runs=(), pools="ghs_pool1 ghs_pool2", tip=HEAD, protected=False):
         import io
         from contextlib import redirect_stdout
         from unittest import mock
@@ -149,6 +149,8 @@ class TokenPools(unittest.TestCase):
             code, body, headers = call(method, url, token)
             if method == "GET" and "status=in_progress" in url and code == 200:
                 body = {"workflow_runs": list(runs)}
+            if method == "GET" and "/branches/" in url and code == 200:
+                body = {"name": BRANCH, "commit": {"sha": tip}, "protected": protected}
             return code, body, headers
         env = {"GH_TOKENS": pools, "GH_TOKEN": "ghs_github", "GH_REPO": REPO, "PR_HEAD_REF": BRANCH,
                "PR_HEAD_SHA": HEAD, "GITHUB_STEP_SUMMARY": ""}
@@ -160,10 +162,25 @@ class TokenPools(unittest.TestCase):
     def test_a_pass_spends_the_pool_first_and_never_github_token(self):
         sent, out = self.pass_with({}, runs=[run(id=5)])
         self.assertEqual({token for token, _, _ in sent}, {"ghs_pool1"})
-        self.assertEqual(len([s for s in sent if s[1] == "GET"]), len(c.LISTED))
+        self.assertEqual(len([s for s in sent if s[1] == "GET"]), len(c.LISTED) + 1)
         self.assertEqual(len(c.LISTED), 4)  # was 5: `requested` listed on every push
         self.assertIn(("ghs_pool1", "POST", f"{REPO}/actions/runs/5/cancel"), sent)
         self.assertIn("app-spend-pool: github-token", out)
+
+    def test_delayed_event_cannot_cancel_the_new_branch_tip(self):
+        for tip, protected in [(OLD, False), (HEAD, True), ("", False), (HEAD, None)]:
+            sent, _ = self.pass_with({}, runs=[run()], tip=tip, protected=protected)
+            self.assertFalse(any(method == "POST" for _, method, _ in sent))
+            self.assertEqual(sent[-1][2], f"{REPO}/branches/lane%2Fx")
+
+    def test_no_candidates_no_extra_read(self):
+        sent, _ = self.pass_with({}, runs=[run(head_sha=HEAD)])
+        self.assertEqual(len(sent), len(c.LISTED))
+
+    def test_unreadable_tip_keeps_every_candidate(self):
+        sent, _ = self.pass_with({"ghs_pool1": [(200, "4000")] * len(c.LISTED) + [(404, "4000")]},
+                                 runs=[run(), run(id=2)])
+        self.assertFalse(any(method == "POST" for _, method, _ in sent))
 
     def test_a_spent_pool_moves_to_the_next_pool(self):
         sent, _ = self.pass_with({"ghs_pool1": [(403, "0")]})
@@ -183,7 +200,7 @@ class TokenPools(unittest.TestCase):
         self.assertIn("held:", out)
 
     def test_a_pool_without_the_permission_passes_its_cancel_to_the_next(self):
-        sent, _ = self.pass_with({"ghs_pool1": [(200, "4000")] * 4 + [(403, "3990")]}, runs=[run(id=5)])
+        sent, _ = self.pass_with({"ghs_pool1": [(200, "4000")] * 5 + [(403, "3990")]}, runs=[run(id=5)])
         posts = [t for t, m, _ in sent if m == "POST"]
         self.assertEqual(posts, ["ghs_pool1", "ghs_pool2"])
 
