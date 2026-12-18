@@ -3,6 +3,7 @@
 pub mod chat;
 pub mod ffi;
 pub mod page;
+pub mod sender_token;
 pub mod tokio_list;
 pub mod wire;
 

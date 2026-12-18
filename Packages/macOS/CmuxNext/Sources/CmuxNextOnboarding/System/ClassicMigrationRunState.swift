@@ -16,10 +16,13 @@ public struct ClassicImportSummary: Equatable, Sendable {
     public var leftTabs = false
     /// Classic workspaces an earlier run brought over that are still open here.
     public var alreadyHere = 0
+    /// The workspaces joined a sidebar that already held the person's own, below them (a launch that did not
+    /// land on an empty tree, or Settings › Import): the toast says where they went.
+    public var besideOwn = false
 
     public init(opened: Int = 0, settingsOnly: Bool = false, leftCloudVMs: Bool = false,
                 leftSSH: Bool = false, leftSSHScrollback: Bool = false, leftTabs: Bool = false,
-                alreadyHere: Int = 0) {
+                alreadyHere: Int = 0, besideOwn: Bool = false) {
         self.opened = opened
         self.settingsOnly = settingsOnly
         self.leftCloudVMs = leftCloudVMs
@@ -27,6 +30,7 @@ public struct ClassicImportSummary: Equatable, Sendable {
         self.leftSSHScrollback = leftSSHScrollback
         self.leftTabs = leftTabs
         self.alreadyHere = alreadyHere
+        self.besideOwn = besideOwn
     }
 
     /// Adds what `other` (one workspace's import) opened and left.
@@ -37,6 +41,7 @@ public struct ClassicImportSummary: Equatable, Sendable {
         leftSSHScrollback = leftSSHScrollback || other.leftSSHScrollback
         leftTabs = leftTabs || other.leftTabs
         alreadyHere += other.alreadyHere
+        besideOwn = besideOwn || other.besideOwn
     }
 }
 

@@ -228,7 +228,7 @@ public final class DaemonRecovery {
     /// plain `server ensure` when none runs, so ``UnresponsiveOwnerWatch`` judges the owner exactly as it did when a
     /// missed heartbeat closed the connection and the reconnect ran the ensure: a stuck owner is still restarted (when
     /// ``restartsUnresponsiveOwner`` allows it) and Restart is offered, while the connection and its requests wait.
-    func noteDaemonAnswering(_ answering: Bool) {
+    func noteDaemonAnswering(_ answering: Bool, connection: DaemonConnection? = nil) {
         let next: State.Heartbeat = answering ? .answering : .unresponsive
         if state.heartbeat != next {
             logger.notice("cmux-tui \(answering ? "answers again" : "is not answering; its connection stays open", privacy: .public)")
@@ -237,24 +237,24 @@ public final class DaemonRecovery {
         if answering {
             ownerProbe?.cancel()
             ownerProbe = nil
-        } else {
-            probeOwner()
+        } else if let connection {
+            probeOwner(connection)
         }
     }
 
     /// One `server ensure` for the watch, unless one runs already.
-    private func probeOwner() {
+    private func probeOwner(_ connection: DaemonConnection) {
         guard ownerProbe == nil, let launcher else { return }
         // task-owner: one ensure at a time (`ownerProbe`), bounded by the ensure's own deadlines; an answer or
         // `detach` cancels it. Off main: it awaits the ensure process; its one step on main clears `ownerProbe`.
         ownerProbe = Task { @concurrent [weak self] in
-            await launcher.probeOwner()
+            await connection.reconnectIfSilent { await launcher.probeOwner() }
             await self?.ownerProbeEnded()
         }
     }
 
     private func ownerProbeEnded() {
-        ownerProbe = nil
+        if !Task.isCancelled { ownerProbe = nil }
     }
 
     /// The launcher's last ensure ended: `failure` nil when it worked; `failedInARow` ensures failed since one worked.

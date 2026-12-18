@@ -206,6 +206,52 @@ struct AgentPaneShownPushesTests {
         override var occlusionState: NSWindow.OcclusionState { .visible }
     }
 
+    /// The Needs you list missed a mark made while its chat was parked: a chat switched away from waits off screen
+    /// in its own window (``PageOffscreenParking``), the attention push is held for it, and coming back moves the
+    /// pane in that same window, an event the visibility probe never hears (no window move, hide or occlusion
+    /// change). Red at base: the chat showed its old list until some unrelated window event.
+    @Test func aChatBackFromParkingInItsWindowGetsTheAttentionListItMissed() throws {
+        _ = NSApplication.shared
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless],
+                                 backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        window.contentView = content
+        let pane = NSView(frame: content.bounds)
+        let parking = PageOffscreenParking(frame: PageOffscreenParking.frame(in: content.bounds, size: content.bounds.size))
+        for view in [pane, parking] { content.addSubview(view) }
+        let attention = AgentPaneAttentionTabs()
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), attentionTabs: attention),
+                                              source: .bundled(URL(filePath: "/dev/null"))))
+        view.frame = pane.bounds
+        parking.addSubview(view)
+        var later: [@MainActor () -> Void] = []
+        view.shownPushes.nextTurn = { later.append($0) }
+        func runTurns() {
+            while !later.isEmpty {
+                let work = later
+                later.removeAll()
+                for flush in work { flush() }
+            }
+        }
+        var scripts: [String] = []
+        attention.push(to: view)
+        view.evaluateScript = { scripts.append($0) }
+
+        attention.items = [AgentPaneAttentionTabs.Item(tabId: "tab_waiting", reason: "Approve the deploy", workspaceTitle: "W",
+                                                       tabTitle: "T", atMs: 1)]
+        runTurns()
+        #expect(scripts.filter { $0.contains("applyAttentionTabs") }.isEmpty, "a parked chat got the attention list")
+
+        pane.addSubview(view) // the person switches back: same window, so no window, hide or occlusion event
+        runTurns()
+        let sent = scripts.filter { $0.contains("applyAttentionTabs") }
+        #expect(sent.count == 1, "the chat back from parking got \(sent.count) attention pushes")
+        #expect(sent.first?.contains("tab_waiting") == true, "the chat back from parking still shows the old Needs you list")
+        #expect(view.shownPushes.owedNames.isEmpty)
+    }
+
     /// The four agent pages of Lawrence's report (2026-11-18: dropped frames scrolling a short chat
     /// while hidden pages shared its renderer), with the real seen check: a chat in sight, a chat
     /// and a New Tab page behind other tabs, and the prewarmed New Tab spare, painted and parked

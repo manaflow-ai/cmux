@@ -162,7 +162,7 @@ pub(super) fn brain_running(lock: &Path) -> bool {
 /// `CMUX_CHIEF_BRAIN_BIN` (or the app's `CMUX_NEXT_MUX_HOST`), the
 /// `optchat-chief` next to this `cmux` (an app bundle's `Resources/bin`),
 /// else one on `PATH`.
-pub(super) fn brain_binary() -> Option<PathBuf> {
+pub(in crate::cli) fn brain_binary() -> Option<PathBuf> {
     for key in ["CMUX_CHIEF_BRAIN_BIN", "CMUX_NEXT_MUX_HOST"] {
         if let Some(path) = std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from) {
             return path.is_file().then_some(path);
