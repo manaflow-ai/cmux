@@ -1,0 +1,11 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, a workspace pinned inside a group leads it with a pin, and archived workspaces sit dimmed at the end, as on the Mac.",
+  "launch_args": ["-cmux-mobile-tab", "workspaces"],
+  "env": {"CMUX_MOBILE_MOCK_GROUPS": "1", "CMUX_MOBILE_MOCK_ARCHIVE_PIN": "1"},
+  "steps": [
+    {"title": "Workspaces opens on the Mac's groups", "wait": 3},
+    {"title": "A pinned member leads its group; archived ones are dimmed last", "wait": 5, "clip": true}
+  ],
+  "crop": [0, 0.1, 1, 0.6]
+}
