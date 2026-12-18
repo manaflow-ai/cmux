@@ -3906,6 +3906,16 @@ class IOSRouting(unittest.TestCase):
         placed = ios_pool.Placements(frozenset({2}))
         self.assertEqual(ios_pool.ios_runs_since(Client(), since, exclude_run_id=None, placements=placed, now=NOW), 2)
 
+    def test_plain_mac_slots(self):
+        raw = json.dumps({"mac-std": 5, "mac-root-std": 3, "mac-ios-sim": 2})
+        self.assertEqual(pool.slots(raw, PR_XCODE), {"mac-std": 5, "mac-root-std": 3})
+        self.assertEqual(pool.capability_slots(raw), {IOS_SIM: 2})
+        self.assertEqual(pool.pool({}, "mac-root-std", pool.slots(raw))["capacity"], 3)
+        self.assertEqual(pool.capability_slots(json.dumps({IOS_SIM: 4, "mac-ios-sim": 2})), {IOS_SIM: 2})
+        self.assertEqual(pool.capability_slots(json.dumps({IOS_SIM: 4, "mac-ios-sim": False})), {})
+        self.assertTrue(pool.slot_problems('{"mac-std": 1, "mac-root-std": 2}'))
+        self.assertTrue(pool.slot_problems('{"mac-root-fake": 2}'))
+
     def test_the_simulator_count_is_a_capability_not_a_pool(self):
         raw = json.dumps(IOS_SLOTS)
         self.assertEqual(pool.slot_problems(raw, PR_XCODE), [])
