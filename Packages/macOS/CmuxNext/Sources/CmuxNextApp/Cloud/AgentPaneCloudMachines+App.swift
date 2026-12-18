@@ -69,16 +69,19 @@ extension AgentPaneCloudMachines {
             } ?? .unknown
             let listed = await read
             let classicListed = await readClassic
-            if let classicListed {
-                for vm in classicListed { _ = ensureClassicSession(vm) }
-            }
             // Classic VMs are visible in NEXT only for the classic paid tiers.
             // Keep the list and migration status private for every other plan,
             // including NEXT-only plans, so an account cannot accidentally
             // expose a VM it cannot operate through the compatibility bridge.
-            let classicInventory = plan.includesClassicCloud
-                ? CloudClassicMigrationStatus.inventory(classicListed ?? [], status: await migration)
-                : (machines: [], move: nil)
+            let classicInventory: (machines: [Machine], move: CloudClassicMigrationStatus.Move?)
+            if plan.includesClassicCloud {
+                if let classicListed {
+                    for vm in classicListed { _ = ensureClassicSession(vm) }
+                }
+                classicInventory = CloudClassicMigrationStatus.inventory(classicListed ?? [], status: await migration)
+            } else {
+                classicInventory = (machines: [], move: nil)
+            }
             return Inventory(
                 signedIn: true,
                 loaded: true,
