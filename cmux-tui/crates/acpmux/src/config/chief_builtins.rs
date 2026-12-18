@@ -165,6 +165,16 @@ fn home_id(text: &str) -> Option<String> {
         .then(|| text.to_owned())
 }
 
+pub(super) const CODEX_SUGGESTIONS_ENV: &str = "CODEX_ACP_PROMPT_SUGGESTIONS";
+
+/// Match the per-role key issued here and by older Chief hosts.
+pub(super) fn is_chief_codex_cache_key(key: &str) -> bool {
+    let Some((id, role)) = key.strip_prefix("optchat-").and_then(|s| s.split_once('-')) else {
+        return false;
+    };
+    matches!(role, "turn" | "compact" | "sub") && home_id(id).is_some()
+}
+
 impl Builtin {
     /// A subagent preset (`optchat-sub-<id>`, `-claude`, `-codex`, `-other`): its chats start at
     /// the person's start level, as a plain chat does (`hub/start_mode.rs`, cmux#27847).
@@ -343,7 +353,7 @@ pub fn env(b: &Builtin, family: &str, ctx: &Context) -> Result<BTreeMap<String, 
     if codex {
         // External codex-acp can sample the whole thread again after a turn to
         // suggest the next prompt. Chief never displays those predictions.
-        env.insert("CODEX_ACP_PROMPT_SUGGESTIONS".into(), "false".into());
+        env.insert(CODEX_SUGGESTIONS_ENV.into(), "false".into());
     }
     // The Chief the name's home id names: an id of no Chief of this
     // daemon's Chief home refuses the preset (fail closed).

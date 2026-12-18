@@ -169,6 +169,35 @@ async fn stored_env(c: &mut Rpc, name: &str) -> Value {
 }
 
 #[tokio::test]
+async fn a_daemon_started_from_chief_does_not_disable_suggestions_in_other_chats() {
+    let key = "CODEX_ACP_PROMPT_SUGGESTIONS";
+    for (tag, cache, expected) in [
+        ("nested", "optchat-12345678-turn", ""),
+        ("custom", "personal", "false"),
+        ("plain", "", "false"),
+    ] {
+        let mut vars = vec![(key, "false")];
+        if !cache.is_empty() {
+            vars.push(("CODEX_PROMPT_CACHE_KEY", cache));
+        }
+        let d = Daemon::start_env(tag, &[], &vars);
+        let mut client = Rpc::connect(&d.socket).await;
+        let r = client
+            .call(
+                "session/new",
+                json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": {"harness": "fcodex"}}}),
+            )
+            .await;
+        let session = r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{r}"));
+        assert_eq!(
+            client.prompt_text(session, &format!("env: {key}")).await,
+            format!("{key}={expected}"),
+            "{tag}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn only_chief_codex_sessions_disable_the_adapters_prompt_suggestions() {
     let d = Daemon::start("suggestions");
     let id = home_id(&d.dir.join("mux"));

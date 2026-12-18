@@ -183,9 +183,16 @@ pub fn is_caller_scoped_key(key: &str) -> bool {
 /// whoever started it; an agent's profile, preset and session env are
 /// applied after this removal, so a value set on purpose still wins.
 pub(crate) fn inherited_caller_scoped_keys() -> Vec<std::ffi::OsString> {
+    // A Chief shell may launch the shared daemon. Drop the preset's opt-out
+    // with its cache key, but keep a person's own export in an ordinary shell.
+    let chief = std::env::var("CODEX_PROMPT_CACHE_KEY")
+        .is_ok_and(|key| super::chief_builtins::is_chief_codex_cache_key(&key));
     std::env::vars_os()
+        .filter(|(k, v)| {
+            is_caller_scoped_key(&k.to_string_lossy())
+                || (chief && k == super::chief_builtins::CODEX_SUGGESTIONS_ENV && v == "false")
+        })
         .map(|(k, _)| k)
-        .filter(|k| is_caller_scoped_key(&k.to_string_lossy()))
         .collect()
 }
 
