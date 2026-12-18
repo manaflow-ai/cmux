@@ -396,7 +396,7 @@ public final class ConversationStore {
     public static let macPageSize = 100
     /// Recent custom emoji tapbacks for the tapback bar; `react` records each pick.
     public var reactionRecents = ConversationReactionRecents()
-    let backend: any ConversationBackend
+    private(set) var backend: any ConversationBackend
     let clock: any Clock<Duration>
     let makeClientMessageID: @Sendable () -> String
 
@@ -521,7 +521,8 @@ public final class ConversationStore {
         }
     }
 
-    private let arrivals = Arrivals()
+    /// One per backend: a stream ended by ``rebind(to:)`` leaves what it read in the old one.
+    private var arrivals = Arrivals()
     private var arrivedTask: Task<Void, Never>?
     /// `stop()` ran: nothing read after it applies.
     private var isStopped = false
@@ -615,6 +616,60 @@ public final class ConversationStore {
         backend.close()
     }
 
+    /// The same conversation over `backend` from now on (a new link to the same Mac, the link back
+    /// after the app was away): the old backend closes and this store keeps its rows, its window
+    /// and its observers, so a screen drawing it keeps its place and its composer. The new
+    /// backend's first `.connected` recovers as a lagged reconnect does (``loadNewest(rebase:)``):
+    /// it refreshes the window that shows, and a history that no longer holds it replaces it.
+    /// Before, a new link made a new store, and the screen on it was rebuilt at the bottom with
+    /// its keyboard down.
+    public func rebind(to backend: any ConversationBackend) {
+        eventTask?.cancel()
+        eventTask = nil
+        arrivedTask?.cancel()
+        arrivedTask = nil
+        arrivals = Arrivals()
+        scheduledRefreshTask?.cancel()
+        olderGeneration += 1
+        olderTask?.cancel()
+        olderTask = nil
+        dropOlderAhead()
+        newerGeneration += 1
+        newerTask?.cancel()
+        newerTask = nil
+        newestTask?.cancel()
+        newestTask = nil
+        localTypingTask?.cancel()
+        localTyping = false
+        typingExpiry.values.forEach { $0.cancel() }
+        typingExpiry = [:]
+        self.backend.close()
+        self.backend = backend
+        // The new backend numbers its events from its own start.
+        lastEventSeq = 0
+        pendingReadSeq = 0
+        recoversOnConnect = true
+        isStopped = false
+        switch older {
+        case .loading, .retrying:
+            older = .idle
+            notify(.older)
+        case .idle, .exhausted: break
+        }
+        if !typingParticipantIDs.isEmpty {
+            typingParticipantIDs = []
+            notify(.typing)
+        }
+        if connection != .reconnecting {
+            connection = .reconnecting
+            notify(.connection)
+        }
+        start()
+    }
+
+    /// ``rebind(to:)`` ran: the next `.connected` recovers the window that shows.
+    private var recoversOnConnect = false
+
     public var me: ConversationParticipant? { meID.flatMap { info?.participant($0) } }
 
     public func message(id: String) -> ConversationMessage? {
@@ -673,8 +728,10 @@ public final class ConversationStore {
                 draftStorage?.setDraft(draft, conversationID: info.id)
             }
             notify(.connection)
-            if lagged || !hasLoadedNewest {
-                loadNewest(rebase: lagged)
+            let recovers = lagged || recoversOnConnect
+            recoversOnConnect = false
+            if recovers || !hasLoadedNewest {
+                loadNewest(rebase: recovers)
             }
             refreshScheduled()
         case let .message(message, eventSeq):

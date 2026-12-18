@@ -320,21 +320,32 @@ public final class ChiefSession {
                 && (message.delivery == .sending || message.delivery?.isFailed == true || message.delivery?.isWaiting == true)
         }
         let nextTarget = Self.target(of: backend, macID: macID, previous: chiefTarget)
+        // The same Chief on a new backend (its link back after the app was away, Try Again, a
+        // kept conversation going live): the store stays and only its backend changes
+        // (``ConversationStore/rebind(to:)``), so the screen drawing it keeps its place, its
+        // composer and its keyboard. Before, a new store rebuilt the screen at the bottom with the
+        // keyboard down (Aziz, 2026-12-18). Another Chief gets a store of its own.
+        let rebinds = nextTarget != nil && nextTarget == chiefTarget && (identity == nil || identity == self.identity)
         let carried = outbox != nil && nextTarget != nil && nextTarget == chiefTarget ? unsentRows : []
-        if carried.isEmpty {
+        if rebinds {
+            // Unsent rows and sends waiting for the connection stay in the store, which sends them
+            // on the new backend (the outbox, or ``ConversationStore/sendWhenConnected(_:)``).
+        } else if carried.isEmpty {
             // Another Chief's store is next: what is kept on disk stays there for this Chief and
             // shows again with it; only what is not goes back to the composer.
             let loose = outbox?.release(unsentRows) ?? unsentRows
             keepUnsent(loose.map(\.text))
             outbox?.forget(loose)
         }
-        keepUnsent(awaitingSender.map(\.text))
-        awaitingSender = []
+        if !rebinds {
+            keepUnsent(awaitingSender.map(\.text))
+            awaitingSender = []
+        }
         store.sendOutbox = nil
         // What the old store shows now is what a later store shows first.
         store.saveTranscript()
         keepSeen()
-        store.stop()
+        if !rebinds { store.stop() }
         if let identity, identity != self.identity {
             self.identity = identity
             avatar = identity.avatar
@@ -353,7 +364,11 @@ public final class ChiefSession {
         if let daemon = backend as? ChiefDaemonBackend, let files = fileSource as? LinkFileArtifactSource {
             daemon.useMovies(.over(files))
         }
-        store = ConversationStore(backend: backend)
+        if rebinds {
+            store.rebind(to: backend)
+        } else {
+            store = ConversationStore(backend: backend)
+        }
         showKeptPictures()
         attachOutbox()
         control = (backend as? ChiefDaemonBackend)?.control
@@ -369,12 +384,13 @@ public final class ChiefSession {
         answers = [:]
         chiefTarget = Self.target(of: backend, macID: macID, previous: chiefTarget)
         // The Chief's newest messages as this phone last saw them show at once (an offline
-        // backend keeps the Chief that was open), until this backend reads the newest page.
-        store.useTranscriptCache(transcripts, key: transcriptKey)
+        // backend keeps the Chief that was open), until this backend reads the newest page. A
+        // store kept for the same Chief shows its own rows already.
+        if !rebinds { store.useTranscriptCache(transcripts, key: transcriptKey) }
         if !carried.isEmpty { outbox?.carry(carried, to: store) }
         attachOutbox()
         restoreUnsent()
-        attach()
+        attach(observingStore: !rebinds)
         syncHistory()
     }
 
@@ -793,13 +809,15 @@ public final class ChiefSession {
     public func refreshEngine() async -> ChiefEngineProblem? {
         guard let control else { return nil }
         let store = store
+        // A store kept across a backend swap: only this backend's answer applies.
+        let asked = ObjectIdentifier(backend)
         do {
             let report = try await control.engine()
-            guard self.store === store else { return nil }
+            guard self.store === store, ObjectIdentifier(backend) == asked else { return nil }
             engineError = nil
             adopt(report)
         } catch {
-            guard self.store === store else { return nil }
+            guard self.store === store, ObjectIdentifier(backend) == asked else { return nil }
             engineProblem = ChiefEngineProblem(error)
             engineError = error
         }
@@ -978,12 +996,16 @@ public final class ChiefSession {
         try await backend.rename(title)
     }
 
-    private func attach() {
+    /// Listens to the backend's live run and questions and starts the store. `observingStore`:
+    /// false for a store kept across a backend swap, which this session observes already.
+    private func attach(observingStore: Bool = true) {
         let store = store
+        // A store kept across a swap outlives the backend: only this backend's feeds apply.
+        let attached = ObjectIdentifier(backend)
         if let source = backend as? any ChiefLiveSource {
             source.liveFeed.observe { [weak self] live in
                 Task { @MainActor [weak self] in
-                    guard let self, self.store === store, self.live != live else { return }
+                    guard let self, self.store === store, ObjectIdentifier(self.backend) == attached, self.live != live else { return }
                     #if DEBUG
                     let benchStart = ConversationBenchSections.begin()
                     defer { ConversationBenchSections.end("chief live frame", since: benchStart) }
@@ -995,7 +1017,7 @@ public final class ChiefSession {
         if let source = backend as? any ChiefQuestionSource {
             source.questionFeed.observe { [weak self] found in
                 Task { @MainActor [weak self] in
-                    guard let self, self.store === store, self.questions != found else { return }
+                    guard let self, self.store === store, ObjectIdentifier(self.backend) == attached, self.questions != found else { return }
                     self.questions = found
                     // A lost reply whose answer the Mac did store reads Sent.
                     for question in found where !question.isPending && self.answers[question.id]?.state == .unconfirmed {
@@ -1004,9 +1026,11 @@ public final class ChiefSession {
                 }
             }
         }
-        store.addObserver { [weak self, weak store] _ in
-            guard let self, let store, store === self.store else { return }
-            self.refresh()
+        if observingStore {
+            store.addObserver { [weak self, weak store] _ in
+                guard let self, let store, store === self.store else { return }
+                self.refresh()
+            }
         }
         store.start()
         refresh()
