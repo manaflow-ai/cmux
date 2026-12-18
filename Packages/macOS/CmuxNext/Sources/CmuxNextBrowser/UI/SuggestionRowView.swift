@@ -94,24 +94,25 @@ final class SuggestionRowView: NSView {
         }
         let request = Self.siteIconRequest(suggestion)
         let page = request?.url
-        let needsUpgradeFetch = request?.fetching == true && !faviconFetched && !showsFavicon && faviconTask == nil
+        let needsUpgradeFetch = request?.fetching == true && !faviconFetched && !showsFavicon
         if page != faviconURL || needsUpgradeFetch {
+            faviconTask?.cancel()
+            faviconTask = nil
             if page != faviconURL {
                 // Another page: its glyph until its icon arrives.
                 faviconURL = page
-                faviconTask?.cancel()
-                faviconTask = nil
                 showsFavicon = false
                 iconKind = nil
                 faviconFetched = false
             }
             if let request, let source = faviconSource {
                 faviconFetched = request.fetching
-                // task-owner: this row; cancelled when the row shows another page.
+                // task-owner: this row; cancelled when the row shows another page or upgrades to fetch.
                 faviconTask = Task { [weak self] in
                     let image = await source(request.url, request.fetching)
-                    guard !Task.isCancelled, let self, self.faviconURL == page, let image else { return }
-                    self.showFavicon(image)
+                    guard !Task.isCancelled, let self, self.faviconURL == page else { return }
+                    self.faviconTask = nil
+                    if let image { self.showFavicon(image) }
                 }
             }
         }
