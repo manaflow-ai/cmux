@@ -836,7 +836,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "arrow.branch",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("agentChat", "create", 199)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("agentChat", "create", 199), Placement::at("tab", "create", 1)], ..SurfacePlan::DEFAULT },
         cli_name: "agent fork-conversation",
         ..Action::DEFAULT
     },
