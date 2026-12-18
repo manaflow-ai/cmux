@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-18",
+  "row": "app_lines",
+  "allow": 15,
+  "why": "Switch to cmux classic: the updater owns the release, verification, swap and relaunch. CmuxNextApp keeps only the intent routing and bottom-slot ordering needed to make the offer the first attentive card and keep its dismissal in Settings' existing switch path.",
+  "author": "azooz2003-bit",
+  "owner": "azooz2003-bit (move the card routing when SidebarCardFeed leaves CmuxNextApp)",
+  "receipt": "Review (independent read-only subagent reviewer): SHIP at b0bea8f13042a8e103533647e448be8fec31977a",
+  "expiry": "2027-03-18"
+}
