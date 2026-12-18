@@ -38,8 +38,8 @@ public nonisolated struct GhosttyKeySupport: Sendable {
         for key in [
             // Pane chrome and splits.
             "split-divider-color", "split-preserve-zoom",
-            // Processes: the daemon spawns them with cmux's own rules.
-            "command", "initial-command", "env", "input", "wait-after-command", "abnormal-command-exit-runtime",
+            // `command`, `initial-command`, `env`, `input` and `wait-after-command` apply (CmuxNextDaemon GhosttyLaunch).
+            "abnormal-command-exit-runtime",
             // `working-directory` and the *-inherit-working-directory keys apply (GhosttyWorkingDirectoryInheritance).
             "notify-on-command-finish", "notify-on-command-finish-action", "notify-on-command-finish-after",
             // Terminal surface.
