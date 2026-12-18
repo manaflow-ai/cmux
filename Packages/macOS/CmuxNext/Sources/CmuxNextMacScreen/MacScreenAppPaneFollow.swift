@@ -175,8 +175,8 @@ struct MacScreenWindowFrame {
         guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &position) == .success,
               AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &size) == .success,
               let position, let size, CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
-        let position = position as AXValue
-        let size = size as AXValue
+        let position = unsafeDowncast(position, to: AXValue.self)
+        let size = unsafeDowncast(size, to: AXValue.self)
         var origin = CGPoint.zero, extent = CGSize.zero
         guard AXValueGetValue(position, .cgPoint, &origin), AXValueGetValue(size, .cgSize, &extent) else { return nil }
         return CGRect(origin: origin, size: extent)
