@@ -176,9 +176,9 @@ public struct SetupFlow: View {
                     .truncationMode(.middle)
                 Text("·")
             }
-            Button("Sign out") { signOutFrom = page }
+            Button("Sign out", role: .destructive) { signOutFrom = page }
                 .fontWeight(.semibold)
-                .foregroundStyle(theme.colors.label)
+                .foregroundStyle(theme.colors.dangerText)
                 .accessibilityIdentifier("setup.sign-out")
                 // On the button, so the confirmation opens from it. Each page's footer
                 // presents only its own, or the root page's would also present under

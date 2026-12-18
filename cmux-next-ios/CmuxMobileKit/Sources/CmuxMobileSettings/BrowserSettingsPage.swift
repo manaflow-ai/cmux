@@ -83,7 +83,7 @@ struct BrowserSettingsPage: View {
             macSignIns
             if !signIns.storedMacs.isEmpty {
                 Section {
-                    Button("Remove All Sign-ins from Macs") { confirmsRemoveAll = true }
+                    Button("Remove All Sign-ins from Macs", role: .destructive) { confirmsRemoveAll = true }
                         .accessibilityIdentifier("settings.browser.signIns.removeAll")
                         // On the button: from iOS 26 the dialog is a popover that points at what opened it.
                         .confirmationDialog("Remove sign-ins from all your Macs on this iPhone?", isPresented: $confirmsRemoveAll,
@@ -213,7 +213,7 @@ struct BrowserSignInsMacPage: View {
                 Text(macSwitch)
             }
             Section {
-                Button("Remove Sign-ins") { confirmsRemove = true }
+                Button("Remove Sign-ins", role: .destructive) { confirmsRemove = true }
                     .disabled(!signIns.storedMacs.contains(macID))
                     .accessibilityIdentifier("settings.browser.signIns.remove")
                     .confirmationDialog("Remove sign-ins from \(name) on this iPhone?", isPresented: $confirmsRemove, titleVisibility: .visible) {
