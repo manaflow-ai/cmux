@@ -183,23 +183,38 @@ jobs:
           // encodings in memory and keep the secret out of logs and artifacts.
           const normalizeP8 = (raw) => {
             let value = String(raw ?? '').trim()
-            if (value.startsWith('base64:')) value = value.slice('base64:'.length)
-            value = value.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').replace(/\\r/g, '\r')
-            if (!value.includes('BEGIN PRIVATE KEY')) {
-              const compact = value.replace(/\s+/g, '')
-              if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(compact)) {
-                for (const encoding of ['base64', 'base64url']) {
-                  try {
-                    const decoded = Buffer.from(compact, encoding).toString('utf8')
-                    if (decoded.includes('BEGIN PRIVATE KEY')) {
-                      value = decoded
-                      break
-                    }
-                  } catch {}
-                }
+            value = value.replace(/^base64(?:url)?[:=]/i, '').trim()
+            value = value.replace(/\\r?\\n/g, '\n').replace(/\\r/g, '\n')
+            const beginMarker = `-----${['BEGIN', 'PRIVATE', 'KEY'].join(' ')}-----`
+            const endMarker = `-----${['END', 'PRIVATE', 'KEY'].join(' ')}-----`
+            const canonical = (candidate) => {
+              const begin = candidate.indexOf(beginMarker)
+              const end = candidate.indexOf(endMarker)
+              if (begin < 0 || end < begin) return null
+              const body = candidate.slice(begin + beginMarker.length, end).replace(/[^A-Za-z0-9+/=_-]/g, '')
+              if (!body) return null
+              const normalizedBody = body.replace(/-/g, '+').replace(/_/g, '/')
+              return `${beginMarker}\n${normalizedBody}\n${endMarker}\n`
+            }
+            const direct = canonical(value)
+            if (direct) return direct
+            const compact = value.replace(/\s+/g, '')
+            if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(compact)) {
+              for (const encoding of ['base64', 'base64url']) {
+                try {
+                  const bytes = Buffer.from(compact, encoding)
+                  const decoded = bytes.toString('utf8')
+                  const result = canonical(decoded)
+                  if (result) return result
+                  // Some secret managers export PKCS#8 DER bytes directly.
+                  const derPem = crypto.createPrivateKey({ key: bytes, format: 'der', type: 'pkcs8' })
+                    .export({ format: 'pem', type: 'pkcs8' }).toString()
+                  const derResult = canonical(derPem)
+                  if (derResult) return derResult
+                } catch {}
               }
             }
-            return `${value.trimEnd()}\n`
+            throw new Error('Vercel APNS key is not a supported PKCS#8 PEM or base64 PEM')
           }
           values.APNS_KEY_ID = values.APNS_KEY_ID.replace(/[^A-Za-z0-9_-]/g, '')
           values.APNS_TEAM_ID = values.APNS_TEAM_ID.replace(/[^A-Za-z0-9_-]/g, '')
