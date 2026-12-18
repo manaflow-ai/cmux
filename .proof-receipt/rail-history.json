@@ -1,15 +1,28 @@
 {
-  "fakeHarness": true,
+  "fakeHarness": {"id": "claude"},
   "steps": [
-    {"shot": "home"},
-    {"chat": {"prompt": "Reply with exactly one word: RAILONE", "expect": "RAILONE", "harness": "fake", "timeout": 120}, "name": "seed rail turn one", "record": true},
-    {"chat": {"prompt": "Reply with exactly one word: RAILTWO", "expect": "RAILTWO", "harness": "fake", "timeout": 120}, "name": "seed rail turn two", "record": true},
-    {"chat": {"prompt": "Reply with exactly one word: RAILTHREE", "expect": "RAILTHREE", "harness": "fake", "timeout": 120}, "name": "seed rail turn three", "record": true},
-    {"chat": {"prompt": "Reply with exactly one word: RAILFOUR", "expect": "RAILFOUR", "harness": "fake", "timeout": 120}, "name": "seed rail turn four", "record": true},
-    {"chat": {"prompt": "Reply with exactly one word: RAILFIVE", "expect": "RAILFIVE", "harness": "fake", "timeout": 120}, "name": "seed rail turn five", "record": true},
-    {"chat": {"prompt": "Reply with exactly one word: RAILSIX", "expect": "RAILSIX", "harness": "fake", "show": true, "timeout": 120}, "name": "show staged rail transcript", "record": true},
-    {"wait": 2},
-    {"hover": {"x": 24, "y": 360, "settle": 0.8}, "name": "hover session rail"},
-    {"shot": "rail-history", "with": ["Reply with exactly one word"]}
+    {
+      "chat": {
+        "prompt": "Reply with exactly one word: HISTORYREADY",
+        "expect": "HISTORYREADY",
+        "harness": "claude",
+        "history": 24,
+        "show": true,
+        "timeout": 120
+      },
+      "name": "Open a chat with staged history",
+      "record": true
+    },
+    {"wait": 2, "name": "Let the staged history settle"},
+    {"shot": "history-loaded", "with": ["HISTORYREADY"]},
+    {"action": "agentPaneReload", "name": "Reload the pane into pending history"},
+    {"shot": "history-pending", "with": ["HISTORYREADY"]},
+    {"wait": 0.2, "name": "Capture while history rows are pending"},
+    {"shot": "history-pending-later", "with": ["HISTORYREADY"]},
+    {"wait": 3, "name": "Let history finish loading"},
+    {"shot": "history-settled", "with": ["HISTORYREADY"]}
+  ],
+  "cleanup": [
+    {"action": "closeTab", "name": "Close the chat"}
   ]
 }
