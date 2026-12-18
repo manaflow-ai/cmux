@@ -133,7 +133,7 @@ struct AgentIncomingCard: View {
                 if let tag = incoming.tag { AgentIncomingChip(label: tag.label) }
                 if incoming.edited { AgentIncomingChip(label: "edited") }
                 Text(at, style: .time)
-                    .font(.caption)
+                    .font(.system(size: 12, relativeTo: .body))
                     .foregroundStyle(.tertiary)
             }
             if !attachments.isEmpty {
@@ -237,7 +237,7 @@ struct AgentIncomingCard: View {
                     Text(incoming.senders)
                 }
             }
-                .font(.subheadline.weight(.semibold))
+                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).weight(.semibold))
                 .lineLimit(1)
                 .truncationMode(.middle)
             // acpmux could not verify who sent it (Leo, 2026-11-05: "why is it sending it as if it
@@ -246,7 +246,7 @@ struct AgentIncomingCard: View {
             if incoming.edited { AgentIncomingChip(label: "edited") }
             Spacer(minLength: 4)
             Text(at, style: .time)
-                .font(.caption)
+                .font(.system(size: 12, relativeTo: .body))
                 .foregroundStyle(.tertiary)
             if let open {
                 Image(systemName: "chevron.right")
@@ -268,11 +268,11 @@ struct AgentIncomingCard: View {
                 HStack(spacing: 6) {
                     AgentSenderIcon(harness: harness(for: message), identity: message.toneKey, assignedTone: message.tone, size: 14)
                     Text(message.sender)
-                        .font(.footnote.weight(.semibold))
+                        .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).weight(.semibold))
                         .lineLimit(1)
                     if !isOpen {
                         Text(Self.firstLine(message.text))
-                            .font(.footnote)
+                            .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }

@@ -113,7 +113,7 @@ struct ChatRowView: View {
         switch row.kind {
         case .sessionStart(let date, let earlier):
             Text(ChatRow.sessionLine(date, earlier: earlier))
-                .font(.footnote)
+                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 8)
@@ -161,7 +161,7 @@ struct ChatRowView: View {
                 if question.isPending, question.source.rejectOption != nil {
                     // A phone's answer can be refused (only the Mac may answer); a decline always goes through.
                     Button("Decline") { store.decline(question) }
-                        .font(.subheadline)
+                        .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
                         .foregroundStyle(.secondary)
                         .padding(.top, 4)
                 }
@@ -183,14 +183,16 @@ struct ChatRowView: View {
         case .editedFiles(let changes):
             EditedFilesCard(changeSet: changes)
         case .stopped:
-            Text("Stopped").font(.footnote).foregroundStyle(.tertiary)
+            Text("Stopped")
+                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
+                .foregroundStyle(.tertiary)
         case .subagentOf(let parent):
             SubagentOfPill(parent: parent)
         case .subagentFooter(let footer):
             HStack(spacing: 8) {
                 SubagentStateGlyph(state: footer.glyph)
                 Text(footer.text)
-                    .font(.footnote)
+                    .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("chat.subagent.footer")
             }
