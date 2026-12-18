@@ -57,6 +57,7 @@ jobs:
             "https://api.vercel.com/v9/projects?teamId=$VERCEL_ORG_ID&limit=100" > "$projects_json"
           project_id="$(node - "$projects_json" <<'NODE'
           const fs = require('fs')
+          const crypto = require('crypto')
           const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
           const aliases = (p) => [...(p.targets?.production?.alias ?? []), ...(p.alias ?? [])]
           const exact = (data.projects ?? []).filter((p) => p.name === 'cmux')
@@ -129,17 +130,39 @@ jobs:
             APNS_KEY_ID: valueFor(['CMUX_APNS_KEY_ID', 'APNS_KEY_ID']),
             APNS_TEAM_ID: valueFor(['CMUX_APNS_TEAM_ID', 'APNS_TEAM_ID'])
           }
-          // The Vercel CLI may retain a trailing newline in scalar dotenv
-          // values. Normalize identifiers while preserving the PEM contents.
+          // The Vercel CLI may export a sensitive PEM as a quoted scalar, with
+          // literal escape sequences, or as base64. Normalize all supported
+          // encodings in memory and keep the secret out of logs and artifacts.
+          const normalizeP8 = (raw) => {
+            let value = String(raw ?? '').trim()
+            if (value.startsWith('base64:')) value = value.slice('base64:'.length)
+            value = value.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').replace(/\\r/g, '\r')
+            if (!value.includes('BEGIN PRIVATE KEY')) {
+              const compact = value.replace(/\s+/g, '')
+              if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(compact)) {
+                for (const encoding of ['base64', 'base64url']) {
+                  try {
+                    const decoded = Buffer.from(compact, encoding).toString('utf8')
+                    if (decoded.includes('BEGIN PRIVATE KEY')) {
+                      value = decoded
+                      break
+                    }
+                  } catch {}
+                }
+              }
+            }
+            return `${value.trimEnd()}\n`
+          }
           values.APNS_KEY_ID = values.APNS_KEY_ID.replace(/[^A-Za-z0-9_-]/g, '')
           values.APNS_TEAM_ID = values.APNS_TEAM_ID.replace(/[^A-Za-z0-9_-]/g, '')
-          values.APNS_KEY_P8 = `${values.APNS_KEY_P8.trimEnd()}\n`
+          values.APNS_KEY_P8 = normalizeP8(values.APNS_KEY_P8)
           if (!values.APNS_KEY_ID) throw new Error('missing APNS key id')
           if (!values.APNS_TEAM_ID) throw new Error('missing APNS team id')
           // The team is fixed by the repository's production entitlement. Use
           // that verified issuer for the JWT after checking the Vercel field exists.
           values.APNS_TEAM_ID = '7WLXT3NR37'
           if (!values.APNS_KEY_P8.includes('BEGIN PRIVATE KEY')) throw new Error('Vercel APNS key is not PKCS#8 PEM')
+          try { crypto.createPrivateKey(values.APNS_KEY_P8) } catch { throw new Error('Vercel APNS key is not a valid PKCS#8 PEM') }
           for (const [name, value] of Object.entries(values)) fs.writeFileSync(path.join(process.argv[3], name), value, { mode: 0o600 })
           NODE
 
