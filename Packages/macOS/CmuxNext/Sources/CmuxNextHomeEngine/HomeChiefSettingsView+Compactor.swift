@@ -27,8 +27,9 @@ extension HomeChiefSettingsView {
         // A manual pick, or a provider removed since the pick, must not look like Automatic.
         let saved = [snapshot.compactorHarness, snapshot.compactorModel].compactMap { $0 }
         let hidden = !particleOpen && snapshot.compactors.contains { $0.harness == snapshot.compactorHarness && $0.particle == true }
-        if selected == 0, !saved.isEmpty, !hidden {
-            let item = NSMenuItem(title: saved.joined(separator: " · "), action: nil, keyEquivalent: "")
+        if selected == 0, !saved.isEmpty {
+            let name = hidden ? HomeEngineStrings.savedUnavailable : saved.joined(separator: " · ")
+            let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
             item.isEnabled = false
             compactor.menu?.addItem(item)
             selected = compactor.numberOfItems - 1

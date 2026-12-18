@@ -19,6 +19,8 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
         /// and attachments each keep their own routing.
         public var compactorHarness: String?
         public var compactorModel: String?
+        /// Effective attachment and default reaction provider, when reported.
+        public var auxiliaryHarness: String?
         /// The reaction classifier's harness when the owner set one (engine.json
         /// or cmux.json); nil: the compactor's.
         public var classifierHarness: String?
@@ -39,6 +41,7 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
             case modelIsDefault = "model_is_default"
             case compactorHarness = "compactor_harness"
             case compactorModel = "compactor_model"
+            case auxiliaryHarness = "auxiliary_harness"
             case classifierHarness = "classifier_harness"
         }
     }

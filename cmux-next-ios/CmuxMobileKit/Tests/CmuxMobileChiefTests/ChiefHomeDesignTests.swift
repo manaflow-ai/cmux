@@ -14,6 +14,11 @@ import SwiftUI
         return try ChiefControl.decode(Data(line.utf8), mutation: false)
     }
 
+    @Test func aSeparateImageProviderJoinsTheAgreement() throws {
+        let report = try report(#"{"engine":{"harness":"openclaw","compactor_harness":"pi","auxiliary_harness":"claude"}}"#)
+        #expect(ChiefAIProviders(report).keys == ["harness:openclaw", "harness:pi", "harness:claude"])
+    }
+
     @Test func memoryChoiceAndResetLeaveTheTurnModelAlone() throws {
         let old = try report(#"{"engine":{"harness":"codex"}}"#)
         #expect(old.offered.compactors.isEmpty)

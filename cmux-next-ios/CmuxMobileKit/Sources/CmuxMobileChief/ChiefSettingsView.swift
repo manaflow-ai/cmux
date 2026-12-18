@@ -464,7 +464,7 @@ public struct ChiefSettingsView: View {
                 Text(verbatim: row.name).tag(row.selection)
             }
             if selection != .automatic, !options.contains(where: { $0.selection == selection }) {
-                Text(verbatim: [selection.harness, selection.model].compactMap { $0 }.joined(separator: " · "))
+                Text(String(localized: "mobile.chief.savedUnavailable", defaultValue: "Saved model unavailable", bundle: .module))
                     .tag(selection).disabled(true)
             }
         }
