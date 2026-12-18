@@ -58,6 +58,12 @@ final class SessionInfoContextUITests: XCTestCase {
         let row = app.descendants(matching: .any)["chat.info.context"].firstMatch
         for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp() }
         XCTAssertTrue(row.waitForExistence(timeout: 10), "\(name): Session Info has the Context row\n\(app.debugDescription)")
+        // Short drags until the whole row is on screen (at AX5 it is taller than half the screen).
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<8 where row.frame.maxY > window.maxY - 8 {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        }
         attach(app, name)
         let value = row.value as? String ?? ""
         XCTAssertEqual(row.label, "Context used", "\(name): the row's label")
