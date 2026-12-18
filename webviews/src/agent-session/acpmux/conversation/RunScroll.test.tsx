@@ -102,65 +102,105 @@ test("the inline arm draws the lines with no box of their own", async () => {
   expect(container.textContent).toBe("calls");
 });
 
-test("expanding an inner step lifts the cap, holds through close exit fade, and restores the 224px cap once closed", async () => {
-  let setPhase!: (phase: "closed" | "open" | "fading") => void;
+test("expanding inner steps adds only their rendered body height, holds through close exit fade, and restores 224px once closed", async () => {
+  let setState!: (state: { first: "closed" | "open" | "fading"; second: boolean }) => void;
   function StepFixture() {
-    const [phase, update] = useState<"closed" | "open" | "fading">("closed");
-    setPhase = update;
+    const [state, update] = useState<{ first: "closed" | "open" | "fading"; second: boolean }>({
+      first: "closed",
+      second: false,
+    });
+    setState = update;
     return (
-      <div className="cv-step">
-        <button type="button" className="cv-tool is-toggle" aria-expanded={phase === "open"}>
-          Run command
-        </button>
-        {phase !== "closed" && (
-          <div className="cv-fold cv-anchored-collapse" data-open={phase === "open" ? "true" : "false"}>
-            <pre>output</pre>
-          </div>
-        )}
-        <button type="button" aria-haspopup="menu" aria-expanded="true">
-          Menu
-        </button>
-      </div>
+      <>
+        <div className="cv-step">
+          <button type="button" className="cv-tool is-toggle" aria-expanded={state.first === "open"}>
+            Run command 1
+          </button>
+          {state.first !== "closed" && (
+            <div
+              className="cv-fold cv-anchored-collapse"
+              data-open={state.first === "open" ? "true" : "false"}
+              ref={(el) => {
+                if (el) el.getBoundingClientRect = () => rect(0, 82);
+              }}
+            >
+              <pre>output 1</pre>
+            </div>
+          )}
+          <button type="button" aria-haspopup="menu" aria-expanded="true">
+            Menu
+          </button>
+        </div>
+        <div className="cv-step">
+          <button type="button" className="cv-tool is-toggle" aria-expanded={state.second}>
+            Run command 2
+          </button>
+          {state.second && (
+            <div
+              className="cv-fold cv-anchored-collapse"
+              data-open="true"
+              ref={(el) => {
+                if (el) el.getBoundingClientRect = () => rect(0, 82);
+              }}
+            >
+              <pre>output 2</pre>
+            </div>
+          )}
+        </div>
+      </>
     );
   }
   const container = await render(<StepFixture />);
   const box = container.querySelector<HTMLElement>(".cv-run-scroll")!;
   // Collapsed run stays capped at 224px even when an unrelated menu trigger has aria-haspopup.
   expect(box.hasAttribute("data-has-open-child")).toBe(false);
+  expect(box.style.getPropertyValue("--cv-run-scroll-open-extra")).toBe("");
 
-  // Expanding a step sets data-has-open-child immediately.
-  await act(async () => setPhase("open"));
+  // Expanding one 82px body adds exactly 82px to the cap (not jumping to 560px).
+  await act(async () => setState({ first: "open", second: false }));
   expect(box.hasAttribute("data-has-open-child")).toBe(true);
+  expect(box.style.getPropertyValue("--cv-run-scroll-open-extra")).toBe("82px");
 
-  // During the 40ms close exit-lead fade (aria-expanded=false, .cv-anchored-collapse still mounted),
-  // the raised cap holds so height changes in one frame when the body unmounts (fold.ts rule 7).
-  await act(async () => setPhase("fading"));
+  // Expanding a second 82px body sums both expanded bodies (164px).
+  await act(async () => setState({ first: "open", second: true }));
+  expect(box.style.getPropertyValue("--cv-run-scroll-open-extra")).toBe("164px");
+
+  // Closing the second returns extra to 82px; during the first's 40ms close exit-lead fade
+  // (aria-expanded=false, .cv-anchored-collapse still mounted), the 82px extra holds steady.
+  await act(async () => setState({ first: "fading", second: false }));
   expect(box.hasAttribute("data-has-open-child")).toBe(true);
+  expect(box.style.getPropertyValue("--cv-run-scroll-open-extra")).toBe("82px");
 
-  // Once the body unmounts, data-has-open-child clears and the compact 224px cap returns.
-  await act(async () => setPhase("closed"));
+  // Once the body unmounts, data-has-open-child and --cv-run-scroll-open-extra clear in one frame.
+  await act(async () => setState({ first: "closed", second: false }));
   expect(box.hasAttribute("data-has-open-child")).toBe(false);
+  expect(box.style.getPropertyValue("--cv-run-scroll-open-extra")).toBe("");
 
-  // Verify conversation.css lifts max-height on both [data-has-open-child] and :has(...) with no height transition.
+  // Verify conversation.css applies per-expansion delta height clamped to 75vh with no transition.
   const css = readFileSync(new URL("./conversation.css", import.meta.url), "utf8");
   const rule = css.match(/\.cv-run-scroll\[data-has-open-child\][^}]*\}/)?.[0] ?? "";
-  expect(rule).toContain("max-height: min(70vh, 640px)");
-  expect(rule).toContain(":has(");
+  expect(rule).toContain("min(calc(var(--grid-base) * 56 + var(--cv-run-scroll-open-extra, 0px)), 75vh)");
   expect(rule).not.toMatch(/transition/i);
 });
 
-test("expanding a bottom step past even the raised cap scrolls its body into view, and collapsing restores the header into view", async () => {
-  let setOpen!: (open: boolean) => void;
+test("expanding a bottom step preserves scrollTop when its body fits the delta cap, and scrolls down minimally when exceeding 75vh", async () => {
+  let setBodyHeight!: (height: number | null) => void;
   function BottomStepFixture() {
-    const [open, update] = useState(false);
-    setOpen = update;
+    const [bodyHeight, update] = useState<number | null>(null);
+    setBodyHeight = update;
     return (
       <div className="cv-step" data-testid="bottom-step">
-        <button type="button" className="cv-tool is-toggle" aria-expanded={open}>
+        <button type="button" className="cv-tool is-toggle" aria-expanded={bodyHeight !== null}>
           Bottom tool call
         </button>
-        {open && (
-          <div className="cv-fold cv-anchored-collapse" data-open="true">
+        {bodyHeight !== null && (
+          <div
+            className="cv-fold cv-anchored-collapse"
+            data-open="true"
+            ref={(el) => {
+              if (el) el.getBoundingClientRect = () => rect(0, bodyHeight);
+            }}
+          >
             <pre>expanded output</pre>
           </div>
         )}
@@ -172,39 +212,55 @@ test("expanding a bottom step past even the raised cap scrolls its body into vie
   const step = container.querySelector<HTMLElement>('[data-testid="bottom-step"]')!;
   const button = step.querySelector<HTMLButtonElement>("button")!;
 
-  // Scenario A: box is already at raised 640px cap over 1200px of content; bottom visible step
-  // sits at y=610..634 inside the box and expands a 180px body below the 640px bottom edge.
-  let boxClientHeight = 640;
-  let boxScrollHeight = 1200;
-  let headerAbsTop = 810;
-  let stepHeight = 204;
+  // 800px viewport -> 75vh ceiling = 600px.
+  Object.defineProperty(dom!.window, "innerHeight", { configurable: true, value: 800 });
+
+  // Scenario A: 18-row run scrolled to bottom (scrollTop=352 over 576px, 224px box).
+  // Expanding an 82px body raises cap to 306px over 658px -> scrollTop stays 352 (0 rows above flood in).
+  let boxClientHeight = 224;
+  let boxScrollHeight = 658;
+  let headerAbsTop = 552;
+  let stepHeight = 106; // 24px header + 82px body
   Object.defineProperty(box, "clientHeight", { configurable: true, get: () => boxClientHeight });
   Object.defineProperty(box, "scrollHeight", { configurable: true, get: () => boxScrollHeight });
-  box.scrollTop = 200;
+  box.scrollTop = 352;
   box.getBoundingClientRect = () => rect(0, boxClientHeight);
   button.getBoundingClientRect = () => rect(headerAbsTop - box.scrollTop, 24);
   step.getBoundingClientRect = () => rect(headerAbsTop - box.scrollTop, stepHeight);
 
   await act(async () => {
     button.dispatchEvent(new dom!.window.CustomEvent(ANCHORED_COLLAPSE_EVENT, { bubbles: true, detail: true }));
-    setOpen(true);
+    setBodyHeight(82);
   });
-  // Body bottom = 810 + 204 = 1014; with 24px bottom fade clearance: 1014 + 24 - 640 = 398.
-  expect(box.scrollTop).toBe(398);
-  expect(box.hasAttribute("data-has-open-child")).toBe(true);
+  expect(box.style.getPropertyValue("--cv-run-scroll-open-extra")).toBe("82px");
+  expect(box.scrollTop).toBe(352);
 
-  // Scenario B: collapsing the last open step returns the box to 224px over 576px of content;
-  // scrollTop had clamped to 98 while expanded, leaving the collapsed bottom header (at 552..576)
-  // below the 224px box. RunScroll restores scrollTop to 352 so the collapsed header stays in view.
+  // Scenario B: huge 500px body exceeds 75vh (600px ceiling: 224 + 500 = 724 -> clamped to 600px).
+  // Scroll down minimally from 352 -> 476 (1076 - 600) so the full 500px body fits without revealing rows above.
+  await act(async () => setBodyHeight(null));
+  boxClientHeight = 224;
+  boxScrollHeight = 1076; // 576 + 500
+  headerAbsTop = 552;
+  stepHeight = 524; // 24px header + 500px body
+  box.scrollTop = 352;
+  await act(async () => {
+    button.dispatchEvent(new dom!.window.CustomEvent(ANCHORED_COLLAPSE_EVENT, { bubbles: true, detail: true }));
+    setBodyHeight(500);
+  });
+  expect(box.style.getPropertyValue("--cv-run-scroll-open-extra")).toBe("500px");
+  expect(box.scrollTop).toBe(476);
+
+  // Scenario C: collapsing back to 224px clears the extra height and keeps the collapsed header in view.
   boxClientHeight = 224;
   boxScrollHeight = 576;
   headerAbsTop = 552;
   stepHeight = 24;
-  box.scrollTop = 98;
+  box.scrollTop = 270;
   await act(async () => {
     button.dispatchEvent(new dom!.window.CustomEvent(ANCHORED_COLLAPSE_EVENT, { bubbles: true, detail: false }));
-    setOpen(false);
+    setBodyHeight(null);
   });
   expect(box.hasAttribute("data-has-open-child")).toBe(false);
+  expect(box.style.getPropertyValue("--cv-run-scroll-open-extra")).toBe("");
   expect(box.scrollTop).toBe(352);
 });
