@@ -12,6 +12,8 @@ import Testing
         #expect(p.rowPitch == 32)
         #expect(p.iconSlot == 16)
         #expect(p.toolOutputVisibleLines == 8)
+        #expect(p.toolOutputLineHeight == 19)
+        #expect(p.codeFontSize == 13)
         #expect(p.messagePreviewVisibleLines == 8)
         #expect(p.userBubblePaddingVertical == 9)
         #expect(p.userBubblePaddingHorizontal == 12)
