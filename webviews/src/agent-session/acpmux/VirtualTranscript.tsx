@@ -2252,20 +2252,24 @@ function TranscriptView({
       // frames. Waiting on this exact animation also coalesces a retarget: a later growth advances
       // the token, so a cancelled/finished earlier animation cannot render stale room state.
       const animation = detail.animation;
+      const scheduleFallback = () => {
+        if (token !== fallbackToken) return;
+        // Keep the room-taking render on the shared idle lane, as the anchored and TanStack
+        // transcript paths do. A WebKit animation can settle between its final paint and the
+        // next task, so running `take()` directly here still blocks the landing frame.
+        pageLanes().idle(`transcript:growth-fallback:${token}`, renderFallback);
+      };
       const afterMotion = () => {
         if (token !== fallbackToken) return;
         // `finished` settles before the animation's final paint in WebKit. Cross one more frame
-        // and a task so the landed field is visible before the room's React render can run.
-        if (typeof requestAnimationFrame === "function") {
-          requestAnimationFrame(() => setTimeout(renderFallback, 0));
-        } else {
-          setTimeout(renderFallback, 0);
-        }
+        // and then let the idle lane choose a task after that paint and the input quiet window.
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(scheduleFallback);
+        else scheduleFallback();
       };
       if (animation.playState === "running" || animation.playState === "pending") {
         void animation.finished.then(afterMotion, afterMotion);
       } else {
-        renderFallback();
+        scheduleFallback();
       }
     }, resized);
     const grew = (event: Event) => {
