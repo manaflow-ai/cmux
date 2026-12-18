@@ -182,8 +182,17 @@ mod tests {
         let fast = install_chat(&hub, "fast-chat", 5, None);
         let slow = install_chat(&hub, "slow-chat", 50_000, None);
 
-        // Hold slow-chat's `log_load` lock to simulate a giant log taking tens of seconds.
-        let held = slow.log_load.lock().unwrap();
+        // Hold slow-chat's `log_load` lock on a helper thread to simulate a giant log taking tens
+        // of seconds without holding a MutexGuard across an await point.
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let slow_holder = slow.clone();
+        let holder = std::thread::spawn(move || {
+            let _held = slow_holder.log_load.lock().unwrap();
+            let _ = locked_tx.send(());
+            let _ = release_rx.recv();
+        });
+        locked_rx.recv().unwrap();
         let off = hub.off_latch();
         let hub_bg = hub.clone();
         let dir_bg = dir.clone();
@@ -209,7 +218,8 @@ mod tests {
         assert!(!slow.log_loaded.load(Ordering::SeqCst));
 
         // Release slow-chat and confirm the pipelined pass finishes cleanly.
-        drop(held);
+        let _ = release_tx.send(());
+        holder.join().unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(5), task)
             .await
             .expect("pipeline finished after releasing slow-chat")
