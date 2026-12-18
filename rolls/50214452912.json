@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50214452912",
+  "recorded_at": "2026-12-18T03:17:36Z",
+  "reason": "cmux-tui a9482bf6b547 changes the image's cmux-tui (pinned b193d1a18c9c)",
+  "dry_run": false,
+  "cmux_tui": "a9482bf6b547f1aa8881b3a84620adbb93885f6c",
+  "fixes": [
+    {
+      "sha": "a00e25782f82a41feed2a0cff38d95b60e6e3ffb",
+      "mergedAt": "2026-12-17T18:45:37-08:00",
+      "subject": "fix(chat): keep the model picker and first turn in sync (#86338)"
+    },
+    {
+      "sha": "75ca015fb1c9329fced14c02bf0a13931da8d921",
+      "mergedAt": "2026-12-18T02:43:18Z",
+      "subject": "fix(acpmux): state cmux desktop app UI in <where-you-are> session card (#86376)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T03:17:36Z",
+    "snapshot_id": "sh-3886830ec6d8476eb790f51ee9e61270",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50214452912): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7d8b060958993e3d4672e3c45afab5b9b2b0f7e9",
+    "image": "cloud-native-auto-a9482bf6-50214452912-1",
+    "revision": "ci-50214452912-1",
+    "at": "2026-12-18T03:17:36Z"
+  },
+  "rolled_back": false
+}
