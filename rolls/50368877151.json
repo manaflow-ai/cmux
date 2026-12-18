@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50368877151",
+  "recorded_at": "2026-12-18T19:28:18Z",
+  "reason": "cmux-tui 7219888c27fd changes the image's cmux-tui (pinned 9323c0f37f61)",
+  "dry_run": false,
+  "cmux_tui": "7219888c27fd20540e7d9196ace71ecde68be497",
+  "fixes": [],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T19:28:18Z",
+    "snapshot_id": "sh-69c422874cd144c1ae4f369589a3829a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50368877151): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "161dac24a100a498ac7b28733ee9f573b1b6da7a",
+    "image": "cloud-native-auto-7219888c-50368877151-1",
+    "revision": "ci-50368877151-1",
+    "at": "2026-12-18T19:28:18Z"
+  },
+  "rolled_back": false
+}
