@@ -31,6 +31,10 @@ pub(crate) fn configured_models(
         ("morph-ultra/morph-kimik31", "Kimi K3.1"),
         ("morph-ultra/morph-dsv41flash", "DeepSeek V4.1 Flash"),
         (
+            "morph-ultra/morph-dsv41flash-1214",
+            "DeepSeek V4.1 Flash 1214",
+        ),
+        (
             "morph-ultra/morph-dsv41flash-1017",
             "DeepSeek V4.1 Flash 1017",
         ),

@@ -114,10 +114,12 @@ pub(in crate::compactor) struct Budgets {
 
 impl Budgets {
     /// Ultra's published uncached input and output tokens per minute.
-    /// https://www.morphllm.com/products/ultra
+    /// https://docs.morphllm.com/ultra-plan
     pub(super) fn for_model(&self, id: &str, jobs: usize) -> Option<Arc<Budget>> {
         let (pool, input, output, width) = match id {
-            "morph-dsv41flash" | "morph-dsv41flash-1017" => (&self.flash, 400_000, 70_000, 4),
+            "morph-dsv41flash" | "morph-dsv41flash-1214" | "morph-dsv41flash-1017" => {
+                (&self.flash, 400_000, 70_000, 4)
+            }
             "morph-kimik31" => (&self.kimi, 24_290, 6_162, 2),
             _ => return None,
         };

@@ -1121,8 +1121,10 @@ cmux chief engine --compactor-harness default --compactor-model default --compac
 ```
 
 Use `opencode` for an OpenCode account. The DeepSeek model names are
-`morph-dsv41flash` and `morph-dsv41flash-1017` under the same
-`direct:morph-ultra/` prefix.
+`morph-dsv41flash`, `morph-dsv41flash-1214` and the older
+`morph-dsv41flash-1017` under the same `direct:morph-ultra/` prefix.
+Chief only offers models listed in the chosen account. The Flash
+snapshots share a [rate limit](https://docs.morphllm.com/ultra-plan).
 
 Within a Chief, concurrent text calls share each model's input and output
 budget. A request reserves an estimate and then charges actual uncached
