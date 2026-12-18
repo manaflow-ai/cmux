@@ -38,6 +38,7 @@ impl Hub {
         self.resolve_antigravity_before_annotate_in(tree, parent_cid, update, &dirs)
     }
 
+    #[cfg(test)]
     pub(in crate::hub) fn resolve_antigravity_before_annotate(
         &self,
         tree: &mut crate::subagents::SubagentTree,

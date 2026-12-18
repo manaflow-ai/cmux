@@ -441,26 +441,27 @@ async fn subagents_from_log_restores_antigravity_invoke_subagent_across_restart(
     let rebuilt = hub.subagents_from_log(&session, "inc-1");
     hub.seed_subagents(&session, rebuilt);
 
-    let live = session.subagents.lock().unwrap();
-    assert_eq!(
-        live.background_running(),
-        2,
-        "both Antigravity subagents must remain live after restart"
-    );
-    assert_eq!(
-        live.antigravity_running(),
-        vec![("call_linked".to_owned(), child_linked.to_owned())],
-        "linked child must remain tracked for live transcript tailing"
-    );
-    let unlinked = live.antigravity_unlinked_running();
-    assert_eq!(
-        unlinked.len(),
-        1,
-        "unlinked child must remain pending disk resolution: {unlinked:?}"
-    );
-    assert_eq!(unlinked[0].0, "call_unlinked");
-    assert_eq!(unlinked[0].1.as_deref(), Some("Fix bug B"));
-    assert_eq!(unlinked[0].2.as_deref(), Some("Unlinked Worker"));
-    drop(live);
+    {
+        let live = session.subagents.lock().unwrap();
+        assert_eq!(
+            live.background_running(),
+            2,
+            "both Antigravity subagents must remain live after restart"
+        );
+        assert_eq!(
+            live.antigravity_running(),
+            vec![("call_linked".to_owned(), child_linked.to_owned())],
+            "linked child must remain tracked for live transcript tailing"
+        );
+        let unlinked = live.antigravity_unlinked_running();
+        assert_eq!(
+            unlinked.len(),
+            1,
+            "unlinked child must remain pending disk resolution: {unlinked:?}"
+        );
+        assert_eq!(unlinked[0].0, "call_unlinked");
+        assert_eq!(unlinked[0].1.as_deref(), Some("Fix bug B"));
+        assert_eq!(unlinked[0].2.as_deref(), Some("Unlinked Worker"));
+    }
     hub.shutdown_all().await;
 }
