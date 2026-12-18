@@ -124,6 +124,20 @@ impl SubagentTree {
     /// Returns the spawning `invoke_subagent` call id once bound, else the child UUID itself so
     /// pre-link, grandchild, or post-restart child tool calls still stay out of the parent
     /// transcript and never cut a streaming parent reply.
+    /// Resolves the subagent that owns `params`: first by `params.sessionId` (native/Claude
+    /// `<chat>/<child>`), then by Antigravity's child-prefixed `update.toolCallId`.
+    pub(super) fn update_owner(&self, params: &Value) -> Option<String> {
+        params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .filter(|sid| {
+                self.owns(sid)
+                    || self.chat.as_deref().is_some_and(|chat| super::is_child_session(chat, sid))
+            })
+            .map(str::to_owned)
+            .or_else(|| params.get("update").and_then(|u| self.antigravity_tool_call_owner(u)))
+    }
+
     pub(super) fn antigravity_tool_call_owner(&self, update: &Value) -> Option<String> {
         let prefix = antigravity_tool_call_conversation(update)?;
         if self.own.as_deref() == Some(prefix)

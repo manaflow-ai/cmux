@@ -285,17 +285,7 @@ impl SubagentTree {
     /// ``annotate``; a replayed update (`live` false: a `session/load` replays history) never
     /// changes which background subagents run, since the replay may hold a start without its end.
     pub fn annotate_live(&mut self, params: &mut Value, live: bool) -> Option<String> {
-        let owner = params
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .filter(|sid| {
-                self.owns(sid)
-                    || self.chat.as_deref().is_some_and(|chat| is_child_session(chat, sid))
-            })
-            .map(str::to_owned)
-            .or_else(|| {
-                params.get("update").and_then(|update| self.antigravity_tool_call_owner(update))
-            });
+        let owner = self.update_owner(params);
         if let (Some(child), Some(update)) = (owner.as_deref(), params.get("update")) {
             let preview = self.previews.entry(child.to_owned()).or_default();
             match update.get("sessionUpdate").and_then(Value::as_str) {
@@ -1170,11 +1160,7 @@ fn truncate_last_message(text: &str) -> String {
 }
 
 #[path = "subagents_antigravity.rs"]
-mod antigravity;
-pub(crate) use antigravity::{
-    antigravity_tool_call_conversation, conversation_id_from_text, extract_conversation_id,
-    is_antigravity_child_tool_call,
-};
+pub(crate) mod antigravity;
 #[path = "subagents_antigravity_workflow.rs"]
 mod antigravity_workflow;
 #[cfg(all(test, acpmux_tests_rest))]

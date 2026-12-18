@@ -279,7 +279,7 @@ impl Hub {
         let sid = params.and_then(|p| p.get("sessionId")).and_then(Value::as_str);
         if params.is_some_and(crate::subagents::is_subagents)
             || sid.is_some_and(|sid| crate::subagents::is_child_session(&session.id, sid))
-            || crate::subagents::is_antigravity_child_tool_call(update, sid)
+            || crate::subagents::antigravity::is_antigravity_child_tool_call(update, sid)
         {
             return None;
         }
