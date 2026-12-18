@@ -35,6 +35,7 @@ import UIKit
         #expect(NewWorkspaceMenuProbe.builds > 0, "the New Workspace menu was never built")
 
         let built = NewWorkspaceMenuProbe.builds
+        let layers = NewWorkspaceMenuProbe.layers
         var orders: Set<[String]> = [before]
         // Twenty publishes of agents at work: the two folders swap places in the recent order each time.
         for tick in 1 ... 20 {
@@ -47,7 +48,7 @@ import UIKit
         settle()
         #expect(orders.count > 1, "the recent order never moved")
         #expect(NewWorkspaceMenuProbe.builds == built,
-                "the New Workspace menu was built \(NewWorkspaceMenuProbe.builds - built) more times over 20 publishes of agents at work")
+                "the New Workspace menu was built \(NewWorkspaceMenuProbe.builds - built) more times over 20 publishes of agents at work; layer runs: \(NewWorkspaceMenuProbe.layers.map { "\($0.key) +\($0.value - layers[$0.key, default: 0])" }.sorted())")
     }
 }
 #endif

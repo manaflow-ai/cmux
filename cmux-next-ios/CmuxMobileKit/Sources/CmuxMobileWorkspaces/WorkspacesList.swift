@@ -1364,13 +1364,20 @@ struct WorkspacesRefreshWatch: View {
 struct WorkspacesToolbarHost: View {
     let host: WorkspacesList
 
-    var body: some View { host.toolbarHost() }
+    var body: some View {
+        #if DEBUG
+        let _ = NewWorkspaceMenuProbe.layers["toolbarHost", default: 0] += 1
+        #endif
+        host.toolbarHost()
+    }
 }
 
 #if DEBUG
 /// How many times the New Workspace menu's content was built (`OpenRecentMenuStableTests`).
 @MainActor enum NewWorkspaceMenuProbe {
     static var builds = 0
+    /// Body runs of the layers above the menu, by name, to find the one a publish re-runs.
+    static var layers: [String: Int] = [:]
 }
 #endif
 
@@ -1501,6 +1508,9 @@ struct WorkspacesToolbar: View, Equatable {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = NewWorkspaceMenuProbe.layers["toolbar", default: 0] += 1
+        #endif
         let model = model
         let host = host
         Color.clear
@@ -2417,6 +2427,9 @@ struct NewWorkspaceButton: View, Equatable {
     func displayName(_ mac: MacDevice) -> String { sameNames.displayName(mac) }
 
     var body: some View {
+        #if DEBUG
+        let _ = NewWorkspaceMenuProbe.layers["button", default: 0] += 1
+        #endif
         let _ = bindActions()
         Group {
             if let mac = target {
