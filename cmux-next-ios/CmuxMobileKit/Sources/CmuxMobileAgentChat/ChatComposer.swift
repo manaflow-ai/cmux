@@ -79,6 +79,7 @@ struct ChatComposer: View {
     @State private var expandRequested = false
     /// Accessibility sizes put a slash command's description under its name.
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var appearance
     /// The controls' glyphs grow with the text, a little (``ComposerGlyphs``).
     @ScaledMetric(relativeTo: .body) private var glyphScale: CGFloat = 1
     private var glyph: ComposerGlyphs { ComposerGlyphs(scale: glyphScale) }
@@ -644,7 +645,7 @@ struct ChatComposer: View {
     @ViewBuilder private func otherAgentRow(_ row: AgentPickerList.Row, _ agentSwitch: ChatAgentSwitch) -> some View {
         let agent = row.agent
         let models = AgentNewChatChoices.models(of: agent)
-        let mark = AgentPickerList.mark(agent.family.isEmpty ? agent.id : agent.family, dark: colorScheme == .dark)
+        let mark = AgentPickerList.mark(agent.family.isEmpty ? agent.id : agent.family, dark: appearance == .dark)
         if let reason = agent.unavailableReason {
             // The Mac's words for why its launcher can't run now (acpmux `unavailable`): two texts,
             // no icon, so iOS draws the reason as the row's subtitle.

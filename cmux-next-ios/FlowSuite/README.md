@@ -88,6 +88,8 @@ Full rows (why each was not caught, evidence): [REGRESSIONS-2026-11.md](REGRESSI
 
 | Row | What broke | Root PR | Fix | Flow | Catching test | Would `cmux ios verify` have caught it |
 | --- | --- | --- | --- | --- | --- | --- |
+| agent-chat-skill-commands | Typing / in an agent chat listed only /status, /fork and /continue: the phone never asked for or read the agent's command list. | phone attach | this PR | agent-chat-skill-commands | SessionStateTests | Yes, the kit tests. |
+| composer-pickers-and-agents | The agent list showed every launcher by its binary name; model and effort were one picker; a second Stop sat beside Send. | cmux#85597 | same PR | composer-pickers-and-agents | AgentHarnessSwitchUITests, ComposerTourUITests | Yes, the UI tests. |
 | adaptive-workspaces | iPad opened a phone-sized window. A hidden workspace list could strand an empty detail after resizing. | iPhone-only target | this PR | adaptive-workspaces | AdaptiveWorkspaceUITests, WorkspacesSplitTests, DrawerWideLayoutTests, ScreenSharingOrientationTests | The full split walk requires an iPad. The phone walk checks the stack. |
 | 81207 | The iPad selection outline shifted toward the sidebar and the checkmarks crowded the corners. | cmux#81207 | same PR | ipad-tab-selection | OverviewLayoutTests, AdaptiveWorkspaceUITests | The pixel checks require an iPad. |
 | 81207 | In a light window the sidebar and Tabs buttons stayed pale over a black terminal. | cmux#81207 | same PR | ipad-workspace-glass | AdaptiveWorkspaceUITests | Compare the buttons over the terminal, the grid and the chat on iPad. |
