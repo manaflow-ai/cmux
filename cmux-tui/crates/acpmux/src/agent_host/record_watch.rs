@@ -28,15 +28,12 @@ use std::path::PathBuf;
 /// Live while held. `on_change` returns true when it needs no more events.
 pub(crate) struct DirWatch {
     #[cfg(target_os = "macos")]
-    kq: std::sync::Arc<std::os::fd::OwnedFd>,
+    watch_id: u64,
     #[cfg(target_os = "linux")]
     stop: std::sync::Arc<std::os::fd::OwnedFd>,
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     _watcher: notify::RecommendedWatcher,
 }
-
-#[cfg(target_os = "macos")]
-const STOP: usize = 1;
 
 /// Whether `path` itself (not a symlink's target) is a Unix socket.
 #[cfg(target_os = "macos")]
@@ -52,12 +49,136 @@ fn kevent_change(
     filter: i16,
     flags: u16,
     fflags: u32,
+    udata: *mut libc::c_void,
 ) -> std::io::Result<()> {
-    let change =
-        libc::kevent { ident, filter, flags, fflags, data: 0, udata: std::ptr::null_mut() };
-    // SAFETY: one valid change, no event list, no timeout.
-    let rc = unsafe { libc::kevent(kq, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
-    if rc < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+    let change = libc::kevent { ident, filter, flags, fflags, data: 0, udata };
+    loop {
+        // SAFETY: one valid change, no event list, no timeout.
+        let rc = unsafe { libc::kevent(kq, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+        if rc >= 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::Interrupted {
+            return Err(err);
+        }
+    }
+}
+
+/// Single shared macOS kqueue + single `acpmux-kqueue-watch` thread multiplexing all `DirWatch`
+/// registrations (replaces 12–15 permanent `acpmux-record-watch` threads with 1).
+#[cfg(target_os = "macos")]
+struct SharedKqueueWatcher {
+    kq: std::os::fd::OwnedFd,
+    next_id: std::sync::atomic::AtomicU64,
+    watches: std::sync::Mutex<std::collections::HashMap<u64, WatchSlot>>,
+}
+
+#[cfg(target_os = "macos")]
+struct WatchSlot {
+    files: Vec<std::fs::File>,
+    callback: std::sync::Arc<std::sync::Mutex<Option<Box<dyn FnMut() -> bool + Send>>>>,
+}
+
+#[cfg(target_os = "macos")]
+impl SharedKqueueWatcher {
+    fn global() -> Option<&'static Self> {
+        // test-hook-allow: process-wide OS kqueue multiplexer holding no test hook; each watch is
+        // keyed by a monotonic id and removed synchronously on `DirWatch::drop`.
+        static SHARED: std::sync::OnceLock<Option<SharedKqueueWatcher>> =
+            std::sync::OnceLock::new();
+        SHARED.get_or_init(Self::start).as_ref()
+    }
+
+    fn start() -> Option<Self> {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        // SAFETY: kqueue has no preconditions.
+        let raw = unsafe { libc::kqueue() };
+        if raw < 0 {
+            tracing::warn!(
+                "shared kqueue watcher cannot start: kqueue: {}",
+                std::io::Error::last_os_error()
+            );
+            return None;
+        }
+        // SAFETY: kqueue returned a new descriptor owned here.
+        let kq = unsafe { OwnedFd::from_raw_fd(raw) };
+        let watcher = Self {
+            kq,
+            next_id: std::sync::atomic::AtomicU64::new(1),
+            watches: std::sync::Mutex::new(std::collections::HashMap::new()),
+        };
+        let kq_raw = watcher.kq.as_raw_fd();
+        let spawned = std::thread::Builder::new()
+            .name("acpmux-kqueue-watch".into())
+            .spawn(move || wait_shared_events(kq_raw));
+        if let Err(e) = spawned {
+            tracing::warn!("shared kqueue watcher thread cannot start: {e}");
+            return None;
+        }
+        Some(watcher)
+    }
+
+    fn register(
+        &self,
+        entries: Vec<(PathBuf, std::fs::File, u32)>,
+        on_change: Box<dyn FnMut() -> bool + Send>,
+    ) -> (Option<u64>, std::collections::HashMap<PathBuf, (u64, u64)>) {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::MetadataExt;
+        let watch_id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let udata = (watch_id as usize) as *mut libc::c_void;
+        let kq_raw = self.kq.as_raw_fd();
+        let mut guard = self.watches.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut files = Vec::with_capacity(entries.len());
+        let mut watched_identities = std::collections::HashMap::with_capacity(entries.len());
+        for (path, file, fflags) in entries {
+            let ident = file.as_raw_fd() as usize;
+            match kevent_change(
+                kq_raw,
+                ident,
+                libc::EVFILT_VNODE,
+                libc::EV_ADD | libc::EV_CLEAR,
+                fflags,
+                udata,
+            ) {
+                Ok(()) => {
+                    if let Ok(meta) = file.metadata().or_else(|_| std::fs::metadata(&path)) {
+                        watched_identities.insert(path, (meta.dev(), meta.ino()));
+                    }
+                    files.push(file);
+                }
+                Err(e) => tracing::warn!("shared kqueue cannot register watch fd: {e}"),
+            }
+        }
+        if files.is_empty() {
+            return (None, watched_identities);
+        }
+        guard.insert(
+            watch_id,
+            WatchSlot {
+                files,
+                callback: std::sync::Arc::new(std::sync::Mutex::new(Some(on_change))),
+            },
+        );
+        (Some(watch_id), watched_identities)
+    }
+
+    fn remove(&self, watch_id: u64) {
+        let removed = {
+            let mut guard = self.watches.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.remove(&watch_id)
+        };
+        if let Some(slot) = removed {
+            // Closing the files synchronously removes their EVFILT_VNODE filters from `kq`.
+            drop(slot.files);
+            // Non-blocking try_lock avoids self-deadlock when a callback drops its own DirWatch
+            // re-entrantly (the watcher loop clears the callback immediately when it returns true).
+            if let Ok(mut cb) = slot.callback.try_lock() {
+                *cb = None;
+            }
+        }
+    }
 }
 
 impl DirWatch {
@@ -81,7 +202,18 @@ impl DirWatch {
         dirs: &[PathBuf],
         on_change: impl FnMut() -> bool + Send + 'static,
     ) -> Option<Self> {
-        Self::start_native(dirs, false, on_change)
+        Self::start_native_with_watched(dirs, false, on_change).0
+    }
+
+    /// Like [`Self::start`], also returning each watched path's `(dev, ino)` from the opened
+    /// kqueue descriptor so callers can detect unlinked/recreated directories without re-arming
+    /// healthy watches on partial open failures.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn start_with_watched(
+        dirs: &[PathBuf],
+        on_change: impl FnMut() -> bool + Send + 'static,
+    ) -> (Option<Self>, std::collections::HashMap<PathBuf, (u64, u64)>) {
+        Self::start_native_with_watched(dirs, false, on_change)
     }
 
     /// Watches every directory of `dirs` that can be opened (a missing one
@@ -90,27 +222,21 @@ impl DirWatch {
     fn start_native(
         dirs: &[PathBuf],
         identities_only: bool,
-        mut on_change: impl FnMut() -> bool + Send + 'static,
+        on_change: impl FnMut() -> bool + Send + 'static,
     ) -> Option<Self> {
-        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        Self::start_native_with_watched(dirs, identities_only, on_change).0
+    }
+
+    #[cfg(target_os = "macos")]
+    fn start_native_with_watched(
+        dirs: &[PathBuf],
+        identities_only: bool,
+        on_change: impl FnMut() -> bool + Send + 'static,
+    ) -> (Option<Self>, std::collections::HashMap<PathBuf, (u64, u64)>) {
         use std::os::unix::fs::OpenOptionsExt;
-        // SAFETY: kqueue has no preconditions.
-        let raw = unsafe { libc::kqueue() };
-        if raw < 0 {
-            tracing::warn!(
-                "the host cannot watch its record: kqueue: {}",
-                std::io::Error::last_os_error()
-            );
-            return None;
-        }
-        // SAFETY: kqueue returned a new descriptor that nothing else owns.
-        let kq = std::sync::Arc::new(unsafe { OwnedFd::from_raw_fd(raw) });
-        if let Err(e) =
-            kevent_change(raw, STOP, libc::EVFILT_USER, libc::EV_ADD | libc::EV_CLEAR, 0)
-        {
-            tracing::warn!("the host cannot watch its record: kevent: {e}");
-            return None;
-        }
+        let Some(shared) = SharedKqueueWatcher::global() else {
+            return (None, std::collections::HashMap::new());
+        };
         // NOTE_EXTEND and NOTE_ATTRIB: a watched file (the harness profile
         // watch) that is truncated or grows without a NOTE_WRITE.
         let identity_events = libc::NOTE_DELETE | libc::NOTE_RENAME | libc::NOTE_REVOKE;
@@ -119,13 +245,6 @@ impl DirWatch {
         } else {
             identity_events | libc::NOTE_WRITE | libc::NOTE_EXTEND | libc::NOTE_ATTRIB
         };
-        // What to open, with its open flags and the events it reports. A socket cannot be
-        // opened (open(2) fails with EOPNOTSUPP, "Operation not supported on socket"), so kqueue
-        // has no vnode of its own to watch: the daemon's socket went unwatched on every Mac, and
-        // its warning came before the daemon's readiness line (cx-n1nrjk). The entry changes of
-        // the folder that holds it (NOTE_WRITE: the socket removed, renamed or replaced there)
-        // stand in for it; that folder is opened through any symlink, so its entries are the
-        // socket's. Linux's inotify watches the socket itself.
         let mut targets: Vec<(&std::path::Path, i32, u32)> = Vec::new();
         for dir in dirs {
             if identities_only
@@ -139,41 +258,23 @@ impl DirWatch {
             }
             targets.push((dir, if identities_only { libc::O_SYMLINK } else { 0 }, fflags));
         }
-        let mut files = Vec::new();
+        let mut opened_entries = Vec::new();
         for (dir, open_flags, fflags) in targets {
             // O_EVTONLY: the open descriptor never keeps the volume from unmounting.
-            let opened = std::fs::OpenOptions::new()
+            match std::fs::OpenOptions::new()
                 .read(true)
                 .custom_flags(libc::O_EVTONLY | open_flags)
                 .open(dir)
-                .and_then(|file| {
-                    let ident = file.as_raw_fd() as usize;
-                    kevent_change(
-                        raw,
-                        ident,
-                        libc::EVFILT_VNODE,
-                        libc::EV_ADD | libc::EV_CLEAR,
-                        fflags,
-                    )
-                    .map(|()| file)
-                });
-            match opened {
-                Ok(file) => files.push(file),
+            {
+                Ok(file) => opened_entries.push((dir.to_path_buf(), file, fflags)),
                 Err(e) => tracing::warn!("the host cannot watch {}: {e}", dir.display()),
             }
         }
-        if files.is_empty() {
-            return None;
+        if opened_entries.is_empty() {
+            return (None, std::collections::HashMap::new());
         }
-        let thread_kq = kq.clone();
-        let spawned = std::thread::Builder::new()
-            .name("acpmux-record-watch".into())
-            .spawn(move || wait_events(&thread_kq, files, &mut on_change));
-        if let Err(e) = spawned {
-            tracing::warn!("the host cannot watch its record: {e}");
-            return None;
-        }
-        Some(Self { kq })
+        let (watch_id, watched) = shared.register(opened_entries, Box::new(on_change));
+        (watch_id.map(|watch_id| Self { watch_id }), watched)
     }
 
     #[cfg(target_os = "linux")]
@@ -350,17 +451,11 @@ fn wait_inotify(
     }
 }
 
-/// Runs `on_change` for each vnode event until it returns true or the stop
-/// event comes. The directories in `files` stay open (watched) meanwhile.
+/// Shared macOS kqueue dispatch loop: wakes registered callbacks by monotonic `watch_id` in
+/// `udata` with the watch table lock released before calling any callback (re-entrancy safe).
 #[cfg(target_os = "macos")]
-fn wait_events(
-    kq: &std::os::fd::OwnedFd,
-    files: Vec<std::fs::File>,
-    on_change: &mut dyn FnMut() -> bool,
-) {
-    use std::os::fd::AsRawFd;
-    let _files = files;
-    let mut event = libc::kevent {
+fn wait_shared_events(kq: std::os::fd::RawFd) {
+    let empty = libc::kevent {
         ident: 0,
         filter: 0,
         flags: 0,
@@ -368,24 +463,75 @@ fn wait_events(
         data: 0,
         udata: std::ptr::null_mut(),
     };
+    let mut events = [empty; 32];
+    let mut ready_ids: Vec<u64> = Vec::with_capacity(32);
     loop {
-        // SAFETY: room for one event; a null timeout waits until one arrives.
+        // SAFETY: `events` holds 32 slots; null timeout blocks until events arrive.
         let count = unsafe {
-            libc::kevent(kq.as_raw_fd(), std::ptr::null(), 0, &mut event, 1, std::ptr::null())
+            libc::kevent(
+                kq,
+                std::ptr::null(),
+                0,
+                events.as_mut_ptr(),
+                events.len() as libc::c_int,
+                std::ptr::null(),
+            )
         };
         if count < 0 {
             let error = std::io::Error::last_os_error();
             if error.kind() == std::io::ErrorKind::Interrupted {
                 continue;
             }
-            tracing::warn!("the host's record watch stopped: kevent: {error}");
+            tracing::warn!("shared kqueue watcher stopped: kevent: {error}");
             return;
         }
         if count == 0 {
             continue;
         }
-        if event.filter == libc::EVFILT_USER || on_change() {
+        let Some(shared) = SharedKqueueWatcher::global() else {
             return;
+        };
+        ready_ids.clear();
+        for ev in events.iter().take(count as usize) {
+            let id = ev.udata as usize as u64;
+            if id != 0 && !ready_ids.contains(&id) {
+                ready_ids.push(id);
+            }
+        }
+        for &watch_id in &ready_ids {
+            let cb_arc = {
+                let guard =
+                    shared.watches.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                guard.get(&watch_id).map(|slot| std::sync::Arc::clone(&slot.callback))
+            };
+            let Some(cb_arc) = cb_arc else {
+                continue;
+            };
+            let done = {
+                let mut cb_guard = cb_arc.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                match cb_guard.as_mut() {
+                    Some(cb) => match std::panic::catch_unwind(std::panic::AssertUnwindSafe(cb)) {
+                        Ok(done) => {
+                            if done {
+                                *cb_guard = None;
+                            }
+                            done
+                        }
+                        Err(_) => {
+                            tracing::error!(
+                                watch_id,
+                                "shared kqueue watcher callback panicked; removing watch"
+                            );
+                            *cb_guard = None;
+                            true
+                        }
+                    },
+                    None => true,
+                }
+            };
+            if done {
+                shared.remove(watch_id);
+            }
         }
     }
 }
@@ -540,10 +686,9 @@ impl RecordWatch {
 #[cfg(target_os = "macos")]
 impl Drop for DirWatch {
     fn drop(&mut self) {
-        use std::os::fd::AsRawFd;
-        // Not joined: the callback may be blocked handing its event to a
-        // loop that is ending; it returns once that receiver is gone.
-        let _ = kevent_change(self.kq.as_raw_fd(), STOP, libc::EVFILT_USER, 0, libc::NOTE_TRIGGER);
+        if let Some(shared) = SharedKqueueWatcher::global() {
+            shared.remove(self.watch_id);
+        }
     }
 }
 

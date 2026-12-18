@@ -392,7 +392,7 @@ fn exit_within(pid: libc::pid_t, limit: Duration) -> io::Result<()> {
 /// `waitpid(pid, flags)`, retried on EINTR: `None` when `WNOHANG` found the
 /// child still running.
 #[cfg(unix)]
-fn waitpid(pid: libc::pid_t, flags: libc::c_int) -> io::Result<Option<ExitStatus>> {
+pub(crate) fn waitpid(pid: libc::pid_t, flags: libc::c_int) -> io::Result<Option<ExitStatus>> {
     use std::os::unix::process::ExitStatusExt;
     loop {
         let mut raw = 0;

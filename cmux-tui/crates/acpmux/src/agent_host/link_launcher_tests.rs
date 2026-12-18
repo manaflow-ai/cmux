@@ -38,13 +38,8 @@ fn the_no_new_privs_flag_needs_a_root_owned_file() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_host_started_with_the_flag_has_no_new_privs() {
-    use std::os::unix::process::CommandExt;
-    let mut cmd = std::process::Command::new("/bin/sh");
-    cmd.args(["-c", "grep NoNewPrivs /proc/self/status"]);
-    // SAFETY: set_no_new_privs is one prctl, async-signal-safe.
-    unsafe {
-        cmd.pre_exec(super::set_no_new_privs);
-    }
+    let mut cmd = cmux_process::Command::new("/bin/sh");
+    cmd.args(["-c", "grep NoNewPrivs /proc/self/status"]).no_new_privs();
     let out = cmd.output().expect("run sh");
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("NoNewPrivs:\t1"), "{text}");
