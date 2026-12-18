@@ -160,6 +160,46 @@ fn bash_case(name: &str, settings: &str) -> Option<Case> {
     Some(Case { shell: Shell::Bash, exe, base, global, env })
 }
 
+/// fish with its history in `XDG_DATA_HOME`.
+fn fish_case(name: &str, settings: &str) -> Option<Case> {
+    let exe = find(&["/opt/homebrew/bin/fish", "/usr/local/bin/fish", "/usr/bin/fish"])?;
+    let base = temp_base(name);
+    let config = base.join("config");
+    let data = base.join("data");
+    fs::create_dir_all(config.join("fish")).unwrap();
+    fs::create_dir_all(data.join("fish")).unwrap();
+    fs::create_dir_all(data.join("fish/generated_completions")).unwrap();
+    let global = data.join("fish/fish_history");
+    fs::write(
+        config.join("fish/config.fish"),
+        format!(
+            "set -g fish_greeting\nset -g fish_autosuggestion_enabled 0\n{settings}\n\
+             function fish_prompt\n    echo -n 'PROBE> '\nend\n"
+        ),
+    )
+    .unwrap();
+    let env = vec![
+        ("HOME".to_string(), base.to_string_lossy().into_owned()),
+        ("XDG_CONFIG_HOME".to_string(), config.to_string_lossy().into_owned()),
+        ("XDG_DATA_HOME".to_string(), data.to_string_lossy().into_owned()),
+    ];
+    Some(Case { shell: Shell::Fish, exe, base, global, env })
+}
+
+/// fish 4.0 has `history append`, which the restore needs.
+fn fish_appends(exe: &Path) -> bool {
+    std::process::Command::new(exe)
+        .arg("--version")
+        .output()
+        .ok()
+        .and_then(|out| {
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            let version = text.rsplit(' ').next()?.trim().to_string();
+            version.split('.').next()?.parse::<u32>().ok()
+        })
+        .is_some_and(|major| major >= 4)
+}
+
 const UP: &[u8] = b"\x1b[A\n";
 
 /// Up in a restarted terminal recalls its own last command, not another
@@ -239,4 +279,52 @@ fn a_user_who_keeps_no_history_gets_no_terminal_history() {
             assert_opt_out_keeps_none(&case);
         }
     }
+}
+
+#[test]
+fn a_fish_terminal_keeps_its_own_history() {
+    let Some(case) = fish_case("fish", "") else {
+        eprintln!("skipped: fish is not installed");
+        return;
+    };
+    case.run("a", false, &[b"echo ALPHA_(math 6 '*' 7)\n"]);
+    case.run("b", false, &[b"echo BRAVO_(math 6 '*' 7)\n"]);
+    let own = fs::read_to_string(case.base.join("a")).unwrap_or_default();
+    assert_eq!(own, "echo ALPHA_(math 6 '*' 7)\n", "the terminal's own file");
+    if fish_appends(&case.exe) {
+        let a = case.run("a", false, &[UP]);
+        assert!(a.contains("ALPHA_42"), "Up recalls the terminal's own command: {a:?}");
+        assert!(!a.contains("BRAVO_42"), "not another terminal's: {a:?}");
+    }
+    let global = fs::read_to_string(&case.global).unwrap_or_default();
+    assert!(global.contains("ALPHA_") && global.contains("BRAVO_"), "fish's own history: {global:?}");
+    let _ = fs::remove_dir_all(&case.base);
+}
+
+#[test]
+fn an_incognito_or_private_fish_keeps_no_own_history() {
+    if let Some(case) = fish_case("fish-incognito", "") {
+        case.run("private", true, &[b"echo SECRET\n"]);
+        assert!(!case.base.join("private").exists(), "an incognito terminal keeps no history");
+        let _ = fs::remove_dir_all(&case.base);
+    }
+    if let Some(case) = fish_case("fish-private", "set -g fish_private_mode 1") {
+        case.run("private", false, &[b"echo SECRET\n"]);
+        assert!(!case.base.join("private").exists(), "private mode keeps no terminal history");
+        let _ = fs::remove_dir_all(&case.base);
+    }
+}
+
+/// zsh: a command typed after one hist_ignore_space dropped, under the same
+/// history number, is still recorded; the spaced one never is.
+#[test]
+fn a_zsh_records_the_command_after_a_spaced_one() {
+    let Some(case) = zsh_case("zsh-space", "SAVEHIST=100\nsetopt hist_ignore_space") else {
+        eprintln!("skipped: zsh is not installed");
+        return;
+    };
+    case.run("a", false, &[b" echo HIDDEN\n", b"echo SHOWN\n"]);
+    let own = fs::read_to_string(case.base.join("a")).unwrap_or_default();
+    assert_eq!(own, "echo SHOWN\n");
+    let _ = fs::remove_dir_all(&case.base);
 }

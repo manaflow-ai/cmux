@@ -10,7 +10,7 @@
 # repeated command, at its newest place). Private mode, or an empty
 # fish_history, keeps nothing. The daemon's integration and the app's layer
 # (vendor_conf.d/cmux-cli-path.fish) both source this file; the first
-# registers the hooks.
+# registers the hooks. Only builtins run: nothing forks.
 if status is-interactive; and set -q CMUX_HISTORY_FILE; and test -n "$CMUX_HISTORY_FILE"; and not set -q __cmux_tui_history_registered
     set -g __cmux_tui_history_registered 1
 
@@ -25,15 +25,17 @@ if status is-interactive; and set -q CMUX_HISTORY_FILE; and test -n "$CMUX_HISTO
         functions -e __cmux_tui_history_restore
         __cmux_tui_history_off; and return
         test -s "$CMUX_HISTORY_FILE"; or return
-        set -l lines (tail -n 1000 -- $CMUX_HISTORY_FILE 2>/dev/null)
+        set -l text
+        builtin read -z text <$CMUX_HISTORY_FILE; or return
+        set -l lines (string split -n \n -- $text)
         # The file keeps the newest 1000 lines.
-        if test (count $lines) -ge 1000
+        if test (count $lines) -gt 1000
+            set lines $lines[-1000..-1]
             printf '%s\n' $lines >$CMUX_HISTORY_FILE
         end
         # `history append` (fish 4.0) adds without running; an older fish
         # has none, and keeps only the recording below.
         for line in $lines
-            test -n "$line"; or continue
             builtin history append -- $line 2>/dev/null; or break
         end
     end

@@ -11,11 +11,13 @@
 # HISTFILE unset, empty or /dev/null, or SAVEHIST unset or zero, zsh keeps
 # nothing, and neither does this. The daemon's integration and the app's
 # layer (Resources/cmux-cli-path/zsh/.zshenv) both source this file; the
-# first registers the hook.
+# first registers the hook. Nothing forks: the last entry comes from
+# $history and $HISTCMD (in precmd, the number the next command gets).
 _cmux_tui_history_precmd() {
     [[ -n "${CMUX_HISTORY_FILE:-}" && -n "${HISTFILE:-}" && "$HISTFILE" != /dev/null ]] || builtin return 0
     (( ${SAVEHIST:-0} > 0 )) || builtin return 0
-    builtin local entry
+    builtin local -i number=$(( HISTCMD - 1 ))
+    builtin local line="${history[$number]-}"
     if [[ -z "${_cmux_tui_history_initialized:-}" ]]; then
         builtin typeset -g _cmux_tui_history_initialized=1
         # A freed terminal's new shell got its saved list back already
@@ -27,27 +29,32 @@ _cmux_tui_history_precmd() {
                 builtin print -rl -- "${(@)lines[-SAVEHIST,-1]}" >| "$CMUX_HISTORY_FILE"
             fi
             builtin fc -R "$CMUX_HISTORY_FILE"
+            number=$(( HISTCMD - 1 ))
+            line="${history[$number]-}"
         fi
         # Anything already in the list came from a file, not from this
         # terminal's prompt; start recording after it.
-        entry="$(builtin fc -l -1 2>/dev/null)"
-        [[ "$entry" =~ '^ *([0-9]+)' ]] && builtin typeset -g _cmux_tui_history_last="$match[1]"
+        builtin typeset -g _cmux_tui_history_last="$number" _cmux_tui_history_last_line="$line"
         builtin return 0
     fi
-    entry="$(builtin fc -l -1 2>/dev/null)"
-    [[ "$entry" =~ '^ *([0-9]+)\*? +(.*)$' ]] || builtin return 0
-    [[ "$match[1]" != "${_cmux_tui_history_last:-}" ]] || builtin return 0
-    builtin typeset -g _cmux_tui_history_last="$match[1]"
-    # hist_ignore_space leaves the last such line in the list until the next
-    # command; it was never meant to be kept, so it is not recorded either.
-    builtin local line="$(builtin fc -ln -1 2>/dev/null)"
+    # The same entry as at the last prompt: nothing new (an empty line, or a
+    # command zsh did not keep, such as a duplicate under hist_ignore_dups).
+    # hist_ignore_space keeps a line that starts with a space under the same
+    # number until the next command replaces it, so the text is compared too.
+    [[ -n "$line" ]] || builtin return 0
+    [[ "$number" != "${_cmux_tui_history_last:-}" || "$line" != "${_cmux_tui_history_last_line-}" ]] || builtin return 0
+    builtin typeset -g _cmux_tui_history_last="$number" _cmux_tui_history_last_line="$line"
+    # A line that starts with a space was never meant to be kept.
     [[ -o hist_ignore_space && "$line" == ' '* ]] && builtin return 0
-    # `>>|` appends even under noclobber, which refuses to create the file
-    # with a plain `>>` and prints an error after every command (cmux#26514).
-    builtin print -r -- "$line" >>| "$CMUX_HISTORY_FILE"
+    # A multi-line command is written as zsh writes it: each line break
+    # escaped, so `fc -R` reads it back as one entry. `>>|` appends even
+    # under noclobber, which refuses to create the file with a plain `>>`
+    # and prints an error after every command (cmux#26514).
+    builtin print -r -- "${line//$'\n'/\\$'\n'}" >>| "$CMUX_HISTORY_FILE"
 }
 if [[ -o interactive && -n "${CMUX_HISTORY_FILE-}" && -z "${_cmux_tui_history_registered-}" ]]; then
     builtin typeset -g _cmux_tui_history_registered=1
+    builtin zmodload -F zsh/parameter p:history 2>/dev/null
     builtin typeset -ag precmd_functions
     precmd_functions=("${(@)precmd_functions:#_cmux_tui_history_precmd}" _cmux_tui_history_precmd)
 fi
