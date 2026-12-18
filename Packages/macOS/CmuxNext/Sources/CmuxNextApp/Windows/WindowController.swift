@@ -454,7 +454,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         pagePresentation = nil; chiefPanelView?.closeLauncher() // the floating Chief's own window goes with this one
-        services.keyRouter.cancelChord()
+        services.keyRouter.cancelChord(); if let window { FullScreenTitlebarReveal.stop(window) } // a window closed in full screen leaves AppKit's strip as it made it
         removeHistoryObserver()
         if let window { services.onboarding.immersiveController?.handleWindowWillClose(window) }; services.windows.windowWillClose(self)
     }
