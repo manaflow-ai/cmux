@@ -2,7 +2,68 @@
 
 use super::*;
 
+/// An in-flight request whose line has already been written to the child agent.
+///
+/// Unlike [`ChildAgent::request_with_hook`], awaiting [`Self::recv`] borrows `&mut self` so a
+/// caller selecting on another signal (such as withdrawing an unread Antigravity steer while the
+/// underlying turn stays open) can move `self` into a background task without triggering
+/// `Abandoned::drop` (`$/cancel_request`).
+pub(crate) struct PendingRequest {
+    pending: Arc<Mutex<Pending>>,
+    id: i64,
+    rx: oneshot::Receiver<Result<Value, RpcError>>,
+    abandoned: Abandoned,
+}
+
+impl PendingRequest {
+    pub(crate) async fn recv(&mut self) -> Result<Value, RpcError> {
+        let answer = (&mut self.rx)
+            .await
+            .unwrap_or_else(|_| Err(RpcError::internal("agent response channel dropped")));
+        self.abandoned.armed = false;
+        if answer.is_err() {
+            self.pending.lock().await.map.remove(&key(&Value::from(self.id)));
+        }
+        answer
+    }
+}
+
 impl ChildAgent {
+    /// Writes a request (without a write fence) and runs `on_written`, returning a `'static`
+    /// [`PendingRequest`] handle for its response.
+    pub(crate) async fn start_request_with_hook<F: FnOnce()>(
+        &self,
+        method: &str,
+        params: Value,
+        on_written: F,
+    ) -> Result<PendingRequest, RpcError> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut p = self.pending.lock().await;
+            if self.is_broken() {
+                return Err(RpcError::internal(LINK_UNLOGGED));
+            }
+            p.map.insert(key(&Value::from(id)), tx);
+        }
+        let mut abandoned = Abandoned {
+            pending: self.pending.clone(),
+            sink: self.cancel_sink(),
+            id,
+            method: method.to_owned(),
+            armed: true,
+            forget_on_drop: false,
+        };
+        let msg = Message::request(id, method, params);
+        if let Err(e) = self.write_fenced(&msg, None).await {
+            abandoned.armed = false;
+            self.pending.lock().await.map.remove(&key(&Value::from(id)));
+            return Err(RpcError::internal(e.to_string()));
+        }
+        on_written();
+        Ok(PendingRequest { pending: self.pending.clone(), id, rx, abandoned })
+    }
+
     /// Send a request and wait for its response.
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
         self.request_with_hook(method, params, None, || {}).await

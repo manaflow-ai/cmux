@@ -32,6 +32,7 @@ pub(crate) mod leader_exit;
 mod orphans;
 mod process_end;
 mod requests;
+pub(crate) use requests::PendingRequest;
 #[cfg(unix)]
 pub(crate) mod session_tmp;
 mod writes;

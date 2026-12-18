@@ -104,7 +104,7 @@ impl Hub {
 }
 
 /// Where agy writes its logs: `<store>/log` (a test names its own folder).
-fn agy_logs() -> std::path::PathBuf {
+pub(in crate::hub) fn agy_logs() -> std::path::PathBuf {
     #[cfg(test)]
     if let Some(dir) = AGY_LOGS_FOR_TEST.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         return dir;
@@ -142,7 +142,7 @@ async fn cancel_one(
 }
 
 /// The HTTP port in the newest `acp-server-<time>-<pid>.log` in `logs`.
-fn http_port(logs: &Path, pid: u32) -> Option<u16> {
+pub(in crate::hub) fn http_port(logs: &Path, pid: u32) -> Option<u16> {
     let suffix = format!("-{pid}.log");
     let newest = std::fs::read_dir(logs)
         .ok()?
@@ -200,7 +200,7 @@ async fn post(port: u16, body: &str) -> std::io::Result<CancelReply> {
 }
 
 /// Splits an HTTP message into `(headers, body)` at the first `\r\n\r\n` or `\n\n`.
-fn split_headers_body(raw: &[u8]) -> Option<(&[u8], &[u8])> {
+pub(in crate::hub) fn split_headers_body(raw: &[u8]) -> Option<(&[u8], &[u8])> {
     if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
         return Some((raw.get(..pos)?, raw.get(pos.saturating_add(4)..)?));
     }
@@ -237,7 +237,7 @@ fn response_complete(raw: &[u8]) -> bool {
 }
 
 /// Extracts the HTTP status code from the first line when it begins with `HTTP/`.
-fn status_code(head: &[u8]) -> Option<String> {
+pub(in crate::hub) fn status_code(head: &[u8]) -> Option<String> {
     let line = head.split(|&b| b == b'\n').next()?;
     let mut words = line.split(|&b| b == b' ');
     if words.next().is_some_and(|v| v.starts_with(b"HTTP/")) {
