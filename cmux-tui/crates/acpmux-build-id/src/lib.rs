@@ -1,5 +1,6 @@
 //! The acpmux build id: `<git short hash>[+dirty.<diff fingerprint>] <UTC
 //! date>` (build.rs). Peers compare it to tell whether they run the same code.
+//! (Throwaway draft: exercises the Mac-only try build of #78473; never merged.)
 //!
 //! It lives in this leaf crate, not in acpmux, because the build script reruns
 //! on every new stamp and every commit, and Cargo recompiles every target of a
