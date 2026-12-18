@@ -263,6 +263,8 @@ describe("turnRenderCache", () => {
       },
     });
     const rows = Array.from({ length: 256 }, (_, i) => ({
+      id: String(i),
+      version: 1,
       text: `${i} ${"a".repeat(2048)}`,
       kind: "assistant",
       at: i % 2 ? 1000 + i : undefined,
@@ -271,7 +273,7 @@ describe("turnRenderCache", () => {
     for (let width = 759; width >= 740; width--) {
       await cache.hydrateRows(rows, width, 1, "look");
       expect(asked.length).toBe(rows.length);
-      expect(asked[0]).toBe(rowHeightCacheKey(rows[0]!, width, 1, "look"));
+      expect(rowHeightCacheKey(rows[0]!, width, 1, "look")).toBe(asked[0]!);
     }
     expect(cache.stats.mdKeyRows).toBe(rows.length);
     // Restoring a timestamp changes the Markdown key even while the row object survives.
