@@ -2,7 +2,8 @@ package import CmuxNextDesign
 import Foundation
 
 /// Strict decoding for the page's declarative native tab-row controls.
-package nonisolated enum AgentPaneTabRowTools {
+package nonisolated struct AgentPaneTabRowTools {
+    package nonisolated init() {}
     nonisolated static let maximumTools = 16
     nonisolated static let maximumMenuItems = 32
     nonisolated static let maximumTotalMenuItems = 256
