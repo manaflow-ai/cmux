@@ -634,15 +634,15 @@ test("A render card frames its page only within a screen of the reader, and keep
     expect(reads).toBe(1);
     expect(host.querySelectorAll("iframe")).toHaveLength(2);
     const first = host.querySelector("iframe")!;
-    act(() =>
+    act(() => {
       dom.window.dispatchEvent(
         new dom.window.MessageEvent("message", {
           data: { type: "cmux-render-size", height: 300 },
           source: first.contentWindow as never,
           origin: "null",
         }),
-      ),
-    );
+      );
+    });
     expect(first.style.height).toBe("300px");
 
     // A screen away: both frames go, the first card keeps its 300 px, and nothing is read again.
