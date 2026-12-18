@@ -150,17 +150,19 @@ private func tempDirectory() -> URL {
     /// ahead: those reads are cancelled, so the chunk the player waits on has the link to itself.
     @Test func aSeekCancelsTheOldReadAhead() async throws {
         let chunk = 64 * 1024
-        let source = MemorySource(count: 64 * chunk)
         // The chunks after the first are slow: they are still coming when the person seeks.
-        source.delayAt = { offset in offset > 0 && offset < Int64(32 * chunk) ? .seconds(30) : .zero }
+        // The chunks past the second are slow: they are still coming when the person seeks.
         let cache = StreamingVideoCache(source: source, chunkBytes: chunk, directory: tempDirectory(),
                                         readAheadBytes: Int64(4 * chunk))
+        // The head, then the player's next read: the read ahead past it starts (chunks 2 to 5).
         _ = try await cache.data(offset: 0, length: 10)
+        source.delayAt = { offset in offset > Int64(chunk) && offset < Int64(32 * chunk) ? .seconds(30) : .zero }
+        _ = try await cache.data(offset: Int64(chunk), length: 10)
         let started = ContinuousClock.now
         let far = try await cache.data(offset: Int64(40 * chunk), length: 10)
         #expect(far == source.bytes.subdata(in: 40 * chunk..<40 * chunk + 10))
         #expect(ContinuousClock.now - started < .seconds(2))
-        // The old place's read ahead (chunks 1 to 4) was dropped.
+        // The old place's read ahead (chunks 2 to 5) was dropped.
         for _ in 0..<50 where source.cancelled < 4 { try await Task.sleep(for: .milliseconds(20)) }
         #expect(source.cancelled == 4)
         await cache.discard()

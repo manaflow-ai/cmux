@@ -41,6 +41,15 @@ final class VideoStreamingUITests: XCTestCase {
     @MainActor func testChiefLargeVideoStreamsOverASlowRoundTrip() throws {
         try chiefLarge(name: "chief-large-relay", extra: ["-cmux-mobile-video-rtt-ms", "1000"], mode: "stream")
     }
+    /// The same two links with AVFoundation's wait for "enough" before the first frame, the before
+    /// of the fast start.
+    @MainActor func testChiefLargeVideoStreamsWaitingToStart() throws {
+        try chiefLarge(name: "chief-large-waits", extra: ["-cmux-mobile-video-fast-start", "0"], mode: "stream")
+    }
+    @MainActor func testChiefLargeVideoStreamsOverASlowRoundTripWaitingToStart() throws {
+        try chiefLarge(name: "chief-large-relay-waits",
+                       extra: ["-cmux-mobile-video-rtt-ms", "1000", "-cmux-mobile-video-fast-start", "0"], mode: "stream")
+    }
     /// The same two links with no read ahead (one read at a time), the before of the read ahead.
     @MainActor func testChiefLargeVideoStreamsOneReadAtATime() throws {
         try chiefLarge(name: "chief-large-serial", extra: ["-cmux-mobile-video-read-ahead-bytes", "0"], mode: "stream")

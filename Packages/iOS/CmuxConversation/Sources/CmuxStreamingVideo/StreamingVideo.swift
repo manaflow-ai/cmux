@@ -67,10 +67,19 @@ public struct StreamingVideo {
 
     /// A player for any video URL (``asset(for:)``), timed from the person's tap (``markOpen()``)
     /// to its first frame playing, into the log.
+    ///
+    /// A stream starts on its first frames (``StreamingVideoPolicy/fastStart``): AVFoundation's
+    /// stall guard held a stream until about 4 MB had come (2.2 s on a 16 Mbit/s link, 5.2 s with a
+    /// second's round trip per read), and it comes back on once the video plays, so a link slower
+    /// than the video still pauses to buffer instead of stuttering.
     @MainActor
     public static func player(for url: URL) -> AVPlayer {
         let player = AVPlayer(playerItem: playerItem(for: url))
-        StartTiming.watch(player, mode: isStream(url) ? "stream" : "whole", openedAt: StartTiming.takeOpen())
+        let fastStart = isStream(url) && StreamingVideoPolicy.fastStart
+        if fastStart { player.automaticallyWaitsToMinimizeStalling = false }
+        StartTiming.watch(player, mode: isStream(url) ? "stream" : "whole", openedAt: StartTiming.takeOpen()) {
+            if fastStart { player.automaticallyWaitsToMinimizeStalling = true }
+        }
         return player
     }
 
@@ -158,7 +167,6 @@ public struct StreamingVideo {
 /// `openedAt` covers).
 @MainActor
 enum StartTiming {
-    private static var observations: [ObjectIdentifier: NSKeyValueObservation] = [:]
     static var open: ContinuousClock.Instant?
     /// Each player's tap-to-first-frame time, once it played (the DEBUG HUD reads it).
     static var firstFrameMs: [ObjectIdentifier: Int] = [:]
@@ -170,17 +178,24 @@ enum StartTiming {
         return open
     }
 
-    static func watch(_ player: AVPlayer, mode: String, openedAt: ContinuousClock.Instant) {
+    /// Times `player` from `openedAt` to its first frame on screen (its time moving while it plays,
+    /// which a player that starts without waiting reports truly; its status says "playing" before
+    /// a frame shows), then calls `started`.
+    @MainActor
+    static func watch(_ player: AVPlayer, mode: String, openedAt: ContinuousClock.Instant,
+                      started: @escaping @MainActor () -> Void = {}) {
         let key = ObjectIdentifier(player)
-        // KVO may call from any thread: the handler is nonisolated and hops to the main actor.
-        observations[key] = player.observe(\.timeControlStatus, options: [.new]) { @Sendable player, _ in
-            guard player.timeControlStatus == .playing else { return }
-            let elapsed = ContinuousClock.now - openedAt
-            let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
-            StreamingVideo.log.info("video.first_frame mode=\(mode, privacy: .public) ms=\(ms, privacy: .public)")
-            Task { @MainActor in
-                observations[key] = nil
+        var token: Any?
+        token = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak player] time in
+            MainActor.assumeIsolated {
+                guard let player, time.seconds > 0, player.timeControlStatus == .playing, let observer = token else { return }
+                token = nil
+                player.removeTimeObserver(observer)
+                let elapsed = ContinuousClock.now - openedAt
+                let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+                StreamingVideo.log.info("video.first_frame mode=\(mode, privacy: .public) ms=\(ms, privacy: .public)")
                 firstFrameMs[key] = ms
+                started()
             }
         }
     }

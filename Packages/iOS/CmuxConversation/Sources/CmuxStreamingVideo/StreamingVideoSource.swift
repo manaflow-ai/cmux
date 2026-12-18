@@ -86,6 +86,18 @@ public struct StreamingVideoPolicy {
         #endif
         return 6 << 20
     }
+    /// Whether a stream plays from its first frames instead of waiting for AVFoundation's guess of
+    /// "enough" (``StreamingVideo/player(for:)``).
+    public static var fastStart: Bool {
+        #if DEBUG
+        // The streaming runs compare both (`cmux-mobile-video-fast-start`, 0: wait as before).
+        if let set = UserDefaults.standard.object(forKey: "cmux-mobile-video-fast-start") as? NSNumber {
+            return set.boolValue
+        }
+        #endif
+        return true
+    }
+
     /// The most reads one stream has in flight at once.
     public static let maximumParallelReads = 6
 }
