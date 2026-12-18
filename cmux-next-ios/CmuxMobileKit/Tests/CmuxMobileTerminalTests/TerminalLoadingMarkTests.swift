@@ -24,7 +24,7 @@ import UIKit
         let tip = TerminalLoadingGlyph.prompt.max { $0.column < $1.column }
         #expect(tip == TerminalLoadingGlyph.Cell(3, 2))
         #expect(TerminalLoadingGlyph.cursor.allSatisfy { $0.row == TerminalLoadingGlyph.rows - 1 && $0.column > 3 })
-        #expect(TerminalLoadingGlyph.size == CGSize(width: 52, height: 28))
+        #expect(TerminalLoadingGlyph.size == CGSize(width: 78, height: 42))
         #expect(TerminalLoadingGlyph.path(lit).boundingBox == CGRect(origin: .zero, size: TerminalLoadingGlyph.size))
     }
 

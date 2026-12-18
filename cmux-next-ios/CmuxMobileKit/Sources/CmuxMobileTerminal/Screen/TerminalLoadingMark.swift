@@ -26,8 +26,8 @@ public enum TerminalLoadingGlyph {
     public static let columns = 9
     public static let rows = 5
     /// A dot's diameter and the distance between two dots' centres (points on the page).
-    public static let dot: CGFloat = 4
-    public static let pitch: CGFloat = 6
+    public static let dot: CGFloat = 6
+    public static let pitch: CGFloat = 9
 
     /// The prompt's chevron, two dots thick.
     public static let prompt: [Cell] = [
@@ -110,7 +110,7 @@ public struct TerminalLoadingMark: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(tint.opacity(0.42))
                     .fixedSize()
-                    .offset(y: size.height + 10)
+                    .offset(y: size.height + 12)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -163,6 +163,10 @@ final class TerminalLoadingGlowView: UIView {
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         accessibilityElementsHidden = true
+        // The mark's own bounds, so the band that masks the prompt has a rect to be placed in.
+        let bounds = CGRect(origin: .zero, size: TerminalLoadingGlyph.size)
+        prompt.frame = bounds
+        cursor.frame = bounds
         prompt.path = TerminalLoadingGlyph.path(TerminalLoadingGlyph.prompt)
         cursor.path = TerminalLoadingGlyph.path(TerminalLoadingGlyph.cursor)
         cursor.opacity = 0
@@ -173,9 +177,11 @@ final class TerminalLoadingGlowView: UIView {
         prompt.mask = band
         layer.addSublayer(prompt)
         layer.addSublayer(cursor)
-        // The system drops layer animations while the app is in the background.
-        NotificationCenter.default.addObserver(self, selector: #selector(restart),
-                                               name: UIApplication.willEnterForegroundNotification, object: nil)
+        // The system drops layer animations while the app is in the background, and those added
+        // before the app is active at launch: the loops start again when it comes forward.
+        for name in [UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(restart), name: name, object: nil)
+        }
     }
 
     @available(*, unavailable)
@@ -192,6 +198,12 @@ final class TerminalLoadingGlowView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil { start() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // A loop that was dropped (the view left a window and came back in one pass) starts again.
+        if band.animation(forKey: "glint") == nil || cursor.animation(forKey: "pulse") == nil { start() }
     }
 
     @objc private func restart() { start() }
