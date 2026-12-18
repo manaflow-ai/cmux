@@ -22,7 +22,6 @@ pub(crate) fn of_session(meta: &SessionMeta) -> Option<Value> {
     let mut modes = permission_modes(meta.modes.as_ref(), meta.config_options.as_deref())?;
     let family = crate::web_modes::family_of(meta);
     super::start_mode::augment_standin_modes(&family, &mut modes);
-    order_trust_ladder(&family, &mut modes);
     Some(modes)
 }
 
@@ -34,31 +33,7 @@ pub(crate) fn of_probed(
 ) -> Option<Value> {
     let mut modes = permission_modes(modes, config_options)?;
     super::start_mode::augment_standin_modes(family, &mut modes);
-    order_trust_ladder(family, &mut modes);
     Some(modes)
-}
-
-/// Orders known permission modes for Claude and Codex from most restrictive to most permissive,
-/// preserving any unrecognized mode ids at the end in their original order.
-fn order_trust_ladder(family: &str, modes: &mut Value) {
-    let ladder: &[&str] =
-        if family == "claude" || family.starts_with("claude-") || family.starts_with("claude_") {
-            &["plan", "default", "acceptEdits", "auto", "bypassPermissions"]
-        } else if family == "codex" || family.starts_with("codex-") || family.starts_with("codex_")
-        {
-            &["read-only", "ask", "agent", "auto-review", "agent-full-access"]
-        } else {
-            return;
-        };
-    let Some(list) = modes.get_mut("availableModes").and_then(Value::as_array_mut) else {
-        return;
-    };
-    list.sort_by_key(|m| {
-        m.get("id")
-            .and_then(Value::as_str)
-            .and_then(|id| ladder.iter().position(|known| *known == id))
-            .unwrap_or(usize::MAX)
-    });
 }
 
 /// The `(id, name)` rows in a `SessionModeState` JSON value.

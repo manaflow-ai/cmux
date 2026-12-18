@@ -194,10 +194,10 @@ await requireBrowserLane("agent-pane-mode-keys.test.ts", async () => {
         ]),
       );
     expect(rows).toEqual([
-      ["Plan", "1"],
+      ["Auto", "1"],
       ["Manual", "2"],
       ["Accept edits", "3"],
-      ["Auto", "4"],
+      ["Plan", "4"],
       ["Bypass permissions", "5"],
     ]);
     await page.keyboard.press("3");
@@ -244,10 +244,10 @@ await requireBrowserLane("agent-pane-mode-keys.test.ts", async () => {
         ]),
       );
     expect(rows).toEqual([
-      ["Plan", "eye"],
+      ["Auto", "shield-check"],
       ["Manual", "lock"],
       ["Accept edits", "file-edit"],
-      ["Auto", "shield-check"],
+      ["Plan", "eye"],
       ["Bypass permissions", "shield-alert"],
     ]);
     // Picking full access puts the warning shield on the trigger.

@@ -128,7 +128,7 @@ pub(crate) const NON_ASKING_MODES: &[(&str, &[&str])] = &[
     // request, workspace-write: edits and commands in the workspace without
     // asking), "agent" (the same, auto_review, its default) and
     // "agent-full-access".
-    ("codex", &["read-only", "agent", "agent-full-access"]),
+    ("codex", &["read-only", "agent", "auto-review", "agent-full-access"]),
     // opencode 1.18.33: "build", its default, runs most tools without asking
     // (it still asks for a folder outside the project, a `*.env` read and a
     // repeated call: packages/opencode/src/agent/agent.ts); "plan" (allows

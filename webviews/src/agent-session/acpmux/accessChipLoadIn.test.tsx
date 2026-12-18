@@ -197,7 +197,7 @@ test("a remote Codex chat names its own listed mode until live mode details arri
     "Mode",
     "Full access",
     "Full access",
-    "Workspace auto",
+    "Ask for approval",
   ]);
 });
 

@@ -303,7 +303,7 @@ test("with Cloud picked, the menu offers only the modes a Cloud start can run in
   const rows = [...dom.window.document.querySelectorAll("[role=menuitemradio]")].map((row) => row.textContent ?? "");
   expect(rows.some((row) => row.includes("Manual"))).toBe(true);
   expect(rows.some((row) => row.includes("Bypass permissions"))).toBe(true);
-  expect(rows.some((row) => row.includes("Claude handles permission decisions"))).toBe(true);
+  expect(rows.some((row) => row.includes("Auto-approve low-risk actions"))).toBe(true);
   expect(rows.some((row) => row.includes("Accept edits"))).toBe(false);
   expect(rows.some((row) => row.includes("Plan"))).toBe(false);
 });

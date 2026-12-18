@@ -394,8 +394,8 @@ describe("2. the access chip names the session's mode", () => {
       ),
       () => undefined,
     );
-    // Codex's mode label for the agent mode the fork reports.
-    expect(chipText()).toBe("Workspace auto");
+    // Codex's own name for the mode the fork reports.
+    expect(chipText()).toBe("Ask for approval");
   });
 });
 

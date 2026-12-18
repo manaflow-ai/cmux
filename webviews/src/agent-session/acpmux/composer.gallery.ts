@@ -3548,7 +3548,7 @@ export default agentPaneEntry({
       },
     },
     "access-menu": {
-      note: "A Claude chat's mode menu: Plan, Manual, Accept edits, Auto (Recommended) and Bypass permissions in strict-to-permissive trust order with progressive icons and keys 1 to 5. Manual is hovered with a neutral wash; Bypass keeps only its check.",
+      note: "A Claude chat's mode menu in Claude's native order: Auto (Recommended), Manual, Accept edits, Plan and Bypass permissions with progressive icons, ultra-short subtitles and keys 1 to 5. Manual is hovered; Bypass keeps its check.",
       snapshot: chat(finished, {
         summary: {
           sessionId: "gallery-access",
@@ -3583,7 +3583,7 @@ export default agentPaneEntry({
       },
     },
     "access-menu-codex": {
-      note: "A Codex chat's mode menu: Read only, Ask, Workspace auto (Default) and Full access in strict-to-permissive trust order with progressive icons and keys 1 to 4. The button shows the warning shield and Full access.",
+      note: "A Codex chat's native approval menu: Ask for approval (hand), Approve for me (terminal shield, wired to approvalsReviewer: auto_review), and Full access (amber shield) with crisp single-line copy.",
       snapshot: chat(finished, {
         summary: {
           sessionId: "gallery-access-codex",
@@ -3613,6 +3613,11 @@ export default agentPaneEntry({
                 description: "Edits and runs commands in the workspace; asks to go outside it",
               },
               {
+                id: "auto-review",
+                name: "Approve for me",
+                description: "Ask only if risky",
+              },
+              {
                 id: "agent-full-access",
                 name: "Agent (full access)",
                 description: "Edits and runs anything without asking",
@@ -3627,7 +3632,7 @@ export default agentPaneEntry({
       },
     },
     "access-menu-antigravity": {
-      note: "An Antigravity chat's mode menu: Default, Accept edits, Auto, and synthetic Full access in progressive trust order, each with a distinct icon.",
+      note: "An Antigravity chat's mode menu: Default (lock), Accept edits (file-edit), Auto (shield-check), and Full access (amber shield) with minimal single-line copy.",
       snapshot: chat(finished, {
         summary: {
           sessionId: "gallery-access-antigravity",

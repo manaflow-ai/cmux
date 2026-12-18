@@ -447,3 +447,85 @@ fn a_gateway_launchers_codex_app_server_is_a_launch() {
     assert!(!is_profile_launcher(&words(&["sr2-codex", "app-server"])));
     assert!(!is_profile_launcher(&words(&["codex", "app-server"])));
 }
+
+#[test]
+fn auto_review_mode_is_advertised_and_sets_approvals_reviewer() {
+    let tr = translator_with(false);
+    let start = split(tr.start());
+    let init = start.server[0]["id"].clone();
+    let list = split(tr.from_server(
+        &json!({"id": init, "result": {"userAgent": "acpmux/0.179.0 (Linux; x86_64)"}}),
+    ));
+    let list_id = list.server.iter().find(|m| m["method"] == "model/list").unwrap()["id"].clone();
+    split(tr.from_server(&json!({"id": list_id, "result": {"data": []}})));
+
+    let new = split(tr.from_client(
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": "/tmp", "mcpServers": []}}),
+    ));
+    let thread = new.server.iter().find(|m| m["method"] == "thread/start").unwrap()["id"].clone();
+    let opened =
+        split(tr.from_server(&json!({"id": thread, "result": {"thread": {"id": "t-ar"}}})));
+
+    let mode_ids: Vec<String> = opened
+        .hub
+        .iter()
+        .find_map(|m| m.to_value().pointer("/result/modes/availableModes").cloned())
+        .expect("availableModes")
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["id"].as_str().map(str::to_owned))
+        .collect();
+    assert!(mode_ids.iter().any(|id| id == "auto-review"), "missing auto-review: {mode_ids:?}");
+    let ar_pos = mode_ids.iter().position(|id| id == "auto-review").unwrap();
+    let full_pos = mode_ids.iter().position(|id| id == "agent-full-access").unwrap();
+    assert!(ar_pos < full_pos, "auto-review should appear before agent-full-access: {mode_ids:?}");
+
+    // Selecting auto-review echoes auto-review and stamps approvalsReviewer = "auto_review" on turn/start.
+    let set_ar = split(tr.from_client(&json!({
+        "jsonrpc": "2.0", "id": 2, "method": "session/set_mode",
+        "params": {"sessionId": "t-ar", "modeId": "auto-review"}
+    })));
+    let echoed = set_ar.hub.iter().find_map(|m| {
+        m.to_value()
+            .pointer("/params/update/currentModeId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    });
+    assert_eq!(echoed.as_deref(), Some("auto-review"));
+
+    let prompt_ar = split(tr.from_client(&json!({
+        "jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+        "params": {"sessionId": "t-ar", "prompt": [{"type": "text", "text": "check"}]}
+    })));
+    let turn_ar =
+        prompt_ar.server.iter().find(|m| m["method"] == "turn/start").expect("turn/start");
+    assert_eq!(turn_ar["params"]["approvalPolicy"], "on-request");
+    assert_eq!(turn_ar["params"]["approvalsReviewer"], "auto_review");
+    let turn_ar_id = turn_ar["id"].clone();
+    split(tr.from_server(&json!({"id": turn_ar_id, "result": {"turn": {"id": "turn-1"}}})));
+    split(tr.from_server(&json!({"method": "turn/completed",
+        "params": {"threadId": "t-ar", "turn": {"id": "turn-1", "status": "completed", "items": []}}})));
+
+    // Switching back to agent ("Ask for approval") sets approvalsReviewer = "user".
+    let set_agent = split(tr.from_client(&json!({
+        "jsonrpc": "2.0", "id": 4, "method": "session/set_mode",
+        "params": {"sessionId": "t-ar", "modeId": "agent"}
+    })));
+    let echoed_agent = set_agent.hub.iter().find_map(|m| {
+        m.to_value()
+            .pointer("/params/update/currentModeId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    });
+    assert_eq!(echoed_agent.as_deref(), Some("agent"));
+
+    let prompt_user = split(tr.from_client(&json!({
+        "jsonrpc": "2.0", "id": 5, "method": "session/prompt",
+        "params": {"sessionId": "t-ar", "prompt": [{"type": "text", "text": "next"}]}
+    })));
+    let turn_user =
+        prompt_user.server.iter().find(|m| m["method"] == "turn/start").expect("turn/start");
+    assert_eq!(turn_user["params"]["approvalPolicy"], "on-request");
+    assert_eq!(turn_user["params"]["approvalsReviewer"], "user");
+}

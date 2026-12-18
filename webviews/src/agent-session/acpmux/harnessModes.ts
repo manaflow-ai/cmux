@@ -1,5 +1,5 @@
-// l10n-allow-file: harness mode names and descriptions stay concise English mode labels (like model names). Menu headings and badges (Recommended, Default) are pane strings (Localizable.xcstrings).
-// The mode menu lists each harness's real enforced ACP / bridge modes in a consistent strict-to-permissive trust ladder with distinct progressive icons; unlisted harnesses show what they report.
+// l10n-allow-file: harness mode names and ultra-short subtitles stay concise English mode labels (like model names). Menu headings and badges (Recommended) are pane strings (Localizable.xcstrings).
+// The mode menu hooks up each harness's real native modes with distinct progressive icons and short, single-line copy; unlisted harnesses show what they report.
 
 import type { StringKey } from "./i18n";
 import { OPEN_CODE_ASK, OPEN_CODE_FULL } from "./openCodePolicy";
@@ -30,7 +30,7 @@ export type HarnessModeRow = {
   description: string;
   /** The harness marks this mode as its recommended one. */
   recommended?: boolean;
-  /** Optional subtle badge shown beside the mode title (e.g. Recommended, Default). */
+  /** Optional subtle badge shown beside the mode title. */
   badge?: StringKey;
   /** Semantic progressive-trust icon for the menu row and trigger chip. */
   icon?: ModeIconName;
@@ -39,7 +39,7 @@ export type HarnessModeRow = {
 export type HarnessModeMenu = {
   /** Menu heading, a pane string. `undefined` uses the picker's own "Mode" label. */
   heading?: StringKey;
-  /** Rows show number keys 1 to 9 beside the trailing check column. */
+  /** Rows show number keys 1 to 9, as Claude Code's mode menu does. */
   numbered: boolean;
   rows: readonly HarnessModeRow[];
   /** Ids only acpmux or a bridge adds: shown only while current. */
@@ -47,68 +47,63 @@ export type HarnessModeMenu = {
   /** Mode skipping every approval (acpmux `FULL_ACCESS_MODES`, hub/start_mode.rs): where acpmux starts a chat when none was chosen. */
   highest?: string;
   /** Mode a Cloud-machine chat starts in when it asks: a start level that asks, or a machine held to the remote `ask` policy (team machine, phone), uses the asking mode (acpmux `web_modes.rs`: Claude's `ASKING_MODES` first row, Codex bridge's `BRIDGE_ASKING_MODES`). The person's own machine uses [`cloudStartMode`].
-   *  `name` labels a mode the menu does not list. */
+   *  `name` labels a mode the menu does not list (the bridge's `ask`). */
   remoteStart?: { id: string; name?: string };
   /** One more mode a Cloud start may be picked into besides the asking and highest ones (Claude Code's Auto). A new Cloud chat with no pick starts in the highest mode (cmux-tui agent_session_start_auto.rs `cloud_default_mode`). */
   cloudPickable?: string;
 };
 
-/** Antigravity's trust ladder: four real ACP/stand-in permission levels ordered strict to permissive. */
+/** Antigravity's native permission modes: four real ACP/stand-in levels with distinct icons and minimal copy. */
 const ANTIGRAVITY: HarnessModeMenu = {
-  numbered: true,
+  numbered: false,
   rows: [
     {
       id: "default",
       name: "Default",
-      description: "Ask before edits and commands, per your permission settings",
+      description: "Ask before sensitive actions",
       icon: "lock",
     },
     {
       id: "accept-edits",
       name: "Accept edits",
-      description: "Approve file edits in the workspace; ask before commands",
+      description: "Auto-approve file edits",
       icon: "file-edit",
     },
     {
       id: "auto",
       name: "Auto",
-      description: "Approve edits and safe commands in sandbox; ask if risky",
+      description: "Decide automatically",
       icon: "shield-check",
     },
     {
       id: "full-access",
       name: "Full access",
-      description: "Run actions without asking",
+      description: "Run without asking",
       icon: "shield-alert",
     },
   ],
   hidden: [],
 };
 
-/** Claude Code's Mode menu: five permission modes (`--permission-mode` ids), ordered strict to permissive. */
+/** Claude Code's native Mode menu: five permission modes (`--permission-mode` ids), in Claude's native order with progressive icons and crisp copy. */
 const CLAUDE: HarnessModeMenu = {
   numbered: true,
   rows: [
-    { id: "plan", name: "Plan", description: "Create a plan before making changes", icon: "eye" },
-    { id: "default", name: "Manual", description: "Always ask before making changes", icon: "lock" },
-    {
-      id: "acceptEdits",
-      name: "Accept edits",
-      description: "Automatically accept all file edits",
-      icon: "file-edit",
-    },
     {
       id: "auto",
       name: "Auto",
-      description: "Claude handles permission decisions",
+      description: "Auto-approve low-risk actions",
       recommended: true,
       badge: "picker.modeRecommended",
       icon: "shield-check",
     },
+    { id: "default", name: "Manual", description: "Ask before edits & commands", icon: "lock" },
+    { id: "acceptEdits", name: "Accept edits", description: "Auto-approve file edits", icon: "file-edit" },
+    { id: "plan", name: "Plan", description: "Plan before editing", icon: "eye" },
     {
       id: "bypassPermissions",
       name: "Bypass permissions",
-      description: "Accepts all permissions",
+      description: "Run everything without asking",
       icon: "shield-alert",
     },
   ],
@@ -120,44 +115,31 @@ const CLAUDE: HarnessModeMenu = {
   cloudPickable: "auto",
 };
 
-/** Codex's approval menu: every real bridge mode (cmux-codex-acp `config.rs` `MODES`: `read-only`, `ask`, `agent`, `agent-full-access`, plus `auto-review` when reported), ordered strict to permissive. */
+/** Codex's native approval menu: Ask for approval (`agent` + `approvalsReviewer: user`), Approve for me (`auto-review` + `approvalsReviewer: auto_review`), and Full access (`agent-full-access`). Bridge `ask` and `read-only` stay acpmux policy modes. */
 const CODEX: HarnessModeMenu = {
   heading: "picker.codexApprovalHeading",
-  numbered: true,
+  numbered: false,
   rows: [
     {
-      id: "read-only",
-      name: "Read only",
-      description: "Read-only sandbox; asks before any edit or write command",
-      icon: "eye",
-    },
-    {
-      id: "ask",
-      name: "Ask",
-      description: "Always ask before every file edit and command",
-      icon: "lock",
-    },
-    {
       id: "agent",
-      name: "Workspace auto",
-      description: "Edit and run in workspace; ask for external files and internet",
-      badge: "picker.default",
-      icon: "terminal-shield",
+      name: "Ask for approval",
+      description: "Ask for external files & web",
+      icon: "hand",
     },
     {
       id: "auto-review",
       name: "Approve for me",
-      description: "Only ask for actions detected as potentially unsafe",
-      icon: "shield-check",
+      description: "Ask only if risky",
+      icon: "terminal-shield",
     },
     {
       id: "agent-full-access",
       name: "Full access",
-      description: "Unrestricted access to the internet and any file on your computer",
+      description: "Unrestricted files & web",
       icon: "shield-alert",
     },
   ],
-  hidden: [],
+  hidden: ["ask", "read-only"],
   highest: "agent-full-access",
   // cmux-codex-acp `config.rs` `MODES` names it "Ask".
   remoteStart: { id: "ask", name: "Ask" },

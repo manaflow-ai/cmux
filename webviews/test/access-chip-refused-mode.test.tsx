@@ -223,7 +223,7 @@ test("an answer without the managed field leaves full access as it was", async (
   const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
   await act(async () => void openPicker("Mode"));
   expect(disabled("Bypass permissions")).toBe(false);
-  expect(caption("Bypass permissions")).toBe("Accepts all permissions");
+  expect(caption("Bypass permissions")).toBe("Run everything without asking");
   await act(async () => item("Bypass permissions")!.click());
   await flush();
   expect(picked).toEqual(["bypassPermissions"]);
@@ -356,7 +356,7 @@ test("the managed mark is this Mac's: a peer's or another host's chat keeps its 
     await render(summary, () => undefined, where);
     await act(async () => void openPicker("Mode"));
     expect(disabled("Bypass permissions")).toBe(false);
-    expect(caption("Bypass permissions")).toBe("Accepts all permissions");
+    expect(caption("Bypass permissions")).toBe("Run everything without asking");
     act(() => root?.unmount());
     root = undefined;
   }

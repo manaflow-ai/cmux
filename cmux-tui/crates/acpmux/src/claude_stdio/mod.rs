@@ -53,10 +53,10 @@ pub fn has_tool_gate(info: Option<&Value>) -> bool {
 /// (`spawn_plan`, `bypass_allowed`); elsewhere the switch is refused and
 /// the chat keeps its mode.
 pub(crate) const MODES: [(&str, &str, &str); 5] = [
-    ("plan", "Plan", "Create a plan before making changes"),
+    ("auto", "Auto", "Claude handles permission decisions"),
     ("default", "Manual", "Always ask before making changes"),
     ("acceptEdits", "Accept edits", "Automatically accept all file edits"),
-    ("auto", "Auto", "Claude handles permission decisions"),
+    ("plan", "Plan", "Create a plan before making changes"),
     ("bypassPermissions", "Bypass permissions", "Accepts all permissions"),
 ];
 
