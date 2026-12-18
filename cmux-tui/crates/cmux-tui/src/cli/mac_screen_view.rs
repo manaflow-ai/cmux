@@ -11,6 +11,7 @@
 //! the app does not list, `mac_screen` says why in `unavailable` and the daemon's record stands.
 
 use std::os::unix::net::UnixStream;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
@@ -160,12 +161,51 @@ pub(super) fn opened_row<'a>(
     })
 }
 
+/// How long `tab new-mac-screen` reads `mac_screen.state` again for the tab its open made: the app
+/// answers the run before the new tab's row (and its daemon tab id) is listed, so one read right
+/// after the answer found nothing and the CLI printed `created []` for a tab it had opened.
+pub(super) const OPENED_LIST_WAIT: Duration = Duration::from_secs(2);
+const OPENED_LIST_POLL: Duration = Duration::from_millis(50);
+
+/// The row of the tab an open made, reading the app's state (`read`) until a row not listed
+/// `before` carries its daemon tab id (`store_tab`), for at most `wait`. Past it: what the last
+/// read had ([`opened_row`], so an open that showed an open tab still answers with that tab).
+pub(super) fn wait_for_opened(
+    before: &[String],
+    device: Option<&str>,
+    wait: Duration,
+    mut read: impl FnMut() -> Option<Value>,
+    mut sleep: impl FnMut(Duration),
+) -> Option<Value> {
+    let started = Instant::now();
+    let mut last = None;
+    loop {
+        if let Some(after) = read() {
+            let row = opened_row(before, &after, None);
+            if row.is_some_and(|row| row.get("store_tab").is_some_and(|id| !id.is_null())) {
+                return row.cloned();
+            }
+            last = Some(after);
+        }
+        if started.elapsed() >= wait {
+            break;
+        }
+        sleep(OPENED_LIST_POLL);
+    }
+    opened_row(before, last.as_ref()?, device).cloned()
+}
+
 /// `tab new-mac-screen`'s answer gains `tab` (the new tab's id, for `cmux tab <id> show`) and
 /// `mac_screen`, when the app lists the tab the open made.
 pub(super) fn with_opened(result: &mut Value, row: Option<&Value>) {
     let (Some(row), Some(object)) = (row, result.as_object_mut()) else { return };
     let tab = row.get("store_tab").cloned().filter(|id| !id.is_null());
     let tab = tab.or_else(|| row.get("tab").cloned()).unwrap_or(Value::Null);
+    // The app's `created` lists only the objects its daemon commands made, never this tab.
+    let listed = object.get("created").and_then(Value::as_array).is_some_and(|ids| !ids.is_empty());
+    if !listed && tab.is_string() {
+        object.insert("created".into(), json!([tab.clone()]));
+    }
     object.insert("tab".into(), tab);
     object.insert("mac_screen".into(), shape(row, None));
 }
