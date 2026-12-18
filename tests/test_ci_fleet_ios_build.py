@@ -121,8 +121,10 @@ class FleetIOSBuild(unittest.TestCase):
                     raise ConnectionResetError()
                 return super().read(size)
 
+        short = Resp(b"short")
+        short.length = 42
         for fault, expected, gets in [(Interrupted(b"partial"), 0, 2), (502, 0, 2), (403, 2, 1),
-                                       (503, 2, 2), (429, 2, 1)]:
+                                       (503, 2, 2), (429, 2, 1), (short, 0, 2)]:
             with self.subTest(fault=fault):
                 route = Route({"job": "j1"}, [{"verdict": "pass", "get_url": "https://store.example/out.tgz"}],
                               tgz(FFI))
