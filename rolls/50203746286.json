@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50203746286",
+  "recorded_at": "2026-12-18T01:56:51Z",
+  "reason": "cmux-tui c334b4f47bdf changes the image's cmux-tui (pinned cc989c907d7b)",
+  "dry_run": false,
+  "cmux_tui": "c334b4f47bdf1cf17516caac51819196672a04a4",
+  "fixes": [
+    {
+      "sha": "ce8deac34b808afd800a646b489aeef600eda77a",
+      "mergedAt": "2026-12-17T17:14:31-08:00",
+      "subject": "cmux import: settings and setup from another cmux install (and Ghostty) (#86109)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T01:56:51Z",
+    "snapshot_id": "sh-6220e8f858ab42eb8d60c9c97d4692de",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50203746286): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1313719d869fed6414b7fd2d1c03224a0b2a4680",
+    "image": "cloud-native-auto-c334b4f4-50203746286-1",
+    "revision": "ci-50203746286-1",
+    "at": "2026-12-18T01:56:51Z"
+  },
+  "rolled_back": false
+}
