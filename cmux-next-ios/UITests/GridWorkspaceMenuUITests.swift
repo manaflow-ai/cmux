@@ -1,11 +1,14 @@
 import XCTest
 
-/// The tab grid's More (the top-right ellipsis) has the workspace's own actions under Close All
-/// Tabs (Aziz, 2026-12-15: "the top-right ellipsis menu should have workspace-level actions
-/// (rename, pin, move to group, close workspace, etc.) in addition to the all-tabs options"):
-/// under the workspace's name, Rename…, Pin, Move to Group… and Duplicate (short, so no row wraps;
-/// VoiceOver reads "Rename Workspace" and so on), and Close Workspace last. Rename asks over the
-/// grid; Close asks first, then leaves for Workspaces with the workspace's row gone.
+/// The tab grid's More (the top-right ellipsis) has every action on the workspace as a whole
+/// (Aziz, 2026-12-15: "the top-right ellipsis menu should have workspace-level actions (rename,
+/// pin, move to group, close workspace, etc.)"; 2026-12-17: "the top right ellipsis should have
+/// more things, all intra-workspace level actions in particular"), in four sections: New (the
+/// grid's (+) options); Select Tabs; under the workspace's name Rename…, Appearance, Pin, Mark as
+/// Read / Unread, Duplicate, Move to Group… and Copy Link (short, so no row wraps; VoiceOver reads
+/// "Rename Workspace" and so on); Close All Tabs and Close Workspace last. Each row does what its
+/// other entry point does: New opens a tab as (+), Select Tabs enters the grid's selection, Close
+/// All Tabs asks first, Rename asks over the grid, Close asks then leaves for Workspaces.
 ///
 ///     cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
 ///       --arg test --arg ui=GridWorkspaceMenuUITests --artifact artifacts/ios-sim/evidence.zip
@@ -66,36 +69,44 @@ final class GridWorkspaceMenuUITests: XCTestCase {
         static let group = Row(id: "workspace.group", shown: ["Move to Group…"], spoken: ["Move Workspace to Group"])
         static let ungroup = Row(id: "workspace.group.remove", shown: ["Remove from Group"], spoken: ["Remove Workspace from Group"])
         static let duplicate = Row(id: "workspace.duplicate", shown: ["Duplicate"], spoken: ["Duplicate Workspace"])
+        static let newTab = Row(id: "workspace.newTab", shown: ["New", "New Tab"], spoken: ["New", "New Tab"])
+        static let selectTabs = Row(id: "workspace.selectTabs", shown: ["Select Tabs"], spoken: ["Select Tabs"])
+        static let appearance = Row(id: "workspace.appearance", shown: ["Appearance"], spoken: ["Appearance"])
+        static let unread = Row(id: "workspace.unread", shown: ["Mark as Read", "Mark as Unread"],
+                                spoken: ["Mark Workspace as Read", "Mark Workspace as Unread"])
+        static let copyLink = Row(id: "workspace.copyLink", shown: ["Copy Link"], spoken: ["Copy Workspace Link"])
+        static let closeAll = Row(id: "workspace.closeAllTabs", shown: ["Close All Tabs"], spoken: ["Close All Tabs"])
+        static let close = Row(id: "workspace.close", shown: ["Close Workspace"], spoken: ["Close Workspace"])
     }
 
     /// The menu's row: by its id where the system's menu carries it, else by its words.
     @MainActor
     private func row(_ app: XCUIApplication, _ row: Row) -> XCUIElement {
         let words: [String] = row.spoken + row.shown
-        return app.buttons.matching(NSPredicate(format: "identifier == %@ OR label IN %@", argumentArray: ["tabs.menu.\(row.id)", words])).firstMatch
+        let byID = app.buttons["tabs.menu.\(row.id)"].firstMatch
+        if byID.exists { return byID }
+        // Not the grid's own (+), whose label is "New" too.
+        return app.buttons.matching(NSPredicate(format: "label IN %@ AND identifier != 'tabs.overview.new'", argumentArray: [words])).firstMatch
     }
 
     @MainActor
     private func pinRow(_ app: XCUIApplication) -> XCUIElement { row(app, .pin) }
 
-    /// The menu has the all-tabs row and the workspace's rows, Close Workspace under them all.
+    /// The menu's four sections, top to bottom: New, Select Tabs, the workspace's rows, then Close
+    /// All Tabs and Close Workspace, last.
     @MainActor
-    func testMoreListsTheWorkspacesActionsUnderCloseAllTabs() throws {
+    func testMoreListsEveryWorkspaceActionInFourSections() throws {
         for appearance in ["dark", "light"] {
             let app = openGrid(appearance: appearance)
             openMore(app)
             shot(app, "more-\(appearance)")
-            let closeAll = app.buttons["Close All Tabs"].firstMatch
-            let rename = row(app, .rename)
-            let group = row(app, .group)
-            let duplicate = row(app, .duplicate)
-            let close = app.buttons["Close Workspace"].firstMatch
-            for (row, name) in [(closeAll, "Close All Tabs"), (rename, "Rename…"), (pinRow(app), "Pin or Unpin"),
-                                (group, "Move to Group…"), (duplicate, "Duplicate"), (close, "Close Workspace")] {
-                XCTAssertTrue(row.exists, "\(appearance): \(name) in More's menu\n\(app.debugDescription)")
+            let rows: [(Row, String)] = [(.newTab, "New"), (.selectTabs, "Select Tabs"), (.rename, "Rename…"), (.appearance, "Appearance"),
+                                         (.pin, "Pin or Unpin"), (.unread, "Mark as Read or Unread"), (.duplicate, "Duplicate"),
+                                         (.group, "Move to Group…"), (.closeAll, "Close All Tabs"), (.close, "Close Workspace")]
+            for (r, name) in rows {
+                XCTAssertTrue(row(app, r).exists, "\(appearance): \(name) in More's menu\n\(app.debugDescription)")
             }
-            // Top to bottom: the row about every tab, the workspace's rows, Close Workspace last.
-            let order = [closeAll, rename, pinRow(app), group, duplicate, close].map(\.frame.minY)
+            let order = rows.map { row(app, $0.0).frame.minY }
             XCTAssertEqual(order, order.sorted(), "\(appearance): the menu's order \(order)")
             app.terminate()
         }
@@ -110,14 +121,126 @@ final class GridWorkspaceMenuUITests: XCTestCase {
             openMore(app)
             shot(app, "more-many-tabs-\(appearance)")
             let screen = app.windows.firstMatch.frame
-            let rows = [("Close All Tabs", app.buttons["Close All Tabs"].firstMatch), ("Rename…", row(app, .rename)),
-                        ("Move to Group…", row(app, .group)), ("Duplicate", row(app, .duplicate)),
-                        ("Close Workspace", app.buttons["Close Workspace"].firstMatch)]
-            for (name, row) in rows {
-                XCTAssertTrue(row.exists && screen.contains(row.frame), "\(appearance): \(name) on screen with forty tabs\n\(app.debugDescription)")
+            for r in [Row.newTab, .selectTabs, .rename, .duplicate, .closeAll, .close] {
+                let found = row(app, r)
+                XCTAssertTrue(found.exists && screen.contains(found.frame), "\(appearance): \(r.id) on screen with forty tabs\n\(app.debugDescription)")
             }
             app.terminate()
         }
+    }
+
+    /// New opens on the grid's (+) options; choosing one opens a new tab, as (+) does: the grid
+    /// zooms into it, and the grid counts one tab more.
+    @MainActor
+    func testNewOpensATabAsThePlusButtonDoes() throws {
+        let app = openGrid()
+        let before = (1 ... 60).first { app.gridTabCount($0).exists }
+        openMore(app)
+        let new = row(app, .newTab)
+        new.tap()
+        let terminal = app.buttons["New Terminal"].firstMatch
+        if terminal.waitForExistence(timeout: 3) {
+            pause(1.0)
+            shot(app, "new-submenu")
+            terminal.tap()
+        }
+        XCTAssertTrue(app.buttons["tabs.overview.more"].waitForNonExistence(timeout: 10), "the grid zooms into the new tab\n\(app.debugDescription)")
+        pause(1.0)
+        shot(app, "new-tab-page")
+        let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10))
+        tabs.tap()
+        XCTAssertTrue(app.buttons["tabs.overview.more"].waitForExistence(timeout: 10))
+        if let before {
+            XCTAssertTrue(app.gridTabCount(before + 1).waitForExistence(timeout: 10), "\(before + 1) tabs after New\n\(app.debugDescription)")
+        }
+    }
+
+    /// Select Tabs enters the grid's selection, as a card's Select Tabs does, with no tab chosen.
+    @MainActor
+    func testSelectTabsEntersSelection() throws {
+        let app = openGrid()
+        openMore(app)
+        row(app, .selectTabs).tap()
+        XCTAssertTrue(app.buttons["tabs.select.done"].waitForExistence(timeout: 5), "Select Tabs' Done\n\(app.debugDescription)")
+        let title = app.staticTexts["tabs.select.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5) && title.label == "Select Tabs", "no tab chosen yet\n\(app.debugDescription)")
+        pause(0.8)
+        shot(app, "select-tabs")
+        app.buttons["tabs.select.done"].tap()
+        XCTAssertTrue(app.buttons["tabs.overview.more"].waitForExistence(timeout: 5), "the grid's More after Done")
+    }
+
+    /// Close All Tabs asks first, as before; Cancel keeps every tab.
+    @MainActor
+    func testCloseAllTabsAsksFirst() throws {
+        let app = openGrid()
+        openMore(app)
+        row(app, .closeAll).tap()
+        let confirm = app.buttons["tabs.closeAll.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Close All Tabs' question\n\(app.debugDescription)")
+        pause(0.8)
+        shot(app, "close-all-question")
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.exists, cancel.isHittable { cancel.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap() }
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["tabs.overview.more"].exists, "the grid after Cancel\n\(app.debugDescription)")
+    }
+
+    /// Appearance: Reset Color clears the workspace's color (its folder then has none to reset); a
+    /// palette color sets it again; Set Icon… opens the Workspaces row's picker over the grid.
+    @MainActor
+    func testAppearanceColorsAndIcons() throws {
+        let app = openGrid()
+        openMore(app)
+        row(app, .appearance).tap()
+        let reset = app.buttons["Reset Color"].firstMatch
+        XCTAssertTrue(reset.waitForExistence(timeout: 5), "the mock workspace's color can be reset\n\(app.debugDescription)")
+        pause(1.0)
+        shot(app, "appearance-submenu")
+        reset.tap()
+        pause(0.8)
+        openMore(app)
+        row(app, .appearance).tap()
+        let purple = app.buttons["Purple"].firstMatch
+        XCTAssertTrue(purple.waitForExistence(timeout: 5), "the palette\n\(app.debugDescription)")
+        XCTAssertFalse(app.buttons["Reset Color"].firstMatch.exists, "no color to reset after Reset Color\n\(app.debugDescription)")
+        purple.tap()
+        pause(0.8)
+        openMore(app)
+        row(app, .appearance).tap()
+        XCTAssertTrue(app.buttons["Reset Color"].firstMatch.waitForExistence(timeout: 5), "a color to reset after Purple\n\(app.debugDescription)")
+        app.buttons["Set Icon…"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Set Icon"].waitForExistence(timeout: 5), "the icon picker\n\(app.debugDescription)")
+        pause(1.0)
+        shot(app, "icon-picker")
+    }
+
+    /// Mark as Read / Unread flips, and the row says the other the next time the menu opens.
+    @MainActor
+    func testTheReadMarkFlips() throws {
+        let app = openGrid()
+        openMore(app)
+        let before = row(app, .unread).label
+        row(app, .unread).tap()
+        pause(0.8)
+        openMore(app)
+        XCTAssertNotEqual(row(app, .unread).label, before, "the read mark's row after one tap")
+    }
+
+    /// Copy Link is offered for a workspace the Mac sent a link for, reads in full, and closes the
+    /// menu (what it copies: WorkspaceGridMenuTests.copyLinkCopiesTheWorkspacesLink; the
+    /// simulator's pasteboard is not readable from a UI test).
+    @MainActor
+    func testCopyLink() throws {
+        let app = openGrid()
+        openMore(app)
+        let copy = row(app, .copyLink)
+        XCTAssertTrue(copy.exists, "Copy Link for the mock workspace\n\(app.debugDescription)")
+        XCTAssertTrue(Row.copyLink.spoken.contains(copy.label) || Row.copyLink.shown.contains(copy.label), "Copy Link reads \(copy.label)")
+        copy.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5), "the menu closes after Copy Link\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["tabs.overview.more"].exists, "the grid stays")
     }
 
     /// Pin pins, and the row is Unpin the next time the menu opens.
@@ -166,16 +289,16 @@ final class GridWorkspaceMenuUITests: XCTestCase {
         }
     }
 
-    /// The workspace's rows stand under its name: the header is between Close All Tabs and Rename….
+    /// The workspace's rows stand under its name: the header is between Select Tabs and Rename….
     @MainActor
     func testTheWorkspacesNameHeadsItsRows() throws {
         let app = openGrid()
         openMore(app)
-        let top = app.buttons["Close All Tabs"].firstMatch.frame.maxY
+        let top = row(app, .selectTabs).frame.maxY
         let bottom = row(app, .rename).frame.minY
         let named = app.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] 'cmux'")).allElementsBoundByIndex
         let header = named.first { $0.frame.midY > top && $0.frame.midY < bottom }
-        XCTAssertNotNil(header, "the workspace's name between Close All Tabs (\(top)) and Rename… (\(bottom))\n\(app.debugDescription)")
+        XCTAssertNotNil(header, "the workspace's name between Select Tabs (\(top)) and Rename… (\(bottom))\n\(app.debugDescription)")
     }
 
     /// The short rows are read in full by VoiceOver ("Rename Workspace", not "Rename…"). The row

@@ -14,7 +14,7 @@ import UIKit
 public struct TabsView<Source: TabsDataSource>: View {
     let source: Source
     let isShowingOverview: Binding<Bool>?
-    let isRequestingCloseAll: Binding<Bool>?
+    let overviewRequest: Binding<TabsKitOverviewRequest?>?
     @Environment(\.tabsKitTheme) private var theme
     /// UIKit's room for the window's top-leading corner (`onLeadingCornerRoomChange`); nil until read.
     @State private var cornerRoom: CGFloat?
@@ -32,13 +32,13 @@ public struct TabsView<Source: TabsDataSource>: View {
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
     /// kit sets it when the user opens or closes the grid.
-    /// `isRequestingCloseAll`: a host that draws the grid's More itself (a host bar's menu,
-    /// `TabsKitTheme.Metrics.hostBar`) sets it to ask Close All Tabs; the kit asks to confirm, as from
-    /// its own More, and sets it back to false.
-    public init(source: Source, isShowingOverview: Binding<Bool>? = nil, isRequestingCloseAll: Binding<Bool>? = nil) {
+    /// `overviewRequest`: a host that makes the grid's More (`TabsDataSource.overviewMenu()`) sets it
+    /// to ask for the kit's own steps there (New Tab, Select Tabs, Close All Tabs); the kit takes
+    /// each as from its own control and sets it back to nil.
+    public init(source: Source, isShowingOverview: Binding<Bool>? = nil, overviewRequest: Binding<TabsKitOverviewRequest?>? = nil) {
         self.source = source
         self.isShowingOverview = isShowingOverview
-        self.isRequestingCloseAll = isRequestingCloseAll
+        self.overviewRequest = overviewRequest
     }
 
     public var body: some View {
@@ -58,7 +58,7 @@ public struct TabsView<Source: TabsDataSource>: View {
                     let safeBottom = theme.metrics.ownsBottomEdge
                         ? windowBottom.map { min($0, outer.safeAreaInsets.bottom) } ?? outer.safeAreaInsets.bottom
                         : outer.safeAreaInsets.bottom
-                    TabsScreen(source: source, isShowingOverview: isShowingOverview, isRequestingCloseAll: isRequestingCloseAll, size: full.size,
+                    TabsScreen(source: source, isShowingOverview: isShowingOverview, overviewRequest: overviewRequest, size: full.size,
                                safeTop: hostBarTop.map { min($0, outer.safeAreaInsets.top) } ?? outer.safeAreaInsets.top,
                                hostBarBottom: hostBarTop == nil ? 0 : outer.safeAreaInsets.top,
                                safeBottom: safeBottom,
@@ -95,7 +95,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
     let source: Source
     let isShowingOverview: Binding<Bool>?
-    let isRequestingCloseAll: Binding<Bool>?
+    let overviewRequest: Binding<TabsKitOverviewRequest?>?
     let size: CGSize
     let safeTop: CGFloat
     /// The bottom of the host's navigation bar (`TabsKitTheme.Metrics.hostBar`): the safe area's
@@ -304,10 +304,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 } message: { confirmation in
                     Text(confirmation.message)
                 }
-                .onChange(of: isRequestingCloseAll?.wrappedValue == true) { _, asked in
-                    guard asked else { return }
-                    isRequestingCloseAll?.wrappedValue = false
-                    if !tabs.isEmpty { confirmingCloseAll = CloseAllConfirmation(ids: tabs.map(\.id)) }
+                .onChange(of: overviewRequest?.wrappedValue) { _, request in
+                    guard let request else { return }
+                    overviewRequest?.wrappedValue = nil
+                    takeOverviewRequest(request)
                 }
                 .background {
                     // A host bar's Back and Tabs fade with the kit's top row, on its animation.
@@ -1222,6 +1222,24 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// tab, on Safari's new-tab spring. A refused create leaves the grid as
     /// it was.
     private func newTabFromOverview(_ option: TabsKitNewTabOption) { newTab(option, zoom: .plus) }
+
+    /// The host's grid More asked for a step of the kit's (`TabsKitOverviewRequest`): the same
+    /// step as the kit's own control for it, on the grid only.
+    private func takeOverviewRequest(_ request: TabsKitOverviewRequest) {
+        switch request {
+        case .closeAll:
+            if !tabs.isEmpty { confirmingCloseAll = CloseAllConfirmation(ids: tabs.map(\.id)) }
+        case .selectTabs:
+            // A card's Select Tabs, with no card chosen yet (Safari's Select Tabs from its menu).
+            guard overviewVisible, zoomState.phase == .overview, !tabs.isEmpty, !selectingTabs else { return }
+            selectingTabs = true
+            source.overviewSelectingChanged(true)
+        case let .newTab(option):
+            // The grid's (+), as tapped.
+            guard source.newTabOptions.contains(option) else { return }
+            newTabFromOverview(option)
+        }
+    }
 
     private func newTab(_ option: TabsKitNewTabOption, zoom: NewTabZoom) {
         guard zoomState.phase == .overview, pendingNewTab == nil else { return }

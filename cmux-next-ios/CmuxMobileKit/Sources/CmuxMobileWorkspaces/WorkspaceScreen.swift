@@ -80,8 +80,6 @@ public struct WorkspaceScreen: View {
     @State private var holder = SourceHolder()
     private let makeSource: @MainActor () -> WorkspaceTabsSource
     @State private var showsGrid: Bool
-    /// The host bar's grid More asked for Close All Tabs (`TabsView`'s isRequestingCloseAll).
-    @State private var requestsCloseAll = false
     @State private var renameText = ""
     @State private var renameID: String?
     @State private var renamePlaceholder = "Name"
@@ -210,7 +208,7 @@ public struct WorkspaceScreen: View {
             .background(theme.colors.bg.color.ignoresSafeArea())
             .navigationBarOwned(hostBar ? .visible : .hidden)
             .modifier(WorkspaceHostBar(source: source, shown: hostBar, splitDetail: splitDetail,
-                                       stripOwnsButtons: stripOwnsButtons, showsGrid: $showsGrid, requestsCloseAll: $requestsCloseAll))
+                                       stripOwnsButtons: stripOwnsButtons, showsGrid: $showsGrid))
             // The back swipe: from the leading edge only, ahead of the page's own drags there.
             .background(WorkspaceBackSwipe())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
@@ -330,13 +328,14 @@ public struct WorkspaceScreen: View {
     /// bar's morph into Back and Tabs, which this screen's own modifiers keep making.
     @ViewBuilder private var tabs: some View {
         let kitTheme = tabsTheme
+        let overviewRequest = Binding(get: { source.overviewRequest }, set: { source.overviewRequest = $0 })
         if splitDetail == nil {
             PageAfterPushFrame {
-                TabsView(source: source, isShowingOverview: $showsGrid, isRequestingCloseAll: $requestsCloseAll)
+                TabsView(source: source, isShowingOverview: $showsGrid, overviewRequest: overviewRequest)
                     .tabsKitTheme(kitTheme)
             }
         } else {
-            TabsView(source: source, isShowingOverview: $showsGrid, isRequestingCloseAll: $requestsCloseAll)
+            TabsView(source: source, isShowingOverview: $showsGrid, overviewRequest: overviewRequest)
                 .tabsKitTheme(kitTheme)
         }
     }
@@ -490,7 +489,6 @@ struct WorkspaceHostBar: ViewModifier {
     var splitDetail: WorkspaceSplitDetail? = nil
     var stripOwnsButtons = false
     @Binding var showsGrid: Bool
-    @Binding var requestsCloseAll: Bool
 
     /// Select Tabs supplies its own controls and selection count across the row, on every device:
     /// the bar cannot lay its title out round controls it does not draw, so a title left in the
@@ -537,9 +535,9 @@ struct WorkspaceHostBar: ViewModifier {
                         // 2026-12-08). Select Tabs draws its own Close | More and Done.
                         ToolbarItem(placement: .topBarTrailing) {
                             Menu {
-                                Button("Close All Tabs", systemImage: "xmark", role: .destructive) { requestsCloseAll = true }
-                                // The workspace's own actions (Rename, Pin, its group,
-                                // Duplicate, Close Workspace), under the rows about every tab.
+                                // Every action on the workspace as a whole (`WorkspaceGridMenu`):
+                                // New Tab, Select Tabs, its own rows, Close All Tabs and Close
+                                // Workspace.
                                 WorkspaceGridMenuRows(source: source)
                             } label: {
                                 Label("More", systemImage: "ellipsis")
@@ -682,9 +680,9 @@ struct WorkspaceGridHeader: View {
     }
 }
 
-/// The workspace's own rows of the grid's More, read from the source in a view of their own: the
-/// bar's items (rebuilt with the screen) only name this view, and what the rows read (the pin, the
-/// Mac's groups, its link) re-runs these rows alone.
+/// The grid's More's rows, read from the source in a view of their own: the bar's items (rebuilt
+/// with the screen) only name this view, and what the rows read (the pin, the Mac's groups, its
+/// link, the tab count) re-runs these rows alone.
 private struct WorkspaceGridMenuRows: View {
     let source: WorkspaceTabsSource
 
