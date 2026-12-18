@@ -400,9 +400,10 @@ export function watchDockMotion(
     playRise(rows, detail, growthTranslate(detail, delta / (1 - done)), "none");
   };
   const growthFrames = deferFieldGrowth((growth) => {
-    // Let the field's short motion finish before the transcript's room render. The render then
-    // cannot consume a frame in the motion itself, while the field height is already at `detail.to`.
-    setTimeout(() => runDeferredGrowth(growth), Math.max(0, growth.detail.duration + 16));
+    // The shared idle lane waits for the key quiet window and any frame work to finish. This keeps
+    // the transcript render out of both the growth callback's frame and the immediately following
+    // busy frame on WebKit.
+    pageLanes().idle(roomKey, () => runDeferredGrowth(growth));
   }, resized);
   const grew = (event: Event) => {
     const { detail, target } = event as FieldGrowthEvent;
