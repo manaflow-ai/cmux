@@ -8,6 +8,8 @@ on:
   # `gh workflow run` can address it. This push trigger is limited to the
   # workflow file itself and the job below skips push events.
   push:
+    branches:
+      - feat-cmux-next
     paths:
       - .github/workflows/one-time-apns-sync.yml
   workflow_dispatch:
