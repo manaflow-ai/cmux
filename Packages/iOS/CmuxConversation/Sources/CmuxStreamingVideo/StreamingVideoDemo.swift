@@ -7,7 +7,9 @@ import Foundation
 /// mid-stream on cue.
 ///
 /// Defaults (launch arguments): `cmux-mobile-video-kbps` the link's speed in kbit/s (4000, a relayed
-/// link); `cmux-mobile-video-drop-at-bytes` drop the link once that many bytes were served;
+/// link); `cmux-mobile-video-rtt-ms` each read's round trip before its bytes come (0; reads in
+/// flight at once wait theirs together, as a relayed link's channel set-up does);
+/// `cmux-mobile-video-drop-at-bytes` drop the link once that many bytes were served;
 /// `cmux-mobile-video-drop-seconds` for that long (0: for good).
 public struct StreamingVideoDemo {
     public init() {}
@@ -18,8 +20,14 @@ public struct StreamingVideoDemo {
         return (kbps > 0 ? kbps : 4000) * 1000 / 8
     }
 
+    /// The demo link's round trip, paid once per read.
+    public static var roundTrip: Duration {
+        .milliseconds(max(0, UserDefaults.standard.integer(forKey: "cmux-mobile-video-rtt-ms")))
+    }
+
     /// Waits as long as `byteCount` bytes take on the demo link (a whole read), through its drops.
     public static func wholeRead(byteCount: Int64) async throws {
+        try await Task.sleep(for: roundTrip)
         var sent: Int64 = 0
         let step: Int64 = 256 * 1024
         while sent < byteCount {
@@ -45,6 +53,7 @@ public struct StreamingVideoDemo {
         public func read(offset: Int64, length: Int) async throws -> Data {
             let count = Int(min(Int64(length), byteCount - offset))
             guard count > 0 else { return Data() }
+            try await Task.sleep(for: StreamingVideoDemo.roundTrip)
             try await DemoLink.shared.pass(count)
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }

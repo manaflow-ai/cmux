@@ -16,6 +16,7 @@ import XCTest
 ///   file), the small clip read whole either way; the buffered bar growing; a seek to 75% plays at 0:30.
 /// - Chief, a recording of the Mac's named in a message: streamed.
 /// - Files and Links preview (AVKit's player): streamed and whole.
+/// - Chief, a received video over a link with a one-second round trip per read (a relay): streamed.
 /// - A link that drops mid-stream for 5 s: the video waits and goes on. One gone for good: it says
 ///   it can't play.
 ///
@@ -34,6 +35,12 @@ final class VideoStreamingUITests: XCTestCase {
     // MARK: Chief
 
     @MainActor func testChiefLargeVideoStreams() throws { try chiefLarge(name: "chief-large-stream", extra: [], mode: "stream") }
+    /// A relayed link (Aziz's iPhone, 2026-12-17): each read waits a second's round trip before its
+    /// bytes come. One read at a time played an 8 Mbit/s video at about 1 Mbit/s; the read ahead
+    /// keeps several in flight, so the stream still starts and plays through.
+    @MainActor func testChiefLargeVideoStreamsOverASlowRoundTrip() throws {
+        try chiefLarge(name: "chief-large-relay", extra: ["-cmux-mobile-video-rtt-ms", "1000"], mode: "stream")
+    }
     @MainActor func testChiefLargeVideoBeforeReadsWhole() throws { try chiefLarge(name: "chief-large-whole", extra: Self.wholeThreshold, mode: "whole") }
 
     @MainActor
