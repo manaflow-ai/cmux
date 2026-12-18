@@ -579,14 +579,7 @@ impl OptChat {
     /// #12: the view was ~40k of a subagent's ~108k first-turn tokens).
     pub fn render_compact_view(&self) -> RenderedView {
         let st = self.shared.lock();
-        let parts: Vec<NodeId> = st
-            .memory
-            .compact_view()
-            .iter()
-            .copied()
-            .filter(|p| st.memory.is_built(*p) || !st.memory.is_imported(p.end() - 1))
-            .collect();
-        optchat_core::render_parts(&parts, &st.store)
+        optchat_core::render_compact_view(&st.memory, &st.store)
     }
 
     /// A view recorded by its parts (a past turn's), rendered from the stored
@@ -613,8 +606,18 @@ impl OptChat {
     /// messages from `new_from`), shown again by the inspector.
     pub fn turn_input_at(&self, frozen: &Frozen, new_from: u64, end: u64) -> (String, Vec<String>) {
         let st = self.shared.lock();
+        // An Inspector trace can outlive part of its log after a restore.
+        // Missing rows are placeholders, never calls to Store::message.
+        let mut available;
+        let view = if frozen.front > st.memory.len() {
+            available = frozen.clone();
+            available.previews.retain(|id| id.i < st.memory.len());
+            &available
+        } else {
+            frozen
+        };
         (
-            optchat_core::frozen_text(frozen, &st.store),
+            optchat_core::frozen_text(view, &st.store),
             optchat_core::delta_range(
                 &st.memory,
                 &st.store,

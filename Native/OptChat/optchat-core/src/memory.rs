@@ -13,6 +13,17 @@ pub trait Store {
     fn message_kind(&self, i: u64) -> Kind {
         self.message(i).0
     }
+    /// Most recent human messages in a view, newest first. A host with
+    /// conversation keys can find these without fetching long tool bodies.
+    fn recent_people(&self, parts: &[NodeId], count: usize) -> Vec<NodeId> {
+        parts
+            .iter()
+            .rev()
+            .copied()
+            .filter(|id| id.l == 0 && self.message_kind(id.i) == Kind::User)
+            .take(count)
+            .collect()
+    }
     /// Text of a built node.
     fn node(&self, id: NodeId) -> Option<String>;
     /// Byte size of a built node's text. A store that keeps sizes apart
@@ -165,6 +176,8 @@ pub struct Memory {
     /// not counted against `JOBS`, so a run of stuck nodes never holds every slot.
     parked: HashSet<NodeId>,
     budget: usize,
+    /// Live admissions since the last import when just one slot is shared.
+    live_streak: u8,
     /// Imported messages (section 10), as sorted disjoint `[from, to)`
     /// ranges of ids. The reference client keeps them on their own side: a
     /// node's side is its last message's, each side has its own AHEAD and
@@ -198,6 +211,7 @@ impl Memory {
             checked_tail: 0,
             busy: HashSet::new(),
             parked: HashSet::new(),
+            live_streak: 0,
             budget,
             imported: Vec::new(),
         }
@@ -346,7 +360,7 @@ impl Memory {
     }
 
     /// Size of a built node: from memory, else (lazy) from the store.
-    fn size(&self, id: NodeId, store: &dyn Store) -> Option<usize> {
+    pub(crate) fn size(&self, id: NodeId, store: &dyn Store) -> Option<usize> {
         self.frontier
             .get(&id)
             .or_else(|| self.sizes.get(&id))
@@ -676,7 +690,11 @@ impl Memory {
                 }
             }
             let caps = if limit < 2 * JOBS && waiting == [true, true] {
-                let imports = (limit / 4).max(1).min(limit - 1);
+                let imports = if limit == 1 {
+                    usize::from(self.live_streak >= 3)
+                } else {
+                    (limit / 4).max(1)
+                };
                 [limit - imports, imports]
             } else {
                 [JOBS; 2]
@@ -708,6 +726,11 @@ impl Memory {
                 let side = self.imported_side(id) as usize;
                 if running[side] < JOBS.min(caps[side]) && running[0] + running[1] < limit {
                     running[side] += 1;
+                    self.live_streak = if limit == 1 && side == 0 && waiting[1] {
+                        self.live_streak.saturating_add(1)
+                    } else {
+                        0
+                    };
                     self.busy.insert(id);
                     out.push(Work::Model { node: id });
                 }

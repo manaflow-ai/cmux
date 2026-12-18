@@ -232,6 +232,11 @@ fn row(
     if let Some(reason) = reason {
         row["unavailableReason"] = json!(reason);
     }
+    for key in ["pickable", "pickerHidden", "particle"] {
+        if let Some(flag) = profile[key].as_bool() {
+            row[key] = json!(flag);
+        }
+    }
     for (key, value) in [
         ("description", str_of("description")),
         ("icon", str_of("icon")),
@@ -266,9 +271,37 @@ pub(super) fn offered_compactors(
     let mut rows = Vec::new();
     for h in harnesses {
         let Some(id) = h["id"].as_str() else { continue };
-        if id == "default" || h["unavailable"] == true || !prepared.iter().any(|p| p == id) {
+        // Match HomeChiefBackendList even on a paired machine. Release
+        // visibility is evaluated on the client using the remote marker.
+        let key = id.trim().to_ascii_lowercase();
+        if matches!(
+            key.as_str(),
+            "" | "default"
+                | "chief"
+                | "cloud-v2"
+                | "cmux"
+                | "codex-acp"
+                | "codex-app-server"
+                | "opencode-v2"
+        ) || matches!(
+            h["kind"].as_str(),
+            Some("terminal" | "cmux-router" | "local-coderouter")
+        ) || h["family"] == "chief"
+            || h["pickerHidden"] == true
+            || h["pickable"] == false
+            || h["unavailable"] == true
+            || !prepared.iter().any(|p| p == id)
+        {
             continue;
         }
+        let particle = h["particle"] == true
+            || [id, h["family"].as_str().unwrap_or_default()]
+                .iter()
+                .any(|s| {
+                    let name = s.trim().to_ascii_lowercase();
+                    name == "particle" || name.starts_with("particle-")
+                });
+        let start = rows.len();
         let label = h["displayName"].as_str().unwrap_or(id);
         rows.push(json!({"harness":id, "name":label}));
         let mut seen = BTreeSet::new();
@@ -284,13 +317,58 @@ pub(super) fn offered_compactors(
                 else {
                     continue;
                 };
-                if !seen.insert(value) {
+                if (h["chiefFamily"] != "claude" && crate::compactor::is_claude_only_model(value))
+                    || !seen.insert(value)
+                {
                     continue;
                 }
                 let title = model["name"].as_str().unwrap_or(value);
                 rows.push(json!({"harness":id,"model":value,"name":format!("{title} · {label}")}));
             }
         }
+        if particle {
+            for row in &mut rows[start..] {
+                row["particle"] = json!(true);
+            }
+        }
     }
     rows
+}
+
+#[cfg(test)]
+mod compactor_tests {
+    use super::*;
+
+    #[test]
+    fn summary_rows_preserve_remote_visibility_and_only_offer_usable_models() {
+        let answer = json!({"harnesses": {
+            "pi":{"family":"pi"}, "work":{"pickerHidden":true}, "cmux":{"particle":true},
+            "private":{"pickable":false}, "router":{"kind":"cmux-router"}, "custom":{"particle":true}
+        }});
+        let available = offered_harnesses(&answer, &BTreeMap::new(), |_| Family::Other);
+        let prepared = ["pi", "work", "cmux", "private", "router", "custom"].map(str::to_owned);
+        let rows = offered_compactors(
+            &available,
+            &prepared,
+            "pi",
+            &[
+                json!({"id":"anthropic/claude-haiku-4-5"}),
+                json!({"id":"vendor/normal"}),
+            ],
+        );
+        assert!(
+            rows.iter()
+                .all(|r| r["harness"] == "pi" || r["harness"] == "custom"),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r["harness"] == "custom" && r["particle"] == true)
+        );
+        assert!(
+            rows.iter()
+                .all(|r| r["model"] != "anthropic/claude-haiku-4-5")
+        );
+        assert!(rows.iter().any(|r| r["model"] == "vendor/normal"));
+    }
 }

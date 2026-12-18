@@ -56,6 +56,20 @@ fn run_probe(real: bool) {
             )
             .unwrap();
             std::fs::copy("/usr/bin/false", package.join("dist/index.js")).unwrap();
+            let companion = dir
+                .path()
+                .join("node_modules/@earendil-works/pi-coding-agent");
+            std::fs::create_dir_all(companion.join("dist/bundle")).unwrap();
+            std::fs::write(
+                companion.join("package.json"),
+                r#"{"name":"@earendil-works/pi-coding-agent","bin":{"pi":"dist/bundle/cli.js"}}"#,
+            )
+            .unwrap();
+            let script = companion.join("dist/bundle/cli.js");
+            std::fs::copy("/usr/bin/false", &script).unwrap();
+            std::os::unix::fs::symlink(&script, dir.path().join("pi")).unwrap();
+            cmd.env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
+                .env_remove("PI_ACP_PI_COMMAND");
             let pi_exe = dir.path().join("pi-acp");
             std::os::unix::fs::symlink(package.join("dist/index.js"), &pi_exe).unwrap();
             let profile = json!({

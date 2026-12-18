@@ -265,7 +265,35 @@ fn current_pi_dirs(exe: &str) -> Option<Value> {
         return None;
     }
     let env = crate::login_env::effective_for(Some("pi"), &Default::default());
-    pi_dirs(&env, &crate::agent_env::AgentEnv::current())
+    let dirs = pi_dirs(&env, &crate::agent_env::AgentEnv::current())?;
+    stock_pi_companion(env.get("PATH")?).then_some(dirs)
+}
+
+/// The stock adapter itself resolves a second executable. A work account
+/// wrapper called "pi" may use a different registry even with the same HOME.
+fn stock_pi_companion(path: &str) -> bool {
+    if std::env::split_paths(path).any(|p| !p.is_absolute()) {
+        return false;
+    }
+    let Some(exe) = crate::config::which_in(path.as_ref(), "pi") else { return false };
+    let Ok(script) = std::path::Path::new(&exe).canonicalize() else { return false };
+    for name in ["@earendil-works/pi-coding-agent", "@mariozechner/pi-coding-agent"] {
+        for bin in ["dist/bundle/cli.js", "dist/cli.js"] {
+            let suffix = PathBuf::from("node_modules").join(name).join(bin);
+            if !script.ends_with(&suffix) {
+                continue;
+            }
+            let Some(root) = script.ancestors().nth(std::path::Path::new(bin).components().count())
+            else {
+                return false;
+            };
+            let Ok(bytes) = std::fs::read(root.join("package.json")) else { return false };
+            let Ok(manifest) = serde_json::from_slice::<Value>(&bytes) else { return false };
+            return manifest.get("name").and_then(Value::as_str) == Some(name)
+                && manifest.pointer("/bin/pi").and_then(Value::as_str) == Some(bin);
+        }
+    }
+    false
 }
 
 fn pi_dirs(
@@ -273,7 +301,8 @@ fn pi_dirs(
     settings: &crate::agent_env::AgentEnv,
 ) -> Option<Value> {
     if env.contains_key("PI_CODING_AGENT_DIR")
-        || ["HOME", "PI_CODING_AGENT_DIR"].into_iter().any(|key| {
+        || env.contains_key("PI_ACP_PI_COMMAND")
+        || ["HOME", "PATH", "PI_ACP_PI_COMMAND", "PI_CODING_AGENT_DIR"].into_iter().any(|key| {
             settings.set.contains_key(key) || crate::agent_env::excluded(key, &settings.exclude)
         })
     {

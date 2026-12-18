@@ -214,6 +214,9 @@ fn pi_compaction_requires_the_stock_profile_and_effective_home() {
     assert!(plain_pi(&cfg, false).is_none());
     let mut env = std::collections::BTreeMap::from([("HOME".into(), "/home/test".into())]);
     let mut settings = crate::agent_env::AgentEnv::default();
+    env.insert("PI_ACP_PI_COMMAND".into(), "work-account".into());
+    assert!(pi_dirs(&env, &settings).is_none());
+    env.remove("PI_ACP_PI_COMMAND");
     assert_eq!(pi_dirs(&env, &settings).unwrap()["home"], "/home/test");
     env.insert("PI_CODING_AGENT_DIR".into(), "/override".into());
     assert!(pi_dirs(&env, &settings).is_none());
@@ -256,4 +259,28 @@ async fn pi_compaction_rechecks_the_daemon_without_sharing_credentials() {
     assert_eq!(hub.harnesses_reply(&other, false).await.unwrap(), denied);
     hub.config.write().await.harnesses.remove("pi");
     assert_eq!(hub.harnesses_reply(&params, false).await.unwrap(), denied);
+}
+
+#[cfg(unix)]
+#[test]
+fn pi_compaction_requires_the_companion_on_the_adapters_path() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let package = tmp.path().join("node_modules/@earendil-works/pi-coding-agent");
+    std::fs::create_dir_all(package.join("dist/bundle")).unwrap();
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"name":"@earendil-works/pi-coding-agent","bin":{"pi":"dist/bundle/cli.js"}}"#,
+    )
+    .unwrap();
+    let script = package.join("dist/bundle/cli.js");
+    std::fs::copy("/usr/bin/false", &script).unwrap();
+    symlink(&script, tmp.path().join("pi")).unwrap();
+    let stock = tmp.path().display().to_string();
+    let custom = tmp.path().join("work");
+    std::fs::create_dir(&custom).unwrap();
+    std::fs::copy("/usr/bin/false", custom.join("pi")).unwrap();
+    assert!(stock_pi_companion(&stock));
+    assert!(!stock_pi_companion(&format!("{}:{stock}", custom.display())));
+    assert!(!stock_pi_companion(&format!("relative:{stock}")));
 }

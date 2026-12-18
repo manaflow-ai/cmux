@@ -655,6 +655,7 @@ mod tests {
         crate::engine::save(&path, &settings).unwrap();
         let mut inputs = inputs();
         inputs.followable.insert("pi".into(), Family::Other);
+        let expected_fallback = inputs.claude.clone();
         let follower = FollowingCompactor::from_engine(
             path.clone(),
             inputs,
@@ -678,8 +679,17 @@ mod tests {
             })
             .unwrap();
         assert_eq!(answer, "SKIP: codex");
+        // Restart with a turn backend without deny-all presets. A saved
+        // memory route must never become the default auxiliary route.
+        settings.harness = Some("openclaw".into());
+        crate::engine::save(&path, &settings).unwrap();
+        assert_eq!(follower.route().harness, "pi");
+        assert_eq!(follower.auxiliary_route().harness, expected_fallback);
         settings.compactor_harness = None;
         settings.compactor_model = None;
+        crate::engine::save(&path, &settings).unwrap();
+        assert_eq!(follower.route(), follower.auxiliary_route());
+        settings.harness = Some("codex".into());
         crate::engine::save(&path, &settings).unwrap();
         assert_eq!(follower.route().harness, "codex");
         assert_eq!(follower.route().model.as_deref(), Some("chat"));

@@ -34,7 +34,84 @@ pub fn render_view(memory: &Memory, store: &dyn Store) -> RenderedView {
         .copied()
         .filter(|p| memory.is_built(*p) || !memory.is_imported(p.end() - 1))
         .collect();
-    render_parts(&parts, store)
+    render_parts(
+        &bounded_parts(parts, memory, store, &[], crate::VIEW),
+        store,
+    )
+}
+
+/// A subagent sees the smaller view, with the same limit even if an old
+/// stuck row prevents every later pair of short messages from merging.
+pub fn render_compact_view(memory: &Memory, store: &dyn Store) -> RenderedView {
+    let parts = memory
+        .compact_view()
+        .iter()
+        .copied()
+        .filter(|p| memory.is_built(*p) || !memory.is_imported(p.end() - 1))
+        .collect();
+    render_parts(
+        &bounded_parts(parts, memory, store, &[], crate::VIEW / 4),
+        store,
+    )
+}
+
+/// Merge targets are normally sufficient. When merges stall, keep the
+/// original tree and zoom addresses intact. Pay for whole lines including
+/// their addresses. Reserve recent conversation input, previews, and up
+/// to half the remaining space for older merged history before the tail.
+/// Save the selection itself so a thaw never depends on current load.
+fn bounded_parts(
+    mut parts: Vec<NodeId>,
+    memory: &Memory,
+    store: &dyn Store,
+    previews: &[NodeId],
+    limit: usize,
+) -> Vec<NodeId> {
+    let mut remaining = limit.saturating_sub("<chat>\n</chat>".len());
+    let costs: Vec<_> = parts
+        .iter()
+        .map(|&p| {
+            let body = if p.l == 0 && previews.binary_search(&p).is_ok() {
+                preview_budget(Kind::User).2
+            } else if memory.is_built(p) {
+                memory.size(p, store).unwrap_or(PLACEHOLDER.len())
+            } else {
+                PLACEHOLDER.len()
+            };
+            p.name().len() + 2 + body
+        })
+        .collect();
+    if costs.iter().sum::<usize>() <= remaining {
+        return parts;
+    }
+    let people = store.recent_people(&parts, 20);
+    let mut keep = std::collections::HashSet::new();
+    for group in [&people[..], previews] {
+        for id in group {
+            if let Ok(index) = parts.binary_search_by_key(&id.start(), |p| p.start()) {
+                let cost = costs[index];
+                if cost <= remaining && keep.insert(*id) {
+                    remaining -= cost;
+                }
+            }
+        }
+    }
+    let tail = remaining / 2;
+    for (&id, &cost) in parts.iter().zip(&costs) {
+        if remaining <= tail {
+            break;
+        }
+        if id.l > 0 && cost <= remaining && keep.insert(id) {
+            remaining -= cost;
+        }
+    }
+    for (&id, &cost) in parts.iter().zip(&costs).rev() {
+        if cost <= remaining && keep.insert(id) {
+            remaining -= cost;
+        }
+    }
+    parts.retain(|p| keep.contains(p));
+    parts
 }
 
 /// The view whose parts are `parts`, rendered as `render_view` does: a past
@@ -276,7 +353,16 @@ fn recent_previews(unbuilt: &[NodeId], store: &dyn Store) -> Vec<NodeId> {
             preview.push(id);
         }
     }
-    preview.reverse();
+    // A correction may predate thousands of tool results. Avoid reading
+    // their bodies to recover it on hosts with indexed conversation keys.
+    if unbuilt.len() > crate::memory::RECENT_SCAN as usize && counts[0] < 20 {
+        for id in store.recent_people(unbuilt, 20) {
+            if !preview.contains(&id) {
+                preview.push(id);
+            }
+        }
+    }
+    preview.sort_unstable();
     preview
 }
 
@@ -493,6 +579,16 @@ pub fn turn_input(
         .filter(|p| !memory.is_built(*p) || store.node_size(*p).is_none())
         .collect();
     let previews = recent_previews(&unbuilt, store);
+    let parts = bounded_parts(parts, memory, store, &previews, crate::VIEW);
+    let selected: std::collections::HashSet<_> = parts.iter().copied().collect();
+    let unbuilt = unbuilt
+        .into_iter()
+        .filter(|id| selected.contains(id))
+        .collect();
+    let previews = previews
+        .into_iter()
+        .filter(|id| selected.contains(id))
+        .collect();
     let frozen = Frozen {
         parts,
         front,
