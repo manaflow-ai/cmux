@@ -119,6 +119,26 @@ class WebviewsPrShardsFilesOutTests(unittest.TestCase):
                 self.assertEqual(single_pass_files, two_pass_files)
                 self.assertEqual(single_pass_files.splitlines(), ["src/a.test.ts", "src/b.test.ts"])
 
+    def test_workflow_only_skips_graph_but_keeps_sample_and_comment_rules(self) -> None:
+        workflow = ".github/workflows/ci-web.yml"
+        head = "a" * 40
+        with mock.patch.object(wa, "Selector", FakeSelector), \
+             mock.patch.object(wa, "changed", return_value=[workflow]), \
+             mock.patch.object(wps.subprocess, "run", return_value=mock.Mock(stdout=head)), \
+             mock.patch.object(wps, "git_show", side_effect=["x: 1", "x: 2", "x: 1", "# note\nx: 1"]):
+            ctx = {}
+            cls, shards, _, direct = wps.classify(ROOT, "base", head, 24, ctx)
+            self.assertEqual((cls, shards, direct), ("sampled", sorted({1, *wps.sampled_shards(head, 24)}), {1: []}))
+            self.assertTrue(ctx["has_selected"])
+            self.assertIsNone(ctx["selected"])  # --files-out uses the full split of each selected shard.
+            self.assertEqual(wps.classify(ROOT, "base", head, 24)[:2], ("fast", [1]))
+            self.assertEqual(FakeSelector.instances, 0)
+
+    def test_slow_parent_blob_cannot_prove_a_comment_only_change(self) -> None:
+        with mock.patch.object(wps.subprocess, "run", side_effect=wps.subprocess.TimeoutExpired("git", 10)) as run:
+            self.assertIsNone(wps.git_show(ROOT, "base", ".github/workflows/ci-web.yml"))
+            self.assertLess(run.call_args.kwargs["timeout"], 150)
+
     def test_files_out_removed_when_all_shards_picked(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)

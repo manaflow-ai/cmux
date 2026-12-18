@@ -170,11 +170,15 @@ def out_of_tree_reads(selector: "wa.Selector") -> dict[str, set[str]]:
     return reads
 
 
+def build_input(f: str) -> str:
+    return f"{f} is a build or runner input" if wa.EVERYTHING.search(f) and not HOP.search(f) else ""
+
+
 def touched(selector: "wa.Selector", files: list[str]) -> tuple[set[str] | None, str]:
     """The tests the change touches directly (repo paths), or None for every shard, and why."""
     out: set[str] = set()
     for f in files:
-        if f in selector.preload or (wa.EVERYTHING.search(f) and not HOP.search(f)):
+        if f in selector.preload or build_input(f):
             return None, f"{f} is a build or runner input"
         if wa.EVERYTHING.search(f):
             # A test helper or webviews script (not the preload's): the tests that import it, as for a source, unless a
@@ -446,7 +450,12 @@ def full_rule(files: list[str], repo: Path | None = None, base: str = "", head: 
 
 def git_show(repo: Path, ref: str, path: str) -> str | None:
     """PATH's text at REF, or None when it is absent or not text (a font or an image is never a comment-only edit)."""
-    out = subprocess.run(["git", "-C", str(repo), "show", f"{ref}:{path}"], capture_output=True)
+    # A blobless checkout may need the network for the parent. A slow optional
+    # comment check must leave time for the conservative code-change path.
+    try:
+        out = subprocess.run(["git", "-C", str(repo), "show", f"{ref}:{path}"], capture_output=True, timeout=10)
+    except subprocess.TimeoutExpired:
+        return None
     if out.returncode != 0:
         return None
     try:
@@ -498,9 +507,9 @@ def doc_unread(selector: "wa.Selector", f: str) -> bool:
     return not any(name in text for text in selector.text.values())
 
 
-def fast_why(repo: Path, selector: "wa.Selector", base: str, head: str, f: str) -> str:
+def fast_why(repo: Path, selector: "wa.Selector | None", base: str, head: str, f: str) -> str:
     """Why F alone is a fast-track change ("" when it is not)."""
-    if doc_unread(selector, f):
+    if selector is not None and doc_unread(selector, f):
         return f"{f} is a doc no webviews file reads"
     if comment_only(f, git_show(repo, base, f), git_show(repo, head, f)):
         return f"{f} changes only comments"
@@ -518,10 +527,18 @@ def classify(repo: Path, base: str, head: str, count: int,
     why = full_rule(files, repo, base, head)
     if why and not full_to_batch():
         return "full", everything, why, {}
-    selector = wa.Selector(repo)
+    # For global inputs both touched() and Selector.select() decide from the path alone.
+    # Building the import graph first can exhaust the 150s pick budget (job 155490065377)
+    # and force all 24 shards. Keep doc reads and mixed changes on the normal path.
+    global_only = bool(files) and all(build_input(f) and wa.EVERY_TEST.search(f) and not DOCS.search(f)
+                                      for f in files)
+    selector = None if global_only else wa.Selector(repo)
     if _ctx is not None:
         _ctx["files"] = files
         _ctx["selector"] = selector
+        if global_only:
+            _ctx["has_selected"] = True
+            _ctx["selected"] = None
     fast = {f: fast_why(repo, selector, base, head, f) for f in files}
     rest = [f for f in files if not fast[f]]
     if not rest and not why:
@@ -531,6 +548,9 @@ def classify(repo: Path, base: str, head: str, count: int,
     # A FULL path into the batched base: sampled, as a wide input is, and the batch runs every shard.
     wide: list[str] = [f"{why} ({BATCHED_WHY})"] if why else []
     for f in rest:
+        if selector is None:
+            wide.append(build_input(f))
+            continue
         found, reason = touched(selector, [f])
         if found is None:
             wide.append(reason)
