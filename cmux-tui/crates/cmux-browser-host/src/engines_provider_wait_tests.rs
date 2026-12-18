@@ -18,7 +18,7 @@ fn caller() -> Caller {
 #[test]
 fn a_webkit_session_waits_for_the_app_to_connect() {
     let engines = Arc::new(HostEngines::new(crate::host::agent_bundle()));
-    let host = Host::new(engines.clone(), "/tmp");
+    let host = Host::new(engines, "/tmp");
     let opened = std::thread::spawn(move || {
         host.dispatch(&caller(), "browser.repl.open", &json!({"session": "w", "engine": "webkit"}))
     });
