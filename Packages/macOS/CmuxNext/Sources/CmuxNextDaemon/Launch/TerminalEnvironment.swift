@@ -103,23 +103,30 @@ public struct TerminalEnvironment: Sendable {
     /// `PATH`, `SHELL` and data dirs. `cli` (`BundledCLIEnvironment`) then
     /// puts the bundled `cmux` first on `PATH` and wraps that integration so
     /// it stays first after the user's startup files. `prefersGhosttyTerm`
-    /// (`terminal.term`, read per terminal) picks `TERM` (``term(prefersGhosttyTerm:home:fs:)``). One `terminal_spawn_environment`
-    /// op builds it in Rust (`terminal_env::spawn`).
+    /// (`terminal.term`, read per terminal) picks `TERM` (``term(prefersGhosttyTerm:home:fs:)``). `ghosttyConfigFiles`
+    /// (the applied Ghostty config's files, read per terminal) carries the user's Ghostty `command`,
+    /// `initial-command` (this provider's first terminal), `env`, `input` and `wait-after-command` (``GhosttyLaunch``):
+    /// its `env` goes over the login environment before the integration, which then integrates the configured shell. One `terminal_spawn_environment` op builds it in Rust (`terminal_env::spawn`).
     public func shared(
         base: [String: String] = ProcessInfo.processInfo.environment,
         overrides: [String: String] = [:],
         login: (@Sendable () async -> [String: String]?)? = nil,
         integration: @escaping @Sendable () async -> GhosttyShellIntegration? = TerminalEnvironment.noIntegration,
         cli: BundledCLIEnvironment? = nil,
+        ghosttyConfigFiles: (@MainActor @Sendable () -> [String])? = nil,
         prefersGhosttyTerm: @escaping @MainActor @Sendable () -> Bool = { false }
     ) -> @Sendable () async -> [String: String] {
-        {
+        let firstTerminal = GhosttyLaunch.FirstTerminal()
+        return {
             let captured = if let login { await login() } else { await LoginEnvironmentCache.shared.value() }
             let prefers = await prefersGhosttyTerm()
             var request: [String: Any] = ["base": base, "overrides": overrides, "prefersGhosttyTerm": prefers, "home": NSHomeDirectory()]
             if let captured { request["login"] = captured }
             if let integration = await integration() { request["integration"] = integration.json }
             if let cli { request["cli"] = cli.json }
+            if let ghosttyConfigFiles {
+                request["launch"] = GhosttyLaunch(configFiles: await ghosttyConfigFiles(), first: firstTerminal.take()).json
+            }
             return DaemonLaunchRules.call("terminal_spawn_environment", request) as? [String: String]
                 ?? overrides
         }
