@@ -5,11 +5,16 @@ import Foundation
 /// Both engines run it: WebKit through a message handler, Chromium with the renderer paths
 /// (fork API 29) through its page channel. A load at the top reports nothing; a report repeats
 /// only when the position changed.
+///
+/// Prefers the native `scrollend` event when supported (Chromium 114+, including cmux's embedded
+/// Chromium 159) so scrolling does not force 120 Hz main-thread `scroll` event dispatch into the
+/// isolated V8 world or `clearTimeout`/`setTimeout` churn on every frame of every web page.
+/// Falls back to a debounced `scroll` listener on engines without `scrollend`.
 nonisolated struct BrowserScrollReportScript {
     static let channel = "cmuxScrollReport"
     static let world = "cmuxScrollReport"
-    /// How long scrolling must stop before the position is reported: a fling or a held arrow key
-    /// reports once, at its end.
+    /// How long scrolling must stop before the position is reported on engines without `scrollend`:
+    /// a fling or a held arrow key reports once, at its end.
     static let settleMilliseconds = 400
 
     /// The script, with `post` the statement that reports (it may use `y`, a whole number) and
@@ -25,10 +30,14 @@ nonisolated struct BrowserScrollReportScript {
             last = y;
             if (\(ready)) { \(post); }
           };
-          window.addEventListener('scroll', () => {
-            if (timer) clearTimeout(timer);
-            timer = setTimeout(send, \(settleMilliseconds));
-          }, { passive: true });
+          if ('onscrollend' in window) {
+            window.addEventListener('scrollend', send, { passive: true });
+          } else {
+            window.addEventListener('scroll', () => {
+              if (timer) clearTimeout(timer);
+              timer = setTimeout(send, \(settleMilliseconds));
+            }, { passive: true });
+          }
         })();
         """
     }
