@@ -109,6 +109,8 @@ public final class AgentCursorOverlayModel: AgentCursorRendering {
                         fromX: from.x, fromY: from.y, toX: target.x, toY: target.y,
                         duration: min(gap, Self.maxFollowSeconds), heading: Self.restingHeading
                     )))
+                } else {
+                    host.apply(.touch(session: session))
                 }
             } else if let from = cursor.point {
                 var plan: GlidePlan?
@@ -119,7 +121,9 @@ public final class AgentCursorOverlayModel: AgentCursorRendering {
                     let carry = motion.codexPlan(fromX: target.x, fromY: target.y, toX: drop.x, toY: drop.y, endHeading: Self.restingHeading)
                     if plan == nil { plan = carry } else { plan?.samples += carry.samples }
                 }
-                if let plan { host.apply(.glide(session: session, plan: plan)) }
+                // An input where the cursor already is still shows it: a faded cursor came back
+                // only with travel, so a second click on one button drew nothing (its ripple too).
+                if let plan { host.apply(.glide(session: session, plan: plan)) } else { host.apply(.touch(session: session)) }
             } else {
                 host.apply(.place(session: session, point: target))
                 if let drop, drop != target {
