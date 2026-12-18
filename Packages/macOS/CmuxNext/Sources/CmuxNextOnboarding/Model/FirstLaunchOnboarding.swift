@@ -116,8 +116,14 @@ public struct FirstLaunchOnboarding {
         facts.secondCopy = secondCopy
         facts.screenReader = screenReader
         if store.isClassicUpgrade {
-            guard shipping, store.classicWelcomePending, launchAction(facts) != .none else { return .none }
-            return .classicWelcome
+            let action = launchAction(facts)
+            guard shipping, action != .none else { return .none }
+            if store.classicWelcomePending { return .classicWelcome }
+            // Older v2 builds finished the restore before the welcome existed.
+            // Only those returning profiles still need the normal sidebar offer.
+            guard action == .sidebarNotice, !store.classicRestorePending,
+                  defaults.object(forKey: classicWelcomePendingKey) == nil else { return .none }
+            return .sidebarNotice
         }
         // Preserve the initial classification if a background launch creates settings first.
         if shipping, !hasExistingInstall, !facts.finished, !secondCopy, !testWindow, steps == .standard {
@@ -152,7 +158,8 @@ public struct FirstLaunchOnboarding {
     public var classicWelcomePending: Bool { defaults.bool(forKey: Self.classicWelcomePendingKey) }
 
     public func recordClassicWelcomeShown() {
-        defaults.removeObject(forKey: Self.classicWelcomePendingKey)
+        // Preserve an explicit false after first paint, even if the app quits before dismissal.
+        if classicWelcomePending { defaults.set(false, forKey: Self.classicWelcomePendingKey) }
     }
 
     /// Whether this channel's update from classic was recorded (``recordClassicUpgrade()``).

@@ -128,9 +128,8 @@ struct FirstLaunchClassicUpgradeTests {
 
     @Test func earlierV2UpgradeGetsTheSidebarOfferWithoutReplayingTheWelcome() async throws {
         try await withTempDefaults("already-on-v2") { defaults in
-            // Classic completed its handoff in a v2 build that predates the welcome.
+            // The first v2 launch predates the welcome.
             defaults.set(true, forKey: FirstLaunchOnboarding.classicUpgradeKey)
-            defaults.set(true, forKey: FirstLaunchOnboarding.classicRestoredKey)
             defaults.set(true, forKey: FirstLaunchOnboarding.finishedKey)
             let store = FirstLaunchOnboarding(defaults: defaults)
             let launch = LaunchIdentity(bundleID: "com.cmuxterm.app", tag: nil, socketPath: "/tmp/test.sock")
@@ -139,6 +138,8 @@ struct FirstLaunchClassicUpgradeTests {
                     hasExistingInstall: store.hasPriorInstall(hasVersionRecord: true), noActivate: background, defaults: defaults)
             }
 
+            #expect(action() == .none, "wait for the original restore to finish")
+            store.recordClassicRestored()
             #expect(action(background: true) == .none)
             #expect(action() == .sidebarNotice)
             #expect(!store.classicWelcomePending && !store.classicRestorePending)
