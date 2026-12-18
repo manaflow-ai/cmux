@@ -396,6 +396,42 @@ pub fn wipe_codex_home(dir: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn turn_budget_includes_the_profile_at_the_end_of_the_generated_document() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = super::Paths::new(&tmp.path().join("chief"));
+        let user = tmp.path().join("user");
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::create_dir_all(&paths.session).unwrap();
+        let personal = "model = 'gpt-6.3-astra'\nproject_doc_max_bytes = 1024\n";
+        std::fs::write(user.join("config.toml"), personal).unwrap();
+        for bytes in [61_507, 101_003, 31_000] {
+            let tail = "\n# The user\nRésumé 🧭\nEND-OF-PROFILE\n";
+            let text = "a".repeat(bytes - tail.len()) + tail;
+            std::fs::write(paths.session.join("AGENTS.md"), &text).unwrap();
+            super::prepare_turn_codex_home(&paths, &user).unwrap();
+            let config: toml::Table = std::fs::read_to_string(paths.turn_codex.join("config.toml"))
+                .unwrap()
+                .parse()
+                .unwrap();
+            let limit = config
+                .get("project_doc_max_bytes")
+                .and_then(toml::Value::as_integer)
+                .unwrap_or(32 * 1024) as usize;
+            assert!(limit >= text.len(), "{limit} bytes of {}", text.len());
+            assert_eq!(config["model"].as_str(), Some("gpt-6.3-astra"));
+        }
+        let summary: toml::Table = super::codex_compactor_config(Some(personal))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(summary["project_doc_max_bytes"].as_integer(), Some(0));
+        assert_eq!(
+            std::fs::read_to_string(user.join("config.toml")).unwrap(),
+            personal
+        );
+    }
+
+    #[test]
     fn turn_codex_keeps_no_harness_history() {
         let text = super::codex_turn_config(None).unwrap();
         let config: toml::Table = text.parse().unwrap();
