@@ -139,6 +139,13 @@ jobs:
           // The team is fixed by the repository's production entitlement. Use
           // that verified issuer for the JWT after checking the Vercel field exists.
           values.APNS_TEAM_ID = '7WLXT3NR37'
+          console.log(JSON.stringify({
+            p8Length: values.APNS_KEY_P8.length,
+            p8HasBegin: values.APNS_KEY_P8.includes('BEGIN PRIVATE KEY'),
+            p8HasLiteralBackslashN: values.APNS_KEY_P8.includes('\\n'),
+            p8FirstCode: values.APNS_KEY_P8.charCodeAt(0),
+            p8LastCode: values.APNS_KEY_P8.charCodeAt(values.APNS_KEY_P8.length - 1)
+          }))
           if (!values.APNS_KEY_P8.includes('BEGIN PRIVATE KEY')) throw new Error('Vercel APNS key is not PKCS#8 PEM')
           for (const [name, value] of Object.entries(values)) fs.writeFileSync(path.join(process.argv[3], name), value, { mode: 0o600 })
           NODE
