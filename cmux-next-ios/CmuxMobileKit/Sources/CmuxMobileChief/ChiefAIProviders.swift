@@ -57,8 +57,8 @@ public struct ChiefAIProviders: Equatable, Sendable {
             self.init(named: [], keys: Self.unknown.keys)
             return
         }
-        // An older host omits its auxiliary provider. Preserve its previous
-        // fallback and agreement keys rather than inventing a new recipient.
+        // Older reports omit the auxiliary harness. Keep the previous
+        // Claude fallback when the report supplies neither route.
         let auxiliary = Self.harness(engine.auxiliaryHarness)
         let roles = [turn, Self.harness(engine.compactorHarness) ?? auxiliary ?? Self.claude]
             + [auxiliary, Self.harness(engine.classifierHarness)].compactMap { $0 }
