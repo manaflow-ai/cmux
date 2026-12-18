@@ -13,12 +13,12 @@ use crate::agent::{Attached, HostKind, LateHostKind};
 use crate::agent_host::{self, Liveness};
 use crate::protocol::range;
 use cmux_json::JsonSet as _;
-use futures_util::StreamExt;
 
 mod checkpoint;
 mod hosted_spawn;
 mod journal;
 mod permission_reask;
+mod pipeline;
 
 /// How long adoption waits for the next replayed entry of one host to be logged before it recovers
 /// from the log as it is (`REPLAY_STALL`), and the most one host's replay may hold adoption and
@@ -387,6 +387,7 @@ impl Hub {
         // 5 s hello here ended a live agent and started a second one (cmuxterm-hq#5545). The
         // cost: a truly wedged host holds this chat's spawn lock (its prompt, a mode change) and
         // an MDM off's family gate for up to 30 s before it is ended.
+        self.session_log(session).await;
         let adopted = agent_host::link::with_hello_budget(
             agent_host::link::ADOPT_HELLO_BUDGET,
             self.adopt_one(session, record, off),
@@ -532,21 +533,7 @@ impl Hub {
         // every following chat behind its replay deadline. Keep at most eight in flight;
         // this pass ends once the records are drained and owns no detached adoption tasks.
         // A host that missed its hello is retried once below, after this pass.
-        let missed = std::sync::Mutex::new(Vec::new());
-        futures_util::stream::iter(good)
-            .for_each_concurrent(8, |(_, record)| {
-                let (dir, off, missed) = (&dir, &off, &missed);
-                async move {
-                    let session = record.session_id.clone();
-                    if super::adopt_retry::adoption_hello_scope(self.adopt_record(dir, record, off))
-                        .await
-                    {
-                        missed.lock().unwrap_or_else(|e| e.into_inner()).push(session);
-                    }
-                }
-            })
-            .await;
-        let missed = missed.into_inner().unwrap_or_else(|e| e.into_inner());
+        let missed = self.adopt_good_records(&dir, good, &off).await;
         if !missed.is_empty() {
             let hub = self.clone();
             // task-owner: one retry pass per daemon start, bounded by its hosts and
