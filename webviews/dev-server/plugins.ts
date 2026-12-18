@@ -1058,10 +1058,11 @@ function markdownHost(): Plugin {
             );
           }
         }
-        const asset = url.pathname.match(/^\/__cmux-markdown\/asset\/([^/]+)\/(.+)$/);
+        const asset = url.pathname.match(/^\/__cmux-markdown\/asset\/([^/]+)\/(.*)$/);
         if (asset) {
           const file = files.file(decodeURIComponent(asset[1]));
-          const resolved = file ? markdownAsset(file, decodeURIComponent(asset[2])) : undefined;
+          const requested = asset[2] ? decodeURIComponent(asset[2]) : (url.searchParams.get("path") ?? "");
+          const resolved = file && requested ? markdownAsset(file, requested) : undefined;
           if (!resolved) return send(response, 404, "text/plain", "");
           response.setHeader("Content-Type", resolved.contentType);
           response.setHeader("Cache-Control", "no-store");

@@ -2,6 +2,7 @@
 // batched, cached existence check of relative targets (`cmux.markdown.resolveLinks`).
 import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import { BlockIndex, headingsIn, type Entry } from "./headingIndex";
+import { parseFileURL } from "./host";
 
 /** What following a link does. */
 export type LinkKind = "anchor" | "markdown" | "file" | "external" | "mail" | "app" | "unsafe";
@@ -51,6 +52,8 @@ export function parseLink(raw: string): ParsedLink {
   if (/^https?:\/\//i.test(href) || href.startsWith("//")) return { kind: "external", href, path: "", anchor: "" };
   // A cmux app link (a workspace, pane, tab or chat): the host opens it inside cmux, never in another app.
   if (isAppLink(href)) return { kind: "app", href, path: "", anchor: "" };
+  const filePath = parseFileURL(href);
+  if (filePath) return { kind: MARKDOWN_PATH.test(filePath) ? "markdown" : "file", href, path: filePath, anchor };
   if (/^[a-z][a-z0-9+.-]*:/i.test(href) || !href) return { kind: "unsafe", href, path: "", anchor: "" };
   const path = decode(href.replace(/[?#].*$/, ""));
   return { kind: MARKDOWN_PATH.test(path) ? "markdown" : "file", href, path, anchor };
@@ -171,12 +174,14 @@ export function findHeading(doc: ProseNode, anchor: string): HeadingTarget | und
   return entry && target(entry);
 }
 
-/** The answer for one relative path of `cmux.markdown.resolveLinks`. */
+/** The answer for one path of `cmux.markdown.resolveLinks`. */
 export interface ResolvedLink {
   exists: boolean;
-  /** The absolute path, when it exists (or would, inside the workspace). */
+  /** The absolute path, when it exists (or would, inside the workspace), or when outside the document's folder. */
   path?: string;
   kind?: "markdown" | "file" | "directory";
+  /** True when a local target lies outside the document's granted folders: following asks the host (which confirms with the user). */
+  outside?: boolean;
 }
 
 export type ResolveLinks = (from: string, paths: string[]) => Promise<Record<string, ResolvedLink>>;

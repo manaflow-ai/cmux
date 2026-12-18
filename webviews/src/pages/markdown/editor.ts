@@ -37,7 +37,8 @@ import {
   type LinkHost,
 } from "./linkEditing";
 import { frontmatterRows, frontmatterTable } from "./frontmatter";
-import { findHeading, headingTargets, type HeadingTarget } from "./links";
+import { parseFileURL } from "./host";
+import { findHeading, headingTargets, parseLink, type HeadingTarget } from "./links";
 import { githubReferences } from "../../githubReferences";
 import { LinkOverlays } from "./overlays";
 import {
@@ -246,7 +247,26 @@ const referenceLinkSchema = linkSchema.extendSchema((previous) => (ctx) => {
     ...base,
     attrs: { ...base.attrs, reference: { default: null }, autolink: { default: null } },
     // Reference and spelling are markdown-only; the anchor gets base attributes.
-    toDOM: (mark: Mark) => base.toDOM!(mark.type.create({ href: mark.attrs.href, title: mark.attrs.title }), true),
+    // Milkdown's sanitizeLinkHref strips non-http(s)/mailto/tel/ftp schemes (including local
+    // `file://` and `cmux://` links handled by the host), so restore only those explicitly allowed
+    // schemes while keeping `javascript:`/`data:`/`vbscript:` and obfuscated schemes neutralized.
+    toDOM: (mark: Mark) => {
+      const spec = base.toDOM!(mark.type.create({ href: mark.attrs.href, title: mark.attrs.title }), true);
+      const rawHref = String(mark.attrs.href ?? "").trim();
+      if (
+        Array.isArray(spec) &&
+        spec.length >= 2 &&
+        spec[1] &&
+        typeof spec[1] === "object" &&
+        !Array.isArray(spec[1]) &&
+        !spec[1].href &&
+        rawHref &&
+        (parseFileURL(rawHref) !== null || parseLink(rawHref).kind === "app")
+      ) {
+        return [spec[0], { ...spec[1], href: rawHref }, ...spec.slice(2)];
+      }
+      return spec;
+    },
     parseMarkdown: {
       match: base.parseMarkdown.match,
       runner: (state, node, markType) => {
