@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50312759799",
+  "recorded_at": "2026-12-18T14:22:59Z",
+  "reason": "cmux-tui 4a1cbe4528b4 changes the image's cmux-tui (pinned a1a9232b2efd)",
+  "dry_run": false,
+  "cmux_tui": "4a1cbe4528b4249e018286fa72bcf8090c249598",
+  "fixes": [
+    {
+      "sha": "415f1e17574ad2a0aba10c223754a851e140ebe2",
+      "mergedAt": "2026-12-18T13:53:24Z",
+      "subject": "Assert actual restart notices and typed shutdown replies in the acpmux recovery tests (#86613)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T14:22:59Z",
+    "snapshot_id": "sh-affaf573d040489b92066009fe35866c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50312759799): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "78e74145cfb8b07a29812666bc0d42e768a20a15",
+    "image": "cloud-native-auto-4a1cbe45-50312759799-1",
+    "revision": "ci-50312759799-1",
+    "at": "2026-12-18T14:22:59Z"
+  },
+  "rolled_back": false
+}
