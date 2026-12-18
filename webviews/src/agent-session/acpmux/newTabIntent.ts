@@ -105,7 +105,7 @@ export function containsPairingLink(text: string): boolean {
 // The host owns link validation and navigation. Preserve the exact spelling and
 // keep local links out of web search even when surrounded by other text.
 const CMUX_LINK =
-  /\b(?:cmux:(?!\/\/(?:mac-screen|stashed)(?:[\/?#]|$))|cmux-(?:nightly|dev(?:-[a-z0-9.-]+)?):|https:\/\/(?:www\.)?cmux\.com(?::[0-9]*)?\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?deeplink\/artifact(?:[\/?#]|$))/i;
+  /\b(?:cmux:(?!\/\/(?:mac-screen|stashed)(?:[/?#]|$))|cmux-(?:nightly|dev(?:-[a-z0-9.-]+)?):|https:\/\/(?:www\.)?cmux\.com(?::[0-9]*)?\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?deeplink\/artifact(?:[/?#]|$))/i;
 
 export function containsCmuxLink(text: string): boolean {
   return CMUX_LINK.test(text);
