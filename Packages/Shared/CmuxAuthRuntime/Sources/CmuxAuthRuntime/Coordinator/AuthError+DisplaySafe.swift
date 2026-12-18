@@ -47,6 +47,13 @@ extension AuthError {
                 "SCHEMA_ERROR",
                 "USER_EMAIL_ALREADY_EXISTS",
                 "VERIFICATION_CODE_ERROR",
+                // Preserve Stack's distinct verification-code states so the
+                // sign-in surface can explain recovery instead of showing a
+                // generic authentication failure.
+                "VERIFICATION_CODE_NOT_FOUND",
+                "VERIFICATION_CODE_EXPIRED",
+                "VERIFICATION_CODE_ALREADY_USED",
+                "VERIFICATION_CODE_MAX_ATTEMPTS_REACHED",
                 "INVALID_OTP",
                 "OTP_EXPIRED",
                 "RATE_LIMIT",

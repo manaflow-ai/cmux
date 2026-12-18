@@ -271,6 +271,15 @@ import Testing
         #expect(didMagicLink)
     }
 
+    @Test func sendCodeTrimsSurroundingWhitespaceBeforeSending() async throws {
+        let client = FakeAuthClient()
+        let (coordinator, _) = makeCoordinator(client: client)
+
+        try await coordinator.sendCode(to: "  person@example.com\n")
+
+        #expect(await client.lastMagicLinkEmail == "person@example.com")
+    }
+
     @Test func sendCodeThenVerifySubmitsLowercaseDisplayedOtpWithNonce() async throws {
         let user = CMUXAuthUser(id: "u1", primaryEmail: "a@b.com", displayName: "A")
         let client = FakeAuthClient(user: user)

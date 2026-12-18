@@ -460,7 +460,9 @@ public final class CmuxMobileAuthModel {
         if isMock {
             #if DEBUG
             await mockRecordingPause()
-            guard code == "424242" else { throw AuthError.invalidCode }
+            guard code == "424242" else {
+                throw StackAuthError(code: "VERIFICATION_CODE_NOT_FOUND", message: "Mock code rejected")
+            }
             mockSignedIn = true
             return
             #else
@@ -773,7 +775,20 @@ public final class CmuxMobileAuthModel {
             if authError == .cancelled { return nil }
             return authError.errorDescription
         }
-        if error is CancellationError { return nil }
+        // The coordinator preserves these rejections. Only show our own copy, never Stack's message.
+        if let rejection = error as? any StackAuthErrorProtocol {
+            switch rejection.code.uppercased() {
+            case "VERIFICATION_CODE_ERROR", "VERIFICATION_CODE_NOT_FOUND", "INVALID_OTP":
+                return String(localized: "mobile.auth.code.invalid", defaultValue: "Check the code and try again.", bundle: .module)
+            case "VERIFICATION_CODE_EXPIRED", "OTP_EXPIRED":
+                return String(localized: "mobile.auth.code.expired", defaultValue: "This code expired. Request a new one.", bundle: .module)
+            case "VERIFICATION_CODE_ALREADY_USED":
+                return String(localized: "mobile.auth.code.used", defaultValue: "This code was already used. Request a new one.", bundle: .module)
+            case "VERIFICATION_CODE_MAX_ATTEMPTS_REACHED":
+                return String(localized: "mobile.auth.code.exhausted", defaultValue: "Too many attempts. Request a new code.", bundle: .module)
+            default: break
+            }
+        }
         switch error as? ServiceTeamCreation.Failure {
         case .unavailable: return "Your account can't create teams."
         case .invalidName: return "Team names are 1 to 120 characters."

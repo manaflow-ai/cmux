@@ -1,0 +1,62 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "mobile.auth.code.invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check the code and try again."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Prüfe den Code und versuche es erneut."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vérifiez le code et réessayez."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تحقق من الرمز وحاول مرة أخرى."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Comprueba el código e inténtalo de nuevo."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "請檢查驗證碼後再試一次。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "请检查验证码后重试。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "코드를 확인하고 다시 시도하세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "コードを確認して、もう一度お試しください。"}}
+      }
+    },
+    "mobile.auth.code.expired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "This code expired. Request a new one."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dieser Code ist abgelaufen. Fordere einen neuen an."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ce code a expiré. Demandez-en un nouveau."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "انتهت صلاحية هذا الرمز. اطلب رمزًا جديدًا."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Este código ha caducado. Solicita uno nuevo."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "此驗證碼已過期。請索取新的驗證碼。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此验证码已过期。请重新获取验证码。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "코드가 만료되었습니다. 새 코드를 요청하세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "このコードは期限切れです。新しいコードをリクエストしてください。"}}
+      }
+    },
+    "mobile.auth.code.used": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "This code was already used. Request a new one."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dieser Code wurde bereits verwendet. Fordere einen neuen an."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ce code a déjà été utilisé. Demandez-en un nouveau."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "استُخدم هذا الرمز بالفعل. اطلب رمزًا جديدًا."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Este código ya se ha utilizado. Solicita uno nuevo."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "此驗證碼已使用過。請索取新的驗證碼。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此验证码已使用过。请重新获取验证码。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이미 사용한 코드입니다. 새 코드를 요청하세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "このコードは使用済みです。新しいコードをリクエストしてください。"}}
+      }
+    },
+    "mobile.auth.code.exhausted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Too many attempts. Request a new code."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Zu viele Versuche. Fordere einen neuen Code an."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Trop de tentatives. Demandez un nouveau code."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تجاوزت عدد المحاولات المسموح به. اطلب رمزًا جديدًا."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Demasiados intentos. Solicita un código nuevo."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "嘗試次數過多。請索取新的驗證碼。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "尝试次数过多。请重新获取验证码。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "시도 횟수를 초과했습니다. 새 코드를 요청하세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "試行回数が上限に達しました。新しいコードをリクエストしてください。"}}
+      }
+    }
+  },
+  "version": "1.0"
+}

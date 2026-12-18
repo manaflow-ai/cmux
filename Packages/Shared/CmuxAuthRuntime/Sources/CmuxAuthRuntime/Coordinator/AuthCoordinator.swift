@@ -335,16 +335,20 @@ public final class AuthCoordinator {
     // MARK: - Sign-in flows
 
     /// Send a sign-in code to `email`, or run the debug `42` shortcut (dev account from the launch environment).
-    public func sendCode(to email: String) async throws {
+    public func sendCode(to typedEmail: String) async throws {
         try await requireOnline()
         isLoading = true
         defer { isLoading = false }
+
+        // Autofill and QuickType can leave whitespace around the address. The
+        // sign-in service rejects that as a malformed email.
+        let email = typedEmail.trimmingCharacters(in: .whitespacesAndNewlines)
 
         // The DEBUG dev account comes from the launch environment
         // (`CMUX_UITEST_STACK_EMAIL` / `CMUX_UITEST_STACK_PASSWORD`), never from
         // the source: with neither set, `42` is an ordinary email.
         if launch.includesDevAuth,
-           email.trimmingCharacters(in: .whitespacesAndNewlines) == "42",
+           email == "42",
            let creds = CMUXAuthAutoLoginCredentials(
                environment: launch.environment,
                clearAuth: false,
