@@ -7,7 +7,7 @@ import type { SettingsStore } from "./store";
 
 // The first-run choice (Agents First or Terminal First, `tabs.newTabTemplate`) had no row in the Phase 1
 // layout, so a person could not find it in Settings after the first run. It is now General's first row,
-// Work style: Composer or Terminals.
+// Work style: Chat or Terminal.
 const KEY = "tabs.newTabTemplate";
 const row = rowsByKey.get(KEY)!;
 
@@ -17,12 +17,12 @@ describe("General > Workflow > Work style", () => {
     expect(PHASE1_TITLES[KEY]).toBe("Work style");
   });
 
-  test("shows Composer and Terminals", () => {
+  test("shows Chat and Terminal", () => {
     expect(menuChoices(row, "terminal")).toEqual({
       selected: "terminal",
       options: [
-        { value: "minimal", label: "Composer" },
-        { value: "terminal", label: "Terminals" },
+        { value: "minimal", label: "Chat" },
+        { value: "terminal", label: "Terminal" },
       ],
     });
     for (const value of [null, undefined, "minimal", "classic"]) {
@@ -30,7 +30,7 @@ describe("General > Workflow > Work style", () => {
     }
   });
 
-  test("choosing Terminals saves the override and Composer clears it", () => {
+  test("choosing Terminal saves the override and choosing Chat clears it", () => {
     const calls: string[] = [];
     const store = {
       set: (key: string, value: unknown) => (calls.push(`set ${key} ${String(value)}`), Promise.resolve()),

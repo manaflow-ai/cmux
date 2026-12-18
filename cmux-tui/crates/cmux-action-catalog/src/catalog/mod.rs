@@ -86,7 +86,6 @@ mod tab_icon;
 mod tasks;
 mod terminal;
 mod theme;
-mod usage;
 mod vertical_tabs;
 mod viewer;
 mod voice_room;
@@ -95,6 +94,10 @@ mod workspace;
 mod workspace_bulk_archive;
 mod workspace_group;
 mod workspace_verb;
+
+// The former Usage & Billing action was removed after Leo's 2026-12-07 direction: "the bottom left
+// menu the usage should be directing to the more encompassing model usage/cloud billing maybe." Leo
+// reversed that direction on 2026-12-17: "a lot is no longer an ask!" Keep the action absent.
 
 use crate::model::Action;
 
@@ -153,7 +156,6 @@ pub static GROUPS: &[&[Action]] = &[
     cloud_team::ACTIONS,
     machine_icon::ACTIONS,
     settings::ACTIONS,
-    usage::ACTIONS,
     help_link::ACTIONS,
     density::ACTIONS,
     chrome_style::ACTIONS,

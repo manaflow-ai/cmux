@@ -3,4 +3,4 @@ category: improved
 action: openSettings | Open Settings
 gallery: pages.settings/work-style-terminals
 
-In Settings > General, choose Composer to open a New Tab page with a message box or Terminals to open a shell prompt.
+In Settings > General, choose Chat to open a New Tab page with a message box or Terminal to open a shell prompt.

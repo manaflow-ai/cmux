@@ -297,6 +297,9 @@ public final class ConversationViewController: UIViewController {
     var photoDrawer: ConversationPhotoSheetController?
     var photoSheetLink: CADisplayLink?
     var pickedAssets: [String: UUID] = [:]
+    /// Photos picked in the drawer that were still loading when it closed: they join the composer
+    /// when they arrive (a pick confirmed at once, before its photo had loaded, is still attached).
+    var assetsLoadingAfterClose: Set<String> = []
     /// A received video being read from the owner to play (one at a time).
     var loadingVideoID: String?
     /// The open Quick Look preview's data source (photos and documents).

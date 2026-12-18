@@ -374,18 +374,21 @@ describe("editors", () => {
     expect(row().querySelector("input.number")).toBeNull();
   });
 
-  test("search finds the unselected Composer label in the current language", () => {
+  test("search finds either Work style label in the current language", () => {
     const row = rowsByKey.get("tabs.newTabTemplate")!;
     const previous = locale();
     try {
-      setLocale("fr");
-      expect(rowMatches(row, "terminal", queryTerms(t("newTab.template.composer")))).toBe(true);
+      for (const language of ["fr", "km"]) {
+        setLocale(language);
+        expect(rowMatches(row, "terminal", queryTerms(t("settings.category.chat")))).toBe(true);
+        expect(rowMatches(row, "minimal", queryTerms(t("settings.section.terminal")))).toBe(true);
+      }
     } finally {
       setLocale(previous);
     }
   });
 
-  test("Work style thumbnails save Terminals or restore Composer", async () => {
+  test("Work style thumbnails save Terminal or restore Chat", async () => {
     const key = "tabs.newTabTemplate";
     page = await renderPage({ path: "/settings/general" });
     const row = rowElement(page.container, key);

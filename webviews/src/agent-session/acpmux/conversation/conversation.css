@@ -1693,6 +1693,96 @@ img.cv-user__image {
 .cv-link:hover {
   text-decoration-color: currentColor;
 }
+
+/* Semantic transcript text & inline-code coloring experiment (transcriptColor.experiment.ts).
+   Production default is `off` (no attribute on :root), leaving monochrome prose unchanged.
+   Active arms establish a two-step bold/body luminance hierarchy plus theme-aware inline-code
+   ink and pill styling across dark, light, and wallpaper glass themes. */
+:root[data-transcript-color="periwinkle"] {
+  --cv-prose-ink: color-mix(in srgb, var(--cv-fg) 84%, transparent);
+  --cv-strong-ink: color-mix(in srgb, var(--cv-fg) 96%, transparent);
+  --cv-heading-ink: color-mix(in srgb, var(--cv-fg) 96%, transparent);
+  --cv-list-num-ink: color-mix(in srgb, var(--cv-fg) 68%, transparent);
+  --cv-list-bullet-ink: color-mix(in srgb, var(--cv-fg) 56%, transparent);
+  --cv-code-periwinkle-base: light-dark(#3b52b8, #a9c1ff); /* theme-fixed: cool periwinkle inline-code experiment arm; colour-allow: theme-fixed experiment arm hue */
+  --cv-code-ink: color-mix(in oklab, var(--cv-code-periwinkle-base) 82%, var(--agent-ansi-12, var(--agent-link)));
+  --cv-code-bg: color-mix(in srgb, var(--cv-code-ink) 13%, var(--ds-surface-inset));
+  --cv-code-ring: inset 0 0 0 1px color-mix(in srgb, var(--cv-code-ink) 18%, transparent);
+  --cv-quote-rule: color-mix(in srgb, var(--cv-code-ink) 36%, var(--cv-strong-rule));
+}
+
+:root[data-transcript-color="harmonized"] {
+  --cv-prose-ink: color-mix(in srgb, var(--cv-fg) 84%, transparent);
+  --cv-strong-ink: var(--cv-fg);
+  --cv-heading-ink: var(--cv-fg);
+  --cv-list-num-ink: color-mix(in srgb, var(--cv-fg) 68%, transparent);
+  --cv-list-bullet-ink: color-mix(in srgb, var(--cv-fg) 56%, transparent);
+  --cv-code-accent: color-mix(in oklab, var(--agent-ansi-14, var(--agent-ansi-6, var(--agent-link))) 84%, var(--agent-accent));
+  --cv-code-ink: color-mix(in oklab, var(--cv-code-accent) 82%, var(--cv-fg));
+  --cv-code-bg: color-mix(in srgb, var(--cv-code-accent) 13%, var(--ds-surface-inset));
+  --cv-code-ring: inset 0 0 0 1px color-mix(in srgb, var(--cv-code-accent) 20%, transparent);
+  --cv-quote-rule: color-mix(in srgb, var(--cv-code-accent) 34%, var(--cv-strong-rule));
+}
+
+:root[data-transcript-color="editorial"] {
+  --cv-prose-ink: color-mix(in srgb, var(--cv-fg) 85%, transparent);
+  --cv-strong-ink: var(--cv-fg);
+  --cv-heading-ink: var(--cv-fg);
+  --cv-list-num-ink: color-mix(in srgb, var(--cv-fg) 64%, transparent);
+  --cv-list-bullet-ink: color-mix(in srgb, var(--cv-fg) 54%, transparent);
+  --cv-code-editorial-base: light-dark(#a63429, #f3a696); /* theme-fixed: editorial warm coral-rose inline-code experiment arm; colour-allow: theme-fixed experiment arm hue */
+  --cv-code-ink: color-mix(in oklab, var(--cv-code-editorial-base) 84%, var(--agent-ansi-9, var(--agent-danger)));
+  --cv-code-bg: color-mix(in srgb, var(--cv-code-ink) 12%, var(--ds-surface-inset));
+  --cv-code-ring: inset 0 0 0 1px color-mix(in srgb, var(--cv-code-ink) 32%, var(--ds-surface-card-line));
+  --cv-quote-rule: color-mix(in srgb, var(--cv-code-ink) 38%, var(--cv-strong-rule));
+}
+
+:root[data-transcript-color] .cv-md {
+  color: var(--cv-prose-ink);
+}
+:root[data-transcript-color] .cv-md .cv-h {
+  color: var(--cv-heading-ink);
+}
+:root[data-transcript-color] .cv-md strong {
+  color: var(--cv-strong-ink);
+}
+:root[data-transcript-color] .cv-md .cv-li__num {
+  color: var(--cv-list-num-ink);
+}
+:root[data-transcript-color] .cv-md .cv-li__bullet {
+  color: var(--cv-list-bullet-ink);
+}
+:root[data-transcript-color] .cv-md .cv-code {
+  color: var(--cv-code-ink);
+  box-shadow: var(--cv-code-ring);
+}
+:root[data-transcript-color] .cv-md .cv-quote::before {
+  background: var(--cv-quote-rule);
+}
+/* User prompts stay at full foreground legibility inside their bubble; linked inline code keeps link ink. */
+:root[data-transcript-color] .cv-user__bubble .cv-md {
+  color: var(--cv-text);
+}
+:root[data-transcript-color] .cv-md .cv-link.cv-session-ref > .cv-code {
+  color: inherit;
+  box-shadow: none;
+}
+:root[data-transcript-color] .cv-md .cv-link .cv-code {
+  color: inherit;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  box-shadow: none;
+}
+@media (prefers-contrast: more) {
+  :root[data-transcript-color] {
+    --cv-prose-ink: var(--cv-fg);
+    --cv-strong-ink: var(--cv-fg);
+    --cv-heading-ink: var(--cv-fg);
+    --cv-list-num-ink: var(--cv-fg);
+    --cv-list-bullet-ink: var(--cv-fg);
+    --cv-code-ink: var(--cv-fg);
+    --cv-code-ring: inset 0 0 0 1px var(--cv-fg);
+  }
+}
 .cv-link__icon {
   vertical-align: var(--cv-link-icon-align, -3px);
   margin: var(--cv-link-icon-margin, 0 4px 0 0);
@@ -6722,6 +6812,7 @@ a.cv-sha:focus-visible {
    the tooltip says why. They are drawn, not invisible boxes, so the row's last glyph ends on the
    bubble's edge (https://github.com/manaflow-ai/cmux/issues/74115). */
 .cv-iconbtn.cv-fork-button[data-fork-state="unavailable"],
+.cv-iconbtn.cv-fork-button[data-fork-state="pending"],
 .cv-iconbtn.cv-message-edit[data-edit-state="unavailable"] {
   opacity: 0.5;
   cursor: default;
@@ -8299,6 +8390,10 @@ a.cv-sha:focus-visible {
   position: absolute;
   top: var(--find-pill-inset, 10px);
   right: calc(var(--find-pill-inset, 10px) + var(--acpmux-session-info-clear, 0px));
+  width: min(
+    var(--find-pill-width, 360px),
+    calc(100% - 2 * var(--find-pill-inset, 10px) - var(--acpmux-session-info-clear, 0px))
+  );
   max-width: calc(100% - 2 * var(--find-pill-inset, 10px) - var(--acpmux-session-info-clear, 0px));
 }
 /* Find matches: the theme's highlight (the yellow is only for an unthemed preview). */
