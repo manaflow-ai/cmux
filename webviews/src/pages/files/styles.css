@@ -620,6 +620,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   border-bottom: 1px solid var(--page-separator);
   box-shadow: 0 2px 8px color-mix(in srgb, black 26%, transparent);
 }
+.fv-monaco .monaco-editor .sticky-widget-lines-scrollable,
 .fv-monaco .monaco-editor .sticky-widget-lines,
 .fv-monaco .monaco-editor .sticky-widget-line-numbers,
 .fv-monaco .monaco-editor .sticky-line-content,

@@ -1,8 +1,19 @@
 // The code editor's VS Code configurability (Lawrence 2026-10-19: "same level of configurability as
 // vscode"): the `editor.*` keys resolve to Monaco options, and `editor.keybindings` (VS Code's and
 // Zed's key strings, imported from their files) become Monaco keybinding rules. Pure: no Monaco.
+import fs from "node:fs";
+import path from "node:path";
 import { expect, test } from "bun:test";
-import { EDITOR_DEFAULTS, monacoOptions, resolveEditorSettings } from "../src/pages/editor/settings";
+import { compositeOverOpaque, ensureOpaqueHex, hexAlpha, parseHexRgba } from "../src/pages/editor/colors";
+import {
+  EDITOR_DEFAULTS,
+  EDITOR_STYLE_DEFAULTS,
+  MONACO_THEME_VARIABLES,
+  OPAQUE_MONACO_OVERLAY_KEYS,
+  monacoOptions,
+  resolveEditorChromeColors,
+  resolveEditorSettings,
+} from "../src/pages/editor/settings";
 import {
   keybindingEntries,
   keybindingRules,
@@ -159,4 +170,90 @@ test("editor.vimMode turns vim on; anything but a boolean keeps it off", () => {
   expect(resolveEditorSettings({ vimMode: false }).vimMode).toBe(false);
   expect(resolveEditorSettings({ vimMode: "true" }).vimMode).toBe(false);
   expect(resolveEditorSettings({ vimMode: 1 }).vimMode).toBe(false);
+});
+
+test("hex color helpers parse and composite translucent colors onto an opaque base", () => {
+  expect(parseHexRgba("#123")).toEqual([0x11, 0x22, 0x33, 0xff]);
+  expect(parseHexRgba("#1230")).toEqual([0x11, 0x22, 0x33, 0x00]);
+  expect(parseHexRgba("#181a20")).toEqual([0x18, 0x1a, 0x20, 0xff]);
+  expect(parseHexRgba("#181a2080")).toEqual([0x18, 0x1a, 0x20, 0x80]);
+  expect(parseHexRgba("not-a-color")).toBeNull();
+
+  expect(hexAlpha("#00000000")).toBe(0);
+  expect(hexAlpha("#181a20ff")).toBe(255);
+  expect(hexAlpha("#181a20")).toBe(255);
+
+  expect(compositeOverOpaque("#00000000", "#181a20ff")).toBe("#181a20ff");
+  expect(compositeOverOpaque("#282c34ff", "#181a20ff")).toBe("#282c34ff");
+  expect(compositeOverOpaque("#ffffff80", "#000000ff")).toBe("#808080ff");
+  expect(ensureOpaqueHex("#00000000", "#181a2080")).toBe("#181a20ff");
+  expect(ensureOpaqueHex(null, "#f5f5f7")).toBe("#f5f5f7ff");
+});
+
+test("sticky scroll and floating Monaco overlays always resolve to opaque colors (alpha = 255)", () => {
+  // `--cmux-editor-background` defaults to transparent for wallpaper/glass panes and must NEVER
+  // drive `editorStickyScroll.background` directly.
+  const editorBgEntry = MONACO_THEME_VARIABLES.find(([variable]) => variable === "--cmux-editor-background");
+  expect(editorBgEntry?.[1]).not.toContain("editorStickyScroll.background");
+  expect(editorBgEntry?.[1]).not.toContain("editorStickyScrollGutter.background");
+  expect(EDITOR_STYLE_DEFAULTS["--cmux-editor-sticky-scroll-background"]).toContain("--cmux-surface-solid");
+
+  // Default transparent editor background over a dark solid page surface.
+  const defaultChrome = resolveEditorChromeColors((variable) => {
+    if (variable === "--cmux-editor-background") return "#00000000";
+    if (variable === "--cmux-editor-sticky-scroll-background") return "#181a20ff";
+    if (variable === "--cmux-editor-sticky-scroll-hover") return "#242730ff";
+    if (variable === "--cmux-editor-widget-background") return "#1f222aff";
+    return null;
+  }, "#181a20ff");
+  expect(defaultChrome["editor.background"]).toBe("#00000000");
+  expect(defaultChrome["editorStickyScroll.background"]).toBe("#181a20ff");
+  expect(defaultChrome["editorStickyScrollGutter.background"]).toBe("#181a20ff");
+  expect(defaultChrome["editorStickyScrollHover.background"]).toBe("#242730ff");
+  for (const key of OPAQUE_MONACO_OVERLAY_KEYS) {
+    expect(defaultChrome[key]).toMatch(/^#[0-9a-f]{6}ff$/i);
+    expect(hexAlpha(defaultChrome[key])).toBe(255);
+  }
+
+  // Even if a user theme sets sticky scroll or widget variables to transparent / semi-transparent,
+  // every floating overlay color is composited onto the solid surface so scrolling lines never bleed.
+  const translucentOverride = resolveEditorChromeColors((variable) => {
+    if (variable === "--cmux-editor-background") return "#00000000";
+    if (variable === "--cmux-editor-sticky-scroll-background") return "#10203080";
+    if (variable === "--cmux-editor-sticky-scroll-hover") return "#ffffff14";
+    if (variable === "--cmux-editor-widget-background") return "#00000000";
+    return null;
+  }, "#181a20ff");
+  for (const key of OPAQUE_MONACO_OVERLAY_KEYS) {
+    expect(translucentOverride[key]).toMatch(/^#[0-9a-f]{6}ff$/i);
+    expect(hexAlpha(translucentOverride[key])).toBe(255);
+  }
+
+  // An opaque custom `--cmux-editor-background` without a separate sticky-scroll override carries
+  // into sticky scroll while staying opaque.
+  const customBg = resolveEditorChromeColors((variable) => {
+    if (variable === "--cmux-editor-background") return "#282c34ff";
+    if (variable === "--cmux-editor-sticky-scroll-background") return "#181a20ff";
+    return null;
+  }, "#181a20ff");
+  expect(customBg["editorStickyScroll.background"]).toBe("#282c34ff");
+  expect(customBg["editorStickyScrollGutter.background"]).toBe("#282c34ff");
+
+  // An explicit custom `--cmux-editor-sticky-scroll-background` wins over `--cmux-editor-background`.
+  const explicitSticky = resolveEditorChromeColors((variable) => {
+    if (variable === "--cmux-editor-background") return "#282c34ff";
+    if (variable === "--cmux-editor-sticky-scroll-background") return "#111318ff";
+    return null;
+  }, "#181a20ff");
+  expect(explicitSticky["editorStickyScroll.background"]).toBe("#111318ff");
+  expect(explicitSticky["editorStickyScrollGutter.background"]).toBe("#111318ff");
+});
+
+test("editor and files stylesheets keep Monaco sticky-scroll headers opaque", () => {
+  const editorCss = fs.readFileSync(path.resolve(import.meta.dir, "../src/pages/editor/styles.css"), "utf8");
+  expect(editorCss).toContain("--cmux-editor-sticky-scroll-background:");
+  expect(editorCss).toMatch(/\.ed-host\s+\.monaco-editor\s+\.sticky-widget\s*\{[^}]*background-color:/s);
+
+  const filesCss = fs.readFileSync(path.resolve(import.meta.dir, "../src/pages/files/styles.css"), "utf8");
+  expect(filesCss).toContain(".fv-monaco .monaco-editor .sticky-widget-lines-scrollable");
 });

@@ -54,6 +54,9 @@ function defineCmuxThemes(monaco: typeof Monaco): void {
       "editor.lineHighlightBackground": "#ffffff0c", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorIndentGuide.background1": "#ffffff18", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorIndentGuide.activeBackground1": "#ffffff33", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorStickyScroll.background": "#1e1e1eff", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorStickyScrollGutter.background": "#1e1e1eff", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorMarkerNavigation.background": "#1e1e1eff", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorStickyScroll.border": "#ffffff14", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorStickyScroll.shadow": "#00000044", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "minimap.background": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
@@ -71,6 +74,9 @@ function defineCmuxThemes(monaco: typeof Monaco): void {
       "editor.lineHighlightBackground": "#00000009", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorIndentGuide.background1": "#00000018", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorIndentGuide.activeBackground1": "#00000033", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorStickyScroll.background": "#ffffffff", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorStickyScrollGutter.background": "#ffffffff", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorMarkerNavigation.background": "#ffffffff", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorStickyScroll.border": "#00000014", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorStickyScroll.shadow": "#00000022", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "minimap.background": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
