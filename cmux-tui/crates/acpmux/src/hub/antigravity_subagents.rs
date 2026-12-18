@@ -199,6 +199,7 @@ impl Hub {
         {
             return;
         }
+        self.ensure_antigravity_workflow_tailer(session);
         let has_parent = session.read_meta(|m| m.agent_session_id.is_some());
         let has_work = {
             let tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
@@ -603,6 +604,8 @@ fn build_update(delta: &Delta, now_ms: u64) -> (&'static str, Value) {
 
 #[path = "antigravity_subagent_resolve.rs"]
 mod resolve;
+#[path = "antigravity_workflows.rs"]
+mod workflows;
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "antigravity_subagents_tests.rs"]
