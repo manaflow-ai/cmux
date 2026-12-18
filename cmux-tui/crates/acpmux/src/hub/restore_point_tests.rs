@@ -372,3 +372,57 @@ fn a_chat_with_a_held_pair_message_gets_a_point_that_carries_it() {
     assert_eq!(hub.pair_holds(), 1, "a load from the point lost the held message");
     assert!(store.from.lock().unwrap().contains(&point.seq), "{:?}", store.from.lock().unwrap());
 }
+
+#[test]
+fn turn_end_restore_point_advances_so_next_restart_skips_completed_turns() {
+    let (pointed, whole) = (PointStore::new(true), PointStore::new(false));
+    let mut after_history = 0;
+    for store in [&pointed, &whole] {
+        let (hub, s) = store.start();
+        hub.load_session_log(&s);
+        history(&hub, &s);
+        hub.save_meta(&s);
+        let seq = s.seq.load(Ordering::SeqCst);
+        if store.keeps {
+            assert!(
+                hub.save_restore_point_now(&s),
+                "quiet turn-end save should advance restore point without a restart"
+            );
+            let saved = hub.read_restore_point(&s).expect("restore point saved at turn end");
+            assert_eq!(saved.seq, seq);
+            assert_eq!(saved.ownership_epoch, 3);
+            assert_eq!(saved.queue.git_branch.as_deref(), Some("feature/one"));
+            after_history = seq;
+        }
+        // Appending an open turn and queued prompts simulates restarting mid-turn.
+        after(&hub, &s);
+        if store.keeps {
+            assert!(
+                !hub.save_restore_point_now(&s),
+                "must not advance restore point past an open turn or queued prompts"
+            );
+        }
+        hub.save_meta(&s);
+    }
+
+    let (a_hub, a) = pointed.start();
+    let (b_hub, b) = whole.start();
+    let last = a.seq.load(Ordering::SeqCst);
+    assert_eq!(last, b.seq.load(Ordering::SeqCst));
+
+    pointed.from.lock().unwrap().clear();
+    a_hub.load_session_log(&a);
+    b_hub.load_session_log(&b);
+
+    assert_eq!(
+        restored(&a_hub, &a, last),
+        restored(&b_hub, &b, last),
+        "turn-end restore point must restore the exact same state as a whole-log fold"
+    );
+    let starts = pointed.from.lock().unwrap().clone();
+    let at_point = starts.iter().filter(|&&seq| seq == after_history).count();
+    assert!(
+        at_point >= 6,
+        "expected startup folds to resume from turn-end restore point {after_history}, got {starts:?}"
+    );
+}

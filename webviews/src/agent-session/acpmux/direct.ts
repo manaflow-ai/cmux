@@ -6111,7 +6111,7 @@ export class AcpmuxDirectClient {
   /// Selected chat only (relay enforces).
   readWorkflowAgent(params: {
     sessionId: string;
-    runId: string;
+    runId?: string;
     agentId: string;
     before?: number;
     after?: number;
@@ -10689,6 +10689,13 @@ export class AcpmuxDirectClient {
           this.toolRows.has(call) &&
           this.subagents.isSpawnCall(call);
         if (!drewRow) return;
+      } else if (
+        Array.isArray(event.msg?.params?._meta?.acpmux?.subagents) &&
+        event.msg.params._meta.acpmux.subagents.length > 0
+      ) {
+        // Non-spawn tool calls that also update a subagent (Antigravity `send_message` waking a child)
+        // draw their own row in the transcript while still publishing the subagent update.
+        this.takeSubagentRows();
       }
     }
     if (update?.sessionUpdate === USAGE_KIND) {

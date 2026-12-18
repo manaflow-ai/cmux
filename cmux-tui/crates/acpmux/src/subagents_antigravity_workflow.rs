@@ -34,13 +34,20 @@ impl SubagentTree {
         update: &Value,
         owner: Option<&str>,
     ) -> Option<Vec<Value>> {
-        if update.get("name").and_then(Value::as_str) != Some(RUN_WORKFLOW) {
-            return None;
-        }
         let call = update.get("toolCallId").and_then(Value::as_str)?;
+        match update.get("name").and_then(Value::as_str) {
+            Some(RUN_WORKFLOW) => {}
+            Some(_) => return None,
+            None if self.antigravity.workflows.contains(call) => {}
+            None => return None,
+        }
         let input = update.get("rawInput").filter(|v| v.is_object()).or_else(|| update.get("args"));
         let mut event = self.spawn(call, owner)?;
+        self.antigravity.workflows.insert(call.to_owned());
         let status = update.get("status").and_then(Value::as_str);
+        if !matches!(status, Some("failed" | "cancelled")) {
+            self.note_spawned(call);
+        }
         let output = output_text(update);
 
         let script_path = text(input, "ScriptPath");
@@ -48,11 +55,14 @@ impl SubagentTree {
         let script = text(input, "Script");
         let script_name = script_path.and_then(script_stem);
 
-        let name = script_name.or(description).unwrap_or("Workflow");
         let task = description.or_else(|| script.and_then(first_script_line));
 
         event.insert("kind".into(), json!("workflow"));
-        event.insert("name".into(), json!(name));
+        if let Some(name) = script_name.or(description) {
+            event.insert("name".into(), json!(name));
+        } else if !self.names.contains_key(call) {
+            event.insert("name".into(), json!("Workflow"));
+        }
         if let Some(task) = task {
             event.insert("task".into(), json!(task));
         }
