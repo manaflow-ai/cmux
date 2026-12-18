@@ -1527,6 +1527,9 @@ export type AcpmuxSnapshot = {
     /// acpmux's Ctrl-B (`_acpmux/process/background`) moves running work: Claude Code chats,
     /// whatever the harness name (`backgroundsWork`).
     backgroundsWork?: boolean;
+    /// `_acpmux/queue_edit` `withdraw` can take back an unread mid-turn steer back into the
+    /// composer: Claude Code and Antigravity/Gemini (`takesSteersBack`).
+    takesSteersBack?: boolean;
     /// A turn failed: queued prompts wait until the user resumes (acpmux `queuePaused`).
     queuePaused?: boolean;
     /// The account's rate limit holds every turn until this time (Unix ms): what is sent meanwhile
