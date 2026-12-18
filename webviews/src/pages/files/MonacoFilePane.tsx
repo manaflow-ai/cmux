@@ -2,6 +2,7 @@
 // the Files main stage with transparent cmux themes, indent guides, and Cmd+S save.
 import { useEffect, useRef } from "react";
 import type * as Monaco from "monaco-editor/editor/editor.api.js";
+import { installStickyScrollClip } from "../editor/stickyScrollClip";
 import type { ActiveFileState } from "./store";
 
 let monacoPromise: Promise<typeof Monaco> | null = null;
@@ -54,8 +55,12 @@ function defineCmuxThemes(monaco: typeof Monaco): void {
       "editor.lineHighlightBackground": "#ffffff0c", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorIndentGuide.background1": "#ffffff18", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorIndentGuide.activeBackground1": "#ffffff33", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorStickyScroll.background": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorStickyScrollGutter.background": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorStickyScrollHover.background": "#ffffff0f", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorMarkerNavigation.background": "#1e1e1eff", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorStickyScroll.border": "#ffffff14", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
-      "editorStickyScroll.shadow": "#00000044", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorStickyScroll.shadow": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "minimap.background": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
     },
   });
@@ -71,8 +76,12 @@ function defineCmuxThemes(monaco: typeof Monaco): void {
       "editor.lineHighlightBackground": "#00000009", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorIndentGuide.background1": "#00000018", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorIndentGuide.activeBackground1": "#00000033", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorStickyScroll.background": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorStickyScrollGutter.background": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorStickyScrollHover.background": "#0000000f", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorMarkerNavigation.background": "#ffffffff", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "editorStickyScroll.border": "#00000014", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
-      "editorStickyScroll.shadow": "#00000022", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorStickyScroll.shadow": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
       "minimap.background": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
     },
   });
@@ -194,6 +203,7 @@ export function MonacoFilePane({
           wordWrap: snapshot.wordWrap ? "on" : "off",
           minimap: { enabled: snapshot.minimap },
           stickyScroll: { enabled: true, maxLineCount: 4 },
+          fixedOverflowWidgets: true,
           scrollBeyondLastLine: false,
           renderLineHighlight: "line",
           guides: { indentation: true, highlightActiveIndentation: true },
@@ -207,6 +217,7 @@ export function MonacoFilePane({
         loadedKeyRef.current = `${snapshot.file.path}::${snapshot.file.loadSeq}`;
 
         disposables.push(
+          { dispose: installStickyScrollClip(editor.getContainerDomNode()) },
           editor.onDidChangeModelContent(() => {
             if (applyingRef.current) return;
             callbacksRef.current.onChange(editor.getValue());
