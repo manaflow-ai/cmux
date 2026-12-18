@@ -185,3 +185,31 @@ async fn a_claim_waiting_on_a_warming_entry_is_seen_by_its_warm_call() {
     assert!(!hub.pool_claim_waits(&a));
     assert!(lock(&hub.pool.claim_waits).is_empty());
 }
+
+/// A pooled Claude Code starts with the subrouter priority its chat's own start would give it
+/// (`lifecycle_cold_start.rs` `profile_with`): in a team-mode Cloud launch only the profile env's
+/// priority reaches the `--settings` env (`claude_cloud_auth::apply_team`), and a pooled one
+/// started with none, so a Cloud chat that took it called the model as background work. The key
+/// covers the priority, so a chat that would start at another one never takes the entry.
+#[tokio::test]
+async fn a_pooled_claude_starts_at_its_chats_subrouter_priority() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::store::LocalStore::new(root.path().join("sessions"), 64 * 1024).unwrap();
+    let hub = Hub::new(crate::config::Config::default(), Box::new(store));
+    let cwd = root.path().join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let spec = hub.pool_spec(Some("claude".to_owned()), None, cwd).await.unwrap();
+    assert_eq!(
+        spec.spawn.env.get(crate::subrouter_priority::ENV).map(String::as_str),
+        Some(crate::subrouter_priority::INTERACTIVE),
+    );
+    let r = {
+        let cfg = hub.config.read().await;
+        hub.resolve_new(&cfg, Some("claude".to_owned()), &None, None, false, None).unwrap()
+    };
+    let claim =
+        |priority| hub.pool_spec_for(&spec.draft, &r.profile, &r.defaults.env, None, priority);
+    // A person's chat (interactive) takes the entry; a background one does not.
+    assert_eq!(claim(crate::subrouter_priority::INTERACTIVE).await.unwrap().key, spec.key);
+    assert_ne!(claim(crate::subrouter_priority::BACKGROUND).await.unwrap().key, spec.key);
+}
