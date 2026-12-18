@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50199416169",
+  "recorded_at": "2026-12-18T01:27:44Z",
+  "reason": "cmux-tui 4c2898dd355e changes the image's cmux-tui (pinned af1f32ba4b3c)",
+  "dry_run": false,
+  "cmux_tui": "4c2898dd355e9d75c25258fdbee45e3284aac707",
+  "fixes": [
+    {
+      "sha": "5c10a28a2004f86b186833a11007fc9c8b6948f9",
+      "mergedAt": "2026-12-17T16:28:21-08:00",
+      "subject": "cmux-tui: a respawn seed ends with CAN; reattach and cut-query boundary tests (follow-up to #85937) (#86092)"
+    },
+    {
+      "sha": "c74ba92899b8b44ec616af05f62ae2792b5d4da6",
+      "mergedAt": "2026-12-17T16:26:45-08:00",
+      "subject": "docs: remove rules that need Leo's, Lawrence's or Austin's permission (#86081)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T01:27:44Z",
+    "snapshot_id": "sh-eadc71bd6720480f8245dd163b27914f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50199416169): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5abfc5737b639512c5e11de13e32b039bc73f89c",
+    "image": "cloud-native-auto-4c2898dd-50199416169-1",
+    "revision": "ci-50199416169-1",
+    "at": "2026-12-18T01:27:44Z"
+  },
+  "rolled_back": false
+}
