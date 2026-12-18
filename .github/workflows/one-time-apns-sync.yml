@@ -157,7 +157,19 @@ jobs:
             pulled[match[1]] = value
           }
           console.log(JSON.stringify({ pulledApnsKeys: Object.keys(pulled).filter((key) => key.toUpperCase().includes('APNS')) }))
-          const usable = (value) => typeof value === 'string' && value.length > 0 && !/^\*+$/.test(value) && !/^\[REDACTED\]$/i.test(value.trim())
+          const isRedacted = (value) => {
+            let candidate = String(value ?? '').trim()
+            for (let depth = 0; depth < 3; depth += 1) {
+              if (/^\*+$/.test(candidate) || /^\[REDACTED\]$/i.test(candidate)) return true
+              try {
+                const parsed = JSON.parse(candidate)
+                if (typeof parsed !== 'string' || parsed === candidate) return false
+                candidate = parsed.trim()
+              } catch { return false }
+            }
+            return false
+          }
+          const usable = (value) => typeof value === 'string' && value.length > 0 && !isRedacted(value)
           const envs = apiEnvs.map((e) => ({
             ...e,
             value: usable(detailValues.get(e.id))
@@ -178,16 +190,6 @@ jobs:
             APNS_KEY_ID: valueFor(['CMUX_APNS_KEY_ID', 'APNS_KEY_ID']),
             APNS_TEAM_ID: valueFor(['CMUX_APNS_TEAM_ID', 'APNS_TEAM_ID'])
           }
-          const p8Shape = String(values.APNS_KEY_P8 ?? '').trim()
-          console.log(JSON.stringify({
-            apnsP8Length: p8Shape.length,
-            apnsP8StartsPem: /^-----BEGIN /.test(p8Shape),
-            apnsP8HasPrivateLabel: /BEGIN (?:EC )?PRIVATE KEY/.test(p8Shape),
-            apnsP8HasBase64Prefix: /^base64(?:url)?[:=]/i.test(p8Shape),
-            apnsP8LooksJson: /^[\[{\"]/.test(p8Shape),
-            apnsP8LooksHex: /^[0-9a-f]+$/i.test(p8Shape.replace(/\s+/g, '')),
-            apnsP8LooksBase64: /^[A-Za-z0-9+/_-]+={0,2}$/.test(p8Shape.replace(/\s+/g, ''))
-          }))
           // The Vercel CLI may export a sensitive PEM as a quoted scalar, with
           // literal escape sequences, or as base64. Normalize all supported
           // encodings in memory and keep the secret out of logs and artifacts.
