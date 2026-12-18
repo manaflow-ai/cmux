@@ -30,7 +30,6 @@ mod workflow;
 
 pub(super) const DOCS: &str = "cmux_docs";
 pub(super) const EXEC: &str = "cmux_exec";
-const WRAP_UP: &str = "acpmux_wrap_up";
 
 /// The largest script source.
 const MAX_SCRIPT_BYTES: usize = 256 << 10;
@@ -492,7 +491,7 @@ fn exec_mode(
                 // (`acpmux_mcp_wrap_up.rs`, RFD 0087). For `render`, keep the arguments so `shown`
                 // can prefer the receipt's persisted `path` after `answer(request)` succeeds.
                 let mut drawn = match &request {
-                    Request::Call { name, arguments } if name.as_str() == WRAP_UP => {
+                    Request::Call { name, arguments } if name.as_str() == "acpmux_wrap_up" => {
                         acpmux::acpmux_mcp::wrap_up_box(&Value::Object(arguments.clone()))
                     }
                     _ => None,
