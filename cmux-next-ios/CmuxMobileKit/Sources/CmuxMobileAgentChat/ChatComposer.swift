@@ -1156,8 +1156,7 @@ private struct HarnessMenuLabel: View {
     var iconSize: CGFloat = 19
 
     var body: some View {
-        HStack(spacing: 9) {
-            AgentBrandMark(agent: harness, size: iconSize, style: .brand)
+        Label {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .lineLimit(2)
@@ -1169,7 +1168,10 @@ private struct HarnessMenuLabel: View {
                         .truncationMode(.middle)
                 }
             }
+        } icon: {
+            AgentBrandMark(agent: harness, size: iconSize, style: .brand)
         }
+        .labelStyle(.titleAndIcon)
     }
 }
 
