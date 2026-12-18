@@ -12,6 +12,7 @@ import {
   type CategoryGroup,
 } from "./categories";
 import { CLOUD_MODELS_FOCUS } from "./router";
+import { menuChoices, WORK_STYLE_KEY } from "./editors/menuChoices";
 import { valueText } from "./format";
 import type { DevicesJoinState } from "./ops";
 import { rowsByKey, type SchemaRow } from "./schema";
@@ -285,6 +286,11 @@ function staticSearchFields(row: SchemaRow): StaticSearchFields {
     PHASE1_SUMMARIES[row.key] ?? "",
   ].filter(Boolean);
   const help = [text(row.help), row.help?.text ?? ""].filter(Boolean).join(" ");
+  // Work style shows both localized options, even when the other one is selected.
+  const keywords =
+    row.key === WORK_STYLE_KEY
+      ? [...row.keywords, ...menuChoices(row, row.default).options.map((option) => option.label)]
+      : row.keywords;
   const entry: StaticSearchFields = {
     locale: activeLocale,
     displayTitle: displayRaw.toLowerCase(),
@@ -293,7 +299,7 @@ function staticSearchFields(row: SchemaRow): StaticSearchFields {
     groupWords: tokenize(groupTitle),
     categoryWords: tokenize(categoryTitle),
     summaryWords: tokenize(summaryParts.join(" ")),
-    keywordWords: tokenize(row.keywords.join(" ")),
+    keywordWords: tokenize(keywords.join(" ")),
     key: row.key.toLowerCase(),
     keyTokens: tokenize(row.key),
     helpWords: tokenize(help),
