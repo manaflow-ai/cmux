@@ -482,9 +482,9 @@ public final class WorkspaceDemoDirector {
 /// A pushed workspace's navigation bar (`WorkspaceScreen.hostBar`): the system Back, which UIKit
 /// morphs out of the Workspaces list's leading item and back into it, and Tabs on the trailing side,
 /// out of the list's filter and New Workspace. On the page the kit's strip sits between them in the
-/// bar's row, so the bar shows no title; in the grid the bar's title is the workspace and its subtitle
-/// the Mac and tab count (the old grid header's two lines). In Select Tabs the row is the kit's alone
-/// (Close and More, the count, Done): the bar shows no Back, no title and no More then.
+/// bar's row, so the bar shows no title; in the grid the bar's title is the workspace and under it its
+/// subtitle (`WorkspaceSubtitle`: agents waiting and working, the Mac, the tab count). In Select Tabs the
+/// row is the kit's alone (Close and More, the count, Done): the bar shows no Back, no title and no More then.
 struct WorkspaceHostBar: ViewModifier {
     let source: WorkspaceTabsSource
     let shown: Bool
@@ -570,8 +570,8 @@ struct WorkspaceHostBar: ViewModifier {
     }
 }
 
-/// The grid's title in a host bar: the workspace, and under it the Mac and tab count. It fades with
-/// the grid (the strip it replaces fades the other way) and takes no touch, so on the page the strip
+/// The grid's title in a host bar: the workspace, and under it its subtitle (`WorkspaceSubtitleText`). It
+/// fades with the grid (the strip it replaces fades the other way) and takes no touch, so on the page the strip
 /// under it keeps every tap.
 struct WorkspaceGridTitle: View {
     let source: WorkspaceTabsSource
@@ -581,7 +581,7 @@ struct WorkspaceGridTitle: View {
         VStack(spacing: 1) {
             Text(source.workspace?.title ?? "").font(.headline)
                 .accessibilityIdentifier("workspace.grid.title")
-            Text(WorkspaceGridHeader.macLine(source)).font(.footnote).foregroundStyle(theme.colors.label2.color)
+            WorkspaceSubtitleText(source: source)
         }
         .lineLimit(1)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -628,7 +628,7 @@ struct WorkspaceGridHeader: View {
                 Text(source.workspace?.title ?? "").font(.headline)
                     // UI tests wait on it to know the grid is up (ToolbarPlacement, TopScrollEdge, GridBottomBar).
                     .accessibilityIdentifier("workspace.grid.title")
-                Text(macLine).font(.footnote).foregroundStyle(theme.colors.label2.color)
+                WorkspaceSubtitleText(source: source)
             }
             .lineLimit(1)
             // A navigation title's size: past xLarge the title would outgrow the 48 pt control row
@@ -672,15 +672,6 @@ struct WorkspaceGridHeader: View {
         }
     }
 
-    private var macLine: String { Self.macLine(source) }
-
-    /// "MacBook Pro · 3 tabs": the grid's second line (and a host bar's subtitle).
-    static func macLine(_ source: WorkspaceTabsSource) -> String {
-        guard let workspace = source.workspace else { return "" }
-        let mac = source.store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? ""
-        let count = workspace.tabs.count
-        return "\(mac) · \(count == 1 ? "1 tab" : "\(count) tabs")"
-    }
 }
 
 /// The grid's More's rows, read from the source in a view of their own: the bar's items (rebuilt
