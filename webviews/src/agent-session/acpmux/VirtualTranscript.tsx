@@ -2218,36 +2218,50 @@ function TranscriptView({
       playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
       return true;
     };
+    let fallbackToken = 0;
     const growthFrames = deferFieldGrowth(({ target, detail }) => {
-      const rows = thread.current;
-      if (!rows || growth?.field !== target) return;
-      if (riseNow(rows, detail)) return;
-      const tx = transactionOn(rows) ? threadTransaction(rows) : undefined;
-      // Else as it always played: the room takes the end height now and the rows go home from where they are drawn. Read as drawn first: a room still waiting goes in under the rows in the same render, with no rise replayed between (list/listDockMotion.ts).
-      const before = rows.getBoundingClientRect().top;
-      const start = deferred?.from ?? detail.from;
-      deferred = undefined;
-      rowsMove?.cancel();
-      rowsMove = undefined;
-      take();
-      // Where the rows lie against where they were drawn: they start there and go home.
-      const delta = before - rows.getBoundingClientRect().top;
-      if (Math.abs(delta) < 0.5) return;
-      // A move already in flight (a send's, the stack's): the growth joins its plan, one curve.
-      if (tx?.active()) {
-        tx.move(delta, "field");
-        return;
+      const token = fallbackToken;
+      const renderFallback = () => {
+        if (token !== fallbackToken) return;
+        const rows = thread.current;
+        if (!rows || growth?.field !== target) return;
+        const tx = transactionOn(rows) ? threadTransaction(rows) : undefined;
+        // Else as it always played: the room takes the end height now and the rows go home from where they are drawn. Read as drawn first: a room still waiting goes in under the rows in the same render, with no rise replayed between (list/listDockMotion.ts).
+        const before = rows.getBoundingClientRect().top;
+        const start = deferred?.from ?? detail.from;
+        deferred = undefined;
+        rowsMove?.cancel();
+        rowsMove = undefined;
+        take();
+        // Where the rows lie against where they were drawn: they start there and go home.
+        const delta = before - rows.getBoundingClientRect().top;
+        if (Math.abs(delta) < 0.5) return;
+        // A move already in flight (a send's, the stack's): the growth joins its plan, one curve.
+        if (tx?.active()) {
+          tx.move(delta, "field");
+          return;
+        }
+        // The field's animation has already advanced while this waited past paint: scale the rows' remaining move so it keeps the field's clock instead of replaying from its start (as list/listDockMotion.ts does).
+        const span = detail.to - start;
+        const now = target.getBoundingClientRect().height;
+        const done = Math.abs(span) < 0.5 ? 0 : Math.min(1, Math.max(0, (now - start) / span));
+        if (done >= 1) return;
+        playRise(rows, detail, growthTranslate(detail, delta / (1 - done)), "none");
+      };
+      // A fallback still needs its room, but its flush must not compete with the field's active
+      // frames. Waiting on this exact animation also coalesces a retarget: a later growth advances
+      // the token, so a cancelled/finished earlier animation cannot render stale room state.
+      const animation = detail.animation;
+      if (animation.playState === "running" || animation.playState === "pending") {
+        void animation.finished.then(renderFallback, renderFallback);
+      } else {
+        renderFallback();
       }
-      // The field's animation has already advanced while this waited past paint: scale the rows' remaining move so it keeps the field's clock instead of replaying from its start (as list/listDockMotion.ts does).
-      const span = detail.to - start;
-      const now = target.getBoundingClientRect().height;
-      const done = Math.abs(span) < 0.5 ? 0 : Math.min(1, Math.max(0, (now - start) / span));
-      if (done >= 1) return;
-      playRise(rows, detail, growthTranslate(detail, delta / (1 - done)), "none");
     }, resized);
     const grew = (event: Event) => {
       const { detail, target } = event as FieldGrowthEvent;
       if (!(target instanceof HTMLElement)) return;
+      fallbackToken += 1;
       if (detail.outside) {
         // A send cleared a tall prompt. Under the transaction, from the latest row, its collapse is part of the send's one motion: the hold opens now (rows come later, `sendMoves` renews it), the field stays drawn tall while held, then shrinks on the rows' clock, landing with them. Leo, 2026-11-22: "when i send it collapses the compser then sends it to you... but i think we should be able to calculate it out to be like one smooth motion." Otherwise the field lands at once.
         const rows = thread.current;
