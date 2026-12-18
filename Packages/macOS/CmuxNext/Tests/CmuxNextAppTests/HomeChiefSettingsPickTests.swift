@@ -41,6 +41,38 @@ import Testing
         #expect(view.shownEngine?.model == snapshot.model)
     }
 
+    @Test func aColdSummaryPickGetsTheAgentsModelsWithoutAnotherWrite() async throws {
+        let (writes, continuation) = AsyncStream.makeStream(of: [String: String?].self)
+        var cold = RecordingChief.start
+        cold.compactorHarness = "pi"
+        var pi = ChiefEngineReport.Compactor(harness: "pi", name: "Pi")
+        pi.catalogEmpty = true
+        cold.compactors = [pi, .init(harness: "pi", model: "direct:morph-ultra/morph-kimik31", name: "API")]
+        var ready = cold
+        ready.compactors[0].catalogEmpty = nil
+        ready.compactors.append(.init(harness: "pi", model: "provider/worker", name: "Worker"))
+        ready.model = "unrelated"
+        let source = RecordingChief(writes: continuation, accepted: cold, refreshed: ready)
+        let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: source)
+        var initial = cold
+        initial.compactorHarness = nil
+        view.show(initial)
+        view.compactor.selectItem(at: 1)
+        let write = try #require(view.pickCompactor())
+        await write.value
+        #expect(view.engineWrite == nil)
+        await view.summaryRead?.value
+        #expect(view.compactor.itemTitles.contains("Worker"))
+        #expect(view.compactor.title == "Pi")
+        #expect(view.shownEngine?.model == cold.model)
+        continuation.finish()
+        var received = writes.makeAsyncIterator()
+        let first = await received.next()
+        let extra = await received.next()
+        #expect(first?["compactor_harness"] == "pi")
+        #expect(extra == nil)
+    }
+
     @Test func aRefusedMemoryPickRestoresThePreviousRoute() async throws {
         let (_, continuation) = AsyncStream.makeStream(of: [String: String?].self)
         let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory,
@@ -140,6 +172,8 @@ private struct RecordingChief: HomeChiefEngineSource {
     var supportsCompactor: Bool { true }
     let writes: AsyncStream<[String: String?]>.Continuation
     var refuses = false
+    var accepted: HomeChiefSnapshot?
+    var refreshed: HomeChiefSnapshot?
     var isLocal: Bool { true }
     var place: String? { nil }
 
@@ -149,11 +183,11 @@ private struct RecordingChief: HomeChiefEngineSource {
         return snapshot
     }
 
-    func read() async throws(HomeChiefEngineError) -> HomeChiefSnapshot { Self.start }
+    func read() async throws(HomeChiefEngineError) -> HomeChiefSnapshot { refreshed ?? Self.start }
 
     func set(_ fields: [String: String?]) async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
         writes.yield(fields)
         if refuses { throw .refused(reason: "invalid_effort", message: "refused") }
-        return Self.start
+        return accepted ?? Self.start
     }
 }

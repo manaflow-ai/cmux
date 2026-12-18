@@ -352,6 +352,26 @@ mod compactor_tests {
     use super::*;
 
     #[test]
+    fn only_a_selected_agent_without_a_model_list_needs_a_picker_refresh() {
+        let options = |models: &[Value]| {
+            offered_compactors(
+                &[json!({"id":"codex"}), json!({"id":"gemini"})],
+                &["codex".into(), "gemini".into()],
+                "codex",
+                models,
+            )
+        };
+        for rows in [options(&[]), options(&[json!({"id":"default"})])] {
+            assert_eq!(rows[0]["catalogEmpty"], true);
+            assert!(rows[1].get("catalogEmpty").is_none());
+        }
+        let ready = options(&[json!({"id":"gpt-6-sol"})]);
+        assert!(ready[0].get("catalogEmpty").is_none());
+        let denied = options(&[json!({"id":"gpt-6-sol","unavailable":true})]);
+        assert!(denied[0].get("catalogEmpty").is_none());
+    }
+
+    #[test]
     fn summaries_skip_models_that_need_an_update_or_were_already_refused() {
         let rows = offered_compactors(
             &[json!({"id":"codex","chiefFamily":"codex"})],

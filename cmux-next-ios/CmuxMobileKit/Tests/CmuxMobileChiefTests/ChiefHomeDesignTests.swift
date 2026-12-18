@@ -23,6 +23,40 @@ import SwiftUI
         #expect(ChiefAIProviders(custom).named.isEmpty)
     }
 
+    @Test @MainActor func coldSummaryModelsArriveOnceAndNeverReplaceANewerChoice() async throws {
+        let cold = try report("""
+        {"engine":{"harness":"claude"},"choice":{"compactor_harness":"pi"},
+         "offered":{"compactors":[{"harness":"pi","name":"Pi","catalogEmpty":true},
+           {"harness":"pi","model":"direct:morph-ultra/morph-kimik31","name":"Direct"}]}}
+        """)
+        var ready = cold
+        ready.offered.compactors[0].catalogEmpty = nil
+        ready.offered.compactors.append(.init(harness: "pi", model: "provider/worker", name: "Worker"))
+        var reads = 0
+        let rows = await cold.refreshedSummaryOptions(clock: ImmediateClock()) {
+            reads += 1
+            return reads == 1 ? cold : ready
+        }
+        #expect(reads == 2)
+        #expect(rows == ready.offered.compactors)
+        var changed = ready
+        changed.choice.compactorModel = "direct:morph-ultra/morph-kimik31"
+        let stale = await cold.refreshedSummaryOptions(clock: ImmediateClock()) { changed }
+        #expect(stale == nil)
+        let direct = await changed.refreshedSummaryOptions(clock: ImmediateClock()) {
+            Issue.record("a direct profile must not start a model read")
+            return ready
+        }
+        #expect(direct == nil)
+        reads = 0
+        let empty = await cold.refreshedSummaryOptions(clock: ImmediateClock()) {
+            reads += 1
+            return cold
+        }
+        #expect(empty == nil)
+        #expect(reads == 3)
+    }
+
     @Test func memoryChoiceAndResetLeaveTheTurnModelAlone() throws {
         let old = try report(#"{"engine":{"harness":"codex"}}"#)
         #expect(old.offered.compactors.isEmpty)
