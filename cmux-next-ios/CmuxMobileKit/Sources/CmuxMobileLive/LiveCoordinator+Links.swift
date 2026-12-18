@@ -448,16 +448,21 @@ extension LiveCoordinator {
                 await channel.close(code: "eof", reason: "link replaced")
                 return
             }
-            await session.acpmux.bind(channel, until: {
+            await session.acpmux.bind(channel, until: { [weak self, weak session] in
                 guard await passed.value else { return false }
                 await beforeReady.value
-                guard session.currentLink === link, sessions[session.macID] === session else { return false }
-                return true
+                guard let self, let session else { return false }
+                return await self.isCurrent(session, on: link)
             })
             if session.acpmux.isReady { feedStore.syncState = .live }
         } catch {
             log.error("acpmux channel: \(String(describing: error), privacy: .public)")
         }
+    }
+
+    /// Identity checks from an acpmux gate hop back to the coordinator actor.
+    private func isCurrent(_ session: MacSession, on link: any MacLink) -> Bool {
+        session.currentLink === link && sessions[session.macID] === session
     }
 
     /// `session`'s link once its pairing passed, for channels that may overtake
