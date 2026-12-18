@@ -1373,8 +1373,11 @@ fn github_status_is_listed_with_its_instruction() {
     assert!(crate::mcp_hint::names(&all).any(|n| n == crate::github_status::TOOL));
     let text = instructions(&all).unwrap();
     assert!(text.contains("call github_status"), "{text}");
-    assert!(text.contains("bg_start"), "{text}");
-    assert!(text.contains("as one batch of independent tool calls"), "{text}");
+    assert!(!text.contains("bg_start"), "BG_STEER removed: {text}");
+    assert!(
+        !text.contains("as one batch of independent tool calls"),
+        "PARALLEL_STEER removed: {text}"
+    );
     let scoped = allowed(all.clone(), Some("acpmux_github_status"));
     assert_eq!(crate::mcp_hint::names(&scoped).collect::<Vec<_>>(), ["github_status"]);
     assert_eq!(instructions(&scoped).unwrap(), crate::github_status::STEER);
@@ -1382,26 +1385,26 @@ fn github_status_is_listed_with_its_instruction() {
     assert!(!crate::mcp_hint::names(&chief).any(|n| n == crate::github_status::TOOL));
 }
 
-/// Every chat's `acpmux` server lists `wrap_up` and tells the agent when to end a turn with it; a Chief
-/// turn's allowlist leaves it out like any other tool.
+/// Every chat's `acpmux` server lists `wrap_up` without injecting a behavioral steer into
+/// server instructions; a Chief turn's allowlist leaves it out like any other tool.
 #[test]
 fn wrap_up_is_listed_with_its_instruction() {
     let all = tools_with_artifacts(false);
     assert!(crate::mcp_hint::names(&all).any(|n| n == "wrap_up"));
     let text = instructions(&all).unwrap();
-    assert!(text.contains("wrap_up as your last step only when a decision waits"), "{text}");
+    assert!(!text.contains("wrap_up"), "wrap_up behavioral steer removed: {text}");
     let chief = allowed(all, Some(crate::agent_tools::CHIEF_TURN_TOOLS));
     assert!(!crate::mcp_hint::names(&chief).any(|n| n == "wrap_up"));
 }
 
-/// Every chat's `acpmux` server lists `who_else` and tells the agent to call it instead of git
-/// archaeology; its params name the chat's session, and `since` reads as a duration.
+/// Every chat's `acpmux` server lists `who_else` without injecting a behavioral steer into
+/// server instructions; its params name the chat's session, and `since` reads as a duration.
 #[test]
 fn who_else_is_listed_with_its_instruction_and_names_the_chat() {
     let all = tools_with_artifacts(false);
     assert!(crate::mcp_hint::names(&all).any(|n| n == "who_else"));
     let text = instructions(&all).unwrap();
-    assert!(text.contains("call who_else"), "{text}");
+    assert!(!text.contains("who_else"), "who_else behavioral steer removed: {text}");
     let p = who_else::params("s1", &json!({"files": ["a.rs", " "], "since": "2h"})).unwrap();
     assert_eq!(p, json!({"sessionId": "s1", "files": ["a.rs"], "sinceMs": 7_200_000}));
     assert!(who_else::params("s1", &json!({"files": "a.rs"})).is_err());
