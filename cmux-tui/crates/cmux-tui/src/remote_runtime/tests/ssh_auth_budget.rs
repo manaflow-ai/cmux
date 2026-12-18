@@ -24,10 +24,8 @@ fn startup_deadline_waits_for_ssh_authentication() {
         connection_share: cmux_remote::ssh_control::SshConnectionShare::new(),
         ..SshProviderConfig::default()
     };
-    let providers = Arc::new(
-        client_provider_registry(ssh.clone(), BTreeMap::new(), IrohPathMode::Auto, None, false)
-            .unwrap(),
-    );
+    let providers =
+        Arc::new(client_provider_registry(ssh.clone(), BTreeMap::new(), None, false).unwrap());
     let routes = vec![
         ResolvedRouteCandidate::resolve(
             Url::parse("ssh://person@password-host").unwrap(),

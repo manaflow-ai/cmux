@@ -158,7 +158,7 @@ impl Incoming {
             .filter(|key| public_key_fingerprint(key) == accepted.grant.device_id)
             .map(|key| base64::engine::general_purpose::STANDARD.encode(key));
         if peer != NetworkPeer::Relay {
-            // A direct (TCP or iroh) circuit is rare next to the relay's: say each one admitted,
+            // A direct (TCP) circuit is rare next to the relay's: say each one admitted,
             // with the machine key that proved itself, beside the refused ones above.
             tracing::info!(
                 peer = ?peer,
@@ -320,8 +320,7 @@ impl Incoming {
                         | CircuitService::Echo
                         | CircuitService::LaneGhBroker
                         | CircuitService::LaneGhBrokerResume { .. }
-                        | CircuitService::DirectOffer
-                        | CircuitService::IrohAddr,
+                        | CircuitService::DirectOffer,
                     ) => Err(ServiceRefusal::new("service.unknown", "no such service")),
                     Err(refusal) => Err(refusal),
                 };

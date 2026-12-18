@@ -6,9 +6,6 @@
 
 mod dial;
 pub mod hedge;
-#[cfg(feature = "iroh-transport")]
-mod iroh;
-mod iroh_config;
 #[cfg(unix)]
 mod machine_pipe;
 #[cfg(unix)]
@@ -43,13 +40,6 @@ pub use dial::WireGuardDialer;
 pub use dial::{
     DialedIo, DialedStream, Dialer, HubClientToken, OsTcpDialer, PER_ADDRESS_CONNECT_TIMEOUT,
     TailnetDialer, resolve_dial_target,
-};
-#[cfg(feature = "iroh-transport")]
-pub use iroh::{
-    IrohListener, IrohProvider, IrohProviderConfig, IrohRoute, load_or_create_iroh_secret,
-};
-pub use iroh_config::{
-    CMUX_IROH_ALPN, IrohPathMode, ROUTING_DIRECT_ADDRS, ROUTING_NODE_ID, ROUTING_RELAY_URL,
 };
 #[cfg(unix)]
 pub use machine_pipe::{
@@ -88,7 +78,6 @@ pub enum CarrierEvidence {
     Ssh { destination: String },
     Tls { server_name: String },
     Relay { provider: String },
-    Iroh { endpoint_id: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,9 +117,9 @@ impl ProviderCapabilities {
 }
 
 /// Routing hint (local, never sent) marking a dial as a warm standby: a provider whose groups
-/// share per-peer path state (iroh keeps one selected path per peer per endpoint) dials it on a
-/// socket apart from the one carrying the peer's live link, so a path that dies under the link
-/// is not the standby's too. Value `1`; providers without shared state ignore it.
+/// share per-peer path state dials it on a socket apart from the one carrying the peer's live
+/// link, so a path that dies under the link is not the standby's too. Value `1`; providers
+/// without shared state ignore it.
 pub const ROUTING_STANDBY: &str = "cmux_standby";
 
 #[derive(Clone, PartialEq, Eq)]

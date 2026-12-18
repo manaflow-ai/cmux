@@ -125,12 +125,12 @@ cp -R "$RESOURCE_BUNDLE" \
 codesign --force --sign - --timestamp=none "$APP_BUNDLE" >/dev/null
 APP_EXECUTABLE="$APP_BUNDLE/Contents/MacOS/TerminalBytesDemo"
 
-echo "Starting isolated ephemeral Iroh daemon in $DEMO_ROOT"
+echo "Starting isolated ephemeral daemon in $DEMO_ROOT"
 "$CMUX_TUI" daemon \
   --session "$SESSION" \
   --socket "$MUX_SOCKET" \
   --state "$MUX_STATE" \
-  --iroh \
+  --remote-ws 127.0.0.1:0 \
   --remote-state-dir "$REMOTE_STATE" \
   --remote-link-socket "$LINK_SOCKET" \
   --remote-admin-socket "$ADMIN_SOCKET" \
@@ -166,7 +166,7 @@ if [[ "$WORKSPACE" != ws_* || "$TERMINAL" != term_* ]]; then
   exit 1
 fi
 "$CMUX_TUI" --socket "$MUX_SOCKET" terminal "$TERMINAL" write \
-  --text "printf '\\033[2J\\033[H\\033[1;36mTerminalBytes over Iroh\\033[0m\\nSwift UI, Rust transport, local libghostty parser.\\n日本語 input and ANSI control bytes are parsed locally.\\n\\nType a command below to verify input and resize:\\n'"
+  --text "printf '\\033[2J\\033[H\\033[1;36mTerminalBytes over WebSocket\\033[0m\\nSwift UI, Rust transport, local libghostty parser.\\n日本語 input and ANSI control bytes are parsed locally.\\n\\nType a command below to verify input and resize:\\n'"
 "$CMUX_TUI" --socket "$MUX_SOCKET" terminal "$TERMINAL" keys enter
 
 INVITATION="$("$CMUX_TUI" enroll create \
@@ -218,7 +218,7 @@ fi
 "$CMUX_TUI" enroll approve "$INVITATION_ID" \
   --admin-socket "$ADMIN_SOCKET" >/dev/null
 echo "Approved only fresh invitation $INVITATION_ID. Close the app to stop and clean up."
-echo "Expected diagnostics: carrier=iroh, service=terminal-bytes-v1, ready=true, resync_count=0."
+echo "Expected diagnostics: carrier=direct-websocket, service=terminal-bytes-v1, ready=true, resync_count=0."
 
 wait "$APP_PID"
 APP_PID=""
