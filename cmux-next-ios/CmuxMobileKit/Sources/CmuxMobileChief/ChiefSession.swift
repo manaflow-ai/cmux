@@ -346,7 +346,10 @@ public final class ChiefSession {
         // composer and its keyboard. Before, a new store rebuilt the screen at the bottom with the
         // keyboard down (Aziz, 2026-12-18). Another Chief gets a store of its own.
         // The store's rows are this account's (``storeAccount``): another account's never stay.
-        let rebinds = keepsStore && nextTarget != nil && nextTarget == chiefTarget
+        // The same Chief: the same target, or the conversation the store shows (a Mac Home
+        // conversation's session has no target of its own; its new link's channel names it).
+        let sameConversation = Self.conversation(of: backend).map { $0 == store.info?.id } ?? false
+        let rebinds = keepsStore && ((nextTarget != nil && nextTarget == chiefTarget) || sameConversation)
             && (identity == nil || identity == self.identity) && storeAccount == boundAccount
         let carried = outbox != nil && nextTarget != nil && nextTarget == chiefTarget ? unsentRows : []
         if rebinds {
@@ -481,6 +484,13 @@ public final class ChiefSession {
 
     /// The Chief `backend` talks to (``chiefTarget``). An offline backend
     /// keeps the Chief that was open: what is written meanwhile is for it.
+    /// The conversation `backend` was opened on, when it names one.
+    static func conversation(of backend: any ConversationBackend) -> String? {
+        if let daemon = backend as? ChiefDaemonBackend { return daemon.openedConversationID }
+        if let cloud = backend as? ChiefCloudBackend { return cloud.conversationID }
+        return nil
+    }
+
     static func target(of backend: any ConversationBackend, macID: String?, previous: String?) -> String? {
         if let cloud = backend as? ChiefCloudBackend { return "cloud:\(cloud.conversationID)" }
         if let macID { return "mac:\(macID)" }

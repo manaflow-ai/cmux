@@ -362,6 +362,7 @@ final class FakeHomeOwner: @unchecked Sendable {
         let first = try await feed.session(for: route)
         #expect(try await feed.session(for: route) === first)
         #expect(first.identity.chiefID == "agent_codex")
+        #expect(await until { first.store.info?.id == "conv_ops" })
         let epoch = feed.sessionEpoch
         let firstBackend = ObjectIdentifier(first.backend)
         let firstStore = ObjectIdentifier(first.store)
