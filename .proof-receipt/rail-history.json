@@ -1,0 +1,28 @@
+{
+  "fakeHarness": {"id": "claude"},
+  "steps": [
+    {
+      "chat": {
+        "prompt": "Reply with exactly one word: HISTORYREADY",
+        "expect": "HISTORYREADY",
+        "harness": "claude",
+        "history": 24,
+        "show": true,
+        "timeout": 120
+      },
+      "name": "Open a chat with staged history",
+      "record": true
+    },
+    {"wait": 2, "name": "Let the staged history settle"},
+    {"shot": "history-loaded", "with": ["HISTORYREADY"]},
+    {"action": "agentPaneReload", "name": "Reload the pane into pending history"},
+    {"shot": "history-pending", "with": ["HISTORYREADY"]},
+    {"wait": 0.2, "name": "Capture while history rows are pending"},
+    {"shot": "history-pending-later", "with": ["HISTORYREADY"]},
+    {"wait": 3, "name": "Let history finish loading"},
+    {"shot": "history-settled", "with": ["HISTORYREADY"]}
+  ],
+  "cleanup": [
+    {"action": "closeTab", "name": "Close the chat"}
+  ]
+}
