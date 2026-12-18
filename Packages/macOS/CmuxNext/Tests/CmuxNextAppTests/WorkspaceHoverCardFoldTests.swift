@@ -256,7 +256,7 @@ import Testing
         parent.orderFrontRegardless()
         let facts: [WorkspaceHoverCardContent.Fact] = [
             .init(icon: .folder, text: "~/Projects/cmux/feat-cmux-next-nightlies", kind: "folder"),
-            .init(icon: .branch, text: "feat-cmux-next · 12 commits ahead", kind: "branch"),
+            .init(icon: .terminal, text: "feat-cmux-next · 12 commits ahead", kind: "branch"),
             .init(icon: .agentChat, text: "Model: claude-opus-4-6 · Context: 148k / 200k", kind: "model"),
             .init(icon: .agentChat, text: "3 subagents running · cleanup-nightlies, verify-ci, prune-dmg", kind: "work"),
             .init(icon: .agentChat, text: "Inspecting nightly artifacts and cleaning stale builds across the fleet", kind: "reply", isPreview: true),
@@ -269,12 +269,12 @@ import Testing
         let content = WorkspaceHoverCardContent(
             title: "Clean Up Feat-Cmux-Next Nightlies",
             icon: .agentChat,
-            activity: .working,
-            activitySince: WorkspaceHoverCardFixture.ago(4),
-            stats: "Prompts: 14 · Worked 28m",
             age: "4m",
             facts: facts,
-            timeline: timeline
+            activity: .working,
+            activitySince: WorkspaceHoverCardFixture.ago(4),
+            timeline: timeline,
+            stats: "Prompts: 14 · Worked 28m"
         )
         let card = WorkspaceHoverCardView()
         card.configure(content, now: WorkspaceHoverCardFixture.now)
