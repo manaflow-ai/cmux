@@ -1536,6 +1536,9 @@ struct WorkspacesToolbar: View, Equatable {
         let host = host
         Color.clear
             .accessibilityHidden(true)
+            #if DEBUG
+            .onAppear { NewWorkspaceMenuProbe.layers["toolbar.appear", default: 0] += 1 }
+            #endif
             .toolbar {
                 // Each item an Equatable view: SwiftUI re-hosts every bar item when
                 // any preference of the screen changes (each list update), and an
@@ -2434,7 +2437,10 @@ struct NewWorkspaceButton: View, Equatable {
     /// with one half sliding up"). So the menu keeps the order it was built with until its folders,
     /// or anything else in it, change. The tap's folder (the hint's words) is read again at the tap.
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.target == b.target && a.showsMacPicker == b.showsMacPicker && a.sameNames == b.sameNames
+        #if DEBUG
+        MainActor.assumeIsolated { NewWorkspaceMenuProbe.layers["eq.button", default: 0] += 1 }
+        #endif
+        return a.target == b.target && a.showsMacPicker == b.showsMacPicker && a.sameNames == b.sameNames
             && Set(a.recents) == Set(b.recents) && a.recents.count == b.recents.count
             && a.tap?.start == b.tap?.start && a.options == b.options && a.macs == b.macs && a.canNewGroup == b.canNewGroup
             && a.agentDestinations.map(\.menuKey) == b.agentDestinations.map(\.menuKey) && a.browsesFolders == b.browsesFolders
@@ -2466,6 +2472,9 @@ struct NewWorkspaceButton: View, Equatable {
                     create(current.start, current.directory)
                 }
                 .accessibilityIdentifier("workspaces.new")
+                #if DEBUG
+                .onAppear { NewWorkspaceMenuProbe.layers["button.appear", default: 0] += 1 }
+                #endif
                 .accessibilityHint(
                     tap?.opensAgentChat == true
                         ? "Creates a workspace with an agent chat in \(Self.folderName(tap?.directory ?? "")) on \(displayName(mac))"
@@ -2568,7 +2577,10 @@ struct NewWorkspaceMenuItems: View, Equatable {
     let actions: NewWorkspaceMenuActions
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.target == b.target && a.options == b.options && a.showsMacPicker == b.showsMacPicker && a.sameNames == b.sameNames
+        #if DEBUG
+        MainActor.assumeIsolated { NewWorkspaceMenuProbe.layers["eq.items", default: 0] += 1 }
+        #endif
+        return a.target == b.target && a.options == b.options && a.showsMacPicker == b.showsMacPicker && a.sameNames == b.sameNames
             && Set(a.recents) == Set(b.recents) && a.recents.count == b.recents.count && a.macs == b.macs
             && a.canNewGroup == b.canNewGroup && a.agentDestinations.map(\.menuKey) == b.agentDestinations.map(\.menuKey)
             && a.browsesFolders == b.browsesFolders
