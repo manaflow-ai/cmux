@@ -1292,25 +1292,16 @@ impl Hub {
         if stopped.is_some() {
             return;
         }
-        if let Some(roots) = self.read_prompt_stops_after(session, after, point_stops) {
-            *stopped = Some(roots);
-        }
-    }
-
-    /// Pure scan of `prompt_stop_requested` records past `after`, starting from `point_stops`.
-    pub(super) fn read_prompt_stops_after(
-        &self,
-        session: &Session,
-        after: u64,
-        point_stops: Option<&[String]>,
-    ) -> Option<HashSet<String>> {
         // A point that carries none (one saved before this) is read past: the whole log.
         let (after, mut roots) = match point_stops {
             Some(stops) => (after, stops.iter().cloned().collect::<HashSet<_>>()),
             None => (0, HashSet::new()),
         };
-        self.store
-            .scan_kinds_after(&session.id, after, &["prompt_stop_requested"], &mut |event| {
+        let read = self.store.scan_kinds_after(
+            &session.id,
+            after,
+            &["prompt_stop_requested"],
+            &mut |event| {
                 if event.dir == "mux"
                     && event.kind == "prompt_stop_requested"
                     && let Some(prompt) = event.msg.get("promptId").and_then(Value::as_str)
@@ -1318,9 +1309,11 @@ impl Hub {
                     roots.insert(prompt.to_owned());
                 }
                 true
-            })
-            .ok()?;
-        Some(roots)
+            },
+        );
+        if read.is_ok() {
+            *stopped = Some(roots);
+        }
     }
 
     /// The chat's stop records as a restore point carries them, sorted; none while unread.
