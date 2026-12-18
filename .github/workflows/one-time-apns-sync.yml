@@ -80,12 +80,20 @@ jobs:
           const fs = require('fs')
           const path = require('path')
           const envs = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')).envs ?? []
-          const valueFor = (key) => {
-            const hit = envs.find((e) => e.key === key && (e.target ?? []).includes('production') && typeof e.value === 'string' && e.value.length > 0)
-            if (!hit) throw new Error(`missing production Vercel variable ${key}`)
+          const metadata = envs
+            .filter((e) => typeof e.key === 'string' && e.key.toUpperCase().includes('APNS'))
+            .map((e) => ({ key: e.key, target: e.target ?? [], type: e.type ?? '', hasValue: typeof e.value === 'string' && e.value.length > 0 }))
+          console.log(JSON.stringify({ apnsVariables: metadata }))
+          const valueFor = (keys) => {
+            const hit = envs.find((e) => keys.includes(e.key) && (Array.isArray(e.target) ? e.target : [e.target]).includes('production') && typeof e.value === 'string' && e.value.length > 0)
+            if (!hit) throw new Error(`missing production Vercel variable ${keys.join(' or ')}`)
             return hit.value
           }
-          const values = { APNS_KEY_P8: valueFor('CMUX_APNS_KEY_P8'), APNS_KEY_ID: valueFor('CMUX_APNS_KEY_ID'), APNS_TEAM_ID: valueFor('CMUX_APNS_TEAM_ID') }
+          const values = {
+            APNS_KEY_P8: valueFor(['CMUX_APNS_KEY_P8', 'APNS_KEY_P8']),
+            APNS_KEY_ID: valueFor(['CMUX_APNS_KEY_ID', 'APNS_KEY_ID']),
+            APNS_TEAM_ID: valueFor(['CMUX_APNS_TEAM_ID', 'APNS_TEAM_ID'])
+          }
           if (!/^[-A-Za-z0-9_]{10,64}$/.test(values.APNS_KEY_ID)) throw new Error('unexpected APNS key id shape')
           if (values.APNS_TEAM_ID !== '7WLXT3NR37') throw new Error('unexpected APNS team id')
           if (!values.APNS_KEY_P8.includes('BEGIN PRIVATE KEY')) throw new Error('Vercel APNS key is not PKCS#8 PEM')
