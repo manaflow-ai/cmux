@@ -372,3 +372,32 @@ fn a_chat_with_a_held_pair_message_gets_a_point_that_carries_it() {
     assert_eq!(hub.pair_holds(), 1, "a load from the point lost the held message");
     assert!(store.from.lock().unwrap().contains(&point.seq), "{:?}", store.from.lock().unwrap());
 }
+
+#[test]
+fn turn_end_restore_point_advances_so_next_restart_skips_completed_turns() {
+    let store = PointStore::new(true);
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    for n in 1..=3 {
+        turn(&hub, &s, n);
+    }
+    let after_three = s.seq.load(Ordering::SeqCst);
+    assert!(hub.save_restore_point_now(&s), "quiet turn-end save should advance restore point");
+    let saved = hub.read_restore_point(&s).expect("restore point saved at turn end");
+    assert_eq!(saved.seq, after_three);
+
+    // Start a 4th turn and leave it open (simulating a daemon restart mid-turn).
+    hub.append(&s, "mux", "turn_started", json!({"turnId": "t4", "promptId": "p4"}));
+    assert!(!hub.save_restore_point_now(&s), "must not advance restore point past an open turn");
+
+    // Restart: the new daemon must start its scans from `after_three`, not seq 0.
+    store.from.lock().unwrap().clear();
+    let (restarted, rs) = store.start();
+    restarted.load_session_log(&rs);
+    let starts = store.from.lock().unwrap().clone();
+    assert!(!starts.is_empty());
+    assert!(
+        starts.iter().all(|&seq| seq >= after_three),
+        "restart scanned before turn-end restore point {after_three}: {starts:?}"
+    );
+}
