@@ -2770,7 +2770,7 @@ function shapeTurn(
   const answer = segments.find((segment) => segment.takeaway)?.takeaway;
   // The turn's one clock (`turnClock`): "Worked for" reads what "Working for" read, same start and end.
   // Timed work is read once: the clock reads its spans and the footer's Timeline draws them.
-  const timedWork = turnWork(body);
+  const timedWork = summary.untimed ? undefined : turnWork(body);
   const workedDurationMs = turnClock(user, body, live ? turnStartedAtMs : undefined, summary, timedWork).durationMs;
   // A tagged ask the answer ends on (nextStepAsk.ts) draws as a card under it, answerable until a
   // later prompt picks one of its answers or the person moves on past a later card
@@ -2964,7 +2964,7 @@ function shapeTurn(
     const durationMs =
       segments.length === 1
         ? workedDurationMs
-        : first && user.kind !== "user"
+        : summary.untimed || (first && user.kind !== "user")
           ? undefined
           : // The last fold ends at its own final answer: the turn's first one, before a steer, read
             // "Worked for 0s" under the steer (cmux#66217).
@@ -4630,6 +4630,7 @@ export function turnClock(
     return answer ? { start, durationMs: Math.max(0, answer.at - start), answered: true } : { start, answered: false };
   }
   const timed = summary.durationMs !== undefined;
+  if (summary.untimed && !timed) return { start, answered: false };
   // Unknown stays unknown: a turn whose prompt is in an older page, with no recorded start or answer,
   // starts at a row inside it, and the time since that row is too short.
   if (!(start === opened && timed) && user.kind !== "user" && recorded === undefined)

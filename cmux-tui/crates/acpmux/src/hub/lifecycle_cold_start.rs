@@ -697,7 +697,7 @@ impl Hub {
                             self.wake_marked(session, json!({"level": "exact"})),
                         );
                         if shows_replay && used_load {
-                            self.show_loaded(session);
+                            self.show_loaded(session).await;
                             session.terminal_ran.store(false, Ordering::SeqCst);
                         }
                         true

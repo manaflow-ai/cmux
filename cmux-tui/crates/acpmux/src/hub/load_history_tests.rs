@@ -178,17 +178,25 @@ fn hub() -> Arc<Hub> {
     }))
     .unwrap();
     store.save(&meta).unwrap();
-    Hub::new(cfg, store)
+    let hub = Hub::new(cfg, store);
+    let mut homes = crate::adopt::HarnessHomes::from_env();
+    homes.antigravity = std::path::PathBuf::from("/nonexistent/antigravity-test-store");
+    hub.set_harness_homes(homes);
+    hub
 }
 
 /// One load of `session` that replayed `records`: held as the tap holds them while the load
 /// runs, and shown as the load answers.
-fn load(hub: &Hub, session: &Arc<Session>, records: impl IntoIterator<Item = (String, Value)>) {
+async fn load(
+    hub: &Hub,
+    session: &Arc<Session>,
+    records: impl IntoIterator<Item = (String, Value)>,
+) {
     super::collect(session);
     for (kind, msg) in records {
         super::keep(session, &kind, &msg);
     }
-    hub.show_loaded(session);
+    hub.show_loaded(session).await;
 }
 
 /// The chat's log as `(dir, kind)`.
@@ -227,7 +235,7 @@ async fn an_adopted_chat_shows_what_its_agent_replayed_once() {
     let hub = hub();
     let session = hub.resolve("chat").unwrap();
     let replay = || [person("fix the build"), tool("t1", "completed"), agent("fixed")];
-    load(&hub, &session, replay());
+    load(&hub, &session, replay()).await;
     let pair = |dir: &str, kind: &str| (dir.to_owned(), kind.to_owned());
     let turn = [
         pair("mux", "turn_started"),
@@ -246,7 +254,7 @@ async fn an_adopted_chat_shows_what_its_agent_replayed_once() {
     assert_eq!(meta.title.as_deref(), Some("fix the build"));
     assert_eq!(meta.turn_count, 1);
     // The chat's next load replays the same past: it shows it already, and adds nothing.
-    load(&hub, &session, replay());
+    load(&hub, &session, replay()).await;
     assert_eq!(shown(&hub), turn);
 }
 
@@ -254,7 +262,7 @@ async fn an_adopted_chat_shows_what_its_agent_replayed_once() {
 async fn a_load_that_replayed_nothing_leaves_the_chat_as_it_is() {
     let hub = hub();
     let session = hub.resolve("chat").unwrap();
-    load(&hub, &session, []);
+    load(&hub, &session, []).await;
     assert!(shown(&hub).is_empty());
     assert_eq!(session.meta().turn_count, 0);
 }
@@ -325,7 +333,8 @@ async fn a_chat_back_from_a_terminal_shows_the_turns_the_terminal_ran_once() {
             tool("t9", "completed"),
             agent("two"),
         ],
-    );
+    )
+    .await;
     assert_eq!(prompts(&hub), ["first", "in the terminal"]);
     let events = hub.events("chat", 0, 10_000).unwrap();
     let tail: Vec<&str> =
@@ -344,7 +353,8 @@ async fn a_chat_back_from_a_terminal_shows_the_turns_the_terminal_ran_once() {
     assert_eq!(session.meta().turn_count, 1);
 
     // The next start of the chat, idle: its load replays the same turns, and adds none.
-    load(&hub, &session, [person("first"), agent("one"), person("in the terminal"), agent("two")]);
+    load(&hub, &session, [person("first"), agent("one"), person("in the terminal"), agent("two")])
+        .await;
     assert_eq!(prompts(&hub), ["first", "in the terminal"]);
     assert!(!hub.events("chat", 0, 10_000).unwrap().iter().any(|e| e.kind == "history_unplaced"));
 }
@@ -354,7 +364,7 @@ async fn a_replay_the_chat_cannot_be_placed_in_adds_nothing_and_says_so() {
     let hub = hub();
     let session = hub.resolve("chat").unwrap();
     hub.append(&session, "mux", "user_message", json!({"text": "first", "promptId": "p1"}));
-    load(&hub, &session, [person("a summary of the conversation"), agent("ok")]);
+    load(&hub, &session, [person("a summary of the conversation"), agent("ok")]).await;
     assert_eq!(prompts(&hub), ["first"]);
     let events = hub.events("chat", 0, 10_000).unwrap();
     let unplaced = events.iter().find(|e| e.kind == "history_unplaced").unwrap();
@@ -446,4 +456,363 @@ fn unsettled_indexed_matches_reference_across_edge_cases() {
     }
     let seq_turn = LoadedTurn { prompt: String::new(), updates: sequential };
     assert!(super::load_history::unsettled(&seq_turn).is_empty());
+}
+
+// ── Antigravity SQLite DB turn-timing recovery & untimed fallback tests ──
+
+fn encode_varint(mut val: u64, out: &mut Vec<u8>) {
+    loop {
+        let mut byte = (val & 0x7f) as u8;
+        val >>= 7;
+        if val != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if val == 0 {
+            break;
+        }
+    }
+}
+
+fn encode_bytes_field(field_num: u32, bytes: &[u8], out: &mut Vec<u8>) {
+    encode_varint(((field_num as u64) << 3) | 2, out);
+    encode_varint(bytes.len() as u64, out);
+    out.extend_from_slice(bytes);
+}
+
+fn encode_timestamp(ms: u64) -> Vec<u8> {
+    let secs = ms / 1_000;
+    let nanos = (ms % 1_000) * 1_000_000;
+    let mut out = Vec::new();
+    encode_varint((1 << 3) | 0, &mut out);
+    encode_varint(secs, &mut out);
+    if nanos > 0 {
+        encode_varint((2 << 3) | 0, &mut out);
+        encode_varint(nanos, &mut out);
+    }
+    out
+}
+
+fn encode_step_metadata(created_ms: Option<u64>, completed_ms: Option<u64>) -> Vec<u8> {
+    let mut out = Vec::new();
+    if let Some(c) = created_ms {
+        encode_bytes_field(1, &encode_timestamp(c), &mut out);
+    }
+    if let Some(d) = completed_ms {
+        encode_bytes_field(8, &encode_timestamp(d), &mut out);
+    }
+    out
+}
+
+fn encode_user_payload(prompt: &str) -> Vec<u8> {
+    let mut item = Vec::new();
+    encode_bytes_field(1, prompt.as_bytes(), &mut item);
+    let mut user_input = Vec::new();
+    encode_bytes_field(2, prompt.as_bytes(), &mut user_input);
+    encode_bytes_field(3, &item, &mut user_input);
+    let mut payload = Vec::new();
+    encode_bytes_field(19, &user_input, &mut payload);
+    payload
+}
+
+fn encode_tool_payload(call_id: &str) -> Vec<u8> {
+    let mut call = Vec::new();
+    encode_bytes_field(1, call_id.as_bytes(), &mut call);
+    let mut step_data = Vec::new();
+    encode_bytes_field(4, &call, &mut step_data);
+    let mut payload = Vec::new();
+    encode_bytes_field(5, &step_data, &mut payload);
+    payload
+}
+
+fn write_antigravity_db(
+    store_root: &std::path::Path,
+    conv_id: &str,
+    steps: &[(i64, i64, Option<Vec<u8>>, Option<Vec<u8>>)],
+) -> std::path::PathBuf {
+    let dir = store_root.join("conversations");
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join(format!("{conv_id}.db"));
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE steps (
+            idx INTEGER PRIMARY KEY,
+            step_type INTEGER NOT NULL DEFAULT 0,
+            status INTEGER NOT NULL DEFAULT 3,
+            metadata BLOB,
+            step_payload BLOB
+        );",
+    )
+    .unwrap();
+    for (idx, step_type, meta, payload) in steps {
+        conn.execute(
+            "INSERT INTO steps (idx, step_type, metadata, step_payload) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![idx, step_type, meta.as_deref(), payload.as_deref()],
+        )
+        .unwrap();
+    }
+    db_path
+}
+
+fn tool_update(id: &str, status: &str) -> (String, Value) {
+    replayed(json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": status}))
+}
+
+#[tokio::test]
+async fn adopted_antigravity_recovers_exact_turn_and_tool_durations_from_sqlite_db() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = 1_797_560_000_000u64;
+    // Turn 0: 37,000 ms total, with tool call `call_1` taking 4,200 ms.
+    // Turn 1: 12,500 ms total, 0 tool calls.
+    write_antigravity_db(
+        tmp.path(),
+        SID,
+        &[
+            (
+                0,
+                14,
+                Some(encode_step_metadata(Some(base), None)),
+                Some(encode_user_payload("diagnose the bug")),
+            ),
+            (1, 15, Some(encode_step_metadata(Some(base + 1_000), Some(base + 10_000))), None),
+            (
+                2,
+                132,
+                Some(encode_step_metadata(Some(base + 10_100), Some(base + 14_300))),
+                Some(encode_tool_payload("call_1")),
+            ),
+            (3, 15, Some(encode_step_metadata(Some(base + 14_400), Some(base + 37_000))), None),
+            (
+                4,
+                14,
+                Some(encode_step_metadata(Some(base + 50_000), None)),
+                Some(encode_user_payload("now summarize")),
+            ),
+            (5, 15, Some(encode_step_metadata(Some(base + 50_500), Some(base + 62_500))), None),
+        ],
+    );
+
+    let hub = hub();
+    let mut homes = hub.harness_homes();
+    homes.antigravity = tmp.path().to_path_buf();
+    hub.set_harness_homes(homes);
+    let session = hub.resolve("chat").unwrap();
+
+    load(
+        &hub,
+        &session,
+        [
+            person("diagnose the bug"),
+            tool("call_1", "in_progress"),
+            tool_update("call_1", "completed"),
+            agent("found it"),
+            person("now summarize"),
+            agent("done"),
+        ],
+    )
+    .await;
+
+    let events = hub.events("chat", 0, 10_000).unwrap();
+    let starts: Vec<_> = events.iter().filter(|e| e.kind == "turn_started").collect();
+    let ends: Vec<_> = events.iter().filter(|e| e.kind == "turn_end").collect();
+    let results: Vec<_> = events.iter().filter(|e| e.kind == "turn_result").collect();
+    assert_eq!(starts.len(), 2);
+    assert_eq!(ends.len(), 2);
+    assert_eq!(results.len(), 2);
+
+    // Turn 0: exact 37,000 ms duration, not untimed.
+    assert_eq!(starts[0].at, base);
+    assert_eq!(ends[0].at, base + 37_000);
+    assert_eq!(results[0].at, base + 37_000);
+    assert_eq!(results[0].at - starts[0].at, 37_000);
+    assert!(ends[0].msg.get("untimed").is_none());
+    assert!(results[0].msg.get("untimed").is_none());
+
+    // Tool call timestamps recovered from step_type=132 metadata.
+    let tc_start = events.iter().find(|e| e.kind == "tool_call").unwrap();
+    let tc_done = events.iter().find(|e| e.kind == "tool_call_update").unwrap();
+    assert_eq!(tc_start.at, base + 10_100);
+    assert_eq!(tc_done.at, base + 14_300);
+
+    // Turn 1: exact 12,500 ms duration.
+    assert_eq!(starts[1].at, base + 50_000);
+    assert_eq!(results[1].at, base + 62_500);
+    assert_eq!(results[1].at - starts[1].at, 12_500);
+    assert!(results[1].msg.get("untimed").is_none());
+}
+
+#[tokio::test]
+async fn antigravity_db_matching_handles_coalesced_prompts_repeated_prompts_and_promptless_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = 1_797_570_000_000u64;
+    write_antigravity_db(
+        tmp.path(),
+        SID,
+        &[
+            // Prompt-less opening turn (e.g. system step_type=101 + planner step_type=15): 5s.
+            (0, 101, Some(encode_step_metadata(Some(base), Some(base + 1))), None),
+            (1, 15, Some(encode_step_metadata(Some(base + 100), Some(base + 5_000))), None),
+            // Anchor turn 1 with unique tool call: 20s.
+            (
+                2,
+                14,
+                Some(encode_step_metadata(Some(base + 10_000), None)),
+                Some(encode_user_payload("step one")),
+            ),
+            (
+                3,
+                132,
+                Some(encode_step_metadata(Some(base + 11_000), Some(base + 15_000))),
+                Some(encode_tool_payload("call_a")),
+            ),
+            (4, 15, Some(encode_step_metadata(Some(base + 15_100), Some(base + 30_000))), None),
+            // Back-to-back USER_INPUT steps coalesced into one turn (like consecutive user_message_chunk): 8s.
+            (
+                5,
+                14,
+                Some(encode_step_metadata(Some(base + 40_000), None)),
+                Some(encode_user_payload("part a")),
+            ),
+            (
+                6,
+                14,
+                Some(encode_step_metadata(Some(base + 40_500), None)),
+                Some(encode_user_payload("part b")),
+            ),
+            (7, 15, Some(encode_step_metadata(Some(base + 41_000), Some(base + 48_000))), None),
+            // Repeated 0-tool prompt "continue" #1: 9s.
+            (
+                8,
+                14,
+                Some(encode_step_metadata(Some(base + 60_000), None)),
+                Some(encode_user_payload("continue")),
+            ),
+            (9, 15, Some(encode_step_metadata(Some(base + 61_000), Some(base + 69_000))), None),
+            // Anchor turn with unique tool call: 15s.
+            (
+                10,
+                14,
+                Some(encode_step_metadata(Some(base + 80_000), None)),
+                Some(encode_user_payload("check")),
+            ),
+            (
+                11,
+                132,
+                Some(encode_step_metadata(Some(base + 82_000), Some(base + 88_000))),
+                Some(encode_tool_payload("call_b")),
+            ),
+            (12, 15, Some(encode_step_metadata(Some(base + 88_500), Some(base + 95_000))), None),
+            // Repeated 0-tool prompt "continue" #2 (tail): 11s.
+            (
+                13,
+                14,
+                Some(encode_step_metadata(Some(base + 100_000), None)),
+                Some(encode_user_payload("continue")),
+            ),
+            (14, 15, Some(encode_step_metadata(Some(base + 101_000), Some(base + 111_000))), None),
+        ],
+    );
+
+    let hub = hub();
+    let mut homes = hub.harness_homes();
+    homes.antigravity = tmp.path().to_path_buf();
+    hub.set_harness_homes(homes);
+    let session = hub.resolve("chat").unwrap();
+
+    load(
+        &hub,
+        &session,
+        [
+            agent("initial summary"),
+            person("step one"),
+            tool("call_a", "completed"),
+            agent("ok1"),
+            person("part a "),
+            person("part b"),
+            agent("ok2"),
+            person("continue"),
+            agent("ok3"),
+            person("check"),
+            tool("call_b", "completed"),
+            agent("ok4"),
+            person("continue"),
+            agent("ok5"),
+        ],
+    )
+    .await;
+
+    let events = hub.events("chat", 0, 10_000).unwrap();
+    let durations: Vec<u64> = events
+        .iter()
+        .filter(|e| e.kind == "turn_started")
+        .zip(events.iter().filter(|e| e.kind == "turn_result"))
+        .map(|(s, e)| e.at - s.at)
+        .collect();
+    assert_eq!(durations, [5_000, 20_000, 8_000, 9_000, 15_000, 11_000]);
+}
+
+#[tokio::test]
+async fn missing_corrupt_or_wal_without_shm_db_falls_back_gracefully_as_untimed() {
+    // 1. Missing DB (hub() points at /nonexistent).
+    let hub1 = hub();
+    let s1 = hub1.resolve("chat").unwrap();
+    load(&hub1, &s1, [person("hi"), agent("hello")]).await;
+    let ev1 = hub1.events("chat", 0, 10_000).unwrap();
+    let end1 = ev1.iter().find(|e| e.kind == "turn_end").unwrap();
+    let res1 = ev1.iter().find(|e| e.kind == "turn_result").unwrap();
+    assert_eq!(end1.msg["untimed"], json!(true));
+    assert_eq!(res1.msg["untimed"], json!(true));
+
+    // 2. Corrupt non-SQLite file.
+    let tmp = tempfile::tempdir().unwrap();
+    let conv_dir = tmp.path().join("conversations");
+    std::fs::create_dir_all(&conv_dir).unwrap();
+    std::fs::write(conv_dir.join(format!("{SID}.db")), b"not a sqlite database").unwrap();
+    let hub2 = hub();
+    let mut homes = hub2.harness_homes();
+    homes.antigravity = tmp.path().to_path_buf();
+    hub2.set_harness_homes(homes);
+    let s2 = hub2.resolve("chat").unwrap();
+    load(&hub2, &s2, [person("hi"), agent("hello")]).await;
+    let ev2 = hub2.events("chat", 0, 10_000).unwrap();
+    assert_eq!(ev2.iter().find(|e| e.kind == "turn_result").unwrap().msg["untimed"], json!(true));
+
+    // 3. Valid SQLite DB with malformed protobuf metadata -> untimed, no panic.
+    let tmp3 = tempfile::tempdir().unwrap();
+    write_antigravity_db(
+        tmp3.path(),
+        SID,
+        &[(0, 14, Some(vec![0xff, 0xff, 0xff, 0xff, 0xff, 0xff]), Some(encode_user_payload("hi")))],
+    );
+    let hub3 = hub();
+    let mut homes = hub3.harness_homes();
+    homes.antigravity = tmp3.path().to_path_buf();
+    hub3.set_harness_homes(homes);
+    let s3 = hub3.resolve("chat").unwrap();
+    load(&hub3, &s3, [person("hi"), agent("hello")]).await;
+    let ev3 = hub3.events("chat", 0, 10_000).unwrap();
+    assert_eq!(ev3.iter().find(|e| e.kind == "turn_result").unwrap().msg["untimed"], json!(true));
+
+    // 4. WAL without -shm: refused without creating -shm, falls back cleanly as untimed.
+    let tmp4 = tempfile::tempdir().unwrap();
+    let db4 = write_antigravity_db(
+        tmp4.path(),
+        SID,
+        &[(
+            0,
+            14,
+            Some(encode_step_metadata(Some(1_797_560_000_000), None)),
+            Some(encode_user_payload("hi")),
+        )],
+    );
+    std::fs::write(format!("{}-wal", db4.display()), b"").unwrap();
+    let hub4 = hub();
+    let mut homes = hub4.harness_homes();
+    homes.antigravity = tmp4.path().to_path_buf();
+    hub4.set_harness_homes(homes);
+    let s4 = hub4.resolve("chat").unwrap();
+    load(&hub4, &s4, [person("hi"), agent("hello")]).await;
+    assert!(!std::path::PathBuf::from(format!("{}-shm", db4.display())).exists());
+    let ev4 = hub4.events("chat", 0, 10_000).unwrap();
+    assert_eq!(ev4.iter().find(|e| e.kind == "turn_result").unwrap().msg["untimed"], json!(true));
 }

@@ -11457,16 +11457,18 @@ export class AcpmuxDirectClient {
         // the turn as its result will, under the summary the result fills in.
         const endTurnId =
           event.kind === "turn_end" && typeof msg.turnId === "string" && msg.turnId ? msg.turnId : undefined;
+        const untimed = msg.untimed === true;
         if (endTurnId !== undefined && this.interrupting === undefined && !this.rows.has(`summary-${endTurnId}`)) {
           const ending = `summary-${endTurnId}`;
+          const totals = this.turnTotals(event.at, endedTurnStartedAt);
           this.rows.set(ending, {
             id: ending,
             version: 1,
             at: event.at,
             kind: "turnSummary",
-            ...(turnStartedAtMs !== undefined && { turnStartedAtMs }),
+            ...(turnStartedAtMs !== undefined && !untimed && { turnStartedAtMs }),
             turnId: endTurnId,
-            ...this.turnTotals(event.at, endedTurnStartedAt),
+            ...(untimed ? { toolCount: totals.toolCount, untimed: true as const } : totals),
             status: msg.stopReason === "cancelled" ? "cancelled" : "completed",
           });
         }
@@ -11479,18 +11481,19 @@ export class AcpmuxDirectClient {
           );
           if (seqs.length > 0) this.hideErrorChunks(seqs);
         }
-        if (event.kind === "turn_result")
+        if (event.kind === "turn_result") {
+          const totals = this.turnTotals(event.at, resultStartedAtMs);
           this.rows.set(summaryId, {
             id: summaryId,
             version: (endDrawn?.version ?? 0) + 1,
             at: event.at,
             kind: "turnSummary",
-            ...(resultStartedAtMs !== undefined && { turnStartedAtMs: resultStartedAtMs }),
+            ...(resultStartedAtMs !== undefined && !untimed && { turnStartedAtMs: resultStartedAtMs }),
             // A turn paged in from the transcript (`fetchNativeOlder`) is in no log: nothing forks or edits
             // through it (acpmux forks only through a logged record, `fork_through.rs`).
             ...(event.seq >= 1 ? { seq: event.seq } : {}),
             ...(turnId ? { turnId } : {}),
-            ...this.turnTotals(event.at, endedTurnStartedAt),
+            ...(untimed ? { toolCount: totals.toolCount, untimed: true as const } : totals),
             ...(event.kind === "turn_result" && resultTokens ? { tokens: resultTokens } : {}),
             status,
             ...(continued ? { continued } : {}),
@@ -11512,6 +11515,7 @@ export class AcpmuxDirectClient {
                 ? { stopCause: "stalled" }
                 : {}),
           });
+        }
         if (event.kind === "turn_result") this.deferLateSteers(turnId, status);
         this.streamingAssistant = undefined;
         this.streamingAssistantMessageId = undefined;
@@ -12073,7 +12077,7 @@ export class AcpmuxDirectClient {
         calls += row.toolCount ?? 0;
       } else if (row.kind === "turnSummary") {
         if (from !== undefined) {
-          const durationMs = row.durationMs ?? Math.max(0, row.at - from);
+          const durationMs = row.untimed ? undefined : (row.durationMs ?? Math.max(0, row.at - from));
           if (durationMs !== row.durationMs || calls !== row.toolCount)
             this.rows.set(row.id, { ...row, version: row.version + 1, durationMs, toolCount: calls });
         }

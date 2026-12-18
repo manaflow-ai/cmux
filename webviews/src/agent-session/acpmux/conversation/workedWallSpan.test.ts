@@ -103,3 +103,48 @@ test("a turn with no timed work keeps the harness's own measure", () => {
   expect(turnWork(body)).toBeUndefined();
   expect(turnClock(user!, body, undefined, body.at(-1)).durationMs).toBe(3_000);
 });
+
+test("an untimed replayed turn omits bogus 0s duration and waterfall spans", () => {
+  const rows: AcpmuxRow[] = [
+    row("prompt", 10_000, "user", { text: "Adopt me" }),
+    row("act", 10_002, "activity", { items: [call("one", 10_002, 10_003), call("two", 10_003, 10_004)] }),
+    row("answer", 10_005, "assistant", { text: "Adopted.", assistantPhase: "final_answer" }),
+    row("summary", 10_006, "turnSummary", {
+      status: "completed",
+      toolCount: 2,
+      untimed: true,
+    }),
+  ];
+  const [user, ...body] = rows;
+  const summary = body.at(-1)!;
+  expect(turnClock(user!, body, undefined, summary).durationMs).toBeUndefined();
+  const view = turnView(rows, new Set(), { agentFamily: "antigravity" });
+  const worked = view.find((entry) => entry.kind === WORKED);
+  const footer = view.find((entry) => entry.kind === "turnSummary");
+  expect(worked).toBeDefined();
+  expect(worked!.durationMs).toBeUndefined();
+  expect(workedLabel(t, worked!)).toBe("2 tool calls");
+  expect(workedLabel(t, worked!)).not.toContain("0s");
+  expect(footer?.turnWork).toBeUndefined();
+});
+
+test("an adopted Antigravity turn with recovered DB timestamps shows its real duration", () => {
+  const rows: AcpmuxRow[] = [
+    row("prompt", 1_797_560_000_000, "user", { text: "Diagnose the bug" }),
+    row("act", 1_797_560_010_100, "activity", {
+      items: [call("call_1", 1_797_560_010_100, 1_797_560_014_300)],
+    }),
+    row("answer", 1_797_560_037_000, "assistant", { text: "Found it.", assistantPhase: "final_answer" }),
+    row("summary", 1_797_560_037_000, "turnSummary", {
+      status: "completed",
+      toolCount: 1,
+      durationMs: 37_000,
+      turnStartedAtMs: 1_797_560_000_000,
+    }),
+  ];
+  const view = turnView(rows, new Set(), { agentFamily: "antigravity" });
+  const worked = view.find((entry) => entry.kind === WORKED);
+  expect(worked).toBeDefined();
+  expect(worked!.durationMs).toBe(37_000);
+  expect(workedLabel(t, worked!)).toStartWith("Worked for 37s");
+});

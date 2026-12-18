@@ -817,7 +817,7 @@ export type AcpmuxRow = {
   /// Codex-style live line (conversation/turns.ts `codexLiveTurn`, Thinking.tsx): start of the call in
   /// flight on this computer's clock; whether `doing` is a raw command ("Running <command>", or
   /// "Running a command" if empty); `doingDraft`: shell call with no command yet ("Writing a command");
-  /// `untimed`: no time beside "Thinking" (older layout, where "Working for" timed the turn); and the
+  /// `untimed`: no time beside "Thinking" (older layout, where "Working for" timed the turn), or on a replayed `turnSummary` whose harness gave no timestamps (`load_history.rs`); and the
   /// streaming text it waits behind, by id and version, while it moves.
   doingAt?: number;
   doingShell?: boolean;
