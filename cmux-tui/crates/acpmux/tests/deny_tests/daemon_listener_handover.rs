@@ -160,6 +160,7 @@ fn a_take_over_refuses_no_connect_and_drops_no_request() {
         .collect();
 
     let mut swaps = Vec::new();
+    let mut peers = Vec::new();
     for round in 0..TAKE_OVERS {
         std::thread::sleep(Duration::from_millis(300));
         let began = Instant::now();
@@ -181,6 +182,11 @@ fn a_take_over_refuses_no_connect_and_drops_no_request() {
         swaps.push(began.elapsed());
         let gone = exited_within(&mut current, Duration::from_secs(30));
         assert!(gone.is_some_and(|s| s.success()), "round {round}: old daemon: {gone:?}");
+        // Chief checks the kernel's peer PID on a fresh connection before it sends any
+        // request. A status reply from the new process alone cannot prove it can reconnect.
+        let peer = UnixStream::connect(&socket)
+            .and_then(|s| cmux_link::caller::peer_pid(std::os::fd::AsRawFd::as_raw_fd(&s)));
+        peers.push((next.id(), peer));
         current = next;
     }
     std::thread::sleep(Duration::from_millis(300));
@@ -206,4 +212,10 @@ fn a_take_over_refuses_no_connect_and_drops_no_request() {
     let errors = errors.lock().unwrap();
     assert_eq!(t(&tally.refused), 0, "refused connects: {:?}", &errors[..errors.len().min(10)]);
     assert_eq!(t(&tally.dropped), 0, "dropped requests: {:?}", &errors[..errors.len().min(10)]);
+    for (serving, peer) in peers {
+        let peer = peer.unwrap();
+        if cfg!(any(target_os = "linux", target_os = "android", target_vendor = "apple")) {
+            assert_eq!(peer, Some(serving), "a fresh connection must identify the new daemon");
+        }
+    }
 }
