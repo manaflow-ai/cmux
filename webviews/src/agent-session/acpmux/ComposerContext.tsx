@@ -410,21 +410,12 @@ export function ComposerContext({
     if (!newChat) return listed;
     const detail = t(CONTEXT_LABELS.cloud);
     // A cmux Cloud classic VM runs no chat: its row lists its own actions (Move to cmux Cloud, Open terminal, Resume).
-    return withCloudMachines(listed, shownMachines, peers, computerId(summaryPlace)).map((row) =>
-      isCloudMachineRow(row)
-        ? {
-            ...row,
-            detail,
-            ...(row.cloudMachine.classic
-              ? {
-                  actions: classicRowActions(row.cloudMachine, classicMove, t, (kind, machine) =>
-                    classicRun.current(kind, machine),
-                  ),
-                }
-              : {}),
-          }
-        : row,
-    );
+    // Classic cmux Cloud VMs are sidebar machines, never chat destinations.
+    // Keep them out of the composer entirely so a chat cannot silently fall back
+    // to This Mac when the legacy VM has no chat runtime.
+    return withCloudMachines(listed, shownMachines, peers, computerId(summaryPlace))
+      .filter((row) => !isCloudMachineRow(row) || !row.cloudMachine.classic)
+      .map((row) => (isCloudMachineRow(row) ? { ...row, detail } : row));
   }, [
     summaryPlace,
     sessions,
