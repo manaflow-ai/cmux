@@ -545,9 +545,19 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// A leaving row's copy's layer is named this and the row's id (the bench reads where each is drawn).
     static let leavingCopyName = "live.copy."
     /// Copies of leaving rows still in the list, and when each one's animation ends (each goes then).
-    private var leavingCopies: [(view: UIView, ends: CFTimeInterval)] = []
+    private var leavingCopies: [(view: UIView, ends: CFTimeInterval, id: String, gone: Bool)] = []
+    /// How far `restore` has moved the copies with the offset, in all (`CopyCarry` reads the part since it began).
+    private var copyOffsetCarried: CGFloat = 0
+    /// `restore` calls inside one another (a layout pass of the outer one can run another): the outermost moves the copies.
+    private var restoreDepth = 0
+    /// Times a row's cell took over from its copy as the list brought the row back on screen (tests).
+    private(set) var copyTakeovers = 0
+    /// Rows off screen given their new height as their value changed (`presizeChanged`; tests).
+    private(set) var presizedChangedCount = 0
     /// Copies of leaving rows still in the list (tests).
     var leavingCopiesShown: Int { leavingCopies.count }
+    /// While `applyInScreenSpace` runs.
+    private var inLiveApply = false
     /// Where each copy still in the list is laid out, in the list's content (tests).
     var leavingCopyFrames: [CGRect] { leavingCopies.map(\.view.frame) }
     /// Times a copy was moved with the offset that keeps the row being read in place (tests).
@@ -1441,6 +1451,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                                     travelled: Set<String>, redraw: [String] = []) {
         guard let dataSource, let collectionView else { return }
         sweepLeavingCopies()
+        let carry = beginCopyCarry()
+        inLiveApply = true
+        defer { inLiveApply = false }
         let old = dataSource.snapshot()
         let offsetBefore = collectionView.contentOffset.y
         // The rows on screen, top first, and where each is laid out on screen.
@@ -1507,6 +1520,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         UIView.performWithoutAnimation {
             Self.timed("ws.ls.apply") { dataSource.apply(snapshot, animatingDifferences: false) }
             redrawShown(redraw)
+            _ = presizeChanged(redraw)
             if let anchor { Self.timed("ws.ls.restore") { restore(anchor, excluding: travelled) } }
             Self.timed("ws.ls.layout") { collectionView.layoutIfNeeded() }
         }
@@ -1551,7 +1565,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             after.append((id, cell, before[id].map { $0 - (frame.minY - offsetAfter) }))
             if let was = heightBefore[id], abs(was - frame.height) > 0.5 { grew[id] = was - frame.height }
         }
+        endCopyCarry(carry, rows: after.compactMap { row in row.delta.flatMap { delta in before[row.id].map { (was: $0, delta: delta) } } })
         for (index, row) in after.enumerated() {
+            if row.delta == nil, takeOverFromCopy(row.id, cell: row.cell, top: row.cell.frame.minY) { continue }
             if let delta = row.delta {
                 // The layer's centre moves by the change of top and half the change of height
                 // (`animateGeometry`).
@@ -1608,7 +1624,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             #if DEBUG
             ListApplyProbe.shared.onLeaving?("workspaces", id)
             #endif
-            leavingCopies.append((copy, CACurrentMediaTime() + Self.structureDuration))
+            leavingCopies.append((copy, CACurrentMediaTime() + Self.structureDuration, id, gone))
             // A backstop for the completion below (a copy left in the list would show a row as it
             // was): a run-loop timer in the common modes, not the main dispatch queue, as `watchForRest`.
             let sweep = Timer(timeInterval: Self.structureDuration + 0.05, repeats: false) { [weak self] _ in
@@ -1729,7 +1745,77 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         UIView.performWithoutAnimation {
             for copy in leavingCopies { copy.view.center.y += delta }
         }
+        copyOffsetCarried += delta
         leavingCopiesMoved += leavingCopies.count
+    }
+
+    /// The copies in the list before a change, and where each sat on screen (`beginCopyCarry`).
+    private struct CopyCarry {
+        var offset: CGFloat
+        var carried: CGFloat
+        var tops: [(view: UIView, top: CGFloat)]
+    }
+
+    private func beginCopyCarry() -> CopyCarry? {
+        guard let collectionView, !leavingCopies.isEmpty else { return nil }
+        let offset = collectionView.contentOffset.y
+        return CopyCarry(offset: offset, carried: copyOffsetCarried, tops: leavingCopies.map { (view: $0.view, top: $0.view.frame.minY - offset) })
+    }
+
+    /// A copy still drawing its row out goes with the rows beside it through a later change: it
+    /// moves as the row just above it on screen moved (`rows`: where each row on screen before
+    /// and after was, and how far above its new place, as a row's slide), with the same slide. A
+    /// copy left where it was while the rows around it slid a line (a row above it grew, or lost
+    /// its status line) lay 9 pt over the row above it, or left 9 pt of nothing under that row
+    /// (the bench's overlaps and gaps, 2026-12-17). The offset's own move since `carry` that
+    /// `restore` did not already give the copies goes to them here too.
+    private func endCopyCarry(_ carry: CopyCarry?, rows: [(was: CGFloat, delta: CGFloat)]) {
+        guard let carry, let collectionView else { return }
+        let rest = (collectionView.contentOffset.y - carry.offset) - (copyOffsetCarried - carry.carried)
+        let rows = rows.sorted { $0.was < $1.was }
+        for (view, top) in carry.tops where view.superview != nil {
+            let delta = (rows.last(where: { $0.was <= top + 0.5 }) ?? rows.first)?.delta ?? 0
+            if abs(rest - delta) > 0.01 { UIView.performWithoutAnimation { view.center.y += rest - delta } }
+            if abs(delta) > 0.5 { slide(view.layer, from: delta, why: "copy", counted: false) }
+        }
+    }
+
+    /// The row `id` is on screen again while a copy still slides it out (pushed past an edge, then
+    /// brought back by the list's own motion or by a later change): its cell goes on from where
+    /// the copy is drawn, for the time the copy had left, and the copy goes. With both drawn, the
+    /// row showed twice, its cell at rest a row or two from where its copy still slid.
+    private func takeOverFromCopy(_ id: String, cell: UICollectionViewCell, top: CGFloat) -> Bool {
+        guard let index = leavingCopies.firstIndex(where: { $0.id == id && !$0.gone }) else { return false }
+        let copy = leavingCopies[index]
+        let left = copy.ends - CACurrentMediaTime()
+        let delta = (copy.view.layer.presentation() ?? copy.view.layer).frame.minY - top
+        removeLeavingCopy(copy.view)
+        copyTakeovers += 1
+        if left > 0.02, abs(delta) > 0.5 { slide(cell.layer, from: delta, why: "back", duration: left) }
+        return true
+    }
+
+    /// Rows off screen whose value changed take the height their new value has, when the list
+    /// knows it (`WorkspacesHeightCache`), as part of the change. Left at the old height, the row
+    /// was sized as it next came on screen: scrolling up, every row on screen moved by the
+    /// difference in that frame (9 pt, a status line, three frames in a fling on the bench,
+    /// 2026-12-17). Returns whether any height changed.
+    private func presizeChanged(_ ids: [String]) -> Bool {
+        guard let layout, let collectionView, let dataSource, !ids.isEmpty else { return false }
+        let size = heights.textSize
+        var batch: [(attributes: UICollectionViewLayoutAttributes, height: CGFloat)] = []
+        for id in ids {
+            guard let item = items[id], let indexPath = dataSource.indexPath(for: id),
+                  collectionView.cellForItem(at: indexPath) == nil,
+                  let attributes = layout.layoutAttributesForItem(at: indexPath),
+                  let height = heights.known(WorkspacesHeightCache.Key(id: id, item: item), width: attributes.size.width, size: size),
+                  abs(attributes.size.height - height) > 0.5 else { continue }
+            batch.append((attributes, height))
+        }
+        guard !batch.isEmpty else { return false }
+        let taken = layout.presize(batch)
+        presizedChangedCount += taken
+        return taken > 0
     }
 
     /// Takes a leaving row's copy out of the list once its animation ended.
@@ -1780,16 +1866,16 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     /// Draws `layer` `delta` pt below its place on screen, and slides it there. `why` ends the
     /// animation's key (`live.slide.N.why`), so the reader watch says which rule slid a row.
-    private func slide(_ layer: CALayer, from delta: CGFloat, why: String) {
+    private func slide(_ layer: CALayer, from delta: CGFloat, why: String, duration: CFTimeInterval? = nil, counted: Bool = true) {
         let move = CABasicAnimation(keyPath: "position.y")
         move.isAdditive = true
         move.fromValue = delta
         move.toValue = 0
-        move.duration = Self.structureDuration
+        move.duration = duration ?? Self.structureDuration
         move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         liveAnimationSerial += 1
         layer.add(move, forKey: WorkspacesListCell.liveAnimationPrefix + "slide.\(liveAnimationSerial).\(why)")
-        liveSlidRows += 1
+        if counted { liveSlidRows += 1 }
     }
 
     /// Fades `layer` in where it is, behind the rows that slide away from that place: a new row
@@ -2914,8 +3000,11 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // the rows below it (and, kept in place, the rows above the one being read), and each of
         // them slides to its new place on screen instead of jumping there (`animateGeometry`).
         let before = shownGeometry()
-        defer { animateGeometry(from: before) }
-        if redrawShown(ids), let anchor { restore(anchor, excluding: []) }
+        let carry = beginCopyCarry()
+        defer { animateGeometry(from: before, carry: carry) }
+        let redrawn = redrawShown(ids)
+        let presized = presizeChanged(ids)
+        if redrawn || presized, let anchor { restore(anchor, excluding: []) }
     }
 
     /// Gives each row of `ids` with a cell on screen its new value in that cell; returns whether
@@ -2957,16 +3046,19 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// structure's slides: a row that grew opens to its new height, and the rows it pushed slide
     /// down. Before, a status line coming to a row (a turn starting) moved every row below it by a
     /// line at once, and the row itself jumped to its new height.
-    private func animateGeometry(from before: [String: (top: CGFloat, height: CGFloat)]) {
+    private func animateGeometry(from before: [String: (top: CGFloat, height: CGFloat)], carry: CopyCarry? = nil) {
         guard !before.isEmpty, let collectionView, let dataSource, !UIAccessibility.isReduceMotionEnabled else { return }
         Self.timed("ws.geo.layout") { UIView.performWithoutAnimation { collectionView.layoutIfNeeded() } }
         let offset = collectionView.contentOffset.y
+        var rows: [(was: CGFloat, delta: CGFloat)] = []
+        defer { endCopyCarry(carry, rows: rows) }
         for indexPath in collectionView.indexPathsForVisibleItems {
             guard let id = dataSource.itemIdentifier(for: indexPath), let was = before[id],
                   let cell = collectionView.cellForItem(at: indexPath),
                   let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
             let moved = was.top - (frame.minY - offset)
             let grew = was.height - frame.height
+            rows.append((was: was.top, delta: moved))
             guard abs(moved) > 0.5 || abs(grew) > 0.5 else { continue }
             // The cell takes its laid-out frame first (UIKit may move it a pass later).
             UIView.performWithoutAnimation { cell.frame = frame }
@@ -3008,6 +3100,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         guard let cell = cell as? WorkspacesListCell, let id = dataSource?.itemIdentifier(for: indexPath) else { return }
         selfSized.insert(id)
+        // (A live apply hands its own rows over itself, after its layout pass.)
+        if !inLiveApply, !leavingCopies.isEmpty, let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame {
+            _ = takeOverFromCopy(id, cell: cell, top: frame.minY)
+        }
         if let last = shown[ObjectIdentifier(cell)], last.id == id, let item = items[id], Self.keepsCell(last.item, item) { return }
         configure(cell, id)
     }
@@ -3188,7 +3284,11 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         else { return }
         let (id, delta) = (kept.id, kept.delta)
         let offsetBefore = collectionView.contentOffset.y
-        defer { moveLeavingCopies(by: collectionView.contentOffset.y - offsetBefore) }
+        restoreDepth += 1
+        defer {
+            restoreDepth -= 1
+            if restoreDepth == 0 { moveLeavingCopies(by: collectionView.contentOffset.y - offsetBefore) }
+        }
         // Where the offset must be for the row to sit `delta` below it, within the list's scroll range.
         func target() -> CGFloat? {
             guard let indexPath = dataSource.indexPath(for: id),

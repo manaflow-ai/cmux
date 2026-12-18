@@ -105,6 +105,24 @@ import Testing
         #expect(copied.add(frame(rows([("a", 200), ("c", 320)]), leaving: ["b"], ghosts: [Ghost(id: "b", top: 260, height: 60)])).isEmpty)
     }
 
+    /// A scroll faster than a screen a frame (the system's scroll to the top of a long list): no
+    /// row is in both frames, and the offset says the list moved. Steady-545 read nine pops and
+    /// nine vanishes in that one frame (2026-12-17).
+    @Test func aScrollOfMoreThanAScreenAFrameIsNoPopOrVanish() {
+        var audit = ListMotionAudit()
+        var first = frame(rows([("a", 200), ("b", 260), ("c", 320)]))
+        first.offset = 9000
+        _ = audit.add(first)
+        var next = frame(rows([("x", 210), ("y", 270), ("z", 330)]))
+        next.offset = 8100
+        #expect(audit.add(next).isEmpty)
+        // The same rows replaced with the list where it was: every one pops or vanishes.
+        var still = ListMotionAudit()
+        _ = still.add(first)
+        next.offset = 9000
+        #expect(still.add(next).count == 6)
+    }
+
     // MARK: Copies of leaving rows, gaps
 
     typealias Ghost = ListMotionAudit.Ghost
@@ -211,6 +229,23 @@ import Testing
         _ = audit.add(at(still + [curved("m", model: 400, slides: [slide], drawn: 550)], time: 2.15))
         found = audit.add(at(still + [curved("m", model: 400, drawn: 400)], time: 2.166))
         #expect(found.contains { $0.kind == .snap && $0.id == "m" })
+    }
+
+    /// A scroll's step, and the list put elsewhere at once, read as the whole list's jump; rows
+    /// that slide to a new place read none.
+    @Test func theWholeListsJumpIsItsMoveAsDrawn() {
+        var audit = ListMotionAudit()
+        func list(_ shift: CGFloat, slide: Curve.Slide? = nil) -> [Row] {
+            (0..<6).map { curved("r\($0)", model: 100 + CGFloat($0) * 60 + shift, slides: slide.map { [$0] } ?? [], drawn: 0) }
+        }
+        _ = audit.add(at(list(0), time: 3))
+        _ = audit.add(at(list(-15), time: 3.016))
+        #expect(audit.wholeJump == -15)
+        _ = audit.add(at(list(46.3), time: 3.033))
+        #expect(audit.wholeJump == 61.3)
+        // Every row a line lower in the model, each sliding there from where it was: no jump.
+        _ = audit.add(at(list(107.6, slide: Curve.Slide(property: .place, from: -61.3, begin: nil, duration: 0.3)), time: 3.05))
+        #expect(abs(audit.wholeJump ?? 1) < 0.001)
     }
 
     /// A scroll moves every model top together: no row jumps against the others.

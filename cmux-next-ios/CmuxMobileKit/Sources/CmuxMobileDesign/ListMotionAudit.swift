@@ -177,10 +177,15 @@ public struct ListMotionAudit {
         /// Every cell the list draws this frame that is not one of `rows` (a cell UIKit still
         /// shows for a row it no longer lists as visible): top and height. For the gap check only.
         public var otherCover: [(top: CGFloat, height: CGFloat)]
+        /// The list's offset as drawn. Read only when no row is in this frame and the last one (a
+        /// scroll faster than a screen a frame, the system's scroll to the top of a long list):
+        /// then it says how far the list moved, and rows that far from an edge came or went past it.
+        public var offset: CGFloat?
 
         public init(rows: [Row], visibleTop: CGFloat, visibleBottom: CGFloat, leaving: Set<String> = [],
                     systemAnimation: Bool = false, judged: Bool = true, time: CFTimeInterval = 0,
-                    ghosts: [Ghost] = [], otherCover: [(top: CGFloat, height: CGFloat)] = []) {
+                    ghosts: [Ghost] = [], otherCover: [(top: CGFloat, height: CGFloat)] = [], offset: CGFloat? = nil) {
+            self.offset = offset
             self.ghosts = ghosts
             self.otherCover = otherCover
             self.rows = rows
@@ -235,7 +240,13 @@ public struct ListMotionAudit {
     private var last: [String: Row] = [:]
     private var lastRelative: [String: CGFloat] = [:]
     private var lastBand: (top: CGFloat, bottom: CGFloat)?
+    /// How far every row on screen jumped together in the last frame added, as drawn (the median
+    /// of the rows' jumps, each read from its exact `Curve`): a scroll's step, the list put
+    /// somewhere at once, or 0. Nil when the frame was not judged or a row's curve was not read.
+    /// A slide is no jump: rows that slide a line because a row came above them on screen read 0.
+    public private(set) var wholeJump: CGFloat?
     private var lastGhosts: [String: Ghost] = [:]
+    private var lastOffset: CGFloat?
     private var lastGhostRelative: [String: CGFloat] = [:]
     /// Copies already counted as over a row at rest: one finding a copy, not one a frame.
     private var overlapped: Set<String> = []
@@ -253,10 +264,12 @@ public struct ListMotionAudit {
                 return (row.id, row)
             }, uniquingKeysWith: { first, _ in first })
             lastBand = (frame.visibleTop, frame.visibleBottom)
+            lastOffset = frame.offset
             lastGhosts = Dictionary(frame.ghosts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             overlapped.formIntersection(lastGhosts.keys)
         }
         let widest = Self.widestGap(frame)
+        wholeJump = nil
         guard frame.judged, !last.isEmpty, let band = lastBand else {
             lastRelative = [:]
             lastGhostRelative = [:]
@@ -273,7 +286,8 @@ public struct ListMotionAudit {
         let still = common.filter { !$0.movesAnimated }
         let moves = (still.isEmpty ? common : still).map { $0.top - last[$0.id]!.top }
         let median = Self.median(moves) ?? 0
-        let reach = abs(median) + Self.edgeSlack
+        var reach = abs(median) + Self.edgeSlack
+        if common.isEmpty, let offset = frame.offset, let lastOffset { reach = max(reach, abs(offset - lastOffset) + Self.edgeSlack) }
         // With every row's curve read: how far each row's drawn top jumped between what its last
         // frame's model and animations draw now and what this frame's do, the whole list's jump
         // (a scroll, the reader kept in place) taken out. No step heuristics: a slide on any
@@ -287,6 +301,7 @@ public struct ListMotionAudit {
             }
         }
         let jumpMedian = Self.median(Array(jumps.values)) ?? 0
+        if exact { wholeJump = jumpMedian }
         var relative: [String: CGFloat] = [:]
         for row in common {
             let before = last[row.id]!

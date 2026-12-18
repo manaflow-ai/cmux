@@ -408,6 +408,9 @@ final class WorkspacesVolatilityRig: NSObject {
         var latencies: [Double] = []
         var parked = Drift()
         var scrolling = Drift()
+        /// The same, as drawn: every row on screen jumping together with no animation (`ListMotionAudit.wholeJump`).
+        var drawnParked = Drift()
+        var drawnScrolling = Drift()
         var structure = 0
         var structureAnimated = 0
         var structureUnanimated = 0
@@ -429,6 +432,7 @@ final class WorkspacesVolatilityRig: NSObject {
         var motionUnbegunRows = 0
         /// The first frames whose reader drifted: why the row moved (bench diagnosis).
         var driftExamples: [String] = []
+        var drawnExamples: [String] = []
         /// Screens of rows the list faded from one set to another (a tap on the status bar).
         var crossfades = 0
         /// Main-thread ms by named step of a list update (`ListApplyProbe.phase`: `ws.inbox`,
@@ -561,6 +565,9 @@ final class WorkspacesVolatilityRig: NSObject {
     }
 
     private var lastAnimatedStructure: CFTimeInterval = -.infinity
+    /// This frame's expected move of the rows on screen and whether the list was being moved
+    /// (`measureDrift`), for the drawn check in `measureMotion`; nil: not judged.
+    private var driftExpected: (CGFloat, Bool)?
     private var lastSystemAnimation: CFTimeInterval = -.infinity
     /// Rows drawn out by a copy since the last frame (`ListApplyProbe.onLeaving`).
     private var leavingSinceFrame: Set<String> = []
@@ -1005,9 +1012,21 @@ final class WorkspacesVolatilityRig: NSObject {
         let frame = ListMotionAudit.Frame(
             rows: rows, visibleTop: list.adjustedContentInset.top,
             visibleBottom: list.bounds.height - list.adjustedContentInset.bottom, leaving: leavingSinceFrame,
-            systemAnimation: now - lastSystemAnimation < 0.4, judged: judged, time: now, ghosts: ghosts, otherCover: otherCover)
+            systemAnimation: now - lastSystemAnimation < 0.4, judged: judged, time: now, ghosts: ghosts, otherCover: otherCover,
+            offset: listLayer.bounds.minY)
         leavingSinceFrame = []
         var findings = audit.add(frame)
+        // The viewport as drawn: how far every row jumped together, against how far the list was moved.
+        if judged, let (expected, scrolling) = driftExpected, let jump = audit.wholeJump {
+            let shift = Double(abs(jump - expected))
+            let note = shift > shiftBar ? String(format: "%@ drawn %.1fpt expected %.1f by %@", current?.name ?? "-", Double(jump),
+                                                      Double(expected), (ListApplyProbe.shared.applyPaths["workspaces"] ?? []).joined(separator: ";")) : nil
+            record { ledger in
+                if scrolling { ledger.drawnScrolling.add(shift) } else { ledger.drawnParked.add(shift) }
+                if let note, ledger.drawnExamples.count < 12 { ledger.drawnExamples.append(note) }
+            }
+        }
+        driftExpected = nil
         defer { ListApplyProbe.shared.applyPaths["workspaces"] = nil }
         guard !findings.isEmpty else { return }
         for index in findings.indices {
@@ -1143,6 +1162,7 @@ final class WorkspacesVolatilityRig: NSObject {
             if quiet > 2 { expected = 0 }
         }
         jumped = false
+        driftExpected = expected.map { ($0, scrolling) }
         lastTranslation = translation
         lastPanState = state
         lastInset = inset
@@ -1390,6 +1410,9 @@ final class WorkspacesVolatilityRig: NSObject {
             total.latencies += l.latencies
             total.parked.merge(l.parked)
             total.scrolling.merge(l.scrolling)
+            total.drawnParked.merge(l.drawnParked)
+            total.drawnScrolling.merge(l.drawnScrolling)
+            total.drawnExamples += l.drawnExamples.prefix(max(0, 12 - total.drawnExamples.count))
             total.structure += l.structure
             total.structureAnimated += l.structureAnimated
             total.structureUnanimated += l.structureUnanimated
@@ -1445,12 +1468,23 @@ final class WorkspacesVolatilityRig: NSObject {
             row("order accuracy: frames off the Mac's sidebar order", "0", t.orderFrames,
                 t.orderSamples > 0 ? t.orderFrames == 0 : nil),
             row("order accuracy: frames off while moving (held reorders)", "report", t.orderFramesMoving, nil),
-            row("viewport drift parked: frames over 0.5 pt", "0", t.parked.shifted, t.parked.samples > 0 ? t.parked.shifted == 0 : nil),
-            row("viewport drift parked: max pt", "0", round1(t.parked.max), t.parked.samples > 0 ? t.parked.max <= shiftBar : nil),
-            row("viewport drift scrolling: frames over 0.5 pt", "0", t.scrolling.shifted,
-                t.scrolling.samples > 0 ? t.scrolling.shifted == 0 : nil),
-            row("viewport drift scrolling: max pt", "0", round1(t.scrolling.max),
-                t.scrolling.samples > 0 ? t.scrolling.max <= shiftBar : nil),
+            // As drawn: every row on screen jumping together with no animation, against how far the
+            // list was moved. The gate. (Rows that slide a line because a row came above them on
+            // screen, or because the list's end came up under them, move with an animation: no jump.)
+            row("viewport jumps parked, as drawn: frames over 0.5 pt", "0", t.drawnParked.shifted,
+                t.drawnParked.samples > 0 ? t.drawnParked.shifted == 0 : nil),
+            row("viewport jumps parked, as drawn: max pt", "0", round1(t.drawnParked.max),
+                t.drawnParked.samples > 0 ? t.drawnParked.max <= shiftBar : nil),
+            row("viewport jumps scrolling, as drawn: frames over 0.5 pt", "0", t.drawnScrolling.shifted,
+                t.drawnScrolling.samples > 0 ? t.drawnScrolling.shifted == 0 : nil),
+            row("viewport jumps scrolling, as drawn: max pt", "0", round1(t.drawnScrolling.max),
+                t.drawnScrolling.samples > 0 ? t.drawnScrolling.max <= shiftBar : nil),
+            // In the layout: the row being read laid out elsewhere than the list was moved to,
+            // animated or not. Reported: an animated move of it is judged by the rows above.
+            row("layout shift of the row being read, parked: frames over 0.5 pt (animated or not)", "report", t.parked.shifted, nil),
+            row("layout shift of the row being read, parked: max pt (animated or not)", "report", round1(t.parked.max), nil),
+            row("layout shift of the row being read, scrolling: frames over 0.5 pt (animated or not)", "report", t.scrolling.shifted, nil),
+            row("layout shift of the row being read, scrolling: max pt (animated or not)", "report", round1(t.scrolling.max), nil),
             row("receive to display p50 ms", "next frame (<= \(round1(frameMs * 2)) ms)", round1(latency.p50),
                 latency.n > 0 ? latency.p50 <= frameMs * 2 + 0.5 : nil),
             row("receive to display p99 ms", "next frame (<= \(round1(frameMs * 2)) ms)", round1(latency.p99),
@@ -1497,7 +1531,8 @@ final class WorkspacesVolatilityRig: NSObject {
             "staleFrames": l.staleFrames, "staleRows": l.staleRows, "placeholderFrames": l.placeholderFrames,
             "order": ["samples": l.orderSamples, "offFrames": l.orderFrames, "offWhileMoving": l.orderFramesMoving],
             "latencyMs": ["n": latency.n, "p50": round1(latency.p50), "p99": round1(latency.p99), "max": round1(latency.max)],
-            "drift": ["parked": l.parked.json, "scrolling": l.scrolling.json, "examples": l.driftExamples],
+            "drift": ["parked": l.parked.json, "scrolling": l.scrolling.json, "examples": l.driftExamples,
+                      "drawnParked": l.drawnParked.json, "drawnScrolling": l.drawnScrolling.json, "drawnExamples": l.drawnExamples],
             "structure": ["shown": l.structure, "animated": l.structureAnimated, "unanimated": l.structureUnanimated,
                           "unanimatedWhileMoving": l.structureUnanimatedMoving, "reduceMotion": l.structureReduceMotion,
                           "pageMoves": l.structurePageMoves,
