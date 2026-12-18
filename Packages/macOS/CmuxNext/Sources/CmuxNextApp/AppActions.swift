@@ -84,7 +84,6 @@ enum AppActions {
         ScreenshotHandlers.bind(into: registry, context: context); laps.lap("ScreenshotHandlers.bind")
         DevToolsHandlers.bind(into: registry, context: context); laps.lap("DevToolsHandlers.bind")
         context.services.keyRouter.keyModes.bind(into: registry); laps.lap("context.services.keyRouter.keyModes.bind")
-        ChiefUsagePageTab.bind(into: registry, context: context); laps.lap("ChiefUsagePageTab.bind")
         ChiefViewsPageTab.bind(into: registry, context: context); laps.lap("ChiefViewsPageTab.bind")
         PhoneHandlers.bind(into: registry, context: context); laps.lap("PhoneHandlers.bind")
         BrowserHitHandlers.bind(into: registry, context: context); laps.lap("BrowserHitHandlers.bind")

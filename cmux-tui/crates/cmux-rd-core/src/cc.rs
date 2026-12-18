@@ -544,6 +544,17 @@ impl CongestionController {
         self.path
     }
 
+    /// The sender holds its rate under `limit_bps` for a reason of its own (what
+    /// the path was shown to carry): the target does not stand above it. A
+    /// target left far over what is sent reads the next queue as a quiet
+    /// screen's (`decrease`: no capacity measured, 15 % a cut) and takes
+    /// seconds to come down to the rate that filled it.
+    pub fn on_target_limit(&mut self, limit_bps: u64) {
+        if self.profile != EncodeProfile::Ultra {
+            self.target_bps = self.target_bps.min(limit_bps.max(self.config.min_bps));
+        }
+    }
+
     /// The throughput measured at the last overuse, smoothed (`None` until one).
     pub fn capacity_bps(&self) -> Option<u64> {
         self.capacity_bps.map(|c| c as u64)
