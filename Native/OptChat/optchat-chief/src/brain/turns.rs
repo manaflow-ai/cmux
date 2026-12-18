@@ -88,7 +88,7 @@ impl Brain {
         }
         // A late refusal belongs ahead of any newer messages. The Codex extension
         // answers separately from the original prompt, including at a turn boundary.
-        if self.steering.iter().any(|s| s.codex) {
+        if !self.steering.is_empty() {
             return;
         }
         // An adopted turn session still runs (an update relaunch): it ends

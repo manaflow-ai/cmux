@@ -3,8 +3,8 @@
 //! (`AgentPort::steer`, a steered `session/prompt` with `steerOnly`); Claude
 //! Code reads them at its next tool boundary, and the turn's one reply
 //! answers them too. Messages keep their arrival order. They are
-//! logged as `user` where they arrived: when Claude Code or Codex acknowledges
-//! them, or at once on a harness that only answers at the end of the turn.
+//! logged as `user` once the adapter acknowledges them. A successful write
+//! alone cannot distinguish a refusal from a delivered correction.
 //! A message too big to go in whole (over the view's
 //! budget, or over 20 images: the reference's Memory.whole) is not steered;
 //! it waits for the next turn, which builds its node first.
@@ -43,10 +43,20 @@ pub(super) struct Steering {
     pub(super) id: u64,
     pub(super) key: String,
     pub(super) items: Vec<Queued>,
-    /// Logged when sent (a harness that answers at the turn's end).
-    pub(super) logged: bool,
-    /// A Codex injection must be acknowledged before a later message can pass it.
-    pub(super) codex: bool,
+    /// Revisions that were never part of the serialized request.
+    pub(super) edited: std::collections::BTreeSet<String>,
+}
+
+pub(super) const UNCERTAIN: &str = "I couldn't confirm whether the agent received this follow-up. I didn't resend it because that could repeat the action.";
+
+fn human_messages(items: &[Queued]) -> Vec<(u64, String)> {
+    items
+        .iter()
+        .filter_map(|item| match &item.source {
+            Source::Message { seq, id, .. } => Some((*seq, id.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether `items` hold a person's message (a report never interrupts).
@@ -90,7 +100,7 @@ impl Brain {
             self.interrupt_for_person("a person took over from a scheduled wake");
             return false;
         }
-        if self.steering.iter().any(|s| s.codex && s.key == key) {
+        if self.steering.iter().any(|s| s.key == key) {
             return false;
         }
         // Unread steers of this turn are being taken back; the turn is cut
@@ -142,18 +152,31 @@ impl Brain {
             .turn_engine
             .as_ref()
             .map(|e| self.family_of(&e.harness));
-        let codex = family == Some(Family::Codex);
-        let at_end = !matches!(family, Some(Family::Claude | Family::Codex));
+        let pending = human_messages(&items);
+        if !pending.is_empty()
+            && let Some(turn) = self.state.turn.as_mut()
+        {
+            turn.pending_steer = pending;
+            if let Err(e) = self.file.save(&self.state) {
+                if let Some(turn) = self.state.turn.as_mut() {
+                    turn.pending_steer.clear();
+                }
+                for q in items.into_iter().rev() {
+                    self.queue.push_front(q);
+                }
+                (self.log)(&format!("saving the pending correction failed: {e}"));
+                self.interrupt_for_person("could not save the pending correction");
+                return false;
+            }
+        }
         // Their people join the turn before their words reach it, so the
         // rights hook holds the turn's next call to them too.
         self.add_turn_people(&items);
         let started = self.agents.start_steer(&session, blocks, &prompt_id);
-        let logged = at_end && started.is_ok() && self.log_delivered(&items);
         // Claude Code says when it read the message: one it has not read by
         // the deadline interrupts the turn (`on_steer_deadline`).
         if family == Some(Family::Claude)
             && started.is_ok()
-            && !logged
             && has_person(&items)
             && self.steer_due.is_none()
             && let Some(deadline) = self.steer_deadline
@@ -164,8 +187,7 @@ impl Brain {
             id,
             key,
             items,
-            logged,
-            codex,
+            edited: Default::default(),
         });
         let wait = match started {
             Ok(wait) => wait,
@@ -194,20 +216,22 @@ impl Brain {
         let Some(at) = self.steering.iter().position(|s| s.id == id) else {
             return;
         };
-        let steer = self.steering.remove(at);
+        let mut steer = self.steering.remove(at);
+        if let Some(turn) = self.state.turn.as_mut().filter(|t| t.key == steer.key) {
+            turn.pending_steer.clear();
+        }
         let current = self.phase == Phase::Running
             && self.state.turn.as_ref().is_some_and(|t| t.key == steer.key);
         if steer.items.is_empty() {
             // Retracted while awaiting a receipt. Neither a late success nor
             // a late refusal can put those words back in the conversation.
-            if current && steer.codex {
+            if current {
                 self.try_steer();
             }
             self.maybe_start_turn();
             return;
         }
-        if steer.codex
-            && let Err(reason) = &result
+        if let Err(reason) = &result
             && (reason.contains("steer.receipt_unknown")
                 || reason.contains("waiting for a steer failed")
                 || reason.contains("acpmux connection closed"))
@@ -216,7 +240,10 @@ impl Brain {
             // Replaying may repeat an external action. Retain the person's
             // words, tell them which delivery was uncertain, and never let
             // an automatic reply retry resubmit the instruction.
-            let ids = self.answers_of(&steer.items);
+            let ids: Vec<_> = human_messages(&steer.items)
+                .into_iter()
+                .map(|(_, id)| id)
+                .collect();
             let conversation = steer
                 .items
                 .first()
@@ -231,7 +258,7 @@ impl Brain {
                 let note = super::answer_entry(
                     conversation,
                     &format!("unconfirmed-{}-{id}", steer.key),
-                    "I couldn't confirm whether Codex received this follow-up. I didn't resend it because that could repeat the action.",
+                    UNCERTAIN,
                     ids,
                     Vec::new(),
                 );
@@ -239,19 +266,33 @@ impl Brain {
                 self.save();
                 self.flush_outbox();
             }
+            if current {
+                self.try_steer();
+            }
             self.maybe_start_turn();
             return;
         }
         match result {
-            Ok(()) if steer.logged => {}
             Ok(()) => {
+                let mut revisions = Vec::new();
+                steer.items.retain(|item| {
+                    if matches!(&item.source, Source::Message { id,.. } if steer.edited.contains(id)) {
+                        let mut update = item.clone();
+                        update.text = format!("Correction to the preceding message. Use this revised request and account for work already done:\n{}",update.text);
+                        revisions.push(update);
+                        false
+                    } else { true }
+                });
+                for revision in revisions.into_iter().rev() {
+                    self.queue.push_front(revision);
+                }
                 if current {
                     // Read: a later message may move the next long call too.
                     self.backgrounded = None;
-                    self.log_delivered(&steer.items);
-                    if steer.codex {
-                        self.try_steer();
+                    if !steer.items.is_empty() {
+                        self.log_delivered(&steer.items);
                     }
+                    self.try_steer();
                 } else {
                     // The turn read them and ended before this arrived.
                     self.log_items(&steer.items, |_, _| {});
@@ -264,10 +305,10 @@ impl Brain {
                 // waits for this turn's end.
                 let person = current
                     && (has_person(&steer.items)
-                        || (steer.codex
-                            && self.queue.iter().any(|q| {
-                                q.is_owner_message() && q.conversation == self.turn_side()
-                            })));
+                        || (self
+                            .queue
+                            .iter()
+                            .any(|q| q.is_owner_message() && q.conversation == self.turn_side())));
                 (self.log)(&format!(
                     "turn {}: the message could not reach the running turn ({e}); {}",
                     steer.key,
@@ -282,10 +323,10 @@ impl Brain {
                 if e.contains("stopped before the agent read it") {
                     self.steer_left = Some(steer.key.clone());
                 }
-                for mut item in steer.items.into_iter().rev() {
-                    item.logged = steer.logged;
+                for item in steer.items.into_iter().rev() {
                     self.queue.push_front(item);
                 }
+                self.save();
                 if person {
                     self.interrupt_for_person("steer refused");
                 }
@@ -295,7 +336,7 @@ impl Brain {
     }
 
     pub(super) fn release_turn_end(&mut self) {
-        if self.steering.iter().any(|s| s.codex) {
+        if !self.steering.is_empty() {
             return;
         }
         if let Some((key, outcome)) = self.deferred_turn_end.take() {
@@ -313,11 +354,7 @@ impl Brain {
             .into_iter()
             .partition(|s| s.key == turn.key);
         self.steering = rest;
-        let mut items: Vec<_> = stopped
-            .into_iter()
-            .filter(|s| !s.logged)
-            .flat_map(|s| s.items)
-            .collect();
+        let mut items: Vec<_> = stopped.into_iter().flat_map(|s| s.items).collect();
         let (queued, rest): (std::collections::VecDeque<_>, _) = std::mem::take(&mut self.queue)
             .into_iter()
             .partition(|q| q.conversation == side && q.is_owner_message());
@@ -349,9 +386,19 @@ impl Brain {
         if !current {
             return;
         }
+        if self.deferred_turn_end.is_some() {
+            if let Some(id) = self.steering.iter().find(|s| s.key == key).map(|s| s.id) {
+                self.steered(
+                    id,
+                    Err("steer.receipt_unknown: turn ended before receipt".into()),
+                );
+            }
+            self.release_turn_end();
+            return;
+        }
         let (unread, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.steering)
             .into_iter()
-            .partition(|s| s.key == key && !s.logged);
+            .partition(|s| s.key == key);
         self.steering = kept;
         if !unread.iter().any(|s| has_person(&s.items)) {
             self.steering.extend(unread);
@@ -395,7 +442,7 @@ impl Brain {
                     ));
                     let (unread2, kept2): (Vec<_>, Vec<_>) = std::mem::take(&mut self.steering)
                         .into_iter()
-                        .partition(|s| s.key == key && !s.logged);
+                        .partition(|s| s.key == key);
                     self.steering = kept2;
                     return self.withdraw_and_cut(&key, unread2);
                 }
@@ -429,7 +476,7 @@ impl Brain {
         if !current {
             return;
         }
-        if !self.steering.iter().any(|s| s.key == key && !s.logged) {
+        if !self.steering.iter().any(|s| s.key == key) {
             return;
         }
         if moved {

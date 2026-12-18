@@ -128,7 +128,44 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
     }
     // Messages in the log stay there and are not logged again (section 7);
     // the turn runs again on the resume note and answers them once.
-    if human && let Some(conversation) = turn.conversation.as_deref() {
+    if turn.owner_stopped {
+        // The stop may have committed just before the worker exited. Do
+        // not reconstruct a resume or let the reply watchdog restart it.
+        state.awaiting.retain(|a| !turn.answers.contains(&a.id));
+        state.carry_answers.retain(|id| !turn.answers.contains(id));
+    } else if !turn.pending_steer.is_empty()
+        && let Some(conversation) = &turn.conversation
+    {
+        // Only one ordered batch can be in flight. Advance over that batch
+        // without passing newer queued messages. A later reply to the original
+        // turn must not claim these IDs.
+        let mut ids = Vec::new();
+        for (seq, id) in &turn.pending_steer {
+            if state.conversation.as_ref() == Some(conversation) {
+                state.logged_seq = state.logged_seq.max(*seq);
+            } else {
+                state
+                    .side
+                    .entry(conversation.clone())
+                    .or_default()
+                    .handled(*seq, id);
+            }
+            ids.push(id.clone());
+        }
+        state.awaiting.retain(|a| !ids.contains(&a.id));
+        state.carry_answers.retain(|id| !ids.contains(id));
+        state.outbox.push(super::answer_entry(
+            conversation.clone(),
+            &format!("unconfirmed-{}-restart", turn.key),
+            super::steer::UNCERTAIN,
+            ids,
+            Vec::new(),
+        ));
+    }
+    if human
+        && !turn.owner_stopped
+        && let Some(conversation) = turn.conversation.as_deref()
+    {
         let side =
             (state.conversation.as_deref() != Some(conversation)).then(|| conversation.to_owned());
         match state.resumes.iter_mut().find(|r| r.conversation == side) {

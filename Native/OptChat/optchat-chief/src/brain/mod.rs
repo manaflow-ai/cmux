@@ -1974,7 +1974,10 @@ impl Brain {
             Input::SteersWithdrawn { key, all } => self.steers_withdrawn(&key, all),
             Input::SteerBackgrounded { key, moved } => self.steer_backgrounded(&key, moved),
             Input::TurnEnded { key, outcome } => {
-                if self.steering.iter().any(|s| s.key == key && s.codex) {
+                if self.steering.iter().any(|s| s.key == key) {
+                    // The normal answer and the receipt use separate waiters on
+                    // every adapter. Bound this final wait even if a child dies.
+                    self.steer_due = Some((Instant::now() + steer::STEER_DEADLINE, key.clone()));
                     self.deferred_turn_end = Some((key, outcome));
                 } else {
                     self.turn_ended(&key, *outcome);
@@ -2503,7 +2506,7 @@ impl Brain {
         if self.handoff_at.is_none()
             || self.phase != Phase::Idle
             || self.orphan_wait.is_some()
-            || self.steering.iter().any(|s| s.codex)
+            || !self.steering.is_empty()
         {
             return false;
         }
@@ -2790,12 +2793,9 @@ impl Brain {
     /// Moving an item from the queue into an unacknowledged request must
     /// not advance a read cursor or discharge a reply obligation.
     fn unread_inputs(&self) -> impl Iterator<Item = &Queued> {
-        self.queue.iter().chain(
-            self.steering
-                .iter()
-                .filter(|s| !s.logged)
-                .flat_map(|s| &s.items),
-        )
+        self.queue
+            .iter()
+            .chain(self.steering.iter().flat_map(|s| &s.items))
     }
 
     /// Whether a human message of `conversation` (None: main) is queued.

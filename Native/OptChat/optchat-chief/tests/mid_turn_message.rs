@@ -623,11 +623,20 @@ fn pending_owner_stop_ignores_delayed_refusals_on_every_family() {
         h.brain.step(optchat_chief::brain::Input::Stop { reply });
         assert_eq!(answer.try_recv().unwrap()["stopped"], true, "{family}");
         h.agents.hold(false);
-        h.settle_posts();
-        // The worker can send its refusal after the main turn has ended.
-        for _ in 0..3 {
-            h.poll_step();
+        // Deliver the actual refusal after the worker has ended.
+        let mut refusal = None;
+        let mut ended = false;
+        while refusal.is_none() || !ended {
+            match h.rx.recv_timeout(WAIT).unwrap() {
+                event @ optchat_chief::brain::Input::Steered { .. } => refusal = Some(event),
+                event @ optchat_chief::brain::Input::TurnEnded { .. } => {
+                    ended = true;
+                    h.brain.step(event);
+                }
+                other => h.brain.step(other),
+            }
         }
+        h.brain.step(refusal.unwrap());
         h.settle_posts();
         assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1, "{family}");
         assert!(h.owner.lock().unwrap().sends().is_empty(), "{family}");
@@ -785,4 +794,60 @@ fn pending_timeout_unblocks_the_next_queued_correction() {
     let count = h.agents.inner.lock().unwrap().steers.len();
     h.agents.hold(false);
     assert_eq!(count, 2);
+}
+
+#[test]
+fn restart_preserves_unconfirmed_delivery_without_answering_later_messages() {
+    use optchat_chief::{brain::Brain, state::StateFile};
+    let (mut h, correction) = codex_waiting_for_receipt(false);
+    let next = h.say("user_local", "a later request");
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let restored = Brain::new(
+        h.chat.clone(),
+        h.agents.clone(),
+        settings(h.dir.path()),
+        StateFile::new(&h.dir.path().join("host.json")),
+        tx,
+        std::sync::Arc::new(|_| {}),
+    );
+    h.agents.hold(false);
+    assert_eq!(restored.state().logged_seq, correction.seq);
+    assert!(restored.state().logged_seq < next.seq);
+    assert!(restored.state().outbox.iter().any(|entry| matches!(&entry.op,
+        cmux_conversation::Op::MessageSend {answers,..} if answers==std::slice::from_ref(&correction.id))));
+    assert!(
+        restored
+            .state()
+            .resumes
+            .iter()
+            .all(|r| r.messages.iter().all(|msg| !msg.contains("old correction")))
+    );
+}
+
+#[test]
+fn lost_receipt_after_a_turn_end_has_a_bounded_wait() {
+    use optchat_chief::brain::Input;
+    let (mut h, _) = pending_receipt("gemini", "gemini", false);
+    h.agents.hold(false);
+    loop {
+        match h.rx.recv_timeout(WAIT).unwrap() {
+            Input::Steered { .. } => {}
+            input @ Input::TurnEnded { .. } => {
+                h.brain.step(input);
+                break;
+            }
+            other => h.brain.step(other),
+        }
+    }
+    assert!(h.brain.state().turn.is_some());
+    let end = std::time::Instant::now() + Duration::from_secs(6);
+    while h.brain.state().turn.is_some() {
+        let at = h.brain.next_timer().unwrap();
+        assert!(at <= end);
+        std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
+        h.brain.on_timer();
+    }
+    h.settle_posts();
+    assert!(h.brain.awaiting_replies().is_empty());
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
 }
