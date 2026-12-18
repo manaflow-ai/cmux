@@ -60,6 +60,7 @@ mod acpmux_peer;
 mod daemon_lifecycle;
 mod enroll;
 mod exec_cp;
+mod mux_monitor;
 #[cfg(test)]
 mod remote_link_binding_tests;
 mod remote_link_mux;

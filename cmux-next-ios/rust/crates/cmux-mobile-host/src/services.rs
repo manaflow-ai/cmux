@@ -268,6 +268,9 @@ pub const BROWSER_STREAM: &str = "browser-stream-v1";
 /// With [`BROWSER_STREAM`]: `browser {"video": "track"}` carries the page's
 /// video on the link's media lane when the link has one.
 pub const BROWSER_VIDEO_TRACK: &str = "browser-video-track-v1";
+/// With [`BROWSER_STREAM`]: `browser {"preview": true}` is a preview host, which stops no
+/// other host and is stopped with its channel (browser.rs).
+pub const BROWSER_PREVIEW: &str = "browser-preview-v1";
 /// Added when this Mac streams its phone tabs' simulators (`surface`), with
 /// `video: "track"` as for browser tabs.
 pub const SURFACE_STREAM: &str = "surface-stream-v1";
@@ -281,6 +284,7 @@ pub fn capabilities(config: &ServiceConfig) -> Vec<&'static str> {
     if config.browser.available() {
         out.push(BROWSER_STREAM);
         out.push(BROWSER_VIDEO_TRACK);
+        out.push(BROWSER_PREVIEW);
     }
     if config.surface.streams_simulators() {
         out.push(SURFACE_STREAM);
@@ -2582,7 +2586,8 @@ mod tests {
                 "appearance-v1",
                 DAEMON_DEFLATE_STREAM,
                 BROWSER_STREAM,
-                BROWSER_VIDEO_TRACK
+                BROWSER_VIDEO_TRACK,
+                BROWSER_PREVIEW
             ]
         );
     }

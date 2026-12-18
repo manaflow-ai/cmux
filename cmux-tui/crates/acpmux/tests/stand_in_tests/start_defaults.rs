@@ -220,7 +220,10 @@ async fn a_pick_in_a_chat_is_not_new_tabs_start_model() {
     app.call("session/set_model", json!({"sessionId": codex, "modelId": "gpt-6-astra"})).await;
     let start = start(&app.call("_acpmux/harnesses", json!({})).await);
     assert_eq!((&start["model"], &start["modelSource"]), (&json!("gpt-6-astra"), &json!("saved")));
-    assert_eq!(start["newTab"], json!({"model": "gpt-6.2-sol", "modelSource": "catalog"}));
+    assert_eq!(
+        start["newTab"],
+        json!({"model": "gpt-6.2-sol", "modelSource": "catalog", "effort": "high"})
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -298,7 +301,7 @@ async fn a_refused_start_model_is_skipped_and_a_saved_effort_the_model_lacks_giv
         json!({"model": "gpt-5.5", "modelSource": "saved", "effort": "medium", "effortSource": "catalog",
                "effortUnfit": {"effort": "max", "model": "gpt-5.5"},
                // #63966: a saved chat pick is not New Tab's; New Tab starts on the catalog model.
-               "newTab": {"model": "gpt-6.2-sol", "modelSource": "catalog"}})
+               "newTab": {"model": "gpt-6.2-sol", "modelSource": "catalog", "effort": "max"}})
     );
     assert_eq!(harnesses["harnesses"]["claude"]["start"].get("effortUnfit"), None);
     let events = app

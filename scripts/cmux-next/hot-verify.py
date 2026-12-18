@@ -88,7 +88,11 @@ live) until `hot-verify.py stop --side NAME`, which stops the copy and everythin
 change's web and Rust put in and left running, and no screenshots, video or steps. A later run reuses the kept copy
 when it came from the same APP and no layer of the last run would stay (reusable_copy); else it clones afresh. Its
 last stdout line is JSON {side, from, copy, copy_reused, socket, pid, plan, applied, errors, edit_to_live_s,
-phases}; exit 0 running, 1 failed (the copy stopped), 3 needs a build (no copy made). `extract --side NAME`
+run_to_socket_s, run_to_apply_complete_s, phases}; exit 0 running, 1 failed (the copy stopped), 3 needs a build
+(no copy made). The two run_to times start on entry to run (after any CLI-side revision resolution): the first
+ends at the child's validated control socket, the second when its planned layer application finishes. Unreached
+milestones are null. Neither measures first visible paint or input readiness; a background dev-server start can
+still be pending. edit_to_live_s keeps its earlier, narrower timing. `extract --side NAME`
 keeps the code a run swapped in: the branch cmux-try/NAME at the commit it ran and a patch of the change (JSON
 {branch, patch, files, ...}).
 `stop --remove` also deletes the copy.
@@ -2020,6 +2024,15 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
         def poll(self):
             return None if process_runs_any(self.pid) else 0
 
+    # A missing --harness lets the CLI choose a real provider. Check the prepared profile before
+    # dispatch, including cleanup steps revalidated separately after each comparison pass.
+    for step in steps:
+        if "chat" in step:
+            profile = prepared.notes.get("fake_harness") if prepared is not None else None
+            requested = step["chat"].get("harness")
+            if not requested or not isinstance(profile, dict) or profile.get("id") != requested:
+                raise LookError("fakeHarness: no matching test agent for chat step")
+
     runner = kit.Steps(steps, out, kit_ocr(kit), str(Path(kit.__file__).with_name("private-terms.json")))
     runner.prepared = prepared
     runner(Process(pid), sock, dict(os.environ) if env is None else env, app, out, {"rendered_at": 0})
@@ -2055,6 +2068,9 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     wanted = data.get("fakeHarness") if isinstance(data, dict) and data.get("fakeHarness") else flow_fake
     spec = fake.normalize(wanted)
     if spec is not None:
+        # The fake agent also supports HTTP integration tests. A visual scenario must stay offline.
+        if spec.get("env", {}).get("FAKE_UPSTREAM_URL") or os.environ.get("FAKE_UPSTREAM_URL"):
+            raise LookError("fakeHarness: hot-verify does not allow FAKE_UPSTREAM_URL")
         # The head's test agent speaks the same protocol as the daemon under test. Its data files are versioned
         # alongside it; fake.prepare rejects missing required siblings rather than running a real harness.
         (files / "fake_harness.json").write_text(json.dumps(spec))
@@ -3978,26 +3994,36 @@ FAKE_CHAT_NAMES = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini 
 LOOK_ID_SEED = "look"
 
 
-def fake_chat_state(steps: list, scratch: Path) -> str | None:
-    """A state file giving a look's flow the test agent as its chat harness, or None when the flow has no chat step.
+def fake_chat_state(steps: list, scratch: Path, state: str | None = None, flow: dict | None = None) -> str | None:
+    """Bind every chat, including compare cleanup, to the isolated test agent.
 
-    A look worker has no signed-in Claude Code, so a flow chat step that names "claude" failed with `unknown harness`
-    and the pane reload after it was rejected (agentPaneFocused): cmux#82655's base run died at the reload, before the
-    change was exercised. A --state look gets the fake harness from hq's with_fake_chat; a flow picked by the change's
-    paths had no such state. Every chat step runs on one fake harness (the first chat step's id, else claude); the
-    test agent echoes the prompt, so an `expect` its prompt holds still passes. Leo, 2026-12-12: "if the proof doesn't
-    work, then it's useless, so we either get rid of it or we improve it to the point that it's not useless."
+    The capture kit installs one profile. Both --state and path-selected flows must use it even when
+    called without a wrapper. Keep the scenario's switches and the original state file intact.
     """
-    chats = [s["chat"] for s in steps if isinstance(s, dict) and isinstance(s.get("chat"), dict)]
+    all_steps = [*steps, *((flow or {}).get("cleanup") or [])]
+    chats = [s["chat"] for s in all_steps if isinstance(s, dict) and isinstance(s.get("chat"), dict)]
     if not chats:
-        return None
-    named = next((c["harness"] for c in chats if isinstance(c.get("harness"), str)
-                  and re.fullmatch(r"[a-z0-9-]{1,32}", c["harness"])), "claude")
+        return state
+    data = json.loads(Path(state).read_text()) if state else {}
+    spec = data.get("fakeHarness", (flow or {}).get("fakeHarness"))
+    if spec is None or spec is False:
+        named = next((c["harness"] for c in chats if isinstance(c.get("harness"), str)
+                      and re.fullmatch(r"[a-z][a-z0-9-]{0,31}", c["harness"])), "claude")
+        spec = {"id": named, "name": FAKE_CHAT_NAMES.get(named, named.capitalize()), "family": named}
+    elif spec is True:
+        spec = {}
+    if not isinstance(spec, dict) or not isinstance(spec.get("env", {}), dict):
+        raise Usage("fakeHarness must be a boolean or an object with optional env settings")
+    # Match the kit's default id for fakeHarness: true and preserve explicit seeds.
+    named = spec.get("id", "fake")
     for chat in chats:
         chat["harness"] = named
+    # Built-in flows use a provider id for the look of that provider, even with a synthetic agent.
+    if not state and named in FAKE_CHAT_NAMES:
+        spec = {"name": FAKE_CHAT_NAMES[named], "family": named, **spec}
+    fake = {**spec, "id": named, "env": {"FAKE_STABLE_IDS": LOOK_ID_SEED, **spec.get("env", {})}}
     path = scratch / "fake-chat-state.json"
-    path.write_text(json.dumps({"fakeHarness": {"id": named, "name": FAKE_CHAT_NAMES.get(named, named.capitalize()),
-                                                "family": named, "env": {"FAKE_STABLE_IDS": LOOK_ID_SEED}}}))
+    path.write_text(json.dumps({"fakeHarness": fake, "tunables": data.get("tunables")}))
     return str(path)
 
 
@@ -4005,7 +4031,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     kit = load_kit(args.kit)
     scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
     flow, steps, flow_info = choose_flow(args, planned, kit, scratch)
-    home_state = args.state or (fake_chat_state(steps, scratch) if flow is not None and kit is not None else None)
+    home_state = fake_chat_state(steps, scratch, args.state, flow) if kit is not None else args.state
     refused = video_refusal(flow, getattr(args, "no_video", False))
     if refused:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -4918,7 +4944,8 @@ def command_run(args) -> int:
     if the_app is None:
         raise Usage("run needs --app APP: the app the copy is cloned from")
     result = {"schema": 1, "side": side.name, "from": str(the_app), "app": app_info(the_app), "plan": None,
-              "copy": None, "socket": None, "pid": None, "applied": {}, "errors": [], "edit_to_live_s": None}
+              "copy": None, "socket": None, "pid": None, "applied": {}, "errors": [], "edit_to_live_s": None,
+              "run_to_socket_s": None, "run_to_apply_complete_s": None}
     scratch = None
     # Preparation can fail while an earlier try is still running. Only clean up a copy this run changed.
     side_mutation_started = False
@@ -5038,6 +5065,7 @@ def command_run(args) -> int:
                 pid = int(found.group(1))
                 named = side.socket()
                 sock = copy_socket(side, pid, named)
+                result["run_to_socket_s"] = round(time.monotonic() - began, 3)
             result.update(copy=str(side.app()), socket=sock, pid=pid)
             if handed is None:
                 handed = time.monotonic()
@@ -5046,7 +5074,9 @@ def command_run(args) -> int:
                     kept = side.state().get("web_applied") if result.get("copy_reused") else None
                     result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False,
                                                          kept=kept, prefetch=prefetch)
-            result["edit_to_live_s"] = round(time.monotonic() - handed, 3)
+            applied_at = time.monotonic()
+            result["edit_to_live_s"] = round(applied_at - handed, 3)
+            result["run_to_apply_complete_s"] = round(applied_at - began, 3)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         return emit(result, phases, began, EXIT_LOOKED)

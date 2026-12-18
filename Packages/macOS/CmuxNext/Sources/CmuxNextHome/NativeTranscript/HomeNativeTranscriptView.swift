@@ -473,17 +473,17 @@ public final class HomeNativeTranscriptView: NSView {
     /// MessagesLab transcript owns its own text and field metrics.
     private func followTextSize() {
         follows["textSize"] = CancellableTracking.track {
-            applyTextScale(Typography.chatUserScale * Self.chatScale)
+            applyTextScale(Typography.chatUserScale * DesignSettings.shared.chiefZoom)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.followTextSize() }
         }.registration.held
     }
 
-    /// Agent Chat Zoom (`agentPane.zoom`; Cmd-= / Cmd-- / Cmd-0 on Home, `home.zoomIn`): the Chief chat
-    /// is drawn at it over its default size (`defaultChatScale`), live, as an agent chat is.
+    /// Chief Zoom (`home.chiefZoom`; Cmd-= / Cmd-- / Cmd-0 on Home, `home.zoomIn`):
+    /// the Chief transcript is drawn at its own scale, independently of agent chats.
     private func followZoom() {
         follows["zoom"] = CancellableTracking.track {
-            transcript.zoom = Self.chatScale
+            transcript.zoom = DesignSettings.shared.chiefZoom
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.followZoom() }
         }.registration.held
@@ -675,4 +675,3 @@ extension HomeNativeTranscriptView: CmuxToastAvoiding {
         return NSRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
     }
 }
-

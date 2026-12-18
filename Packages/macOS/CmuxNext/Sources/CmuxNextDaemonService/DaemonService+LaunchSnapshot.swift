@@ -82,7 +82,7 @@ extension DaemonService {
     public nonisolated static func prestart(launch: LaunchIdentity, terminalEnvironment: [String: String],
                                      terminalEnvironmentProvider: @escaping @Sendable () async -> [String: String],
                                      resolvesShellIntegration: Bool = false,
-                                     echoesPlacementShift: Bool = false) -> Task<DaemonPrestart?, Never> {
+                                     echoesPlacementShift: Bool = false, secondCopy: Bool = false) -> Task<DaemonPrestart?, Never> {
         DevBuildReaper.current()?.start()
         // task-owner: AppDelegate.finishLaunching awaits this task and forwards cancellation from cloudBootstrap.
         return Task.detached(priority: .userInitiated) {
@@ -94,7 +94,7 @@ extension DaemonService {
             guard let launcher = try? DaemonLauncher.forApp(build: launch.build,
                                                     terminalEnvironment: terminalEnvironment,
                                                     daemonEnvironment: daemonEnvironment(build: launch.build),
-                                                    webSocketPageOrigins: pageOrigins, health: health), !Task.isCancelled else { return nil }
+                                                    webSocketPageOrigins: pageOrigins, health: health, secondCopy: secondCopy), !Task.isCancelled else { return nil }
             return DaemonPrestart(launcher: launcher, configuration: launcher.handingOffIncompatibleOwners(localConfiguration(
                 terminalEnvironment: terminalEnvironmentProvider, resolvesShellIntegration: resolvesShellIntegration,
                 installKey: launcher.configuration.installKey, echoesPlacementShift: echoesPlacementShift,

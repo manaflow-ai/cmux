@@ -86,6 +86,7 @@ export const FOLD_LIVE_KEYS = [
   "promptAccepts",
   "stopTurnId",
   "retiredCompactionTurnId",
+  "retiredCompactionSeq",
   "compactionFenceSeq",
 ] as const;
 

@@ -23,13 +23,16 @@ extension TerminalModel {
                               dismiss: { [weak self] in self?.clearAttachmentError() })
         }
         guard let line = connectionLine else { return nil }
-        if shellEnded {
+        if processExited {
             guard let restart = restartShell else {
                 return PageNotice(.page(line, symbol: "stop.circle", id: "terminal.connectionLine"))
             }
             return PageNotice(.page(line, symbol: "stop.circle", id: "terminal.connectionLine",
                                     action: (title: Self.restartShellTitle, id: "terminal.restartShell")),
                               action: { Task { await restart() } })
+        }
+        if closedOnMac {
+            return PageNotice(.page(line, symbol: "stop.circle", id: "terminal.connectionLine"))
         }
         let symbol = connectionState.isReaching ? nil : ToastSymbol.warning
         guard let retry = reconnect else {

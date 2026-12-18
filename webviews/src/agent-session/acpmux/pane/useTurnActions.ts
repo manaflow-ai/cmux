@@ -113,7 +113,13 @@ export interface TurnRowsShownDeps {
   /// Only the fields the memo's deps array names.
   snapshot: Pick<
     AcpmuxSnapshot,
-    "isWorking" | "canLoadNewer" | "clockOffsetMs" | "turnStartedAtMs" | "waitingSteers" | "heldFromAt"
+    | "isWorking"
+    | "canLoadNewer"
+    | "clockOffsetMs"
+    | "turnStartedAtMs"
+    | "turnModelHeardAtMs"
+    | "waitingSteers"
+    | "heldFromAt"
   > & {
     summary?: Pick<Summary, "family">;
   };
@@ -333,6 +339,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
           working: snapshot.isWorking && snapshot.canLoadNewer !== true,
           clockOffset: snapshot.clockOffsetMs,
           turnStartedAtMs: snapshot.turnStartedAtMs,
+          turnModelHeardAtMs: snapshot.turnModelHeardAtMs,
           // A finished turn folds per its harness family: Codex under one Worked for, Claude per run.
           agentFamily: snapshot.summary?.family,
           // Two or more messages from other sessions in a run draw as one card.
@@ -487,7 +494,8 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
       promptTurns: stablePromptSeqs,
     }),
     forkSeq,
-    promptImage: (id: string) => directClient.current?.promptImage(id) ?? Promise.resolve(undefined),
+    // No client yet (a reload, a reconnect) is a read to try again, never "acpmux has no such image".
+    promptImage: (id: string) => directClient.current?.promptImage(id) ?? Promise.reject(new Error("no_client")),
     ...(stableEditSeqs.size > 0 && {
       edit: {
         seqs: stableEditSeqs,

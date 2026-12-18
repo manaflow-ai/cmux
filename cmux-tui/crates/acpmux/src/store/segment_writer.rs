@@ -19,9 +19,14 @@
 //! ([`LocalStore::close_writer_locked`]): no line lands meanwhile. Lock order: writers, then a
 //! segment; a write never takes the writers' lock while it holds its segment's.
 //!
-//! A segment that fills is closed for good. Its kind copy (`store/kind_index.rs`) is made lazily
-//! by the first indexed scan or read-back that needs it, while its bytes are still local. This
-//! avoids writing a copy for chats that are written but never scanned.
+//! A segment that fills is closed for good, and its kind copy (`store/kind_index.rs`) is made
+//! then, once, after the write and outside both locks, while its bytes are still in the page
+//! cache. Without it a chat that was written but never scanned (a new or seeded chat, one moved
+//! in or written before copies existed) had no copy of any segment, so its first log load read
+//! the whole history raw: a seeded 1 GB chat read 1.18 GB in 3.7 s at its first start. #82927
+//! made the copy lazy to save writes, and the nightly degenerate lab's god chat first start went
+//! from 10.7 MB read back to 1.10 GB (run 49682333968, chat x1): the copy is the indexed lines
+//! of one segment, written once, and the start it saves reads the whole segment.
 
 use super::turn_index::{TurnEntry, turn_opener_seq};
 use super::{LocalStore, Writers, cut_back, log_sync, open_private_append};
@@ -208,6 +213,7 @@ impl LocalStore {
         let wrote = self.append_to_open(id, line, &mut filled, &mut grown);
         if let Some(old) = filled {
             let index = old.index;
+            self.copy_filled_segment(id, index);
             // Its turn index comes from the openers its appends noted: reading the 8 MiB back
             // cost every append about a byte read per byte written.
             let turns = std::mem::take(&mut *old.turns.lock_or_recover());
@@ -339,6 +345,26 @@ impl LocalStore {
         };
         w.used.store(clock, Ordering::Relaxed);
         Ok((Arc::clone(&w.seg), rotated))
+    }
+
+    /// Makes the kind copy of segment `index`, which filled and closed and is never appended to
+    /// again, so a first log load reads its copy, not the segment. Each line is parsed, so the
+    /// copy says whether all of them read and a strict scan (the transfer authority's) takes it.
+    /// One read of each [`LocalStore::segment_bytes`] of log, from the page cache. A failure only
+    /// leaves the copy to the first scan.
+    fn copy_filled_segment(&self, id: &str, index: u32) {
+        let path = self.dir(id).join("events").join(format!("{index:06}.ndjson"));
+        let scan = super::kind_index::Scan {
+            kinds: &[],
+            copied: true,
+            strict: false,
+            heads: false,
+            whole: false,
+            calls: false,
+        };
+        if let Err(e) = self.scan_segment(id, index, &path, &scan, &mut |_| true) {
+            tracing::debug!(session = %id, segment = index, "copying a filled segment failed: {e}");
+        }
     }
 }
 

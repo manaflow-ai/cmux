@@ -121,7 +121,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         let registry = services.registry
         root.toolbarBand.followToggleDescription(title: { registry.descriptor(for: "toggleSidebar")?.title ?? "" },
                                                  shortcut: { registry.shortcutDisplay(for: "toggleSidebar") })
-        root.toolbarBand.appButtons = services.apps.client.toolbarButtons(in: root.toolbarBand, reveal: root.titlebarReveal, registry: services.registry)
+        root.toolbarBand.appButtons = services.apps.client.toolbarButtons(in: root.toolbarBand.trail, reveal: root.titlebarReveal, registry: services.registry)
         DebugTimings.markLaunch("window.root_made"); let window = ShellWindow(
             contentRect: frame ?? NSRect(origin: .zero, size: Self.defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -134,7 +134,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = false
         window.minSize = NSSize(width: 520, height: 320)
-        window.isReleasedWhenClosed = false
+        window.isReleasedWhenClosed = false; window.isRestorable = false // cmux persists its own windows (WindowRecordSaver); skip AppKit Saved Application State
         window.tabbingMode = .disallowed
         super.init(window: window); DebugTimings.markLaunch("window.shell_made")
         installHistoryButtons()
