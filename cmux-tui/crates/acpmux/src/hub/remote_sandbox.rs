@@ -278,6 +278,10 @@ async fn claude_credential(
         }
         return Ok(None);
     }
+    // A locked keychain would raise macOS's unlock prompt (vault::store::keychain_locked).
+    if crate::vault::store::keychain_locked() {
+        return Err("the login keychain is locked; unlock it, then try again".into());
+    }
     let read = tokio::process::Command::new("/usr/bin/security")
         .args(["find-generic-password", "-s", "Claude Code-credentials", "-w"])
         .stdin(std::process::Stdio::null())

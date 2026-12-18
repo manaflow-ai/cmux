@@ -366,6 +366,10 @@ impl OsDeviceStore {
 
     fn load_legacy(account: &str) -> Result<Option<(String, Zeroizing<Vec<u8>>)>, String> {
         if Self::keychain() {
+            // A locked keychain would raise macOS's unlock prompt (vault::store::keychain_locked).
+            if acpmux::vault::store::keychain_locked() {
+                return Err("the login keychain is locked; unlock it, then try again".into());
+            }
             // -g: the password on stderr, never in argv.
             let output = cmux_process::Command::new("/usr/bin/security")
                 .args([
