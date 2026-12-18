@@ -231,6 +231,21 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         #expect(!native.isNative(tab: "s1", macID: "mac-b"))
     }
 
+    @Test func aMacScopedRenameDoesNotMoveAnotherMacsPlacement() {
+        let native = NativeBrowserTabs.unsaved()
+        native.preference = { .phone }
+        native.seedWindow = .zero
+        _ = native.place(tab: "new-same", macID: "mac-a", url: URL(string: "https://a.example"))
+        _ = native.place(tab: "new-same", macID: "mac-b", url: URL(string: "https://b.example"))
+
+        native.rename(tab: "new-same", to: "s108", macID: "mac-a")
+
+        #expect(native.isPlaced(tab: "s108", macID: "mac-a"))
+        #expect(native.isPlaced(tab: "new-same", macID: "mac-b"),
+                "a Mac-scoped rename must leave the other Mac's placeholder placed")
+        #expect(!native.isPlaced(tab: "s108", macID: "mac-b"))
+    }
+
     /// A Mac page only the mirror can show has no Open on iPhone row to refuse with a toast.
     @Test func theMacsLocalhostStaysMirrored() async throws {
         let (source, _, _) = try await linked(at: "http://localhost:3000/", native: NativeBrowserTabs.unsaved())

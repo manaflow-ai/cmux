@@ -1,0 +1,11 @@
+{
+  "id": "browser-native-rename-by-mac",
+  "title": "A Mac-scoped native browser rename leaves another Mac's placement alone",
+  "source": ["aziz:ios-breaker-codex#14"],
+  "kit": ["CmuxMobileWorkspacesTests/NativeBrowserTabTests"],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserTabs.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/NativeBrowserTabTests.swift"
+  ]
+}
