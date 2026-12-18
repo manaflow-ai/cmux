@@ -98,8 +98,11 @@ final class ToolbarPlacementUITests: XCTestCase {
             new.tap()
             pause(0.8)
             shot(app, "\(p)-4-grid-new-menu")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            // Closed with a tap on the header's title: at the largest text the menu rises past the grid's middle,
+            // and a tap there chose New Terminal, which left the grid (and zsh's card) behind.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
             pause(0.8)
+            XCTAssertTrue(app.staticTexts["workspace.grid.title"].exists, "\(p): still on the grid after New's menu\n\(app.debugDescription)")
         } else {
             XCTFail("\(p): New\n\(app.debugDescription)")
         }
@@ -221,7 +224,9 @@ final class ToolbarPlacementUITests: XCTestCase {
         let news = app.buttons.matching(NSPredicate(format: "label == 'New' OR label == 'New Tab'")).allElementsBoundByIndex
             .filter { $0.frame.width > 0 }
         print("CMUX_TOOLBAR_PLACEMENT \(label) done=\(dones.map(\.frame)) new=\(news.map(\.frame))")
-        XCTAssertNotNil(dones.first { $0.frame.minY > low && $0.frame.minX > screen.width * 0.7 }, "\(label): Done at the bottom-right\n\(app.debugDescription)")
+        // Done's accessibility frame can span the bar's glass, (+) to Done, while its checkmark is drawn
+        // at the right end (GridBottomBarUITests reads it the same way): its trailing edge is the check.
+        XCTAssertNotNil(dones.first { $0.frame.minY > low && $0.frame.maxX > screen.width * 0.7 }, "\(label): Done at the bottom-right\n\(app.debugDescription)")
         XCTAssertNotNil(news.first { $0.frame.minY > low && $0.frame.maxX < screen.width * 0.3 }, "\(label): (+) at the bottom-left\n\(app.debugDescription)")
         XCTAssertTrue(app.buttons["tabs.overview.more"].exists, "\(label): More in the top row")
         let count = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+ Tabs?'")).allElementsBoundByIndex
@@ -250,8 +255,14 @@ final class ToolbarPlacementUITests: XCTestCase {
         // The chat's collapsed Reply bar opens its field and keyboard; the terminal raises its keyboard from the key row.
         let ids = ["agentChat.composer.collapsed", "chat.composer.field", "conversation.composer.text",
                    "terminal.key.keyboard", "terminal.keyboardToggle"]
+        // Only one whose middle is on screen is asked for hittability: the paged strip keeps the other tabs'
+        // pages (a chat's collapsed Reply bar beside the terminal) off to the side, and on iOS 26.5 asking
+        // one of those fails the test ("Activation point invalid").
+        let screen = app.windows.firstMatch.frame
         let field = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", ids))
-            .allElementsBoundByIndex.first { $0.exists && $0.isHittable }
+            .allElementsBoundByIndex.first {
+                $0.exists && !$0.frame.isEmpty && screen.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) && $0.isHittable
+            }
         if field == nil { print("CMUX_TOOLBAR_PLACEMENT no composer field") }
         return field
     }

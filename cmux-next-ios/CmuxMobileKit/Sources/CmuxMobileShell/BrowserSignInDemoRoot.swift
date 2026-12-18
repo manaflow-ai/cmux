@@ -32,7 +32,7 @@ public struct BrowserSignInDemoRoot: View {
     @AppStorage("cmuxMobile.settings.appearance") private var appearance = AppearanceMode.system.rawValue
 
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
-        _fixture = State(initialValue: BrowserSignInDemoFixture(arguments: arguments))
+        _fixture = State(initialValue: DemoFixtures.once { BrowserSignInDemoFixture(arguments: arguments) })
     }
 
     private var colorScheme: ColorScheme? {

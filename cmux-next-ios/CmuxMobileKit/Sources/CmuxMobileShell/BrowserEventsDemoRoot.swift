@@ -51,7 +51,7 @@ public struct BrowserEventsDemoRoot: View {
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         let index = arguments.firstIndex(of: "-cmux-mobile-browser-events")
         let scene = index.flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil } ?? "empty"
-        _fixture = State(initialValue: BrowserEventsDemoFixture(scene: scene))
+        _fixture = State(initialValue: DemoFixtures.once(scene) { BrowserEventsDemoFixture(scene: scene) })
     }
 
     public var body: some View {
