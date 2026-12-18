@@ -182,6 +182,12 @@ const SUPERVISED_WAIT: Duration = Duration::from_secs(30);
 /// by then was ended.
 pub const HANDOFF_WAIT: Duration = Duration::from_secs(20);
 
+/// An active prompt must allow both parts of an update: the client can
+/// spend 15 s waiting for exit, then acpmux allows 8 s to start and the
+/// watcher needs time to authenticate and subscribe. Idle hosts and
+/// explicit shutdown keep their existing limits.
+pub(crate) const ACTIVE_HANDOFF_WAIT: Duration = Duration::from_secs(25);
+
 /// Whether a daemon answers on `socket` within `wait`; never starts one
 /// (the next daemon of a handoff is its starter's, cx-ebm.54).
 pub fn await_next(socket: &Path, wait: Duration) -> bool {

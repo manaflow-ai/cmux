@@ -158,7 +158,7 @@ fn a_turn_with_no_carry_ends_at_its_turn_end_as_before() {
     let _ = Duration::from_millis(0);
 }
 
-fn pending_carry() -> (Harness, Vec<serde_json::Value>) {
+fn pending_carry(restart_first: bool) -> (Harness, Vec<serde_json::Value>) {
     use std::sync::{Arc, Mutex, mpsc};
     let dir = tempfile::tempdir().unwrap();
     let cfg = settings(dir.path());
@@ -195,6 +195,14 @@ fn pending_carry() -> (Harness, Vec<serde_json::Value>) {
     }
     let mut events = carried_events();
     let later = events.split_off(2);
+    if restart_first {
+        // acpmux settles a turn it could not restore with a turn_result
+        // alone. Its first prompt's successful receipt still exists.
+        events.push(json!({"dir":"mux","kind":"turn_result","msg":{"status":"failed","detail":"outcome_unknown","turnId":"t2"}}));
+        h.agents.inner.lock().unwrap().signals["s1"]
+            .send(optchat_chief::acpmux::TurnSignal::Handoff)
+            .unwrap();
+    }
     h.agents.append_events("s1", events);
     h.agents.hold(false);
     while rx.try_recv().is_err() {
@@ -212,7 +220,7 @@ fn pending_carry() -> (Harness, Vec<serde_json::Value>) {
 #[test]
 fn a_saved_receipt_waits_for_an_already_started_carried_turn() {
     use optchat_chief::acpmux::TurnSignal;
-    let (mut h, later) = pending_carry();
+    let (mut h, later) = pending_carry(false);
     let tx = h.agents.inner.lock().unwrap().signals["s1"].clone();
     tx.send(TurnSignal::Handoff).unwrap();
     h.agents
@@ -237,36 +245,53 @@ fn a_saved_receipt_waits_for_an_already_started_carried_turn() {
 
 #[test]
 fn a_missing_carried_session_cannot_hold_stop_or_restart_the_work() {
+    for stop in [false, true] {
+        missing_carry(false, stop);
+    }
+}
+
+#[test]
+fn a_restart_before_the_first_receipt_cannot_leave_a_carry_open() {
+    for stop in [false, true] {
+        missing_carry(true, stop);
+    }
+}
+
+fn missing_carry(restart_first: bool, stop: bool) {
     use optchat_chief::acpmux::TurnSignal;
     use optchat_chief::brain::Input;
-    for stop in [false, true] {
-        let (mut h, _) = pending_carry();
-        let tx = h.agents.inner.lock().unwrap().signals["s1"].clone();
-        {
-            let mut agent = h.agents.inner.lock().unwrap();
-            agent.ignore_cancels = usize::MAX;
+    let (mut h, _) = pending_carry(restart_first);
+    let tx = h.agents.inner.lock().unwrap().signals["s1"].clone();
+    {
+        let mut agent = h.agents.inner.lock().unwrap();
+        agent.ignore_cancels = usize::MAX;
+        if !restart_first {
             agent.events_error = Some("unknown session".into());
         }
+    }
+    if !restart_first {
         tx.send(TurnSignal::Handoff).unwrap();
-        if stop {
-            let (reply, rx) = std::sync::mpsc::channel();
-            h.brain.step(Input::Stop { reply });
-            assert_eq!(rx.try_recv().unwrap()["stopped"], true);
-        }
+    }
+    if stop {
+        let (reply, rx) = std::sync::mpsc::channel();
+        h.brain.step(Input::Stop { reply });
+        assert_eq!(rx.try_recv().unwrap()["stopped"], true);
+    }
+    if !restart_first {
         let _ = tx.send(TurnSignal::Noted);
-        let end = std::time::Instant::now() + Duration::from_secs(4);
-        while !h.brain.is_idle() && std::time::Instant::now() < end {
-            h.poll_step();
-        }
-        assert!(h.brain.is_idle(), "missing carried reply blocked Chief");
-        h.settle_posts();
-        assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
-        let all = posts(&h);
-        if stop {
-            assert!(all.is_empty(), "{all:?}");
-        } else {
-            assert_eq!(all.len(), 1);
-            assert!(all[0].contains("confirm"), "{all:?}");
-        }
+    }
+    let end = std::time::Instant::now() + Duration::from_secs(4);
+    while !h.brain.is_idle() && std::time::Instant::now() < end {
+        h.poll_step();
+    }
+    assert!(h.brain.is_idle(), "missing carried reply blocked Chief");
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    let all = posts(&h);
+    if stop {
+        assert!(all.is_empty(), "{all:?}");
+    } else {
+        assert_eq!(all.len(), 1);
+        assert!(all[0].contains("confirm"), "{all:?}");
     }
 }

@@ -831,9 +831,11 @@ impl Acpmux {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .take()
                         .is_some();
-                    if disconnected {
-                        this.link_down();
-                    }
+                    let wait = if disconnected && this.link_down() {
+                        crate::acpmux_daemon::ACTIVE_HANDOFF_WAIT
+                    } else {
+                        crate::acpmux_daemon::HANDOFF_WAIT
+                    };
                     sink(AgentEvent::Down);
                     // A joining link (Acpmux::joining) owns no sessions: a
                     // daemon that went away may come back, so it retries.
@@ -841,10 +843,7 @@ impl Acpmux {
                         // A handoff, not an end (cx-ebm.54): the next daemon,
                         // started by the client that handed this one off,
                         // adopted the sessions. Join it; never start one.
-                        if crate::acpmux_daemon::await_next(
-                            &this.socket,
-                            crate::acpmux_daemon::HANDOFF_WAIT,
-                        ) {
+                        if crate::acpmux_daemon::await_next(&this.socket, wait) {
                             log("acpmux daemon was handed off; joining the next one");
                             continue;
                         }

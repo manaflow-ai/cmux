@@ -18,17 +18,19 @@ impl Acpmux {
     /// The request waiter receives the same disconnect from the RPC reader.
     /// Keep Chief's stream even after the original prompt has answered. A
     /// carried Claude turn can still be producing events on the same route.
-    pub(super) fn link_down(&self) {
-        self.turns
+    pub(super) fn link_down(&self) -> bool {
+        let mut routes = self
+            .turns
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|_, route| {
-                if route.follow.is_some() {
-                    return route.tx.send(TurnSignal::Handoff).is_ok();
-                }
-                let _ = route.tx.send(TurnSignal::Lost);
-                false
-            });
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        routes.retain(|_, route| {
+            if route.follow.is_some() {
+                return route.tx.send(TurnSignal::Handoff).is_ok();
+            }
+            let _ = route.tx.send(TurnSignal::Lost);
+            false
+        });
+        !routes.is_empty()
     }
 
     /// Publish only a fully initialized, watched client. Serialize registration
@@ -140,7 +142,7 @@ fn outcome(
         let Some(links) = &links else {
             return TurnSignal::Lost;
         };
-        let until = Instant::now() + crate::acpmux_daemon::HANDOFF_WAIT;
+        let until = Instant::now() + crate::acpmux_daemon::ACTIVE_HANDOFF_WAIT;
         let client = loop {
             match links.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 Ok(next) => {

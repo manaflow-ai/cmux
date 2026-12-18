@@ -1142,9 +1142,7 @@ pub fn run_with_drafts(
             TurnSignal::Handoff => {
                 // A new daemon has a full handoff window for each real
                 // disconnect. Failed dial attempts cannot extend the wait.
-                handoff_until = Some(
-                    Instant::now() + crate::acpmux_daemon::HANDOFF_WAIT + Duration::from_secs(2),
-                );
+                handoff_until = Some(receipt::deadline());
                 // A carried Claude turn no longer has a prompt waiter.
                 // Bound recovery even if a tool or Stop disables idle.
                 if answered {
@@ -1190,6 +1188,12 @@ pub fn run_with_drafts(
                 {
                     // Bounded: a carried turn that never starts or ends.
                     ended_at = fold.ended().map(|_| Instant::now());
+                    // The handoff can precede the receipt. An idle session
+                    // may have only a failed turn_result for its carry.
+                    if handoff_until.is_some() {
+                        carry_by =
+                            receipt::carry_deadline(agents, &session, true, receipt::deadline());
+                    }
                     log(&format!(
                         "turn {}: Claude Code runs on with a message steered in late; following it",
                         start.key

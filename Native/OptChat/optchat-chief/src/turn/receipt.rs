@@ -2,6 +2,10 @@
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
+pub(super) fn deadline() -> Instant {
+    Instant::now() + crate::acpmux_daemon::ACTIVE_HANDOFF_WAIT + Duration::from_secs(2)
+}
+
 /// Only a live carry with a readable event stream can resume the normal
 /// wait for a long tool. A disconnected daemon may still come back. If
 /// the replacement answered but lacked the session or its events, leave
