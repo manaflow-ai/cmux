@@ -388,11 +388,10 @@ pub fn personal(registry: Option<&Value>, name: &str) -> bool {
     interactive(registry, name)
         || machine(registry, name).is_some_and(|m| {
             has_role(m, "leo-apps")
-                // `placement: "owner-only"`: only the machine's own sessions start there
-                // (leo-workspace tools/owner_only.py), so no other machine's create is placed on it.
+                // A registry entry marked `placement: "owner-only"` takes only its own sessions,
+                // so no other machine's create is placed on it.
                 || m.get("placement").and_then(Value::as_str) == Some("owner-only")
-                // `lanes.auto_place: false`: a person's host no automatic pick takes
-                // (cmuxterm-hq docs/handbook/automatic-placement-falls-back-onto-a-persons-machine.md).
+                // A registry entry with `lanes.auto_place: false` opts out of automatic picks.
                 || m.pointer("/lanes/auto_place").and_then(Value::as_bool) == Some(false)
         })
 }
