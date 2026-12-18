@@ -7,7 +7,6 @@ import CmuxNextDesign
 import CmuxNextImportCards
 import CmuxNextImportSuggestions
 import CmuxNextOnboarding
-import CmuxNextSettings
 import CmuxNextSidebar
 import CmuxNextWakeups
 import Foundation
@@ -43,22 +42,16 @@ extension AppOnboardingServices {
     /// The launch's run: after restore, once per classic save. Never throws: a failure is logged, and when classic left a session
     /// it is said in a toast with Import Again (before, only the log knew). `firstWorkspace`: the workspace launch landed on for an
     /// empty tree: a New Tab page workspace, closed when the migration brought workspaces into its window, or Home, which stays.
-    /// An update from classic (``AppEnvironment/classicUpgrade``) asks nothing: classic's workspaces and settings come
-    /// over by themselves, then terminal-first and classic's default keys (``ClassicUpgradeDefaults``).
-    /// Only the upgrade's own restore goes unasked; it counts as done once a run ends without classic still open.
     func migrateClassicAtLaunch(firstWorkspace: String?) async {
         let onboarding = FirstLaunchOnboarding(defaults: owner.firstLaunchDefaults)
         let unasked = classicMigrationRunsAtLaunch && (services.environment.classicUpgrade || onboarding.classicRestorePending)
         if await runLaunchMigration(firstWorkspace: firstWorkspace, asks: !unasked), unasked { onboarding.recordClassicRestored() }
-        if services.environment.classicUpgrade { await services.settings?.applyClassicUpgradeDefaults(marker: owner.firstLaunchDefaults, log: services.daemon.logger) }
     }
 
-    /// The launch's migration; `asks` false accepts it without the card or dialog, and says only what went wrong.
-    /// Returns whether it ran to its end (no failure, classic not open).
     @discardableResult
     private func runLaunchMigration(firstWorkspace: String?, asks: Bool) async -> Bool {
         guard classicMigrationRunsAtLaunch else { owner.setup.classicSettled(); return false }
-        let restoringToast: ClassicRestoreProgressHandle? = ClassicImportStrings.restoringToast(in: services.windows.active?.window)
+        var restoringToast: CmuxToastHandle?
         let notice: String
         var done = false
         do {
@@ -66,14 +59,13 @@ extension AppOnboardingServices {
             let seam = owner.classicMigrationConfirmation ?? (asks ? nil : accept)
             let outcome = try await owner.setup.classicMigration(seam: seam, offer: { $0.setupOffer },
                                                                  imported: { !$0.opened.isEmpty }) {
-                try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0, progress: { [weak self] update in
-                    guard update.fraction < 1, let self else { return }
-                    restoringToast?.update(update)
-                })
+                try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0) { [weak self] fraction in
+                    guard fraction < 1, restoringToast == nil, let self else { return }
+                    restoringToast = ClassicImportStrings.restoringToast(in: self.services.windows.active?.window)
+                }
             }
             restoringToast?.dismiss()
             let ended = outcome.failures.isEmpty && outcome.decision?.reason != "classic_running"
-            // An update from classic restores quietly: no "imported" toast over the person's own work.
             guard owner.setup.classicAnswer != .declined, let said = outcome.opened.isEmpty ? outcome.notice : (asks ? owner.classicImportNotice : nil) else { return ended }
             notice = said
             done = ended
@@ -91,22 +83,21 @@ extension AppOnboardingServices {
     /// hears the share of the plan's classic workspaces handled (opened or left), 0...1.
     func migrateClassic(_ mode: ClassicImportMode, firstWorkspace: String? = nil, refuseWhileClassicRunning: Bool = false, parksBackgroundTerminals: Bool? = nil,
                         confirmation: @escaping @MainActor (ClassicImportPreview) async -> ClassicImportAnswer,
-                        progress: (@MainActor (ClassicImportProgress) -> Void)? = nil) async throws -> ClassicMigrationOutcome {
+                        progress: (@MainActor (Double) -> Void)? = nil) async throws -> ClassicMigrationOutcome {
         let previous = owner.classicMigrationRun
         let run = Task { @MainActor in
             _ = await previous?.result
             return try await runClassicMigration(mode, firstWorkspace: firstWorkspace, refuseWhileClassicRunning: refuseWhileClassicRunning, parksBackgroundTerminals: parksBackgroundTerminals, confirmation: confirmation, progress: progress)
         }
         owner.classicMigrationRun = run
-        defer { ImportSuggestionsCenter.shared.scan() } // what classic has left to bring: Home's Classic row and the card follow it
         return try await run.value
     }
 
-    /// The one confirmation path for launch and manual migration: the same prompt for both. After the launch's
-    /// Not Now, its toast offers Import….
-    func confirmClassicImport(_ preview: ClassicImportPreview) async -> ClassicImportAnswer {
+    /// The one confirmation path for launch and manual migration. The launch's prompt says where the
+    /// import waits, so its Not Now needs no toast after it.
+    func confirmClassicImport(_ preview: ClassicImportPreview, atLaunch: Bool = false) async -> ClassicImportAnswer {
         if let confirmation = owner.classicMigrationConfirmation { return await confirmation(preview) }
-        return await ClassicImportConfirmation(preview: preview, services: services).ask()
+        return await ClassicImportConfirmation(preview: preview, services: services, atLaunch: atLaunch).ask()
     }
 
     /// The daemon's classic import operations on this Mac's connection.
@@ -117,19 +108,20 @@ extension AppOnboardingServices {
 
     private func runClassicMigration(_ mode: ClassicImportMode, firstWorkspace: String?, refuseWhileClassicRunning: Bool = false, parksBackgroundTerminals: Bool? = nil,
                                      confirmation: @escaping @MainActor (ClassicImportPreview) async -> ClassicImportAnswer,
-                                     progress: (@MainActor (ClassicImportProgress) -> Void)?) async throws -> ClassicMigrationOutcome {
+                                     progress: (@MainActor (Double) -> Void)?) async throws -> ClassicMigrationOutcome {
         let client = try classicImportClient()
         let probe = try await client.probe(mode)
         let firstContact = mode == .automatic && probe.ledger == "none"
         var outcome = ClassicMigrationOutcome(decision: probe.decision)
         if let error = probe.error { throw ClassicMigrationFailure.daemon(error) }
-        if firstContact, firstWorkspace == nil, !probe.available {
-            // Beside an existing NEXT workspace tree with nothing of classic's to bring, record only the save's identity.
-            // A save that is there is asked about like on an empty tree (cmux-window-rules `classic_probe`): a baseline
-            // reads it `unchanged` on every later launch, so an upgrade whose tree held one workspace of its own (a New
-            // Tab page, an agent chat) never offered classic's workspaces again, and only one toast said so.
+        if firstContact, firstWorkspace == nil {
+            // Record only the identity of the save beside an existing NEXT workspace tree.
             try await client.record(.baseline, observed: probe.observed)
             outcome.decision = ClassicImportReply.Decision(decision: "skip", reason: "in_use_before")
+            if probe.available {
+                outcome.notice = ClassicImportStrings.inUseBefore
+                owner.classicImportNotice = outcome.notice
+            }
             return outcome
         }
         // A manual import may discover an old tagged palette domain whose name cannot be
@@ -180,7 +172,7 @@ extension AppOnboardingServices {
 
     private func restoreClassicWorkspaces(_ reply: ClassicImportReply, client: ClassicImportClient,
                                           mode: ClassicImportMode, firstContact: Bool, firstWorkspace: String?, refuseWhileClassicRunning: Bool = false, parksBackgroundTerminals: Bool? = nil,
-                                          observed: String?, progress: (@MainActor (ClassicImportProgress) -> Void)?) async throws -> ClassicMigrationOutcome {
+                                          observed: String?, progress: (@MainActor (Double) -> Void)?) async throws -> ClassicMigrationOutcome {
         var outcome = ClassicMigrationOutcome(decision: reply.decision)
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         if reply.decision?.reason == "classic_running" || (refuseWhileClassicRunning && reply.classicRunning) {
@@ -238,10 +230,9 @@ extension AppOnboardingServices {
         let run = ClassicMigrationRunState(
             client: client, outcome: outcome, mode: mode, plan: plan, groups: groups, hosts: hosts, parksBackgroundTerminals: parksBackgroundTerminals, progress: progress,
             targets: plan.windows.indices.map { $0 == 0 ? windows.targetWindow(preferring: firstWindow) : UUID().uuidString.lowercased() })
-
         // Announce the run before the first workspace finishes. Without this initial tick, a
         // launch with a slow first workspace looks idle until restoration is already underway.
-        progress?(ClassicImportProgress(fraction: 0, handled: 0, total: plan.workspaces.count))
+        progress?(0)
 
         // One window after another: creating windows side by side was five
         // times slower on the fleet (0.6 against 3 workspaces a second at 512).

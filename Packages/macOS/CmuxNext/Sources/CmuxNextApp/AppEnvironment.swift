@@ -25,8 +25,7 @@ struct AppEnvironment: Sendable {
     /// The immersive onboarding opens at launch: a DEBUG `--immersive-onboarding`, or this channel's first launch of
     /// cmux 2.0 (``openFirstLaunchOnboarding(screenReader:defaults:)``).
     var immersiveOnboarding = false
-    /// This channel is an update from classic cmux (``FirstLaunchOnboarding/isClassicUpgrade``): no walk, no first-run
-    /// cards, and the launch restores classic's workspaces and settings without asking, terminal-first with classic's keys.
+    /// This channel is an update from classic cmux. Its saved work is restored without onboarding or a prompt.
     var classicUpgrade = false
     /// DEBUG-only auth capture fixture. This composes isolated, offline auth
     /// dependencies for fleet captures; it is never enabled in release builds.
@@ -145,8 +144,6 @@ struct AppEnvironment: Sendable {
 
     /// cmux 2.0's onboarding at this channel's first launch of it (``FirstLaunchOnboarding``): the immersive walk
     /// opens at launch, before the classic migration. Read after ``relaunchBehind`` and ``secondCopy`` are set.
-    /// `classicSessions`: classic's saved-session folder (``BuildStatePaths/classicSessionsDirectory(environment:)``,
-    /// this build's own for a DEV build); nil skips the classic check.
     mutating func openFirstLaunchOnboarding(screenReader: Bool, defaults: UserDefaults = .standard,
                                             isDebugBuild: Bool = Self.isDebugCompile,
                                             classicSessions: URL? = BuildStatePaths.current.classicSessionsDirectory()) {

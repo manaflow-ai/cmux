@@ -315,4 +315,5 @@ holds the allowance back while a nested run of the main run loop runs other work
 | Reason | Why the wait cannot move off the main thread |
 |---|---|
 | `terminate` | `applicationWillTerminate(_:)` runs on the main thread and the process exits right after it: a bounded final flush there cannot delay a frame (Chrome allows blocking during shutdown the same way). |
+| `firstLaunchClassicProbe` | First-launch onboarding must decide whether Classic state exists before choosing its path. The checked session-directory probe is bounded and runs once during startup. |
 | `firstLaunchClassicProbe` | Whether cmux 2.0's walk takes over the first window is decided in `main` before the first frame, and a person updating from classic never sees it: one listing of classic's Application Support folder for a `session-*.json` (`FirstLaunchOnboarding.classicSessionExists`). It runs only on a channel's launches before the walk ever ended (`onboarding.v2.finished` unset), so once per install. |

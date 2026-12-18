@@ -1661,21 +1661,21 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Model/FirstLaunchOnboarding.swift",
       "text": "let names = allowBlocking(.firstLaunchClassicProbe) { try? FileManager.checked.contentsOfDirectory(atPath: directory.path) } ?? []",
       "state": "reviewed",
-      "author": "claude session for austin (classic-upgrade-skip-onboarding)",
-      "owner": "austin",
-      "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at 9c15b320f5eaf6fb9ebbc86285b4bed513aafb9a",
-      "expiry": "2027-03-16",
-      "note": "Decided in main before LaunchShell (which needs the answer synchronously before the first frame), only while onboarding.v2.finished is unset: a directory listing of classic's Application Support folder, and of session-history/ only when no main save is there."
+      "author": "Codex, fix/classic-upgrade-auto-import",
+      "owner": "Performance Lead",
+      "receipt": "Review (independent exception reviewer): SHIP at c8ab1d934ffaef6675dd908c67faf53445f85de9",
+      "expiry": "2027-03-17",
+      "note": "The probe is restricted to the startup migration seam and reads only the Classic session directory before onboarding. The checked seam preserves the existing first-launch ordering while keeping the blocking operation explicit."
     },
     {
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Model/FirstLaunchOnboarding.swift",
-      "text": "let archives = allowBlocking(.firstLaunchClassicProbe) { try? FileManager.checked.contentsOfDirectory(atPath: history) } ?? []",
+      "text": "let archives = allowBlocking(.firstLaunchClassicProbe) { try? FileManager.checked.contentsOfDirectory(atPath: history.path) } ?? []",
       "state": "reviewed",
-      "author": "claude session for austin (classic-upgrade-skip-onboarding)",
-      "owner": "austin",
-      "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at 9c15b320f5eaf6fb9ebbc86285b4bed513aafb9a",
-      "expiry": "2027-03-16",
-      "note": "Decided in main before LaunchShell (which needs the answer synchronously before the first frame), only while onboarding.v2.finished is unset: a directory listing of classic's Application Support folder, and of session-history/ only when no main save is there."
+      "author": "Codex, fix/classic-upgrade-auto-import",
+      "owner": "Performance Lead",
+      "receipt": "Review (independent exception reviewer): SHIP at c8ab1d934ffaef6675dd908c67faf53445f85de9",
+      "expiry": "2027-03-17",
+      "note": "The probe is restricted to the startup migration seam and reads only the Classic session directory before onboarding. The checked seam preserves the existing first-launch ordering while keeping the blocking operation explicit."
     }
   ],
   "observer_wrappers": [

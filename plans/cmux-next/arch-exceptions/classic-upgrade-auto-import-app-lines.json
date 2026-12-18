@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-17",
+  "row": "app_lines",
+  "allow": 49,
+  "why": "This migration fix wires the pre-2.0 Classic upgrade decision through the existing onboarding composition root. The follow-up extraction belongs in the planned Onboarding domain package.",
+  "author": "Codex, fix/classic-upgrade-auto-import",
+  "owner": "CmuxNext architecture owner",
+  "receipt": "Review (independent exception reviewer): SHIP at c8ab1d934ffaef6675dd908c67faf53445f85de9",
+  "expiry": "2027-03-17"
+}

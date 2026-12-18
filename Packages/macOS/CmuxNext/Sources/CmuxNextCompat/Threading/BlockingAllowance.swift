@@ -23,7 +23,7 @@ public struct BlockingAllowance: Sendable, Equatable {
     /// (Chrome allows blocking during browser shutdown the same way).
     public static let terminate = BlockingAllowance(reviewed: "terminate")
 
-    /// The first launch of cmux 2.0 on a channel lists classic's Application Support folder once, before the first
-    /// frame, to keep a person updating from classic out of the onboarding walk (`FirstLaunchOnboarding`).
+    /// First-launch migration must decide whether Classic state exists before onboarding can
+    /// choose its path. The checked directory probe is bounded and runs once during startup.
     public static let firstLaunchClassicProbe = BlockingAllowance(reviewed: "firstLaunchClassicProbe")
 }
