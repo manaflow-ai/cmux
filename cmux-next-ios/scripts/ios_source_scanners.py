@@ -205,6 +205,41 @@ def run_removed_chief_states(ios_root: Path, scanner_file: Path) -> list[str]:
     return hits
 
 
+
+def find_preinstalled_swift(version: str = "6.2.4") -> str | None:
+    """Locate preinstalled Swift <version> on PATH, /opt/swift-6.2, or runner tool cache."""
+    import shutil
+    import subprocess
+
+    def matches(bin_dir: Path) -> bool:
+        exe = bin_dir / "swift"
+        if not (exe.is_file() and os.access(exe, os.X_OK)):
+            return False
+        try:
+            out = subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=10)
+        except OSError:
+            return False
+        return out.returncode == 0 and f"Swift version {version} " in out.stdout
+
+    candidates: list[Path] = []
+    on_path = shutil.which("swift")
+    if on_path:
+        candidates.append(Path(on_path).resolve().parent)
+    candidates.append(Path("/opt/swift-6.2/usr/bin"))
+    tool_cache = Path(os.environ.get("RUNNER_TOOL_CACHE") or (Path.home() / ".cache"))
+    candidates.append(tool_cache / f"swift-{version}" / "usr" / "bin")
+    candidates.append(Path(f"/opt/hostedtoolcache/swift-{version}/usr/bin"))
+
+    seen: set[Path] = set()
+    for d in candidates:
+        if d in seen:
+            continue
+        seen.add(d)
+        if matches(d):
+            return str(d)
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ios-root", default="cmux-next-ios", help="Path to cmux-next-ios directory")
@@ -214,7 +249,20 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print scanners present on disk that need SwiftPM fallback, one per line, and exit 0",
     )
+    parser.add_argument(
+        "--find-swift",
+        action="store_true",
+        help="Print the bin dir of preinstalled Swift 6.2.4 (PATH, /opt/swift-6.2, or tool cache) and exit 0, else 1",
+    )
     args = parser.parse_args(argv)
+
+    if args.find_swift:
+        found = find_preinstalled_swift()
+        if found:
+            print(found)
+            return 0
+        print("::error title=Swift setup::preinstalled Swift 6.2.4 not found on PATH, /opt/swift-6.2, or tool cache", file=sys.stderr)
+        return 1
 
     scanners = args.scanners
     if not scanners:

@@ -221,7 +221,7 @@ class FastPythonScanners(unittest.TestCase):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertNotIn("download.swift.org", text)
         self.assertIn("cmux-next-ios/scripts/ios_source_scanners.py", text)
-        self.assertIn("scripts/ci/ensure-swift.sh", text)
+        self.assertIn("--find-swift", text)
 
 
 if __name__ == "__main__":
