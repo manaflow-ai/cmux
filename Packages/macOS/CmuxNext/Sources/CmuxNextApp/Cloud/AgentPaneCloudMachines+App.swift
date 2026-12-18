@@ -73,7 +73,7 @@ extension AgentPaneCloudMachines {
             // Keep the list and migration status private for every other plan,
             // including NEXT-only plans, so an account cannot accidentally
             // expose a VM it cannot operate through the compatibility bridge.
-            let classicInventory: (machines: [Machine], move: CloudClassicMigrationStatus.Move?)
+            let classicInventory: (machines: [Machine], move: AgentPaneCloudMachines.ClassicMove?)
             if plan.includesClassicCloud {
                 if let classicListed {
                     for vm in classicListed { _ = ensureClassicSession(vm) }
