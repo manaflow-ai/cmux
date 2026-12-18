@@ -231,20 +231,31 @@ public final class StreamedBrowserDirectory {
     /// all, not a new blank host for the real id.
     public func rename(tab old: String, to new: String, macID: String? = nil) {
         tabRenamed?(macID, old, new)
-        let renamed = models.keys.filter {
+        let modelKeys = models.keys.filter {
             let parts = Self.parts($0)
             return parts.tab == old && (macID == nil || parts.macID == nil || parts.macID == macID)
         }
-        guard old != new, !renamed.isEmpty else {
+        let stillKeys = stills.keys.filter {
+            let parts = Self.parts($0)
+            return parts.tab == old && (macID == nil || parts.macID == nil || parts.macID == macID)
+        }
+        let missingKeys = missingSince.keys.filter {
+            let parts = Self.parts($0)
+            return parts.tab == old && (macID == nil || parts.macID == nil || parts.macID == macID)
+        }
+        guard old != new, !(modelKeys.isEmpty && stillKeys.isEmpty && missingKeys.isEmpty) else {
             log.notice("browser rename \(old, privacy: .public) -> \(new, privacy: .public): no model")
             return
         }
         log.notice("browser rename \(old, privacy: .public) -> \(new, privacy: .public)")
-        for key in renamed {
-            guard let model = models.removeValue(forKey: key) else { continue }
+        for key in Set(modelKeys + stillKeys + missingKeys) {
             let next = Self.key(tab: new, macID: Self.parts(key).macID)
-            models.removeValue(forKey: next)?.close()
-            models[next] = model
+            if let model = models.removeValue(forKey: key) {
+                models.removeValue(forKey: next)?.close()
+                models[next] = model
+            }
+            if let still = stills.removeValue(forKey: key) { stills[next] = still }
+            if let since = missingSince.removeValue(forKey: key) { missingSince[next] = since }
         }
     }
 
