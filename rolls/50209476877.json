@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50209476877",
+  "recorded_at": "2026-12-18T02:42:17Z",
+  "reason": "cmux-tui 10c90adce430 changes the image's cmux-tui (pinned f2758f1aa8f6)",
+  "dry_run": false,
+  "cmux_tui": "10c90adce4302b6bff4fcb25ada5588850ab94ad",
+  "fixes": [
+    {
+      "sha": "a0d459dd5c1bd459e1528cef3958760e492336d9",
+      "mergedAt": "2026-12-17T18:15:10-08:00",
+      "subject": "New Workspace Group makes an empty group again; Open Folder and New Cloud Chat name where they open; classic shortcut parity test (#86111)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T02:42:17Z",
+    "snapshot_id": "sh-3d8908b568ce4829832422fefbe49dae",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50209476877): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b193d1a18c9c70832b84c5190bfb8d3505e62912",
+    "image": "cloud-native-auto-10c90adc-50209476877-1",
+    "revision": "ci-50209476877-1",
+    "at": "2026-12-18T02:42:17Z"
+  },
+  "rolled_back": false
+}
