@@ -103,16 +103,19 @@ fn parse_agent(line: &str, phase: Option<usize>) -> Option<LogAgent> {
         })
     };
     for (at, _) in rest.match_indices(" (") {
-        let after = &rest[at + 2..];
+        let Some(after) = rest.get(at.saturating_add(2)..) else { continue };
         let Some(close) = after.find(')') else { continue };
-        let id = &after[..close];
+        let (Some(id), Some(tail), Some(head)) =
+            (after.get(..close), after.get(close.saturating_add(1)..), rest.get(..at))
+        else {
+            continue;
+        };
         if !plain(id) {
             continue;
         }
-        let tail = &after[close + 1..];
         let result = tail.strip_prefix(':');
         if (tail.is_empty() || result.is_some())
-            && let Some(found) = agent(&rest[..at], Some(id), result)
+            && let Some(found) = agent(head, Some(id), result)
         {
             return Some(found);
         }
@@ -169,6 +172,13 @@ pub(super) fn find_end(transcript: &str, task_ref: &str) -> Option<TaskEnd> {
     Some(TaskEnd { failed, text })
 }
 
+/// Sets `key` on the object `value` (a no-op on a non-object), without `Value` indexing.
+fn set(value: &mut Value, key: &str, field: Value) {
+    if let Some(object) = value.as_object_mut() {
+        object.insert(key.to_owned(), field);
+    }
+}
+
 /// The workflow's `subagent_progress` for `log`.
 pub(super) fn progress_update(call: &str, run: &str, log: &TaskLog) -> Value {
     let phases: Vec<Value> =
@@ -179,18 +189,21 @@ pub(super) fn progress_update(call: &str, run: &str, log: &TaskLog) -> Value {
         .iter()
         .enumerate()
         .map(|(index, agent)| {
-            *counts.entry(agent.state).or_default() += 1;
+            let seen = counts.entry(agent.state).or_default();
+            *seen = seen.saturating_add(1);
             let mut row = json!({"index": index, "label": agent.label, "state": agent.state,
                 "kind": agent.kind});
             if let Some(phase) = agent.phase {
-                row["phaseIndex"] = json!(phase);
-                row["phase"] = json!(log.phases[phase]);
+                set(&mut row, "phaseIndex", json!(phase));
+                if let Some(title) = log.phases.get(phase) {
+                    set(&mut row, "phase", json!(title));
+                }
             }
             if let Some(id) = &agent.conversation {
-                row["agentId"] = json!(id);
+                set(&mut row, "agentId", json!(id));
             }
             if let Some(result) = &agent.result {
-                row["result"] = json!(result);
+                set(&mut row, "result", json!(result));
             }
             row
         })
@@ -199,7 +212,7 @@ pub(super) fn progress_update(call: &str, run: &str, log: &TaskLog) -> Value {
     let mut tally = json!({"done": count("completed"), "started": log.agents.len()});
     for (key, state) in [("failed", "failed"), ("queued", "queued")] {
         if count(state) > 0 {
-            tally[key] = json!(count(state));
+            set(&mut tally, key, json!(count(state)));
         }
     }
     let mut update = json!({
@@ -213,7 +226,7 @@ pub(super) fn progress_update(call: &str, run: &str, log: &TaskLog) -> Value {
         "agents": tally,
     });
     if let Some(action) = &log.action {
-        update["action"] = json!(action);
+        set(&mut update, "action", json!(action));
     }
     update
 }
@@ -228,7 +241,7 @@ pub(super) fn end_update(call: &str, end: &TaskEnd, log: Option<&TaskLog>) -> Va
     });
     let said = end.text.clone().or_else(|| log.and_then(|l| l.output.clone()));
     if let Some(said) = said {
-        update[if end.failed { "error" } else { "lastMessage" }] = json!(said);
+        set(&mut update, if end.failed { "error" } else { "lastMessage" }, json!(said));
     }
     update
 }
