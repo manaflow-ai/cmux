@@ -407,6 +407,83 @@ fn an_echo_never_replaces_a_held_click() {
     assert!(!folds.folds.contains_key("doc"));
 }
 
+/// A group folded and opened again before the fold's echo is back: a second click on its arrow, or
+/// New Workspace on one of its members, which opens the group at the press. The rows of the next pass
+/// still show the open from before both clicks, which equals the look. While the store has a fold of
+/// the group out (`out`) those rows must not end the hold of the open: the fold's echo would then
+/// fold the group, until the open's echo opens it again.
+#[test]
+fn rows_from_before_a_fold_still_out_do_not_end_the_hold_of_the_open_after_it() {
+    let answer = |request: Value| respond(serde_json::from_value(request).expect("request"));
+    let fold =
+        answer(json!({ "rule": "fold_add", "group": "g", "collapsed": true, "until_shown": true }));
+    let open = answer(json!({
+        "rule": "fold_add", "folds": fold["folds"], "group": "g", "collapsed": false, "until_shown": true,
+    }));
+    let pass = answer(json!({
+        "rule": "fold_apply", "folds": open["folds"], "shown": { "g": false }, "out": ["g"],
+    }));
+    assert_eq!(pass["writes"], json!([]), "the rows show the open already");
+    // The fold's echo: the document's confirmed fold, and no write to what the window draws.
+    let first =
+        answer(json!({ "rule": "fold_echo", "folds": pass["folds"], "last": [["g", true]] }));
+    assert_eq!(
+        first["writes"],
+        json!([{ "group": "g", "collapsed": true, "set_model": false, "confirmed": true }]),
+        "the fold's echo folded a group that was opened after it"
+    );
+    let second =
+        answer(json!({ "rule": "fold_echo", "folds": first["folds"], "last": [["g", false]] }));
+    assert_eq!(
+        second["writes"],
+        json!([{ "group": "g", "collapsed": false, "set_model": false, "confirmed": true }])
+    );
+    assert_eq!(second["folds"]["folds"], json!({}), "the open's echo ends its hold");
+}
+
+/// No stuck hold: once the store has no fold of the group out (its write was answered, with or without
+/// an echo), rows that show the fold end the hold, as before.
+#[test]
+fn a_document_fold_leaves_by_the_rows_once_the_store_has_none_of_its_group_out() {
+    let answer = |request: Value| respond(serde_json::from_value(request).expect("request"));
+    let fold =
+        answer(json!({ "rule": "fold_add", "group": "g", "collapsed": true, "until_shown": true }));
+    let out = answer(json!({
+        "rule": "fold_apply", "folds": fold["folds"], "shown": { "g": false }, "out": ["g"],
+    }));
+    assert_eq!(out["writes"], json!([["g", true]]), "the look holds over rows that lack it");
+    let other = answer(json!({
+        "rule": "fold_apply", "folds": out["folds"], "shown": { "g": true }, "out": ["other"],
+    }));
+    assert_eq!(other["folds"]["folds"], json!({}), "another group's fold out held this one");
+    let unnamed =
+        answer(json!({ "rule": "fold_apply", "folds": fold["folds"], "shown": { "g": true } }));
+    assert_eq!(unnamed["folds"]["folds"], json!({}), "a caller that names no group out");
+}
+
+/// A refused or given-up open after a fold: the hold is dropped, and what the window then draws is the
+/// document's confirmed fold. The fold's echo is that state, so it is answered as confirmed while the
+/// open's look is still held over it.
+#[test]
+fn the_echo_under_a_held_document_fold_is_the_state_a_dropped_hold_falls_back_to() {
+    let answer = |request: Value| respond(serde_json::from_value(request).expect("request"));
+    let fold =
+        answer(json!({ "rule": "fold_add", "group": "g", "collapsed": true, "until_shown": true }));
+    let open = answer(json!({
+        "rule": "fold_add", "folds": fold["folds"], "group": "g", "collapsed": false, "until_shown": true,
+    }));
+    let echo =
+        answer(json!({ "rule": "fold_echo", "folds": open["folds"], "last": [["g", true]] }));
+    assert_eq!(
+        echo["writes"],
+        json!([{ "group": "g", "collapsed": true, "set_model": false, "confirmed": true }]),
+        "the confirmed fold under a held look was not told"
+    );
+    let dropped = answer(json!({ "rule": "fold_drop", "folds": echo["folds"], "group": "g" }));
+    assert_eq!(dropped["dropped"], json!(true));
+    assert_eq!(dropped["folds"]["folds"], json!({}), "a dropped hold left something held");
+}
+
 #[test]
 fn the_json_channel_answers_each_rule() {
     let answer = |request: Value| respond(serde_json::from_value(request).expect("request"));

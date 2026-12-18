@@ -13,6 +13,9 @@ public final class SidebarRowEdits {
     /// The pending folds, kept by the `sidebar_rules` op's `fold_*` rules (cmux-layout-reducer sidebar_rules.rs).
     private var folds = RustSidebarRules.Folds()
     private var foldFollow: Task<Void, Never>?
+    /// The document store this window's folds go to (`followFolds(of:)`). A group it still has a fold out for keeps
+    /// its look over the rows: they carry the fold from before the clicks.
+    private weak var foldStore: SidebarDocStore?
 
     /// Creates state for one sidebar, with callbacks that redraw its rows and update its live fold cache.
     public init(model: SidebarModel, redraw: @escaping @MainActor () -> Void,
@@ -25,7 +28,10 @@ public final class SidebarRowEdits {
     /// Applies pending edits to the owner's rows, before pending creates are inserted.
     public func applying(to live: [SidebarSection]) -> [SidebarSection] { pending.apply(to: live) }
 
-    /// Holds pending folds over the composed rows. A document fold leaves once the live rows show it.
+    /// Holds pending folds over the composed rows. A document fold leaves once the live rows show it and the store
+    /// has no fold of its group on its way (`SidebarDocFolds.out`): until then rows that show it are from before an
+    /// earlier click. A group folded and opened again at once has rows that still show it open, and the fold's echo
+    /// would fold it again until the open's echo.
     public func applyFolds(to sections: inout [SidebarSection]) {
         guard !folds.folds.isEmpty else { return }
         var shown: [String: Bool] = [:]
@@ -33,7 +39,8 @@ public final class SidebarRowEdits {
             guard let (s, n) = SidebarEdits.locateGroup(GroupID(group), in: sections), case let .group(found) = sections[s].nodes[n] else { continue }
             shown[group] = found.isCollapsed
         }
-        let writes = foldRule("fold_apply", edit: { $0.shown = shown })?.writes ?? []
+        let out = foldStore.map { $0.folds.out.sorted() }
+        let writes = foldRule("fold_apply", edit: { $0.shown = shown; $0.out = out })?.writes ?? []
         for case let .pair(write) in writes {
             guard let (s, n) = SidebarEdits.locateGroup(GroupID(write.group), in: sections), case var .group(found) = sections[s].nodes[n] else { continue }
             found.isCollapsed = write.collapsed
@@ -96,12 +103,14 @@ public final class SidebarRowEdits {
 
     /// Follows fold-only document batches without rebuilding all rows.
     public func followFolds(of store: SidebarDocStore) {
+        foldStore = store
         foldFollow?.cancel()
         // task-owner: this window's row edits; ends when they or the store go away, replaced by a second call
         foldFollow = Task { [weak self, weak store] in
             for await _ in ObservationStream({ store?.foldRevision }) {
                 guard let self, let store else { return }
-                // Earlier echoes cannot replace a newer click's look (`fold_echo`).
+                // Earlier echoes cannot replace a newer click's look (`fold_echo`): under a held look an echo is
+                // only the confirmed fold, which the rows fall back to when the look is dropped.
                 let last = store.lastFolds.map { RustSidebarRules.GroupFold($0.key, $0.value) }
                 let writes = foldRule("fold_echo", edit: { $0.last = last })?.writes ?? []
                 for case let .echo(write) in writes {
