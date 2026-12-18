@@ -126,9 +126,34 @@ public final class ConversationStore {
     }
 
     func notify(_ change: ConversationStoreChange) {
+        let outer = isNotifying
+        isNotifying = true
+        defer {
+            isNotifying = outer
+            // A change an observer made while this one went round: the observers before it
+            // saw the old state, so every observer hears of it now, once.
+            if !outer, let owed = owedChange {
+                owedChange = nil
+                notify(owed)
+            }
+        }
         primaryObserver?(change)
         for observer in observers { observer.observe(change) }
     }
+
+    /// `notify(change)`, or, from an observer while a change goes round, once that one is done.
+    func notifyAfterObservers(_ change: ConversationStoreChange) {
+        if isNotifying { owedChange = change } else { notify(change) }
+    }
+
+    /// Observers are hearing of a change (``notify(_:)``).
+    private var isNotifying = false
+    /// A change made from an observer, told to every observer after the current one.
+    private var owedChange: ConversationStoreChange?
+    /// The button under one message (``setMessageAction(_:perform:)``).
+    public internal(set) var messageAction: ConversationMessageAction?
+    /// What a tap on ``messageAction`` runs.
+    var messageActionHandler: (@MainActor () -> Void)?
 
     // MARK: Transcript journal
 

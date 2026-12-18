@@ -55,26 +55,6 @@ public struct ChiefTurnFailure: Equatable, Sendable {
         }
     }
 
-    /// The app's top toast while this is Chief's newest message (``ChiefFailureToast``): this
-    /// title, ``toastDetail`` under it and Try Again.
-    public var toastTitle: String {
-        switch kind {
-        case .modelUnreachable:
-            String(localized: "mobile.chief.failure.unreachableTitle", defaultValue: "Chief couldn't reach its model", bundle: .module)
-        case .modelBusy:
-            String(localized: "mobile.chief.failure.busyTitle", defaultValue: "Chief's model was too busy", bundle: .module)
-        case .modelSignIn:
-            String(localized: "mobile.chief.failure.signInTitle", defaultValue: "Chief's model sign-in failed", bundle: .module)
-        case .other:
-            String(localized: "mobile.chief.failure.otherTitle", defaultValue: "Chief didn't finish", bundle: .module)
-        }
-    }
-
-    /// The toast's second line: what Try Again does.
-    public static var toastDetail: String {
-        String(localized: "mobile.chief.failure.detail", defaultValue: "Send your last message again.", bundle: .module)
-    }
-
     /// The message as the phone shows it: the reply, then the plain sentence.
     public var displayText: String {
         reply.isEmpty ? friendlyText : "\(reply)\n\n\(friendlyText)"
@@ -310,7 +290,7 @@ public struct ChiefFailedTurn: Equatable, Sendable {
 /// What the bar over the Chief conversation shows: why Chief is unavailable, or the Mac away.
 /// Chief's open questions get no bar (Aziz 2026-11-10: "get rid of this
 /// toast"): Chief asks in its message, and a reply in the chat answers it.
-/// A failed turn is the app's top toast (``ChiefFailureToast``).
+/// A failed turn offers Try Again under its reply in the transcript (``ChiefSession/failedTurnToRetry``).
 public enum ChiefBarItem: Equatable, Sendable {
     /// The Mac's Chief can't be reached: why, and whether Try Again is running.
     case unavailable(reason: String, retrying: Bool)

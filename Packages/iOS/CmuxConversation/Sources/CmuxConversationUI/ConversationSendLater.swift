@@ -367,6 +367,7 @@ extension ConversationViewController {
         composer.clearAfterSend()
         photoDrawer?.clearSelection()
         pickedAssets = [:]
+        assetsLoadingAfterClose = []
         store.scheduleSend(text: text, at: date, images: images, replyToID: replyTo, mentions: mentions, textRuns: textRuns)
         if replyTarget != nil { exitReplyMode() }
         return true

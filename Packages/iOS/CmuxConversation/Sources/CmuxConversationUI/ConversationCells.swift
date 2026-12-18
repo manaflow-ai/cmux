@@ -44,6 +44,8 @@ final class MessageCell: UICollectionViewCell {
     /// Send-effect state (see MessageCell+Effects).
     /// "Replay" under an effect message (see MessageCell+Effects), created on first use.
     var replayButtonIfLoaded: UIButton?
+    /// The app's button under the message (see MessageCell+Action), created on first use.
+    var actionButtonIfLoaded: UIButton?
     var effectStage: MessageBubbleStage?
     var inkView: InvisibleInkView?
     /// Poll card pieces, added on first use (ConversationPolls.swift).
@@ -391,6 +393,7 @@ final class MessageCell: UICollectionViewCell {
 
         configureAudio(model: model, layout: layout)
         timeLabel.text = ConversationShortTime.text(for: message.sentAt)
+        configureAction(model: model, layout: layout)
         setNeedsLayout()
         applyShifts()
         accessibility.update(model: model, layout: layout)

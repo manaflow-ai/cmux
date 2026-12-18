@@ -6,7 +6,7 @@ import SwiftUI
 private let theme = CmuxMobileTheme.standard
 
 /// Settings → Browser: where a browser page opened while linked to a Mac shows
-/// (`BrowserOpenDefault`, On iPhone by default), and whether each Mac's pages bring that Mac's
+/// (`BrowserOpenDefault`, Automatic by default), and whether each Mac's pages bring that Mac's
 /// sign-in (`MacSignIns`). A checkmarked list of the three placement choices, as iOS Settings
 /// lists one choice of a few (Mail → Preview, Safari → Open Links), under Automatic what it decides
 /// for each kind of page, then one row per Mac with its own choice (Ask, Always Allow, Never Allow).
@@ -83,7 +83,7 @@ struct BrowserSettingsPage: View {
             macSignIns
             if !signIns.storedMacs.isEmpty {
                 Section {
-                    Button("Remove All Sign-ins from Macs") { confirmsRemoveAll = true }
+                    Button("Remove All Sign-ins from Macs", role: .destructive) { confirmsRemoveAll = true }
                         .accessibilityIdentifier("settings.browser.signIns.removeAll")
                         // On the button: from iOS 26 the dialog is a popover that points at what opened it.
                         .confirmationDialog("Remove sign-ins from all your Macs on this iPhone?", isPresented: $confirmsRemoveAll,
@@ -213,7 +213,7 @@ struct BrowserSignInsMacPage: View {
                 Text(macSwitch)
             }
             Section {
-                Button("Remove Sign-ins") { confirmsRemove = true }
+                Button("Remove Sign-ins", role: .destructive) { confirmsRemove = true }
                     .disabled(!signIns.storedMacs.contains(macID))
                     .accessibilityIdentifier("settings.browser.signIns.remove")
                     .confirmationDialog("Remove sign-ins from \(name) on this iPhone?", isPresented: $confirmsRemove, titleVisibility: .visible) {
