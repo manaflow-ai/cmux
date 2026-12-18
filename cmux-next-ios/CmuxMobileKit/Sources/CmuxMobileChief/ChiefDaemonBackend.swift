@@ -17,9 +17,13 @@ import Foundation
 /// own idempotent request, when Home opens.
 public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVideoBackend, ChiefFailureSource, @unchecked Sendable {
     let core: Core
+    /// The conversation this backend was opened on, when named (a Mac Home row's): a session swapping
+    /// to it keeps its store when it shows that conversation already (``ChiefSession/use(_:identity:)``).
+    public let openedConversationID: String?
 
     public init(client: DaemonClient, identity: ChiefIdentity = .standard, conversationID: String? = nil,
                 preferences: ChiefPreferences = ChiefPreferences()) {
+        openedConversationID = conversationID
         core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences)
         control = ChiefControl(client: client)
     }
