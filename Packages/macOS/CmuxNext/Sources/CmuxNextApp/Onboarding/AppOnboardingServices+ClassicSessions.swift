@@ -74,9 +74,9 @@ extension AppOnboardingServices {
             let listed = FirstOutcome<Void>()
             spawn.onListed = { _, _ in listed.resolve(()) }
             // The workspace's first terminal is the first tab's.
-            if case .terminal(let cwd, let replay)? = node.tabs.first {
+            if case .terminal(let cwd, let replay, let history)? = node.tabs.first {
                 spawn.cwd = cwd ?? saved.workingDirectory
-                if let replay { spawn.env = [WorkspaceBlueprintBuilder.replayKey: replay] }
+                if replay != nil || history != nil { spawn.env = WorkspaceBlueprintBuilder.replaying(replay, history: history, in: [:]) }
             }
             let id = try await windows.createWorkspace(spawn, on: daemon, into: target, frame: frame)
             await created(id)
@@ -91,7 +91,7 @@ extension AppOnboardingServices {
             return id
         } catch {
             // A workspace that did not open leaves no saved scrollback behind.
-            for case .terminal(_, let replay?) in node.tabs { try? FileManager.default.removeItem(atPath: replay) }
+            for case .terminal(_, let replay?, _) in node.tabs { try? FileManager.default.removeItem(atPath: replay) }
             logger.error("classic session import failed: \(String(describing: error), privacy: .public)")
             throw error
         }
@@ -199,14 +199,17 @@ extension AppOnboardingServices {
     }
 
     /// The blueprint of `layout`. With `replays` (a local workspace), a
-    /// terminal with scrollback gets it as a private replay file.
+    /// terminal with scrollback gets it as a private replay file, and its
+    /// classic panel id for its own shell history.
     private func blueprintNode(_ layout: ClassicSessionLayout, replays: Bool) -> WorkspaceBlueprint.Node {
         switch layout {
         case .pane(let pane):
             return .pane(pane.tabs.map { tab in
                 tab.url.map { .browser(url: $0, engine: nil) }
                     ?? .terminal(cwd: tab.agent?.workingDirectory ?? tab.workingDirectory,
-                                 replay: replays ? replayFile(tab.scrollback) : nil)
+                                 replay: replays ? replayFile(tab.scrollback) : nil,
+                                 // A local terminal keeps its own classic history (Up recalls it).
+                                 history: replays ? tab.panelID : nil)
             })
         case .split(let orientation, let ratio, let first, let second):
             return .split(

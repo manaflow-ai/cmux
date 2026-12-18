@@ -131,6 +131,23 @@ impl Surface {
                 .unwrap_or_default();
             set_env(&mut opts.extra_env, crate::shell_state::SHELL_STATE_ENV, &shell_state);
         }
+        // Its shell's own history file (`terminal_history`), with a migrated
+        // terminal's classic history copied in first; set empty without one,
+        // so a value the daemon or the app inherited never reaches a child.
+        let history = match terminal_public_id.as_ref() {
+            Some(terminal) => crate::terminal_history::prepare(
+                mux.upgrade().and_then(|mux| mux.terminal_history_dir()).as_ref(),
+                terminal,
+                &mut opts.extra_env,
+                crate::platform::home_dir().as_deref(),
+            ),
+            None => {
+                crate::terminal_history::take_classic_panel(&mut opts.extra_env);
+                None
+            }
+        };
+        let history = history.map(|file| file.to_string_lossy().into_owned()).unwrap_or_default();
+        set_env(&mut opts.extra_env, crate::terminal_history::HISTORY_FILE_ENV, &history);
         // The pty's own OSC 7577 token (docs/program-resume.md); set empty
         // without one, so a token the daemon inherited never reaches a child.
         let program_resume_token = terminal_public_id

@@ -354,8 +354,11 @@ public struct ClassicSessionTab: Decodable, Sendable, Equatable {
     /// What the terminal prints once above its first prompt: classic's scrollback, already
     /// cut to classic's limits and stripped to text and color by the daemon.
     public var scrollback: String?
+    /// A terminal's classic panel id: the daemon copies that panel's own shell history into the new
+    /// terminal's (`CMUX_CLASSIC_HISTORY_PANEL`). Nil for a page, or from a daemon that predates it.
+    public var panelID: String?
 
-    enum CodingKeys: String, CodingKey { case workingDirectory = "working_directory", title, url, agent, scrollback }
+    enum CodingKeys: String, CodingKey { case workingDirectory = "working_directory", title, url, agent, scrollback, panelID = "panel_id" }
 }
 
 /// A pane and its tabs.

@@ -145,6 +145,8 @@ if [[ -o interactive && -n ${CMUX_TUI_SHELL_STATE-} ]]; then
                 HISTSIZE=0
                 HISTSIZE=$_cmux_tui_size
                 builtin fc -R $CMUX_TUI_SHELL_STATE.restore-history 2>/dev/null
+                # It holds the terminal's own history too (terminal-history.zsh).
+                typeset -g _cmux_tui_state_restored_history=1
             fi
             command rm -f -- $CMUX_TUI_SHELL_STATE.restore $CMUX_TUI_SHELL_STATE.restore-history 2>/dev/null
         fi

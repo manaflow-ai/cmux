@@ -18,6 +18,8 @@
 //!   channel first.
 //! - [`replay`]: a terminal's scrollback as the read-only text its new shell
 //!   prints once.
+//! - [`history`]: where a classic terminal's own shell history is, read once
+//!   into its new terminal's history file.
 //!
 //! ```no_run
 //! use cmux_classic_import::{ledger, plan, read, source};
@@ -37,6 +39,7 @@
 pub mod decode;
 pub mod ghostty;
 pub mod harnesses;
+pub mod history;
 pub mod ledger;
 mod limits;
 pub mod model;

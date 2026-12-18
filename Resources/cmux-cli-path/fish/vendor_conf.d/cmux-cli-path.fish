@@ -49,6 +49,10 @@ if status is-interactive
         end
     end
     builtin source (builtin string replace -r '/[^/]*$' '' -- (builtin status filename))/../agent-shims.fish
+    # Each terminal's own history (CMUX_HISTORY_FILE, set by the daemon; none
+    # in an incognito workspace). The daemon's own integration carries the
+    # same file; whichever runs first registers the hooks.
+    builtin source (builtin string replace -r '/[^/]*$' '' -- (builtin status filename))/../terminal-history.fish
     function __cmux_replay_first --on-event fish_prompt
         functions -e __cmux_replay_first
         set -l file $__cmux_replay_file

@@ -226,6 +226,10 @@ pub struct Tab {
     pub agent: Option<Agent>,
     /// The terminal's saved scrollback text, with its colors.
     pub scrollback: Option<String>,
+    /// A terminal's classic panel (surface) id, the name of its own shell
+    /// history file there ([`crate::history`]); none for a browser tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel_id: Option<String>,
 }
 
 /// A pane and its tabs, in classic's order.
