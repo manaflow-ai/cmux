@@ -1,4 +1,4 @@
-import CmuxNextDesign
+package import CmuxNextDesign
 import Foundation
 
 /// Strict decoding for the page's declarative native tab-row controls.
@@ -157,5 +157,21 @@ nonisolated enum AgentPaneTabRowTools {
         guard let value, !(value is NSNull) else { return nil }
         guard let value = text(value), value == "destructive" else { return nil }
         return value
+    }
+}
+
+extension AgentPaneModel {
+    /// Switching to a cold chat selects its model before the page has sent its first tool list.
+    /// Keep just the shared icons in their slots until then. No menu, badge, toggle, or action
+    /// belongs to the incoming chat yet. A published [] is authoritative, including in Inspector.
+    package func loadingTabRowTools(_ previous: [PaneTabRowTool], forChat: Bool) -> [PaneTabRowTool] {
+        guard forChat else { return [] }
+        return previous.compactMap { tool in
+            switch tool.id {
+            case "summary", "inspector", "terminal", "splitDown", "browser", "changes", "files", "preview", "newTab", "chat-menu":
+                PaneTabRowTool(id: tool.id, symbol: tool.symbol, label: tool.label, enabled: false, glass: tool.glass)
+            default: nil
+            }
+        }
     }
 }
