@@ -105,7 +105,7 @@ struct AgentPaneLastPageTests {
     @Test func newTabPagesAreCapturableAndPromotionWaitsForChatPaint() throws {
         _ = NSApplication.shared
         let source = AgentPaneSource.bundled(URL(filePath: "/dev/null"))
-        let model = AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab())
+        let model = AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent))
         let view = try #require(AgentPaneView(model: model, source: source))
         #expect(!AgentPanePictures.isCapturable(view), "unpainted New Tab is not capturable yet")
         model.bootPaint.mark()

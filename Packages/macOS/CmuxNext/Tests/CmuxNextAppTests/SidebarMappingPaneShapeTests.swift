@@ -99,8 +99,8 @@ import Testing
             id: 10, width: 1.0,
             layout: .split(id: nil, resourceID: nil, direction: .down, ratio: 0.5, a: .leaf(1), b: .leaf(2)),
             rows: [
-                RowSnapshot(id: 100, height: 300, layout: .leaf(1)),
-                RowSnapshot(id: 101, height: 700, layout: .leaf(2)),
+                RowSnapshot(id: RowID(rawValue: 100), height: 300, layout: .leaf(1)),
+                RowSnapshot(id: RowID(rawValue: 101), height: 700, layout: .leaf(2)),
             ]
         )
         let ws = Self.workspace(columns: [column], panes: [Self.pane(1, kind: .conversation), Self.pane(2, kind: .pty)])

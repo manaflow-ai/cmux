@@ -27,7 +27,7 @@ enum SidebarPaneShapeBuilder {
         guard let screen = workspace.screens.first(where: \.isActive) ?? workspace.screens.first,
               screen.zoomedPane == nil else { return nil }
         let focused = screen.panes.max(by: { $0.focusedAt < $1.focusedAt })?.handle
-        func pane(_ handle: PaneID) -> SidebarPaneShape {
+        func pane(_ handle: CmuxNextDaemon.PaneID) -> SidebarPaneShape {
             let model = screen.pane(handle)
             let tab = model.flatMap { $0.tabs.indices.contains($0.defaultTabIndex) ? $0.tabs[$0.defaultTabIndex] : $0.tabs.first }
             return .pane(.init(kind: tab.map(SidebarMapping.kind), tab: tab.map { TabID($0.id) }, focused: handle == focused))
