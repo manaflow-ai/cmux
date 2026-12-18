@@ -33,6 +33,7 @@ import { TaskCheckbox } from "../../../ui/TaskCheckbox";
 import { imageOnlyItems, proseImages, videoPair, type ThumbItem } from "./inlineMedia";
 import { acpmuxPerf } from "../perf";
 import { useStartedMentions } from "../started/startedSessionCardModel";
+import { useHelperLinks } from "./helperLinks";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { watchStalledEntrances } from "./entranceClock";
 
@@ -619,6 +620,8 @@ export function Markdown({
   const notePrefix = useId();
   const startedContext = useStartedMentions();
   const started = startedContext.mentions.length ? startedContext : undefined;
+  const helpersContext = useHelperLinks();
+  const helpers = helpersContext.targets.length || helpersContext.resolveConversation ? helpersContext : undefined;
   const opts = useMemo<InlineOptions>(() => {
     const ids = noteIds ? noteIds.split(" ") : [];
     const numbers = new Map(ids.map((id, index) => [id, index + 1]));
@@ -628,6 +631,7 @@ export function Markdown({
       notes: { numbers, anchor: (id) => `${notePrefix}fn-${id}` },
       overBudget,
       ...(started ? { started } : {}),
+      ...(helpers ? { helpers } : {}),
       ...(commits ? { commits } : {}),
       ...(thumbnails === false ? { thumbnails } : {}),
       ...(skills?.size ? { skills } : {}),
@@ -638,6 +642,7 @@ export function Markdown({
   }, [
     commits,
     githubRepository,
+    helpers,
     linkIcon,
     noteIds,
     notePrefix,

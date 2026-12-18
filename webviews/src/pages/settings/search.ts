@@ -286,11 +286,11 @@ function staticSearchFields(row: SchemaRow): StaticSearchFields {
     PHASE1_SUMMARIES[row.key] ?? "",
   ].filter(Boolean);
   const help = [text(row.help), row.help?.text ?? ""].filter(Boolean).join(" ");
-  // Work style shows both localized options, even when the other one is selected.
-  const keywords =
-    row.key === WORK_STYLE_KEY
-      ? [...row.keywords, ...menuChoices(row, row.default).options.map((option) => option.label)]
-      : row.keywords;
+  const keywordWords = tokenize(row.keywords.join(" "));
+  if (row.key === WORK_STYLE_KEY) {
+    // Index both visible labels as typed. Splitting on nonletters drops vowel marks in Khmer and Thai.
+    for (const option of menuChoices(row, row.default).options) keywordWords.push(...queryTerms(option.label));
+  }
   const entry: StaticSearchFields = {
     locale: activeLocale,
     displayTitle: displayRaw.toLowerCase(),
@@ -299,7 +299,7 @@ function staticSearchFields(row: SchemaRow): StaticSearchFields {
     groupWords: tokenize(groupTitle),
     categoryWords: tokenize(categoryTitle),
     summaryWords: tokenize(summaryParts.join(" ")),
-    keywordWords: tokenize(keywords.join(" ")),
+    keywordWords,
     key: row.key.toLowerCase(),
     keyTokens: tokenize(row.key),
     helpWords: tokenize(help),
