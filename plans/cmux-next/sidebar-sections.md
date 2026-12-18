@@ -308,7 +308,7 @@ Per item: **remove**, **move between sections and regions (reducer; drag in phas
 display title override), icon and color override, open in a new window.
 Layout: **reset to defaults**, import/export as JSON (`sidebar layout --json` and
 `sidebar import-layout`), per-space layouts if model A proves too coarse.
-App-wide: the look (setting once Lawrence picks; Debug Settings switch now), band height shares,
+App-wide: the look (setting once one is chosen; Debug Settings switch now), band height shares,
 edge fades on or off (follows Reduce Transparency).
 
 ## 11. The window rail

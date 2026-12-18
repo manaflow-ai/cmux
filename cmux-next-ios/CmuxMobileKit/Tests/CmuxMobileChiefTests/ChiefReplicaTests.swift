@@ -76,5 +76,20 @@ import Testing
         #expect(text.hasSuffix("Me: build it\nMac Chief: on it now"))
         #expect(!ChiefSources.handOffText("hi", context: [], meID: "user_local").contains("Recent messages"))
     }
+
+    /// A replica socket the owner welcomes and that drops at once, again and again, backs off; before,
+    /// every welcome cleared the count, so it dialed every second for ever. One that held starts over.
+    @Test func aReplicaSocketWelcomedThenDroppedAtOnceBacksOff() {
+        typealias Core = ChiefReplicaBackend.Core
+        var attempt = 0
+        var delays: [Duration] = []
+        for _ in 0 ..< 6 {
+            attempt = Core.attempt(after: attempt, welcomedFor: .milliseconds(100))
+            delays.append(ChiefCloudBackend.Core.retryDelay(attempt: attempt))
+        }
+        #expect(delays == [2, 4, 8, 16, 30, 30].map { Duration.seconds($0) })
+        #expect(Core.attempt(after: 5, welcomedFor: ChiefCloudBackend.Core.heldAfter) == 0)
+        #expect(Core.attempt(after: 5, welcomedFor: nil) == 6)
+    }
 }
 #endif

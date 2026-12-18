@@ -75,6 +75,7 @@ import {
   familyTabs,
   heldTab,
   initialOf,
+  isAntigravityRoute,
   leadRoute,
   menuSizeNames,
   runsOffers,
@@ -1582,6 +1583,8 @@ function Columns({
   // No harness (empty Starred tab) or one this Mac lacks: no account to open.
   const avatarShown = !!owner && !owner.setUp;
   const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
+  // Some harness routes, including Antigravity, have no CLI-login account. Show the route identity in the bubble.
+  const ownerFallbackName = owner && (!onChatTab || isAntigravityRoute(owner.id)) ? owner.name : undefined;
   // An entry whose models run on no login of the harness's (the plan's included models) names that, never "CLI login".
   const planAccount = owner?.accountName;
   const shownTargetAuth = shown ? targetAuthMap[shown.id] : undefined;
@@ -1723,7 +1726,7 @@ function Columns({
         apiKey: choice.kind === "direct-api-key",
       };
     }
-    const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"));
+    const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : (ownerFallbackName ?? t("picker.harnessLogin")));
     const name = custom || defaultBuiltin;
     const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
     const signInDiffers = !!signIn && name.trim().toLowerCase() !== signIn.trim().toLowerCase();
@@ -1734,7 +1737,7 @@ function Columns({
         ? { id: builtinId ?? name, name }
         : signIn
           ? faceOf(undefined, signIn)
-          : (routeFace ?? faceOf(undefined, login));
+          : (routeFace ?? faceOf(undefined, ownerFallbackName ?? login));
     return {
       name,
       detail,
@@ -1765,7 +1768,7 @@ function Columns({
             ? builtinFace
             : signIn
               ? faceOf(undefined, signIn)
-              : (routeFace ?? faceOf(undefined, login));
+              : (routeFace ?? faceOf(undefined, ownerFallbackName ?? login));
   const faceName = planAccount
     ? planAccount
     : notConnected
@@ -1776,7 +1779,7 @@ function Columns({
         ? activeGroupInfo.name
         : showAccountsForOwner && activeAccount
           ? (fallbackActiveLabel ?? activeAccount.name)
-          : (customBuiltinLabel ?? builtinEmail ?? signIn ?? (hasOtherRoutes && owner ? owner.name : login));
+          : (customBuiltinLabel ?? builtinEmail ?? signIn ?? (hasOtherRoutes && owner ? owner.name : (ownerFallbackName ?? login)));
   const activeKind = activeGroupInfo
     ? activeGroupInfo.kind
     : showAccountsForOwner && activeAccount
