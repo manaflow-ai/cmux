@@ -730,6 +730,8 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         autoReattach?.cancel()
         autoReattach = nil
         autoReattaching = false
+        quickDrops = 0
+        attachedAt = nil
         stopLiveness()
         inputUnansweredSince = nil
     }
@@ -747,12 +749,21 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         log.notice("surface \(self.surface, privacy: .public): Retry while attaching: dropping the waiting attach")
         attachSuperseded = true
         attachRetries = 0
+        quickDrops = 0
         if let client { self.client = nil; Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "retry") } }
     }
 
     /// Attaches again after a dropped link. A no-op while attached or
     /// attaching, before `start`, and after the surface ended.
     public func reconnect() {
+        // A caller's event (a new link, a key after giving up, Retry, the list naming the tab):
+        // earlier quick drops no longer slow the next self-reattach.
+        quickDrops = 0
+        attachAgain()
+    }
+
+    /// ``reconnect()`` for the session's own retries: keeps the count of quick drops.
+    private func attachAgain() {
         guard handler != nil, !attached, !attaching, !ended else { return }
         if gaveUp {
             // A fresh round of retries, from the shortest delay.
@@ -1310,7 +1321,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             let held = heldEvents ?? []
             heldEvents = nil
             for event in held { apply(event) }
+            // The run of failed attaches ends here. An attach is no proof the channel holds:
+            // drops of attaches that never held keep counting (`quickDrops`), read against
+            // `attachedAt` at the drop (``scheduleAutoReattach(_:)``).
             attachRetries = 0
+            attachedAt = instants.now()
             placeRefusals = 0
             // Keys held past the limit (the app was suspended) are dropped and said before
             // the screen hears `.attached`, which forgets a held composer send.
@@ -1403,7 +1418,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 let clock = clock
                 Task { [weak self] in
                     try? await clock.sleep(for: .seconds(delay))
-                    self?.reconnect()
+                    self?.attachAgain()
                 }
                 return
             }
@@ -1452,7 +1467,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         if resyncAfterClose {
             // An agent CLI frame failed: attach again at once, for a keyframe or bytes.
             resyncAfterClose = false
-            reconnect()
+            attachAgain()
             return
         }
         handler?(.connection(connectionState))
@@ -2303,11 +2318,16 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// failure because there is no link stops it quietly (the new link
     /// reattaches every session), never into "Can't reach this terminal".
     private var autoReattaching = false
-    /// When the last automatic reattach was scheduled. One within
-    /// ``autoReattachCalm`` of it waits the backoff's first delay; otherwise
-    /// it starts at once.
-    private var lastAutoReattachAt: ContinuousClock.Instant?
-    static let autoReattachCalm: Duration = .seconds(5)
+    /// When the attached channel attached (on ``clock``; nil once its drop was read).
+    private var attachedAt: ContinuousClock.Instant?
+    /// Attached channels in a row that dropped before they held ``attachHeldAfter``. An attach
+    /// only shows the Mac answered, not that the channel holds: a channel that attaches and
+    /// drops again and again backs off through ``reattachBackoff`` and gives up at its end,
+    /// instead of reattaching every 250 ms for ever. Cleared by a channel that held, and by a
+    /// caller's ``reconnect()`` (a new link, a key after giving up, Retry).
+    private var quickDrops = 0
+    /// How long an attached channel holds before its drop reattaches at once again.
+    static let attachHeldAfter: Duration = .seconds(5)
     /// Asks the link to prove itself now (its quick probe), so a link that
     /// really died is redialed at once instead of after its heartbeat.
     public var onLinkSuspect: (@MainActor () -> Void)?
@@ -2355,17 +2375,31 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// or it went silent): attach again without waiting for a new link. At
     /// once the first time: a reattach on a live link attaches in 15 to 40 ms,
     /// and the backoff's first 250 ms was most of what it cost
-    /// (terminal-speed 2026-12-04). Again within ``autoReattachCalm``, after
-    /// the backoff's first delay; a reattach that fails backs off through
+    /// (terminal-speed 2026-12-04). A channel that dropped before it held
+    /// ``attachHeldAfter`` counts (`quickDrops`): each one in a row waits the
+    /// backoff's next delay, and past its end the session gives up (Retry, or a
+    /// key, tries again). A reattach that fails backs off through
     /// `attachRetries`, so a dead link never spins. A no-op once stopped or
     /// ended, while attached or attaching, and while the Mac is offline (its
     /// link reattaches every session when it comes back).
     private func scheduleAutoReattach(_ why: String) {
         guard handler != nil, !ended, !attached, !attaching, autoReattach == nil else { return }
-        let now = instants.now()
-        let again = lastAutoReattachAt.map { now - $0 < Self.autoReattachCalm } ?? false
-        lastAutoReattachAt = now
-        let delay = again ? (reattachBackoff.first ?? 0.25) : 0
+        // Read at the drop: a channel that held proved the link; one that dropped at once did not.
+        if let up = attachedAt, instants.now() - up >= Self.attachHeldAfter { quickDrops = 0 }
+        attachedAt = nil
+        let delay: Double
+        if quickDrops == 0 {
+            delay = 0
+        } else if quickDrops - 1 < reattachBackoff.count {
+            delay = reattachBackoff[quickDrops - 1]
+        } else {
+            log.notice("surface \(self.surface, privacy: .public): \(why, privacy: .public); \(self.quickDrops, privacy: .public) attaches in a row dropped before they held: giving up")
+            dropInputLane()
+            gaveUp = true
+            handler?(.connection(connectionState))
+            return
+        }
+        quickDrops += 1
         log.notice("surface \(self.surface, privacy: .public): \(why, privacy: .public); reattaching in \(delay, privacy: .public) s")
         onLinkSuspect?()
         let clock = clock
@@ -2375,7 +2409,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             self.autoReattach = nil
             guard !self.macOffline, !self.gaveUp else { return }
             self.autoReattaching = true
-            self.reconnect()
+            self.attachAgain()
         }
     }
 
