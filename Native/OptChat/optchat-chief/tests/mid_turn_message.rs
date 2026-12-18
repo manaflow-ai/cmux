@@ -633,3 +633,52 @@ fn pending_owner_stop_ignores_delayed_refusals_on_every_family() {
         );
     }
 }
+
+/// Drive the exact order that loses answer IDs: the original turn returns
+/// before the receipt for the correction it already consumed.
+#[test]
+fn codex_receipt_after_completion_still_answers_the_correction() {
+    use optchat_chief::brain::Input;
+    let (mut h, correction) = codex_waiting_for_receipt(false);
+    h.agents.hold(false);
+    let mut receipt = None;
+    let mut ended = false;
+    while receipt.is_none() || !ended {
+        match h.rx.recv_timeout(WAIT).unwrap() {
+            input @ Input::Steered { .. } => receipt = Some(input),
+            input @ Input::TurnEnded { .. } => {
+                h.brain.step(input);
+                ended = true;
+            }
+            other => h.brain.step(other),
+        }
+    }
+    h.brain.step(receipt.unwrap());
+    h.settle_posts();
+    assert!(h.brain.awaiting_replies().is_empty());
+    assert!(h.owner.lock().unwrap().ops.iter().any(|(_, op)| {
+        matches!(op, cmux_conversation::Op::MessageSend { answers, .. } if answers.contains(&correction.id))
+    }));
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+}
+
+#[test]
+fn codex_receipt_timeout_does_not_repeat_a_possibly_executed_instruction() {
+    let (mut h, _) = codex_waiting_for_receipt(false);
+    h.brain.step(optchat_chief::brain::Input::Steered {
+        id: 1,
+        result: Err("steer: steer.receipt_unknown: codex-acp did not acknowledge steering".into()),
+    });
+    h.agents.hold(false);
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    assert!(h.brain.awaiting_replies().is_empty());
+    assert!(
+        h.owner
+            .lock()
+            .unwrap()
+            .sends()
+            .iter()
+            .any(|(_, t)| t.contains("confirm"))
+    );
+}
