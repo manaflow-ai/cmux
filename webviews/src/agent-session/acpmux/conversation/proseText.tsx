@@ -1,5 +1,6 @@
 import { type ReactNode } from "react";
-import { GitHubMark } from "./icons";
+import { useT } from "../i18n";
+import { Clock, GitHubMark } from "./icons";
 import { UrlChip } from "../chips/LinkChips";
 import { linkedText } from "../chips/linkedText";
 import { softBreakNodes } from "./softBreaksModel";
@@ -78,8 +79,41 @@ function linkedGithubText(
   return out;
 }
 
+function ScheduledTasksLink() {
+  const t = useT();
+  return (
+    <UrlChip href="https://chatgpt.com/scheduled" icon={<Clock size={14} className="cv-chip__icon" />}>
+      ChatGPT · {t("customizeBar.part.automations")}
+    </UrlChip>
+  );
+}
+
+// The provider sends a request for the signed-in user's list, without any task rows.
+// Accept only the empty request. Never take a link destination from the payload.
+const TASK_LIST = /\uE200genui\uE202[ \t]*\{[ \t]*"list_automations"[ \t]*:[ \t]*\{[ \t]*\}[ \t]*\}[ \t]*\uE201/g;
+
 /// Plain prose: a started chat's name is its chip; the rest links GitHub references and URLs.
 export function proseText(text: string, key: string, opts: InlineOptions): ReactNode[] {
+  if (!opts.insideLink && !opts.tools && text.includes("\uE200")) {
+    // Don't flash the control sequence as its tokens arrive. A truncated final
+    // reply or a different widget remains literal.
+    if (opts.streaming) {
+      const start = text.lastIndexOf("\uE200");
+      const pending = text.slice(start).replace(/[ \t]/g, "");
+      if ('\uE200genui\uE202{"list_automations":{}}\uE201'.startsWith(pending) && !pending.endsWith("\uE201")) {
+        text = text.slice(0, start);
+      }
+    }
+    const parts = text.split(TASK_LIST);
+    if (parts.length > 1) {
+      const out: ReactNode[] = [];
+      parts.forEach((part, index) => {
+        if (index) out.push(<ScheduledTasksLink key={`${key}-tasks${index}`} />);
+        if (part) out.push(...proseText(part, `${key}-part${index}`, opts));
+      });
+      return out;
+    }
+  }
   // A reply's `:cmux-annotation{index="N" id="ID"}` draws as "Annotation N" (annotations/AnnotationRef.tsx).
   if (text.includes(":cmux-annotation{")) {
     const out: ReactNode[] = [];
