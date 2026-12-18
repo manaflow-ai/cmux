@@ -85,7 +85,7 @@ public struct WorkspaceHoverCardGallery {
             if expanded { card.detailsToggle.performClick(nil) }
             return (name, HoverCardGalleryHost(body: card) { [weak card] in card?.applyColors() })
         }
-        return layoutCards(now: now) + tabCards + tabRowCards(now: now) + [cloudCard(now: now)] + portCards(now: now)
+        return paneShapeCards(now: now) + layoutCards(now: now) + tabCards + tabRowCards(now: now) + [cloudCard(now: now)] + portCards(now: now)
             + closeAndSpinnerCards(now: now) + workCards(now: now) + originCards(now: now) + richCards
     }
 
@@ -278,6 +278,62 @@ public struct WorkspaceHoverCardGallery {
         return made + originStates.filter { $0.1 == nil }.map { state, _ in
             card("Origin · \(state) · nothing new", originView(nil, WorkspaceHoverCardOrigin.shipped, now: now))
         }
+    }
+
+    /// The split miniature in each ``WorkspacePaneShapeView/Style`` (Leo 2026-11-27, ask-41ab071a20: "this hover
+    /// preview is a bit shit"): a page on the left, a terminal over a chat on the right, each pictured as a screen
+    /// of its kind would be (a page's head at its top, a shell's prompt and a chat's latest reply at their bottoms).
+    @MainActor static func paneShapeCards(now: Date) -> [(name: String, view: NSView)] {
+        let tabs = [
+            SidebarTab(id: TabID("shape-page"), title: "Pull request 812", kind: .browser, state: .idle, host: "github.com"),
+            SidebarTab(id: TabID("shape-shell"), title: "bun dev", kind: .terminal, folder: "~/Projects/tiny-weather", state: .working),
+            SidebarTab(id: TabID("shape-chat"), title: "Forecast widget", kind: .agentChat, folder: "~/Projects/tiny-weather", state: .working),
+        ]
+        let shape = SidebarPaneShape.split(
+            axis: .horizontal, ratio: 0.55,
+            .pane(.init(kind: .browser, tab: tabs[0].id)),
+            .split(axis: .vertical, ratio: 0.5, .pane(.init(kind: .terminal, tab: tabs[1].id, focused: true)),
+                   .pane(.init(kind: .harness, tab: tabs[2].id))))
+        let pictures: [(TabID, CGImage?)] = [
+            (tabs[0].id, fixtureScreen(dark: false, head: true)), (tabs[1].id, fixtureScreen(dark: true, head: false)),
+            (tabs[2].id, fixtureScreen(dark: false, head: false)),
+        ]
+        let content = WorkspaceHoverCardContent(title: "Forecast widget", icon: .agentChat, age: "4m", facts: [])
+        return WorkspacePaneShapeView.Style.variants.map { style in
+            let view = WorkspaceHoverCardView()
+            for case let (tab, picture?) in pictures { view.paneShape.thumbnails.seed(picture, for: tab) }
+            view.paneShape.style = style
+            view.configure(content, now: now)
+            view.configureTabs(title: content.title, tabs: tabs, now: now)
+            view.configurePaneShape(shape, tabs: tabs)
+            return card("Pane miniature · \(style.name)", view)
+        }
+    }
+
+    /// A made-up 1440×900 screen: lines of text grey on its background, a header bar on a page (`head`), the
+    /// newest lines at the bottom otherwise (a shell, a chat), so a tile shows which end it keeps.
+    static func fixtureScreen(dark: Bool, head: Bool) -> CGImage? {
+        let (width, height) = (1440, 900)
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        context.setFillColor(CGColor(gray: dark ? 0.1 : 0.97, alpha: 1)) // colour-allow: a DEBUG gallery fixture's made-up screen pixels, not app chrome
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        // CGContext's origin is bottom-left: y = height is the screen's top.
+        if head {
+            context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.9, alpha: 1)) // colour-allow: a DEBUG gallery fixture's made-up screen pixels, not app chrome
+            context.fill(CGRect(x: 0, y: height - 120, width: width, height: 120))
+        }
+        context.setFillColor(CGColor(gray: dark ? 0.75 : 0.35, alpha: 1)) // colour-allow: a DEBUG gallery fixture's made-up screen pixels, not app chrome
+        let lines = head ? stride(from: height - 180, to: 200, by: -60) : stride(from: 40, to: 460, by: 60)
+        for (index, y) in lines.enumerated() {
+            context.fill(CGRect(x: 60, y: y, width: [1100, 820, 1240, 640, 980][index % 5], height: 28))
+        }
+        if !head {
+            context.setFillColor(CGColor(red: 0.3, green: 0.8, blue: 0.4, alpha: 1))  // the prompt, the latest reply // colour-allow: a DEBUG gallery fixture's made-up screen pixels, not app chrome
+            context.fill(CGRect(x: 60, y: 40, width: 60, height: 28))
+        }
+        return context.makeImage()
     }
 
     @MainActor private static func card(_ name: String, _ view: WorkspaceHoverCardView) -> (name: String, view: NSView) {
