@@ -5,6 +5,7 @@ import CmuxNextDesignTokens
 import CmuxNextTestSupport
 import CmuxNextWakeupsTestSupport
 import CoreGraphics
+import Foundation
 import Testing
 
 /// Verifies Chrome/Edge-speed sidebar hover card tracking when sweeping across rows:
@@ -132,19 +133,26 @@ struct SidebarHoverFastSweepTests {
     }
 
     @Test func staleThumbnailRefreshIsCancelledOnRetarget() async throws {
+        @MainActor final class State {
+            var continuations: [TabID: CheckedContinuation<CGImage?, Never>] = [:]
+        }
+        final class CancelFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            func set() { lock.withLock { value = true } }
+            func get() -> Bool { lock.withLock { value } }
+        }
         let tabA = TabID("tab-a")
         let tabB = TabID("tab-b")
-        var continuations: [TabID: CheckedContinuation<CGImage?, Never>] = [:]
-        var cancelledA = false
+        let state = State()
+        let cancelledA = CancelFlag()
         let thumbnails = SidebarTabThumbnails { tab, _ in
             await withTaskCancellationHandler {
                 await withCheckedContinuation { cont in
-                    continuations[tab] = cont
+                    state.continuations[tab] = cont
                 }
             } onCancel: {
-                if tab == tabA {
-                    Task { @MainActor in cancelledA = true }
-                }
+                if tab == tabA { cancelledA.set() }
             }
         }
         let shapeA = SidebarPaneShape.pane(.init(kind: .terminal, tab: tabA, focused: true))
@@ -154,32 +162,27 @@ struct SidebarHoverFastSweepTests {
         view.thumbnails = thumbnails
         view.shape = shapeA
         view.refreshThumbnails()
-        for _ in 0..<10 where continuations[tabA] == nil { await Task.yield() }
+        for _ in 0..<10 where state.continuations[tabA] == nil { await Task.yield() }
 
         // Retarget to workspace B while A's capture is still in flight.
         view.shape = shapeB
         view.refreshThumbnails()
-        for _ in 0..<10 where !cancelledA { await Task.yield() }
-        #expect(cancelledA, "retargeting WorkspacePaneShapeView did not cancel the stale workspace's thumbnail task")
+        for _ in 0..<10 where !cancelledA.get() { await Task.yield() }
+        #expect(cancelledA.get(), "retargeting WorkspacePaneShapeView did not cancel the stale workspace's thumbnail task")
 
-        continuations[tabA]?.resume(returning: nil)
-        continuations[tabB]?.resume(returning: nil)
+        state.continuations[tabA]?.resume(returning: nil)
+        state.continuations[tabB]?.resume(returning: nil)
     }
 
     @Test func keyWindowSweepCoalescesTopWindowQueriesWithinOneFrame() {
         _ = NSApplication.shared
-        let saved = WindowPlacement.noActivate
-        WindowPlacement.noActivate = false
-        defer { WindowPlacement.noActivate = saved }
-
         final class KeyWindow: NSWindow {
             override var isKeyWindow: Bool { true }
         }
         let window = KeyWindow(contentRect: CGRect(x: 200, y: 200, width: 300, height: 400), styleMask: [.borderless],
                                backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
         window.orderFrontRegardless()
-        defer { window.close() }
+        defer { window.closeAfterTest() }
 
         var queries = 0
         var now: CFTimeInterval = 100

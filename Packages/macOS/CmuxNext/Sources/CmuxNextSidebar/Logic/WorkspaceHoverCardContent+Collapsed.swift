@@ -12,9 +12,9 @@ extension WorkspaceHoverCardContent {
     /// Returns nil when Rust rules are needed to parse ports or determine whether any hidden detail exists.
     static func makeCollapsed(_ workspace: SidebarWorkspace, machine: SidebarMachine?, now: Date,
                               options: WorkspaceHoverCardOptions,
-                              tone: (SidebarMachine.Status) -> HoverCardTone = connectionTone) -> Self? {
+                              tone: @MainActor (SidebarMachine.Status) -> HoverCardTone = connectionTone) -> Self? {
         if options.showsPorts, let ports = workspace.ports, !ports.isEmpty { return nil }
-        let age = workspace.lastActivity.flatMap { age(since: $0, now: now) }
+        let age = workspace.lastActivity.flatMap { Self.age(since: $0, now: now) }
         guard age != nil || Strings.activity(workspace.activity) != nil else { return nil }
         let remote = machine.flatMap { $0.kind == .local ? nil : $0 }
         let host = remote.map { remote in
