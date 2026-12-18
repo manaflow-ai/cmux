@@ -130,10 +130,8 @@ jobs:
         run: git fetch --no-recurse-submodules --no-tags --depth=1 origin "$PUSH_BASE" || echo "::warning title=web routing::push base $PUSH_BASE is not fetchable; every web subarea runs"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A post-merge batch call (inputs.sha set) runs every subarea, as a push base of `all` does.
       - name: Classify web subareas
@@ -423,10 +421,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
@@ -577,10 +573,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
@@ -713,10 +707,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
@@ -814,10 +806,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
@@ -933,10 +923,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
@@ -1104,10 +1092,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
@@ -1348,10 +1334,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (vars.CI_REACT_SHARD_RECEIPT || '1') != '0'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Same-input receipt (scripts/ci/react_shard_receipt.py): this shard already went green on exactly these inputs
       # (the merge commit's and its parent's input files (the ones whose change runs this check), this run's shard handoff, the shard and the run's
@@ -1483,15 +1467,14 @@ jobs:
             /cmux-tui/rust-toolchain.toml
             /.node-version*
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.receipt.outputs.hit != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: ".build/node-pin/scripts/ci"
       # `vp check` runs on Node and needs ^22.18 or ^24.11; bun still installs.
       - name: Restore pinned Node from the CI cache bucket
         if: ${{ steps.receipt.outputs.hit != 'true' }}
@@ -2367,10 +2350,8 @@ jobs:
           path: ${{ runner.temp }}/ci-web-base-bundles
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # The head's runner and font pin, as the base check's replay uses them; then the merge parent, as it does.
       - name: Pick this shard's base reds
@@ -2600,10 +2581,8 @@ jobs:
           path: ${{ runner.temp }}/head-shards
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A shard that published no results fails the check here, as its missing download failed its own base check.
       - name: Join the head shards' results
@@ -3223,6 +3202,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/webviews_test_shards.py
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -3237,10 +3217,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.durations-download.outcome == 'success'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Merge the duration manifest
         id: durations-merge
@@ -3300,6 +3278,7 @@ jobs:
             scripts/ci/r2-cache.sh
             scripts/ci/cache_restore_receipt.py
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -3328,12 +3307,9 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.history-download.outcome == 'success'"
-        # Optional upkeep, as every step before the stuck-reds one: a missed lay never reddens a push.
         continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # The artifact first; when its list or download answers no (a 403 from the repository's spent token quota), wait
       # up to 25 min for its reset, then use the cached copy. When neither reads, a fresh history of this push alone goes
@@ -3464,10 +3440,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
@@ -3595,10 +3569,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
