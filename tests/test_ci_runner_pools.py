@@ -921,18 +921,23 @@ class Reconcile(unittest.TestCase):
         pools = runner_pools.load_pools()
         linux_sizes = {f"blacksmith-{n}vcpu-ubuntu-2404" for n in (2, 4, 8, 16, 32)} \
             | {f"cmux-linux-{n}vcpu" for n in (2, 4, 8, 16, 32)}
+        ns_sizes = {m for spec in pools.values() for m in runner_pools.members(spec) if runner_pools.namespace(m)}
         for dead in ({"blacksmith-4vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404",
                       "blacksmith-32vcpu-ubuntu-2404", "cmux-linux-4vcpu", "cmux-linux-8vcpu", "cmux-linux-16vcpu",
-                      "cmux-linux-32vcpu"}, linux_sizes):
+                      "cmux-linux-32vcpu"}, linux_sizes, linux_sizes | ns_sizes):
             value, lines = runner_pools.reconcile({}, pools, dead_now=dead, served_now=(), now=NOW)
             outside = {name: value[name] for name in pools if value[name] not in runner_pools.members(pools[name])}
             self.assertEqual(outside, {})
             # A pool with every member dead keeps its first declared one; linux_16 and linux_8 lead with the live owned
-            # GCP label since #48881, so only all-Blacksmith pools such as linux_4 reach that.
+            # GCP label since #48881. linux_4 now carries a Namespace member so it fails over to Namespace when only
+            # Blacksmith is dead, and reaches all-dead when both sponsors are dead.
             self.assertEqual(value["linux_16"], runner_pools.members(pools["linux_16"])[0])
             self.assertEqual(value["linux_8"], runner_pools.members(pools["linux_8"])[0])
             all_dead = [name for name in pools if set(runner_pools.members(pools[name])) <= dead]
-            self.assertIn("linux_4", all_dead)
+            if ns_sizes <= dead:
+                self.assertIn("linux_4", all_dead)
+            else:
+                self.assertEqual(value["linux_4"], "nscloud-ubuntu-24.04-amd64-4x16")
             for name in all_dead:
                 self.assertEqual(value[name], runner_pools.members(pools[name])[0])
                 self.assertTrue(any("every member is dead" in line and f"pools.{name}:" in line for line in lines), lines)
