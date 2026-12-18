@@ -183,7 +183,7 @@ export function parseBootStartDefaults(raw: unknown): BootStartDefaults | undefi
 
 function readStoredNewChatMode(win: Window, bucket: "local" | "cloud", harness: string): string | undefined {
   try {
-    const raw = win.localStorage.getItem("cmux.acpmux.newChatMode.v1");
+    const raw = win.localStorage.getItem("cmux.agentPane.newChatMode.v1");
     if (!raw) return undefined;
     const parsed = JSON.parse(raw) as Record<string, Record<string, unknown> | undefined> | null;
     const value = parsed?.[bucket]?.[harness];
@@ -278,7 +278,7 @@ export function resolveBootAccessChip(args: {
   let modeId: string | undefined;
   let rawName: string | undefined;
 
-  // 1. User-remembered new-chat mode (`cmux.acpmux.newChatMode.v1`, else Swift `lastPicks.newChatModes`).
+  // 1. User-remembered new-chat mode (`cmux.agentPane.newChatMode.v1`, else Swift `lastPicks.newChatModes`).
   const rememberedId = readStoredNewChatMode(win, "local", harness) ?? contextNewChatModes?.local?.[harness];
   if (rememberedId && !(fullAccessBlocked && isUnrestrictedModeId(rememberedId))) {
     modeId = rememberedId;

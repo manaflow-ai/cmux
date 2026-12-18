@@ -853,7 +853,7 @@ describe("synchronous frame-0 permissions & reasoning effort hydration (zero lay
         "codex\u0000/Users/dev/Projects/old-repo": { modeId: "agent-full-access", name: "Agent (full access)" },
       }),
     );
-    win.localStorage.setItem("cmux.acpmux.newChatMode.v1", JSON.stringify({ local: { codex: "auto-review" } }));
+    win.localStorage.setItem("cmux.agentPane.newChatMode.v1", JSON.stringify({ local: { codex: "auto-review" } }));
     initNewTabBoot(doc, win);
     expect(doc.querySelector("#nt-boot .acpmux-access-trigger")?.textContent).toBe("Approve for me");
     expect(doc.querySelector('#nt-boot svg[data-mode-icon="terminal-shield"]')).not.toBeNull();
