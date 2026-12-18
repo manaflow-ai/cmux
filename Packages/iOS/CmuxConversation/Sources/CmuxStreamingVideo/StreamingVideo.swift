@@ -77,9 +77,8 @@ public struct StreamingVideo {
         let player = AVPlayer(playerItem: playerItem(for: url))
         let fastStart = isStream(url) && StreamingVideoPolicy.fastStart
         if fastStart { player.automaticallyWaitsToMinimizeStalling = false }
-        StartTiming.watch(player, mode: isStream(url) ? "stream" : "whole", openedAt: StartTiming.takeOpen()) {
-            if fastStart { player.automaticallyWaitsToMinimizeStalling = true }
-        }
+        StartTiming.watch(player, mode: isStream(url) ? "stream" : "whole", openedAt: StartTiming.takeOpen(),
+                          guardStallsOnce: fastStart)
         return player
     }
 
@@ -180,25 +179,44 @@ enum StartTiming {
 
     /// Times `player` from `openedAt` to its first frame on screen (its time moving while it plays,
     /// which a player that starts without waiting reports truly; its status says "playing" before
-    /// a frame shows), then calls `started`.
+    /// a frame shows). With `guardStallsOnce`, the player's stall guard goes back on then.
     @MainActor
-    static func watch(_ player: AVPlayer, mode: String, openedAt: ContinuousClock.Instant,
-                      started: @escaping @MainActor () -> Void = {}) {
+    static func watch(_ player: AVPlayer, mode: String, openedAt: ContinuousClock.Instant, guardStallsOnce: Bool = false) {
         let key = ObjectIdentifier(player)
-        var token: Any?
-        token = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak player] time in
-            MainActor.assumeIsolated {
-                guard let player, time.seconds > 0, player.timeControlStatus == .playing, let observer = token else { return }
-                token = nil
-                player.removeTimeObserver(observer)
-                let elapsed = ContinuousClock.now - openedAt
-                let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
-                StreamingVideo.log.info("video.first_frame mode=\(mode, privacy: .public) ms=\(ms, privacy: .public)")
-                firstFrameMs[key] = ms
-                started()
-            }
+        let observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { time in
+            let seconds = time.seconds
+            MainActor.assumeIsolated { played(key, at: seconds) }
         }
+        watches[key] = Watch(player: player, observer: observer, mode: mode, openedAt: openedAt, guardStallsOnce: guardStallsOnce)
     }
+
+    @MainActor
+    private static func played(_ key: ObjectIdentifier, at seconds: Double) {
+        guard seconds > 0, let watch = watches[key] else { return }
+        guard let player = watch.player else {
+            watches[key] = nil
+            return
+        }
+        guard player.timeControlStatus == .playing else { return }
+        watches[key] = nil
+        player.removeTimeObserver(watch.observer)
+        if watch.guardStallsOnce { player.automaticallyWaitsToMinimizeStalling = true }
+        let elapsed = ContinuousClock.now - watch.openedAt
+        let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+        StreamingVideo.log.info("video.first_frame mode=\(watch.mode, privacy: .public) ms=\(ms, privacy: .public)")
+        firstFrameMs[key] = ms
+    }
+
+    private struct Watch {
+        weak var player: AVPlayer?
+        let observer: Any
+        let mode: String
+        let openedAt: ContinuousClock.Instant
+        let guardStallsOnce: Bool
+    }
+
+    /// Each watched player, until its first frame.
+    @MainActor private static var watches: [ObjectIdentifier: Watch] = [:]
 }
 
 /// What part of a video has arrived, as fractions of its length: the lighter bar a scrubber draws
