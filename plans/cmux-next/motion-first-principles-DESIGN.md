@@ -1,6 +1,6 @@
 # cmux NEXT: motion from first principles (container clock, content size, the frames between)
 
-Status: design, 2026-11-10. No app code changes with this document. Curves and durations are Lawrence's pick in
+Status: design, 2026-11-10. No app code changes with this document. Curves and durations are picked in
 Motion Lab; this document gives candidates and a recommendation, never a pick.
 
 Lawrence, 2026-11-10: "we need to make all animations better, more fluid, more sensical, thinking about how the web

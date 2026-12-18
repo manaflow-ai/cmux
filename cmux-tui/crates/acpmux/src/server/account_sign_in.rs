@@ -236,10 +236,7 @@ pub fn new_account(
     }
 }
 
-/// The folder a new account's login lives in: `<home>/.cmux/accounts/<id>`.
-pub fn account_home(user_home: &Path, id: &str) -> PathBuf {
-    user_home.join(".cmux/accounts").join(id)
-}
+pub use crate::agent_login::account::account_home;
 
 /// The route a new Codex or Claude account writes once signed in (the Mac's `route/add` params).
 pub fn add_file(family: &str, name: &str, home: &Path) -> Result<RouteFile, RpcError> {

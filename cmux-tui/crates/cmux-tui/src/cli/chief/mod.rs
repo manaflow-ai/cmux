@@ -21,6 +21,8 @@ mod editor;
 mod home;
 mod hyperlink;
 mod launch;
+/// `cmux import` merges another build's Chief memory through the brain's own tool.
+pub(super) use launch::brain_binary;
 mod link;
 mod messages;
 mod pipe;
