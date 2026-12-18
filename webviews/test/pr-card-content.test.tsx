@@ -321,13 +321,18 @@ test("a read that answered nothing and is not running says nothing, instead of r
   expect(body.textContent).toContain("manaflow-ai/cmux#22777");
 });
 
-test("known title and state render without detail skeletons while a hover read is running", async () => {
+test("known title and state reserve detail rows while a hover read is running", async () => {
   const known = { ...KNOWN, title: "Cached hover title", state: "open" };
   const { body } = await card({ pullRequest: null, reading: true }, PR_URL, known);
   expect(body.dataset.cardState).toBe("header-known");
   expect(body.querySelector(".acpmux-pr-card__title")?.textContent).toBe("Cached hover title");
   expect(body.querySelector(".acpmux-pr-card__glyph")?.getAttribute("data-state")).toBe("open");
-  expect(body.querySelector("[data-placeholder]")).toBeNull();
+  expect([...body.querySelectorAll<HTMLElement>("[data-placeholder]")].map((row) => row.dataset.placeholder)).toEqual([
+    "who",
+    "status",
+    "changes",
+    "branches",
+  ]);
   expect(body.getAttribute("aria-busy")).toBe("true");
 });
 
@@ -344,11 +349,14 @@ test("a settled refresh keeps cached details from replaying the load fade", asyn
   const cached = pullRequest();
   const answer = { pullRequest: cached, reading: true };
   const { body, act } = await card(answer);
-  const { resetPullRequestStore } = await import("../src/agent-session/acpmux/chips/pullRequestStore");
+  const { prefetchPullRequest } = await import("../src/agent-session/acpmux/chips/pullRequestStore");
 
   answer.reading = false;
-  resetPullRequestStore();
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 450)));
+  await act(async () => {
+    prefetchPullRequest(PR_URL);
+    await Promise.resolve();
+    await Promise.resolve();
+  });
 
   expect(body.dataset.cardState).toBe("ready");
   expect(body.querySelector("[data-placeholder]")).toBeNull();

@@ -86,8 +86,8 @@ test("URL chips expose a safe hover card with a browser Open action", async () =
   await act(async () => card.querySelector<HTMLButtonElement>("button")!.click());
   // The chip asks cmux once more for a site it has no icon for (chips/linkStore.ts `retrySite`, #50378:
   // a tab may have opened it since); its focus, just after, asks nothing again. Its card asked gh
-  // about it (chips/PullRequestCard.tsx); the chip asks gh nothing for itself, as its mark keeps the
-  // link's colour (Lucas, 2026-11-11).
+  // The chip primes cmux's host cache for the card (chips/PullRequestCard.tsx); it asks GitHub
+  // nothing for itself, as its mark keeps the link's colour (Lucas, 2026-11-11).
   expect(calls).toEqual([
     { method: "pr.inspect", params: { url: "https://github.com/manaflow-ai/cmux/pull/21180", cached: true } },
     { method: "link.inspect", params: { paths: [], urls: ["https://github.com/manaflow-ai/cmux/pull/21180"] } },

@@ -96,9 +96,9 @@ export function PullRequestCardBody({
   const title = read?.title || known.title;
   const state = read?.state || known.state;
   const headerKnown = Boolean(title || state);
-  const loadingDetails = waiting && !headerKnown;
+  const loadingDetails = waiting && !read;
   const cardState = read ? "ready" : headerKnown ? "header-known" : loadingDetails ? "loading" : "empty";
-  const loadFade = useLoadFade(Boolean(read) && !loadingDetails);
+  const loadFade = useLoadFade(Boolean(read) && !loadingDetails, Boolean(read) && waiting);
   const leaving = loadFade && fadePlays();
   const heldStatus = !issue && known.state !== "merged" && known.state !== "closed";
   const live = !issue && state !== "merged" && state !== "closed";
