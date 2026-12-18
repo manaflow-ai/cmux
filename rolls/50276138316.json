@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50276138316",
+  "recorded_at": "2026-12-18T10:35:40Z",
+  "reason": "cmux-tui 796d0d0eba36 changes the image's cmux-tui (pinned 1dc9f673411b)",
+  "dry_run": false,
+  "cmux_tui": "796d0d0eba3694e3ff01f52399e4bd60529c171e",
+  "fixes": [
+    {
+      "sha": "3b1fe21fbcfd8aea92e2d43c4c1f8fabfd092d58",
+      "mergedAt": "2026-12-18T10:06:17Z",
+      "subject": "Remove the unused pane protocol dependency and stale cargo-machete exceptions (#86462)"
+    },
+    {
+      "sha": "f396346a8c3ffe226b293f2b4b1766566de03c05",
+      "mergedAt": "2026-12-18T10:05:58Z",
+      "subject": "perf(acpmux): make build-id opt-in so cargo test -p acpmux --lib hits kache across commits (#86525)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T10:35:40Z",
+    "snapshot_id": "sh-0bd7528c96a044caa50b0a06a2cb361d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50276138316): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d429da77b85adc7a0b8e7be6024618d9d32c8d27",
+    "image": "cloud-native-auto-796d0d0e-50276138316-1",
+    "revision": "ci-50276138316-1",
+    "at": "2026-12-18T10:35:40Z"
+  },
+  "rolled_back": false
+}
