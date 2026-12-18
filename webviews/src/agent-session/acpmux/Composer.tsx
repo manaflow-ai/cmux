@@ -104,7 +104,8 @@ import {
   applyCommand,
   fastModeState,
   returnPicks,
-  shownName,
+  pickedName,
+  noteCommandPick,
   slashMatches,
   useSlashNames,
   insertsText,
@@ -2043,7 +2044,7 @@ function ComposerFrame({
     if (!value.trim() && sessionId) onTyping?.("", sessionId);
   };
   const notePicked = (command: SlashCommand) => {
-    if (command.name.length > 1 && command.name.startsWith("$")) pickedSkills.current.add(shownName(command));
+    noteCommandPick(pickedSkills.current, command);
   };
   /// A recalled prompt replaces the draft: its skills become the draft's picks, old ones gone.
   const notePickedIn = (sent: string) => {
@@ -2078,7 +2079,7 @@ function ComposerFrame({
     if (!insertsText(command)) setRecentCommandNames(rememberRecentCommand(command.name));
     notePicked(command);
     // In place over the typed `/word`, surrounding text kept; the field reports the edit.
-    if (field.current?.insertCommand(shownName(command), insertsText(command) ? command.insert : undefined)) {
+    if (field.current?.insertCommand(pickedName(command), insertsText(command) ? command.insert : undefined)) {
       field.current.focus();
       return;
     }
@@ -2091,7 +2092,7 @@ function ComposerFrame({
     setRecentCommandNames(rememberRecentCommand(command.name));
     notePicked(command);
     const existing = field.current?.value() ?? promptRef.current.text;
-    const next = `/${shownName(command)} ${existing}`;
+    const next = `/${pickedName(command)} ${existing}`;
     pendingCaret.current = next.length;
     edit(next, next.length);
     field.current?.focus();

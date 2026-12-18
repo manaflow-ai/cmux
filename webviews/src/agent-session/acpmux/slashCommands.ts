@@ -13,6 +13,8 @@ export type SlashCommand = {
   /** A pane string replacing `description`, for commands cmux owns. */
   descriptionKey?: StringKey;
   hint?: string;
+  /** A Codex skill sharing its visible name with a native command. Keep its $ when picked. */
+  explicitSkill?: boolean;
   /** Where the command came from; harness commands are the default for old snapshots. `saved`: a saved prompt (savedPrompts.ts), which a pick writes out as `body`. */
   source?: "agent" | "cmux" | "skill" | "prompt" | "saved" | "extension";
   /** A saved prompt's text. */
@@ -62,6 +64,15 @@ export function commandsFromUpdate(update: any): SlashCommand[] | undefined {
 
 /// The name the prompt and menu use: a Codex skill without its `$` (codex-acp lists `$name`). The person types `/emil-color`; send writes `/$emil-color` (`withSkillDollars`), which Codex needs to take it as a skill.
 export const shownName = (command: SlashCommand) => command.name.replace(/^\$(?=.)/, "");
+
+export const pickedName = (command: SlashCommand) => (command.explicitSkill ? command.name : shownName(command));
+
+/// Chat and New Tab both remember skill picks for a draft. A native pick supersedes an earlier skill.
+export function noteCommandPick(picked: Set<string>, command: SlashCommand): void {
+  if (command.name.startsWith("$") && command.name.length > 1) {
+    if (!command.explicitSkill) picked.add(shownName(command));
+  } else if (!command.source || command.source === "agent") picked.delete(command.name);
+}
 
 /// Codex skills by the name the prompt shows (`dollar`: `emil-color` for `$emil-color`) and other commands' names (`plain`), for adding and removing the `$`. Only listed names count: a typed `/$source` or `/$5` is never one.
 export type SkillCatalog = { dollar: ReadonlySet<string>; plain: ReadonlySet<string> };
@@ -356,11 +367,31 @@ export function skillsFirst(commands: readonly SlashCommand[]): SlashCommand[] {
   if (skills.length === 0) return [...commands];
   const byName = intl.Collator(undefined, { sensitivity: "base", numeric: true });
   skills.sort((a, b) => byName.compare(shownName(a), shownName(b)));
-  return [...skills, ...commands.filter((command) => command.source !== "skill" && command.source !== "prompt")];
+  // A leading /goal already sends the native command. Keep its skill next to it as /$goal,
+  // in the same alphabetical slot, leaving unrelated skills and harness order alone.
+  const others = commands.filter((command) => !goesAsText(command));
+  const native = new Map(others.filter((c) => !c.source || c.source === "agent").map((c) => [c.name, c]));
+  const promoted = new Set<SlashCommand>();
+  const rows: SlashCommand[] = [];
+  for (const skill of skills) {
+    const twin = skill.name.startsWith("$") && native.get(shownName(skill));
+    if (twin) {
+      if (!promoted.has(twin)) rows.push(twin);
+      promoted.add(twin);
+      rows.push({ ...skill, explicitSkill: true });
+    } else rows.push(skill);
+  }
+  return [...rows, ...others.filter((command) => !promoted.has(command))];
 }
 
 /// The menu's rows for `trigger`: every command at the prompt's start; mid-prompt, those that go as text (and extension commands, which write text).
 export function slashMatches(commands: readonly SlashCommand[], trigger: SlashTrigger): SlashMatch[] {
+  if (trigger.query.startsWith("$"))
+    return matchCommands(
+      commands.filter((c) => c.name.startsWith("$")),
+      trigger.query,
+      trigger.leading,
+    );
   return trigger.leading
     ? matchCommands([...commands], trigger.query)
     : matchCommands(
@@ -380,6 +411,7 @@ export function returnPicks(
   if (!match) return false;
   // A `$word` is often a price or shell variable (`$5`, `echo $BROWSER`): Return picks only after the arrows chose a row (Tab still picks); else it's text.
   if (mark === "$") return arrowed;
+  if (match.command.explicitSkill && arrowed) return true;
   const name = shownName(match.command);
   const typed = query.replace(/^\$/, "");
   // An extension's command is only text: Return on its full name writes the text, never sends. A saved prompt typed in full is picked too.
@@ -528,7 +560,7 @@ export function applyCommand(text: string, caret: number, command: SlashCommand)
     const rest = text.slice(caret).replace(/^\S*/, "");
     return { text: command.insert + rest, caret: command.insert.length };
   }
-  const inserted = `/${shownName(command)} `;
+  const inserted = `/${pickedName(command)} `;
   const rest = text.slice(caret).replace(/^\S*\s?/, "");
   return { text: inserted + rest, caret: inserted.length };
 }

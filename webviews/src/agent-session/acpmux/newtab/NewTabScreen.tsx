@@ -172,7 +172,8 @@ import {
   applyCommand,
   insertsText,
   returnPicks,
-  shownName,
+  pickedName,
+  noteCommandPick,
   slashMatches,
   useSlashNames,
   withSkillDollars,
@@ -1511,9 +1512,9 @@ export function NewTabScreen(props: Props) {
       return;
     }
     // A picked Codex skill goes as `/$name` even where a command shares its name (withSkillDollars).
-    if (command.name.length > 1 && command.name.startsWith("$")) pickedSkills.current.add(shownName(command));
+    noteCommandPick(pickedSkills.current, command);
     // In place over the typed `/word`, surrounding text kept; the field reports the edit.
-    if (field.current?.insertCommand(shownName(command), insertsText(command) ? command.insert : undefined)) {
+    if (field.current?.insertCommand(pickedName(command), insertsText(command) ? command.insert : undefined)) {
       requestAnimationFrame(() => field.current?.focus());
       return;
     }
