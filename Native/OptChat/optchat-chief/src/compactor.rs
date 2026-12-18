@@ -2436,12 +2436,9 @@ pub fn compactor_presets_at(
                             .display()
                             .to_string(),
                     ),
-                    (
-                        CODEX_CACHE_KEY_ENV.to_owned(),
-                        codex_cache_key(home, "compact"),
-                    ),
                 ])
                 .into_iter()
+                .chain(codex_preset_env(home, "compact"))
                 .chain(crate::codex_home::chief_codex(paths).map(|c| {
                     (
                         crate::codex_home::CODEX_PATH_ENV.to_owned(),
