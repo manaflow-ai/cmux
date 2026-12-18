@@ -117,7 +117,7 @@ mod fork_through;
 mod forum;
 mod github_lane;
 mod github_prs;
-mod github_write;
+pub(crate) mod github_write;
 pub(crate) mod github_write_leaks;
 pub(crate) mod github_write_pr_target;
 mod goal;
