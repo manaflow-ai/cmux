@@ -36,9 +36,7 @@ pub(super) const SETTINGS_STEER: &str = " To get a GitHub connection or any sett
 /// asked for "your next-step box" reached for AskUserQuestion instead (2026-11-04), and the
 /// server's instructions carried a second copy until `cmux_exec` stopped being deferred.
 pub(super) const WRAP_UP: &str = "acpmux_wrap_up";
-pub(super) const WRAP_UP_STEER: &str = " When you end a turn that did work, end your answer \
-    with two or three plain sentences on what changed and where things stand, including what is \
-    not done or not verified. When a decision waits on the person at the end of a turn, call \
+pub(super) const WRAP_UP_STEER: &str = " When a decision waits on the person at the end of a turn, call \
     `cmux.acpmux_wrap_up({recap, ask, actions})` from cmux_exec as the last step, in place of a \
     question in prose: it draws the question box under your answer and does not block, so end the \
     turn right after and their click comes back as their next message (for a question that must \
