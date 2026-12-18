@@ -816,27 +816,27 @@
   "programs": [
     {
       "name": "cmux-tui",
-      "version": "f27076c6e7713d0eda58df82919d9035e9c7efa9",
-      "url": "https://files.cmux.com/cmux-tui/f27076c6e7713d0eda58df82919d9035e9c7efa9/cmux-tui-x86_64-unknown-linux-musl",
-      "sha256": "d9df1fba8a0d4f2cc6e513be4f5e930ef966b69ff366935e2c8d8ff4a84b3cfa",
-      "size": 249855688,
+      "version": "eadbab36d75a8a201ec266ffa1456079ecfa6005",
+      "url": "https://files.cmux.com/cmux-tui/eadbab36d75a8a201ec266ffa1456079ecfa6005/machine/cmux-tui-x86_64-unknown-linux-musl",
+      "sha256": "82fdf248b2453430b8f24b2d60ba5fc320d2e2472c0ccd083286d690272c0851",
+      "size": 259051640,
       "format": "raw",
       "fileName": "cmux-tui",
       "bin": { "acpmux": "cmux-tui", "cmux": "cmux-tui", "cmux-tui": "cmux-tui" },
       "versionArgs": ["--version"],
-      "source": "https://files.cmux.com/cmux-tui/f27076c6e7713d0eda58df82919d9035e9c7efa9/manifest.json (https://github.com/manaflow-ai/cmux/actions/runs/50241143717; pinned by images/cmux-vm/pin-cmux-tui.ts)"
+      "source": "https://files.cmux.com/cmux-tui/eadbab36d75a8a201ec266ffa1456079ecfa6005/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
     },
     {
       "name": "cmux-tui-hook",
-      "version": "f27076c6e7713d0eda58df82919d9035e9c7efa9",
-      "url": "https://files.cmux.com/cmux-tui/f27076c6e7713d0eda58df82919d9035e9c7efa9/cmux-tui-hook-x86_64-unknown-linux-musl",
-      "sha256": "c85f289a430d31677bbeb47854c3f895be8e35f5050891b231afdeb9456ad979",
-      "size": 2880960,
+      "version": "eadbab36d75a8a201ec266ffa1456079ecfa6005",
+      "url": "https://files.cmux.com/cmux-tui/eadbab36d75a8a201ec266ffa1456079ecfa6005/machine/cmux-tui-hook-x86_64-unknown-linux-musl",
+      "sha256": "91bb4da5ce875c7e8cafb998867da1769bee9570a635d6eb885faf377a145e08",
+      "size": 7938752,
       "format": "raw",
       "fileName": "cmux-tui-hook",
       "bin": { "cmux-tui-hook": "cmux-tui-hook" },
       "versionArgs": [],
-      "source": "https://files.cmux.com/cmux-tui/f27076c6e7713d0eda58df82919d9035e9c7efa9/manifest.json (https://github.com/manaflow-ai/cmux/actions/runs/50241143717; pinned by images/cmux-vm/pin-cmux-tui.ts)"
+      "source": "https://files.cmux.com/cmux-tui/eadbab36d75a8a201ec266ffa1456079ecfa6005/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
     },
     {
       "name": "optchat-chief",
