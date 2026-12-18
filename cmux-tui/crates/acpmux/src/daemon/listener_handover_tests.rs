@@ -44,6 +44,39 @@ async fn a_path_too_long_to_stage_never_loses_the_handed_listener() {
 }
 
 #[tokio::test]
+async fn a_handed_descriptor_cannot_replace_another_live_socket() {
+    use std::io::Read;
+    for staged in [false, true] {
+        let dir = cmux_unix_socket::short_test_dir("lhr");
+        let path = dir.path().join("b.sock");
+        let old = if staged {
+            // A keeper for socket A and a launch configured for B in the same folder.
+            let stage = dir.path().join(".b123");
+            std::fs::create_dir(&stage).unwrap();
+            let old = UnixListener::bind(stage.join("s")).unwrap();
+            std::fs::rename(stage.join("s"), dir.path().join("a.sock")).unwrap();
+            old
+        } else {
+            // The same socket path was replaced before activation.
+            let old = UnixListener::bind(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            old
+        };
+        let other = UnixListener::bind(&path).unwrap();
+        other.set_nonblocking(true).unwrap();
+        assert!(activate(&path, None, Some(old)).await.is_err());
+        let mut fresh = UnixStream::connect(&path).unwrap();
+        std::io::Write::write_all(&mut fresh, b"B").unwrap();
+        let mut received = Vec::new();
+        drop(fresh);
+        while let Ok((mut stream, _)) = other.accept() {
+            stream.read_to_end(&mut received).unwrap();
+        }
+        assert_eq!(received, b"B");
+    }
+}
+
+#[tokio::test]
 async fn a_replaced_socket_path_is_never_overwritten_by_a_handover() {
     let dir = cmux_unix_socket::short_test_dir("lhg");
     let path = dir.path().join("acpmux.sock");
