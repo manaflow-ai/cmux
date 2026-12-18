@@ -28,6 +28,8 @@ public struct TabsView<Source: TabsDataSource>: View {
     /// The window's own bottom inset, for a host that owns the bottom edge
     /// (`TabsKitTheme.Metrics.ownsBottomEdge`): read as the view is made, then from the probe.
     @State private var windowBottom: CGFloat? = WindowTopInsetProbe.seedBottom()
+    /// The keyboard as it was before a back swipe that carries the screen away (`KeyboardPopCarry`).
+    @State private var popCarry = KeyboardPopCarry()
 
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
@@ -63,7 +65,9 @@ public struct TabsView<Source: TabsDataSource>: View {
                                hostBarBottom: hostBarTop == nil ? 0 : outer.safeAreaInsets.top,
                                safeBottom: safeBottom,
                                safeLeading: outer.safeAreaInsets.leading, safeTrailing: outer.safeAreaInsets.trailing,
-                               keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
+                               // Through a back swipe that carries the screen away, the keyboard as it was
+                               // before (`KeyboardPopCarry`).
+                               keyboard: popCarry.held ?? (kb > outer.safeAreaInsets.bottom + 1 ? kb : 0))
                         // The window controls' corner on iPad: the top
                         // row starts past it, as a navigation bar's leading items do. A corner the
                         // side inset already clears (iPhone Duo's rounded screen corner) moves nothing.
@@ -80,6 +84,7 @@ public struct TabsView<Source: TabsDataSource>: View {
             }
             .ignoresSafeArea(.keyboard)
         }
+        .background { KeyboardPopCarry.Probe(carry: popCarry).ignoresSafeArea() }
     }
 }
 

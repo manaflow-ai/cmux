@@ -402,6 +402,13 @@ public final class ConversationViewController: UIViewController {
 
         let keyboardDock = MobileKeyboardDock(view: view, usesBottomSafeArea: true, keyboard: keyboard)
         keyboardDock.trackInteractiveDismissal(of: collectionView)
+        // A back swipe's hold ended with the keyboard gone (the swipe finished, or the keyboard did
+        // not come back): as after the hide it held back.
+        keyboardDock.onPopHoldReleased = { [weak self] in
+            guard let self, !self.keyboard.isShown else { return }
+            self.keyboardEndTop = self.view.bounds.maxY
+            self.resignComposerIfKeyboardGone()
+        }
         self.keyboardDock = keyboardDock
         let composerHeight = composer.heightAnchor.constraint(equalToConstant: composer.preferredHeight)
         composerHeightConstraint = composerHeight
@@ -831,7 +838,11 @@ public final class ConversationViewController: UIViewController {
     private func observeKeyboardFrames() {
         let center = NotificationCenter.default
         center.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.resignComposerIfKeyboardGone() }
+            MainActor.assumeIsolated {
+                // A back swipe carries the screen and its keyboard away: the composer keeps the keyboard.
+                guard self?.keyboardDock.isHoldingForPop == false else { return }
+                self?.resignComposerIfKeyboardGone()
+            }
         }
         center.addObserver(self, selector: #selector(keyboardShowsAfterSceneTrip), name: UIResponder.keyboardWillShowNotification, object: nil)
         center.addObserver(self, selector: #selector(keyboardShowsAfterSceneTrip), name: UIResponder.keyboardDidShowNotification, object: nil)
@@ -840,7 +851,7 @@ public final class ConversationViewController: UIViewController {
         center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] note in
             let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
             MainActor.assumeIsolated {
-                guard let self, let end else { return }
+                guard let self, let end, !self.keyboardDock.isHoldingForPop else { return }
                 // In this app's points (an iPhone app on an iPad gets the iPad's
                 // keyboard in iPad points; see `MobileKeyboardDock`).
                 let frame = self.keyboardDock.keyboardFrame(notified: end, showing: true)
@@ -853,7 +864,7 @@ public final class ConversationViewController: UIViewController {
         center.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] note in
             let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
             MainActor.assumeIsolated {
-                guard let self, let end, let window = self.view.window else { return }
+                guard let self, let end, let window = self.view.window, !self.keyboardDock.isHoldingForPop else { return }
                 let screen = window.screen.coordinateSpace
                 let frame = self.view.convert(self.keyboardDock.keyboardFrame(notified: end), from: screen)
                 self.keyboardEndTop = frame.height > 0 ? frame.minY : self.view.bounds.maxY

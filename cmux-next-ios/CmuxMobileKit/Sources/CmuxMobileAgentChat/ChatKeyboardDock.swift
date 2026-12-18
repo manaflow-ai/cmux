@@ -181,6 +181,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     static let jumpGap: CGFloat = 8
     /// The external stack's bottom with the keyboard down, view coordinates.
     private var externalRest: CGFloat?
+    /// A back swipe that carries the page away holds the stack where it is (`MobileKeyboardPopHold`).
+    private lazy var keyboardPopHold = MobileKeyboardPopHold(view: view)
+    /// The latest keyboard frame notification, followed or held.
+    private var lastKeyboardNote: Notification?
     /// The keyboard's last notified frame is docked on screen (`keyboardWillChangeFrame`).
     private var keyboardUp = false
     /// Until then the keyboard is moving (its notified animation, a little past it): the external
@@ -578,6 +582,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         }
         for host in [emptyHost] + [dockHost, jumpHost].compactMap({ $0 }) { host.didMove(toParent: self) }
 
+        // A back swipe's hold ended with no keyboard frame of its own: the last one posted.
+        keyboardPopHold.onRelease = { [weak self] in
+            guard let self, let note = self.lastKeyboardNote else { return }
+            self.followKeyboard(note)
+        }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(keyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         center.addObserver(self, selector: #selector(keyboardDidChangeFrame(_:)), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
@@ -815,6 +824,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// A keyboard that settled with no will-change notification after a pull (a pull called off).
     @objc private func keyboardDidChangeFrame(_ note: Notification) {
+        guard !keyboardPopHold.isHolding else { return }
         guard pullHolds, composerPull?.isPulling != true else { return }
         notifiedKeyboardTop?.constant = notifiedTop(note) - view.bounds.maxY
         endPullHold()
@@ -1734,6 +1744,15 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     // MARK: Keyboard
 
     @objc private func keyboardWillChangeFrame(_ note: Notification) {
+        // A back swipe carries the page and its keyboard away and posts the keyboard hiding: the
+        // stack and the transcript stay as they are, sliding with the page (`MobileKeyboardPopHold`).
+        lastKeyboardNote = note
+        guard !keyboardPopHold.holds(note) else { return }
+        followKeyboard(note)
+    }
+
+    /// A keyboard frame notification followed (`keyboardWillChangeFrame`).
+    private func followKeyboard(_ note: Notification) {
         // UIKit posts this inside the keyboard's animation. Ending an
         // interactive dismissal moves the guide but lays out later, outside
         // the animation; laying out now rides the keyboard's remaining curve
