@@ -397,10 +397,17 @@
   color: var(--agent-text);
 }
 .cv-annotation-editor__file-note {
+  display: block;
   flex-shrink: 0;
+  margin: 0 0 var(--ds-space-fixed-2);
+  padding: 0 var(--ds-space-fixed-4);
+  max-height: calc(80 * var(--ui-px, 1px));
+  overflow-y: auto;
   color: var(--agent-muted);
   font-size: var(--text-caption);
-  white-space: nowrap;
+  line-height: calc(16 * var(--ui-px, 1px));
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 /* The tray: 28 px buttons 44 px down the 80 px editor, 8 px from its left, right and bottom edges, so
    their 14 px ends sit concentric in its 22 px corners (Lucas, 2026-12-06: "less padding but remain concentric"). */
