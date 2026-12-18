@@ -63,8 +63,8 @@ impl Hub {
     /// subagents and background commands. True when agy took it (or reports the executor is
     /// already canceling); false for any other harness, and when it could not be reached, so
     /// the caller sends `session/cancel` as before.
-    /// No `self`: the stalled-turn end calls it from a task it spawned (`stalled_turn.rs`).
     pub(in crate::hub) async fn cancel_main_only(
+        &self,
         session: &Session,
         child: &ChildAgent,
         sid: &str,
@@ -73,8 +73,11 @@ impl Hub {
             return false;
         }
         let Some(pid) = child.pid else { return false };
-        let logs = agy_logs();
-        match tokio::time::timeout(MAIN_ONLY_BUDGET, cancel_one(logs, pid, sid)).await {
+        let run = async {
+            let log_dirs = self.agy_log_dirs(session).await;
+            cancel_one(log_dirs, pid, sid).await
+        };
+        match tokio::time::timeout(MAIN_ONLY_BUDGET, run).await {
             Ok(Ok(MainOnlyOutcome::Stopped(port))) => {
                 tracing::info!(session = %session.id, port, "antigravity: stopped the main agent only; its subagents run on");
                 true
@@ -103,13 +106,25 @@ impl Hub {
     }
 }
 
-/// Where agy writes its logs: `<store>/log` (a test names its own folder).
-fn agy_logs() -> std::path::PathBuf {
-    #[cfg(test)]
-    if let Some(dir) = AGY_LOGS_FOR_TEST.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-        return dir;
+impl Hub {
+    /// Candidate log folders (`<store>/log`) for an Antigravity session, ordered with any
+    /// isolated-`HOME` store from the session's spawn profile before the default store.
+    async fn agy_log_dirs(&self, session: &Session) -> Vec<std::path::PathBuf> {
+        let homes = self.antigravity_homes_for(session).await;
+        log_dirs_from_homes(homes)
     }
-    crate::adopt::HarnessHomes::from_env().antigravity.join("log")
+}
+
+/// Maps candidate Antigravity stores (`<store>`) to their log folders (`<store>/log`).
+fn log_dirs_from_homes(homes: Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> = homes.into_iter().map(|home| home.join("log")).collect();
+    #[cfg(test)]
+    if let Some(dir) = AGY_LOGS_FOR_TEST.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        && !dirs.contains(&dir)
+    {
+        dirs.push(dir);
+    }
+    dirs
 }
 
 /// The log folder a test's stand-in agy writes to, in place of the person's store.
@@ -119,13 +134,13 @@ pub(in crate::hub) static AGY_LOGS_FOR_TEST: std::sync::Mutex<Option<std::path::
     std::sync::Mutex::new(None);
 
 /// `CancelCascadeInvocation` for conversation `cascade` on the language server of agy process
-/// `pid`, whose log is in `logs`; the port that took it.
+/// `pid`, whose log is in one of `log_dirs`; the port that took it.
 async fn cancel_one(
-    logs: std::path::PathBuf,
+    log_dirs: Vec<std::path::PathBuf>,
     pid: u32,
     cascade: &str,
 ) -> Result<MainOnlyOutcome, String> {
-    let port = tokio::task::spawn_blocking(move || http_port(&logs, pid))
+    let port = tokio::task::spawn_blocking(move || http_port_in_dirs(&log_dirs, pid))
         .await
         .ok()
         .flatten()
@@ -139,6 +154,12 @@ async fn cancel_one(
         }
         Err(e) => Err(format!("port {port}: {e}")),
     }
+}
+
+/// The HTTP port in the newest `acp-server-<time>-<pid>.log` across candidate `log_dirs`,
+/// returning the first folder that holds a matching log with an HTTP port.
+fn http_port_in_dirs(log_dirs: &[std::path::PathBuf], pid: u32) -> Option<u16> {
+    log_dirs.iter().find_map(|dir| http_port(dir, pid))
 }
 
 /// The HTTP port in the newest `acp-server-<time>-<pid>.log` in `logs`.

@@ -117,6 +117,19 @@ impl TranscriptTail {
         Ok(processed)
     }
 
+    /// Feeds complete JSONL text into the incremental state machine.
+    pub fn ingest_jsonl(&mut self, text: &str, parent_id: Option<&str>) {
+        for raw in text.lines() {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.len() > MAX_LINE_BYTES {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                self.ingest_line(&val, parent_id);
+            }
+        }
+    }
+
     /// Feeds one parsed JSON line from `transcript.jsonl` into the incremental state machine.
     pub fn ingest_line(&mut self, line: &Value, parent_id: Option<&str>) {
         if let Some(ts) = line.get("created_at").and_then(Value::as_str).and_then(parse_rfc3339_ms)
@@ -140,6 +153,13 @@ impl TranscriptTail {
                     self.sent_to_parent = false;
                     self.used_async_waiter = false;
                     self.snapshot.state = ChildState::Running;
+                }
+            }
+            "ERROR_MESSAGE" => {
+                if matches!(status, "CANCELLED" | "CANCELED") {
+                    self.snapshot.state = ChildState::Cancelled;
+                } else {
+                    self.snapshot.state = ChildState::Failed(error_detail(line));
                 }
             }
             "PLANNER_RESPONSE" => {
@@ -172,9 +192,12 @@ impl TranscriptTail {
                 if !calls.is_empty() {
                     self.snapshot.tool_uses =
                         self.snapshot.tool_uses.saturating_add(calls.len() as u64);
-                    self.pending_tool_results = calls.len();
                     for tc in calls {
-                        let name = tc.get("name").and_then(Value::as_str).unwrap_or("");
+                        let name = tc
+                            .get("name")
+                            .or_else(|| tc.get("tool"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
                         let args = tc.get("args");
                         if let Some(action) = describe_tool_call(name, args) {
                             self.snapshot.action = Some(action);
@@ -204,26 +227,32 @@ impl TranscriptTail {
                             self.used_async_waiter = true;
                         }
                     }
-                    self.snapshot.state = ChildState::Running;
-                } else {
-                    self.pending_tool_results = 0;
-                    if let Some(text) = content
-                        && !self.sent_to_parent
-                    {
-                        self.snapshot.last_message = Some(truncate_chars(text, LAST_MESSAGE_CHARS));
+                }
+
+                match status {
+                    "ERROR" | "FAILED" => {
+                        self.pending_tool_results = 0;
+                        self.snapshot.state = ChildState::Failed(error_detail(line));
                     }
-                    match status {
-                        "ERROR" | "FAILED" => {
-                            let err = content.map(|c| truncate_chars(c, LAST_MESSAGE_CHARS));
-                            self.snapshot.state = ChildState::Failed(err);
+                    "CANCELLED" | "CANCELED" => {
+                        self.pending_tool_results = 0;
+                        self.snapshot.state = ChildState::Cancelled;
+                    }
+                    _ if !calls.is_empty() => {
+                        self.pending_tool_results = calls.len();
+                        self.snapshot.state = ChildState::Running;
+                    }
+                    _ => {
+                        self.pending_tool_results = 0;
+                        if let Some(text) = content
+                            && !self.sent_to_parent
+                        {
+                            self.snapshot.last_message =
+                                Some(truncate_chars(text, LAST_MESSAGE_CHARS));
                         }
-                        "CANCELLED" | "CANCELED" => {
-                            self.snapshot.state = ChildState::Cancelled;
-                        }
-                        "DONE" => {
+                        if status == "DONE" {
                             let ready = self.open_tasks.is_empty()
-                                && (self.sent_to_parent
-                                    || (!self.used_async_waiter && content.is_some()));
+                                && (self.sent_to_parent || !self.used_async_waiter);
                             if ready {
                                 let final_text = self.last_parent_message.as_deref().or(content);
                                 if let Some(text) = final_text {
@@ -235,7 +264,6 @@ impl TranscriptTail {
                                 self.snapshot.state = ChildState::Completed;
                             }
                         }
-                        _ => {}
                     }
                 }
             }
@@ -247,11 +275,23 @@ impl TranscriptTail {
                 {
                     self.open_tasks.insert(task_id);
                 }
-                if let Some(canceled_task) = extract_cancelled_task_id(content) {
-                    self.open_tasks.remove(&canceled_task);
+                let cancelled_task = extract_cancelled_task_id(content);
+                if let Some(canceled_task) = &cancelled_task {
+                    self.open_tasks.remove(canceled_task);
+                }
+                if matches!(status, "CANCELLED" | "CANCELED") && cancelled_task.is_none() {
+                    self.snapshot.state = ChildState::Cancelled;
                 }
             }
-            _ => {}
+            _ => match status {
+                "ERROR" | "FAILED" => {
+                    self.snapshot.state = ChildState::Failed(error_detail(line));
+                }
+                "CANCELLED" | "CANCELED" => {
+                    self.snapshot.state = ChildState::Cancelled;
+                }
+                _ => {}
+            },
         }
     }
 }
@@ -485,6 +525,15 @@ fn extract_cancelled_task_id(content: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+fn error_detail(line: &Value) -> Option<String> {
+    line.get("error")
+        .and_then(Value::as_str)
+        .or_else(|| line.get("content").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| truncate_chars(s, LAST_MESSAGE_CHARS))
 }
 
 fn parse_rfc3339_ms(ts: &str) -> Option<u64> {
