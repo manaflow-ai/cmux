@@ -557,6 +557,7 @@ experiments.composerV2
 experiments.eventsAsToolCalls
 experiments.expandedEditsEstimate
 experiments.feed
+experiments.fileLanguageIcons
 experiments.findGlass
 experiments.foldSummaryCounts
 experiments.forum

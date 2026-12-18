@@ -2828,7 +2828,8 @@
               "experiments.feed",
               "experiments.cloudDiskBar",
               "experiments.browserProfileCard",
-              "experiments.appStoreFeatures"
+              "experiments.appStoreFeatures",
+              "experiments.fileLanguageIcons"
             ],
             "title" : {
               "key" : "settings.group.experiments",
@@ -141935,6 +141936,148 @@
       "title" : {
         "key" : "settings.experiments.compactionThresholdInsight",
         "text" : "Compaction Threshold Insight"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.experiments",
+        "text" : "Experiments"
+      },
+      "help" : {
+        "key" : "settings.experiments.fileLanguageIcons.help",
+        "text" : "Show crisp brand-colored language icons on inline file links in chat."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "experiments.fileLanguageIcons",
+      "keywords" : [
+        "experiments",
+        "experimental",
+        "appearance",
+        "chat",
+        "file",
+        "icons",
+        "language",
+        "code",
+        "chips",
+        "links",
+        "rust",
+        "swift",
+        "typescript"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "experiments",
+        "fileLanguageIcons"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:experiments.fileLanguageIcons"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.experiments.fileLanguageIcons",
+        "text" : "File Language Icons"
       },
       "validation" : "portable"
     },
