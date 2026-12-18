@@ -179,6 +179,9 @@ pub struct Memory {
     /// Busy nodes that wait for a late retry (the host's stuck wait): not restarted, and
     /// not counted against `JOBS`, so a run of stuck nodes never holds every slot.
     parked: HashSet<NodeId>,
+    /// Resume after this parked node on the next bounded admission. Without
+    /// rotation the oldest failed node reclaims its slot at every retry.
+    resume_after: Option<NodeId>,
     budget: usize,
     /// Live admissions since the last import when just one slot is shared.
     live_streak: u8,
@@ -215,6 +218,7 @@ impl Memory {
             checked_tail: 0,
             busy: HashSet::new(),
             parked: HashSet::new(),
+            resume_after: None,
             live_streak: 0,
             budget,
             imported: Vec::new(),
@@ -695,9 +699,18 @@ impl Memory {
                     occupied[usize::from(node.l > 0)] += 1;
                 }
             }
+            // Merges can occupy at most the first half. A backlog of
+            // messages can borrow the unused half while a leaf sleeps.
+            let admitted = |count: [usize; 2], node: NodeId| {
+                if node.l == 0 {
+                    count[0] + count[1].min(limit) < 2 * limit
+                } else {
+                    count[1] < limit && count[0] + count[1] < 2 * limit
+                }
+            };
             let mut waiting = [false; 2];
             for id in &candidates {
-                if !self.busy.contains(id) && occupied[usize::from(id.l > 0)] < limit {
+                if !self.busy.contains(id) && admitted(occupied, *id) {
                     waiting[self.imported_side(*id) as usize] = true;
                 }
             }
@@ -711,9 +724,14 @@ impl Memory {
             } else {
                 [JOBS; 2]
             };
-            candidates.sort_by_key(|id| {
+            let position = |id: NodeId| {
                 let ctx = if id.l == 0 { id.i } else { id.end() };
                 (ctx, std::cmp::Reverse(id.l))
+            };
+            let after = self.resume_after.filter(|_| limit < 2 * JOBS).map(position);
+            candidates.sort_by_key(|id| {
+                let key = position(*id);
+                (after.is_some_and(|cursor| key <= cursor), key)
             });
             for id in candidates {
                 if self.busy.contains(&id) {
@@ -737,10 +755,11 @@ impl Memory {
                 // Each side has its own JOBS, as in the reference client.
                 let side = self.imported_side(id) as usize;
                 let kind = usize::from(id.l > 0);
-                if occupied[kind] < limit
+                if admitted(occupied, id)
                     && running[side] < JOBS.min(caps[side])
                     && running[0] + running[1] < limit
                 {
+                    self.resume_after = None;
                     occupied[kind] += 1;
                     running[side] += 1;
                     self.live_streak = if limit == 1 && side == 0 && waiting[1] {
@@ -889,6 +908,7 @@ impl Memory {
     pub fn park(&mut self, node: NodeId) {
         if self.busy.contains(&node) {
             self.parked.insert(node);
+            self.resume_after = Some(node);
         }
     }
 
