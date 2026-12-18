@@ -538,7 +538,12 @@ fn execute(global: &GlobalArgs, action: Action) -> i32 {
             Err(err) => failure(global, "artifact.export_failed", &format!("{err:#}"), 1),
         },
         Action::Open { id, version, .. } => {
-            let preview_dir = root.join("opened").join(format!(
+            if let Err(err) = acpmux::artifact_store::validate_artifact_id(&id) {
+                return failure(global, "artifact.open_failed", &format!("{err:#}"), 1);
+            }
+            // Older CLIs wrote extensionless files at opened/<id>-v<version>.
+            // A directory cannot replace that file. Keep prior exports intact.
+            let preview_dir = root.join("previews").join(format!(
                 "{}-v{}",
                 id,
                 version.map(|v| v.to_string()).unwrap_or_else(|| "latest".into())
