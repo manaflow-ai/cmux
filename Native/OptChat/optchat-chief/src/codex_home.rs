@@ -19,6 +19,18 @@ pub fn codex_cache_key(home: &Path, role: &str) -> String {
     format!("optchat-{}-{role}", home_id(home))
 }
 
+/// For an older acpmux without built-in Chief presets. Match the daemon's
+/// `chief_builtins::env` so codex-acp skips a prediction after each answer.
+pub(crate) fn codex_preset_env(home: &Path, role: &str) -> [(String, String); 2] {
+    [
+        (CODEX_CACHE_KEY_ENV.to_owned(), codex_cache_key(home, role)),
+        (
+            "CODEX_ACP_PROMPT_SUGGESTIONS".to_owned(),
+            "false".to_owned(),
+        ),
+    ]
+}
+
 /// codex-acp's env for the codex binary it runs (else `codex` on PATH).
 pub const CODEX_PATH_ENV: &str = "CODEX_PATH";
 
