@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50274182496",
+  "recorded_at": "2026-12-18T10:26:26Z",
+  "reason": "cmux-tui 1dc9f673411b changes the image's cmux-tui (pinned 498d46735862)",
+  "dry_run": false,
+  "cmux_tui": "1dc9f673411b6e2a4da536b5b72de5212523bd8d",
+  "fixes": [
+    {
+      "sha": "54e0cf77e321fda2794098d1ac20a8dd189342e2",
+      "mergedAt": "2026-12-18T09:55:55Z",
+      "subject": "acpmux: drop unused removed-row tracking and test folds on a rerun steer (#86474)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T10:26:26Z",
+    "snapshot_id": "sh-aec26d270dee491eaa3e82d539cc180b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50274182496): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "22ef9bdc615e2ec767a237d9817821ff70a4e1a7",
+    "image": "cloud-native-auto-1dc9f673-50274182496-1",
+    "revision": "ci-50274182496-1",
+    "at": "2026-12-18T10:26:26Z"
+  },
+  "rolled_back": false
+}
