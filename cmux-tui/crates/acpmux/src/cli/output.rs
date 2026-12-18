@@ -433,6 +433,29 @@ pub(crate) async fn queue_prompt(
     }
 }
 
+/// `params` presenting the host sender token of the daemon `client` reached when the prompt
+/// names its sender (`--from`, `ACPMUX_FROM`, a notice, `cmux agents chat new`'s caller) and its
+/// caller gave none (`sender_token::given`). Every named prompt through this client proves itself
+/// so, whichever daemon it reached: the CLI's own home's token would not match another daemon's
+/// (a Chief's shell reaching the app's). `client.rs` withholds it from a daemon that would keep it.
+pub(crate) fn with_daemon_sender_token(
+    client: &Client,
+    prompt: &PromptId,
+    mut params: Value,
+) -> Value {
+    let named = prompt.from_agent.is_some() || prompt.notice.is_some();
+    if !named || prompt.sender_token.is_some() {
+        return params;
+    }
+    if let (Some(token), Some(mux)) = (
+        client.sender_token(),
+        params.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut),
+    ) {
+        mux.insert(crate::sender_token::META_KEY.to_owned(), token.to_value());
+    }
+    params
+}
+
 async fn queue_prompt_once(
     client: Arc<Client>,
     id: &str,
@@ -445,6 +468,7 @@ async fn queue_prompt_once(
         client.notifications().await.ok_or_else(|| anyhow!("notifications already taken"))?;
     let c = client.clone();
     let params = prompt.params(id, text, steer, provenance);
+    let params = with_daemon_sender_token(&client, prompt, params);
     let mut turn = tokio::spawn(async move { c.request(method::SESSION_PROMPT, params).await });
     loop {
         tokio::select! {
@@ -782,7 +806,8 @@ async fn run_prompt(
     )
     .await?;
     let c = client.clone();
-    let mut params = prompt.params(id, text, opts.steer, None);
+    let mut params =
+        with_daemon_sender_token(&client, prompt, prompt.params(id, text, opts.steer, None));
     // Inbox prompts wait for the notice's answer only for callers that read a reply.
     if let Some(mux) = params.pointer_mut("/_meta/acpmux") {
         mux.set(READS_REPLY_META, json!(true));

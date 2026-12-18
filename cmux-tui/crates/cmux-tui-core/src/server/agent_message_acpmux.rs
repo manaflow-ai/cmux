@@ -33,6 +33,27 @@ pub(super) fn info_params(session: &str) -> Value {
     json!({"sessionId": session, "waitLogs": false})
 }
 
+/// `meta` (a hand-over's `_meta.acpmux`) presenting the host sender token of the acpmux it goes
+/// to (`AcpmuxLink::sender_token`), on the daemon's own link (`own`) only: never on a phone's lane,
+/// which that acpmux holds to the Web's rules and reads no token from. The token proves the
+/// message's named sender (`fromName`: a chat's name, a Chief's) is one this machine's owner set
+/// up, so the receiving chat shows it verified, not "Unverified sender" (acpmux
+/// `sender_token::label`). `cmux agents chat send` and `cmux agent message` both come here; no
+/// caller has to remember to present it.
+pub(super) fn with_sender_token(
+    mut meta: Value,
+    own: bool,
+    token: impl FnOnce() -> Option<String>,
+) -> Value {
+    if !own {
+        return meta;
+    }
+    if let (Some(token), Some(fields)) = (token(), meta.as_object_mut()) {
+        fields.insert(acpmux_client::sender_token::META_KEY.to_owned(), json!(token));
+    }
+    meta
+}
+
 /// What the hand-over hears first.
 enum Heard {
     Accepted,
@@ -149,6 +170,9 @@ impl crate::mux::Mux {
             link.close();
             return Handover::Unreachable;
         }
+        let meta = with_sender_token(meta, socket.phone().is_none(), || {
+            link.sender_token(INFO_TIMEOUT)
+        });
         let params = json!({
             "sessionId": session,
             "prompt": [{"type": "text", "text": text}],

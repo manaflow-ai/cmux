@@ -29,11 +29,11 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 /// The token file in the daemon's home.
-pub const FILE: &str = "sender-token";
+pub const FILE: &str = acpmux_client::sender_token::FILE;
 /// Where the CLI reads the token from.
 pub const ENV: &str = "ACPMUX_SENDER_TOKEN";
 /// The request key the CLI sends it under (`_meta.acpmux`), taken out by [`take`].
-pub const META_KEY: &str = "senderToken";
+pub const META_KEY: &str = acpmux_client::sender_token::META_KEY;
 /// `verifiedBy` of a sender the host token proved.
 pub const VERIFIED_BY: &str = "host-token";
 /// The provenance field saying how a sender was verified.
@@ -45,7 +45,7 @@ pub const CHECKED_KEY: &str = "senderTokenChecked";
 /// The feature a daemon lists at `initialize` when it takes the token out of every request
 /// ([`take`]). A CLI presents the token only to such a daemon ([`withhold_unless`], applied to
 /// every request `client.rs` sends): an older one would keep it in its outbox and forward it.
-pub const FEATURE: &str = "senderToken";
+pub const FEATURE: &str = acpmux_client::sender_token::FEATURE;
 
 /// Random bytes in the token.
 const BYTES: usize = 32;
@@ -91,6 +91,16 @@ pub fn of_this_send(file: Option<&Path>) -> anyhow::Result<Option<Presented>> {
     of_this_send_in(file, std::env::var(ENV).ok().as_deref(), &crate::config::home())
 }
 
+/// The token this CLI's caller gave (`--sender-token-file`, else `ACPMUX_SENDER_TOKEN`), without
+/// the home's: a send fills that in from the daemon it reached (`cli/output.rs`
+/// `queue_prompt_once`, [`for_daemon`]). A file that cannot be read is an error.
+pub fn given(file: Option<&Path>) -> anyhow::Result<Option<Presented>> {
+    match file {
+        Some(_) => of_this_send_in(file, None, Path::new("")),
+        None => Ok(std::env::var(ENV).ok().as_deref().and_then(Presented::new)),
+    }
+}
+
 /// [`of_this_send`] with its environment and daemon home given.
 pub(crate) fn of_this_send_in(
     file: Option<&Path>,
@@ -115,6 +125,28 @@ pub(crate) fn of_this_send_in(
 /// send presents when its caller named none. Missing or untrusted, the send goes on without one.
 pub fn of_home(home: &Path) -> Option<Presented> {
     read_trusted(&path_in(home)).as_deref().and_then(Presented::new)
+}
+
+/// The token a client presents to the daemon at `socket`, whose home is `named` when it said so
+/// at `initialize` (`acpmux_client::sender_token::HOME_KEY`): that home's token. A daemon from
+/// before the field names none: then this CLI's own home's token, only when `socket` is this
+/// CLI's own daemon's ([`config::socket_path`](crate::config::socket_path)); another daemon's is
+/// unknown, and the send goes without one.
+///
+/// A `cmux agents chat new` from a Chief's shell reaches the app's daemon, whose home is not
+/// the shell's (`ACPMUX_HOME` names the Chief's), so the shell's own token would never match there.
+pub fn for_daemon(socket: &Path, named: Option<&Path>) -> Option<Presented> {
+    let home = match named {
+        Some(home) => home.to_path_buf(),
+        None => {
+            let same = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
+            if same(socket) != same(&crate::config::socket_path()) {
+                return None;
+            }
+            crate::config::home()
+        }
+    };
+    of_home(&home)
 }
 
 /// Takes the presented token out of a request (`_meta.acpmux.senderToken`, and a queued send's
@@ -144,7 +176,7 @@ pub fn withhold_unless(params: &mut Value, supported: bool) {
 
 /// The token file in `home`.
 pub fn path_in(home: &Path) -> PathBuf {
-    home.join(FILE)
+    acpmux_client::sender_token::path_in(home)
 }
 
 /// Makes the token file in `home` when there is none: 32 random bytes, hex, owner-only, written
@@ -204,27 +236,10 @@ fn write_new(_path: &Path, _bytes: &[u8]) -> anyhow::Result<()> {
 }
 
 /// The token in `path`, when the file is one to trust: a regular file (not a link), owned by
-/// this process's user, with no group or other permission bits.
+/// this process's user, with no group or other permission bits (`acpmux_client::sender_token`,
+/// which every client that presents it shares).
 pub fn read_trusted(path: &Path) -> Option<String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let meta = std::fs::symlink_metadata(path).ok()?;
-        // SAFETY: geteuid has no preconditions and cannot fail.
-        let uid = unsafe { libc::geteuid() };
-        if !meta.file_type().is_file() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
-            return None;
-        }
-        let text = std::fs::read_to_string(path).ok()?;
-        let token = text.trim();
-        (token.len() == BYTES * 2 && token.bytes().all(|b| b.is_ascii_hexdigit()))
-            .then(|| token.to_owned())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        None
-    }
+    acpmux_client::sender_token::read_trusted(path)
 }
 
 /// Whether `presented` is the host token in `home`, compared in constant time.
@@ -260,9 +275,10 @@ pub fn matched(params: &Value) -> bool {
 }
 
 /// `provenance` labelled by the daemon's verdict on its token: a named sender (`--from`'s, a
-/// notice's) whose send matched the host token is `verified` by it. Any other is left as it is,
-/// and so is one the daemon verified otherwise (a caller-proven session). Labels only: who may do
-/// what never reads them.
+/// notice's, or a `cmux agent message` the cmux daemon's pump hands over with its sender's name:
+/// `cmux agents chat send`'s caller chat, a Chief) whose send matched the host token is
+/// `verified` by it. Any other is left as it is, and so is one the daemon verified otherwise (a
+/// caller-proven session). Labels only: who may do what never reads them.
 pub fn label(mut provenance: Value, matched: bool) -> Value {
     if !matched {
         return provenance;
@@ -271,8 +287,9 @@ pub fn label(mut provenance: Value, matched: bool) -> Value {
     if provenance.get(crate::provenance_keys::VERIFIED).and_then(Value::as_bool) == Some(true) {
         return provenance;
     }
-    let named = field("from") == Some(crate::provenance_keys::NAMED_SENDER)
-        && matches!(field("kind"), Some("agent_message" | crate::provenance_keys::NOTICE_KIND))
+    // A `cmux agent message`'s `from` is its sender's cmux address (`acp:<id>`, `cli`), not
+    // `fromAgent`: its name is what the token vouches for, as `--from`'s is.
+    let named = matches!(field("kind"), Some("agent_message" | crate::provenance_keys::NOTICE_KIND))
         && field("fromName").is_some_and(|name| !name.trim().is_empty());
     if let (true, Some(fields)) = (named, provenance.as_object_mut()) {
         fields.insert(crate::provenance_keys::VERIFIED.into(), json!(true));
