@@ -694,6 +694,8 @@ pub enum ResourceOperation {
     CloudOwnerSlackAwake,
     #[serde(rename = "cloud.owner.account")]
     CloudOwnerAccount,
+    #[serde(rename = "cloud.classic.vm")]
+    CloudClassicVm,
     #[serde(rename = "cloud.owner.flags")]
     CloudOwnerFlags,
     #[serde(rename = "cloud.owner.turn_checkpoint")]

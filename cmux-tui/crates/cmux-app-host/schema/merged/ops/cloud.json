@@ -41,6 +41,11 @@
       "risk": "mutate-own",
       "digest": "da22950d582b642c"
     },
+    "cloud.classic.vm": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "3d538b22599f62fa"
+    },
     "cloud.environment.boot": {
       "source": "cloud",
       "owner": "cloud:CloudDO",

@@ -373,6 +373,19 @@ public struct CloudDaemon: Sendable {
                   buildSpace: configuration.buildSpace)
     }
 
+    /// Classic cmux.com's `/api/vm` for the person's cmux Cloud classic VMs (`classic.vm`, cmux-cloud-api `classic.rs`):
+    /// the build's sign-in web origin (``CloudConfiguration/authWebOrigin``: cmux.com in production), the Stack
+    /// session (access and refresh) and team, run by `machineIO`'s `cmux cloud api`. `run` stands in for it in a test.
+    public static func classic(configuration: CloudConfiguration, tokens: @escaping Tokens, teamID: @escaping TeamID,
+                               machineIO: CloudMachineIO?,
+                               run: (@Sendable (_ input: Data, _ timeout: Duration) async throws -> Data)? = nil) -> CloudDaemon {
+        var daemon = CloudDaemon(baseURL: configuration.authWebOrigin, tokens: tokens, teamID: teamID, appVersion: "cmux-next",
+                                 sendsStackSession: true, buildSpace: configuration.buildSpace)
+        daemon.machineIO = machineIO
+        daemon.daemonCall = run
+        return daemon
+    }
+
     /// The team calls go to now.
     public func currentTeam() async -> String? { await teamID() }
 
@@ -414,10 +427,12 @@ public struct CloudDaemon: Sendable {
         } else {
             throw CloudAPIError.transport("cmux is not available")
         }
-        let access: String
-        do { access = try await tokens().access } catch { throw CloudAPIError.notSignedIn }
-        var request: [String: any Sendable] = ["call": call, "api": baseURL.absoluteString, "auth": auth, "credential": access,
+        let pair: (access: String, refresh: String)
+        do { pair = try await tokens() } catch { throw CloudAPIError.notSignedIn }
+        var request: [String: any Sendable] = ["call": call, "api": baseURL.absoluteString, "auth": auth, "credential": pair.access,
                                                "app_version": appVersion, "args": args]
+        // Stack auth (classic's `/api/vm`) sends the refresh token beside the access token (`X-Stack-Refresh-Token`).
+        if auth == "stack", !pair.refresh.isEmpty { request["refresh"] = pair.refresh }
         if let team = await teamID() { request["team"] = team }
         let output: Data
         do {

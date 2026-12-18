@@ -85,7 +85,7 @@ public nonisolated struct CloudV2MachineFlow: Sendable {
 
 extension CloudV2MachineFlow {
     /// Whether `word` (`--provider`) names Cloud v2 (`AgentPaneCloudMachines.Provider(argument:)` reads the same).
-    static func isCloudV2(_ word: String?) -> Bool {
+    nonisolated static func isCloudV2(_ word: String?) -> Bool {
         switch word?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case nil, "", "cloud", "cloud-v2", "v2": true
         default: false
@@ -95,31 +95,31 @@ extension CloudV2MachineFlow {
 
 /// What New Cloud Machine and New Cloud Workspace say.
 extension CloudV2MachineFlow {
-    public static var creating: String {
+    public nonisolated static var creating: String {
         String(localized: "cloud.v2.create.progress", defaultValue: "Creating a Cloud machine…", table: "Cloud", bundle: .localizedModule)
     }
 
-    public static var createdTitle: String {
+    public nonisolated static var createdTitle: String {
         String(localized: "cloud.v2.create.doneTitle", defaultValue: "Cloud Machine Created", table: "Cloud", bundle: .localizedModule)
     }
 
-    public static func createdBody(_ name: String) -> String {
+    public nonisolated static func createdBody(_ name: String) -> String {
         String(format: String(localized: "cloud.v2.create.doneBody", defaultValue: "%@ is starting. It is in your machine list.", table: "Cloud", bundle: .localizedModule), name)
     }
 
-    public static func unknownProvider(_ provider: String) -> String {
+    public nonisolated static func unknownProvider(_ provider: String) -> String {
         String(format: String(localized: "cloud.v2.create.unknownProvider", defaultValue: "This build makes Cloud machines only, not %@ ones. Leave out --provider, or pass --provider cloud.", table: "Cloud", bundle: .localizedModule), provider)
     }
 
-    public static func unsupportedOption(_ option: String) -> String {
+    public nonisolated static func unsupportedOption(_ option: String) -> String {
         String(format: String(localized: "cloud.v2.create.unsupportedOption", defaultValue: "Cloud machines don't take %@. Leave it out and try again.", table: "Cloud", bundle: .localizedModule), option)
     }
 
-    public static func unknownSize(_ size: String) -> String {
+    public nonisolated static func unknownSize(_ size: String) -> String {
         String(format: String(localized: "cloud.v2.create.unknownSize", defaultValue: "%@ is not a Cloud machine size. Use sm, md, lg, xl or 2xl.", table: "Cloud", bundle: .localizedModule), size)
     }
 
-    public static func noSuchMachine(_ id: String) -> String {
+    public nonisolated static func noSuchMachine(_ id: String) -> String {
         String(format: String(localized: "cloud.v2.workspace.noSuchMachine", defaultValue: "%@ is not one of your Cloud machines, or it failed. `cmux cloud list-machines` lists them.", table: "Cloud", bundle: .localizedModule), id)
     }
 }

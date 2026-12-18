@@ -1,6 +1,6 @@
 extension AgentPaneCloudMachines {
     /// A team as the page reads it (`team` and each of `teams` of a `cloudMachine.list` reply).
-    public struct Team: Equatable, Sendable {
+    public nonisolated struct Team: Equatable, Sendable {
         public var id: String?
         public var name: String
         public var personal: Bool

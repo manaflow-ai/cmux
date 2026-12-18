@@ -82,7 +82,7 @@ public nonisolated struct CloudV2MachineAPI: Sendable {
     /// The person's machines, as listed (``CloudV2Machine/isListed``).
     public func list() async throws -> [CloudV2Machine] {
         struct Reply: Decodable { var machines: [CloudV2Machine] }
-        return try Self.decode(Reply.self, call("GET", Self.path, nil)).machines.filter(\.isListed)
+        return try Self.decode(Reply.self, await call("GET", Self.path, nil)).machines.filter(\.isListed)
     }
 
     /// Creates a machine of `size` (one of ``sizes``), named `name` or the control plane's next `machine-N`.
@@ -90,7 +90,7 @@ public nonisolated struct CloudV2MachineAPI: Sendable {
         struct Reply: Decodable { var machine: CloudV2Machine }
         var body: [String: String] = ["size": size]
         if let name { body["name"] = name }
-        return try Self.decode(Reply.self, call("POST", Self.path, JSONEncoder().encode(body))).machine
+        return try Self.decode(Reply.self, await call("POST", Self.path, JSONEncoder().encode(body))).machine
     }
 
     /// The control plane size `argument` names: `sm`..`2xl`, or `small`, `medium`, `large`, `xlarge` (the catalog's
@@ -111,7 +111,6 @@ public nonisolated struct CloudV2MachineAPI: Sendable {
 
     static func decode<T: Decodable>(_ type: T.Type, _ reply: (status: Int, body: Data)) throws -> T {
         guard (200..<300).contains(reply.status) else {
-            struct Words: Decodable { var error: String?; var code: String? }
             let words = try? JSONDecoder().decode(Words.self, from: reply.body)
             throw Refusal(status: reply.status, code: words?.code, message: words?.error)
         }
@@ -119,4 +118,6 @@ public nonisolated struct CloudV2MachineAPI: Sendable {
             throw Refusal(status: reply.status, message: "unreadable answer: \(error)")
         }
     }
+
+    private struct Words: Decodable { var error: String?; var code: String? }
 }
