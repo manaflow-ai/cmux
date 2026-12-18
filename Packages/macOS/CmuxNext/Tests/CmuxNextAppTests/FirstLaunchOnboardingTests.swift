@@ -130,6 +130,28 @@ struct FirstLaunchOnboardingTests {
         #expect(FirstLaunchOnboarding.classicSessionExists(in: directory))
     }
 
+    @Test func classicSessionProbeIgnoresNextAndTaggedBuildSaves() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for bundle in ["com.cmuxterm.app.nightly.cmux-next", "com.cmuxterm.app.debug", "com.cmuxterm.app.staging.pr-123"] {
+            try Data().write(to: directory.appendingPathComponent("session-\(bundle).json"))
+        }
+        #expect(!FirstLaunchOnboarding.classicSessionExists(in: directory))
+    }
+
+    @Test func classicSessionProbeRecognizesOnlyShippingClassicChannels() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for bundle in ["com.cmuxterm.app.nightly", "com.cmuxterm.app.rc", "com.cmuxterm.app.staging"] {
+            let file = directory.appendingPathComponent("session-\(bundle)-previous.json")
+            try Data().write(to: file)
+            #expect(FirstLaunchOnboarding.classicSessionExists(in: directory))
+            try FileManager.default.removeItem(at: file)
+        }
+    }
+
     @Test func finishingImmersiveOnboardingMarksV2DoneAndWakesWaiters() async throws {
         try await withTempDefaults("finish") { defaults in
             let services = AppServices(environment: AppEnvironment.current([:], arguments: ["cmux"]))

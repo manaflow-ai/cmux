@@ -79,13 +79,23 @@ public struct FirstLaunchOnboarding {
     public func recordClassicRestored() { defaults.set(true, forKey: Self.classicRestoredKey) }
     public func recordClassicUpgrade() { defaults.set(true, forKey: Self.classicUpgradeKey); markFinished() }
 
+    /// The session channels the Classic importer can read. Tagged NEXT and
+    /// debug builds use similarly shaped filenames, but they are not Classic
+    /// sources and must not trigger the upgrade path on a later update.
+    private static let classicChannels = [
+        "com.cmuxterm.app",
+        "com.cmuxterm.app.nightly",
+        "com.cmuxterm.app.rc",
+        "com.cmuxterm.app.staging",
+    ]
+
     public static func classicSessionExists(in directory: URL) -> Bool {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         if names.contains(where: { name in
             guard name.hasPrefix("session-") else { return false }
             guard name.hasSuffix(".json") else { return false }
             let bundle = String(name.dropFirst(8).dropLast(5)).replacingOccurrences(of: "-previous", with: "")
-            return BuildIdentity.isClassicSessionBundleID(bundle)
+            return classicChannels.contains(bundle)
         }) { return true }
         guard names.contains("session-history") else { return false }
         let history = directory.appendingPathComponent("session-history", isDirectory: true)
@@ -94,7 +104,7 @@ public struct FirstLaunchOnboarding {
             guard name.hasPrefix("session-"), name.hasSuffix(".json") else { return false }
             let body = name.dropFirst(8).dropLast(5)
             guard let separator = body.firstIndex(of: "-") else { return false }
-            return BuildIdentity.isClassicSessionBundleID(String(body[..<separator]))
+            return classicChannels.contains(String(body[..<separator]))
         }
     }
 
