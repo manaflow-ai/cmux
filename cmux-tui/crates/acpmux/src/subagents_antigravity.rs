@@ -42,6 +42,8 @@ pub(super) struct PendingSpawn {
 pub(super) struct State {
     #[serde(default)]
     pub(super) agents: HashSet<String>,
+    #[serde(default)]
+    pub(super) workflows: HashSet<String>,
     #[serde(skip)]
     pub(super) pending_manage: HashMap<String, Value>,
     #[serde(skip)]
@@ -53,6 +55,7 @@ pub(super) struct State {
 impl State {
     pub(super) fn adopt(&mut self, other: Self) {
         self.agents.extend(other.agents);
+        self.workflows.extend(other.workflows);
     }
 }
 
@@ -91,7 +94,8 @@ impl SubagentTree {
                 if self.antigravity.pending_manage.contains_key(call) {
                     self.antigravity_manage(update, owner)
                 } else if self.antigravity.agents.contains(call)
-                    && self.running.iter().any(|(id, _)| id == call)
+                    && (self.running.iter().any(|(id, _)| id == call)
+                        || self.previews.get(call).and_then(|p| p.agent_id.as_deref()).is_none())
                 {
                     self.antigravity_invoke(update, owner)
                 } else {

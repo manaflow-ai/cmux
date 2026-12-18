@@ -2,6 +2,24 @@
 import Testing
 
 struct ZoomFrameLogTests {
+    /// A callback that carries a frame from before the tap is no frame of the zoom (2026-12-14:
+    /// a card tap logged a first frame of 0 ms and a second of 421 ms for a real wait of 136 ms).
+    @Test func aFrameFromBeforeTheTapIsNotLogged() throws {
+        var log = ZoomFrameLog()
+        log.begin(at: 10, toOverview: false)
+        log.frame(at: 10 - 0.285)
+        log.frame(at: 10.136)
+        log.moved()
+        log.frame(at: 10.136 + 1.0 / 60)
+        // `end` is mutating: called outside `#require`, whose expansion takes the value immutably.
+        let ended = log.end(maxFPS: 60)
+        let summary = try #require(ended)
+        #expect(summary.frames == 2)
+        #expect(abs(summary.firstFrameMs - 136) < 0.01)
+        #expect(abs(summary.startMs - 136) < 0.01)
+        #expect(summary.motionOver16ms == 0)
+    }
+
     @Test func countsLongFramesFromTheTap() {
         var log = ZoomFrameLog()
         log.begin(at: 10, toOverview: true)

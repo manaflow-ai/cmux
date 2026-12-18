@@ -321,27 +321,6 @@ async fn a_fallback_keeps_each_id_selectable_with_or_without_an_effort_option() 
     }
 }
 
-#[tokio::test]
-async fn new_codex_model_keeps_a_saved_effort_only_when_advertised() {
-    let hub = hub_with_harnesses(json!({"codex": {"argv": ["codex-acp"]}}));
-    let profile = hub.config.read().await.harnesses["codex"].clone();
-    let id = "gpt-new-before-catalog";
-    let model = serde_json::from_value(json!({
-        "id": id, "name": "New model", "efforts": ["low", "xhigh"]
-    }))
-    .unwrap();
-    hub.model_lists.put_live("codex", vec![model], None, hub.model_lists.stamp());
-    let start = |level: &str| {
-        let saved =
-            crate::config::SessionDefaults { effort: Some(level.to_owned()), ..Default::default() };
-        hub.start_defaults_with_settings("codex", &profile, &saved, Some(id), Default::default())
-    };
-    let (_, effort, unfit) = start("xhigh");
-    assert_eq!(effort.unwrap().value, "xhigh");
-    assert!(unfit.is_none());
-    assert_eq!(start("unsupported").2.unwrap().effort, "unsupported");
-}
-
 #[test]
 fn a_refused_codex_report_still_rechecks_the_live_list() {
     let hub = hub_with_harnesses(json!({"codex": {"argv": ["codex-acp"]}}));
@@ -1455,3 +1434,5 @@ mod omp_kiro;
 mod sign_in;
 #[path = "probe_signed_out_tests.rs"]
 mod signed_out;
+#[path = "model_probe_start_tests.rs"]
+mod start_tests;

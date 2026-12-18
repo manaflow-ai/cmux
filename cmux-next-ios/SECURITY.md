@@ -668,7 +668,11 @@ A phone browser tab streams from a CEF remote browser host the Mac app runs,
   `blob:`, web `view-source:` and `file:` inside the shared folders, at
   most 8 KiB.
 - **How many.** At most `CMUX_MOBILE_RB_MAX_TABS` hosts run at once (4 by
-  default): each is a browser process on the Mac.
+  default): each is a browser process on the Mac. A phone's preview host
+  (`browser {"preview": true}`, one hidden page for a tab card's picture) counts
+  among them, is refused when all are in use, runs one at a time (the next
+  starts after the last one's processes exited), and never outlives its
+  channel or 20 s.
 - **What it can touch.** Its CEF cache lives in a fresh work folder that is
   removed when it exits (`<state>/browser`), separate from the person's own
   cmux browser profiles. It runs as the person, like the app's own CEF.

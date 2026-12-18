@@ -19,7 +19,10 @@ export function workflowPaneRequest(id: string | undefined): WorkflowDetailReque
   }
 }
 
-export type TranscriptRead = (request: WorkflowDetailRequest & { before?: number; after?: number }) => Promise<unknown>;
+export type SubagentTranscriptRequest = { sessionId: string; agentId: string; runId?: string };
+export type TranscriptRead = (
+  request: SubagentTranscriptRequest & { before?: number; after?: number },
+) => Promise<unknown>;
 type Page = {
   start: number;
   end: number;
@@ -63,11 +66,19 @@ export class WorkflowTranscript {
   get truncated() {
     return this.pages.some((page) => page.truncated);
   }
+  private readonly paneId: string;
   constructor(
-    readonly request: WorkflowDetailRequest,
+    readonly request: SubagentTranscriptRequest,
     private readonly read: TranscriptRead,
     private readonly changed: () => void,
-  ) {}
+    paneId?: string,
+  ) {
+    this.paneId =
+      paneId ??
+      (request.runId
+        ? workflowPaneId({ sessionId: request.sessionId, runId: request.runId, agentId: request.agentId })
+        : request.agentId);
+  }
   dispose() {
     this.stopped = true;
     this.pending = false;
@@ -159,7 +170,7 @@ export class WorkflowTranscript {
     const entries: ChildEntry[] = [];
     for (const chunk of this.pages)
       chunk.updates.forEach((update, index) => entries.push({ event: { seq: chunk.offset + index, at: 0 }, update }));
-    this.rows = childRows(workflowPaneId(this.request), entries, new Map(), this.version).map((row) => ({
+    this.rows = childRows(this.paneId, entries, new Map(), this.version).map((row) => ({
       ...row,
       version: this.version,
     }));
