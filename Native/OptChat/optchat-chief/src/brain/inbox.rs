@@ -252,6 +252,9 @@ impl Brain {
         };
         if message.retracted_at.is_some() {
             self.queue.retain(|q| !is_it(q));
+            for pending in self.steering.iter_mut().filter(|s| !s.logged) {
+                pending.items.retain(|q| !is_it(q));
+            }
             self.reply_not_needed(std::slice::from_ref(&message.id));
             if !self.queued_messages_of(None) {
                 self.state.logged_seq = self.handled;
@@ -260,7 +263,7 @@ impl Brain {
                 self.settle_acks();
             }
         } else if message.edited_at.is_some() {
-            if !self.queue.iter().any(is_it) {
+            if !self.unread_inputs().any(is_it) {
                 return;
             }
             let text = message_text(message);
@@ -280,7 +283,14 @@ impl Brain {
                 parent_message,
                 &text,
             );
-            for q in self.queue.iter_mut().filter(|q| is_it(q)) {
+            // Already-sent bytes cannot be recalled. The uncommitted copy,
+            // which may still be requeued after a refusal, tracks the owner.
+            let pending = self
+                .steering
+                .iter_mut()
+                .filter(|s| !s.logged)
+                .flat_map(|s| &mut s.items);
+            for q in self.queue.iter_mut().chain(pending).filter(|q| is_it(q)) {
                 q.text = super::images::logged_text(&framed, &q.images);
             }
         }

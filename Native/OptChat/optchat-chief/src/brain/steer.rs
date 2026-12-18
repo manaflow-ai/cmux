@@ -197,6 +197,15 @@ impl Brain {
         let steer = self.steering.remove(at);
         let current = self.phase == Phase::Running
             && self.state.turn.as_ref().is_some_and(|t| t.key == steer.key);
+        if steer.items.is_empty() {
+            // Retracted while awaiting a receipt. Neither a late success nor
+            // a late refusal can put those words back in the conversation.
+            if current && steer.codex {
+                self.try_steer();
+            }
+            self.maybe_start_turn();
+            return;
+        }
         match result {
             Ok(()) if steer.logged => {}
             Ok(()) => {
@@ -249,16 +258,29 @@ impl Brain {
         self.maybe_start_turn();
     }
 
-    /// The owner stopped the turn explicitly. Include pending Codex input in the
-    /// stopped conversation, so a late refusal cannot restart the stopped work.
-    pub(super) fn stop_codex_input(&mut self) {
+    /// An explicit Stop covers corrections accepted for this turn up to
+    /// this event, including ones waiting behind an earlier receipt. Leave
+    /// other conversations, work reports and post-Stop input alone.
+    pub(super) fn stop_turn_input(&mut self) {
         let Some(turn) = &self.state.turn else { return };
+        let side = self.turn_side();
         let (stopped, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.steering)
             .into_iter()
-            .partition(|s| s.codex && s.key == turn.key);
+            .partition(|s| s.key == turn.key);
         self.steering = rest;
-        for steer in stopped {
-            self.log_delivered(&steer.items);
+        let mut items: Vec<_> = stopped
+            .into_iter()
+            .filter(|s| !s.logged)
+            .flat_map(|s| s.items)
+            .collect();
+        let (queued, rest): (std::collections::VecDeque<_>, _) = std::mem::take(&mut self.queue)
+            .into_iter()
+            .partition(|q| q.conversation == side && q.is_owner_message());
+        self.queue = rest;
+        items.extend(queued);
+        self.steer_due = None;
+        if !items.is_empty() {
+            self.record_turn_input(&items);
         }
     }
 

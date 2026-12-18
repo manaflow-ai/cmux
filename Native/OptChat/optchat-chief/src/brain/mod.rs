@@ -2487,7 +2487,11 @@ impl Brain {
     /// A handoff was asked and no turn runs (none in flight, no adopted turn
     /// session it waits for): the brain stops. True when it stopped.
     pub(super) fn handoff_if_idle(&mut self) -> bool {
-        if self.handoff_at.is_none() || self.phase != Phase::Idle || self.orphan_wait.is_some() {
+        if self.handoff_at.is_none()
+            || self.phase != Phase::Idle
+            || self.orphan_wait.is_some()
+            || self.steering.iter().any(|s| s.codex)
+        {
             return false;
         }
         if self.fatal.is_none() {
@@ -2712,7 +2716,7 @@ impl Brain {
         let owner = item.is_owner_message();
         // A native wake that a person joins lifts its cost limit. On acpmux
         // the person starts a fresh turn with their own budget instead.
-        if owner && same && !matches!(self.settings.engine, Engine::Acpmux) {
+        if owner && same && !self.uses_acpmux_turn() {
             self.lift_wake_budget();
         }
         self.queue.push_back(item);
@@ -2764,9 +2768,26 @@ impl Brain {
         self.side_of(turn.conversation.as_deref())
     }
 
+    /// The active turn can be a direct fallback while the configured engine
+    /// is still acpmux. Direct turns take input at a tool boundary.
+    fn uses_acpmux_turn(&self) -> bool {
+        !self.turn_gateway_fallback && matches!(self.settings.engine, Engine::Acpmux)
+    }
+
+    /// Moving an item from the queue into an unacknowledged request must
+    /// not advance a read cursor or discharge a reply obligation.
+    fn unread_inputs(&self) -> impl Iterator<Item = &Queued> {
+        self.queue.iter().chain(
+            self.steering
+                .iter()
+                .filter(|s| !s.logged)
+                .flat_map(|s| &s.items),
+        )
+    }
+
     /// Whether a human message of `conversation` (None: main) is queued.
     fn queued_messages_of(&self, conversation: Option<&str>) -> bool {
-        self.queue.iter().any(|q| {
+        self.unread_inputs().any(|q| {
             q.conversation.as_deref() == conversation && matches!(q.source, Source::Message { .. })
         })
     }

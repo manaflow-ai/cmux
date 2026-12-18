@@ -301,7 +301,7 @@ impl Brain {
     pub(super) fn owner_stop(&mut self) -> Value {
         let turn = self.phase == Phase::Running;
         if turn {
-            self.stop_codex_input();
+            self.stop_turn_input();
             if self.turn_side().is_none() {
                 let answers = self
                     .state

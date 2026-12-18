@@ -1086,6 +1086,19 @@ impl Brain {
     /// batches, past the read cursor, with their images described like a
     /// turn's own. False: the write failed (the host stops).
     pub(super) fn log_delivered(&mut self, items: &[Queued]) -> bool {
+        if !self.record_turn_input(items) {
+            return false;
+        }
+        let images: Vec<super::images::TurnImage> = items
+            .iter()
+            .flat_map(|i| i.images.iter().cloned())
+            .collect();
+        self.describe_images(&images);
+        true
+    }
+
+    /// Stop preserves these inputs for Continue without starting image work.
+    pub(super) fn record_turn_input(&mut self, items: &[Queued]) -> bool {
         self.taint_approval(items);
         if items.iter().any(super::automations::is_automation_note) {
             self.turn_from_automation = true;
@@ -1107,11 +1120,6 @@ impl Brain {
             return false;
         }
         self.set_cursor(self.state.logged_seq);
-        let images: Vec<super::images::TurnImage> = items
-            .iter()
-            .flat_map(|i| i.images.iter().cloned())
-            .collect();
-        self.describe_images(&images);
         true
     }
 
@@ -1123,7 +1131,7 @@ impl Brain {
         if self.phase != Phase::Running {
             return;
         }
-        if matches!(self.settings.engine, Engine::Acpmux) {
+        if self.uses_acpmux_turn() {
             self.try_steer();
         }
     }
@@ -1141,7 +1149,7 @@ impl Brain {
             self.save();
         }
         // Messages that came before the turn's session existed go in now.
-        if first && self.phase == Phase::Running && matches!(self.settings.engine, Engine::Acpmux) {
+        if first && self.phase == Phase::Running && self.uses_acpmux_turn() {
             self.try_steer();
         }
     }
