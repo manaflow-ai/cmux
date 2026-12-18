@@ -72,6 +72,16 @@ enum AgentHandlers {
                 return .done
             })
         }
+        // The tab context menu is shared by terminals, agent chats and browser tabs. Keep the
+        // fork rows on the shared catalog so both terminal and chat tabs get the same destinations,
+        // while leaving ordinary tabs' menus unchanged.
+        for (id, _) in forkActions {
+            ActionTargetVisibility.hide(id, in: registry) { invocation in
+                guard let (pane, tabID) = context.tab(invocation), let tab = pane.tab(tabID) else { return true }
+                if context.services.agentTabs.existingView(tab.id) != nil { return false }
+                return tab.kind != .pty || tab.agent == nil
+            }
+        }
         registry.bind("agentActivity.open", run: { _ in context.services.agentActivityPage.open() })
         context.services.pages.register(context.services.macScreenTabs)
         MacScreenActions(pages: context.services.macScreenPages, selectedTab: { context.scope().tab?.id.rawValue },

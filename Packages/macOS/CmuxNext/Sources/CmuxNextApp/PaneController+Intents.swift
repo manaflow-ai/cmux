@@ -459,7 +459,10 @@ extension PaneController {
             let menu = Self.tabMenu(id.rawValue, tab: tab(id), keepsTab: TabPromotion.staysPut(tab: id.rawValue, in: workspace?.workspace),
                                     sameKind: NewTabKind.of(id.rawValue, tab: tab(id), services: services),
                                     registry: registry, selectionPins: selection.count > 1 ? stripModel.pinsAll(selection) : nil, machineID: daemon.machineID)
-            if selection.count <= 1 { prependOwnRows(to: menu, tab: id.rawValue, model: tab(id)) }
+            if selection.count <= 1 {
+                prependOwnRows(to: menu, tab: id.rawValue, model: tab(id))
+                appendForkDestinationRows(to: menu, tab: tab(id), id: id.rawValue)
+            }
             return (services.agentTabs.isAgentTab(id.rawValue, machine: daemon.machineID) ? menu.namingAgentChatLink() : menu).themeRows(in: view.themeScope.fullStrength)
         case .group(let group), .savedGroup(let group):
             let saved = daemon.store.savedTabGroups.contains { $0.openGroup?.rawValue == group.rawValue }
@@ -474,6 +477,20 @@ extension PaneController {
             return registry.makePaneCreationMenu(target: ActionTargetRef(kind: .pane, id: paneKey), machineID: daemon.machineID)
                 .themeRows(in: view.themeScope.fullStrength)
         }
+    }
+
+    /// The catalog owns the one-step Fork Conversation row. Its destination picker is a native
+    /// submenu so the same left/right/up/down and new-location choices are available from a chat
+    /// tab and from a terminal tab running an agent.
+    private func appendForkDestinationRows(to menu: NSMenu, tab: TabModel?, id: String) {
+        guard let tab, services.agentTabs.existingView(tab.id) != nil || (tab.kind == .pty && tab.agent != nil) else { return }
+        let target = ActionTargetRef(kind: .tab, id: id)
+        menu.addItem(.separator())
+        menu.addItem(AgentForkMenu.item { [weak self] destination in
+            guard let self else { return }
+            _ = self.services.registry.perform(destination.actionID,
+                                               invocation: ActionInvocation(target: target, origin: .user).onMachine(self.daemon.machineID))
+        })
     }
 
     /// The right-clicked tab's own first rows: Switch to Chat or Switch to Terminal on half of a terminal and chat pair
