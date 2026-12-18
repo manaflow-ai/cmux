@@ -1799,6 +1799,9 @@ export class AcpmuxDirectClient {
   /// Open turn's start (`turn_started` or `turn.startedAt`): the clock's origin, not a resumed
   /// old prompt. Unset: prompt time (turns.ts).
   private turnStartedAtMs?: number;
+  /// True once `host_started` or `agent_start_waiting` arrived for an open prompt whose
+  /// `turn_started` has not come yet (hibernated/cold agent resume before `session/prompt`).
+  private turnWaking = false;
   /// Local time a summary last said `starting` (``promptAwaitsStart``).
   private wakeSeenAt?: number;
   private promptStartTimer?: ReturnType<typeof setTimeout>;
@@ -3375,6 +3378,7 @@ export class AcpmuxDirectClient {
     this.turnOpen = false;
     this.turnEndSeen = false;
     this.turnStartedAtMs = undefined;
+    this.turnWaking = false;
     this.turnPromptAtMs = undefined;
     this.lastReplyRow = undefined;
     this.streamingAssistant = undefined;
@@ -3926,6 +3930,7 @@ export class AcpmuxDirectClient {
     this.turnOpen = false;
     this.turnEndSeen = false;
     this.turnStartedAtMs = undefined;
+    this.turnWaking = false;
     this.turnPromptAtMs = undefined;
     this.drewKeptTail = true;
     return true;
@@ -8601,6 +8606,7 @@ export class AcpmuxDirectClient {
       turnOpen: false,
       turnOpenedSeq: undefined,
       turnStartedAtMs: undefined,
+      turnWaking: false,
       turnPromptAtMs: undefined,
       turnPrompt: undefined,
       turnCompacts: false,
@@ -8755,9 +8761,15 @@ export class AcpmuxDirectClient {
       if (startsTurn(event) || event.kind === "turn_started") {
         if (!this.turnOpen) this.turnStartedAtMs = event.at;
         this.turnOpen = true;
+        if (event.kind === "turn_started") this.turnWaking = false;
+      } else if (event.kind === "host_started" || event.kind === "agent_start_waiting") {
+        if (this.turnOpen && this.turnStartedAtMs === undefined) this.turnWaking = true;
+      } else if (event.kind === "resumed") {
+        this.turnWaking = false;
       } else if (event.kind === "turn_end" || event.kind === "turn_result" || event.kind === "turn_error") {
         this.turnOpen = false;
         this.turnStartedAtMs = undefined;
+        this.turnWaking = false;
         this.turnPromptAtMs = undefined;
         this.turnPrompt = undefined;
         this.turnCompacts = false;
@@ -9653,6 +9665,7 @@ export class AcpmuxDirectClient {
     this.keptTurnEnd = undefined;
     this.turnEndSeen = false;
     this.turnStartedAtMs = undefined;
+    this.turnWaking = false;
     this.turnPromptAtMs = undefined;
     this.runningTurnId = undefined;
     this.autoResumedAttempt = undefined;
@@ -11275,6 +11288,7 @@ export class AcpmuxDirectClient {
         // A turn-opening prompt is timed from its turn's own start, once that comes.
         if (!this.turnOpen) {
           this.turnStartedAtMs = undefined;
+          this.turnWaking = false;
           this.turnPromptAtMs = event.at;
           this.turnOpenedSeq = event.seq;
         }
@@ -11300,6 +11314,11 @@ export class AcpmuxDirectClient {
         this.retryHeard(event.at);
       } else if (event.kind === "turn_silent") {
         // acpmux's diagnostic of a quiet model (hub/silent_turn.rs): the turn still reads Thinking.
+      } else if (event.kind === "host_started" || event.kind === "agent_start_waiting") {
+        // acpmux is waking or starting the local agent process before `turn_started` / `session/prompt`.
+        if (this.turnOpen && this.turnStartedAtMs === undefined) this.turnWaking = true;
+      } else if (event.kind === "resumed") {
+        this.turnWaking = false;
       } else if (event.kind === "turn_started") {
         this.suggestionFenced(event.seq ?? 0);
         const startedTurnId = typeof msg.turnId === "string" && msg.turnId ? msg.turnId : undefined;
@@ -11326,6 +11345,7 @@ export class AcpmuxDirectClient {
         this.turnOpen = true;
         this.turnEndSeen = false;
         this.turnStartedAtMs = event.at;
+        this.turnWaking = false;
         // A turn's claim_checks mark its own reply: until it replies, there is none to mark.
         this.lastReplyRow = undefined;
         if (startedTurnId !== undefined) this.runningTurnId = startedTurnId;
@@ -11399,6 +11419,7 @@ export class AcpmuxDirectClient {
         this.turnOpen = false;
         this.turnEndSeen = true;
         this.turnStartedAtMs = undefined;
+        this.turnWaking = false;
         this.turnPromptAtMs = undefined;
         this.turnPrompt = undefined;
         this.turnCompacts = false;
@@ -12304,6 +12325,7 @@ export class AcpmuxDirectClient {
     this.turnOpen = false;
     this.turnEndSeen = true;
     this.turnStartedAtMs = undefined;
+    this.turnWaking = false;
     this.turnPromptAtMs = undefined;
     this.turnPrompt = undefined;
     this.turnCompacts = false;
@@ -12879,6 +12901,9 @@ export class AcpmuxDirectClient {
       // A replayed turn is history: no live "Working for" clock.
       isWorking: working,
       ...(working && this.turnStartedAtMs !== undefined ? { turnStartedAtMs: this.turnStartedAtMs } : {}),
+      ...(working && this.turnStartedAtMs === undefined && (this.turnWaking || this.summary?.starting === true)
+        ? { wakingAgent: true as const }
+        : {}),
       // Ghost text: idle, not seeking.
       ...(this.promptSuggestion && !working && this.replayThrough === undefined
         ? { promptSuggestion: this.promptSuggestion }
@@ -19329,6 +19354,7 @@ export class AcpmuxDirectClient {
     this.turnOpen = false;
     this.turnEndSeen = false;
     this.turnStartedAtMs = undefined;
+    this.turnWaking = false;
     this.turnPromptAtMs = undefined;
     this.turnPrompt = undefined;
     this.turnCompacts = false;

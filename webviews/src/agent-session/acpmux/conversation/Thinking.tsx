@@ -51,7 +51,7 @@ import { verbLeads } from "./toolVerbModel";
 import { statusVerbAt, statusVerbLabels, useStatusVerbConfig } from "../statusVerbs";
 import { thinkingVerb, ThinkingVerbsContext } from "./thinkingVerbs";
 import type { AcpmuxCompaction, AcpmuxTurnRetry } from "../model";
-import { retryParts, retryQuietMs, SILENT_MS, WRITING_MS, liveLead } from "./thinkingModel";
+import { retryParts, retryQuietMs, silentThresholdMs, WRITING_MS, liveLead } from "./thinkingModel";
 import { useConnectionQuietFrom } from "../../../ui/lasting";
 import { CACHE_EXPIRY_REASON } from "./cacheCompaction";
 import type { LiveLinePulse } from "./liveLinePulse";
@@ -675,7 +675,7 @@ function ThinkingLine({
   const heardPulse = useHeardPulse(pulse);
   const heard = heardAt === undefined ? undefined : Math.max(heardAt, heardChanged ?? heardAt, heardPulse ?? heardAt);
   const thinkingNow = doing === undefined && !waitsOnAgents && !writing && !compacting;
-  const silent = thinkingNow && listening && heard !== undefined && time - heard >= SILENT_MS;
+  const silent = thinkingNow && listening && heard !== undefined && time - heard >= silentThresholdMs(liveWait);
   // How long it has heard nothing: the one time on a waiting line.
   const silentFor = silent && heard !== undefined ? formatDuration(Math.max(0, time - heard)) : undefined;
   // This stretch of thinking began when the rows say (`phaseAt`), or later when the line itself turned to Thinking.

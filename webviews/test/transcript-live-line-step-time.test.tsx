@@ -123,15 +123,24 @@ test("thinking ticks from its first chunk after a silence, and a later silence s
     startedAt,
     endedAt,
   });
+  // 20 s of initial prefill after the prompt (inside FIRST_REPLY_SILENT_MS): the line never flipped
+  // to Waiting, so the first thought continues the thinking stretch without jumping back to 0s.
   const brief = line([prompt, { ...run(), items: [thought(at, at + 420)] }]);
-  // 20 s of nothing after the prompt, then the thought: its stretch starts at its first chunk.
-  expect(brief.phaseAt).toBe(at);
+  expect(brief.phaseAt).toBe(prompt.at);
   expect(brief.heardAt).toBe(at + 420);
-  expect(drawn(brief, at + 3_000)).toBe("Thinking 3s · turn 23s");
-  expect(drawn(brief, at + 9_000)).toBe("Thinking 9s · turn 29s");
+  expect(drawn(brief, at + 3_000)).toBe("Thinking 23s");
   // After a thought the model owes its next step (Leo, 2026-11-22: "write more detailed things than
-  // just waiting").
+  // just waiting"), still responsive at SILENT_MS (10 s).
   expect(drawn(brief, at + 420 + 12_000)).toBe("Waiting on the model's next step 12s · turn 32s");
+
+  // Past FIRST_REPLY_SILENT_MS (35 s of nothing after the prompt, drawn as Waiting), then a thought:
+  // its stretch starts at its first chunk, never counting the wait as thought.
+  const late = prompt.at + 35_000;
+  const afterWait = line([prompt, { ...run(), at: late, items: [thought(late, late + 420)] }]);
+  expect(afterWait.phaseAt).toBe(late);
+  expect(afterWait.heardAt).toBe(late + 420);
+  expect(drawn(afterWait, late + 3_000)).toBe("Thinking 3s · turn 38s");
+  expect(drawn(afterWait, late + 9_000)).toBe("Thinking 9s · turn 44s");
 });
 
 test("every finished row's own time: milliseconds under a second, none for one stamped at one moment", async () => {

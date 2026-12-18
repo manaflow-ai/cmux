@@ -66,6 +66,7 @@ const statuses: [string, ReactNode, RegExp][] = [
   ...(
     [
       [{ kind: "step", step: "Ran bun test" }, /^Waiting on the model after: Ran bun test/],
+      [{ kind: "resuming" }, /^Waiting for the agent to resume/],
       [{ kind: "prompt" }, /^Waiting on the model's first reply/],
       [{ kind: "message", from: "picker" }, /^Waiting on the model after picker's message/],
       [{ kind: "queued" }, /^Waiting on the model to read your queued message/],
@@ -165,6 +166,7 @@ test("subagentsLabel and waitingLabel name what the line waits on", () => {
   expect(subagentsLabel(t, 2, ["a"])).toBe("Waiting on subagent a and 1 more");
   expect(subagentsLabel(t, 2, ["a", "b"])).toBe("Waiting on subagents a and b");
   expect(subagentsLabel(t, 5, ["a", "b", "c"])).toBe("Waiting on subagent a and 4 more");
+  expect(waitingLabel(t, { kind: "resuming" })).toBe("Waiting for the agent to resume");
   expect(waitingLabel(t, { kind: "step", step: "Read App.tsx" })).toBe("Waiting on the model after: Read App.tsx");
 });
 
