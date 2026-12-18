@@ -66,9 +66,9 @@ extension AppOnboardingServices {
             let seam = owner.classicMigrationConfirmation ?? (asks ? nil : accept)
             let outcome = try await owner.setup.classicMigration(seam: seam, offer: { $0.setupOffer },
                                                                  imported: { !$0.opened.isEmpty }) {
-                try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0, progress: { [weak self] fraction in
-                    guard fraction < 1, let self else { return }
-                    restoringToast?.update(fraction)
+                try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0, progress: { [weak self] update in
+                    guard update.fraction < 1, let self else { return }
+                    restoringToast?.update(update)
                 })
             }
             restoringToast?.dismiss()
@@ -91,7 +91,7 @@ extension AppOnboardingServices {
     /// hears the share of the plan's classic workspaces handled (opened or left), 0...1.
     func migrateClassic(_ mode: ClassicImportMode, firstWorkspace: String? = nil, refuseWhileClassicRunning: Bool = false, parksBackgroundTerminals: Bool? = nil,
                         confirmation: @escaping @MainActor (ClassicImportPreview) async -> ClassicImportAnswer,
-                        progress: (@MainActor (Double) -> Void)? = nil) async throws -> ClassicMigrationOutcome {
+                        progress: (@MainActor (ClassicImportProgress) -> Void)? = nil) async throws -> ClassicMigrationOutcome {
         let previous = owner.classicMigrationRun
         let run = Task { @MainActor in
             _ = await previous?.result
@@ -117,7 +117,7 @@ extension AppOnboardingServices {
 
     private func runClassicMigration(_ mode: ClassicImportMode, firstWorkspace: String?, refuseWhileClassicRunning: Bool = false, parksBackgroundTerminals: Bool? = nil,
                                      confirmation: @escaping @MainActor (ClassicImportPreview) async -> ClassicImportAnswer,
-                                     progress: (@MainActor (Double) -> Void)?) async throws -> ClassicMigrationOutcome {
+                                     progress: (@MainActor (ClassicImportProgress) -> Void)?) async throws -> ClassicMigrationOutcome {
         let client = try classicImportClient()
         let probe = try await client.probe(mode)
         let firstContact = mode == .automatic && probe.ledger == "none"
@@ -180,7 +180,7 @@ extension AppOnboardingServices {
 
     private func restoreClassicWorkspaces(_ reply: ClassicImportReply, client: ClassicImportClient,
                                           mode: ClassicImportMode, firstContact: Bool, firstWorkspace: String?, refuseWhileClassicRunning: Bool = false, parksBackgroundTerminals: Bool? = nil,
-                                          observed: String?, progress: (@MainActor (Double) -> Void)?) async throws -> ClassicMigrationOutcome {
+                                          observed: String?, progress: (@MainActor (ClassicImportProgress) -> Void)?) async throws -> ClassicMigrationOutcome {
         var outcome = ClassicMigrationOutcome(decision: reply.decision)
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         if reply.decision?.reason == "classic_running" || (refuseWhileClassicRunning && reply.classicRunning) {
@@ -241,7 +241,7 @@ extension AppOnboardingServices {
 
         // Announce the run before the first workspace finishes. Without this initial tick, a
         // launch with a slow first workspace looks idle until restoration is already underway.
-        progress?(0)
+        progress?(ClassicImportProgress(fraction: 0, handled: 0, total: plan.workspaces.count))
 
         // One window after another: creating windows side by side was five
         // times slower on the fleet (0.6 against 3 workspaces a second at 512).

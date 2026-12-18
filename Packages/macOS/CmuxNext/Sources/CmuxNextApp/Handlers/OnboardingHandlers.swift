@@ -148,9 +148,9 @@ enum OnboardingHandlers {
 enum ClassicImportStrings {
     /// A persistent working notice shown while a launch restores Classic workspaces. The final
     /// result replaces it when the run finishes.
-    static func restoringProgress(_ fraction: Double) -> String {
-        let percent = Int((fraction * 100).rounded())
-        return String(format: String(localized: "classicImport.toast.restoringProgress", defaultValue: "Restoring workspaces from classic cmux… %d%%", bundle: .module.inAppLanguage), percent)
+    static func restoringProgress(_ update: ClassicImportProgress) -> String {
+        let percent = Int((update.fraction * 100).rounded())
+        return String(format: String(localized: "classicImport.toast.restoringProgress", defaultValue: "Restoring Classic workspaces… %d of %d (%d%%)", bundle: .module.inAppLanguage), update.handled, update.total, percent)
     }
 
     static var restoring: String {
@@ -158,10 +158,10 @@ enum ClassicImportStrings {
                defaultValue: "Restoring workspaces from classic cmux…", bundle: .module.inAppLanguage)
     }
 
-    @MainActor static func restoringToast(in window: NSWindow?, fraction: Double? = nil) -> ClassicRestoreProgressHandle? {
+    @MainActor static func restoringToast(in window: NSWindow?, progress: ClassicImportProgress? = nil) -> ClassicRestoreProgressHandle? {
         guard let host = window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
         let handle = ClassicRestoreProgressHandle(host: host)
-        handle.update(fraction ?? 0)
+        handle.update(progress ?? ClassicImportProgress(fraction: 0, handled: 0, total: 0))
         handle.show()
         return handle
     }
@@ -291,10 +291,10 @@ final class ClassicRestoreProgressHandle: NSObject {
         panel.orderFrontRegardless()
     }
 
-    func update(_ fraction: Double) {
-        let clamped = min(max(fraction, 0), 1)
+    func update(_ update: ClassicImportProgress) {
+        let clamped = min(max(update.fraction, 0), 1)
         progress.doubleValue = clamped
-        label.stringValue = ClassicImportStrings.restoringProgress(clamped)
+        label.stringValue = ClassicImportStrings.restoringProgress(update)
     }
 
     func dismiss() {
