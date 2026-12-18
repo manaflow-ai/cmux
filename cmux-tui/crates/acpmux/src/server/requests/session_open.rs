@@ -426,3 +426,7 @@ fn opened(hub: &Hub, s: &crate::hub::Session) -> Value {
     let meta = s.meta();
     json!({"modes": crate::hub::permission_modes::of_session(&meta), "configOptions": meta.config_options, "_meta": {"acpmux": hub.session_summary(s)}})
 }
+
+#[cfg(test)]
+#[path = "session_load_replay_budget_tests.rs"]
+mod session_load_replay_budget_tests;

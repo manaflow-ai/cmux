@@ -2,11 +2,11 @@
 //! `session/load` replay safety tests:
 //! - early abort when a connection closes mid-replay (`conn.out.is_closed()`),
 //! - coalescing adjacent `agent_message_chunk` and `agent_thought_chunk` text updates,
-//! - enforcing [`super::session_open::REPLAY_BYTE_BUDGET`] well below `OUTBOUND_BYTE_BOUND`
+//! - enforcing [`super::REPLAY_BYTE_BUDGET`] well below `OUTBOUND_BYTE_BOUND`
 //!   so huge histories replay their newest tail cleanly without tripping `reader.too_slow`.
 
-use super::super::outbound::OUTBOUND_BYTE_BOUND;
-use super::session_open::{COALESCED_CHUNK_TEXT_BYTES, REPLAY_BYTE_BUDGET, REPLAY_LIMIT};
+use super::super::super::outbound::OUTBOUND_BYTE_BOUND;
+use super::{COALESCED_CHUNK_TEXT_BYTES, REPLAY_BYTE_BUDGET, REPLAY_LIMIT};
 use crate::config::{Config, StoreMode};
 use crate::rpc::{Message, method};
 use crate::store::{EventRecord, MemoryStore, SessionMeta, Store};
@@ -90,11 +90,11 @@ fn text_chunk_rec(seq: u64, kind: &str, text: &str, message_id: Option<&str>) ->
 async fn run_load(hub: &Arc<crate::hub::Hub>) -> (Vec<Value>, usize, Value) {
     let (input, incoming) = mpsc::channel(8);
     let (output, mut outgoing) = mpsc::channel(4096);
-    tokio::spawn(super::super::serve_connection_with(
+    tokio::spawn(super::super::super::serve_connection_with(
         hub.clone(),
         incoming,
         output,
-        super::super::Origin::Local,
+        super::super::super::Origin::Local,
     ));
     let hello =
         json!({"protocolVersion": 1, "clientInfo": {"name": "replay-test", "version": "0"}});
@@ -217,11 +217,11 @@ async fn replay_aborts_early_when_connection_closes_mid_scan() {
     };
     let hub = hub_from_store(Box::new(store));
 
-    let conn_task = tokio::spawn(super::super::serve_connection_with(
+    let conn_task = tokio::spawn(super::super::super::serve_connection_with(
         hub.clone(),
         incoming,
         output,
-        super::super::Origin::Local,
+        super::super::super::Origin::Local,
     ));
 
     let hello = json!({"protocolVersion": 1, "clientInfo": {"name": "abort-test", "version": "0"}});
@@ -429,11 +429,11 @@ async fn replay_stays_below_outbound_byte_bound_on_huge_history() {
     // proving the replay itself stays below OUTBOUND_BYTE_BOUND even for a slow reader.
     let (input, incoming) = mpsc::channel(8);
     let (output, mut outgoing) = mpsc::channel(4096);
-    tokio::spawn(super::super::serve_connection_with(
+    tokio::spawn(super::super::super::serve_connection_with(
         hub,
         incoming,
         output,
-        super::super::Origin::Local,
+        super::super::super::Origin::Local,
     ));
     let hello = json!({"protocolVersion": 1, "clientInfo": {"name": "huge-test", "version": "0"}});
     input.send(Message::request(1, method::INITIALIZE, hello).to_line()).await.unwrap();
