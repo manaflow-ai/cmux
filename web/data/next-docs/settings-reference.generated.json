@@ -2235,14 +2235,13 @@
         },
         {
           "key": "tabs.newTabTemplate",
-          "title": "New Tab Template",
-          "help": "The layout of the New Tab page. Terminal opens a terminal instead.",
+          "title": "Work Style",
+          "help": "Choose whether ⌘N opens a New Tab page with a composer or a terminal.",
           "kind": "choice",
           "default": "minimal",
           "group": "Tabs",
           "values": [
             "minimal",
-            "classic",
             "terminal"
           ]
         },

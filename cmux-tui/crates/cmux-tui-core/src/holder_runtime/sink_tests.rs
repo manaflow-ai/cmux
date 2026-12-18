@@ -196,48 +196,20 @@ fn a_detach_ends_the_reader_and_the_wait_without_an_end() {
 
 /// A reopened terminal's seed (and a prologue) is not the shell's
 /// output: a read says how many of its bytes come before the first
-/// holder byte, so first-output marks skip them, and that they are a
-/// replay, so the parser answers none of their queries. A read never
-/// mixes replay and live output.
+/// holder byte, so first-output marks skip them.
 #[test]
 fn a_read_says_how_many_leading_bytes_are_not_holder_output() {
     let sink = HolderSink::new(0);
     sink.prepend(b"replayed screen");
     sink.data(0, b"$ ");
     let mut buf = [0u8; 8];
-    assert_eq!(sink.read(&mut buf), (8, 8, true), "the seed's first bytes");
+    assert_eq!(sink.read(&mut buf), (8, 8), "the seed's first bytes");
     let mut buf = [0u8; 64];
-    assert_eq!(sink.read(&mut buf), (7, 7, true), "the seed's rest, never the prompt with it");
-    assert_eq!(&buf[..7], b" screen");
-    assert_eq!(sink.read(&mut buf), (2, 0, false), "the shell's prompt, live");
-    assert_eq!(&buf[..2], b"$ ");
+    assert_eq!(sink.read(&mut buf), (7, 7), "the seed's rest");
+    assert_eq!(sink.read(&mut buf), (2, 0), "the shell's prompt");
+    assert_eq!(buf.get(..2), Some(&b"$ "[..]));
     sink.data(2, b"ls");
-    assert_eq!(sink.read(&mut buf), (2, 0, false), "only the shell's output");
-}
-
-/// A restarted daemon re-attaching to a holder terminal gets its ring
-/// from the oldest byte: the bytes up to where the holder listed it are
-/// a replay, read apart from the live output that follows, even inside
-/// one holder frame.
-#[test]
-fn a_reattached_ring_is_replay_up_to_where_the_holder_listed_it() {
-    let sink = HolderSink::new(4);
-    sink.prepend(&[CANCEL]);
-    sink.replay_through(10);
-    sink.data(4, b"old\x1b[c");
-    sink.data(10, b"new");
-    let mut buf = [0u8; 64];
-    assert_eq!(sink.read(&mut buf), (7, 1, true), "the CAN and the ring before the listing");
-    assert_eq!(&buf[..7], b"\x18old\x1b[c");
-    assert_eq!(sink.read(&mut buf), (3, 0, false), "output since is live");
-    assert_eq!(&buf[..3], b"new");
-    // One frame across the listed end: split there.
-    let sink = HolderSink::new(0);
-    sink.replay_through(3);
-    sink.data(0, b"oldnew");
-    assert_eq!(sink.read(&mut buf), (3, 0, true));
-    assert_eq!(sink.read(&mut buf), (3, 0, false));
-    assert_eq!(&buf[..3], b"new");
+    assert_eq!(sink.read(&mut buf), (2, 0), "only the shell's output");
 }
 
 /// The replay race (holder item 1): a chunk the reader took but has not
@@ -252,29 +224,22 @@ fn a_taken_chunk_stays_pending_until_the_parser_confirms_it() {
     sink.data(8, b"96mRED");
     let mut buf = [0u8; 8];
     let mut reader = SinkReader(sink.clone());
-    // The reader takes the seed alone (a replay, never read with live
-    // output) and is still parsing it.
+    // The seed has its own read. The live bytes stay pending behind it.
     assert_eq!(reader.read(&mut buf).unwrap(), 4);
     let pending = sink.pending();
     assert_eq!((pending.confirmed, pending.received), (0, 14));
     assert_eq!(pending.head, b"seed");
     assert_eq!(pending.all, b"seed\x1b[38;5;196mRED");
-    // Parsed: no holder byte was in it, so the confirmed offset stays.
     sink.confirm_parsed();
-    let pending = sink.pending();
-    assert_eq!((pending.confirmed, pending.received), (0, 14));
-    assert!(pending.head.is_empty());
-    assert_eq!(pending.all, b"\x1b[38;5;196mRED");
-    // It takes "\x1b[38;5;1" and is still parsing it.
-    assert_eq!(reader.read(&mut buf).unwrap(), 8);
-    let pending = sink.pending();
-    assert_eq!((pending.confirmed, pending.received), (0, 14));
-    assert_eq!(pending.all, b"\x1b[38;5;196mRED");
+    assert_eq!(sink.confirmed(), 0);
+    assert_eq!(reader.read(&mut buf[..4]).unwrap(), 4);
+    assert_eq!(sink.confirmed(), 0);
     // Parsed: the confirmed offset moves past its holder bytes only.
     sink.confirm_parsed();
     let pending = sink.pending();
-    assert_eq!((pending.confirmed, pending.received), (8, 14));
-    assert_eq!(pending.all, b"96mRED");
+    assert_eq!((pending.confirmed, pending.received), (4, 14));
+    assert!(pending.head.is_empty());
+    assert_eq!(pending.all, b";5;196mRED");
 }
 
 #[test]
@@ -319,4 +284,48 @@ fn a_detach_or_a_loss_resumes_a_parked_reader() {
     assert!(lost.park((), resume).is_ok());
     lost.lose();
     assert_eq!(RESUMED.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn replay_bytes_cover_seed_prologue_and_ring_output_before_reattach_end() {
+    // Spawn with a reopen seed: seed is replay, offset 0+ is live, even when
+    // the same buffer has room for both.
+    let seeded = HolderSink::new(0);
+    seeded.prepend(b"old\x1b[c");
+    seeded.data(0, b"live\x1b[c");
+    let mut buf = [0u8; 64];
+    let (n, unnumbered) = seeded.read(&mut buf);
+    assert_eq!((n, unnumbered), (6, 6));
+    assert!(seeded.in_flight_replay());
+    seeded.confirm_parsed();
+    assert_eq!(seeded.read(&mut buf), (7, 0));
+    assert!(!seeded.in_flight_replay());
+
+    // Reattach: prologue + ring bytes `< entry.end` are replay; bytes `>= end`
+    // are live, even within one queued run.
+    let reattached = HolderSink::new(100);
+    reattached.set_replay_until(110);
+    reattached.prologue(104, b"PRO");
+    reattached.data(104, b"012345LIVE");
+    let mut small = [0u8; 5];
+    assert_eq!(reattached.read(&mut small), (5, 3));
+    assert_eq!(&small, b"PRO01");
+    assert!(reattached.in_flight_replay());
+    reattached.confirm_parsed();
+
+    let (n, unnumbered) = reattached.read(&mut buf);
+    assert_eq!((n, unnumbered), (4, 0));
+    assert_eq!(&buf[..n], b"2345");
+    assert!(reattached.in_flight_replay());
+    reattached.confirm_parsed();
+    assert_eq!(reattached.confirmed(), 110);
+    assert_eq!(reattached.pending().all, b"LIVE");
+    assert_eq!(reattached.read(&mut buf), (4, 0));
+    assert_eq!(&buf[..4], b"LIVE");
+    assert!(!reattached.in_flight_replay());
+    reattached.confirm_parsed();
+
+    reattached.data(114, b"MORE");
+    assert_eq!(reattached.read(&mut buf), (4, 0));
+    assert!(!reattached.in_flight_replay());
 }

@@ -409,15 +409,7 @@ impl HolderService {
         let _claim = self.claiming.read().recover_poison();
         let chan = self.next_chan.fetch_add(1, Ordering::AcqRel);
         let sink = HolderSink::new(0);
-        if !seed.is_empty() {
-            // The old screen, then a CAN: the new shell's output never
-            // continues a sequence the seed left open, so no query can
-            // start in the replay and end (and be answered) in live output.
-            let mut seeded = Vec::with_capacity(seed.len() + 1);
-            seeded.extend_from_slice(seed);
-            seeded.push(super::sink::CANCEL);
-            sink.prepend(&seeded);
-        }
+        sink.seed(seed);
         match link.spawn(chan, request, sink.clone() as Arc<dyn TerminalSink>) {
             Ok(spawned) => {
                 Ok(self.track(chan, request.id, spawned.pid, (spawned.master, spawned.ring), sink))
@@ -446,14 +438,15 @@ impl HolderService {
         // output replays and the holder's EXIT records its real status.
         let Some(custody) = entry.master else { return Ok(None) };
         let sink = HolderSink::new(entry.oldest);
+        // Every ring byte already present at reattach (`..entry.end`) was
+        // produced before this daemon attached; suppress terminal query
+        // replies, bells, and notifications while replaying it.
+        sink.set_replay_until(entry.end);
         if entry.oldest > 0 {
             // The ring's first byte may be inside an escape sequence or a
             // UTF-8 character the ring dropped the start of.
             sink.prepend(&[super::sink::CANCEL]);
         }
-        // The ring up to where the holder listed it is history: parsed for
-        // the screen, its queries never answered again.
-        sink.replay_through(entry.end);
         link.attach(entry.chan, entry.oldest, sink.clone() as Arc<dyn TerminalSink>)?;
         Ok(Some(self.track(entry.chan, *id, entry.pid, (custody, entry.ring), sink)))
     }

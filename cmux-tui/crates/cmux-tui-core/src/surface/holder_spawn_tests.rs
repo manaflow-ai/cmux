@@ -60,194 +60,211 @@ fn holder_children_identify_as_cmux() {
     assert_eq!(environment.get(OsStr::new("COLORTERM")), Some(&OsString::from("truecolor")));
 }
 
-/// Queries the restored screens of https://github.com/manaflow-ai/cmux/issues/86067 held:
-/// XTVERSION, DA1, XTWINOPS 14/16/18 t, DECRQM 2026, an OSC 11 color query, CPR, a Kitty
-/// graphics query and the OSC 7501 support query (Claude Code and Neovim send them at start).
-const OLD_QUERIES: &[u8] = b"\x1b[>q\x1b[c\x1b[14t\x1b[16t\x1b[18t\x1b[?2026$p\x1b]11;?\x1b\\\x1b[6n\
-\x1b_Gi=31,a=q;AAAA\x1b\\\x1b]7501;?\x1b\\";
-/// The live shell's own query: DSR 5n, which none of [`OLD_QUERIES`] is.
-const LIVE_QUERY: &[u8] = b"\x1b[5n";
+/// Reattaching a holder terminal replays its prologue and ring tail through
+/// the live parser. Queries (like DA1 `\x1b[c`), bells, and notifications in
+/// those historical bytes must be suppressed so stale `\x1b[?62;22c` replies
+/// are never injected into the live shell, while live queries at or past the
+/// reattach offset are still answered.
+#[test]
+fn holder_replay_suppresses_terminal_query_replies_and_bells() {
+    use cmux_holder::link::TerminalSink;
 
-/// What a terminal that writes its replies answers to `bytes`.
-fn replies_to(bytes: &[u8]) -> Vec<u8> {
-    let replies = Arc::new(Mutex::new(Vec::new()));
-    let callbacks = ghostty_vt::Callbacks {
+    #[derive(Clone, Default)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+    impl Write for Capture {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mux = Mux::new_for_test("holder-replay-suppress-da1", SurfaceOptions::default());
+    let events = mux.subscribe();
+    let surface = Surface::spawn_for_test(
+        1,
+        SurfaceOptions { cols: 80, rows: 10, ..SurfaceOptions::default() },
+        Arc::downgrade(&mux),
+    )
+    .unwrap();
+    let pty = surface.as_pty().unwrap();
+
+    // Wire a real libghostty-vt terminal with `on_pty_write` and `on_bell`,
+    // matching `Surface::spawn_local`.
+    let pending_responses: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+    let pending_bells = PendingBells::default();
+    let callbacks = Callbacks {
         on_pty_write: Some(Box::new({
-            let replies = replies.clone();
-            move |bytes| replies.lock().unwrap().extend_from_slice(bytes)
+            let pending = pending_responses.clone();
+            move |bytes| pending.lock().unwrap().extend_from_slice(bytes)
+        })),
+        on_bell: Some(pending_bells.callback()),
+        ..Default::default()
+    };
+    let live_term = Terminal::new(80, 10, 1000, callbacks).unwrap();
+    **pty.term.lock().unwrap() = live_term;
+    let writer = Capture::default();
+    surface.replace_input_writer_for_test(Box::new(writer.clone()));
+
+    let historical = b"codex done\r\n\x1b[c\x1b[c\x1b[c\x07\x1b]9;old note\x07prompt> ";
+    let end = 100 + historical.len() as u64;
+    let sink = crate::holder_runtime::HolderSink::new(100);
+    sink.set_replay_until(end);
+    sink.prologue(100, b"pro\x1b[c\r\n");
+    sink.data(100, historical);
+    // Live output queued right behind the replay must still be answered.
+    sink.data(end, b"\x1b[c");
+
+    let mut parser = local_output::LocalOutput::new(
+        Arc::default(),
+        pending_responses,
+        pending_bells,
+        None,
+        None,
+        Some(sink.clone()),
+    );
+    let mut publish_read = || {
+        let count = parser.read(pty, |buf| Ok(sink.read_for_test(buf))).unwrap();
+        let pending = parser.take_pending();
+        parser.publisher().publish(&surface, pending);
+        count
+    };
+    assert!(publish_read() > 0);
+    assert_eq!(sink.confirmed(), end);
+    assert!(writer.0.lock().unwrap().is_empty());
+    assert_eq!(publish_read(), 3);
+
+    let written = writer.0.lock().unwrap().clone();
+    assert_eq!(
+        written,
+        b"\x1b[?62;22c",
+        "only the single live DA1 query after reattach end may reply, got {:?}",
+        String::from_utf8_lossy(&written)
+    );
+    let viewport = surface.with_terminal(|term| term.viewport_text().unwrap()).unwrap();
+    assert!(viewport.contains("codex done") && viewport.contains("prompt>"), "{viewport:?}");
+    let saw_bell = std::iter::from_fn(|| events.try_recv().ok())
+        .any(|event| matches!(event, MuxEvent::Bell(_)));
+    assert!(!saw_bell, "replayed BEL must not emit a bell event");
+}
+
+/// A respawned shell's seed (the old screen) can end inside a sequence: the
+/// old program's last bytes were `ESC [`. The new shell's first live byte must
+/// not finish it: `ESC [` + a live `c` is DA1, answered into the new shell as
+/// typed input (https://github.com/manaflow-ai/cmux/issues/86067). A live
+/// query of the shell's own is still answered.
+#[test]
+fn a_seed_cut_inside_a_query_is_not_finished_by_the_new_shell() {
+    use cmux_holder::link::TerminalSink;
+
+    #[derive(Clone, Default)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+    impl Write for Capture {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mux = Mux::new_for_test("holder-seed-cut-query", SurfaceOptions::default());
+    let surface = Surface::spawn_for_test(
+        1,
+        SurfaceOptions { cols: 80, rows: 10, ..SurfaceOptions::default() },
+        Arc::downgrade(&mux),
+    )
+    .unwrap();
+    let pty = surface.as_pty().unwrap();
+    let pending_responses: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+    let callbacks = Callbacks {
+        on_pty_write: Some(Box::new({
+            let pending = pending_responses.clone();
+            move |bytes| pending.lock().unwrap().extend_from_slice(bytes)
         })),
         ..Default::default()
     };
-    let mut terminal = ghostty_vt::Terminal::new(80, 24, 100, callbacks).unwrap();
-    terminal.vt_write(bytes);
-    drop(terminal);
-    std::mem::take(&mut *replies.lock().unwrap())
-}
+    **pty.term.lock().unwrap() = Terminal::new(80, 10, 1000, callbacks).unwrap();
+    let writer = Capture::default();
+    surface.replace_input_writer_for_test(Box::new(writer.clone()));
 
-/// A raw PTY pair: the custody master (non-blocking, as the holder leaves
-/// it) and the slave end, where the shell would read its input.
-fn raw_pty() -> (std::os::fd::OwnedFd, std::fs::File) {
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-    let (mut master, mut slave) = (-1, -1);
-    // SAFETY: out-pointers to live locals; default termios and size.
-    let opened = unsafe {
-        libc::openpty(
-            &mut master,
-            &mut slave,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
+    // What `HolderService::spawn` hands a new shell's sink.
+    let sink = crate::holder_runtime::HolderSink::new(0);
+    sink.seed(b"old screen\r\n\x1b[");
+    sink.data(0, b"c$ ");
+
+    let mut parser = local_output::LocalOutput::new(
+        Arc::default(),
+        pending_responses,
+        PendingBells::default(),
+        None,
+        None,
+        Some(sink.clone()),
+    );
+    let mut publish_read = || {
+        let count = parser.read(pty, |buf| Ok(sink.read_for_test(buf))).unwrap();
+        let pending = parser.take_pending();
+        parser.publisher().publish(&surface, pending);
+        count
     };
-    assert_eq!(opened, 0, "openpty: {}", std::io::Error::last_os_error());
-    // SAFETY: openpty returned two fresh descriptors this test owns.
-    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-    // SAFETY: termios and fcntl calls on descriptors this test owns.
-    unsafe {
-        let mut termios: libc::termios = std::mem::zeroed();
-        assert_eq!(libc::tcgetattr(slave.as_raw_fd(), &mut termios), 0);
-        libc::cfmakeraw(&mut termios);
-        assert_eq!(libc::tcsetattr(slave.as_raw_fd(), libc::TCSANOW, &termios), 0);
-        for fd in [master.as_raw_fd(), slave.as_raw_fd()] {
-            let flags = libc::fcntl(fd, libc::F_GETFL);
-            libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
-        }
+    while sink.confirmed() < 3 {
+        assert!(publish_read() > 0, "the seed and the live bytes are read");
     }
-    (master, std::fs::File::from(slave))
-}
-
-/// Everything the shell reads on `slave` until its input ends with
-/// `last`, or 10 s pass.
-fn shell_input_through(slave: &mut std::fs::File, last: &[u8]) -> Vec<u8> {
-    use std::os::fd::AsRawFd;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut input = Vec::new();
-    let mut buf = [0u8; 4096];
-    while !input.ends_with(last) {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            break;
-        }
-        let mut poll = libc::pollfd { fd: slave.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        let timeout = i32::try_from(left.as_millis()).unwrap_or(i32::MAX);
-        // SAFETY: one live pollfd for a descriptor this test owns.
-        if unsafe { libc::poll(&mut poll, 1, timeout) } <= 0 {
-            continue;
-        }
-        match slave.read(&mut buf) {
-            Ok(n) => input.extend_from_slice(&buf[..n]),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-            Err(error) => panic!("read the shell's input: {error}"),
-        }
-    }
-    input
-}
-
-/// A holder terminal whose output is `sink`, parsed by a real surface
-/// (the daemon's parser and its reply path), and the slave end of its PTY.
-fn holder_surface(
-    name: &str,
-    sink: Arc<crate::holder_runtime::HolderSink>,
-) -> (Arc<Surface>, std::fs::File, PathBuf) {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.subsec_nanos());
-    let root = std::env::temp_dir().join(format!("{name}-{}-{stamp}", std::process::id()));
-    let (master, slave) = raw_pty();
-    let terminal = HolderTerminal::for_test(master, sink, &root).unwrap();
-    let opts = SurfaceOptions { cols: 80, rows: 24, ..SurfaceOptions::default() };
-    let surface = Surface::run_on_holder(
-        &terminal,
-        LocalSpawn {
-            id: 1,
-            initial_geometry: geometry(&opts, (8, 16)),
-            opts,
-            mux: Weak::new(),
-            terminal_public_id: None,
-            kitty_reservation: None,
-            initial_kitty_limits: KittyGraphicsLimits::default(),
-            resource_identity: None,
-            lifetime: PtyLifetime::SessionOwned,
-            cell_pixels: (8, 16),
-            host_identity: None,
-        },
-        (vec!["/bin/sh".to_string()], None),
-    )
-    .unwrap();
-    (surface, slave, root)
-}
-
-/// https://github.com/manaflow-ai/cmux/issues/86067: a respawned terminal's seed (its old
-/// screen) is parsed for the screen, but the queries in it are never answered into the new
-/// shell's input, where they were typed before the resume command. The shell's own live
-/// query is still answered.
-#[test]
-fn a_respawn_seed_answers_no_query_into_the_new_shell() {
-    use cmux_holder::link::TerminalSink;
-    assert!(!replies_to(OLD_QUERIES).is_empty(), "the old queries draw replies");
-    let live_reply = replies_to(LIVE_QUERY);
-    assert!(!live_reply.is_empty(), "the live query draws a reply");
-    let sink = crate::holder_runtime::HolderSink::new(0);
-    let mut seed = b"old screen\r\n".to_vec();
-    seed.extend_from_slice(OLD_QUERIES);
-    seed.extend_from_slice(b"\r\nclaude was here\r\n");
-    sink.prepend(&seed);
-    let (surface, mut slave, root) = holder_surface("cmux-replay-seed", sink.clone());
-    sink.data(0, b"$ ");
-    sink.data(2, LIVE_QUERY);
-    let input = shell_input_through(&mut slave, &live_reply);
-    assert_eq!(
-        String::from_utf8_lossy(&input),
-        String::from_utf8_lossy(&live_reply),
-        "the new shell's input holds only the answer to its own query"
-    );
-    let screen = surface.with_terminal(|term| term.plain_text().unwrap()).unwrap();
-    assert!(screen.contains("claude was here"), "the seed still shows: {screen:?}");
-    // Control: this surface's own parser answers the same queries when they are live output,
-    // so the silence above is the replay's, not a parser that answers nothing.
-    let mut offset = 2 + LIVE_QUERY.len() as u64;
-    sink.data(offset, OLD_QUERIES);
-    offset += OLD_QUERIES.len() as u64;
-    sink.data(offset, LIVE_QUERY);
-    offset += LIVE_QUERY.len() as u64;
-    let live = shell_input_through(&mut slave, &live_reply);
-    let da1 = replies_to(b"\x1b[c");
+    let written = writer.0.lock().unwrap().clone();
     assert!(
-        live.windows(da1.len()).any(|window| window == da1) && live.len() > live_reply.len(),
-        "live, the old queries are answered: {:?}",
-        String::from_utf8_lossy(&live)
+        written.is_empty(),
+        "the live byte finished the seed's open query: {:?}",
+        String::from_utf8_lossy(&written)
     );
-    sink.exit(cmux_holder::ExitStatus::Exited(0), offset);
-    drop(surface);
-    let _ = std::fs::remove_dir_all(&root);
+
+    // Control: the shell's own query is answered.
+    sink.data(3, b"\x1b[c");
+    assert_eq!(publish_read(), 3);
+    assert_eq!(writer.0.lock().unwrap().as_slice(), b"\x1b[?62;22c");
 }
 
-/// A restarted daemon re-attaching to a holder terminal parses the holder's ring from its
-/// oldest byte, raw output with the queries the old programs sent: the daemon that parsed it
-/// first answered them. Replayed, they reach the shell's input as typed text, so only what
-/// arrives after the ring's listed end is answered.
+/// Closing journal capture during a read revokes it. The reader must
+/// stop before consuming more bytes, including any buffered live tail.
 #[test]
-fn a_reattached_holder_ring_answers_no_query_again() {
+fn holder_replay_stops_when_shutdown_revokes_the_read() {
     use cmux_holder::link::TerminalSink;
-    let live_reply = replies_to(LIVE_QUERY);
+
+    let root = std::env::temp_dir()
+        .join(format!("cmux-journal-{}", crate::workspace_registry::new_uuid_v4()));
+    std::fs::create_dir(&root).unwrap();
+    let mux = Mux::open_persistent("holder-revoke", SurfaceOptions::default(), &root).unwrap();
+    let surface =
+        Surface::spawn_for_test(1, SurfaceOptions::default(), Arc::downgrade(&mux)).unwrap();
+    let pty = surface.as_pty().unwrap();
+    assert!(pty.journal_target().is_some());
     let sink = crate::holder_runtime::HolderSink::new(0);
-    let mut ring = b"$ nvim\r\n".to_vec();
-    ring.extend_from_slice(OLD_QUERIES);
-    ring.extend_from_slice(b"\r\nnvim was here\r\n$ ");
-    let end = ring.len() as u64;
-    sink.replay_through(end);
-    sink.data(0, &ring);
-    let (surface, mut slave, root) = holder_surface("cmux-replay-ring", sink.clone());
-    sink.data(end, LIVE_QUERY);
-    let input = shell_input_through(&mut slave, &live_reply);
-    assert_eq!(
-        String::from_utf8_lossy(&input),
-        String::from_utf8_lossy(&live_reply),
-        "the shell's input holds only the answer to the query sent after the re-attach"
+    sink.set_replay_until(3);
+    sink.data(0, b"oldlive");
+    let mut parser = local_output::LocalOutput::new(
+        Arc::default(),
+        Arc::default(),
+        PendingBells::default(),
+        None,
+        None,
+        Some(sink.clone()),
     );
-    let screen = surface.with_terminal(|term| term.plain_text().unwrap()).unwrap();
-    assert!(screen.contains("nvim was here"), "the ring still shows: {screen:?}");
-    sink.exit(cmux_holder::ExitStatus::Exited(0), end + LIVE_QUERY.len() as u64);
+    let count = parser
+        .read(pty, |buf| {
+            let n = sink.read_for_test(buf);
+            assert!(n > 0);
+            assert!(!pty.close_terminal_journal_capture_when_idle(Instant::now()));
+            Ok(n)
+        })
+        .unwrap();
+    assert_eq!(count, 0, "the reader must stop on a revoked reservation");
+    assert!(parser.take_pending().is_empty());
+    assert_eq!(sink.pending().all, b"oldlive");
+    let count = parser.read(pty, |_| panic!("read after journal shutdown")).unwrap();
+    assert_eq!(count, 0);
     drop(surface);
-    let _ = std::fs::remove_dir_all(&root);
+    drop(mux);
+    std::fs::remove_dir_all(root).unwrap();
 }

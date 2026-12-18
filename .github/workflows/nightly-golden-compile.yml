@@ -14,8 +14,11 @@ name: nightly golden compile
 # the merged PRs since the last golden commit (leo-workspace's nightly_fail_fast watcher puts it in the fleet
 # coordinator's inbox and on NOW).
 #
-# One compile runs and the newest push waits (a burst skips the middle commits; each skipped commit is compiled
-# by the push after it, and the promote takes the newest commit that has its own green status).
+# Each push compiles in its own concurrency group, keyed by its commit (the MAIN_VERDICT_PER_COMMIT rule,
+# cmuxterm-hq docs/handbook/stuck-run-holds-concurrency-group.md). In one shared group, run 50056557024 sat queued
+# for hours with no Mac runner, kept the group (cancel-in-progress is false), and 56 of the 60 pushes behind it were
+# cancelled unstarted, so no newer commit got its `nightly-golden/compile` status. The promote takes the newest
+# commit that has its own green status.
 on:
   push:
     branches: [feat-cmux-next]
@@ -27,9 +30,10 @@ on:
         default: ""
 
 concurrency:
-  # A dispatch from another branch (proof of a fix to this workflow) queues apart, so it never supersedes the pending
-  # feat-cmux-next compile. It skips status and verdict writes.
-  group: nightly-golden-compile${{ github.ref != 'refs/heads/feat-cmux-next' && format('-{0}', github.ref) || '' }}
+  # A push holds only its own commit's group, so a push whose compile never gets a runner holds no later push.
+  # A dispatch keys by its ref: one from another branch (proof of a fix to this workflow) queues apart from
+  # feat-cmux-next's, and neither shares a push's group. A dispatch off feat-cmux-next skips status and verdict writes.
+  group: nightly-golden-compile-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: false
 
 permissions:

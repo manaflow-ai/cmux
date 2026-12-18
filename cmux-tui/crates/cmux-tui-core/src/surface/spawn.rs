@@ -57,15 +57,6 @@ pub(crate) trait LocalReader: Read + Send {
         self.wait_readable();
         true
     }
-
-    /// The bytes of the last read are a replay of earlier output (a
-    /// respawn's seed, a holder prologue, a re-attached holder ring), not
-    /// the program's live output: the parser shows them but never answers
-    /// the queries in them ([`local_output::LocalOutput::read_chunk`]). A
-    /// PTY's own reader only ever reads live output.
-    fn last_read_replayed(&self) -> bool {
-        false
-    }
 }
 
 /// A quiet holder terminal's reader parks on its sink after this long
@@ -179,10 +170,6 @@ impl Surface {
         // runs under the terminal lock; writing to the pty from inside it
         // is fine, but keeping it queued makes the locking obvious).
         let pending_responses: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
-        // Set while the parser writes replayed bytes: what they would answer
-        // is history, and must never be written to the program
-        // (https://github.com/manaflow-ai/cmux/issues/86067).
-        let replies_muted = Arc::new(AtomicBool::new(false));
         let title_changed = Arc::new(AtomicBool::new(false));
         let pending_bells = PendingBells::default();
         let terminal_metadata = crate::terminal_metadata::TerminalMetadata::default();
@@ -190,14 +177,7 @@ impl Surface {
         let callbacks = Callbacks {
             on_pty_write: Some(Box::new({
                 let pending = pending_responses.clone();
-                let muted = replies_muted.clone();
-                move |bytes| {
-                    // Runs inside vt_write, under the terminal lock the
-                    // parser sets and clears the flag under.
-                    if !muted.load(Ordering::Relaxed) {
-                        pending.lock().unwrap().extend_from_slice(bytes);
-                    }
-                }
+                move |bytes| pending.lock().unwrap().extend_from_slice(bytes)
             })),
             on_title_changed: Some(Box::new({
                 let flag = title_changed.clone();
@@ -231,7 +211,6 @@ impl Surface {
         let output = Arc::new(Mutex::new(local_output::LocalOutput::new(
             title_changed,
             pending_responses,
-            replies_muted,
             pending_bells,
             #[cfg(unix)]
             read_descriptor,
@@ -576,7 +555,7 @@ impl LocalReaderTask {
                     && read_fd.is_none_or(|fd| local_output::readable(fd, 0).unwrap_or(false));
                 let result = if ready {
                     output
-                        .read_chunk(pty, |buf| {
+                        .read(pty, |buf| {
                             let mut count = reader.read(buf)?;
                             // A flood: the bytes already waiting are parsed with
                             // this read, not one parse per PTY read (1 KiB on
@@ -589,7 +568,7 @@ impl LocalReaderTask {
                                     reader.read(rest)
                                 });
                             }
-                            Ok((count, reader.last_read_replayed()))
+                            Ok(count)
                         })
                         .map(Some)
                 } else {

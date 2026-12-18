@@ -109,9 +109,9 @@ fn a_reconnect_ends_only_the_terminals_this_daemon_abandoned() {
 }
 
 /// https://github.com/manaflow-ai/cmux/issues/86067: a restarted daemon re-attaching to a
-/// terminal the holder lists gets its ring from the oldest byte. Everything up to where the
-/// holder listed it ends is a replay (the parser shows it and answers none of its queries);
-/// only what the holder sends past that end is live.
+/// terminal the holder lists gets its ring from the oldest byte. Through the real link,
+/// everything up to where the holder listed it ends reads as replay (its queries are never
+/// answered again); only what the holder sends past that end is live.
 #[test]
 fn a_reattach_reads_the_listed_ring_as_replay_and_later_output_as_live() {
     let stamp = std::time::SystemTime::now()
@@ -134,42 +134,43 @@ fn a_reattach_reads_the_listed_ring_as_replay_and_later_output_as_live() {
         let payload = Out::default().u16(wire::VERSION).u32(1).0;
         wire::send_all(fd, &wire::encode(Kind::Welcome, 0, &payload), &[]).unwrap();
         // Listed with its ring from offset 0 to `end`; the master is a stand-in.
-        let (master, _write_end) = io::pipe().unwrap();
+        let (master, write_end) = io::pipe().unwrap();
         let entry = Out::default().i32(0).u64(0).u64(end).u8(0).bytes(&id).0;
         let frame = wire::encode_with_fds(Kind::Listed, 0, 1, &entry, 1);
         wire::send_all(fd, &frame, &[master.as_raw_fd()]).unwrap();
         let attach = next_frame(&stream, &mut reader, "ATTACH");
         assert_eq!((attach.kind, attach.chan), (Kind::Attach as u16, 1));
         // The ring, then output the shell wrote after the listing.
-        let replayed = Out::default().u64(0).0.into_iter().chain(ring.iter().copied()).collect::<Vec<_>>();
+        let replayed: Vec<u8> = Out::default().u64(0).0.into_iter().chain(ring.iter().copied()).collect();
         wire::send_all(fd, &wire::encode(Kind::Data, 1, &replayed), &[]).unwrap();
-        let live = Out::default().u64(end).0.into_iter().chain(*b"\x1b[5n").collect::<Vec<_>>();
+        let live: Vec<u8> = Out::default().u64(end).0.into_iter().chain(*b"\x1b[5n").collect();
         wire::send_all(fd, &wire::encode(Kind::Data, 1, &live), &[]).unwrap();
-        (stream, _write_end)
+        (stream, write_end)
     });
 
     let service = Arc::new(HolderService::new(socket, [0x45; 32]));
     let link = service.link().expect("the link to the stand-in");
     let terminal = service.reattach(&id).unwrap().expect("the holder lists the terminal");
-    let reader = super::super::sink::SinkReader(terminal.sink.clone());
     let mut buf = [0u8; 64];
     let mut replay = Vec::new();
     while replay.len() < ring.len() {
-        let (n, _, replayed) = reader.read_kind(&mut buf);
-        assert!(n > 0 && replayed, "the listed ring reads as replay");
+        let n = terminal.sink.read_for_test(&mut buf);
+        assert!(n > 0 && terminal.sink.in_flight_replay(), "the listed ring reads as replay");
         replay.extend_from_slice(&buf[..n]);
         terminal.sink.confirm_parsed();
     }
     assert_eq!(replay, ring);
-    let (n, unnumbered, replayed) = reader.read_kind(&mut buf);
-    assert_eq!((&buf[..n], unnumbered, replayed), (&b"\x1b[5n"[..], 0, false), "past the end is live");
+    let n = terminal.sink.read_for_test(&mut buf);
+    assert_eq!(&buf[..n], b"\x1b[5n");
+    assert!(!terminal.sink.in_flight_replay(), "past the listed end is live");
 
-    let (stream, _write_end) = stand_in.join().expect("the stand-in sent the ring");
+    let (stream, write_end) = stand_in.join().expect("the stand-in sent the ring");
     service.superseded.store(true, Ordering::Release);
     terminal.sink.detach();
     drop(link);
     drop(service);
     drop(stream);
+    drop(write_end);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -90,7 +90,9 @@ jobs:
 
           existing=$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "$SYNC_BRANCH" --state open --json number --jq '.[0].number // ""')
           if [ -n "$existing" ]; then
-            gh pr edit "$existing" --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body_file"
+            # REST, not `gh pr edit`: that call's GraphQL query reads projectCards, which GitHub now refuses
+            # ("Projects (classic) is being deprecated"), so every update of an open sync PR failed.
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/pulls/$existing" -f title="$title" -F body=@"$body_file" --silent
           else
             gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$SYNC_BRANCH" --title "$title" --body-file "$body_file"
           fi

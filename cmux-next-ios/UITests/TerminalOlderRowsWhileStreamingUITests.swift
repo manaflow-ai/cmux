@@ -132,6 +132,155 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertFalse(jump.exists, "Jump to bottom still shows after its tap")
     }
 
+    /// "when I jump to top to show a new page the scroll hits back at me" (Aziz, 2026-12-15, a
+    /// recording of a phone on a long streaming terminal): flick after flick up through the
+    /// history, the page ran into the oldest row the phone held, sprang back and rested there,
+    /// at a row that is not the start of the history, 4 times in 12 s, once for every 2,000 rows.
+    /// The reader moved at 37,000 pt/s over half a second (up to 95,000 pt/s), the rows were
+    /// asked for 7,000 pt from the oldest one held and took about 300 ms: the reader was there
+    /// 50 to 100 ms after each ask.
+    ///
+    /// Hard flicks back to back through 14,000 rows of history. What counts is how far the reader
+    /// gets while a fetch is out: 37,000 pt/s for 300 ms in the recording, 11,000 pt against the
+    /// 7,000 pt the rows were asked ahead. XCUITest's flicks, 0.4 to 0.6 s apart, keep the page at
+    /// about 8,500 pt/s however fast the stroke (12,000 to 15,000 pt/s at a flick's start), a
+    /// quarter of that reader's speed, so the fake Mac answers a quarter as fast (four answers of
+    /// 450 ms to a fetch, about 1.1 s from the ask to the rows): the same distance. At 250 ms to an
+    /// answer the old code had the rows in with the reader 1,050 to 2,950 pt from the oldest row.
+    /// The flicks come without XCUITest's waits for an idle app (`withoutIdleWaits`): with them its
+    /// drags came 3.5 s apart, each fling over before the next.
+    /// What fails the test: a fling that ran into the oldest row held while the Mac had older ones.
+    @MainActor
+    func testAFlingUpNeverStopsAtARowThatIsNotTheStartOfTheHistory() throws {
+        try flickingUp(linkMs: 450, name: "flicks")
+    }
+
+    /// The same flicks over the recording's own link (four answers of 90 ms, 230 to 290 ms to a
+    /// fetch): at a simulator's flick speed the rows were in before the reader on the old code too.
+    @MainActor
+    func testAFlingUpNeverStopsAtARowThatIsNotTheStartOfTheHistoryOverAFastLink() throws {
+        try flickingUp(linkMs: 90, name: "flicks-fast-link")
+    }
+
+    /// A fling that does run into the oldest row held (a link slower than the last fetch said, a
+    /// first hard flick) goes on into the rows when they come while the page springs back, at the
+    /// speed it has left: it does not come to rest at a row that is not the start of the history.
+    /// The app asks by where the page is here (`-CmuxMobileOlderRowsByPlace`, the old rule), so
+    /// the flicks run into that row as they did.
+    @MainActor
+    func testAFlingThatRanIntoTheOldestRowHeldGoesOnIntoTheRowsThatCome() throws {
+        try flickingUp(linkMs: 450, name: "flicks-late", askedByPlace: true)
+    }
+
+    @MainActor
+    private func flickingUp(linkMs: Int, name: String, askedByPlace: Bool = false) throws {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "90",
+            "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "14000", "-CmuxMobileFloodBenchLinkMs", "\(linkMs)",
+            "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "2", "-CmuxMobileFloodBenchAgentHz", "30",
+        ]
+        if askedByPlace { app.launchArguments.append("-CmuxMobileOlderRowsByPlace") }
+        app.launch()
+        defer { app.terminate() }
+        let phase = app.staticTexts["flood-bench.phase"]
+        XCTAssertTrue(phase.waitForExistence(timeout: 60), "the bench never started")
+        func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
+        func keep(_ step: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "\(name)-\(step)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "flood"), object: phase)
+        XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 60), .completed, "the bench never reached the flood")
+        hold(1.5)
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+        // The phone holds the screen alone: the first pull, finger kept down, brings the first rows.
+        top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 2)
+        hold(1)
+        keep("1-the-first-rows")
+        // A flick's stroke: down most of the page in 33 ms (16,000 pt/s; XCUITest counts in pixels).
+        // The page leaves at 12,000 to 15,000 pt/s, as it did for a stroke of 10,000 pt/s.
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        // Back at the end, following: the reader starts from the prompt, as in the recording.
+        let jump = app.buttons["terminal.jumpToBottom"]
+        XCTAssertTrue(jump.waitForExistence(timeout: 5), "no Jump to bottom after the first pull")
+        jump.tap()
+        hold(1.5)
+        // Flick after flick, each catching the last one's fling, as a reader hunting for the start does.
+        var lifts: [TimeInterval] = []
+        Self.withoutIdleWaits {
+            for burst in 0..<3 {
+                for _ in 0..<8 {
+                    top.press(forDuration: 0.02, thenDragTo: low, withVelocity: XCUIGestureVelocity(48000), thenHoldForDuration: 0)
+                    lifts.append(Date().timeIntervalSinceReferenceDate)
+                }
+                hold(1)
+                if burst == 0 { keep("2-on-the-way-up") }
+            }
+        }
+        // Seconds from one flick to the next (the median: a burst's last is followed by a rest).
+        let gaps = zip(lifts.dropFirst(), lifts).map { $0 - $1 }.sorted()
+        let every = gaps.isEmpty ? 0 : gaps[gaps.count / 2]
+        hold(3)
+        keep("3-after-the-flicks")
+        let result = app.staticTexts["flood-bench.result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 180), "no bench result")
+        print("FLICKS_BENCH \(name) \(result.label)")
+        let summary = XCTAttachment(string: result.label)
+        summary.name = "\(name)-bench-result"
+        summary.lifetime = .keepAlways
+        add(summary)
+        let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
+        let scroll = try XCTUnwrap(object["scroll"] as? [String: Any], "no scroll report in \(result.label)")
+        let timeline = scroll["timeline"] as? [String] ?? []
+        let answered = object["history"] as? [[String: Any]] ?? []
+        let fetches = answered.filter { $0["cmd"] as? String == "attach" && ($0["asked"] as? Int ?? 0) >= 2000 }
+        let rows = fetches.compactMap { $0["sentRows"] as? Int }.max() ?? 0
+        XCTAssertGreaterThanOrEqual(rows, 6000, "the flicks did not go through 6,000 rows of history: \(answered)")
+        // After the first pull (the phone held one screen then, and its first row is the oldest from the start).
+        let first = timeline.firstIndex { $0.contains("rows placed under the page") } ?? 0
+        let later = timeline[first...]
+        let ran = later.filter { $0.contains("a fling ran into the oldest row held") }
+        let stopped = later.filter { $0.contains("a fling stopped at the oldest row held") }
+        let carried = later.filter { $0.contains("the fling goes on into the older rows") }
+        let asks = later.filter { $0.contains("older rows asked") || $0.contains("older rows in ") }
+        let counts = "FLICKS_FALSE_TOP \(name) flickEvery=\(String(format: "%.2f", every)) fetches=\(fetches.count) rows=\(rows) ranInto=\(ran.count) stopped=\(stopped.count) carried=\(carried.count) \(asks) \(ran) \(carried) \(stopped)"
+        print(counts)
+        let said = XCTAttachment(string: counts)
+        said.name = "\(name)-false-top"
+        said.lifetime = .keepAlways
+        add(said)
+        if askedByPlace {
+            XCTAssertGreaterThan(ran.count, 0, "no fling ran into the oldest row held: nothing was tried")
+            XCTAssertGreaterThan(carried.count, 0, "a fling that ran into the oldest row held did not go on into the rows that came: \(ran) \(stopped)")
+        } else {
+            XCTAssertEqual(ran.count, 0, "a fling ran into a row that is not the start of the history, \(ran.count) times (it came to rest there \(stopped.count) times): \(ran)")
+            XCTAssertEqual(stopped.count, 0, "a fling stopped at a row that is not the start of the history, \(stopped.count) times: \(stopped)")
+        }
+        XCTAssertEqual(timeline.filter { $0.contains("place DROPPED") }.count, 0, "a reader lost their place: \(timeline.filter { $0.contains("DROPPED") })")
+    }
+
+    /// XCUITest waits for an idle app before and after each touch it sends, and an app that draws
+    /// a stream is never idle: its drags came 3.5 s apart, each fling over before the next. While
+    /// `body` runs the waits are skipped (XCTest's own switch, `XCUIApplicationProcess`), so a flick
+    /// catches the last one's fling.
+    @MainActor
+    private static func withoutIdleWaits(_ body: () -> Void) {
+        var swapped: [(Method, IMP)] = []
+        if let process = NSClassFromString("XCUIApplicationProcess") {
+            for name in ["shouldSkipPreEventQuiescence", "shouldSkipPostEventQuiescence"] {
+                guard let method = class_getInstanceMethod(process, NSSelectorFromString(name)) else { continue }
+                let skip: @convention(block) (AnyObject) -> Bool = { _ in true }
+                swapped.append((method, method_setImplementation(method, imp_implementationWithBlock(skip))))
+            }
+        }
+        body()
+        for (method, was) in swapped { method_setImplementation(method, was) }
+    }
+
     /// The older rows arrive under a finger that is still down, moving.
     ///
     /// The agent thinks (its live area redrawn 30 times a second, a paragraph every 1.5 s), the
@@ -223,6 +372,218 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
                 XCTAssertEqual(stats["readerMovedFrames"] as? Int, 0, "\(key): the reader's rows moved (at most \(stats["readerMovedMaxPt"] ?? "-") pt)")
             }
         }
+    }
+
+    /// "hitches": the picture stopped for several frames each time older rows arrived, longer with
+    /// every fetch (a recording of the app: 100 ms, 160 ms, then half a second in a fling).
+    ///
+    /// A fetch rebuilds the phone's copy of the terminal from a replay of every row it will hold:
+    /// the rows it held, the 2,000 older ones, and every row the agent wrote meanwhile. The agent
+    /// writes 120 rows a second here and the reader flings up through fetch after fetch, so the
+    /// rebuilds hold about 2,000, 10,000 and then 17,000 rows, all the phone's copy keeps: from
+    /// there no older rows are asked for (the case after this one). The probe's watchdog asks the
+    /// main queue for a turn every 5 ms and times every step of a rebuild (`rebuilds`, `work`,
+    /// `stalls` in the result): what the main thread does in a rebuild must not grow with the
+    /// rows held.
+    ///
+    /// Prints one `LONG_HISTORY_REBUILD_BENCH` line of JSON. What fails the test: a step of the
+    /// main thread's that ran for more than 40 ms of its own CPU time in a rebuild (the search for
+    /// the reader's rows read every row held there: 11 ms at 2,300 rows, 47 ms at 9,500, 80 to
+    /// 100 ms at 17,500, on the simulator's Mac; the longest step left, the Jump to bottom row's
+    /// layout, is 11 to 19 ms whatever the rows), and a main queue that waited more than two
+    /// frames in the rebuilds of 8,000 rows and more (their median: XCUITest's own reads of the
+    /// app land in one now and then). And rows placed before their replay was parsed: the cap of
+    /// a still from an earlier rebuild ended a later one's replay half way, the reader was put
+    /// thousands of rows off and the page showed the rows parsed so far.
+    @MainActor
+    func testARebuildOfALongHistoryDoesNotHoldTheMainThread() throws {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "150",
+            "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "120000", "-CmuxMobileFloodBenchLinkMs", "90",
+            "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "2", "-CmuxMobileFloodBenchAgentHz", "60",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let phase = app.staticTexts["flood-bench.phase"]
+        XCTAssertTrue(phase.waitForExistence(timeout: 60), "the bench never started")
+        func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
+        func drag(_ velocity: XCUIGestureVelocity, holding: TimeInterval = 0) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)),
+                       withVelocity: velocity, thenHoldForDuration: holding)
+        }
+        let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "flood"), object: phase)
+        XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 60), .completed, "the bench never reached the flood")
+        hold(1)
+        // The screen alone is held: the first pull brings 2,000 rows under the finger.
+        drag(.slow, holding: 1.5)
+        // Up through the rows held, fling after fling, while the agent writes: each fetch is larger.
+        for _ in 0..<44 {
+            drag(XCUIGestureVelocity(9000))
+            hold(0.25)
+        }
+        let result = app.staticTexts["flood-bench.result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 180), "no bench result")
+        print("LONG_HISTORY_REBUILD_BENCH \(result.label)")
+        let summary = XCTAttachment(string: result.label)
+        summary.name = "long-history-rebuild-bench-result"
+        summary.lifetime = .keepAlways
+        add(summary)
+        let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
+        let scroll = try XCTUnwrap(object["scroll"] as? [String: Any], "no scroll report in \(result.label)")
+        let answered = object["history"] as? [[String: Any]] ?? []
+        let fetches = answered.filter { $0["cmd"] as? String == "attach" && ($0["asked"] as? Int ?? 0) >= 2000 }
+        XCTAssertGreaterThanOrEqual(fetches.count, 3, "older rows fetched: \(answered)")
+        let rebuilds = scroll["rebuilds"] as? [[String: Any]] ?? []
+        func number(_ run: [String: Any], _ key: String) -> Double { (run[key] as? NSNumber)?.doubleValue ?? 0 }
+        let long = rebuilds.filter { number($0, "rowsAfter") >= 8000 }
+        XCTAssertGreaterThanOrEqual(long.count, 2, "no rebuilds of a long history: \(rebuilds)")
+        // The main thread's own time in its longest step of a rebuild, whatever the rows held.
+        for run in rebuilds {
+            XCTAssertLessThanOrEqual(number(run, "stepCPUms"), 40, "the main thread ran `\(run["step"] ?? "?")` for \(number(run, "stepCPUms")) ms in a rebuild of \(Int(number(run, "rowsAfter"))) rows (\(run["how"] ?? "?")): \(run["steps"] ?? "-")")
+        }
+        // A rebuild's rows are placed once its replay is parsed, or at its own still's cap (1.5 s).
+        let early = rebuilds.filter { number($0, "parsedMs") < 0 && number($0, "placedMs") >= 0 && number($0, "placedMs") < 1400 }
+        XCTAssertEqual(early.count, 0, "rows placed before their replay was parsed: \(early.map { "\(Int(number($0, "rowsBefore"))) rows -> \(Int(number($0, "rowsAfter"))), \(number($0, "placedMs")) ms after the reset" })")
+        // The main queue's longest wait in each rebuild of a long history: two frames at most.
+        let waits = long.map { number($0, "stallMs") }.sorted()
+        if !waits.isEmpty {
+            XCTAssertLessThanOrEqual(waits[waits.count / 2], 33, "the main queue waited in the rebuilds of a long history (ms, each one's longest): \(waits); \(scroll["stalls"] ?? "-")")
+        }
+    }
+
+    /// The phone's copy of a terminal holds a bounded scrollback (8 MiB, about 17,000 of these
+    /// rows), and older rows come as a replay of every row from the terminal's end. A reader who
+    /// keeps flinging up through a history longer than that gets to where the copy is full: a
+    /// fetch's replay is pruned at the top as it is parsed, so the copy ends with the rows it had
+    /// and none older, the reader still stands near the oldest row held, and the next fetch went
+    /// out at once for more rows still: fetch after fetch, two rebuilds a second, each replay
+    /// larger than the last (1.2 MB to 6.7 MB in a run), the reader's rows gone from under them.
+    ///
+    /// The Mac holds 120,000 rows here and the agent writes 120 a second; flick after flick takes
+    /// the reader up through the rows held and on at the top for as long again. Prints one
+    /// `MIRROR_LIMIT_BENCH` line of JSON. What fails the test: more than two fetches that asked
+    /// for more rows than the phone's copy ever held (the one that finds the limit, and one more
+    /// when that one went over it by little), a reader who lost their place, frames with the rows
+    /// being rebuilt and nothing over them, blank, empty, misplaced or moved frames while the page
+    /// rests (it rests at the oldest row held for half the run), and a Jump to bottom that does
+    /// not end following the prompt. The flicks' own frames are counted and not asserted: a fling
+    /// at this speed outruns Ghostty's frames on the way up, and a prune that lands under one is
+    /// not counted by the screen (verify/terminal-scroll-flood.md, Open).
+    @MainActor
+    func testOlderRowsAreNotAskedForOnceThePhonesCopyIsFull() throws {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "135",
+            "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "120000", "-CmuxMobileFloodBenchLinkMs", "90",
+            "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "2", "-CmuxMobileFloodBenchAgentHz", "60",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let phase = app.staticTexts["flood-bench.phase"]
+        XCTAssertTrue(phase.waitForExistence(timeout: 60), "the bench never started")
+        func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
+        func keep(_ step: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "mirror-limit-\(step)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "flood"), object: phase)
+        XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 60), .completed, "the bench never reached the flood")
+        hold(1)
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        // The phone holds the screen alone: the first pull, finger kept down, brings the first rows.
+        top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 2)
+        hold(1)
+        // Flick after flick up through the rows held, and on at the top once the copy is full.
+        Self.withoutIdleWaits {
+            for burst in 0..<14 {
+                for _ in 0..<8 {
+                    top.press(forDuration: 0.02, thenDragTo: low, withVelocity: XCUIGestureVelocity(48000), thenHoldForDuration: 0)
+                }
+                hold(1)
+                if burst == 3 { keep("1-on-the-way-up") }
+            }
+        }
+        hold(3)
+        keep("2-at-rest-at-the-oldest-row-held")
+        // A finger pulls down at the oldest row held and lets go: the page springs back to it.
+        top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 1)
+        hold(2)
+        keep("3-after-a-pull-at-the-oldest-row-held")
+        let jump = app.buttons["terminal.jumpToBottom"]
+        XCTAssertTrue(jump.waitForExistence(timeout: 5), "no Jump to bottom at the oldest row held")
+        jump.tap()
+        hold(3)
+        keep("4-following-again")
+        XCTAssertFalse(jump.exists, "Jump to bottom still shows after its tap")
+        let result = app.staticTexts["flood-bench.result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 240), "no bench result")
+        print("MIRROR_LIMIT_BENCH \(result.label)")
+        let summary = XCTAttachment(string: result.label)
+        summary.name = "mirror-limit-bench-result"
+        summary.lifetime = .keepAlways
+        add(summary)
+        let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
+        let scroll = try XCTUnwrap(object["scroll"] as? [String: Any], "no scroll report in \(result.label)")
+        let timeline = scroll["timeline"] as? [String] ?? []
+        let answered = object["history"] as? [[String: Any]] ?? []
+        let fetches = answered.filter { $0["cmd"] as? String == "attach" && ($0["asked"] as? Int ?? 0) >= 2000 }
+        // The most rows the phone's copy held, from the screen's own notes of its row count
+        // (`17282 rows` at each ask, each replay laid out and each place).
+        func rowsNoted(_ note: String) -> Int? {
+            var from = note.startIndex
+            while let found = note.range(of: " rows", range: from..<note.endIndex) {
+                let digits = String(note[..<found.lowerBound].reversed().prefix { $0.isNumber }.reversed())
+                if let rows = Int(digits) { return rows }
+                from = found.upperBound
+            }
+            return nil
+        }
+        let counted = timeline.filter { $0.contains("older rows asked") || $0.contains("replay laid out") || $0.contains("after the replay's report") }
+        let held = counted.compactMap(rowsNoted).max() ?? 0
+        XCTAssertGreaterThan(held, 2000, "no row count in the timeline: \(timeline.prefix(12))")
+        // A fetch that asks for more rows than the copy ever held cannot be kept. The first one
+        // finds the limit (nothing said so before it); every one after it was asked for in vain.
+        let over = fetches.filter { ($0["asked"] as? Int ?? 0) > held + 500 }
+        let full = timeline.filter { $0.contains("the mirror is full") }
+        let phases = scroll["phases"] as? [String: [String: Any]] ?? [:]
+        let flicked: [String] = phases.filter { $0.key.hasPrefix("interacting") }.map { phase in
+            let frames = phase.value["frames"] as? Int ?? 0, misplaced = phase.value["misplacedFrames"] as? Int ?? 0
+            return "\(phase.key): \(frames) frames, \(misplaced) misplaced, \(phase.value["blankFrames"] as? Int ?? 0) blank"
+        }.sorted()
+        let counts = "MIRROR_LIMIT held=\(held) fetches=\(fetches.count) over=\(over.count) asked=\(fetches.compactMap { $0["asked"] as? Int }) bytes=\(fetches.compactMap { $0["bytes"] as? Int }) omitted=\(fetches.last?["omitted"] ?? "-") \(flicked) \(full)"
+        print(counts)
+        let said = XCTAttachment(string: counts)
+        said.name = "mirror-limit-fetches"
+        said.lifetime = .keepAlways
+        add(said)
+        XCTAssertTrue(!over.isEmpty || !full.isEmpty, "the reader never got to where the phone's copy is full (\(held) rows held, fetches \(fetches.compactMap { $0["asked"] as? Int }))")
+        XCTAssertGreaterThan(fetches.last?["omitted"] as? Int ?? 0, 20000, "the Mac did not hold far more rows than the phone's copy: \(fetches.last ?? [:])")
+        XCTAssertLessThanOrEqual(over.count, 2, "\(over.count) fetches asked for more rows than the phone's copy holds (\(held)): fetch after fetch at its limit, asked \(over.compactMap { $0["asked"] as? Int }), replays of \(over.compactMap { $0["bytes"] as? Int }) bytes")
+        XCTAssertEqual(timeline.filter { $0.contains("place DROPPED") }.count, 0, "a reader lost their place: \(timeline.filter { $0.contains("DROPPED") })")
+        let rebuilt = scroll["rebuilt"] as? [String: Any] ?? [:]
+        XCTAssertEqual(rebuilt["bareFrames"] as? Int, 0, "frames with the rows being rebuilt and nothing over them: \(rebuilt)")
+        XCTAssertFalse(phases.keys.filter { $0.hasPrefix("reading") }.isEmpty, "the page was never at rest above the prompt: \(phases.keys.sorted())")
+        for (key, stats) in phases where !key.hasPrefix("interacting") {
+            XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+            XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames with blank rows: \(scroll["blank"] ?? "-")")
+            XCTAssertEqual(stats["emptyFrames"] as? Int, 0, "\(key): frames mostly of background where the terminal has rows")
+            XCTAssertEqual(stats["topGapFrames"] as? Int, 0, "\(key): the first row rested below the top bar (at most \(stats["topGapMaxPt"] ?? "-") pt)")
+            if key.hasPrefix("reading") {
+                XCTAssertEqual(stats["readerMovedFrames"] as? Int, 0, "\(key): the reader's rows moved (at most \(stats["readerMovedMaxPt"] ?? "-") pt)")
+            }
+            if key.hasPrefix("following") {
+                XCTAssertEqual(stats["followBackFrames"] as? Int, 0, "\(key): a following page went back up: \(scroll["followBack"] ?? "-")")
+            }
+        }
+        // Jump to bottom from the oldest row held ends at the prompt, and the page rests on the last row.
+        XCTAssertEqual(scroll["restPhase"] as? String, "following", "the page does not follow the prompt after Jump to bottom")
+        XCTAssertLessThanOrEqual((scroll["restBelowBottomPt"] as? NSNumber)?.doubleValue ?? 99, 0.5, "the page rests above the last row")
     }
 
     /// "a weird large gap at the very top": the page of a terminal running Codex CLI started a

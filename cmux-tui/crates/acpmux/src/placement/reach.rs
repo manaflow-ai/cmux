@@ -61,6 +61,11 @@ pub fn row_unreachable(row: &Value, now: u64) -> Option<String> {
 /// The `kind` of an entry a refused session start recorded ([`Failures::record_refused`]).
 const REFUSED_KIND: &str = "refused";
 
+/// The `data.reason` of a start refused because the host's chat folder cannot be used: the
+/// host's fault, not the caller's, so a placed start's machine passes the host over
+/// (`placement::reach::refused_start`).
+pub(crate) const CHAT_FOLDER_REASON: &str = "remote.chat_folder_unusable";
+
 /// `data.reason` of a `session/new` refusal of what the request asked for (a harness or preset no
 /// one by that name, a preset a start cannot use): the caller's mistake on any host, which keeps
 /// the host in the pick ([`refused_start`]).
@@ -93,7 +98,7 @@ pub fn refused_start(error: &crate::rpc::RpcError) -> Option<String> {
     let reason = error.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str);
     let data_says = |field: &str| error.data.as_ref().is_some_and(|d| d.get(field).is_some());
     let callers = |r: &str| {
-        (r.starts_with("remote.") && r != crate::server::remote_guard::CHAT_FOLDER_REASON)
+        (r.starts_with("remote.") && r != CHAT_FOLDER_REASON)
             || r.starts_with("policy")
             || r.starts_with("trust")
             || (r.starts_with("peer") && r != "peer_start_timeout")

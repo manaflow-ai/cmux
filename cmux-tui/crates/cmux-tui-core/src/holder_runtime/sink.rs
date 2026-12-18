@@ -31,6 +31,11 @@ struct SinkState {
     /// `bytes` as runs, so each byte's holder offset (or none) is known.
     runs: VecDeque<Run>,
     in_flight: usize,
+    /// Exclusive holder offset up to which numbered bytes are historical
+    /// replay produced before this daemon attached (`HolderService::reattach`).
+    replay_until: u64,
+    /// A read contains either replay or live output, never both.
+    in_flight_replay: bool,
     /// Offset after the newest byte received (the holder's numbering).
     received: u64,
     /// Offset after the last holder byte the parser finished parsing: the
@@ -73,12 +78,6 @@ struct SinkState {
     /// The terminal's reader, parked while the terminal is idle
     /// ([`HolderSink::park`]): run once the reader has something to read.
     parked: Option<Resume>,
-    /// Holder bytes before this offset are a replay: the ring a restarted
-    /// daemon re-attaches to, which an earlier daemon parsed (and whose
-    /// queries it answered) or nobody did while no daemon ran. Like the
-    /// unnumbered bytes, they are history, never live output
-    /// ([`HolderSink::replay_through`]).
-    replayed_end: u64,
 }
 
 /// What a parked reader runs to read again (it starts its own thread).
@@ -171,6 +170,7 @@ impl SinkState {
     /// and move the confirmed offset past its last holder byte.
     fn confirm(&mut self) {
         let mut left = std::mem::take(&mut self.in_flight);
+        self.in_flight_replay = false;
         self.bytes.drain(..left.min(self.bytes.len()));
         while left > 0 {
             let Some(run) = self.runs.front_mut() else { break };
@@ -233,33 +233,28 @@ impl SinkState {
         self.runs.iter().any(|run| run.offset.is_none())
     }
 
-    /// How many of the queued bytes, from the first, are one kind, and
-    /// whether that kind is replay: unnumbered bytes (a seed, a prologue, a
-    /// CAN) and holder bytes before [`Self::replayed_end`] are, the rest is
-    /// live output. A read never mixes the two, so the parser knows of every
-    /// chunk whether its replies may reach the PTY.
-    fn leading_kind(&self) -> (usize, bool) {
-        let mut taken = 0;
-        let mut kind = None;
+    /// How many leading bytes of `self.bytes` are historical replay:
+    /// unnumbered runs (a reopen seed, a holder prologue, a gap CAN) plus
+    /// numbered ring bytes strictly below `self.replay_until`.
+    fn leading_replay_bytes(&self, limit: usize) -> usize {
+        let mut total = 0usize;
         for run in &self.runs {
-            let replayed = match run.offset {
-                None => run.len,
-                Some(offset) => usize::try_from(self.replayed_end.saturating_sub(offset))
-                    .unwrap_or(usize::MAX)
-                    .min(run.len),
-            };
-            // A numbered run is replay up to `replayed_end`, live after it.
-            let (len, replay) = if replayed > 0 { (replayed, true) } else { (run.len, false) };
-            if kind.is_some_and(|kind| kind != replay) {
+            if total >= limit {
                 break;
             }
-            kind = Some(replay);
-            taken += len;
-            if len < run.len {
-                break;
+            match run.offset {
+                None => total += run.len,
+                Some(start) if start < self.replay_until => {
+                    let within = (self.replay_until - start).min(run.len as u64) as usize;
+                    total += within;
+                    if within < run.len {
+                        break;
+                    }
+                }
+                Some(_) => break,
             }
         }
-        (taken, kind.unwrap_or(false))
+        total
     }
 
     fn pending(&self) -> Pending {
@@ -363,16 +358,19 @@ impl HolderSink {
         self.state.lock().recover_poison().handed_shell_state.take()
     }
 
-    /// The holder bytes before `end` are a replay, not live output: a
-    /// restarted daemon re-attaching to a terminal gets the holder's ring
-    /// from its oldest byte, and `end` is where the ring ended when the
-    /// holder listed it. Their replies (DA1, size and version reports, ...)
-    /// were answered by the daemon that parsed them first, or were owed to a
-    /// program long done waiting; sent now they would be the shell's typed
-    /// input (https://github.com/manaflow-ai/cmux/issues/86067).
-    pub(crate) fn replay_through(&self, end: u64) {
-        let mut state = self.state.lock().recover_poison();
-        state.replayed_end = state.replayed_end.max(end);
+    /// A new shell's seed (the old screen it replaces) followed by a CAN, so
+    /// the shell's first live byte never finishes a sequence the seed left
+    /// open: a query cut at the seed's end (`ESC [` then a live `c`) would
+    /// otherwise be completed, and answered, as live output
+    /// (https://github.com/manaflow-ai/cmux/issues/86067).
+    pub(crate) fn seed(&self, seed: &[u8]) {
+        if seed.is_empty() {
+            return;
+        }
+        let mut seeded = Vec::with_capacity(seed.len() + 1);
+        seeded.extend_from_slice(seed);
+        seeded.push(CANCEL);
+        self.prepend(&seeded);
     }
 
     pub(crate) fn prepend(&self, seed: &[u8]) {
@@ -389,6 +387,25 @@ impl HolderSink {
             Some(Run { len, offset: None }) => *len += seed.len(),
             _ => state.runs.push_front(Run { len: seed.len(), offset: None }),
         }
+    }
+
+    /// Mark numbered holder output strictly before `end` (the ring's end at
+    /// reattach) as historical replay so the parser suppresses terminal query
+    /// replies, bells, and notifications for bytes already produced before
+    /// this daemon attached.
+    pub(crate) fn set_replay_until(&self, end: u64) {
+        let mut state = self.state.lock().recover_poison();
+        state.replay_until = state.replay_until.max(end);
+    }
+
+    /// Whether the in-flight read contains historical replay.
+    pub(crate) fn in_flight_replay(&self) -> bool {
+        self.state.lock().recover_poison().in_flight_replay
+    }
+
+    #[cfg(test)]
+    pub(crate) fn read_for_test(&self, buf: &mut [u8]) -> usize {
+        self.read(buf).0
     }
 
     /// The offset to snapshot the screen at now, if one is due: called by
@@ -511,27 +528,23 @@ impl HolderSink {
     /// parsed what it took before (if [`Self::confirm_parsed`] did not say
     /// so already), so the acknowledgement for it goes out first. Also
     /// returns how many of the bytes, from the first, take no holder offset
-    /// (a reopen seed, a prologue): they are not the shell's output. The
-    /// bytes are all replay or all live ([`SinkState::leading_kind`]), and
-    /// the last value says which: true for replay.
-    fn read(&self, buf: &mut [u8]) -> (usize, usize, bool) {
+    /// (a reopen seed, a prologue): they are not the shell's output.
+    fn read(&self, buf: &mut [u8]) -> (usize, usize) {
         let mut state = self.acknowledge_and_wait();
         if state.detached {
-            return (0, 0, false);
+            return (0, 0);
         }
-        let (kind_len, replay) = state.leading_kind();
-        // Every run is non-empty, so queued bytes always give a kind; a 0
-        // here with bytes queued would read as the stream's end.
-        debug_assert!(kind_len > 0 || state.bytes.is_empty(), "queued bytes of no kind");
-        let kind_len = if kind_len == 0 { state.bytes.len() } else { kind_len };
-        let buf_len = buf.len().min(kind_len);
-        let buf = buf.get_mut(..buf_len).unwrap_or_default();
         // Taken, not parsed: the bytes stay queued (and in `pending`) until
         // the reader confirms them.
+        // A hand-off snapshots the screen and the unconfirmed bytes together.
+        // Stop at the replay boundary so each read has one terminal lock,
+        // journal reservation and confirmation, even with live bytes queued.
+        let replay = state.leading_replay_bytes(buf.len());
+        let limit = if replay == 0 { buf.len() } else { replay.min(buf.len()) };
         let (head, tail) = state.bytes.as_slices();
         let mut n = 0;
         for part in [head, tail] {
-            let Some(room) = buf.get_mut(n..) else { break };
+            let Some(room) = buf.get_mut(n..limit) else { break };
             let take = room.len().min(part.len());
             if let (Some(to), Some(from)) = (room.get_mut(..take), part.get(..take)) {
                 to.copy_from_slice(from);
@@ -539,9 +552,10 @@ impl HolderSink {
             n += take;
         }
         state.in_flight = n;
+        state.in_flight_replay = replay > 0;
         let unnumbered: usize =
             state.runs.iter().take_while(|run| run.offset.is_none()).map(|run| run.len).sum();
-        (n, unnumbered.min(n), replay && n > 0)
+        (n, unnumbered.min(n))
     }
 
     /// The start of every [`Self::read`]: the acknowledgement for what the
@@ -756,15 +770,6 @@ pub(crate) enum SinkEnd {
 pub(super) struct SinkReader(pub(super) Arc<HolderSink>);
 
 #[cfg(test)]
-impl SinkReader {
-    /// [`HolderSink::read`]: the count, the unnumbered count, and whether
-    /// the bytes are a replay.
-    pub(super) fn read_kind(&self, buf: &mut [u8]) -> (usize, usize, bool) {
-        self.0.read(buf)
-    }
-}
-
-#[cfg(test)]
 impl Read for SinkReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         Ok(self.0.read(buf).0)
@@ -790,8 +795,6 @@ pub(super) struct SnapshottingReader {
     /// [`Self::wait_readable`] ran this read's start (the snapshot, the
     /// acknowledgement, the wait): the read goes straight to the copy.
     pub(super) waited: bool,
-    /// The last read's bytes are a replay ([`HolderSink::read`]).
-    pub(super) replayed: bool,
 }
 
 impl SnapshottingReader {
@@ -815,10 +818,6 @@ impl crate::surface::spawn::LocalReader for SnapshottingReader {
         self.waited = self.sink.wait_readable_for(idle);
         self.waited
     }
-
-    fn last_read_replayed(&self) -> bool {
-        self.replayed
-    }
 }
 
 impl Read for SnapshottingReader {
@@ -826,8 +825,7 @@ impl Read for SnapshottingReader {
         if !std::mem::take(&mut self.waited) {
             self.snapshot_if_due();
         }
-        let (n, unnumbered, replayed) = self.sink.read(buf);
-        self.replayed = replayed;
+        let (n, unnumbered) = self.sink.read(buf);
         if n > unnumbered {
             if let Some(output) = buf.get(unnumbered..n) {
                 crate::debug_spans::output_marks(&self.terminal_id, output);

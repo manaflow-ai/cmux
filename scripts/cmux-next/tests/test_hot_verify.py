@@ -1255,9 +1255,15 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(launched, [])
         self.assertEqual(stopped, ["try-test"])
         self.assertIn("no published daemon", text)
+        result = json.loads(text.strip().splitlines()[-1])
+        self.assertIsNone(result["run_to_socket_s"])
+        self.assertIsNone(result["run_to_apply_complete_s"])
+
+    def test_run_receipt_retains_socket_time_when_web_apply_fails(self):
+        self.assert_run_app_case(swift=False, fail_overlay=True)
 
     def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False, nothing=False,
-                            owner_pid_env="", expected_owner_pid=None):
+                            owner_pid_env="", expected_owner_pid=None, fail_overlay=False):
         app = self.fake_app(self.fx.base)
         abi = app / hv.hot().APP_ABI
         abi.parent.mkdir(parents=True, exist_ok=True)
@@ -1271,6 +1277,7 @@ class PlanTest(unittest.TestCase):
         (built / "Contents").mkdir(parents=True)
         calls = []
         stops = []
+        clock_s = [100.0]
 
         tmp = self.tmp.name
         class FakeSide:
@@ -1286,6 +1293,10 @@ class PlanTest(unittest.TestCase):
 
             def run(self, *args, **kwargs):
                 calls.append(args)
+                if args[0] == "make":
+                    clock_s[0] += 4
+                if args[0] == "launch":
+                    clock_s[0] += 2
                 return "try-test: pid 123" if args[0] == "launch" else ""
 
             def remember(self, **fields):
@@ -1311,25 +1322,46 @@ class PlanTest(unittest.TestCase):
             self.assertTrue(scratch.is_dir())
             (scratch / "overlay-input").write_text("payload")
             scratch_paths.append(scratch)
+            clock_s[0] += 7
+            if fail_overlay:
+                raise hv.LookError("test overlay failed")
             return {"how": "test overlay"}
 
+        def answer_socket(*args):
+            clock_s[0] += 3
+            return "/tmp/try-test.sock"
+
         with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_LEAN_PLAN": "1"}), \
+                unittest.mock.patch.object(hv, "time", wraps=hv.time) as clock, \
                 unittest.mock.patch.object(hv, "Side", FakeSide), \
                 unittest.mock.patch.object(hv, "build_swift_app", return_value=built) as app_build, \
                 unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo) as rules_for, \
                 unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
                 unittest.mock.patch.object(hv, "apply_web", side_effect=apply_overlay) as apply_web, \
-                unittest.mock.patch.object(hv, "control_socket", return_value="/tmp/try-test.sock"), \
+                unittest.mock.patch.object(hv, "control_socket", side_effect=answer_socket), \
                 unittest.mock.patch.dict(os.environ, {"CMUX_SIDE_TRY_OWNER_PID": owner_pid_env}), \
                 unittest.mock.patch.object(hv.sys, "platform", "darwin"):
+            clock.monotonic.side_effect = lambda: clock_s[0]
             code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
                                   "--repo", str(self.fx.repo), "--side", "try-test")
-        self.assertEqual(code, 0)
         result = json.loads(text.strip().splitlines()[-1])
+        socket_s = 5 + (4 if any(call[0] == "make" for call in calls) else 0)
+        self.assertEqual(result["run_to_socket_s"], socket_s)
+        if fail_overlay:
+            self.assertEqual(code, hv.EXIT_FAILED)
+            self.assertIsNone(result["run_to_apply_complete_s"])
+            self.assertIsNone(result["edit_to_live_s"])
+            self.assertIn("test overlay failed", text)
+            return stops
+        self.assertEqual(code, 0)
         if nothing:
             rules_for.assert_not_called()
         else:
             rules_for.assert_called()
+        apply_s = 0 if swift or nothing else 7
+        self.assertEqual(result["run_to_apply_complete_s"], socket_s + apply_s)
+        self.assertEqual(result["edit_to_live_s"], apply_s)
+        self.assertLessEqual(result["run_to_apply_complete_s"], result["phases"]["total"])
         if swift:
             self.assertEqual(result["applied"]["app"]["how"], "fleet app build (re-sealed side instance)")
             self.assertEqual(calls[0][:3], ("make", "--from", str(built)))

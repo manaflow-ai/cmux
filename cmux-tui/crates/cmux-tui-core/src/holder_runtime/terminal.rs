@@ -66,27 +66,6 @@ pub(super) const ADOPT_PROLOGUE_MAX_BYTES: usize = 768 * 1024;
 pub(super) const SNAPSHOT_MAX_BYTES: usize = 128 * 1024;
 
 impl HolderTerminal {
-    /// Tests: a terminal on a holder that is not running, whose PTY master
-    /// is `custody` and whose output is what the test puts in `sink`. Its
-    /// service (under `root`) has no link: nothing reaches a holder.
-    #[cfg(test)]
-    pub(crate) fn for_test(
-        custody: OwnedFd,
-        sink: Arc<HolderSink>,
-        root: &std::path::Path,
-    ) -> io::Result<Arc<Self>> {
-        Ok(Arc::new(Self {
-            chan: 1,
-            id: [7; 16],
-            pid: 0,
-            custody,
-            ring: std::sync::Mutex::new(None),
-            sink,
-            service: HolderService::for_root(root)?,
-            replay: std::sync::Mutex::new(None),
-        }))
-    }
-
     /// The daemon exits and leaves the shell to the holder: the reader and
     /// the wait end without recording an end, and the holder hears DETACH
     /// (the link's end is no strike against the terminal's stream).
@@ -320,7 +299,6 @@ pub(crate) fn holder_local_launch(
         }),
         terminal_id: crate::terminal_host::TerminalId::from_bytes(terminal.id).to_hex(),
         waited: false,
-        replayed: false,
     };
     Ok(LocalLaunch {
         master,
