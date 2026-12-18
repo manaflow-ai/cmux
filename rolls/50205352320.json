@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50205352320",
+  "recorded_at": "2026-12-18T02:07:58Z",
+  "reason": "cmux-tui 22bf9f2af90b changes the image's cmux-tui (pinned c334b4f47bdf)",
+  "dry_run": false,
+  "cmux_tui": "22bf9f2af90b547e259467c83de5807231c1aa7f",
+  "fixes": [
+    {
+      "sha": "e45aa27610075a8b7012d2df70acd7466c285bcb",
+      "mergedAt": "2026-12-17T17:30:50-08:00",
+      "subject": "cmux-tui: a closed terminal refuses send and says so, instead of answering sent:true (#38643)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T02:07:58Z",
+    "snapshot_id": "sh-68e99a60265741dfa042dc5647ba5d75",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50205352320): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f2758f1aa8f6aa0494469ed553832f79dde23445",
+    "image": "cloud-native-auto-22bf9f2a-50205352320-1",
+    "revision": "ci-50205352320-1",
+    "at": "2026-12-18T02:07:58Z"
+  },
+  "rolled_back": false
+}
