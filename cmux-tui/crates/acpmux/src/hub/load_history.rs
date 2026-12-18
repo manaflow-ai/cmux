@@ -233,12 +233,17 @@ pub(super) fn records_timed(
             ended,
         ));
     }
-    let mut end_msg = json!({"stopReason": "end_turn", "turnId": turn_id});
-    let mut result_msg = json!({"status": "completed", "stopReason": "end_turn", "turnId": turn_id, "promptId": prompt_id});
-    if timing.is_none() {
-        end_msg["untimed"] = json!(true);
-        result_msg["untimed"] = json!(true);
-    }
+    let (end_msg, result_msg) = if timing.is_none() {
+        (
+            json!({"stopReason": "end_turn", "turnId": turn_id, "untimed": true}),
+            json!({"status": "completed", "stopReason": "end_turn", "turnId": turn_id, "promptId": prompt_id, "untimed": true}),
+        )
+    } else {
+        (
+            json!({"stopReason": "end_turn", "turnId": turn_id}),
+            json!({"status": "completed", "stopReason": "end_turn", "turnId": turn_id, "promptId": prompt_id}),
+        )
+    };
     let mut end = record("mux", "turn_end", end_msg, ended);
     end.names_turn = true;
     out.push(end);

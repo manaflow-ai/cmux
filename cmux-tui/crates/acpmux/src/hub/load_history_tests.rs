@@ -482,12 +482,12 @@ fn encode_bytes_field(field_num: u32, bytes: &[u8], out: &mut Vec<u8>) {
 
 fn encode_timestamp(ms: u64) -> Vec<u8> {
     let secs = ms / 1_000;
-    let nanos = (ms % 1_000) * 1_000_000;
+    let nanos = (ms % 1_000).saturating_mul(1_000_000);
     let mut out = Vec::new();
-    encode_varint((1 << 3) | 0, &mut out);
+    encode_varint(1 << 3, &mut out);
     encode_varint(secs, &mut out);
     if nanos > 0 {
-        encode_varint((2 << 3) | 0, &mut out);
+        encode_varint(2 << 3, &mut out);
         encode_varint(nanos, &mut out);
     }
     out

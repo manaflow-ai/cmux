@@ -53,9 +53,9 @@ fn words(text: &str) -> String {
 /// Decodes a base-128 protobuf varint from `buf` starting at `*pos`.
 fn decode_varint(buf: &[u8], pos: &mut usize) -> Option<u64> {
     let mut val: u64 = 0;
-    for shift in (0..64).step_by(7) {
+    for shift in (0u32..64u32).step_by(7) {
         let &byte = buf.get(*pos)?;
-        *pos += 1;
+        *pos = pos.checked_add(1)?;
         val |= u64::from(byte & 0x7f).checked_shl(shift)?;
         if byte & 0x80 == 0 {
             return Some(val);
@@ -63,7 +63,7 @@ fn decode_varint(buf: &[u8], pos: &mut usize) -> Option<u64> {
     }
     // 10th byte (bits 63..70): only bit 0 is valid in a 64-bit varint.
     let &byte = buf.get(*pos)?;
-    *pos += 1;
+    *pos = pos.checked_add(1)?;
     if byte & 0x80 != 0 || byte > 1 {
         return None;
     }
@@ -122,17 +122,15 @@ pub(super) fn parse_timestamp_ms(buf: &[u8]) -> Option<u64> {
     while let Some((field, val)) = next_field(buf, &mut pos) {
         if let ProtoField::Varint(raw) = val {
             match field {
-                1 => seconds = Some(raw as i64),
-                2 => nanos = raw as i64,
+                1 => seconds = Some(raw.cast_signed()),
+                2 => nanos = raw.cast_signed(),
                 _ => {}
             }
         }
     }
-    let sec = seconds.filter(|&s| s > 0)?;
-    if !(0..1_000_000_000).contains(&nanos) {
-        return None;
-    }
-    (sec as u64).checked_mul(1_000)?.checked_add((nanos as u64) / 1_000_000)
+    let sec = u64::try_from(seconds.filter(|&s| s > 0)?).ok()?;
+    let nanos_u64 = u64::try_from(nanos).ok().filter(|&n| n < 1_000_000_000)?;
+    sec.checked_mul(1_000)?.checked_add(nanos_u64 / 1_000_000)
 }
 
 /// Extracts `(created_at_ms, completed_at_ms)` from a `steps.metadata` protobuf blob.
@@ -250,8 +248,11 @@ fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
     };
     conn.busy_timeout(SQLITE_DEADLINE)?;
     conn.pragma_update(None, "query_only", true)?;
-    let deadline = Instant::now() + SQLITE_DEADLINE;
-    conn.progress_handler(10_000, Some(move || Instant::now() > deadline))?;
+    let deadline = Instant::now().checked_add(SQLITE_DEADLINE);
+    conn.progress_handler(
+        10_000,
+        Some(move || deadline.is_some_and(|limit| Instant::now() > limit)),
+    )?;
     Ok(conn)
 }
 
@@ -386,13 +387,15 @@ pub(super) fn match_timings(loaded: &[LoadedTurn], db: &[DbTurn]) -> Vec<Option<
     let mut assigned: Vec<Option<usize>> = vec![None; loaded.len()];
     let mut last_db: Option<usize> = None;
     for (i, turn) in loaded.iter().enumerate() {
-        let min_db = last_db.map_or(0, |j| j + 1);
+        let min_db = last_db.map_or(0, |j| j.saturating_add(1));
         let found = turn_tool_ids(turn)
             .into_iter()
             .filter_map(|id| tool_to_db.get(id).copied())
             .find(|&j| j >= min_db);
         if let Some(j) = found {
-            assigned[i] = Some(j);
+            if let Some(slot) = assigned.get_mut(i) {
+                *slot = Some(j);
+            }
             last_db = Some(j);
         }
     }
@@ -407,8 +410,8 @@ pub(super) fn match_timings(loaded: &[LoadedTurn], db: &[DbTurn]) -> Vec<Option<
         if li > prev_l && dj > prev_d {
             segments.push((prev_l, li, prev_d, dj, prev_l > 0));
         }
-        prev_l = li + 1;
-        prev_d = dj + 1;
+        prev_l = li.saturating_add(1);
+        prev_d = dj.saturating_add(1);
     }
     if prev_l < loaded.len() && prev_d < db.len() {
         segments.push((prev_l, loaded.len(), prev_d, db.len(), false));
@@ -418,44 +421,53 @@ pub(super) fn match_timings(loaded: &[LoadedTurn], db: &[DbTurn]) -> Vec<Option<
         // Reverse-match by normalized prompt within [d_start, d_end).
         let mut upper = d_end;
         for i in (l_start..l_end).rev() {
-            let want = &loaded_prompts[i];
-            if want.is_empty() {
+            let Some(want) = loaded_prompts.get(i).filter(|w| !w.is_empty()) else {
                 continue;
-            }
-            if let Some(j) = (d_start..upper).rev().find(|&j| db_prompts[j] == *want) {
-                assigned[i] = Some(j);
+            };
+            if let Some(j) =
+                (d_start..upper).rev().find(|&j| db_prompts.get(j).is_some_and(|p| p == want))
+            {
+                if let Some(slot) = assigned.get_mut(i) {
+                    *slot = Some(j);
+                }
                 upper = j;
             }
         }
         // An exact-length middle segment (or whole-conversation prompt-less turn) fills
         // image-only / prompt-less turns positionally between its anchors.
-        let exact_fit = (l_end - l_start) == (d_end - d_start);
-        if exact_fit && (is_middle || (anchors.is_empty() && loaded.len() == db.len())) {
-            for offset in 0..(l_end - l_start) {
-                let i = l_start + offset;
-                let j = d_start + offset;
-                if assigned[i].is_none()
-                    && (loaded_prompts[i].is_empty() || loaded_prompts[i] == db_prompts[j])
+        let l_span = l_end.saturating_sub(l_start);
+        let d_span = d_end.saturating_sub(d_start);
+        if l_span == d_span && (is_middle || (anchors.is_empty() && loaded.len() == db.len())) {
+            for offset in 0..l_span {
+                let i = l_start.saturating_add(offset);
+                let j = d_start.saturating_add(offset);
+                let empty_or_same = loaded_prompts.get(i).is_some_and(|lp| {
+                    lp.is_empty() || db_prompts.get(j).is_some_and(|dp| lp == dp)
+                });
+                if let Some(slot) = assigned.get_mut(i)
+                    && slot.is_none()
+                    && empty_or_same
                 {
-                    assigned[i] = Some(j);
+                    *slot = Some(j);
                 }
             }
         } else if l_start == 0
             && d_start == 0
-            && assigned[0].is_none()
-            && loaded_prompts[0].is_empty()
-            && db_prompts[0].is_empty()
-            && !assigned[1..].contains(&Some(0))
+            && assigned.first().is_some_and(Option::is_none)
+            && loaded_prompts.first().is_some_and(String::is_empty)
+            && db_prompts.first().is_some_and(String::is_empty)
+            && !assigned.get(1..).is_some_and(|rest| rest.contains(&Some(0)))
+            && let Some(first) = assigned.first_mut()
         {
             // Prompt-less opening turn (e.g. conversation started with a system/subagent step).
-            assigned[0] = Some(0);
+            *first = Some(0);
         }
     }
 
     assigned
         .into_iter()
         .map(|slot| {
-            let turn = &db[slot?];
+            let turn = db.get(slot?)?;
             let started_at = turn.started_at?;
             let ended_at = turn.ended_at.unwrap_or(started_at).max(started_at);
             Some(TurnTiming { started_at, ended_at, tools: turn.tools.clone() })

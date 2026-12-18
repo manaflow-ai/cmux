@@ -123,6 +123,8 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 security-framework = "3"
 
 [dependencies]
+# Read-only SQLite access for Antigravity conversation history timestamps (`hub/antigravity_history.rs`).
+rusqlite.workspace = true
 # The sampled heap profile's stacks (`heap_sample.rs`): walked without allocating, symbolized when
 # `acpmux daemon heap-dump` asks.
 backtrace = "0.3"
@@ -406,8 +408,6 @@ cmux-fault.workspace = true
 cmux-composer-send.workspace = true
 # WireGuard's construction hash, which the hub carrier's Noise hash must equal (tests/hub_carrier.rs).
 blake2 = "0.10"
-# A Codex state database for the Codex desktop bridge's tests (`codex_desktop_tests.rs`).
-rusqlite.workspace = true
 # The test-hooks check over this crate's own sources (`src/test_hooks_tree.rs`, cmux#41350).
 cmux-source-scan = { path = "../cmux-source-scan" }
 # The crate's own sources, read by the detector of writes under the home by path
