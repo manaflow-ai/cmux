@@ -262,10 +262,14 @@ fn read_below(homes: &[PathBuf], parts: [&str; 5], tail: bool) -> Option<String>
         };
         if tail {
             let len = file.metadata().ok()?.len();
-            file.seek(SeekFrom::Start(len.saturating_sub(TAIL_BYTES))).ok()?;
+            std::io::Seek::seek(
+                &mut file,
+                std::io::SeekFrom::Start(len.saturating_sub(TAIL_BYTES)),
+            )
+            .ok()?;
         }
         let mut bytes = Vec::new();
-        file.take(LOG_BYTES).read_to_end(&mut bytes).ok()?;
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, LOG_BYTES), &mut bytes).ok()?;
         return Some(String::from_utf8_lossy(&bytes).into_owned());
     }
     None
