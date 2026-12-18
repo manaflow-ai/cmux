@@ -24,7 +24,7 @@ use std::time::Duration;
 const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
 const BACKUP_PAGES_PER_STEP: i32 = 256;
 const BACKUP_STEP_PAUSE: Duration = Duration::from_millis(5);
-const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
+const BUSY_TIMEOUT: Duration = Duration::from_secs(10); // timeout: SQLite busy wait while the Desktop app holds the conversation db lock
 const MAX_BRAIN_DEPTH: usize = 64;
 
 /// Result of cloning an Antigravity Desktop conversation into the CLI store.

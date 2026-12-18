@@ -320,9 +320,7 @@ pub fn find_any(
         Err(_) => {}
     }
     let mut fallbacks: Vec<&Path> = others.iter().map(PathBuf::as_path).collect();
-    if family == "antigravity"
-        && !fallbacks.iter().any(|p| *p == homes.antigravity_desktop.as_path())
-    {
+    if family == "antigravity" && !fallbacks.contains(&homes.antigravity_desktop.as_path()) {
         fallbacks.push(homes.antigravity_desktop.as_path());
     }
     for store in fallbacks {
