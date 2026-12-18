@@ -321,14 +321,6 @@ public final class StreamedBrowserDirectory {
         missingSince = missingSince.filter { models[$0.key] != nil }
         recheck?.cancel()
         recheck = nil
-        // Nothing else publishes when the tab really closed: look again when the grace ends.
-        guard held else { return }
-        recheck = Task { [weak self] in
-            try? await Task.sleep(for: self?.missingGrace ?? .seconds(10))
-            guard !Task.isCancelled, let self else { return }
-            if let lastRetainedByMac { retain(tabsByMac: lastRetainedByMac) }
-            else { retain(tabs: lastRetained) }
-        }
         for key in stills.keys {
             let parts = Self.parts(key)
             let retained = if let tabsByMac, let macID = parts.macID {
@@ -337,6 +329,14 @@ public final class StreamedBrowserDirectory {
                 tabs.contains(parts.tab)
             }
             if !retained { stills.removeValue(forKey: key) }
+        }
+        // Nothing else publishes when the tab really closed: look again when the grace ends.
+        guard held else { return }
+        recheck = Task { [weak self] in
+            try? await Task.sleep(for: self?.missingGrace ?? .seconds(10))
+            guard !Task.isCancelled, let self else { return }
+            if let lastRetainedByMac { retain(tabsByMac: lastRetainedByMac) }
+            else { retain(tabs: lastRetained) }
         }
     }
 
