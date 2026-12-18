@@ -61,3 +61,24 @@ fn detect_lists_a_dev_build_whose_app_is_gone_and_marks_this_build() {
     assert!(found.iter().any(|install| install.this && install.key == this.key()));
     assert!(old.matches("old-tag") && old.matches(key) && !old.matches("nightly"));
 }
+
+#[test]
+fn a_shipped_build_sharing_this_builds_config_is_no_settings_source() {
+    let home = tempfile::tempdir().unwrap();
+    let env = env(home.path());
+    let config = home.path().join(".config").join(cmux_config::location::NEXT_DIR);
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join(cmux_config::location::NEXT_FILE_NAME), "{}").unwrap();
+    // NEXT keeps its own Chief home: that stays a source; its settings are release's own file.
+    let next_chief = home.path().join(".cmux/chief").join(NEXT_BUNDLE_ID).join("optchat");
+    std::fs::create_dir_all(&next_chief).unwrap();
+    std::fs::write(next_chief.join("person.md"), "me").unwrap();
+    let release = BuildIdentity::new(Some(release_bundle_id()), None);
+    let found = detect(&env, Some(&release));
+    let next =
+        found.iter().find(|install| install.bundle_id.as_deref() == Some(NEXT_BUNDLE_ID)).unwrap();
+    assert_eq!(next.has, vec![Category::ChiefProfile]);
+    assert!(!found.iter().any(|install| install.bundle_id.as_deref() == Some(NIGHTLY_BUNDLE_ID)));
+    let this = found.iter().find(|install| install.this).unwrap();
+    assert!(this.has.contains(&Category::Settings));
+}

@@ -273,6 +273,28 @@ fn non_empty_dir(path: &Path) -> bool {
     })
 }
 
+/// Whether `a` and `b` keep `category` in the same place.
+fn shares(a: &Places, b: &Places, category: Category) -> bool {
+    let same = |x: &Path, y: &Path| crate::plan::same_path(x, y);
+    let same_opt = |x: &Option<PathBuf>, y: &Option<PathBuf>| match (x, y) {
+        (Some(x), Some(y)) => same(x, y),
+        _ => false,
+    };
+    match category {
+        Category::Settings
+        | Category::Keybindings
+        | Category::Themes
+        | Category::Config
+        | Category::Automations => same(&a.config_dir, &b.config_dir),
+        Category::Harnesses => {
+            same(&a.config_dir, &b.config_dir) && same(&a.acpmux_home, &b.acpmux_home)
+        }
+        Category::ChiefProfile | Category::ChiefMemory => same(&a.chief_home, &b.chief_home),
+        Category::BrowserProfiles => same_opt(&a.bundle_support, &b.bundle_support),
+        Category::Workspaces => same_opt(&a.launch_snapshot, &b.launch_snapshot),
+    }
+}
+
 fn has(places: &Places, category: Category) -> bool {
     let config = &places.config_dir;
     let optchat = places.chief_home.join("optchat");
@@ -385,10 +407,16 @@ pub fn detect(env: &Env, this: Option<&BuildIdentity>) -> Vec<Install> {
     if let Some(this) = this {
         found.entry(this.key().to_owned()).or_insert_with(|| Install::new(this.clone(), None, env));
     }
+    let here = this.map(|this| Places::of(this, env));
     let mut list: Vec<Install> = found
         .into_values()
         .map(|mut install| {
             install.this = this.is_some_and(|this| this.key() == install.key);
+            // What this build already reads from the same place is not another source
+            // (NIGHTLY and release share `~/.config/cmux-next`).
+            if let Some(here) = here.as_ref().filter(|_| !install.this) {
+                install.has.retain(|category| !shares(here, &install.places, *category));
+            }
             install
         })
         .filter(|install| install.this || !install.has.is_empty())

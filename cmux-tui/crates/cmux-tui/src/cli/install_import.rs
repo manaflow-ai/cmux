@@ -442,13 +442,13 @@ fn apply_plan(
             })
         );
     } else {
-        println!(
-            "imported from {} into {}: {} files written, {} made",
-            source.name,
-            this.name,
-            report.written.len(),
-            made.len()
-        );
+        let count =
+            |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+        let mut done = vec![count(report.written.len(), "file written", "files written")];
+        if !made.is_empty() {
+            done.push(count(made.len(), "app step done", "app steps done"));
+        }
+        println!("imported from {} into {}: {}", source.name, this.name, done.join(", "));
         if let Some(backup) = &report.backup {
             println!("  backup of what changed: {}", backup.display());
         }
