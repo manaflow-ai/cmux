@@ -2551,7 +2551,7 @@ export interface SendRequest extends CmuxRequestBase {
   "expect_agent"?: (T.SendExpectAgent) | null;
   "expect_foreground"?: (string) | null;
   "flow"?: (bigint) | null;
-  "input_id"?: (string) | null;
+  "key"?: (string) | null;
   "paste"?: boolean;
   "submit"?: boolean;
   "surface"?: (T.Id) | null;
@@ -2559,7 +2559,6 @@ export interface SendRequest extends CmuxRequestBase {
   "text"?: (string) | null;
 }
 export type SendResult = {
-  "duplicate"?: boolean;
   "queued"?: boolean;
 };
 
