@@ -620,9 +620,15 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
             build = next(s for s in steps if s.get("name") == "Build app (Release)")
             self.assertLess(steps.index(step), steps.index(build))
             run_script = step["run"]
-            self.assertIn('--release-tree-key "$CMUX_TUI_CLIENT_KEY"', run_script)
-            self.assertIn("manifest-universal.json", run_script)
-            self.assertIn("https://files.cmux.com/cmux-tui/${cmux_tui_commit}/${cmux_tui_manifest}", run_script)
+            self.assertEqual(
+                run_script.strip(),
+                "python3 -IB .github/scripts/public_release_helpers.py stage-helpers",
+            )
+
+        helper_src = (ROOT / ".github/scripts/public_release_helpers.py").read_text(encoding="utf-8")
+        self.assertIn('"--release-tree-key"', helper_src)
+        self.assertIn('"manifest-universal.json"', helper_src)
+        self.assertIn('TUI_MANIFEST_BASE_URL = "https://files.cmux.com/cmux-tui"', helper_src)
 
         # Replay the exact shell step from build-sign-notarize with mocked tools.
         install_step = next(
@@ -634,6 +640,10 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
             fake_bin = root / "bin"
             fake_bin.mkdir()
             (root / "scripts" / "cmux-next").mkdir(parents=True)
+            (root / ".github" / "scripts").mkdir(parents=True)
+            (root / ".github" / "scripts" / "public_release_helpers.py").write_text(
+                helper_src, encoding="utf-8"
+            )
             args_log = root / "install-args.txt"
             gh_env = root / "gh-env.txt"
             gh_env.write_text("", encoding="utf-8")

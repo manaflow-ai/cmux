@@ -732,10 +732,13 @@ fi
 # resolve-newest-published; tests/test_nightly_cmux_tui_resolve.py).
 # Since #78003 release.yml runs scripts/cmux-next/release-resolve-cmux-tui-client.sh, which calls resolve-exact.
 RELEASE_RESOLVE_SCRIPT="$ROOT_DIR/scripts/cmux-next/release-resolve-cmux-tui-client.sh"
+RELEASE_HELPERS_SCRIPT="$ROOT_DIR/.github/scripts/public_release_helpers.py"
 if ! { grep -Fq 'resolved="$(scripts/cmux-next/pin-cmux-tui.sh resolve-exact)"' "$RELEASE_WORKFLOW_FILE" \
        || { grep -Fq 'run: scripts/cmux-next/release-resolve-cmux-tui-client.sh' "$RELEASE_WORKFLOW_FILE" \
             && grep -Eq '^resolved="\$\(.*bash "\$pin" resolve-exact\)"' "$RELEASE_RESOLVE_SCRIPT"; }; } \
-    || ! grep -Fq 'cmux_tui_commit="$CMUX_TUI_CLIENT_COMMIT"' "$RELEASE_WORKFLOW_FILE"; then
+    || ! { grep -Fq 'cmux_tui_commit="$CMUX_TUI_CLIENT_COMMIT"' "$RELEASE_WORKFLOW_FILE" \
+           || { grep -Fq 'python3 -IB .github/scripts/public_release_helpers.py stage-helpers' "$RELEASE_WORKFLOW_FILE" \
+                && grep -Fq 'CMUX_TUI_CLIENT_COMMIT' "$RELEASE_HELPERS_SCRIPT"; }; }; then
   echo "FAIL: release.yml must install its own commit's cmux-tui tree (resolve-exact)"
   exit 1
 fi
@@ -756,16 +759,31 @@ for workflow in "$WORKFLOW_FILE" "$RELEASE_WORKFLOW_FILE"; do
     echo "FAIL: $(basename "$workflow") must not pick the cmux-tui commit with a bare git log: actions/checkout is depth 1 there, so it always answers HEAD"
     exit 1
   fi
-  if ! grep -Fq 'https://files.cmux.com/cmux-tui/${cmux_tui_commit}/manifest.json' "$workflow" \
-     && ! { grep -Fq 'https://files.cmux.com/cmux-tui/${cmux_tui_commit}/${cmux_tui_manifest}' "$workflow" \
-            && grep -Fq 'manifest.json|manifest-universal.json)' "$workflow"; }; then
-    echo "FAIL: $(basename "$workflow") must install the immutable cmux-tui manifest"
-    exit 1
-  fi
-  if ! grep -Fq -- '--expected-commit "$cmux_tui_commit"' "$workflow" ||
-     ! grep -Fq -- '--require-capability wireguard-hub' "$workflow"; then
-    echo "FAIL: $(basename "$workflow") must reject a stale cmux-tui client without WireGuard hub support"
-    exit 1
+  if [ "$workflow" = "$RELEASE_WORKFLOW_FILE" ] \
+     && grep -Fq 'python3 -IB .github/scripts/public_release_helpers.py stage-helpers' "$workflow"; then
+    if ! grep -Fq 'TUI_MANIFEST_BASE_URL = "https://files.cmux.com/cmux-tui"' "$RELEASE_HELPERS_SCRIPT" \
+       || ! grep -Fq '"manifest-universal.json"' "$RELEASE_HELPERS_SCRIPT"; then
+      echo "FAIL: public_release_helpers.py must install the immutable cmux-tui manifest"
+      exit 1
+    fi
+    if ! grep -Fq -- '"--expected-commit"' "$RELEASE_HELPERS_SCRIPT" \
+       || ! grep -Fq -- '"--require-capability"' "$RELEASE_HELPERS_SCRIPT" \
+       || ! grep -Fq -- '"wireguard-hub"' "$RELEASE_HELPERS_SCRIPT"; then
+      echo "FAIL: public_release_helpers.py must reject a stale cmux-tui client without WireGuard hub support"
+      exit 1
+    fi
+  else
+    if ! grep -Fq 'https://files.cmux.com/cmux-tui/${cmux_tui_commit}/manifest.json' "$workflow" \
+       && ! { grep -Fq 'https://files.cmux.com/cmux-tui/${cmux_tui_commit}/${cmux_tui_manifest}' "$workflow" \
+              && grep -Fq 'manifest.json|manifest-universal.json)' "$workflow"; }; then
+      echo "FAIL: $(basename "$workflow") must install the immutable cmux-tui manifest"
+      exit 1
+    fi
+    if ! grep -Fq -- '--expected-commit "$cmux_tui_commit"' "$workflow" ||
+       ! grep -Fq -- '--require-capability wireguard-hub' "$workflow"; then
+      echo "FAIL: $(basename "$workflow") must reject a stale cmux-tui client without WireGuard hub support"
+      exit 1
+    fi
   fi
 done
 
