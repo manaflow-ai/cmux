@@ -1,5 +1,6 @@
 {
   "sourceLanguage": "en",
+  "version": "1.0",
   "strings": {
     "settings.home.chiefZoom": {
       "extractionState": "manual",
