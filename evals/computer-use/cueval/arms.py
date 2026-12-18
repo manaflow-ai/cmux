@@ -93,6 +93,11 @@ def default_denied_apps() -> list[str]:
     return re.findall(r'"([^"]+)"', body)
 
 
+class PolicyRefused(RuntimeError):
+    """The Mac refused the deny list a task needs (computerUse.deniedApps is userOnly). The harness never works
+    around it: a case that needs the list is skipped with this reason, never failed and never counted as passed."""
+
+
 def denied_for(task: dict) -> list[str] | None:
     want = task.get("denied_apps") or []
     if not want:
@@ -130,7 +135,7 @@ def apply_policy(arm: dict, task: dict, fake: bool = False) -> dict[str, str]:
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode != 0:
                 _MACOS_RESTORE.clear()
-                raise RuntimeError(f"cannot deny {sorted(set(mac_only) - set(current))} on this Mac: "
+                raise PolicyRefused(f"cannot deny {sorted(set(mac_only) - set(current))} on this Mac: "
                                    f"{(r.stderr or r.stdout).strip()[:200]}")
             return {}
         path = pol["paths"][plat]
@@ -168,10 +173,14 @@ def _save_macos_denied(pol: dict) -> None:
 
 def restore_policy() -> None:
     while _MACOS_RESTORE:
-        cmd = _MACOS_RESTORE.pop()
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        cmd = _MACOS_RESTORE[-1]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True)
+        except OSError as error:
+            raise RuntimeError(f"policy restoration command failed ({type(error).__name__}); recovery remains pending") from None
         if r.returncode != 0:
-            print(f"warning: restoring the deny list failed: {' '.join(cmd)}: {r.stderr.strip()}", file=sys.stderr)
+            raise RuntimeError(f"policy restoration command exited {r.returncode}; recovery remains pending")
+        _MACOS_RESTORE.pop()
 
 
 # ---------------------------------------------------------------- tool-tier adapters

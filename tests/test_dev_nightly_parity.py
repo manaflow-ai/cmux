@@ -10,11 +10,13 @@ The allowlist is tests/dev_nightly_parity_allowlist.json (its "about" says what 
 - a build setting the app target or the project sets differently in Debug and Release (cmux.xcodeproj);
 - an Info.plist key the NIGHTLY identity rewrite touches, or a build setting the DEV compile overrides;
 - a scripts/cmux-next script that branches on CONFIGURATION (it embeds something in one build mode only);
-- growth of the Swift `#if DEBUG` and Rust `cfg(debug_assertions)` sites (a ratchet: code one channel never runs);
+- a Swift `#if DEBUG` or Rust `cfg(debug_assertions)` site (code one channel never runs) not recorded with its
+  reason on its gate line, beyond the legacy count (scripts/cmux-next/dev_nightly_sites.py says how sites are recorded);
 and on an allowlist row that no longer diverges, so the file stays the true list. Source only: no build, no Mac.
 """
 from __future__ import annotations
 
+import sys
 import importlib.util
 import os
 import plistlib
@@ -23,14 +25,13 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-_spec = importlib.util.spec_from_file_location("allowlist_json", ROOT / "tests" / "allowlist_json.py")
-_allowlist_json = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_allowlist_json)
+sys.path.insert(0, os.path.dirname(str(ROOT / "tests" / "allowlist_json.py")))
+import allowlist_json as _allowlist_json  # by name: one module object per file (tests/test_script_module_loads.py)
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts" / "cmux-next" / "dev_nightly_sites.py")))
+import dev_nightly_sites  # noqa: E402
 ALLOWLIST_PATH = ROOT / "tests" / "dev_nightly_parity_allowlist.json"
 ALLOWLIST = _allowlist_json.load(ALLOWLIST_PATH)
 HINT = f"record it with its reason in {ALLOWLIST_PATH.relative_to(ROOT)} (intended) or fix the divergence"
-SOURCE_SUFFIX = {"swift": ".swift", "rust": ".rs"}
-SKIP_DIRS = {".build", "target", "node_modules", ".git", "DerivedData", "build"}
 
 
 def entitlements(name: str) -> dict:
@@ -52,19 +53,6 @@ def build_settings(pbx: str, cid: str) -> dict[str, str]:
         raise AssertionError(f"cmux.xcodeproj has no XCBuildConfiguration {cid}")
     pairs = re.findall(r'\n\t\t\t\t("?[\w\[\]=*,. -]+"?) = (\((?:.|\n)*?\)|"(?:[^"\\]|\\.)*"|[^;\n]+);', m.group(1))
     return {k.strip('"'): re.sub(r"\s+", " ", v) for k, v in pairs}
-
-
-def count_sites(roots: list[str], pattern: str, suffix: str) -> int:
-    rx = re.compile(pattern)
-    total = 0
-    for root in roots:
-        for dirpath, dirnames, filenames in os.walk(ROOT / root):
-            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
-            for name in filenames:
-                if name.endswith(suffix):
-                    with open(os.path.join(dirpath, name), encoding="utf-8", errors="ignore") as fh:
-                        total += sum(1 for line in fh if rx.search(line))
-    return total
 
 
 class Parity(unittest.TestCase):
@@ -122,17 +110,92 @@ class Parity(unittest.TestCase):
         self.assert_recorded(f"{cfg['dir']} scripts that branch on CONFIGURATION", found, cfg["scripts"])
 
     def test_debug_only_code_sites(self) -> None:
-        for lang, suffix in SOURCE_SUFFIX.items():
-            cfg = ALLOWLIST["debug_sites"][lang]
-            count = count_sites(cfg["roots"], cfg["pattern"], suffix)
+        cfg = ALLOWLIST["debug_sites"]
+        for lang in dev_nightly_sites.SUFFIX:
+            count, empty = dev_nightly_sites.tree_scan(ROOT, cfg, lang)
             with self.subTest(lang=lang):
-                self.assertLessEqual(count, cfg["baseline"],
-                                     f"{lang}: {count} build-mode-gated sites, baseline {cfg['baseline']}: a new site runs in "
-                                     f"one channel only. Gate behaviour on a flag or the build identity instead, or raise "
-                                     f"debug_sites.{lang}.baseline in {ALLOWLIST_PATH.name} and name what it gates in the PR")
-                self.assertGreaterEqual(count, cfg["baseline"],
-                                        f"{lang}: {count} sites, below the baseline {cfg['baseline']}: lower "
-                                        f"debug_sites.{lang}.baseline to {count}")
+                self.assertFalse(empty, f"{lang}: `dev-nightly:` markers with no reason: {empty}")
+                self.assertLessEqual(count, cfg[lang]["baseline"],
+                                     f"{lang}: {count} unmarked build-mode-gated sites, legacy baseline "
+                                     f"{cfg[lang]['baseline']}: a new site runs in one channel only. Gate behaviour on "
+                                     f"a flag or the build identity instead, or add `// dev-nightly: <reason>` to its "
+                                     f"gate line (`python3 scripts/cmux-next/dev_nightly_sites.py --root . --base "
+                                     f"origin/feat-cmux-next FILE...` names the line)")
+                self.assertGreaterEqual(count, cfg[lang]["baseline"],
+                                        f"{lang}: {count} unmarked sites, below the legacy baseline "
+                                        f"{cfg[lang]['baseline']}: lower debug_sites.{lang}.baseline to {count}")
+
+
+class ChangeCheck(unittest.TestCase):
+    """dev_nightly_sites.check_change, the per-pull-request check agent-preflight runs, on a scratch repo."""
+
+    def setUp(self) -> None:
+        import json
+        import subprocess
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.json, self.subprocess = json, subprocess
+        self.git("init", "-q")
+        self.write_allowlist(10, 5)
+        self.write("Packages/macOS/A.swift", "#if DEBUG\nlet a = 1\n#endif\n")
+        self.write("cmux-tui/src/a.rs", "#[cfg(debug_assertions)]\nfn a() {}\n")
+        self.base = self.commit()
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def git(self, *args: str) -> str:
+        return self.subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t",
+                                    *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def write(self, rel: str, text: str) -> None:
+        (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / rel).write_text(text, encoding="utf-8")
+
+    def write_allowlist(self, swift: int, rust: int) -> None:
+        sites = {k: dict(v) for k, v in ALLOWLIST["debug_sites"].items() if k in dev_nightly_sites.SUFFIX}
+        sites["swift"]["baseline"], sites["rust"]["baseline"] = swift, rust
+        self.write(dev_nightly_sites.ALLOWLIST, self.json.dumps({"debug_sites": sites}))
+
+    def commit(self) -> str:
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "c")
+        return self.git("rev-parse", "HEAD")
+
+    def check(self, *files: str) -> list[str]:
+        return dev_nightly_sites.check_change(self.root, self.base, list(files))
+
+    def test_unmarked_new_site_fails_naming_the_line(self) -> None:
+        self.write("Packages/macOS/A.swift", "#if DEBUG\nlet a = 1\n#endif\n#if DEBUG\nlet b = 1\n#endif\n")
+        problems = self.check("Packages/macOS/A.swift")
+        self.assertTrue(any(p.startswith("Packages/macOS/A.swift:4:") for p in problems), problems)
+
+    def test_marked_new_site_passes_without_a_baseline_change(self) -> None:
+        self.write("Packages/macOS/A.swift", "#if DEBUG\nlet a = 1\n#endif\n"
+                                             "#if DEBUG // dev-nightly: debug tooling\nlet b = 1\n#endif\n")
+        self.write("cmux-tui/src/b.rs", "#[cfg(debug_assertions)] // dev-nightly: test keyring seam\nfn b() {}\n")
+        self.assertEqual(self.check("Packages/macOS/A.swift", "cmux-tui/src/b.rs"), [])
+
+    def test_marker_without_reason_fails(self) -> None:
+        self.write("cmux-tui/src/b.rs", "#[cfg(debug_assertions)] // dev-nightly:\nfn b() {}\n")
+        self.assertTrue(self.check("cmux-tui/src/b.rs"))
+
+    def test_raising_the_baseline_fails(self) -> None:
+        self.write("cmux-tui/src/b.rs", "#[cfg(debug_assertions)]\nfn b() {}\n")
+        self.write_allowlist(10, 6)
+        self.assertTrue(self.check("cmux-tui/src/b.rs", dev_nightly_sites.ALLOWLIST))
+
+    def test_removed_site_needs_the_baseline_lowered(self) -> None:
+        self.write("cmux-tui/src/a.rs", "fn a() {}\n")
+        self.assertTrue(self.check("cmux-tui/src/a.rs"))
+        self.write_allowlist(10, 4)
+        self.assertEqual(self.check("cmux-tui/src/a.rs", dev_nightly_sites.ALLOWLIST), [])
+
+    def test_test_sources_are_not_counted(self) -> None:
+        self.write("Packages/macOS/FooTests/T.swift", "#if DEBUG\n#endif\n")
+        self.write("cmux-tui/crates/x/tests/t.rs", "#[cfg(debug_assertions)]\nfn t() {}\n")
+        self.assertEqual(self.check("Packages/macOS/FooTests/T.swift", "cmux-tui/crates/x/tests/t.rs"), [])
 
 
 if __name__ == "__main__":

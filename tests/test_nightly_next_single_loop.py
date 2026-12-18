@@ -53,25 +53,25 @@ else:
     steps = retry.get("steps", [])
     mint_index = next((i for i, step in enumerate(steps) if step.get("id") == "retry-gh-app-token"), None)
     if mint_index is None:
-        failures.append("retry-nightly-next must mint a release App token before dispatching")
+        failures.append("retry-nightly-next must mint a cmux bot App token before dispatching")
     else:
         mint = steps[mint_index]
         if mint.get("uses") != "actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1":
-            failures.append("retry-nightly-next must use the pinned release App token action")
+            failures.append("retry-nightly-next must use the pinned App token action")
         token_permissions = mint.get("with") or {}
         if token_permissions.get("permission-actions") != "write":
-            failures.append("retry-nightly-next's release App token needs actions: write")
+            failures.append("retry-nightly-next's cmux bot App token needs actions: write")
         if token_permissions.get("permission-contents") != "read":
-            failures.append("retry-nightly-next's release App token needs contents: read")
+            failures.append("retry-nightly-next's cmux bot App token needs contents: read")
     install_index = next((i for i, step in enumerate(steps) if "gh_app_token.sh --install" in str(step.get("run", ""))), None)
     if install_index is None:
-        failures.append("retry-nightly-next must install the release App gh wrapper")
+        failures.append("retry-nightly-next must install the App gh wrapper")
     elif mint_index is not None and install_index <= mint_index:
-        failures.append("retry-nightly-next must install the release App gh wrapper after minting it")
+        failures.append("retry-nightly-next must install the App gh wrapper after minting it")
     else:
         install_env = steps[install_index].get("env") or {}
         if "steps.retry-gh-app-token.outputs.token" not in str(install_env.get("GH_APP_TOKEN", "")):
-            failures.append("retry-nightly-next must pass the minted release App token to the gh wrapper")
+            failures.append("retry-nightly-next must pass the minted App token to the gh wrapper")
         if install_env.get("GH_FALLBACK_TOKEN") != "${{ github.token }}":
             failures.append("retry-nightly-next must keep github.token as the gh wrapper fallback")
     body = "\n".join(str(step.get("run", "")) for step in retry.get("steps", []))
@@ -217,7 +217,8 @@ if "resumeOutsideLoop" not in decide or "if (resumeOutsideLoop) shouldBuild = fa
 if "LOOP_RETRY" not in decide:
     failures.append("decide must validate nightly_next_loop_retry")
 
-if failures:
-    print("FAIL: nightly-next single loop\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly-next single loop")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly-next single loop\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: nightly-next single loop")

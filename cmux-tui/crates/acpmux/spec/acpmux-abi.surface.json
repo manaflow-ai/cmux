@@ -724,6 +724,10 @@
         "ty": "object",
         "nullable": true
       },
+      "/session/createdBy/by": {
+        "ty": "string",
+        "nullable": true
+      },
       "/session/createdBy/kind": {
         "ty": "untagged_union|literal",
         "values": [
@@ -733,6 +737,10 @@
         ]
       },
       "/session/createdBy/session": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/session/createdBy/via": {
         "ty": "string",
         "nullable": true
       },
@@ -2036,6 +2044,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -2360,6 +2371,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -2691,6 +2705,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -3012,6 +3029,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -3340,6 +3360,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -3658,6 +3681,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -4004,6 +4030,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -4327,6 +4356,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -4645,6 +4677,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -4973,6 +5008,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -5299,6 +5337,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -5620,6 +5661,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -5957,6 +6001,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -6286,6 +6333,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -6613,6 +6663,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -6950,6 +7003,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -7271,6 +7327,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -7618,6 +7677,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -8015,6 +8077,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -8418,6 +8483,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -8736,6 +8804,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -9092,6 +9163,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -9466,6 +9540,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -10196,6 +10273,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -10570,6 +10650,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -10891,6 +10974,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -11452,6 +11538,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -11835,6 +11924,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -12153,6 +12245,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -12487,6 +12582,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -12808,6 +12906,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -13137,6 +13238,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -13481,6 +13585,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -13864,6 +13971,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -14187,6 +14297,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -14508,6 +14621,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -15005,6 +15121,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -15359,6 +15478,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -15969,6 +16091,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -16316,6 +16441,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -16654,6 +16782,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -16980,6 +17111,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -17301,6 +17435,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -17633,6 +17770,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -18036,6 +18176,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -18366,6 +18509,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -18707,6 +18853,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -19349,6 +19498,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -19715,6 +19867,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -20041,6 +20196,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -20230,10 +20388,19 @@
       "/limit": {
         "ty": "json"
       },
+      "/order": {
+        "ty": "json"
+      },
       "/recent": {
         "ty": "json"
       },
       "/sessionId": {
+        "ty": "json"
+      },
+      "/state": {
+        "ty": "json"
+      },
+      "/summary": {
         "ty": "json"
       }
     },
@@ -20374,6 +20541,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -20717,6 +20887,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -21037,6 +21210,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -21352,6 +21528,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -21676,6 +21855,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -22007,6 +22189,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -22336,6 +22521,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -22657,6 +22845,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -22994,6 +23185,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -23315,6 +23509,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -23712,6 +23909,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -23899,6 +24099,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/remote.circuit": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/remote.pipe": {
       "/*untyped*": {
         "ty": "json",
@@ -24060,6 +24266,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -24454,6 +24663,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -24844,6 +25056,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -25382,6 +25597,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -25726,6 +25944,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -26047,6 +26268,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -26375,6 +26599,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -26696,6 +26923,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -27021,6 +27251,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -27339,6 +27572,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -27662,6 +27898,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -27999,6 +28238,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -28334,6 +28576,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -28657,6 +28902,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -28851,6 +29099,9 @@
       },
       "/sessionId": {
         "ty": "json"
+      },
+      "/toolUseId": {
+        "ty": "json"
       }
     },
     "request:_acpmux/subagents": {
@@ -28990,6 +29241,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -29325,6 +29579,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -29976,6 +30233,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -30306,6 +30566,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -30674,6 +30937,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -31119,6 +31385,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -31486,6 +31755,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -31730,6 +32002,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/workspace_roster": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/worktree/clean": {
       "/*untyped*": {
         "ty": "json",
@@ -31930,6 +32208,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -32258,6 +32539,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -32469,6 +32753,60 @@
         "nullable": true
       }
     },
+    "request:api.describe": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:api.list": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:api.llms": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:artifact/create": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:artifact/delete": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:artifact/export": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:artifact/get": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:artifact/list": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:artifact/update": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:authenticate": {
       "/*untyped*": {
         "ty": "json",
@@ -32636,6 +32974,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -32968,6 +33309,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -33320,6 +33664,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -33644,6 +33991,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -33978,6 +34328,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -34304,6 +34657,9 @@
       "/_meta/acpmux/interrupt": {
         "ty": "json"
       },
+      "/_meta/acpmux/linkWaitMs": {
+        "ty": "json"
+      },
       "/_meta/acpmux/localAppToken": {
         "ty": "json"
       },
@@ -34625,6 +34981,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/interrupt": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/linkWaitMs": {
         "ty": "json"
       },
       "/_meta/acpmux/localAppToken": {
@@ -35298,6 +35657,10 @@
         "ty": "object",
         "nullable": true
       },
+      "/data/session/createdBy/by": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/session/createdBy/kind": {
         "ty": "untagged_union|literal",
         "values": [
@@ -35307,6 +35670,10 @@
         ]
       },
       "/data/session/createdBy/session": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/data/session/createdBy/via": {
         "ty": "string",
         "nullable": true
       },
@@ -38735,6 +39102,10 @@
         "ty": "object",
         "nullable": true
       },
+      "/data/createdBy/by": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/createdBy/kind": {
         "ty": "untagged_union|literal",
         "values": [
@@ -38744,6 +39115,10 @@
         ]
       },
       "/data/createdBy/session": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/data/createdBy/via": {
         "ty": "string",
         "nullable": true
       },
@@ -40072,6 +40447,12 @@
         "nullable": true
       }
     },
+    "response:_acpmux/remote.circuit": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "response:_acpmux/remote.pipe": {
       "/data/*untyped*": {
         "ty": "json",
@@ -40632,6 +41013,10 @@
         "ty": "object",
         "nullable": true
       },
+      "/data/sessions/*/createdBy/by": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/sessions/*/createdBy/kind": {
         "ty": "untagged_union|literal",
         "values": [
@@ -40641,6 +41026,10 @@
         ]
       },
       "/data/sessions/*/createdBy/session": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/data/sessions/*/createdBy/via": {
         "ty": "string",
         "nullable": true
       },
@@ -42684,6 +43073,10 @@
         "ty": "object",
         "nullable": true
       },
+      "/data/sessions/*/createdBy/by": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/sessions/*/createdBy/kind": {
         "ty": "untagged_union|literal",
         "values": [
@@ -42693,6 +43086,10 @@
         ]
       },
       "/data/sessions/*/createdBy/session": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/data/sessions/*/createdBy/via": {
         "ty": "string",
         "nullable": true
       },
@@ -43841,6 +44238,12 @@
         "nullable": true
       }
     },
+    "response:_acpmux/workspace_roster": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "response:_acpmux/worktree/clean": {
       "/data/*untyped*": {
         "ty": "json",
@@ -43890,6 +44293,60 @@
       }
     },
     "response:agent/credentials.update": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:api.describe": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:api.list": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:api.llms": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:artifact/create": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:artifact/delete": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:artifact/export": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:artifact/get": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:artifact/list": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:artifact/update": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true

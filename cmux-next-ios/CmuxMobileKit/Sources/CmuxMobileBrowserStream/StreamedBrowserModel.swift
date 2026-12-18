@@ -112,6 +112,12 @@ public final class StreamedBrowserModel: BrowserTabState {
     public private(set) var meter = Meter()
     /// The last shown picture for the grid card.
     public private(set) var snapshot: CGImageBox?
+    /// Hears each picture this page's own stream gives its card (`takeSnapshot`): the directory
+    /// keeps it on disk for the card after a relaunch.
+    @ObservationIgnored var snapshotTaken: (@MainActor (CGImageBox) -> Void)?
+    /// Called as this page starts to open its stream: a card capture in flight ends at once, so
+    /// the page the person opens never waits behind it for a browser host on the Mac.
+    @ObservationIgnored var willOpen: (@MainActor () -> Void)?
     /// The page's own background: one steady color for everything around the picture (the screen
     /// above it under the toolbar and status bar, below and beside it, the toolbar's own light or
     /// dark). The Mac reads it from the page (`rb.page` `background`: `<html>`'s background, else
@@ -237,11 +243,24 @@ public final class StreamedBrowserModel: BrowserTabState {
     @ObservationIgnored var watchdogTick: @Sendable () async throws -> Void = {
         try await ContinuousClock().sleep(for: .seconds(1))
     }
+    /// What this stream last said of its host (`host.heard`); nil: nothing yet, or an older Mac.
+    /// Kept beside the watchdog, which starts over each time the page is shown.
+    @ObservationIgnored private var hostLive: Bool?
     /// The stream is being opened again after a stall: the page says so.
     @ObservationIgnored private var reconnecting = false
-    /// Reconnects after a stall since the page last stayed live a while: after
-    /// ``maxStallReconnects`` the page waits for Reopen instead of cycling.
+    /// A link came up while this stream was open or opening (``linkCameUp()``); forgotten
+    /// when a stream opens after it.
+    @ObservationIgnored private var newerLinkUp = false
+    /// Reconnects after a stall that brought no picture back: after
+    /// ``maxStallReconnects`` in a row the page waits for Reopen instead of cycling.
+    /// A reconnect that drew again worked, so it is forgotten at its first picture:
+    /// what stalled was the link (the Mac unreachable for a while), not the page
+    /// (2026-12-13: four 20 s stalls 12 s apart ended a page that came back each time).
     @ObservationIgnored private var stallReconnects = 0
+    /// The last reconnect followed a stall (not the Mac ending the stream, `eof`): its first
+    /// picture forgives the count. A browser host that draws once and exits each time it is
+    /// started is still held to ``maxStallReconnects``, forgiven only by ``forgiveAfter`` of picture.
+    @ObservationIgnored private var pictureForgivesStalls = false
     static let maxStallReconnects = 3
     static var reconnectingText: String { String(localized: "Reconnecting browser…") }
     /// A Back or Forward sent and not yet committed on the Mac (finding 5 of
@@ -323,7 +342,10 @@ public final class StreamedBrowserModel: BrowserTabState {
     /// Connects when there is no stream (first layout, a new link).
     public func connect() {
         guard connection == nil, !connecting, screen != nil else { return }
+        willOpen?()
+        everOpened = true
         connecting = true
+        newerLinkUp = false
         canReopen = false
         quality.requested(at: latency.now())
         phase = reconnecting ? .waiting(Self.reconnectingText) : .connecting
@@ -376,6 +398,13 @@ public final class StreamedBrowserModel: BrowserTabState {
     /// a new link (``StreamedBrowserDirectory/linkChanged()``).
     public var isShown: Bool { visible && screen != nil }
 
+    /// This page opened a stream since the app launched: its card is that page as the person
+    /// left it, never a capture.
+    @ObservationIgnored private(set) var everOpened = false
+
+    /// The size the page was last laid out at (nil: never laid out).
+    var pageScreen: RemoteBrowserWire.Screen? { screen }
+
     /// Tells the Mac again that this tab is shown (another tab's stream
     /// opened, and an open takes the lane).
     func reassertShown() {
@@ -408,6 +437,15 @@ public final class StreamedBrowserModel: BrowserTabState {
         if connection == nil { connect() }
     }
 
+    /// A new link is up (``StreamedBrowserDirectory/linkChanged(macID:)``): a dropped stream
+    /// comes back. A stream still open rides the link before this one, which closes it a
+    /// moment later (a redial that won over the link kept beside it comes up first): the
+    /// page then opens on this link (``closed(code:reason:from:)``) and does not wait for the
+    /// next one.
+    func linkCameUp() {
+        if connection == nil, !connecting { connect() } else { newerLinkUp = true }
+    }
+
     /// The person asked for the page again (after the Mac stopped it or
     /// another viewer took it).
     public func reopen() {
@@ -434,6 +472,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         self.connection = connection
         if !visible { connection.setVisible(false) }
         welcomed = false
+        hostLive = nil
         let decoder = decoder
         decoder.requestKeyframe = { [weak connection, weak self] in
             connection?.requestKeyframe()
@@ -481,6 +520,11 @@ public final class StreamedBrowserModel: BrowserTabState {
                 if !visible { openedHidden?() }
                 resumeFind()
             }
+        case "host.heard":
+            // The library: the Mac's browser host is talking, or went silent (the stall watchdog).
+            guard let live = json["live"] as? Bool else { return }
+            hostLive = live
+            watchdog.hostHeard(live, at: .now)
         case "refused", "ended":
             phase = .waiting(json["reason"] as? String ?? "The Mac ended the page")
         case "rb.text_input":
@@ -539,13 +583,15 @@ public final class StreamedBrowserModel: BrowserTabState {
         dropPageUI()
         liveSince = nil
         decoder.reset()
+        noRate()
         updateWatch()
         log.info("browser \(self.tab, privacy: .public) closed: \(code, privacy: .public) \(reason, privacy: .public)")
+        defer { newerLinkUp = false }
         switch Self.afterClose(code: code, shown: visible, autoReopens: autoReopens) {
         case .reconnect:
             // The library's watchdog: the page stopped answering input, or the
             // channel stopped moving. A new stream, and the page says so.
-            reconnectAfterStall()
+            reconnectAfterStall(ended: code == "eof")
         case .reopen:
             // The Mac stopped this page to make room (its host limit): a shown
             // page opens again at once, never a frozen frame.
@@ -561,7 +607,10 @@ public final class StreamedBrowserModel: BrowserTabState {
                 ? String(localized: "This page is open on another device.")
                 : String(localized: "Your Mac stopped this page."))
         case .waitForLink:
-            phase = .waiting(code == "unavailable" || code == "forbidden" ? reason : LinkError.reconnectingLine())
+            let refused = code == "unavailable" || code == "forbidden"
+            phase = .waiting(refused ? reason : LinkError.reconnectingLine())
+            // Its link went, and the next one is already up: nothing else will say so.
+            if newerLinkUp, !refused, visible { connect() }
         }
     }
 
@@ -600,6 +649,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         // A Mac from before `background` that has not said the page loaded yet (a page that keeps
         // loading): read the first picture, so the page is not on black until it finishes.
         if pageSeen, !macReportsBackground, topColor == nil, !sampleAsked { askForSample() }
+        if reconnecting, pictureForgivesStalls { stallReconnects = 0 }
         reconnecting = false
         watchdog.pictureShown(at: .now)
         let instant = ContinuousClock.now
@@ -785,6 +835,12 @@ public final class StreamedBrowserModel: BrowserTabState {
 
     public func navigate(to text: String) {
         guard let target = Self.url(for: text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+        navigate(to: target)
+    }
+
+    /// Sends the Mac's tab to `target` exactly (an address the phone's own page was at), with no
+    /// address-bar reading of it as typed text.
+    public func navigate(to target: URL) {
         notice = nil
         navigating = (target, url)
         url = target
@@ -817,6 +873,27 @@ public final class StreamedBrowserModel: BrowserTabState {
         if snapshot == nil { snapshot = still }
     }
 
+    /// A picture of the tab's page taken without opening it (a card capture) and the page's
+    /// background: the card shows them unless the page opened its own stream, whose pictures are
+    /// the page as the person left it.
+    func adopt(snapshot still: CGImageBox, background: RemoteBrowserColor?) {
+        guard !everOpened else { return }
+        snapshot = still
+        if let background { setTopColor(background.cgColor) }
+    }
+
+    /// The background of a picture read from disk, until the page's own arrives.
+    func seed(background: RemoteBrowserColor?) {
+        if topColor == nil, let background { setTopColor(background.cgColor) }
+    }
+
+    /// The page's background as `#rrggbb`, for the picture kept on disk.
+    var topColorHex: String? {
+        guard let rgb = topColor?.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)?.components,
+              rgb.count >= 3 else { return nil }
+        return String(format: "#%02x%02x%02x", Int((rgb[0] * 255).rounded()), Int((rgb[1] * 255).rounded()), Int((rgb[2] * 255).rounded()))
+    }
+
     /// The tab's frozen frame (its card) stays over the page: it has one, the
     /// page has drawn nothing of its own yet, and the page is opening. A page
     /// waiting on the Mac or the person (Reopen, unavailable) shows its status.
@@ -836,7 +913,11 @@ public final class StreamedBrowserModel: BrowserTabState {
     public func takeSnapshot() {
         decoder.lastPicture { [weak self] pixels in
             guard let pixels, let image = CGImageBox(pixels) else { return }
-            Task { @MainActor in self?.snapshot = image }
+            Task { @MainActor in
+                guard let self else { return }
+                self.snapshot = image
+                self.snapshotTaken?(image)
+            }
         }
     }
 
@@ -1047,6 +1128,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         } else if !watchdog.watching {
             watchdogTask?.cancel()
             watchdog.start(at: .now)
+            if let hostLive { watchdog.hostHeard(hostLive, at: .now) }
             let tick = watchdogTick
             // task-owner: the model's watchdog; cancelled when the page stops being watched
             watchdogTask = Task { [weak self] in
@@ -1076,7 +1158,20 @@ public final class StreamedBrowserModel: BrowserTabState {
         }
     }
 
-    private func reconnectAfterStall() {
+    /// The stream ended: the overlay's rates were the last second it drew, not now.
+    /// The picture's size and frame count stay (the held frame is still that picture).
+    private func noRate() {
+        samples = []
+        guard meter.fps != 0 || meter.kbps != 0 || meter.latencyMillis != nil else { return }
+        meter.fps = 0
+        meter.kbps = 0
+        meter.latencyMillis = nil
+    }
+
+    /// `ended`: the Mac ended the stream (`eof`) instead of the stream going quiet.
+    private func reconnectAfterStall(ended: Bool = false) {
+        noRate()
+        pictureForgivesStalls = !ended
         guard stallReconnects < Self.maxStallReconnects else {
             close()
             welcomed = false
@@ -1176,6 +1271,8 @@ final class Sink: BrowserStreamSink, @unchecked Sendable {
 /// A decoded picture as a `CGImage` (grid cards).
 public final class CGImageBox: @unchecked Sendable, Equatable {
     public let image: CGImage
+
+    public init(image: CGImage) { self.image = image }
 
     init?(_ pixels: CVPixelBuffer) {
         var image: CGImage?

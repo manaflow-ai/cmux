@@ -15,6 +15,9 @@
 //   node scripts/pages/gen-strings.mjs --if-stale     # only pages whose inputs are newer (test preload)
 //   node scripts/pages/gen-strings.mjs --check        # fail when a written table differs
 //   node scripts/pages/gen-strings.mjs settings       # only the named pages
+// What it reads outside webviews/, which the web bundle key hashes and the publish job checks out
+// (scripts/cmux-next/web-bundle-key.py build_generators):
+// web-bundle-inputs: schemas/settings :(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -214,7 +217,7 @@ export const PAGES = {
       // Settings > Accounts' device sign-in and account list (logins done right).
       { file: "webviews/src/pages/shared/signIn/Localizable.xcstrings" },
       {
-        // Connect Claude's one click and its progress line, the chat's connect card's own words.
+        // Share the chat connect card with Settings.
         file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
         keys: (all) => all.filter((key) => key.startsWith("connect.")),
       },

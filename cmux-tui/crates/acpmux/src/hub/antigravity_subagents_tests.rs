@@ -1,0 +1,545 @@
+use super::*;
+use std::io::Write;
+
+const PARENT_CID: &str = "f7e3c3e6-c5ce-40f0-99b6-916dd8839f1d";
+const CHILD_CID: &str = "7d937ffe-46a3-4a30-a067-e04b3951b29d";
+const CALL_ID: &str = "call_agy_tail_1";
+
+fn agy_hub(home: &std::path::Path) -> Result<Arc<Hub>, Box<dyn std::error::Error>> {
+    let cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {"antigravity": {"kind": "acp", "argv": ["agy", "acp"]}},
+        "defaultHarness": "antigravity",
+        "store": {"mode": "memory"}
+    }))?;
+    let store = crate::store::open(&cfg.store, home)?;
+    let meta: crate::store::SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA,
+        "id": "chat-agy",
+        "name": "chat-agy",
+        "harness": "antigravity",
+        "family": "antigravity",
+        "cwd": home,
+        "status": "idle",
+        "createdAt": 1,
+        "updatedAt": 1,
+        "agentSessionId": PARENT_CID
+    }))?;
+    store.save(&meta)?;
+    let hub = Hub::new(cfg, store);
+    let mut homes = hub.harness_homes();
+    homes.antigravity = home.to_path_buf();
+    hub.set_harness_homes(homes);
+    Ok(hub)
+}
+
+#[tokio::test]
+async fn poll_emits_live_progress_and_completion_from_child_transcript()
+-> Result<(), Box<dyn std::error::Error>> {
+    let home =
+        std::env::temp_dir().join(format!("acpmux-agy-subagent-tailer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let logs = home.join("brain").join(CHILD_CID).join(".system_generated/logs");
+    std::fs::create_dir_all(&logs)?;
+    let transcript = logs.join("transcript.jsonl");
+
+    let hub = agy_hub(&home)?;
+    let session = hub.resolve("chat-agy")?;
+
+    // Seed an Antigravity `invoke_subagent` completion with `conversationId`.
+    {
+        let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+        tree.set_own(Some(PARENT_CID));
+        let mut params = json!({
+            "sessionId": "chat-agy",
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": CALL_ID,
+                "name": "invoke_subagent",
+                "status": "completed",
+                "rawInput": {"Role": "Transcript Scout", "TypeName": "research", "Prompt": "Inspect logs"},
+                "content": [{
+                    "type": "content",
+                    "content": {
+                        "type": "text",
+                        "text": format!("Created the following subagent:\n{{\"conversationId\": \"{CHILD_CID}\"}}")
+                    }
+                }]
+            }
+        });
+        tree.annotate_live(&mut params, true);
+    }
+
+    // Write live running steps to the child transcript.
+    {
+        let mut f = std::fs::File::create(&transcript)?;
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "step_index": 0,
+                "type": "SYSTEM_MESSAGE",
+                "status": "DONE",
+                "created_at": "2026-12-16T07:28:21Z",
+                "content": "Inspect logs"
+            })
+        )?;
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-16T07:28:22Z",
+                "model": "gemini-4-neon-high",
+                "input_tokens": 500,
+                "cache_read_tokens": 0,
+                "output_tokens": 120,
+                "tool_calls": [
+                    {"name": "read_file", "args": {"Path": "\"/repo/src/subagents.rs\""}}
+                ]
+            })
+        )?;
+        f.flush()?;
+    }
+
+    let mut tails = HashMap::new();
+    let keep = hub.poll_antigravity_subagents(&session, &mut tails).await;
+    assert!(keep, "child is still running");
+
+    let mut events = Vec::new();
+    hub.store.scan("chat-agy", 0, &mut |e| {
+        events.push(e);
+        true
+    })?;
+    let progress = events
+        .iter()
+        .find(|e| e.kind == "subagent_progress")
+        .ok_or("expected subagent_progress record")?;
+    let sub = progress
+        .msg
+        .pointer("/params/_meta/acpmux/subagents/0")
+        .ok_or("expected annotated subagent progress")?;
+    assert_eq!(sub["id"], CALL_ID);
+    assert_eq!(sub["agentId"], CHILD_CID);
+    assert_eq!(sub["state"], "running");
+    assert_eq!(sub["tokens"], 620);
+    assert_eq!(sub["toolUses"], 1);
+    assert_eq!(sub["action"], "Read subagents.rs");
+    assert_eq!(sub["model"], "gemini-4-neon-high");
+
+    // Append completion (`send_message` to parent + final `PLANNER_RESPONSE`).
+    {
+        let mut f = std::fs::OpenOptions::new().append(true).open(&transcript)?;
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "step_index": 2,
+                "type": "GENERIC",
+                "status": "DONE",
+                "created_at": "2026-12-16T07:28:23Z",
+                "content": "ok"
+            })
+        )?;
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "step_index": 3,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-16T07:28:24Z",
+                "model": "gemini-4-neon-high",
+                "input_tokens": 300,
+                "cache_read_tokens": 400,
+                "output_tokens": 50,
+                "tool_calls": [
+                    {"name": "send_message", "args": {"Recipient": format!("\"{PARENT_CID}\""), "Message": "\"Found 2 gaps.\""}}
+                ]
+            })
+        )?;
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "step_index": 4,
+                "type": "GENERIC",
+                "status": "DONE",
+                "created_at": "2026-12-16T07:28:25Z",
+                "content": format!("Message sent to \"{PARENT_CID}\".")
+            })
+        )?;
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "step_index": 5,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-16T07:28:26Z",
+                "model": "gemini-4-neon-high",
+                "input_tokens": 50,
+                "cache_read_tokens": 500,
+                "output_tokens": 10,
+                "content": "Reported."
+            })
+        )?;
+        f.flush()?;
+    }
+
+    let keep = hub.poll_antigravity_subagents(&session, &mut tails).await;
+    assert!(!keep, "tailer stops once no Antigravity subagents remain running");
+
+    let mut events = Vec::new();
+    hub.store.scan("chat-agy", 0, &mut |e| {
+        events.push(e);
+        true
+    })?;
+    let ended = events
+        .iter()
+        .find(|e| e.kind == "subagent_state_update")
+        .ok_or("expected subagent_state_update record")?;
+    let sub = ended
+        .msg
+        .pointer("/params/_meta/acpmux/subagents/0")
+        .ok_or("expected annotated subagent completion")?;
+    assert_eq!(sub["id"], CALL_ID);
+    assert_eq!(sub["state"], "completed");
+    assert_eq!(sub["agentId"], CHILD_CID);
+    assert_eq!(sub["result"], "Found 2 gaps.");
+    assert_eq!(sub["lastMessage"], "Found 2 gaps.");
+    assert_eq!(sub["tokens"], 1930);
+
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
+
+#[test]
+fn classify_jsonl_distinguishes_running_completed_and_failed_subagents() {
+    let running_with_tools = concat!(
+        r#"{"step_index":1,"type":"USER_INPUT","status":"DONE"}"#,
+        "\n",
+        r#"{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":400,"output_tokens":120,"tool_calls":[{"name":"grep_search"}]}"#,
+        "\n",
+        r#"{"step_index":3,"type":"GENERIC","status":"RUNNING"}"#,
+        "\n"
+    );
+    assert_eq!(
+        classify_jsonl(running_with_tools),
+        ChildLifecycle::Running { tool_uses: 1, tokens: 520, action: Some("grep_search".into()) }
+    );
+
+    let completed = concat!(
+        r#"{"step_index":1,"type":"USER_INPUT","status":"DONE"}"#,
+        "\n",
+        r#"{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":500,"output_tokens":100,"tool_calls":[{"name":"read_file"}]}"#,
+        "\n",
+        r#"{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":600,"output_tokens":150,"created_at":"2026-12-16T06:00:00Z"}"#,
+        "\n"
+    );
+    assert_eq!(
+        classify_jsonl(completed),
+        ChildLifecycle::Completed { tool_uses: 1, tokens: 1350, ended_at: Some(1797400800000) }
+    );
+
+    let failed = concat!(
+        r#"{"step_index":1,"type":"USER_INPUT","status":"DONE"}"#,
+        "\n",
+        r#"{"step_index":2,"type":"ERROR_MESSAGE","status":"ERROR","error":"quota exceeded","created_at":"2026-12-16T06:01:00Z"}"#,
+        "\n"
+    );
+    assert_eq!(
+        classify_jsonl(failed),
+        ChildLifecycle::Failed {
+            error: Some("quota exceeded".into()),
+            ended_at: Some(1797400860000),
+        }
+    );
+}
+
+#[test]
+fn reconcile_antigravity_subagents_keeps_child_live_across_parent_turn_end_and_settles_on_done() {
+    let brain = tempfile::tempdir().unwrap();
+    let conv_id = "child-conv-reconcile-1";
+    let log_dir = brain.path().join(conv_id).join(".system_generated/logs");
+    std::fs::create_dir_all(&log_dir).unwrap();
+    let transcript = log_dir.join("transcript.jsonl");
+    std::fs::write(
+        &transcript,
+        concat!(
+            r#"{"step_index":1,"type":"USER_INPUT","status":"DONE"}"#,
+            "\n",
+            r#"{"step_index":2,"type":"PLANNER_RESPONSE","status":"RUNNING","tool_calls":[{"name":"read_file"}]}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+
+    // Point the test seam at our tempdir brain folder.
+    struct RestoreBrain(Option<PathBuf>);
+    impl Drop for RestoreBrain {
+        fn drop(&mut self) {
+            *AGY_BRAIN_FOR_TEST.lock().unwrap_or_else(|e| e.into_inner()) = self.0.take();
+        }
+    }
+    let _restore =
+        RestoreBrain(AGY_BRAIN_FOR_TEST.lock().unwrap().replace(brain.path().to_path_buf()));
+
+    let cfg = crate::config::Config::default();
+    let store = Box::new(crate::store::MemoryStore::default());
+    let hub = Hub::new(cfg, store);
+    let mut meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA,
+        "id": "agy-parent-lifecycle",
+        "name": "agy-parent-lifecycle",
+        "harness": "antigravity",
+        "cwd": "/tmp",
+        "status": "ready",
+        "createdAt": 1,
+        "updatedAt": 1,
+    }))
+    .unwrap();
+    meta.family = Some("antigravity".to_owned());
+    let session = hub.make_session(meta);
+    hub.save_meta(&session);
+
+    // Spawn child via `invoke_subagent` with `conversationId`.
+    let mut spawn_start = json!({
+        "sessionId": "agy-parent-conv",
+        "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_bg_1",
+            "name": "invoke_subagent",
+            "status": "in_progress",
+            "rawInput": {"Role": "Audit Worker", "TypeName": "research", "Prompt": "Audit"}
+        }
+    });
+    let mut spawn_done = json!({
+        "sessionId": "agy-parent-conv",
+        "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_bg_1",
+            "status": "completed",
+            "rawOutput": {"conversationId": conv_id}
+        }
+    });
+    {
+        let mut tree = session.subagents.lock().unwrap();
+        tree.annotate_live(&mut spawn_start, true);
+        tree.annotate_live(&mut spawn_done, true);
+    }
+
+    // Parent turn ends (`end_foreground_subagents`): child MUST remain live!
+    hub.end_foreground_subagents(&session);
+    assert!(hub.reconcile_antigravity_subagents(&session), "child is still running");
+    assert_eq!(session.subagents.lock().unwrap().running_now(false).len(), 1);
+
+    // Now the child completes its final planner step with no further tool calls.
+    std::fs::write(
+        &transcript,
+        concat!(
+            r#"{"step_index":1,"type":"USER_INPUT","status":"DONE"}"#,
+            "\n",
+            r#"{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-16T06:05:00Z"}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+
+    assert!(!hub.reconcile_antigravity_subagents(&session), "child settled");
+    assert!(session.subagents.lock().unwrap().running_now(false).is_empty());
+    let records = hub.events(&session.id, 0, 100).unwrap();
+    assert!(
+        records.iter().any(|r| r.kind == "subagent_state_update"
+            && r.msg.pointer("/params/update/subagentSessionId") == Some(&json!("call_bg_1"))
+            && r.msg.pointer("/params/update/state") == Some(&json!("completed"))
+            && r.msg.pointer("/params/update/reason") == Some(&json!("antigravity_transcript"))),
+        "expected settled subagent_state_update: {records:?}"
+    );
+}
+
+/// Reproduces real `agy acp` sessions where `invoke_subagent` `completed` omits `rawOutput` and
+/// `content`, multiple subagents launch in parallel, child tool calls stream under the parent
+/// `sessionId` with `<child_uuid>:call_*`, and `manage_subagents` (`kill`) targets one child by
+/// `conversationId`.
+#[tokio::test]
+async fn resolves_omitted_conversation_ids_routes_child_calls_emits_brief_and_handles_kill()
+-> Result<(), Box<dyn std::error::Error>> {
+    let home = tempfile::tempdir()?;
+    let brain = home.path().join("brain");
+    let child_a = "0212018e-7492-4995-b3ac-af130de144c4";
+    let child_b = "6264fa6d-fc46-4112-a782-75ea382e5fe5";
+    let prompt_a = "Audit why Claude sessions stay on Mac minis.";
+    let prompt_b = "Read latency.jsonl and rank Claude hooks by cost.";
+
+    let parent_lines = [
+        json!({
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "tool_calls": [
+                {"name": "invoke_subagent", "args": {"Role": "\"Fleet Placement Auditor\""}},
+                {"name": "invoke_subagent", "args": {"Role": "\"Hooks Auditor\""}}
+            ]
+        }),
+        json!({
+            "step_index": 2,
+            "type": "GENERIC",
+            "status": "DONE",
+            "content": format!("Created the following subagent:\n{{\"conversationId\":\"{child_a}\"}}")
+        }),
+        json!({
+            "step_index": 3,
+            "type": "GENERIC",
+            "status": "DONE",
+            "content": format!("Created the following subagent:\n{{\"conversationId\":\"{child_b}\"}}")
+        }),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n")
+        + "\n";
+
+    let child_line = |prompt: &str| {
+        format!(
+            "{}\n",
+            json!({
+                "step_index": 0,
+                "type": "SYSTEM_MESSAGE",
+                "status": "DONE",
+                "created_at": "2026-12-18T02:15:29Z",
+                "content": format!(
+                    "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-18T02:15:28Z sender={PARENT_CID} priority=MESSAGE_PRIORITY_HIGH content={prompt}\n</SYSTEM_MESSAGE>"
+                )
+            })
+        )
+    };
+
+    for (cid, body) in [
+        (PARENT_CID, parent_lines),
+        (child_a, child_line(prompt_a)),
+        (child_b, child_line(prompt_b)),
+    ] {
+        let dir = brain.join(cid).join(".system_generated/logs");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("transcript.jsonl"), body)?;
+    }
+
+    let hub = agy_hub(home.path())?;
+    let session = hub.resolve("chat-agy")?;
+
+    // Spawn both subagents via `invoke_subagent` with NO `rawOutput`/`content` on completion.
+    for (call_id, role, prompt) in
+        [("call_a", "Fleet Placement Auditor", prompt_a), ("call_b", "Hooks Auditor", prompt_b)]
+    {
+        let mut start = json!({
+            "sessionId": PARENT_CID,
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": call_id,
+                "name": "invoke_subagent",
+                "status": "in_progress",
+                "rawInput": {"Role": role, "TypeName": "research", "Prompt": prompt}
+            }
+        });
+        let brief = {
+            let mut tree = session.subagents.lock().unwrap();
+            tree.set_own(Some(PARENT_CID));
+            let brief = tree.take_antigravity_brief(&start["update"]);
+            tree.annotate_live(&mut start, true);
+            brief
+        };
+        let (brief_call, brief_text) = brief.ok_or("expected initial subagent brief")?;
+        assert_eq!(brief_call, call_id);
+        assert_eq!(brief_text, prompt);
+        hub.emit_antigravity_brief(&session, &brief_call, &brief_text);
+
+        let mut done = json!({
+            "sessionId": PARENT_CID,
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": call_id,
+                "name": "invoke_subagent",
+                "status": "completed",
+                "rawInput": {"Role": role, "TypeName": "research", "Prompt": prompt}
+            }
+        });
+        {
+            let mut tree = session.subagents.lock().unwrap();
+            hub.resolve_antigravity_before_annotate(&mut tree, Some(PARENT_CID), &done["update"]);
+            tree.annotate_live(&mut done, true);
+        }
+        assert_eq!(
+            done.pointer("/_meta/acpmux/subagents/0/background"),
+            Some(&json!(true)),
+            "resolved invoke_subagent must be marked background: {done}"
+        );
+    }
+
+    // Both children are bound to their exact respective conversationIds, never swapped.
+    {
+        let tree = session.subagents.lock().unwrap();
+        assert_eq!(
+            tree.antigravity_conversation_for(None, Some("call_a")),
+            Some(child_a.to_owned())
+        );
+        assert_eq!(
+            tree.antigravity_conversation_for(None, Some("call_b")),
+            Some(child_b.to_owned())
+        );
+    }
+
+    // Child B's streamed tool call routes directly to `call_b` (not parent).
+    let mut child_tool = json!({
+        "sessionId": PARENT_CID,
+        "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": format!("{child_b}:call_read_latency"),
+            "name": "read_file",
+            "kind": "read",
+            "status": "pending",
+            "title": "Read latency.jsonl"
+        }
+    });
+    let owner = {
+        let mut tree = session.subagents.lock().unwrap();
+        tree.annotate_live(&mut child_tool, true)
+    };
+    assert_eq!(owner.as_deref(), Some("call_b"));
+    assert_eq!(child_tool.pointer("/_meta/acpmux/subagent"), Some(&json!("call_b")));
+
+    // `manage_subagents(kill)` for Child A immediately transitions `call_a` to `cancelled`.
+    let mut kill = json!({
+        "sessionId": PARENT_CID,
+        "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_kill_a",
+            "name": "manage_subagents",
+            "status": "completed",
+            "args": {"Action": "kill", "ConversationIds": [child_a]}
+        }
+    });
+    {
+        let mut tree = session.subagents.lock().unwrap();
+        hub.resolve_antigravity_before_annotate(&mut tree, Some(PARENT_CID), &kill["update"]);
+        tree.annotate_live(&mut kill, true);
+    }
+    assert_eq!(kill.pointer("/_meta/acpmux/subagents/0/id"), Some(&json!("call_a")));
+    assert_eq!(kill.pointer("/_meta/acpmux/subagents/0/state"), Some(&json!("cancelled")));
+
+    // Brief `user_message_chunk` records are stored with `_meta.acpmux.subagent` set.
+    let mut events = Vec::new();
+    hub.store.scan("chat-agy", 0, &mut |e| {
+        events.push(e);
+        true
+    })?;
+    assert!(
+        events.iter().any(|e| e.kind == "user_message_chunk"
+            && e.msg.pointer("/params/_meta/acpmux/subagent") == Some(&json!("call_a"))
+            && e.msg.pointer("/params/update/content/text") == Some(&json!(prompt_a))),
+        "expected subagent-scoped brief for call_a: {events:?}"
+    );
+    Ok(())
+}

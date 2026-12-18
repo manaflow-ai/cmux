@@ -1,4 +1,5 @@
-//! The compactor's model through acpmux (as mux/host/src/compactor.ts does):
+//! A configured Morph Ultra provider can answer text-only compactions
+//! directly (see `morph`). The other routes run through acpmux:
 //! the team subrouter serves Claude Code clients and answers raw Messages
 //! API calls with 429, so on the subrouter each node is built by the normal
 //! harness (claude-sr) in its own acpmux session, never by a request that
@@ -27,6 +28,8 @@
 //! purge, deletes its Claude Code transcript and logs its seconds and token
 //! use. At most COMPACTOR_SESSIONS sessions live at once across the main and fallback
 //! compactors (one `Slots` gate).
+
+mod morph;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io;
@@ -264,6 +267,8 @@ impl IdleTimer for ThreadTimer {
 /// and the fallback compactor. Each slot has its own working directory, so a
 /// node's Claude Code project directory holds only that node's transcript.
 pub struct Slots {
+    /// Routes the Chief switches between share the provider's quota.
+    budgets: morph::Budgets,
     state: Mutex<SlotState>,
     freed: Condvar,
     /// Whether the machine is over budget now (`machine_limits`): while it
@@ -272,8 +277,8 @@ pub struct Slots {
     over_budget: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
-/// Compactor sessions at work while the machine is over budget (load1 at
-/// least 2 x cores, or memory pressure): on 2026-12-07 a Chief on a 15-core
+/// Compactor sessions at work while the machine is over budget (CPUs at
+/// least 90% busy, or memory pressure): on 2026-12-07 a Chief on a 15-core
 /// Mac at load 66-370 ran up to 16 Claude Code compactor sessions at once;
 /// 90 of 244 nodes hit `CALL_TIMEOUT` (300 s) with no prompt sent, sessions
 /// took up to 139 s to start, and the Chief's own turns slowed with the
@@ -330,6 +335,12 @@ struct SlotState {
     warming: usize,
     /// Nodes blocked in `acquire`.
     waiting: usize,
+    queue: WaitQueue,
+}
+
+/// Both session slots and text requests prefer new chat work to imports.
+#[derive(Default)]
+struct WaitQueue {
     /// Tickets of the nodes waiting in `acquire`, oldest first: the chat's
     /// own nodes (foreground) and imported ones (background).
     queues: [std::collections::VecDeque<u64>; 2],
@@ -343,7 +354,14 @@ struct SlotState {
 /// imported node waits; the next goes to the import, so it never starves.
 const BACKGROUND_EVERY: usize = 4;
 
-impl SlotState {
+impl WaitQueue {
+    fn join(&mut self, q: usize) -> u64 {
+        let ticket = self.next_ticket;
+        self.next_ticket += 1;
+        self.queues[q].push_back(ticket);
+        ticket
+    }
+
     /// Whether ticket `t` of queue `q` (0 foreground, 1 background) is the
     /// one to take the next session: the oldest of its queue; foreground
     /// first, except every `BACKGROUND_EVERY`-th hand-out while a
@@ -415,6 +433,7 @@ impl Slots {
     ) -> Arc<Slots> {
         let jobs = jobs.max(1);
         Arc::new(Slots {
+            budgets: morph::Budgets::default(),
             state: Mutex::new(SlotState {
                 free: vec![true; jobs + spares],
                 max_active: jobs,
@@ -440,14 +459,12 @@ impl Slots {
     fn acquire(&self, key: Option<u64>, foreground: bool) -> Acquired {
         let q = usize::from(!foreground);
         let mut st = self.lock();
-        let t = st.next_ticket;
-        st.next_ticket += 1;
-        st.queues[q].push_back(t);
+        let t = st.queue.join(q);
         st.waiting += 1;
         let got = loop {
             let width = session_width(st.max_active, (self.over_budget)());
             let capped = width < st.max_active;
-            if st.active < width && st.turn(q, t) {
+            if st.active < width && st.queue.turn(q, t) {
                 let got = if let Some(key) = key
                     && let Some(k) = st.warm.iter().position(|w| w.key == key)
                 {
@@ -462,7 +479,7 @@ impl Slots {
                         .map(|k| Acquired::Stale(st.warm.remove(k)))
                 };
                 if let Some(got) = got {
-                    st.took(q);
+                    st.queue.took(q);
                     st.active += 1;
                     break got;
                 }
@@ -670,6 +687,8 @@ pub struct AcpmuxCompactor {
     spec: CompactorSpec,
     slots: Arc<Slots>,
     live: Mutex<HashMap<NodeId, Live>>,
+    /// Text-only compaction can use the configured provider without an agent.
+    morph: Option<morph::Morph>,
     /// Slots a node keeps across its fresh size retry (`retire`): the retry
     /// is part of the same job, so it never queues behind waiting nodes.
     held: Mutex<HashMap<NodeId, usize>>,
@@ -731,6 +750,7 @@ impl AcpmuxCompactor {
             spec,
             slots,
             live: Mutex::new(HashMap::new()),
+            morph: None,
             held: Mutex::new(HashMap::new()),
             prompts: AtomicU64::new(0),
             flight: crate::single_flight::SingleFlight::new(),
@@ -859,7 +879,7 @@ impl AcpmuxCompactor {
     /// The compactor shared, as the host holds it: a node's slot then warms
     /// up on its own thread, after the node's line is returned.
     pub fn shared(self) -> Arc<AcpmuxCompactor> {
-        let mut compactor = self;
+        let mut compactor = self.with_text_provider();
         Arc::new_cyclic(|me| {
             compactor.me = me.clone();
             compactor
@@ -905,7 +925,7 @@ impl AcpmuxCompactor {
                 "node": node.name(),
                 "route": route,
                 "status": optchat_host::error_class(&error.message).map(|c| c.status),
-                "retry_after_s": optchat_host::capacity_wait(&error.message).map(|w| w.as_secs()),
+                "retry_after_s": error.retry_after.or_else(|| optchat_host::capacity_wait(&error.message)).map(|w| w.as_secs()),
                 "failover": failed_over.then(|| self.alternate.clone()).flatten(),
             }),
         );
@@ -1745,6 +1765,11 @@ impl CompactModel for AcpmuxCompactor {
         followups: &[Followup],
         started: &dyn Fn(),
     ) -> Result<Reply, ModelError> {
+        if let Some(morph) = &self.morph
+            && let Some(result) = morph.call(self, request, followups, started)
+        {
+            return result;
+        }
         let route = self.harness();
         let result = match self.call_inner(request, followups, started) {
             // The account cannot use the model: the node again, fresh, on the fallback.
@@ -1774,18 +1799,16 @@ impl CompactModel for AcpmuxCompactor {
         {
             l.error = result.as_ref().err().map(|e| e.message.clone());
             if l.context.is_null() {
-                l.context = json!({
-                    "bytes": request.context.len(),
-                    "hash": crate::trace::hash(&request.context),
-                    "pieces": crate::trace::pieces(&request.context),
-                    "system_hash": crate::trace::hash(&request.system),
-                });
+                l.context = trace_context(request);
             }
         }
         result
     }
 
     fn end(&self, request: &CompactRequest) {
+        if let Some(morph) = &self.morph {
+            morph.end(self, request);
+        }
         self.end_node(request.node);
     }
 }
@@ -1895,6 +1918,15 @@ impl AcpmuxCompactor {
             live.prompts
         ));
     }
+}
+
+fn trace_context(request: &CompactRequest) -> Value {
+    json!({
+        "bytes": request.context.len(),
+        "hash": crate::trace::hash(&request.context),
+        "pieces": crate::trace::pieces(&request.context),
+        "system_hash": crate::trace::hash(&request.system),
+    })
 }
 
 /// The trace's name of `node`: `probe` and `describe` for the ids no chat

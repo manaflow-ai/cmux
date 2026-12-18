@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-prebuild",
+  "step": "Find an earlier helper with the same inputs",
+  "nightly_only": "reads earlier nightly runs' helper artifacts and job logs through the Actions API; the matching, provenance and Mach-O checks run on fixtures in tests/test_nightly_ghostty_helper_reuse.py"
+}

@@ -58,11 +58,22 @@ extension AddDeviceView {
         }
         body.addArrangedSubview(makeLabel(AddDeviceStrings.installNote(model.platform),
                                           font: Typography.cardBody, ink: .secondary, width: width))
+        // A computer already reached with ssh needs no setup line: it is added by name from here too.
+        if model.offersOtherComputer {
+            body.addArrangedSubview(makeLabel(AddDeviceStrings.otherComputerHint, font: Typography.cardBody,
+                                              ink: .secondary, width: width))
+            body.addArrangedSubview(footerButton(.otherComputer,
+                                                 title: AddDeviceStrings.button(.otherComputer, copied: false),
+                                                 role: .normal, id: "cmux.addDevice.button.otherComputer"))
+        }
     }
 
     // MARK: Network / SSH Subview (when opened explicitly via way: .network)
 
     func buildNetwork(in body: NSStackView, width: CGFloat) {
+        // Enroll signs in with ssh in batch mode: say before Add that a password-only computer fails.
+        body.addArrangedSubview(makeLabel(AddDeviceStrings.sshKeyHint, font: Typography.cardBody,
+                                          ink: .secondary, width: width))
         switch model.candidates {
         case .loading:
             body.addArrangedSubview(waitingRow(AddDeviceStrings.networkLoading, width: width))
@@ -169,6 +180,7 @@ extension AddDeviceView {
         case .toggleAdvanced: "toggleAdvanced"
         case .openCode: "openCode"
         case .openInstall: "openInstall"
+        case .openNetwork: "openNetwork"
         case .back: "back"
         case .copyPrimaryCommand: "copyPrimaryCommand"
         case .done: "done"

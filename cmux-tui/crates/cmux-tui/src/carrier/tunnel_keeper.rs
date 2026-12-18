@@ -1,7 +1,7 @@
 //! Keeps this Mac's Cloud tunnel ([`super::tunnel`]) running while the
 //! device is joined and someone is signed in, so the ssh backup carrier has
 //! its hub on `<workspace state dir>/carrier/tunnel.sock`
-//! ([`super::ssh::default_hub`], the socket a dial and `carrier capabilities`
+//! ([`super::ssh::hub_in`], the socket a dial and `carrier capabilities`
 //! read). The cmux link runs it (`link/carrier_tunnel.rs`): the link is the
 //! one process on a Mac that holds the machine's WireGuard key (#39120), so
 //! the key never leaves its holder.

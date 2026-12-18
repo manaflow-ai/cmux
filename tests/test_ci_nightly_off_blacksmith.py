@@ -55,7 +55,9 @@ NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "publishe
 # route that can name a nightly-only label leads with this clause (tests/test_nightly_rc_dry_publishes_nothing.py holds
 # what such a run may do); the guards here read the route past it and admit no pool but mac-std in it.
 RC_DRY_CLAUSE = re.compile(r"^\$\{\{ (?:startsWith\(github\.ref, 'refs/heads/rc-dry/'\)"
-                           r"|\(startsWith\(github\.ref, 'refs/heads/rc-dry/'\) \|\| inputs\.rc_dry == 'intel'\))"
+                           r"|\(startsWith\(github\.ref, 'refs/heads/rc-dry/'\) \|\| "
+                           r"(?:startsWith\(github\.ref, 'refs/heads/rc/'\) \|\| )?inputs\.rc_dry == 'intel'\)"
+                           r"|\(needs\.decide\.outputs\.rc_dry_run == 'true'\))"
                            r" && github\.repository_owner == 'manaflow-ai' && 'mac-std' \|\| ")
 RC_DRY_POOL = "mac-std"
 
@@ -66,6 +68,12 @@ def without_rc_dry(runs_on: str) -> str:
 
 
 NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+# The same route where a one-job nightly-next run (cmux#77941) takes the one-job secret Linux VM instead of the
+# reserved label on its first attempt: both owned labels no pull request job can name. Exactly one of the two.
+NIGHTLY_PINNED_ONE_JOB_RUNS_ON = NIGHTLY_PINNED_CREDENTIALED_RUNS_ON.replace(
+    "&& 'cmux-need-xl' ||",
+    "&& (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.one_job == 'true' && "
+    "'cmux-need-secret-nightly' || 'cmux-need-xl') ||", 1)
 
 # A runs-on term that can put a nightly job on our own fleet: the owned nightly slot or side lane, the cmux-linux
 # pool, or a picker's owned output (pick-nightly-build-runner, pick-nightly-sign-runner).
@@ -79,8 +87,8 @@ FLEET_ROUTE = re.compile(r"vars\.CI_NIGHTLY_ONLY_RUNNER|vars\.CI_NIGHTLY_NEXT_BU
 # Blacksmith Linux alone fails test_no_new_nightly_job_rides_blacksmith_linux_alone.
 BLACKSMITH_LINUX_ONLY_DEBT: frozenset[str] = frozenset()
 
-# Secret-free late bookkeeping and advisory verdicts have no fresh fleet lease.
-# Only these centrally declared light jobs may bootstrap on hosted Linux.
+# These publication controls run on the nightly-only pool. The failure reporter
+# uses the bot App to file incidents, so it needs the routing environment.
 PUBLICATION_POOL_JOBS = (
     "visual-gate-nightly-verdict", "report-visual-gate-nightly",
     "report-nightly-failure",
@@ -181,7 +189,9 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                 self.assertLess(ensure, names.index("Wait through GitHub API rate limits in this job's gh calls"))
                 self.assertLess(ensure, names.index(first_gh_step))
         script = (ROOT / "scripts/ci/nightly-steps/ensure-gh.sh").read_text()
-        self.assertIn("apt-get install -y -q gh", script)
+        # Linux takes the .deb without root: an owned cmux-need-secret* runner has no sudo.
+        self.assertIn("apt-get download -q gh", script)
+        self.assertIn("dpkg-deb -x", script)
         self.assertIn("HOMEBREW_NO_AUTO_UPDATE=1 \"$brew\" install gh", script)
         self.assertIn("https://cli.github.com/packages", script)
         self.assertIn("::error", script)
@@ -314,7 +324,8 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                 runs_on = runs_on_text(jobs[name], name)
                 if name in NIGHTLY_PINNED_CREDENTIALED_JOBS and name != "resolve-nightly-cmux-tui-client":
                     self.assertRegex(runs_on, RC_DRY_CLAUSE)
-                    self.assertEqual(without_rc_dry(runs_on), NIGHTLY_PINNED_CREDENTIALED_RUNS_ON)
+                    self.assertIn(without_rc_dry(runs_on),
+                                  (NIGHTLY_PINNED_CREDENTIALED_RUNS_ON, NIGHTLY_PINNED_ONE_JOB_RUNS_ON))
                 elif name in CMUX_LINUX_JOBS:
                     self.assertEqual(runs_on, NIGHTLY_PINNED_RUNS_ON if name in NIGHTLY_PINNED_JOBS else CMUX_LINUX_RUNS_ON)
                 else:
@@ -394,8 +405,24 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                 # On the nightly-only minis now, so never a hosted light job.
                 self.assertNotIn(f"nightly.yml#{name}", declared)
                 self.assertNotIn("pick-nightly-build-runner", jobs[name]["needs"])
-                self.assertNotIn("needs.pick-nightly-build-runner.outputs.", runs_on_text(jobs[name], name))
-                self.assertIsNone(workflow_jobs.resolve(jobs[name]).environment)
+                job = jobs[name]
+                if job.get("uses"):
+                    # A same-run reusable workflow (#80787): its one job runs on the runner_label its caller passes,
+                    # so that value is the route; the callee may not pick a runner of its own.
+                    callee = yaml.safe_load((ROOT / str(job["uses"]).removeprefix("./")).read_text(encoding="utf-8"))
+                    self.assertEqual([str(callee_job.get("runs-on")) for callee_job in callee["jobs"].values()],
+                                     ["${{ inputs.runner_label }}"])
+                    runs_on = str((job.get("with") or {}).get("runner_label") or "")
+                    self.assertTrue(runs_on.startswith("${{"), runs_on)
+                else:
+                    runs_on = runs_on_text(job, name)
+                self.assertNotIn("needs.pick-nightly-build-runner.outputs.", runs_on)
+                environment = workflow_jobs.resolve(job).environment
+                if name == "report-nightly-failure":
+                    self.assertEqual(environment, {"name": "ci-routing-agent", "deployment": False})
+                    self.assertEqual(workflow_jobs.secret_names(job) - {"GITHUB_TOKEN"}, {"CMUX_BOT_APP_KEY"})
+                else:
+                    self.assertIsNone(environment)
 
     def test_no_job_takes_a_mac_only_while_the_overflow_switch_is_on(self) -> None:
         """The overflow switch never sends a job to a macOS label it would not take otherwise.

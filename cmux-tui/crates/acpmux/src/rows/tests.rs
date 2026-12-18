@@ -670,3 +670,121 @@ fn a_reply_split_by_an_unseen_subagents_call_and_a_hook_run_stays_one_row() {
     );
     assert!(table.rows()[1].head.streaming, "the reply streams on");
 }
+
+#[test]
+fn fold_without_patches_matches_apply_with_patches() {
+    let log = [
+        mux(1, "user_message", json!({"promptId": "p1", "turnId": "t1", "text": "hello"})),
+        mux(2, "turn_started", json!({"promptId": "p1", "turnId": "t1"})),
+        chunk(3, "part 1 ", Some("m1"), Some("t1.1")),
+        chunk(4, "part 2", Some("m1"), Some("t1.1")),
+        update(
+            5,
+            json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "Read", "status": "pending"}),
+        ),
+        update(
+            6,
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed",
+                "content": [{"type": "text", "text": "file contents"}]}),
+        ),
+        mux(7, "message_superseded", json!({"oldMessageId": "m1"})),
+        mux(8, "turn_result", json!({"turnId": "t1", "status": "completed"})),
+    ];
+    let folded_noop = RowTable::fold(&log);
+    let mut applied = RowTable::new();
+    let mut patches = Vec::new();
+    for rec in &log {
+        applied.apply(rec, &mut patches);
+    }
+    assert_eq!(folded_noop.rows(), applied.rows());
+    assert_eq!(folded_noop.version(), applied.version());
+    assert_eq!(folded_noop.last_seq(), applied.last_seq());
+}
+
+#[test]
+fn streaming_recent_ring_matches_reference_keep_and_bounds_capacity() {
+    const BUDGET: usize = 2 << 20;
+    let patch_bytes = |p: &Patch| match p {
+        Patch::Append { text, .. } | Patch::Text { text, .. } => text.len().saturating_add(64),
+        Patch::Insert { row, .. } => row.text.len().saturating_add(512),
+        Patch::Head { .. } => 512,
+    };
+
+    // Mixed workload: 6,000 chunks of 512 B (~3.5 MiB), then a single oversized >2 MiB patch,
+    // followed by 40 small trailing patches — exercises steady eviction, full flush on oversized
+    // patch, capacity shrink, and binary-search `since(from)` across all boundaries.
+    let mut log = Vec::new();
+    let mut seq = 1u64;
+    let body_512 = "a".repeat(512);
+    log.push(mux(seq, "user_message", json!({"promptId": "p1", "turnId": "t1", "text": "go"})));
+    seq += 1;
+    for _ in 0..6_000 {
+        log.push(chunk(seq, &body_512, Some("m1"), Some("t1.1")));
+        seq += 1;
+    }
+    // Single oversized patch (> PATCH_BYTES_KEPT) clears the ring and must shrink capacity back.
+    log.push(chunk(seq, &"z".repeat(BUDGET + 1024), Some("m1"), Some("t1.1")));
+    seq += 1;
+    for i in 0..40 {
+        log.push(chunk(seq, &format!("tail-{i} "), Some("m1"), Some("t1.1")));
+        seq += 1;
+    }
+
+    // Reference: original Vec<Patch> + post-hoc VecDeque pop.
+    let mut ref_table = RowTable::new();
+    let mut ref_patches = Vec::new();
+    for rec in &log {
+        ref_table.apply(rec, &mut ref_patches);
+    }
+    let mut ref_recent = std::collections::VecDeque::new();
+    let mut ref_bytes = 0usize;
+    for p in ref_patches {
+        let b = patch_bytes(&p);
+        ref_bytes = ref_bytes.saturating_add(b);
+        ref_recent.push_back((p, b));
+    }
+    while ref_bytes > BUDGET {
+        if let Some((_, b)) = ref_recent.pop_front() {
+            ref_bytes = ref_bytes.saturating_sub(b);
+        }
+    }
+
+    // Streaming Folded under test.
+    let folded = super::serve::folded_with(&log);
+    assert_eq!(super::serve::version(&folded), ref_table.version());
+    assert_eq!(super::serve::kept_patches(&folded), ref_recent.len());
+    assert!(
+        super::serve::recent_capacity(&folded) <= 256,
+        "ring capacity should shrink after oversized flush, got {}",
+        super::serve::recent_capacity(&folded)
+    );
+
+    // Check `since(from)` at every interesting boundary: lagged, exact oldest-1, middle, current, future.
+    let oldest = ref_recent.front().map(|(p, _)| p.version()).unwrap_or(0);
+    let latest = ref_table.version();
+    for from in [
+        0,
+        oldest.saturating_sub(2),
+        oldest.saturating_sub(1),
+        oldest,
+        latest - 10,
+        latest - 1,
+        latest,
+        latest + 5,
+    ] {
+        let expected = if from >= latest {
+            Some(Vec::new())
+        } else if oldest > from.saturating_add(1) {
+            None
+        } else {
+            Some(
+                ref_recent
+                    .iter()
+                    .filter(|(p, _)| p.version() > from)
+                    .map(|(p, _)| p.clone())
+                    .collect(),
+            )
+        };
+        assert_eq!(super::serve::since(&folded, from), expected, "since({from}) mismatch");
+    }
+}

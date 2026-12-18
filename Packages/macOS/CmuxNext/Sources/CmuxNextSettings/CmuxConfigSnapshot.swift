@@ -77,7 +77,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
     public var homeKeepLocation = HomeKeepLocationSetting.fallback, homeChannelsEnabled = HomeChannelsSetting.fallback
     /// `home.clipboardHistory`: the Chief composer's + menu lists recent copies; on when unset.
     public var homeClipboardHistory = HomeClipboardHistorySetting.fallback
-    /// `home.feedInChief`: the main Chief's conversation shows the Feed's notices; on when unset.
+    /// `home.feedInChief`: the main Chief's conversation shows the Feed's notices; off when unset.
     public var homeFeedInChief = HomeFeedRowsSetting.fallback
     /// `home.chiefDock.edge`: the window edge the Chief docks to (``ChiefDockSetting``), `left` when unset; `home.chiefDock.sidePanel`: every window keeps it docked there (Chief in Side Panel), off when unset.
     public var chiefDockEdge = ChiefDockSetting.edgeDefault, chiefDockSidePanel = ChiefDockSetting.sidePanelDefault
@@ -129,6 +129,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
     /// `agentPane.editedFiles.*`: the agent pane's edited-files card.
     public var agentPaneEditedFiles = AgentPaneEditedFilesSetting.fallback
     public var agentPaneZoom: Double = AgentPaneZoomSetting.fallback
+    public var chiefZoom: Double = ChiefZoomSetting.fallback
     public var agentPaneComposer = AgentPaneComposerSetting.fallback
     /// `browser.remoteLocalhost` and `browser.remoteLocalhostWorkspaces`.
     public var remoteLocalhost: RemoteLocalhostSetting = .fallback
@@ -492,6 +493,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         CmuxConfigSnapshot.parseBrowser(root, into: &snapshot)
         CmuxConfigSnapshot.parseAgentPane(root, into: &snapshot)
         snapshot.agentPaneZoom = AgentPaneZoomSetting.parse(root, diagnostics: &snapshot.diagnostics)
+        snapshot.chiefZoom = ChiefZoomSetting.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.statusBehavior = StatusIndicatorConfigParser.behavior(root, diagnostics: &snapshot.diagnostics)
         let styleBorders: BorderMode? = snapshot.chromeStyle.drawsLines.map { $0 ? .default : .none }
         let (borders, bordersDiagnostic) = BordersSetting.parse(root, defaultMode: styleBorders ?? BordersSetting.fallback)

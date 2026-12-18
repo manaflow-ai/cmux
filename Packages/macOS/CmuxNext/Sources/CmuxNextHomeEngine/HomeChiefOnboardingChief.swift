@@ -59,13 +59,18 @@ public final class HomeChiefOnboardingChief {
     ///   - catalog: This Mac's model catalog (`_acpmux/models`), nil when it could not be read.
     ///   - rename: Renames the Chief; nil when the name was saved, else why not.
     ///   - setup: This Mac's harness setup (install, sign-in); nil offers picks only.
-    public init(source: any HomeChiefEngineSource, catalog: @escaping @MainActor () async -> JSONValue? = { nil },
+    public init(source: any HomeChiefEngineSource, catalog: @escaping @MainActor () async -> JSONValue? = HomeChiefOnboardingChief.noCatalog,
                 rename: @escaping @MainActor (String) async -> HomeChiefRenameFailure?, setup: (any ChiefOnboardingSetup)? = nil) {
         self.source = source
         catalogs = catalog
         renames = rename
         setupSource = setup
     }
+
+    /// `catalog`'s default: no model catalog. A named function, not an async closure literal, because
+    /// Swift emits an async closure default in every calling module under one weak symbol
+    /// (crash_ratchet.py async_closure_default_arg, cx-bsue).
+    public nonisolated static func noCatalog() async -> JSONValue? { nil }
 
     /// Reads the engine and the model catalog again and shows them.
     @discardableResult
@@ -178,15 +183,11 @@ public final class HomeChiefOnboardingChief {
         let effort = picked.harness == nil || picked.effort != nil ? picked.effort ?? snapshot.effort ?? snapshot.effective?.effort : nil
         let titles = HomeChiefEngineTitles(view(of: snapshot, harness: harness, running: running, model: model, effort: effort,
                                                 catalog: catalog))
-        // One flat menu: the families' headers are left out (Lucas 2026-12-08: "no need to have the categories").
-        var models: [HomeChiefOnboardingEngine.Item] = []
-        for case .model(let item) in titles.menu.entries { models.append(.init(value: item.value, title: item.title)) }
-        // No "Default" item: while no model is chosen the row of the model that runs is checked, so the
-        // card says "Opus 5.5" (Lucas 2026-12-08). A pinned FFI older than the standing rows keeps Default.
-        let standing = model == nil ? titles.standingModel : nil
-        if model == nil, standing == nil || models.isEmpty { models.insert(.init(value: nil, title: titles.defaultModel), at: 0) }
-        let shownModel = model ?? standing
-        let modelTitle = shownModel.map { value in models.first { $0.value == value }?.title ?? value } ?? titles.defaultModel
+        // The flat list includes a running release that the catalog has not caught up with yet.
+        var models = titles.models.map { HomeChiefOnboardingEngine.Item(value: $0.value, title: $0.title) }
+        let shownModel = model ?? titles.standingModel
+        if shownModel == nil { models.insert(.init(value: nil, title: HomeEngineStrings.automaticModel), at: 0) }
+        let modelTitle = models.first { $0.value == shownModel }?.title ?? shownModel ?? HomeEngineStrings.automaticModel
         let efforts = titles.namedEfforts.map { HomeChiefOnboardingEngine.Item(value: $0.value, title: $0.title) }
         let shownEffort = effort.flatMap { value in efforts.contains { $0.value == value } ? value : nil }
             ?? titles.standingEffort.flatMap { value in efforts.contains { $0.value == value } ? value : nil }
@@ -196,19 +197,19 @@ public final class HomeChiefOnboardingChief {
     }
 
     /// The snapshot the titles read for `harness`: the brain's own while it is the harness the brain runs; another
-    /// harness's models from the catalog, with nothing it runs yet (each "Default" says only Default).
+    /// harness's models and resolved default from the catalog.
     static func view(of snapshot: HomeChiefSnapshot, harness: String?, running: String?, model: String?, effort: String?,
                      catalog: JSONValue?) -> HomeChiefSnapshot {
         var view = snapshot
         view.model = model
         view.effort = effort
         guard let harness, harness != running || snapshot.models.isEmpty else { return view }
-        let models = catalogModels(harness, catalog: catalog)
+        let models = catalogModels(harness, catalog: catalog, keepDefault: true)
         view.harness = harness
         view.models = models
-        view.efforts = models.first(where: { $0.efforts?.isEmpty == false })?.efforts ?? []
+        view.efforts = models.first(where: { $0.id != "default" && $0.efforts?.isEmpty == false })?.efforts ?? []
         view.speeds = []
-        view.effective = ChiefEngineReport.Engine(harness: harness)
+        if harness != running { view.effective = ChiefEngineReport.Engine(harness: harness) }
         return view
     }
 
@@ -223,7 +224,7 @@ public final class HomeChiefOnboardingChief {
     /// `harness`'s models in the catalog (`_acpmux/models` `harnesses[].models`), in the catalog's top order first,
     /// without the ones this account cannot run. `keepDefault` keeps acpmux's "default" row, whose
     /// `resolvedModel` says which model the harness's default runs.
-    static func catalogModels(_ harness: String, catalog: JSONValue?, keepDefault: Bool = false) -> [ChiefEngineReport.Model] {
+    nonisolated static func catalogModels(_ harness: String, catalog: JSONValue?, keepDefault: Bool = false) -> [ChiefEngineReport.Model] {
         guard let entries = catalog?["harnesses"]?.arrayValue,
               let entry = entries.first(where: { $0["harness"]?.stringValue == harness }),
               let rows = entry["models"]?.arrayValue else { return [] }

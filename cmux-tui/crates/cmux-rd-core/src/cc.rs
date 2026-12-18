@@ -544,6 +544,17 @@ impl CongestionController {
         self.path
     }
 
+    /// The sender holds its rate under `limit_bps` for a reason of its own (what
+    /// the path was shown to carry): the target does not stand above it. A
+    /// target left far over what is sent reads the next queue as a quiet
+    /// screen's (`decrease`: no capacity measured, 15 % a cut) and takes
+    /// seconds to come down to the rate that filled it.
+    pub fn on_target_limit(&mut self, limit_bps: u64) {
+        if self.profile != EncodeProfile::Ultra {
+            self.target_bps = self.target_bps.min(limit_bps.max(self.config.min_bps));
+        }
+    }
+
     /// The throughput measured at the last overuse, smoothed (`None` until one).
     pub fn capacity_bps(&self) -> Option<u64> {
         self.capacity_bps.map(|c| c as u64)
@@ -633,6 +644,21 @@ impl CongestionController {
         self.response_window_us = rtt_us.max(MIN_DECREASE_INTERVAL_US);
         self.lan_start(rtt_us);
         self.outage.on_rtt(rtt_us);
+    }
+
+    /// The path's round trip as the caller measures it now, for a carrier whose
+    /// path can get longer with no path change to report (a phone that walks from
+    /// Wi-Fi coverage into a cell's, a shaped link): it replaces the smallest round
+    /// trip seen, which [`Self::on_rtt`] only ever lowers. A stream of single large
+    /// frames on a 300 ms path whose smallest round trip was 5 ms (or was never
+    /// given) reads as an outage at every frame, since each frame's first feedback
+    /// comes a round trip after it left, over [`outage_threshold_us`]: the
+    /// controller then stays frozen, at whatever target it had, for as long as the
+    /// frames stay sparse.
+    pub fn on_path_rtt(&mut self, rtt_us: u64) {
+        if rtt_us > 0 {
+            self.outage.min_rtt_us = Some(rtt_us);
+        }
     }
 
     /// Under `lan_rtt_us`, before any overuse, the target jumps to `lan_start_bps`.

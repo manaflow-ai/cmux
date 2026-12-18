@@ -13,7 +13,7 @@
 use crate::harness;
 
 /// One module, so `cargo test agent_message_pump` selects these tests.
-mod agent_message_pump {
+mod tests {
     use super::harness::{Daemon, delivery, refusal};
     use serde_json::{Value, json};
     use std::time::{Duration, Instant};
@@ -103,6 +103,21 @@ mod agent_message_pump {
         assert_eq!(meta["provenance"]["to"], "acp:b");
         let text = prompt["prompt"][0]["text"].as_str().unwrap_or_default();
         assert!(text.contains("hello b"), "{text}");
+    }
+
+    /// `cmux agents chat send` and `cmux agent message` reach a chat through this pump, so the
+    /// pump proves the message's named sender by itself: it presents the host sender token of
+    /// the acpmux it hands over to, from the home that acpmux named at `initialize`. Without it a
+    /// Chief's message drew as "Unverified sender" in the receiving chat. A phone's lane is told
+    /// no home and presents none.
+    #[test]
+    fn the_pump_presents_its_acpmuxs_sender_token_by_itself() {
+        let (daemon, a) = two_agents("pump-token");
+        delivered_to_b(&daemon, &a, "proven hello");
+        let prompts = daemon.prompts();
+        let meta = &prompts[0]["_meta"]["acpmux"];
+        assert_eq!(meta["senderToken"], daemon.sender_token(), "{meta}");
+        assert_eq!(meta["provenance"]["from"], "acp:a", "{meta}");
     }
 
     #[test]

@@ -66,9 +66,9 @@ extension WorkspacesList {
             if creator.canArrange(ws), offered("arrange") { children.append(arrangeMenu(ws, inbox: inbox)) }
             var manage: [UIMenuElement] = []
             if let new = newWorkspaceMenu(ws) { manage.append(new) }
-            if offered("rename") { manage.append(action("Rename", "pencil") { startRename(ws) }) }
+            if offered("rename") { manage.append(action("Rename", WorkspaceActionCopy.renameSymbol) { startRename(ws) }) }
             if creator.canDuplicate(ws), offered("duplicate") {
-                manage.append(action(WorkspaceCreator.duplicateTitle, "plus.square.on.square") { creator.duplicate(ws) })
+                manage.append(action(WorkspaceCreator.duplicateTitle, WorkspaceActionCopy.duplicateSymbol) { creator.duplicate(ws) })
                 // Only a workspace with a page: without one it is the same as Duplicate Workspace.
                 if ws.tabStubs.contains(where: { $0.kind == .browser }) {
                     manage.append(action(WorkspaceCreator.duplicateTerminalsOnlyTitle, "terminal") {
@@ -77,7 +77,7 @@ extension WorkspacesList {
                 }
             }
             // Close Workspace is never hidden: the row's swipe has it too, but a menu keeps one way out.
-            manage.append(action("Close Workspace", "xmark", destructive: true) { confirmClose(ws) })
+            manage.append(action(WorkspaceActionCopy.closeTitle, WorkspaceActionCopy.closeSymbol, destructive: true) { confirmClose(ws) })
             if offered("bulkClose"), let bulk = bulkCloseMenu(ws, inbox: inbox) { manage.append(bulk) }
             children.append(UIMenu(options: .displayInline, children: manage))
         }
@@ -91,7 +91,7 @@ extension WorkspacesList {
     private func arrangeMenu(_ ws: Workspace, inbox: WorkspaceInbox) -> UIMenu {
         let order = inbox.macOrder(of: ws)
         var items: [UIMenuElement] = [
-            action(ws.isPinned ? "Unpin Workspace" : "Pin Workspace", ws.isPinned ? "pin.slash" : "pin") {
+            action(WorkspaceActionCopy.pinTitle(pinned: ws.isPinned), WorkspaceActionCopy.pinSymbol(pinned: ws.isPinned)) {
                 theme.haptics.selection()
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setPinned(ws, !ws.isPinned) }
             },
@@ -199,11 +199,11 @@ extension WorkspacesList {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.place(ws, in: group) }
             }
         }
-        let newGroup = action("Move Workspace to New Group", "folder.badge.plus") { startNewGroup(ws) }
+        let newGroup = action(WorkspaceActionCopy.moveToNewGroupTitle, WorkspaceActionCopy.moveToNewGroupSymbol) { startNewGroup(ws) }
         move.append(choices.isEmpty ? newGroup : UIMenu(options: .displayInline, children: [newGroup]))
-        var items: [UIMenuElement] = [UIMenu(title: "Move Workspace to Group…", image: UIImage(systemName: "folder.badge.questionmark"), children: move)]
+        var items: [UIMenuElement] = [UIMenu(title: WorkspaceActionCopy.moveToGroupTitle, image: UIImage(systemName: WorkspaceActionCopy.moveToGroupSymbol), children: move)]
         if ws.group != nil {
-            items.append(action("Remove Workspace from Group", "folder.badge.minus") {
+            items.append(action(WorkspaceActionCopy.removeFromGroupTitle, WorkspaceActionCopy.removeFromGroupSymbol) {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.place(ws, in: nil) }
             })
         }
@@ -333,7 +333,7 @@ extension WorkspacesList {
     }
 
     private func action(_ title: String, _ symbol: String, destructive: Bool = false, _ run: @escaping () -> Void) -> UIAction {
-        UIAction(title: title, image: UIImage(systemName: symbol), attributes: destructive ? .destructive : []) { _ in run() }
+        UIAction(title: title, image: CmuxSymbol.image(symbol), attributes: destructive ? .destructive : []) { _ in run() }
     }
 }
 #endif

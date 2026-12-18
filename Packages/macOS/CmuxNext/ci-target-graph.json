@@ -577,6 +577,7 @@
         "CmuxNextNotifications",
         "CmuxNextNowPlaying",
         "CmuxNextOnboarding",
+        "CmuxNextPages",
         "CmuxNextPagesTestSupport",
         "CmuxNextPalette",
         "CmuxNextProcessEnvironment",
@@ -701,6 +702,7 @@
         "CmuxNextPagesTestSupport",
         "CmuxNextSettings",
         "CmuxNextSidebar",
+        "CmuxNextTestSupport",
         "CmuxNextWakeups",
         "CmuxNextWakeupsTestSupport"
       ],
@@ -843,6 +845,7 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserTabs",
       "targets": [
+        "CmuxNextActions",
         "CmuxNextBrowser",
         "CmuxNextDaemon",
         "CmuxNextSettings"
@@ -857,6 +860,7 @@
         "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextDesign",
+        "CmuxNextPages",
         "CmuxNextRemoteFetch",
         "CmuxNextTestSupport",
         "CmuxNextWakeups",
@@ -864,8 +868,7 @@
       ],
       "packages": [],
       "reads": [
-        "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFRuntime.swift",
-        "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/",
         "Resources/Info.plist",
         "scripts/cmux-next/cef-manifest.json",
         "scripts/cmux-next/safe-storage-keys.json"
@@ -1029,7 +1032,8 @@
         "CmuxNextWakeupsTestSupport"
       ],
       "packages": [
-        "CMUXAuthCore"
+        "CMUXAuthCore",
+        "CmuxAuthRuntime"
       ],
       "reads": [
         "cmux-tui/crates/cmux-cloud-machine/src/power.rs",
@@ -1102,7 +1106,8 @@
       "kind": "test",
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextCompatTests",
       "targets": [
-        "CmuxNextCompat"
+        "CmuxNextCompat",
+        "CmuxNextTestSupport"
       ],
       "packages": [],
       "reads": []
@@ -2153,7 +2158,8 @@
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextDesign",
-        "CmuxNextSignposts"
+        "CmuxNextSignposts",
+        "CmuxNextWakeups"
       ],
       "packages": [
         "CmuxAgentBrands"
@@ -2682,7 +2688,9 @@
         "CmuxNextTestSupport"
       ],
       "packages": [],
-      "reads": []
+      "reads": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/GhosttyRuntime.swift"
+      ]
     },
     "CmuxNextTestExitTrace": {
       "kind": "regular",

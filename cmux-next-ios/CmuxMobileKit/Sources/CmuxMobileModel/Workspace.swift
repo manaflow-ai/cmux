@@ -228,6 +228,12 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
     /// The person named the tab (Rename Tab…, the Mac's `name`): Clear Tab Name brings back
     /// the title the program or page gives it. Optional so older saved copies still decode.
     public var hasCustomName: Bool?
+    /// A terminal tab: the Mac's own id of its terminal (`terminal_resource_id`, else
+    /// `terminal_id`). The tab's `id` is its surface's number, and a Mac daemon that restarted
+    /// numbers its surfaces again, so the same terminal comes back under another tab id: this
+    /// says it is the same one (`WorkspaceTabsSource.followMovedTerminals`). Nil when the Mac's
+    /// tree carries none (mock data, an older Mac). Optional so older saved copies still decode.
+    public var terminalID: String?
 
     /// A tab's public ids on its Mac, as the Mac's Copy Link writes them.
     public struct LinkIDs: Hashable, Sendable, Codable {
@@ -259,6 +265,11 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
     /// Here gives it a new shell on the Mac. Optional so older saved copies still decode.
     public var shellEnded: Bool?
     public var hasEndedShell: Bool { kind == .terminal && shellEnded == true }
+    /// A terminal tab the Mac parked (lazy start, `relaunch.on_show`): no shell runs in it until
+    /// its first need, and any read of its screen is such a need. The person opening the tab
+    /// starts it; a grid card never does. Optional so older saved copies still decode.
+    public var startsOnShow: Bool?
+    public var isParked: Bool { kind == .terminal && startsOnShow == true }
 
     /// A Mac tab group, as a member tab sees it.
     public struct TabGroupRef: Hashable, Sendable, Codable {
@@ -374,11 +385,22 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
     }
 
     public var systemImage: String {
-        switch kind {
+        if let mark = Self.agentMark(harness), kind == .agent || kind == .terminal { return mark }
+        return switch kind {
         case .terminal: "apple.terminal"
         case .browser: "globe"
         case .simulator: "iphone"
-        case .agent: "sparkle"
+        case .agent: "cmux.buddy"
         }
+    }
+
+    /// The custom symbol of an agent with its own mark (`Symbols/Symbols.xcassets`, from CmuxAgentBrands):
+    /// a tab running Claude Code or Codex shows its logo (Aziz, 2026-12-15), any other agent buddy.
+    /// A profile id draws its family's mark (`claude-sr2` → Claude).
+    public static func agentMark(_ harness: String?) -> String? {
+        guard let harness = harness?.trimmingCharacters(in: .whitespaces).lowercased() else { return nil }
+        if harness.hasPrefix("claude") { return "cmux.agent.claude" }
+        if harness.hasPrefix("codex") { return "cmux.agent.codex" }
+        return nil
     }
 }

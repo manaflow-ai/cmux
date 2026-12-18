@@ -39,6 +39,10 @@ impl Hub {
                 if crate::byo_endpoint::Kind::of_env(&p.env).is_some() {
                     o.insert("endpoint".into(), json!(true));
                 }
+                // Particle's inference: the app lists it only while Particle's release gate is open.
+                if crate::byo_endpoint::is_particle(name, p) {
+                    o.insert("particle".into(), json!(true));
+                }
                 // What a remote device (a phone) may start with it: the modes
                 // a session it starts runs in, the start mode first, or why
                 // not (`web_modes::remote_start`, the remote guard's rules).
@@ -50,8 +54,18 @@ impl Hub {
                 if let Some(r) = cfg.unavailable.get(name) {
                     o.insert("unavailable".into(), json!(r));
                 }
-                if let Some(r) = self.probe_errors.lock().unwrap().get(name) {
+                let (probe_error, confirmed, checking) = self.probe_view(name);
+                if let Some(r) = probe_error {
+                    // A sign-in the agent's login clears: the picker offers that login.
+                    if crate::recovery::probe_wants_sign_in(&r) {
+                        o.insert("probeSignIn".into(), json!(true));
+                    }
                     o.insert("probeError".into(), json!(r));
+                    if confirmed {
+                        o.insert("probeErrorConfirmed".into(), json!(true));
+                    }
+                } else if checking {
+                    o.insert("probeChecking".into(), json!(true));
                 }
                 let d = cfg.defaults_for(name);
                 if !d.is_empty() {
@@ -104,6 +118,30 @@ impl Hub {
             }
             other => other,
         };
+        // Chief asks this before each text-only summary. The vault and
+        // launcher checks finish after catalog discovery. Use the same
+        // readiness barrier as session/new, without walking any chats.
+        if let Some(dirs) = params.get("opencodeCompaction") {
+            let denied = json!({"opencodeCompaction": false});
+            if remote || !dirs.is_object() {
+                return Ok(denied);
+            }
+            self.wait_spawn_ready_within(super::startup::NEW_SESSION_STARTUP_WAIT).await?;
+            let exe = {
+                let cfg = self.config.read().await;
+                let Some(exe) = plain_opencode(&cfg, crate::lockdown::current().is_some()) else {
+                    return Ok(denied);
+                };
+                exe.to_owned()
+            };
+            // Read machine, vault and agent settings outside the config
+            // lock. Never return a path or a credential to the caller.
+            let expected = tokio::task::spawn_blocking(move || current_opencode_dirs(&exe))
+                .await
+                .ok()
+                .flatten();
+            return Ok(json!({"opencodeCompaction": expected.as_ref() == Some(dirs)}));
+        }
         // Until startup has read the login shell, PATH is the app's bare one and
         // the catalog lacks every harness installed under the person's home. Not
         // the rest of startup: launcher checks can take seconds each.
@@ -158,6 +196,95 @@ fn folder_profile_row(fp: &FolderProfile) -> Value {
         row.set("family", json!(crate::config::derive_family(&fp.id, profile)));
     }
     row
+}
+
+/// A named wrapper, launcher override, profile file, preferred account or
+/// custom session settings must still be resolved by the agent. Chief
+/// explicitly supplies the model, so only the default model is immaterial.
+fn plain_opencode(cfg: &Config, locked: bool) -> Option<&str> {
+    const NAME: &str = "opencode";
+    let profile = cfg.harnesses.get(NAME)?;
+    let [exe, subcommand] = profile.argv.as_slice() else { return None };
+    let mut defaults = cfg.defaults_for(NAME);
+    defaults.model = None;
+    (!locked
+        && profile.kind == crate::config::HarnessKind::Acp
+        && std::path::Path::new(exe).file_name().is_some_and(|s| s == NAME)
+        && subcommand == "acp"
+        && profile.env.is_empty()
+        && profile.fallback.is_none()
+        && !cfg.profile_meta.contains_key(NAME)
+        && !cfg.unavailable.contains_key(NAME)
+        && cfg.family(NAME).as_deref() == Some(NAME)
+        && defaults.is_empty())
+    .then_some(exe.as_str())
+}
+
+/// Resolve symlinks before recognizing a standard installation. An arbitrary
+/// company wrapper can itself be called "opencode" and supply an endpoint.
+fn stock_opencode(exe: &str, home: &std::path::Path) -> bool {
+    use std::io::Read as _;
+    let program = std::path::Path::new(exe);
+    if !program.is_absolute() {
+        return false;
+    }
+    let Ok(path) = program.canonicalize() else { return false };
+    // Even a standard path can be a launch script that sets its own
+    // environment. Only use a regular native installation directly.
+    let mut prefix = [0; 2];
+    if !path.is_file()
+        || std::fs::File::open(&path).and_then(|mut f| f.read_exact(&mut prefix)).is_err()
+        || &prefix == b"#!"
+    {
+        return false;
+    }
+    home.canonicalize().is_ok_and(|h| path == h.join(".opencode/bin/opencode"))
+        || path.ends_with("node_modules/opencode-ai/bin/opencode.exe")
+        || path.ends_with("node_modules/opencode-ai/bin/opencode")
+        || path == std::path::Path::new("/usr/bin/opencode")
+        || ((path.starts_with("/opt/homebrew/Cellar/opencode")
+            || path.starts_with("/usr/local/Cellar/opencode"))
+            && path.ends_with("bin/opencode"))
+}
+
+fn current_opencode_dirs(exe: &str) -> Option<Value> {
+    let env = crate::login_env::effective_for(Some("opencode"), &Default::default());
+    if !stock_opencode(exe, std::path::Path::new(env.get("HOME")?)) {
+        return None;
+    }
+    opencode_dirs(&env, &crate::agent_env::AgentEnv::current())
+}
+
+fn opencode_dirs(
+    env: &std::collections::BTreeMap<String, String>,
+    settings: &crate::agent_env::AgentEnv,
+) -> Option<Value> {
+    let customized = |key: &str| {
+        settings.set.contains_key(key) || crate::agent_env::excluded(key, &settings.exclude)
+    };
+    if [
+        "OPENCODE_CONFIG",
+        "OPENCODE_CONFIG_DIR",
+        "OPENCODE_CONFIG_CONTENT",
+        "OPENCODE_PROJECT_CONFIG",
+        "OPENCODE_TEST_MANAGED_CONFIG_DIR",
+        "OPENCODE_DB",
+        "OPENCODE_AUTH_CONTENT",
+    ]
+    .iter()
+    .any(|key| env.contains_key(*key) || customized(key))
+        || ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"].into_iter().any(customized)
+    {
+        return None;
+    }
+    let home = PathBuf::from(env.get("HOME")?);
+    let root = |key: &str, default: &str| {
+        env.get(key).map(PathBuf::from).unwrap_or_else(|| home.join(default)).join("opencode")
+    };
+    let config = root("XDG_CONFIG_HOME", ".config");
+    let data = root("XDG_DATA_HOME", ".local/share");
+    (home.is_absolute() && config.is_absolute() && data.is_absolute())
+        .then(|| json!({"home": home, "config": config, "data": data}))
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

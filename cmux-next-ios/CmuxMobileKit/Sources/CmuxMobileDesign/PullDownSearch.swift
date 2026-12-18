@@ -13,6 +13,16 @@ public extension View {
             .autocorrectionDisabled()
             .background { PullDownSearch() }
     }
+
+    /// The same search, which the caller can also open: `isPresented` set brings the field out of
+    /// its tuck, active (the bar's Search tab opening the Workspaces list's search).
+    func cmuxMobilePullDownSearch(text: Binding<String>, isPresented: Binding<Bool>) -> some View {
+        searchable(text: text, isPresented: isPresented, placement: .navigationBarDrawer(displayMode: .automatic),
+                   prompt: "Search")
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .background { PullDownSearch() }
+    }
 }
 
 /// Starts the list with the search field tucked under the navigation bar,
@@ -59,6 +69,7 @@ struct PullDownSearch: UIViewRepresentable {
                   let search = PullDownSearch.searchBar(from: controller),
                   let scroll = Self.firstCollectionView(in: controller.view) else { return }
             done = true
+            SearchDrawerLedger.watch(scroll)
             let height = search.frame.height
             guard height > 0, scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 1 else { return }
             scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top + height), animated: false)

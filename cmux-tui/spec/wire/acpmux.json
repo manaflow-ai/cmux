@@ -45,6 +45,7 @@
     "field:_meta.acpmux#host",
     "field:_meta.acpmux#ifNameTaken",
     "field:_meta.acpmux#inlineParts",
+    "field:_meta.acpmux#linkWaitMs",
     "field:_meta.acpmux#localAppToken",
     "field:_meta.acpmux#machine",
     "field:_meta.acpmux#mcpServers",
@@ -306,6 +307,7 @@
     "method:_acpmux/register",
     "method:_acpmux/registry",
     "method:_acpmux/reload_config",
+    "method:_acpmux/remote.circuit",
     "method:_acpmux/report",
     "method:_acpmux/request_state",
     "method:_acpmux/resolve",
@@ -387,6 +389,15 @@
     "method:_acpmux/workspace_purge",
     "method:_acpmux/workspace_roots_set",
     "method:agent/credentials.update",
+    "method:api.describe",
+    "method:api.list",
+    "method:api.llms",
+    "method:artifact/create",
+    "method:artifact/delete",
+    "method:artifact/export",
+    "method:artifact/get",
+    "method:artifact/list",
+    "method:artifact/update",
     "method:authenticate",
     "method:catalog.get",
     "method:catalog.refresh",
@@ -635,8 +646,11 @@
     "param:_acpmux/process/list#cursor",
     "param:_acpmux/process/list#endedWithin",
     "param:_acpmux/process/list#limit",
+    "param:_acpmux/process/list#order",
     "param:_acpmux/process/list#recent",
     "param:_acpmux/process/list#sessionId",
+    "param:_acpmux/process/list#state",
+    "param:_acpmux/process/list#summary",
     "param:_acpmux/process/tail#fromByte",
     "param:_acpmux/process/tail#maxBytes",
     "param:_acpmux/process/tail#processId",
@@ -1097,6 +1111,9 @@
     "feature:subagentTranscript": [
       "method:_acpmux/subagent_transcript"
     ],
+    "feature:subagentTranscriptToolUse": [
+      "param:_acpmux/subagent_transcript#toolUseId"
+    ],
     "feature:trustGate": [
       "method:acp.trust.get",
       "method:acp.trust.set"
@@ -1429,6 +1446,9 @@
     ],
     "workflows-index-v1": [
       "method:_acpmux/workflows"
+    ],
+    "workspace-roster-v1": [
+      "method:_acpmux/workspace_roster"
     ]
   }
 }

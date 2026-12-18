@@ -4,6 +4,7 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
+import CmuxNextImportCards
 import CmuxNextImportSuggestions
 import CmuxNextOnboarding
 import CmuxNextSidebar
@@ -57,7 +58,6 @@ extension AppOnboardingServices {
             let accept: @MainActor (ClassicImportPreview) async -> ClassicImportAnswer = { _ in .accepted }
             let seam = owner.classicMigrationConfirmation ?? (asks ? nil : accept)
             let outcome = try await owner.setup.classicMigration(seam: seam, offer: { $0.setupOffer },
-                                                                 dialog: { await self.confirmClassicImport($0) },
                                                                  imported: { !$0.opened.isEmpty }) {
                 try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0) { [weak self] fraction in
                     guard fraction < 1, restoringToast == nil, let self else { return }

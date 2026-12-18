@@ -83,6 +83,8 @@ export interface TurnRowsShownDeps {
   chatPresentation: Presentation;
   /// Whether the shown chat's level draws thoughts (chatDetail.ts `showsThoughts`).
   chatThoughts: boolean;
+  /// Whether the shown child subagent draws thoughts (defaults to `chatThoughts`).
+  childThoughts?: boolean;
   /// Whether the level draws hook runs (chatDetail.ts `showsHooks`).
   chatHooks: boolean;
   childRows: AcpmuxRow[] | undefined;
@@ -111,7 +113,13 @@ export interface TurnRowsShownDeps {
   /// Only the fields the memo's deps array names.
   snapshot: Pick<
     AcpmuxSnapshot,
-    "isWorking" | "canLoadNewer" | "clockOffsetMs" | "turnStartedAtMs" | "waitingSteers" | "heldFromAt"
+    | "isWorking"
+    | "canLoadNewer"
+    | "clockOffsetMs"
+    | "turnStartedAtMs"
+    | "turnModelHeardAtMs"
+    | "waitingSteers"
+    | "heldFromAt"
   > & {
     summary?: Pick<Summary, "family">;
   };
@@ -193,7 +201,11 @@ export function shapeAhead(
   if (pastTurns.has(warmed.sessionId)) return [];
   // App.tsx `allSourceRows`/`sourceRows` of a non-working chat, thoughts per its level (chatDetail.ts `showsThoughts`).
   const detail = chatDetailOf(warmed.sessionId);
-  const all = shapeThoughts(oneRecap(withHookRuns([...warmed.rows], showsHooks(detail))), false, showsThoughts(detail));
+  const all = shapeThoughts(
+    oneRecap(withHookRuns([...warmed.rows], showsHooks(detail))),
+    false,
+    showsThoughts(detail, { family: warmed.family, harness: warmed.harness, model: warmed.model }),
+  );
   // Full split: `splitSilentTurns` keeps its last split for the shown chat's next snapshot; splitting this chat would evict it.
   const source = splitSilent ? splitSilentTurnsFull(all, false).rows : all;
   // As in `turnRowsShownFrom`: no started chat is known before it shows, so none is drawn.
@@ -244,6 +256,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   const {
     chatPresentation,
     chatThoughts,
+    childThoughts,
     chatHooks,
     childRows,
     sourceRows,
@@ -273,7 +286,10 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   } = deps;
   if (chatPresentation === "messages") return detailRows(childRows ?? sourceRows, "messages");
   if (childRows) {
-    return withoutAskedCalls(shapeThoughts(withHookRuns(childRows, chatHooks), false, chatThoughts), panelAsks);
+    return withoutAskedCalls(
+      shapeThoughts(withHookRuns(childRows, chatHooks), false, childThoughts ?? chatThoughts),
+      panelAsks,
+    );
   }
   const startedRows = withStartedSessions(sourceRows, started, startedCache.current);
   // Labs: a Claude workflow is a card where it started (summary/WorkflowCard.tsx), not a tray line.
@@ -323,6 +339,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
           working: snapshot.isWorking && snapshot.canLoadNewer !== true,
           clockOffset: snapshot.clockOffsetMs,
           turnStartedAtMs: snapshot.turnStartedAtMs,
+          turnModelHeardAtMs: snapshot.turnModelHeardAtMs,
           // A finished turn folds per its harness family: Codex under one Worked for, Claude per run.
           agentFamily: snapshot.summary?.family,
           // Two or more messages from other sessions in a run draw as one card.
@@ -477,7 +494,8 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
       promptTurns: stablePromptSeqs,
     }),
     forkSeq,
-    promptImage: (id: string) => directClient.current?.promptImage(id) ?? Promise.resolve(undefined),
+    // No client yet (a reload, a reconnect) is a read to try again, never "acpmux has no such image".
+    promptImage: (id: string) => directClient.current?.promptImage(id) ?? Promise.reject(new Error("no_client")),
     ...(stableEditSeqs.size > 0 && {
       edit: {
         seqs: stableEditSeqs,

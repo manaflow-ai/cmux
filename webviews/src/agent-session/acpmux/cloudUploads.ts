@@ -181,15 +181,33 @@ export async function uploadToMachine(
       if (begin.size !== file.size || !Number.isSafeInteger(begin.chunkSize) || Number(begin.chunkSize) <= 0)
         throw new Error(translate("upload.notStarted"));
       const chunkSize = Math.min(Number(begin.chunkSize), CHUNK_BYTES);
-      for (let offset = 0; offset < file.size;) {
-        if (cancelled(index)) throw CANCELLED;
-        const end = Math.min(file.size, offset + chunkSize);
-        const slice = file.slice(offset, end);
-        if (slice.size !== end - offset) throw new Error(translate("upload.notRead"));
-        const answer = object(await step("chat.upload.chunk", { token, offset, data: await blobBase64(slice) }));
-        if (answer.offset !== end) throw new Error(translate("upload.notCompleted"));
-        offset = end;
-        progress?.(index, end / file.size);
+      const encodeSlice = (start: number, end: number): Promise<string> => {
+        const slice = file.slice(start, end);
+        if (slice.size !== end - start) return Promise.reject(new Error(translate("upload.notRead")));
+        return blobBase64(slice);
+      };
+      let nextEncoded: Promise<string> | undefined;
+      try {
+        for (let offset = 0; offset < file.size;) {
+          if (cancelled(index)) throw CANCELLED;
+          const end = Math.min(file.size, offset + chunkSize);
+          const data = await (nextEncoded ?? encodeSlice(offset, end));
+          nextEncoded = undefined;
+          if (cancelled(index)) throw CANCELLED;
+          // Overlap next-chunk FileReader/base64 encoding with this chunk's bridge IPC + disk write.
+          // Strictly one chunk stays in flight on the wire and at most one slice is buffered ahead.
+          if (end < file.size) {
+            const nextEnd = Math.min(file.size, end + chunkSize);
+            nextEncoded = encodeSlice(end, nextEnd);
+            void nextEncoded.catch(() => undefined);
+          }
+          const answer = object(await step("chat.upload.chunk", { token, offset, data }));
+          if (answer.offset !== end) throw new Error(translate("upload.notCompleted"));
+          offset = end;
+          progress?.(index, end / file.size);
+        }
+      } finally {
+        void nextEncoded?.catch(() => undefined);
       }
       if (cancelled(index)) throw CANCELLED;
       const [path, extra] = uploadedPaths(await finishCall("chat.upload.finish", { token }));

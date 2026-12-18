@@ -39,10 +39,14 @@ import Testing
         #expect(list.contains(".environment(\\.cmuxMobileFloatingBottomRoom, WorkspaceComposeButton.room)"))
     }
 
-    /// With no Mac to create on it shows dimmed and does nothing, and an open panel closes.
-    @Test func withNoTargetMacItIsDisabled() throws {
+    /// With no Mac to create on it shows dimmed, takes the tap and says why, and an open panel
+    /// closes. Never `.disabled`: a disabled button takes no touch, so the tap went through to the
+    /// workspace row under it (Aziz, 2026-12-09: "clicks go to the workspace row underneath it").
+    @Test func withNoTargetMacItIsDimmedAndSaysWhy() throws {
         let button = try Self.source("CmuxMobileWorkspaces/WorkspaceComposeButton.swift")
-        #expect(button.contains(".disabled(target == nil)"))
+        #expect(!button.contains(".disabled(target == nil)"))
+        #expect(button.contains(".opacity(target == nil ? 0.45 : 1)"))
+        #expect(button.contains("guard target != nil else { return unavailable() }"))
         #expect(button.contains(".onChange(of: target == nil) { _, gone in if gone { setOpen(false) } }"))
     }
 

@@ -128,9 +128,17 @@
       "kind": "publish",
       "why": "dispatches full-tier suites on merged commits and reports failures to their owners"
     },
+    "code-index-module-maps.yml": {
+      "kind": "publish",
+      "why": "saves the base tip's module maps (scripts/code-index/module_maps.py) to the NEXT cache bucket's code-index namespace, once per 15-minute window; a publish to a live store, no verdict on a change"
+    },
     "cmux-next-live-code-seed.yml": {
       "kind": "publish",
       "why": "saves the base commit's live code DerivedData seed to the NEXT cache bucket (scripts/live-code/seed.sh); a publish to a live store, no verdict on a change"
+    },
+    "sync-reviewed-release-producers.yml": {
+      "kind": "publish",
+      "why": "a bot that opens a pull request against main to sync the REVIEWED_PRODUCERS allowlist after a reviewed release producer lands (#85574); no verdict on a change"
     },
     "pinned-files-mirror.yml": {
       "kind": "publish",
@@ -195,6 +203,10 @@
     "cmux-next-dev-kick.yml": {
       "kind": "publish",
       "why": "starts the DEV build for a landing"
+    },
+    "cmux-next-dev-landing.yml": {
+      "kind": "publish",
+      "why": "places and compiles the DEV Release build of each feat-cmux-next landing"
     },
     "cmux-next-live-code-seed.yml": {
       "kind": "publish",
@@ -463,6 +475,10 @@
     "publish-extension-examples.yml": {
       "kind": "publish",
       "why": "publishes the built example extensions to the extension-examples branch so their folder links install"
+    },
+    "one-time-apns-sync.yml": {
+      "kind": "publish",
+      "why": "a one-time operator dispatch synchronizes the production APNs provider credential into the mobile Worker; its registration push skips"
     }
   }
 }

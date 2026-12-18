@@ -67,6 +67,9 @@ path = "../cmux-tui/src/main.rs"
 required-features = ["hotpatch"]
 
 [dependencies]
+# cmux app-pane list resolves windows with the protocol types (cli/app_pane.rs);
+# carrier/rd_link.rs tests read what the dial sends with its parser.
+cmux-rd-proto = { path = "../cmux-rd-proto", features = ["serde"] }
 tempfile = "3"
 # The daemon handshake's protocol window (session/remote.rs validate_remote_identity).
 cmux-daemon-conn-core.workspace = true
@@ -110,6 +113,8 @@ cmux-git.workspace = true
 # The three-tree sync rule and the synced-revision store (link sync pull, base.rs).
 cmux-sync.workspace = true
 cmux-migrate.workspace = true
+# `cmux import` (cli/install_import.rs, shared with the cmux-tui binary).
+cmux-install-import.workspace = true
 cmux-conversation.workspace = true
 cmux-process.workspace = true
 cmux-scope.workspace = true
@@ -201,6 +206,10 @@ acpmux = { path = "../acpmux", default-features = false }
 acpmux-tui = { path = "../acpmux-tui" }
 # A device row's kind and glyph (`devices/model.rs`).
 cmux-device-kind = { path = "../cmux-device-kind" }
+# cmux NEXT's Chief home adoption copies live SQLite databases with
+# `VACUUM INTO` (build_adopt/copy.rs), and `cmux sessions backfill` reads
+# OpenCode's opencode.db on every platform; already in the graph via cmux-tui-core.
+rusqlite.workspace = true
 
 # The hidden `__computer-use-worker` mode (computer_use_worker.rs): the Linux
 # and Windows Computer Use worker the daemon supervises. macOS runs it in the
@@ -295,9 +304,6 @@ async-trait.workspace = true
 # sockets to the cmux Cloud API. Both are already in the graph via acpmux.
 tokio-tungstenite.workspace = true
 futures-util.workspace = true
-# cmux NEXT's Chief home adoption copies live SQLite databases with
-# `VACUUM INTO` (build_adopt/copy.rs); already in the graph via cmux-tui-core.
-rusqlite.workspace = true
 # `cmux machine add|list`: the platform's RFC 3339 times; already in the graph via acpmux.
 cmux-chat-index.workspace = true
 # `cmux repro` (cmuxterm-hq#23808): repro capsules, replayed on a Cloud machine by the journey.
@@ -325,8 +331,6 @@ cmux-build-space = { workspace = true, features = ["testing"] }
 cmux-view-rows = { path = "../cmux-view-rows", features = ["frame-work"] }
 # cli/ext tests: the fake daemon renders a mount with the real QuickJS app host.
 cmux-app-host = { workspace = true, features = ["engine"] }
-# carrier/rd_link.rs tests: the rd host's own parser reads what the dial sends.
-cmux-rd-proto = { path = "../cmux-rd-proto", features = ["serde"] }
 # tests/carrier_dial.rs: a real relay for `cmux carrier dial`.
 axum.workspace = true
 cmux-pty.workspace = true

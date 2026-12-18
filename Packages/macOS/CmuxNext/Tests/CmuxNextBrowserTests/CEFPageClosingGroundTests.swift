@@ -59,6 +59,34 @@ import Testing
         #expect(Self.argb(tab.pageGround) == Self.navy)
     }
 
+    @Test func anAdoptedPageKeepsThePanesGroundUntilItsBackgroundReadAnswers() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let tab = try rig.attachedTab()
+        tab.adoptPageBackground()
+        #expect(!tab.documentSettled, "adoption does not expose an opaque fallback immediately")
+        #expect(ShimLog.transparent.last == 1, "the adopted page stays see-through while its background is unknown")
+
+        await rig.until { ShimLog.evaluates > 0 }
+        rig.answerEvaluate(#"{"result":{"type":"object","value":[11,42,74]}}"#)
+        await rig.until { tab.documentSettled }
+        #expect(Self.argb(tab.pageGround) == Self.navy)
+        #expect(ShimLog.transparent.last == 0)
+    }
+
+    @Test func anAdoptedPageWithoutABackgroundSettlesOnChromiumWhite() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let tab = try rig.attachedTab()
+        tab.adoptPageBackground()
+        await rig.until { ShimLog.evaluates > 0 }
+        rig.answerEvaluate(#"{"result":{"type":"string","value":"light"}}"#)
+        await rig.until { tab.documentSettled }
+        #expect(tab.documentSettled)
+        #expect(ShimLog.transparent.last == 0)
+        #expect(ShimLog.backgrounds.last == PageBackground.engineDefaultARGB)
+    }
+
     /// A fork without the see-through switch (API 17) keeps the page opaque on its theme base: the host, the resize gap
     /// and the closing ground take that color too, so nothing under the page claims a see-through page it is not.
     @Test func aForkWithoutTheSeeThroughSwitchKeepsTheLoadingBase() throws {

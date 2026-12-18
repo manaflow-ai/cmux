@@ -1,7 +1,8 @@
 //! A chat's open log segment and the write of one record to it (`LocalStore::append_line`).
 //!
-//! The writers' lock (`Writers`) is held only to find, open, rotate or evict a chat's segment;
-//! the write itself runs under that segment's own lock. So appends of different chats go on side
+//! The writers' lock (`Writers`) is held only to find, open, rotate or evict a chat's segment,
+//! and an append to a chat's open segment with room only reads it; the write itself runs under
+//! that segment's own lock. So appends of different chats go on side
 //! by side, and no chat's write waits on another's disk (#47421: with 20 coordinators streaming,
 //! every append and every page read queued behind one store-wide lock, 11 s at p95).
 //!
@@ -22,7 +23,10 @@
 //! then, once, after the write and outside both locks, while its bytes are still in the page
 //! cache. Without it a chat that was written but never scanned (a new or seeded chat, one moved
 //! in or written before copies existed) had no copy of any segment, so its first log load read
-//! the whole history raw: a seeded 1 GB chat read 1.18 GB in 3.7 s at its first start.
+//! the whole history raw: a seeded 1 GB chat read 1.18 GB in 3.7 s at its first start. #82927
+//! made the copy lazy to save writes, and the nightly degenerate lab's god chat first start went
+//! from 10.7 MB read back to 1.10 GB (run 49682333968, chat x1): the copy is the indexed lines
+//! of one segment, written once, and the start it saves reads the whole segment.
 
 use super::turn_index::{TurnEntry, turn_opener_seq};
 use super::{LocalStore, Writers, cut_back, log_sync, open_private_append};
@@ -43,8 +47,9 @@ pub const GROWN_EVERY: u64 = 4 << 20;
 /// A chat's open segment in the writers' map.
 pub(super) struct SegmentWriter {
     seg: Arc<OpenSegment>,
-    /// The writers' clock at its last append: the least recently written one is evicted.
-    pub(super) used: u64,
+    /// The writers' clock at its last append: the least recently written one is evicted. Set
+    /// under the map's read lock, read under its write lock.
+    pub(super) used: AtomicU64,
 }
 
 pub(super) struct OpenSegment {
@@ -88,7 +93,7 @@ impl SegmentWriter {
             turns: Mutex::new(Vec::new()),
             turns_from: written,
         };
-        Self { seg: Arc::new(seg), used }
+        Self { seg: Arc::new(seg), used: AtomicU64::new(used) }
     }
 
     pub(super) fn file(&self) -> &File {
@@ -260,7 +265,7 @@ impl LocalStore {
                 if cut_back(&path, seg.written.load(Ordering::Acquire)).is_err() {
                     *closed = true;
                     drop(closed);
-                    let mut writers = self.writers.lock_or_recover();
+                    let mut writers = self.lock_writers();
                     if writers.open.get(id).is_some_and(|w| Arc::ptr_eq(&w.seg, &seg))
                         && let Some(w) = writers.open.remove(id)
                     {
@@ -285,14 +290,31 @@ impl LocalStore {
     /// `open_logs` are ever open. Its sync, and a full segment's, runs after the lock
     /// ([`Closing`]): only this append waits on it.
     /// Also the index of the full segment a rotation closed, if one did.
+    ///
+    /// The common append, to a chat's open segment with room, only reads the map: under one
+    /// lock, 20 chats streaming into one store waited 21 µs an append for it against 3 µs in
+    /// stores of their own (`stress::ingest`), more than the write itself.
     fn segment_for(&self, id: &str) -> Result<(Arc<OpenSegment>, Option<Arc<OpenSegment>>)> {
+        {
+            let writers = self.writers.read().unwrap_or_else(PoisonError::into_inner);
+            if let Some(w) = writers.open.get(id)
+                && w.seg.written.load(Ordering::Acquire) < self.segment_bytes
+            {
+                let clock = writers.clock.fetch_add(1, Ordering::Relaxed) + 1;
+                w.used.store(clock, Ordering::Relaxed);
+                return Ok((Arc::clone(&w.seg), None));
+            }
+        }
         // Declared before the lock, so it drops (and syncs) after it.
         let mut closing = Closing::new(self);
-        let mut writers = self.writers.lock_or_recover();
+        let mut writers = self.lock_writers();
         if !writers.open.contains_key(id)
             && writers.open.len() >= self.open_logs
-            && let Some(oldest) =
-                writers.open.iter().min_by_key(|(_, w)| w.used).map(|(k, _)| k.clone())
+            && let Some(oldest) = writers
+                .open
+                .iter()
+                .min_by_key(|(_, w)| w.used.load(Ordering::Relaxed))
+                .map(|(k, _)| k.clone())
             && let Some(w) = writers.open.remove(&oldest)
         {
             closing.add(&oldest, w);
@@ -303,8 +325,7 @@ impl LocalStore {
             let writer = self.open_writer(id)?;
             writers.open.insert(id.to_owned(), writer);
         }
-        writers.clock += 1;
-        let clock = writers.clock;
+        let clock = writers.clock.fetch_add(1, Ordering::Relaxed) + 1;
         let full = writers
             .open
             .get(id)
@@ -322,7 +343,7 @@ impl LocalStore {
         let Some(w) = writers.open.get_mut(id) else {
             anyhow::bail!("no segment writer for session {id}");
         };
-        w.used = clock;
+        w.used.store(clock, Ordering::Relaxed);
         Ok((Arc::clone(&w.seg), rotated))
     }
 
@@ -330,7 +351,7 @@ impl LocalStore {
     /// again, so a first log load reads its copy, not the segment. Each line is parsed, so the
     /// copy says whether all of them read and a strict scan (the transfer authority's) takes it.
     /// One read of each [`LocalStore::segment_bytes`] of log, from the page cache. A failure only
-    /// leaves the copy to the first scan, as before.
+    /// leaves the copy to the first scan.
     fn copy_filled_segment(&self, id: &str, index: u32) {
         let path = self.dir(id).join("events").join(format!("{index:06}.ndjson"));
         let scan = super::kind_index::Scan {

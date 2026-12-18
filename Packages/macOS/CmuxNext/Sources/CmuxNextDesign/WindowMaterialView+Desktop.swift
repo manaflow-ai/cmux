@@ -11,8 +11,9 @@ extension WindowMaterialView {
     func applyArtFit(_ desktop: DesktopShown?) {
         let fit = desktop?.fit ?? .fill
         let fill = desktop.flatMap { fit.showsFill && $0.fill.count == 3 ? CGColor(srgbRed: $0.fill[0], green: $0.fill[1], blue: $0.fill[2], alpha: 1) : nil } // colour-allow: macOS's own desktop fill color, mirrored
+        desktopFillColor = fill
         if let layer = artView.layer, layer.backgroundColor != fill { layer.backgroundColor = fill }
-        if let layer = videoView.layer, layer.backgroundColor != fill { layer.backgroundColor = fill }
+        if let layer = _videoView?.layer, layer.backgroundColor != fill { layer.backgroundColor = fill }
         // A centered picture keeps its own size: one pixel per backing pixel.
         if fit == .center, let scale = window?.backingScaleFactor, artView.layer?.contentsScale != scale { artView.layer?.contentsScale = scale }
         guard fit != artFit else { return }
@@ -22,21 +23,17 @@ extension WindowMaterialView {
         case .fill:
             artView.layerContentsPlacement = .scaleProportionallyToFill
             artView.layer?.contentsGravity = .resizeAspectFill
-            videoView.playerLayer.videoGravity = .resizeAspectFill
         case .fit:
             artView.layerContentsPlacement = .scaleProportionallyToFit
             artView.layer?.contentsGravity = .resizeAspect
-            videoView.playerLayer.videoGravity = .resizeAspect
         case .stretch:
             artView.layerContentsPlacement = .scaleAxesIndependently
             artView.layer?.contentsGravity = .resize
-            videoView.playerLayer.videoGravity = .resize
         case .center:
             artView.layerContentsPlacement = .center
             artView.layer?.contentsGravity = .center
-            // A movie has no size of its own on screen: it fits, as macOS plays an aerial.
-            videoView.playerLayer.videoGravity = .resizeAspect
         }
+        _videoView?.playerLayer.videoGravity = Self.videoGravity(for: fit)
         noteGlassSourceChange()
     }
 

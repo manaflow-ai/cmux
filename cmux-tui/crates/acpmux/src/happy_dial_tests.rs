@@ -354,3 +354,42 @@ async fn seeded_keys_ride_only_in_the_providers_auth_header() {
         ],
     );
 }
+
+/// A name with two A records on a network that queues one far behind the other: the first stalls
+/// (SYNs lost), the second answers in milliseconds. A bounded client gives the first its share
+/// of the bound and then dials the second; with no bound the call waits on the first until its own timeout.
+#[tokio::test]
+async fn a_stalled_first_address_of_a_family_gives_way_to_the_next_within_its_share() {
+    let v4 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = v4.local_addr().unwrap().port();
+    tokio::spawn(answering(v4, "second"));
+    // 192.0.2.1 (TEST-NET-1, RFC 5737): SYNs to it go nowhere, or fail at once where the
+    // machine has no route. Either way the second address must answer within the first's share.
+    let stalled = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+    let resolver = resolving_to(vec![stalled, IpAddr::V4(Ipv4Addr::LOCALHOST)]);
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let bound = Duration::from_secs(2);
+    let client = bounded(reqwest::Client::builder().dns_resolver(resolver).no_proxy(), bound)
+        .build()
+        .unwrap();
+    let started = Instant::now();
+    let body = tokio::time::timeout(
+        Duration::from_secs(5),
+        client.get(format!("http://two.test:{port}/")).send(),
+    )
+    .await
+    .expect("the request ended within 5 s")
+    .expect("the second address answered")
+    .text()
+    .await
+    .unwrap();
+    assert_eq!(body, "second");
+    let took = started.elapsed();
+    assert!(took < bound, "took {took:?}: the first address's share is half the bound");
+}
+
+#[test]
+fn every_daemon_http_client_bounds_its_connects() {
+    let shown = format!("{:?}", http_client());
+    assert!(shown.contains(&format!("connect_timeout: {CONNECT_BOUND:?}")), "{shown}");
+}

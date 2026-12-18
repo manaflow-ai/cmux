@@ -3,7 +3,7 @@
 //! routes notifications to the turn that owns a session or to the brain.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -387,6 +387,17 @@ pub trait AgentPort: Send + Sync {
     /// session). A port without one refuses every Chief session.
     fn harness_catalog(&self) -> Result<Value, String> {
         Err("this acpmux port reports no harness catalog".into())
+    }
+
+    /// Only the local daemon can confirm that a text request using this
+    /// global config would respect its current harness and account settings.
+    fn allows_opencode_compaction(
+        &self,
+        _home: &Path,
+        _config: &Path,
+        _data: &Path,
+    ) -> Result<bool, String> {
+        Ok(false)
     }
 
     /// Read-only catalogs on the selected machine; no credential transfer.
@@ -1839,12 +1850,30 @@ impl AgentPort for Acpmux {
 
     fn default_model(&self, harness: &str) -> Option<String> {
         let entry = self.models_entry(harness).ok()?;
-        entry["catalog"]["defaultModel"].as_str().filter(|id| !id.is_empty()).map(str::to_owned)
+        entry["catalog"]["defaultModel"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
     }
 
     fn harness_catalog(&self) -> Result<Value, String> {
         self.client()?
             .request("_acpmux/harnesses", json!({}))
+            .map_err(|e| format!("harnesses: {e}"))
+    }
+
+    fn allows_opencode_compaction(
+        &self,
+        home: &Path,
+        config: &Path,
+        data: &Path,
+    ) -> Result<bool, String> {
+        self.client()?
+            .request(
+                "_acpmux/harnesses",
+                json!({"opencodeCompaction": {"home": home, "config": config, "data": data}}),
+            )
+            .map(|reply| reply["opencodeCompaction"] == true)
             .map_err(|e| format!("harnesses: {e}"))
     }
 

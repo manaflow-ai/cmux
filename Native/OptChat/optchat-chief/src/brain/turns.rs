@@ -1443,6 +1443,9 @@ impl Brain {
                 "status": status,
                 "harness": self.turn_engine.as_ref().map(|e| e.harness.clone()),
                 "model": self.turn_engine.as_ref().and_then(|e| e.model.clone()),
+                // What actually answered (the harness's own report): the
+                // Chief card and the phone show this, never the guess above.
+                "served_model": s.served_model,
                 "effort": self.turn_engine.as_ref().and_then(|e| e.effort.clone()),
                 "tier": self.turn_route.as_ref().map(|r| r.tier),
                 "route": self.turn_route.as_ref().map(|r| r.reasons.join(",")),
@@ -2856,6 +2859,10 @@ impl KeptTurn {
 /// at a tenth of the input price.
 const KEEP_MAX_TOKENS: u64 = 160_000;
 
+// A turn session must not compact below the size it is kept at
+// (`session_dir::TURN_COMPACT_WINDOW`, 200k).
+const _: () = assert!(KEEP_MAX_TOKENS < 200_000);
+
 /// A first request this large that read and wrote no cache ran with Claude
 /// Code's caching off (a pooled process started for our marks): not kept.
 const UNCACHED_LIMIT: u64 = 10_000;
@@ -3050,7 +3057,9 @@ impl Brain {
             .and_then(|t| t.conversation.clone());
         // The turn moved its running work to the background (`steer.rs`):
         // ending the session would kill that work and its promised report.
-        let moved = self.moved.as_deref() == Some(key);
+        // The runner read the move's answer before it finished; the brain's
+        // own note of it (`SteerBackgrounded`) may come after this.
+        let moved = self.moved.as_deref() == Some(key) || self.interrupt.moved_work();
         match pending {
             Some((_, sig, view_identity))
                 if !uncached && !steer_left && tokens < KEEP_MAX_TOKENS =>

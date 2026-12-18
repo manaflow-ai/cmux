@@ -25,6 +25,8 @@ import { proseText } from "./proseText";
 import { AnnotationRef } from "../annotations/AnnotationRef";
 import { DIRECTIVE_RE } from "../annotations/annotationModel";
 import { InlineImage } from "./InlineImage";
+import { HelperLinkChip } from "./HelperLinkChip";
+import { conversationHrefId, helperCodeTarget, type HelperLinkIndex } from "./helperLinks";
 import type { ClaimCheck } from "../model";
 
 const linkIcon = (href: string) => {
@@ -58,6 +60,8 @@ export type InlineOptions = {
   linkBareReferences?: boolean;
   /** The chats the open chat started, whose names draw as chips (started/startedSessions.ts). */
   started?: StartedMentions;
+  /** Child helpers/subagents of this chat, matched ahead of bare GitHub commit SHAs and via `conversation://`. */
+  helpers?: HelperLinkIndex;
   /** A sent prompt's skills by shown name, with their descriptions: each `/name` in the renderer's
    *  plain text draws as a skill word (SkillWord.tsx), never in code. */
   skills?: ReadonlyMap<string, string>;
@@ -140,6 +144,8 @@ export function linkLabel(source: string, opts: InlineOptions): ReactNode {
   );
 }
 
+const DIRECTIVE_EXACT_RE = new RegExp(`^${DIRECTIVE_RE.source}$`);
+
 /** Render inline Markdown (code, bold, italic, strikethrough, links, line breaks). */
 export function renderInline(source: string, outer: InlineOptions = {}): ReactNode[] {
   const refs: string[] = [];
@@ -156,10 +162,17 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
     const inner = m[1] ? keptCode(t.slice(1, -1), opts) : "";
     const named = m[1] ? opts.started?.mentions.find((mention) => mention.text === inner) : undefined;
     // An annotation marker the agent put in code still reads as "Annotation N" (annotations/AnnotationRef.tsx).
-    const directive = m[1] && !opts.insideLink ? new RegExp(`^${DIRECTIVE_RE.source}$`).exec(inner) : null;
+    const directive = m[1] && !opts.insideLink ? DIRECTIVE_EXACT_RE.exec(inner) : null;
+    const helperCode = m[1] && !opts.insideLink && opts.helpers ? helperCodeTarget(inner, opts.helpers) : undefined;
     if (directive) out.push(<AnnotationRef key={k++} index={Number(directive[1])} id={directive[2] || undefined} />);
     else if (named)
       out.push(<StartedSessionChip key={k++} mention={named} text={named.text} onOpen={opts.started!.open} />);
+    else if (helperCode)
+      out.push(
+        <HelperLinkChip key={k++} helper={helperCode}>
+          {inner.trim()}
+        </HelperLinkChip>,
+      );
     else if (m[1]) {
       const path = codePath(inner);
       const code = (
@@ -208,11 +221,17 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
         githubRepository: undefined,
         linkGithubReferences: false,
         started: undefined,
+        helpers: undefined,
         claims: undefined,
       };
       // A link to a session (`cmux://session/<id>`) the open chat started opens that chat.
       const linked = /^[a-z][\w+.-]*:\/\/session\/([\w-]+)$/i.exec(lm[2])?.[1];
       const named = linked ? opts.started?.mentions.find((mention) => mention.sessionId === linked) : undefined;
+      // An explicit `conversation://<id>` link resolves to a matching child helper/subagent or session.
+      const convId = href ? undefined : conversationHrefId(lm[2]);
+      const convHelper = convId
+        ? (opts.helpers?.resolveConversation?.(convId) ?? opts.helpers?.resolve(convId, { exactAnyLength: true }))
+        : undefined;
       const app = href ? undefined : appHref(lm[2]);
       // An agent pointing at an open ask (`cmux://needs-you/<permissionId>`, needsYou/links.ts):
       // a chip that opens the header's Needs you list on it, so the ask is never restated. With the
@@ -228,6 +247,12 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
         );
       else if (named)
         out.push(<StartedSessionChip key={k++} mention={named} text={lm[1]} onOpen={opts.started!.open} />);
+      else if (convHelper)
+        out.push(
+          <HelperLinkChip key={k++} helper={convHelper}>
+            {linkLabel(lm[1], labelOpts)}
+          </HelperLinkChip>,
+        );
       else if (path)
         out.push(
           <PathChip

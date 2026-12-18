@@ -238,6 +238,9 @@ export type DevicesJoinState = {
 };
 
 /** Lists the host shows beside schema rows; `rooms` is null when spaces are unsupported. */
+/** A browser.siteEngines site that opens in WebKit (host `browser_webkit_sites`). */
+export type WebKitRuleSite = { site: string; built_in: boolean };
+
 export type HostLists = {
   /** Existing Debug preference, forwarded unchanged for the picker placement fallback. */
   harness_placement?: string;
@@ -247,6 +250,9 @@ export type HostLists = {
   machines: HostListRow[];
   browser_profiles: BrowserProfile[];
   profile_colors: Array<{ name: string; swatch: string; fill: string }>;
+  /** Settings > Browser > Sites Moved to WebKit: the browser.siteEngines sites the router sends to
+   * WebKit, listed read-only above the person's own; `built_in` marks a default. */
+  browser_webkit_sites?: WebKitRuleSite[];
   /**
    * Theme levels of the active window (`room`, `workspace`) with each theme; a level's
    * theme overrides appearance.theme there (P4). `config` is the Ghostty config's own theme colors,
@@ -463,6 +469,19 @@ export type PreviousBuild = {
   refusal: string | null;
 };
 
+/**
+ * Updates > App Update's Switch to cmux Classic (`cmux.settings.app_update.classic`, read when the card shows):
+ * cmux NEXT took Classic's place, and this row puts Classic's last release back. Text is the host's;
+ * `refusal` is why it would not run (null: it would). Null when this app did not replace Classic.
+ */
+export type ClassicSwitch = {
+  version: string;
+  title: string;
+  detail: string;
+  action: string;
+  refusal: string | null;
+};
+
 /** A button of the App Update card (Swift `SettingsUpdateAction`). */
 export type AppUpdateAction = "check" | "update" | "cancel_download" | "retry" | "install";
 
@@ -589,7 +608,16 @@ export type AccountsTeamDetails = {
   error: string | null;
   facts: Array<{ label: string; value: string }>;
   membersTitle: string;
-  members: Array<{ id: string; name: string; detail: string | null; role: string; you: string | null }>;
+  /** `avatar` is an inline `data:image/...` URL once loaded; `initials` its fallback (older hosts send neither). */
+  members: Array<{
+    id: string;
+    name: string;
+    detail: string | null;
+    role: string;
+    you: string | null;
+    avatar?: string | null;
+    initials?: string | null;
+  }>;
   /** Pending invitations; null unless admin. */
   invitationsTitle: string | null;
   invitations: Array<{ id: string; email: string; role: string; expires: string | null }> | null;
@@ -668,7 +696,15 @@ export type GitHubConnectionState = {
     canDisconnect: boolean;
     /** An active connection: Reconfigure opens its installation's GitHub page. */
     canReconfigure?: boolean;
+    /** The installation is active (not pending, suspended or failed); absent from an older host. */
+    active?: boolean;
   }>;
+  /**
+   * One row per GitHub identity (github.com and the login, any case): the App's installation and gh's
+   * login for the same account joined by the host (GitHubConnections+Identities.swift). Absent from an
+   * older host, which sends the two lists apart.
+   */
+  identities?: GitHubIdentity[];
   /** Sign In button title while signed out of cmux; null or absent otherwise. */
   signIn?: string | null;
   /** Optional personal GitHub CLI login shown below the App connection. */
@@ -676,6 +712,17 @@ export type GitHubConnectionState = {
   cliSignInDetail?: string;
   /** With `signIn`: the line under the button ("Signs in to cmux.com"). */
   signInBackend?: string | null;
+};
+
+/** One GitHub identity and what it grants: gh's login on this Mac (`cli`), the cmux GitHub App (`app`). */
+export type GitHubIdentity = {
+  /** `github.com/<login>`, lowercased. */
+  id: string;
+  login: string;
+  /** gh's active login, signed in. */
+  default: boolean;
+  cli: AccountRowWire | null;
+  app: GitHubConnectionState["connections"][number] | null;
 };
 
 /** One agent's team key: never the key, only whether set and its summary. */
@@ -975,6 +1022,8 @@ export type ModelConnection = {
   canServeCloud?: boolean;
   cloudFamilies?: string[];
   launchHarness?: string | null;
+  /** acpmux: it runs Particle's inference (`byo_endpoint::is_particle`); hidden while Particle's release gate is closed. */
+  particle?: boolean;
   /** True for a saved key checkable against its provider's standard endpoint. */
   canCheckAccess?: boolean;
   /** Unix seconds for a Claude token captured on this Mac. */
@@ -1024,7 +1073,13 @@ export type ModelsState = {
   /** Null without a team. */
   members: { ownConnections: boolean; chooseRunout: boolean; canEdit: boolean } | null;
   /** `attempt`: a Continue with ChatGPT sign-in awaiting the browser; `error`: last failure code (`access_denied`, `no_chatgpt_account`, ...). */
-  chatgpt: { attempt: string | null; error: string | null };
+  chatgpt: {
+    attempt: string | null;
+    error: string | null;
+    target?: string | null;
+    actual?: string | null;
+    expected?: string | null;
+  };
   chatgptDevice?: ChatGPTDeviceState;
   deviceProvider?: ModelDeviceProvider;
   deviceRegion?: string | null;
@@ -1065,7 +1120,7 @@ export type ModelsRun =
   | { action: "enable"; id: string; on: boolean }
   | { action: "rename"; id: string; instance: string | null; name: string }
   | { action: "remove"; id: string; instance: string | null }
-  | { action: "connectChatGPT"; id?: string }
+  | { action: "connectChatGPT"; id?: string; servesCloud?: boolean }
   | { action: "cancelChatGPT" }
   | {
       action: "connectChatGPTDevice";
@@ -1194,6 +1249,8 @@ export type AgentHarnessRow = {
   unavailable?: string;
   probeError?: string;
   sourcePath?: string;
+  /** acpmux: it runs Particle's inference (`byo_endpoint::is_particle`); hidden while Particle's release gate is closed. */
+  particle?: boolean;
 };
 
 export type AgentDoctorStep = {
@@ -2900,6 +2957,10 @@ export type SettingsOps = {
   "cmux.settings.app_update.previous": [Record<string, never>, PreviousBuild | null];
   /** Native: Go Back: restarts once into the kept build via the one rollback path (person's gesture only). */
   "cmux.settings.app_update.rollback": [{ build: string }, Record<string, never>];
+  /** Native: Switch to cmux Classic row, read on demand (null: this app did not replace Classic). */
+  "cmux.settings.app_update.classic": [Record<string, never>, ClassicSwitch | null];
+  /** Native: Switch to Classic: asks in a native dialog, then replaces the app and quits (person's gesture only). */
+  "cmux.settings.app_update.switch_classic": [Record<string, never>, { cancelled?: boolean }];
   /** Native: Updates > Web UI's Check Now (updates.web.check); host lists follow. */
   "cmux.settings.web_updates.check": [Record<string, never>, Record<string, never>];
   /** Native: Updates > Web UI's Roll Back (updates.web.rollback), from the next safe point. */

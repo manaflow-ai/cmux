@@ -3,7 +3,7 @@
 // with no updater shows no card.
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
-import type { AppUpdateState, PreviousBuild } from "./ops";
+import type { AppUpdateState, ClassicSwitch, PreviousBuild } from "./ops";
 import { installDom } from "./testDom";
 
 const restore = installDom();
@@ -215,4 +215,65 @@ test("labs.previousBuild off (the default): no Go Back row even with a kept buil
   const page = await showPrevious(previous, undefined, false);
   expect(card(page.container)!.querySelector("[data-previous-build]")).toBeNull();
   page.unmount();
+});
+
+const classic: ClassicSwitch = {
+  version: "0.65.2",
+  title: "Switch to cmux Classic",
+  detail: "Replaces this app with cmux Classic 0.65.2. Your Classic workspaces come back as you left them.",
+  action: "Switch to Classic",
+  refusal: null,
+};
+
+async function showClassic(row: ClassicSwitch | null, answer?: string) {
+  const page = await renderPage({ path: "/settings/updates", mock: { classicSwitch: row, classicSwitchAnswer: answer } });
+  await act(async () => page.provider.setHost({ ...page.provider.host, app_update: ready }));
+  await settle();
+  return page;
+}
+
+test("Switch to cmux Classic: the row shows without the Labs row and its button sends switch_classic", async () => {
+  const page = await showClassic(classic);
+  const row = card(page.container)!.querySelector<HTMLElement>('[data-classic-switch="0.65.2"]')!;
+  expect(row.textContent).toContain("Switch to cmux Classic");
+  expect(row.textContent).toContain("cmux Classic 0.65.2");
+  const go = row.querySelector<HTMLButtonElement>("[data-classic-switch-go]")!;
+  expect(go.disabled).toBe(false);
+  await act(async () => go.click());
+  await settle();
+  expect(page.provider.log).toContainEqual({ op: "cmux.settings.app_update.switch_classic", params: {} });
+  expect(row.querySelector("[data-classic-switch-refusal]")).toBeNull();
+  page.unmount();
+});
+
+test("an app that did not replace Classic: no Switch to cmux Classic row", async () => {
+  const page = await showClassic(null);
+  expect(card(page.container)!.querySelector("[data-classic-switch]")).toBeNull();
+  page.unmount();
+});
+
+test("a switch the host would refuse: the button is off and the reason shows", async () => {
+  const page = await showClassic({ ...classic, refusal: "This build doesn't get updates, so it can't switch builds." });
+  const row = card(page.container)!.querySelector<HTMLElement>("[data-classic-switch]")!;
+  expect(row.querySelector<HTMLButtonElement>("[data-classic-switch-go]")!.disabled).toBe(true);
+  expect(row.querySelector("[data-classic-switch-refusal]")!.textContent).toContain("can't switch builds");
+  page.unmount();
+});
+
+test("the dialog's Cancel brings the button back with no reason; a failed switch shows why", async () => {
+  const cancelled = await showClassic(classic, "cancelled");
+  const row = card(cancelled.container)!.querySelector<HTMLElement>("[data-classic-switch]")!;
+  await act(async () => row.querySelector<HTMLButtonElement>("[data-classic-switch-go]")!.click());
+  await settle();
+  expect(row.querySelector<HTMLButtonElement>("[data-classic-switch-go]")!.disabled).toBe(false);
+  expect(row.querySelector("[data-classic-switch-refusal]")).toBeNull();
+  cancelled.unmount();
+
+  const failed = await showClassic(classic, "Couldn't switch to cmux Classic: it didn't download.");
+  const failedRow = card(failed.container)!.querySelector<HTMLElement>("[data-classic-switch]")!;
+  await act(async () => failedRow.querySelector<HTMLButtonElement>("[data-classic-switch-go]")!.click());
+  await settle();
+  expect(failedRow.querySelector("[data-classic-switch-refusal]")!.textContent).toContain("Couldn't switch to cmux Classic");
+  expect(failedRow.querySelector<HTMLButtonElement>("[data-classic-switch-go]")!.disabled).toBe(false);
+  failed.unmount();
 });

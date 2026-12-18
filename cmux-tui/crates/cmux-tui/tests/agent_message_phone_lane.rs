@@ -62,6 +62,9 @@ fn full_access_on_delivers_a_phones_message_as_the_mac_app() {
     let prompts = prompts_with(&daemon, "from the phone, on");
     assert_eq!(prompts.len(), 1, "{prompts:?}");
     assert_eq!(prompts[0]["_lane"], PHONE, "handed over as the daemon's own: {prompts:?}");
+    // A phone's lane never carries the Mac's host sender token (the pump presents it on the
+    // daemon's own link only).
+    assert!(prompts[0]["_meta"]["acpmux"].get("senderToken").is_none(), "{prompts:?}");
 }
 
 /// Full access off: the message goes on the phone's link and acpmux's Web rule refuses it in

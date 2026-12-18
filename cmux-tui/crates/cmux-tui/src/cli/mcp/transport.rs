@@ -374,8 +374,16 @@ pub(super) fn app_method(
 ) -> Result<Value, CallFailure> {
     let socket = app::socket_path(global)
         .map_err(|error| CallFailure::local(FailureKind::NotRun, "app.not_found", error))?;
-    let mut stream = app::connect(&socket)
-        .map_err(|error| CallFailure::local(FailureKind::NotRun, "app.unreachable", error))?;
+    let uid = cmux_tui_core::platform::effective_uid();
+    let mut stream = app::connect_for_uid(&socket, uid).map_err(|error| {
+        let mut failure = CallFailure::local(
+            FailureKind::NotRun,
+            "app.unreachable",
+            app::connect_message(&socket, &error),
+        );
+        failure.error.set("retryable", json!(app::socket_gone(&error)));
+        failure
+    })?;
     let key = if method == "action.run" {
         let key = app::insert_run_key(&mut params, idempotency_key)
             .map_err(|error| CallFailure::local(FailureKind::NotRun, "app.transport", error))?;
@@ -434,18 +442,49 @@ pub(super) fn watch_app_events(
 /// A Chief's daemon link that is gone while its app runs (the app
 /// republishes it later) falls back to the host of this build's own app
 /// daemon, never to a host no app is connected to.
+///
+/// With no daemon named, an agent chat's environment carries only acpmux's
+/// per-user pin (`$TMPDIR/cmux-<uid>/browser-host.sock`), or nothing: that
+/// host is one no app dials (an old DEV build's, or none), so `tabs.list({all:
+/// true})` was empty, `tabs.use(<a tab the person linked>)` said "No open tab
+/// with id" and `engine: "cef"` said "the cmux app is not connected"
+/// (2026-12-12, the Slack app-settings session). When this `cmux` belongs to
+/// an app whose app host runs, that host wins over such a pin.
 pub(super) fn browser_host_socket() -> std::path::PathBuf {
     use cmux_tui_platform::browser_host_socket as host;
     let (socket, source) = host::resolve_current();
-    // Only a link (a Chief's): a plain daemon socket that is gone is that
-    // daemon's end, not an app to stand in for.
-    let link_gone = matches!(&source, host::Source::Daemon(daemon)
-        if std::fs::symlink_metadata(daemon).is_ok_and(|m| m.file_type().is_symlink())
-            && !host::daemon_target(daemon).exists());
-    if link_gone && let Some(own) = own_app_host().filter(|own| own.exists()) {
+    // A crashed app leaves its socket file: only a host that answers wins.
+    let listening =
+        || own_app_host().filter(|own| std::os::unix::net::UnixStream::connect(own).is_ok());
+    choose_browser_host(socket, &source, listening, |path| path.exists())
+}
+
+/// [`browser_host_socket`]'s choice: `resolved` from the platform rule, else
+/// this build's own app host (`own`, when `exists`) where `resolved` is a
+/// host no app dials: a Chief link that is gone, a per-user default pin, or
+/// the per-user default itself.
+pub(super) fn choose_browser_host(
+    resolved: std::path::PathBuf,
+    source: &cmux_tui_platform::browser_host_socket::Source,
+    own: impl FnOnce() -> Option<std::path::PathBuf>,
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> std::path::PathBuf {
+    use cmux_tui_platform::browser_host_socket as host;
+    let stand_in = match source {
+        // Only a link (a Chief's): a plain daemon socket that is gone is that
+        // daemon's end, not an app to stand in for.
+        host::Source::Daemon(daemon) => {
+            std::fs::symlink_metadata(daemon).is_ok_and(|m| m.file_type().is_symlink())
+                && !exists(&host::daemon_target(daemon))
+        }
+        // A per-user default pin (acpmux's), never a harness's app host.
+        host::Source::Named => host::is_default_shaped_current(&resolved),
+        host::Source::Default => true,
+    };
+    if stand_in && let Some(own) = own().filter(|own| exists(own)) {
         return own;
     }
-    socket
+    resolved
 }
 
 /// The browser host of the app daemon of the build this `cmux` belongs to.
@@ -491,15 +530,52 @@ pub(super) fn with_route_hint(mut error: Value, socket: &std::path::Path) -> Val
 /// session, so the app draws the session's lease in that agent's presence
 /// colour and opens its tabs in the agent's own workspace, never the focused
 /// one. The agent cannot name either.
-fn with_caller_terminal(method: &str, mut params: Value) -> Value {
+fn with_caller_terminal(method: &str, params: Value) -> Value {
+    with_caller_identity(method, params, |name| std::env::var(name).ok())
+}
+
+/// [`with_caller_terminal`] on the environment `env`. A call that names no
+/// session also gets the agent's own session (`agent-<agent session id>`)
+/// when the server runs for an agent chat: the shared `default` session
+/// never drives the person's tabs, so an agent that named none got a headless
+/// browser with no tab of the app in `tabs.list({ all: true })`
+/// (2026-12-16).
+pub(super) fn with_caller_identity(
+    method: &str,
+    mut params: Value,
+    env: impl Fn(&str) -> Option<String>,
+) -> Value {
     let opens = matches!(method, "browser.repl.open" | "browser.repl.eval" | "browser.repl.reset");
-    let Some(fields) = params.as_object_mut().filter(|_| opens) else { return params };
+    let sessioned = opens || method == "browser.repl.close";
+    let Some(fields) = params.as_object_mut().filter(|_| sessioned) else { return params };
+    if !fields.contains_key("session")
+        && let Some(session) = agent_repl_session(&env)
+    {
+        fields.insert("session".into(), Value::String(session));
+    }
+    if !opens {
+        return params;
+    }
     for (key, name) in [("terminal", "CMUX_TUI_TERMINAL_ID"), ("workspace", "CMUX_WORKSPACE_ID")] {
-        if let Some(value) = std::env::var(name).ok().filter(|id| !id.is_empty()) {
+        if let Some(value) = env(name).filter(|id| !id.is_empty()) {
             fields.insert(key.into(), Value::String(value));
         }
     }
     params
+}
+
+/// The REPL session of the agent chat this server serves, from its agent
+/// session id (letters, digits, `_`, `.`, `-` kept; at most 64 characters).
+fn agent_repl_session(env: &impl Fn(&str) -> Option<String>) -> Option<String> {
+    let id = ["CMUX_AGENT_SESSION_ID", "ACPMUX_SESSION_ID"]
+        .iter()
+        .find_map(|name| env(name).filter(|id| !id.trim().is_empty()))?;
+    let kept: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || "_.-".contains(*c))
+        .take(64 - "agent-".len())
+        .collect();
+    (!kept.is_empty()).then(|| format!("agent-{kept}"))
 }
 
 /// One request to the browser host: `{id, method, params, origin: "mcp"}`
