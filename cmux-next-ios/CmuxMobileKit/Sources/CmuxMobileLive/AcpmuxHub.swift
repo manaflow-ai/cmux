@@ -181,18 +181,7 @@ public final class AcpmuxHub {
     /// `AcpmuxHub+ListFollow.swift`): the next connection's watch follows from it instead of reading
     /// the list again. Nil until a list is read to its end from a Mac that follows, and while one
     /// is being read.
-    @ObservationIgnored var listCursor: AcpmuxListCursor? {
-        didSet { listCursorChanged(from: oldValue) }
-    }
-    /// Where this hub's list is kept across relaunches (`AcpmuxHub+ListDisk.swift`); nil: nowhere.
-    @ObservationIgnored var listKeeper: ListKeeper?
-    /// The read of the copy kept on disk, until it lands: the first bind waits for it.
-    @ObservationIgnored var listRestoring: Task<Void, Never>?
-    /// The position being set is the one read from disk: not a new one to write.
-    @ObservationIgnored var restoringList = false
-    /// The rows of the copy kept on disk, until the Mac answers this run's first watch: a follow
-    /// takes them into `sessions`, a list lets them go.
-    @ObservationIgnored var restoredRows: [AcpmuxSession]?
+    @ObservationIgnored var listCursor: AcpmuxListCursor?
     /// Names the list this hub keeps to the Mac's phone host (``followParams(_:)``).
     @ObservationIgnored var listHolder = UUID().uuidString
     /// The position of the first page of the list being read on this connection: ``listCursor``
@@ -348,9 +337,6 @@ public final class AcpmuxHub {
     /// `gate` says this phone's own check of the Mac passed; when it fails the channel just closes.
     public func bind(_ channel: (any LinkChannel)?, requestTimeout: Duration = .seconds(20),
                      until gate: (@Sendable () async -> Bool)? = nil) async {
-        // The list kept by the last run is read first (a launch's first bind only): the watch
-        // below follows from its position.
-        if channel != nil, let restoring = listRestoring { await restoring.value }
         pumpTask?.cancel()
         restOfList?.cancel()
         restOfList = nil
@@ -442,8 +428,6 @@ public final class AcpmuxHub {
             // A follow: the rows changed and gone since the position held, and nothing else read.
             var followed: (rows: Int, gone: Int)?
             if let keeps = followKeeps, AcpmuxListFollow(page) != nil {
-                // The rows the last run kept are what this follow continues.
-                takeRestoredRows()
                 if listWhole != keeps.whole { listWhole = keeps.whole }
                 if missingIDs != keeps.missing { missingIDs = keeps.missing }
                 switch try await readFollow(page, on: connection, told: { [weak self] in self?.toldSinceWatch ?? [] },
@@ -455,8 +439,6 @@ public final class AcpmuxHub {
                 guard !(await connection.isClosed), self.connection === connection else { return }
             }
             followKeeps = nil
-            // The Mac answered its list: the rows the last run kept are not this list's.
-            restoredRows = nil
             var first: (rows: [JSONValue], cursor: String?) = ([], nil)
             var firstIDs: Set<String> = []
             if followed == nil {
@@ -987,6 +969,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     var hasReaders: Bool { readers > 0 }
     fileprivate var replay = AcpmuxReplay<AgentSessionEvent>(limit: AcpmuxSessionSource.replayEventLimit)
     private var lastSeq = 0
+    var catchUpLastSeq: Int { lastSeq }
     /// The chat keeps the name its chat showed (acpmux titles.rs `KEPT`, a fork's title): its agent's own
     /// title events never rename it here, as acpmux never takes them for it.
     private var keepsName = false
@@ -996,25 +979,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     public var awaitsFirstPrompt: Bool { hub?.firstPromptsInFlight.contains(sessionID) == true }
     /// The hub's link to the Mac is down (it is reconnecting): observed through `isReady`.
     public var isOffline: Bool { hub?.isReady != true }
-    /// Sends a composer attachment into the session's folder as it is added (the chip's ring),
-    /// waiting for the Mac's link when it is coming back; ``promptBlocks`` then links the path.
-    public var attachmentUploader: AttachmentUploads.Uploader? {
-        let cwd = baseDirectory
-        let macName = summary.macName
-        return { [weak hub] payload, name, progress in
-            guard let hub, await hub.waitUntilReady(timeout: .seconds(120), clock: ContinuousClock()),
-                  let link = hub.macLink else {
-                throw LinkUpload.Failure(code: "offline", message: "Connect to \(macName) to send \(name).")
-            }
-            try Task.checkCancellation()
-            let resume = LinkUpload.Resume { [weak hub] in
-                guard let hub, await hub.waitUntilReady(timeout: .seconds(120), clock: ContinuousClock()) else { return nil }
-                return await hub.macLink
-            }
-            return try await Self.upload(payload, name: name, cwd: cwd, link: link, macName: macName, resume: resume,
-                                         progress: progress)
-        }
-    }
     private var attaching = false
     /// Records that arrive while attaching are applied after the attach page.
     private var held: [JSONValue] = []
@@ -1868,9 +1832,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let inline = Self.inlineDocuments(attachments)
         for attachment in attachments where attachment.imageMIMEType == nil && !inline.contains(attachment.id) {
             let payload: LinkUpload.Payload
-            if let path = attachment.macPath {
-                // On the Mac already: uploaded as the composer took it (``AttachmentUploads``), or a
-                // recorded video (Retry of an earlier prompt). Its link goes, not its bytes again.
+            if attachment.data == nil, attachment.fileURL == nil, let path = attachment.macPath {
+                // A recorded video (Retry of an earlier prompt) is on the Mac already: its link goes again.
                 uploaded[attachment.id] = path
                 continue
             }
@@ -1911,12 +1874,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// Uploads into the session's folder; a folder the Mac won't write to
     /// (not one of its tabs' folders) falls back to its uploads folder.
     static func upload(_ payload: LinkUpload.Payload, name: String, cwd: String?, link: any MacLink, macName: String,
-                       resume: LinkUpload.Resume? = nil, progress: LinkUpload.OnProgress? = nil) async throws -> String {
+                       resume: LinkUpload.Resume? = nil) async throws -> String {
         do {
-            return try await LinkUpload.upload(payload, name: name, cwd: LinkUpload.folder(cwd), over: link, resume: resume,
-                                               progress: progress)
+            return try await LinkUpload.upload(payload, name: name, cwd: LinkUpload.folder(cwd), over: link, resume: resume)
         } catch let failure as LinkUpload.Failure where failure.code == "forbidden" || failure.code == "not_found" {
-            return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume, progress: progress)
+            return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume)
         } catch let failure as LinkUpload.Failure {
             throw AgentFeatureUnavailable("Couldn't send \(name) to \(macName): \(failure.message)")
         }
@@ -2777,102 +2739,166 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 }
             }
             out.result = try await request("_acpmux/attach", params)
-            let page = out.result["events"]?.arrayValue ?? []
-            // A reattach (the link came back, or the Mac said this connection lagged) needs
-            // every record after the last one applied, in order. Otherwise the next live record
-            // moves `lastSeq` past the rest of the gap, and the chat never sees what was in it (a
-            // turn's end, a decision made on the Mac). A page that holds them all (no
-            // `hasMore`) is applied as it is. A longer gap is read tail-first: the newest page
-            // shows now, and the records before it fill in afterwards (`startGapFill`).
-            // Without that (one gap filling already, a Mac that pages forward only, a newest
-            // page inside one turn longer than itself) the reattach pages forward from the
-            // last record applied until a page reaches the log's end, as it always did.
-            if read.fromKept, out.result["hasMore"] == .bool(true) {
-                // The kept copy is more than a page behind: open on the newest page instead
-                // (``dropKept()``), not on a gap after an old copy.
-                out.page = page
-                out.keptTooOld = true
-                // The page holds to the log's end (`pageThrough` is `lastSeq`: acpmux read it
-                // tail-first): it is the newest page. A Mac that ignores `beforeSeq` sent the
-                // oldest records after the kept copy, and one that sends no `pageThrough` cannot
-                // say: the newest page is read next, as before.
-                guard let through = out.result["pageThrough"]?.numberValue, let last = out.result["lastSeq"]?.numberValue,
-                      through == last, !page.isEmpty else { return out }
-                out.opensOnPage = true
-            }
-            // The newest page, as an open reads it.
-            let opens = read.firstAttach || out.opensOnPage
-            if !opens {
-                var more = out.result["hasMore"] == .bool(true)
-                var cursor: Double?
-                if more, read.allowGap, let first = page.first?["seq"]?.numberValue, Int(first) > read.after + 1,
-                   let newest = page.last?["seq"]?.numberValue {
-                    // Records are missing before the page. acpmux sent the newest ones (its
-                    // `hasMore`: older records after `afterSeq`); a Mac that ignores
-                    // `beforeSeq` sent the oldest (`hasMore`: newer ones, written before its
-                    // reply's `lastSeq`). One read after the page tells them apart, and is the
-                    // forward page either way.
-                    let next = try await request("_acpmux/events", [
-                        "sessionId": .string(read.sessionID), "afterSeq": .number(newest),
-                        "limit": .number(Double(pageSize)), "kinds": kinds(hub),
-                    ])
-                    let events = next["events"]?.arrayValue ?? []
-                    let nextMore = !events.isEmpty && next["hasMore"] == .bool(true)
-                    if let after = events.first?["seq"]?.numberValue, Int(after) <= stateSeq(out.result) {
-                        out.page = page + events
-                        more = nextMore
-                    } else if let tail = tailStart(page, after: read.after) {
-                        out.page = Array(page[tail.index...]) + events
-                        out.gap = tail.gap
-                        more = nextMore
-                    } else {
-                        // The newest page is inside one turn longer than itself: it has no
-                        // prompt to start at, so the gap is read forward first.
-                        cursor = Double(read.after)
-                    }
-                } else {
-                    out.page = page
-                }
-                cursor = cursor ?? out.page.last?["seq"]?.numberValue
-                while more, let from = cursor {
-                    let next = try await request("_acpmux/events", [
-                        "sessionId": .string(read.sessionID), "afterSeq": .number(from),
-                        "limit": .number(Double(pageSize)), "kinds": kinds(hub),
-                    ])
-                    let events = next["events"]?.arrayValue ?? []
-                    out.page += events
-                    cursor = events.last?["seq"]?.numberValue
-                    more = !events.isEmpty && next["hasMore"] == .bool(true)
-                }
-            } else {
-                out.page = page
-            }
-            // First attach: the newest page only; older pages come as the reader scrolls up.
-            out.earlier = opens && out.result["hasMore"] == .bool(true)
-            if out.earlier {
-                if let first = out.page.firstIndex(where: isPrompt) {
-                    // What is before the first prompt belongs to an older turn: it comes with
-                    // that turn's page, never twice.
-                    out.page.removeFirst(first)
-                } else if let oldest = out.page.first?["seq"]?.numberValue {
-                    // The page is inside one turn longer than itself (a long run): its prompt
-                    // alone is read, so the page has a turn to go in. Without it the chat
-                    // opened empty.
-                    // A few, since messages steered into the turn are `user_message`s too.
-                    let opener = try await request("_acpmux/events", [
-                        "sessionId": .string(read.sessionID), "beforeSeq": .number(oldest),
-                        "limit": .number(16), "kinds": .array([.string("user_message")]),
-                    ])
-                    let records = opener["events"]?.arrayValue ?? []
-                    let start = records.lastIndex(where: isPrompt)
-                    out.page = start.map { [records[$0]] + out.page } ?? out.page
-                    out.earlier = start.map { $0 > 0 || opener["hasMore"] == .bool(true) } ?? false
-                }
-            }
+
+            try await readRest(hub, read, &out, request: request)
+
         } catch {
             out.failure = error
         }
         return out
+    }
+
+    /// Finishes either an attach reply or a server-cache page through the same gap parser.
+    private static func readRest(
+        _ hub: AcpmuxHub, _ read: CatchUpRead, _ out: inout CatchUpPages,
+        request: (String, [String: JSONValue]) async throws -> JSONValue
+    ) async throws {
+        let page = out.result["events"]?.arrayValue ?? []
+        // A reattach (the link came back, or the Mac said this connection lagged) needs
+        // every record after the last one applied, in order. Otherwise the next live record
+        // moves `lastSeq` past the rest of the gap, and the chat never sees what was in it (a
+        // turn's end, a decision made on the Mac). A page that holds them all (no
+        // `hasMore`) is applied as it is. A longer gap is read tail-first: the newest page
+        // shows now, and the records before it fill in afterwards (`startGapFill`).
+        // Without that (one gap filling already, a Mac that pages forward only, a newest
+        // page inside one turn longer than itself) the reattach pages forward from the
+        // last record applied until a page reaches the log's end, as it always did.
+        if read.fromKept, out.result["hasMore"] == .bool(true) {
+            // The kept copy is more than a page behind: open on the newest page instead
+            // (``dropKept()``), not on a gap after an old copy.
+            out.page = page
+            out.keptTooOld = true
+            // A tail-first page that reaches the log's end is already the page an open would
+            // show. Older daemons may omit the cursors, so keep the retry path for those.
+            guard let through = out.result["pageThrough"]?.numberValue,
+                  let last = out.result["lastSeq"]?.numberValue,
+                  through == last, !page.isEmpty else { return }
+            out.opensOnPage = true
+        }
+        let opens = read.firstAttach || out.opensOnPage
+        if !opens {
+            var more = out.result["hasMore"] == .bool(true)
+            var cursor: Double?
+            if more, read.allowGap, let first = page.first?["seq"]?.numberValue, Int(first) > read.after + 1,
+               let newest = page.last?["seq"]?.numberValue {
+                // Records are missing before the page. acpmux sent the newest ones (its
+                // `hasMore`: older records after `afterSeq`); a Mac that ignores
+                // `beforeSeq` sent the oldest (`hasMore`: newer ones, written before its
+                // reply's `lastSeq`). One read after the page tells them apart, and is the
+                // forward page either way.
+                let next = try await request("_acpmux/events", [
+                    "sessionId": .string(read.sessionID), "afterSeq": .number(newest),
+                    "limit": .number(Double(pageSize)), "kinds": kinds(hub),
+                ])
+                let events = next["events"]?.arrayValue ?? []
+                let nextMore = !events.isEmpty && next["hasMore"] == .bool(true)
+                if let after = events.first?["seq"]?.numberValue, Int(after) <= stateSeq(out.result) {
+                    out.page = page + events
+                    more = nextMore
+                } else if let tail = tailStart(page, after: read.after) {
+                    out.page = Array(page[tail.index...]) + events
+                    out.gap = tail.gap
+                    more = nextMore
+                } else {
+                    // The newest page is inside one turn longer than itself: it has no
+                    // prompt to start at, so the gap is read forward first.
+                    cursor = Double(read.after)
+                }
+            } else {
+                out.page = page
+            }
+            cursor = cursor ?? out.page.last?["seq"]?.numberValue
+            while more, let from = cursor {
+                let next = try await request("_acpmux/events", [
+                    "sessionId": .string(read.sessionID), "afterSeq": .number(from),
+                    "limit": .number(Double(pageSize)), "kinds": kinds(hub),
+                ])
+                let events = next["events"]?.arrayValue ?? []
+                out.page += events
+                cursor = events.last?["seq"]?.numberValue
+                more = !events.isEmpty && next["hasMore"] == .bool(true)
+            }
+        } else {
+            out.page = page
+        }
+        // First attach: the newest page only; older pages come as the reader scrolls up.
+        out.earlier = opens && out.result["hasMore"] == .bool(true)
+        if out.earlier {
+            if let first = out.page.firstIndex(where: isPrompt) {
+                // What is before the first prompt belongs to an older turn: it comes with
+                // that turn's page, never twice.
+                out.page.removeFirst(first)
+            } else if let oldest = out.page.first?["seq"]?.numberValue {
+                // The page is inside one turn longer than itself (a long run): its prompt
+                // alone is read, so the page has a turn to go in. Without it the chat
+                // opened empty.
+                // A few, since messages steered into the turn are `user_message`s too.
+                let opener = try await request("_acpmux/events", [
+                    "sessionId": .string(read.sessionID), "beforeSeq": .number(oldest),
+                    "limit": .number(16), "kinds": .array([.string("user_message")]),
+                ])
+                let records = opener["events"]?.arrayValue ?? []
+                let start = records.lastIndex(where: isPrompt)
+                out.page = start.map { [records[$0]] + out.page } ?? out.page
+                out.earlier = start.map { $0 > 0 || opener["hasMore"] == .bool(true) } ?? false
+            }
+        }
+    }
+
+    /// Applies a page the `catch-up` link service read for this chat (its `_acpmux/attach`
+    /// result, newest screenful first) as an attach applies its reply, through `readRest` and
+    /// `caughtUp`: a page that starts past the records held opens the gap that fills behind it
+    /// (`tailStart`), or, wider than ``bridgeMaxSeqs``, opens the chat on the page with older
+    /// records read on scroll (`holeTooWide`); with nothing held the page opens the chat as a
+    /// first attach does, older records from ``loadEarlierHistory()``. Only a chat neither
+    /// attached nor attaching takes it: an attached chat's stream is newer than the page, and
+    /// an attach in flight reads the same records. After it the chat is still not attached, so
+    /// the hub's next `linkUp` attaches from the page's last record and the connection's event
+    /// stream reaches it. A page that needed a read the hub could not make applies nothing: the
+    /// next attach reads it. True when the page was applied.
+    func applyCatchUpPage(_ result: JSONValue) async -> Bool {
+        guard !attached, !attaching, !restoring, let hub,
+              result["events"]?.arrayValue != nil else { return false }
+        retryTask?.cancel()
+        retryTask = nil
+        attaching = true
+        refillPending = false
+        generation += 1
+        let generation = generation
+        var read = CatchUpRead(sessionID: sessionID, after: lastSeq, allowGap: gapFill == nil,
+                               fromKept: keptRestored)
+        // Twice at most: a kept copy found too old (`keptTooOld`) is dropped, and the same page
+        // then opens the chat as a first attach's would.
+        for _ in 0..<2 {
+            var pages = CatchUpPages()
+            pages.result = result
+            do {
+                try await Self.readRest(hub, read, &pages) { [weak self] method, params in
+                    guard self?.generation == generation, !Task.isCancelled else { throw CancellationError() }
+                    return try await hub.request(method, .object(params), timeout: Self.pageTimeout)
+                }
+            } catch {
+                pages.failure = error
+            }
+            // The link dropped or an attach started meanwhile: that one owns the chat now.
+            guard generation == self.generation else { return false }
+            guard pages.failure == nil else { break }
+            let again = caughtUp(pages, read, generation)
+            if !again, attached {
+                // Shown, but this connection's event stream does not reach the chat yet.
+                attached = false
+                linkUp()
+                return true
+            }
+            guard again, !refillPending, lastSeq == 0 else { break }
+            read = CatchUpRead(sessionID: sessionID, after: 0)
+        }
+        guard generation == self.generation else { return false }
+        attaching = false
+        attachTask = nil
+        held = []
+        linkUp()
+        return false
     }
 
     /// Applies a catch-up's pages. False when it caught up or ended (failed: a retry is

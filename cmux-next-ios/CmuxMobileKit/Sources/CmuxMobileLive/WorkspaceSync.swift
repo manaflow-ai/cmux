@@ -298,9 +298,6 @@ public final class WorkspaceSync {
     /// on from there (`WholeListResume`). Kept across lines (a rebind, a new link); a read of another
     /// Mac does not use it.
     @ObservationIgnored var listResume: WholeListResume?
-    /// Where this line keeps what it learned of each Mac's paging (``WorkspacePagesRecord``): the
-    /// app's own, unless its coordinator was given another (a test's).
-    @ObservationIgnored var pagesRecord: WorkspacePagesRecord = .standard
     /// The rows of the last list that went live for this Mac, with their place in its changes
     /// (`WorkspaceProjection.cursor`): what a new channel's catch-up is merged into. Kept past a
     /// line that went and past a bind that failed (its own projection holds nothing), so the bind
@@ -407,17 +404,6 @@ public final class WorkspaceSync {
     /// read again after a topology or personal change (`arrangementStale`).
     @ObservationIgnored public private(set) var arrangement: SidebarArrangement?
     @ObservationIgnored private var arrangementStale = true
-    /// Why, counted and said with the read (`ArrangementReadReasons`).
-    @ObservationIgnored let readReasons = ArrangementReadReasons()
-    /// How long the Mac's stream stays quiet before a coarse event that read nothing is checked (`settleCheck`).
-    @ObservationIgnored var arrangementSettleDelay: Duration = .seconds(3)
-    @ObservationIgnored private var settleTask: Task<Void, Never>?
-    /// The arrangement replies this line holds, and the follower of its sidebar document.
-    @ObservationIgnored private var reads = ArrangementReads()
-    /// Document events merged into the document held on this sync (tests).
-    @ObservationIgnored private(set) var documentEventsMerged = 0
-    /// `personal-changed` change sets merged into the `list-personal` reply held (tests, diagnostics).
-    @ObservationIgnored private(set) var personalEventsMerged = 0
     /// When an event last arrived per surface (agent state or title): the
     /// only activity time the daemon gives.
     @ObservationIgnored private(set) var activity: [Int: Date] = [:]
@@ -486,9 +472,9 @@ public final class WorkspaceSync {
             await channel.close(code: "eof", reason: "binding superseded")
             return
         }
-        let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID, in: pagesRecord),
-                                          known: Self.pagedBefore(macID, in: pagesRecord), since: Self.heldCursor(macID),
-                                          snapshot: Self.snapshotsFirstPage(macID, in: pagesRecord))
+        let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID),
+                                          known: Self.pagedBefore(macID), since: Self.heldCursor(macID),
+                                          snapshot: Self.snapshotsFirstPage(macID))
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
             await prepared.client.close()
@@ -536,21 +522,20 @@ public final class WorkspaceSync {
     /// What a `daemon` channel of the Workspaces list declares in `set-client-info`.
     nonisolated static func clientInfo(deviceID: String, deviceName: String) -> [String: Any] {
         [
-            "name": deviceName, "kind": "ios", "device_kind": DeviceInstanceName.deviceKind, "device_name": deviceName, "device_id": deviceID,
+            "name": deviceName, "kind": "ios", "device_kind": "iphone", "device_name": deviceName, "device_id": deviceID,
             // `page-tabs-v1`: the Mac's page tabs read as their page (a phone tab is a simulator tab).
             // `list-workspaces-omit-empty-v1`: the list's rows come without their null, false, [] and
             // {} fields (about half a tab's bytes), each read here as the value it left out
             // (`DaemonTree`); `list-workspaces-slim-v1` also leaves out the fields the phone never
             // reads (every tab stays). A daemon that knows only the first sends that shape; an older
             // one drops both names and sends the whole shape.
+
             // Each of the two unless its developer switch is off (`listCapabilities`).
             // Reads a long list as snapshot pages: a whole-tree reply past the frame cap comes as
             // `too_large` (`WholeListPages.isTooLarge`).
-            // `sidebar-doc-deltas-v1`: the Mac's sidebar document comes as its changed rows after
-            // the first read (`ArrangementReads`).
             "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1"] + Self.listCapabilities()
-                + ArrangementReads.capabilities()
                 + [Self.snapshotCapability],
+
         ]
     }
 
@@ -636,9 +621,7 @@ public final class WorkspaceSync {
         // Another Mac's order and groups are not this one's. The same Mac's stay until the
         // read below replaces them, so a reconnect's first list draws in its groups, not flat.
         if self.macID != macID { arrangement = nil }
-        reads.lineEnded(sameMac: self.macID == macID)
         arrangementStale = true
-        readReasons.stale("bind")
         listsKnown = false
         listsPages = false
         // This line's daemon says what it serves in its own setup answer.
@@ -657,12 +640,10 @@ public final class WorkspaceSync {
         // This line holds the rows from here: nothing the line before handed on runs after this.
         connectionSerial += 1
         let events = client.orderedEvents
-        let reasons = readReasons
         eventTask = Task.detached { [weak self] in
             for await line in events {
                 guard !Task.isCancelled else { break }
                 let event = DaemonEvent.parse(line.data)
-                reasons.line(line.data, coarse: event == .treeChanged, macID: macID)
                 let exited = event == .treeChanged ? DaemonEvent.surfaceEnd(line.data) : nil
                 await self?.receive(event, sequence: line.sequence, from: client, exited: exited)
             }
@@ -736,9 +717,9 @@ public final class WorkspaceSync {
                 notePrompt(surface, from: agents.bySurface[surface], to: state)
             }
             agents.bySurface = setup.agents.bySurface
-            Self.notePages(setup.pages, macID: macID, in: pagesRecord)
+            Self.notePages(setup.pages, macID: macID)
             let makesSnapshots: Bool = setup.capabilities?.contains(Self.snapshotCapability) == true
-            Self.noteSnapshots(makesSnapshots, macID: macID, in: pagesRecord)
+            Self.noteSnapshots(makesSnapshots, macID: macID)
             let answered: Data = try replies[4].get().data
             // A Mac asked for a snapshot's first page that no longer makes snapshots and refused
             // the field: the list is asked again as it serves it (`firstList` with no first page).
@@ -771,8 +752,6 @@ public final class WorkspaceSync {
             let tooLarge: Bool = !prepared.paged && listed.map(Self.isTooLarge) == true
             let listAsked = ContinuousClock.now
             let snapshot: Data
-            // Which read made the tree this bind publishes as the whole list (`onTree`), for the log.
-            var listPath = "pages"
             if let asked = prepared.since {
                 // The setup asked what changed since the channel before: merged into the rows held,
                 // the list is whole with no page read. A Mac that could not answer (`since_stale`:
@@ -788,30 +767,19 @@ public final class WorkspaceSync {
                     await closeFailedClient(client)
                     return
                 }
-                // A Mac that could not answer the place (it restarted) is told which rows are held.
-                if case .stale = caught, let before { caught = await caughtUpHolding(client, before, at: "bind") }
-                guard self.client === client, !Task.isCancelled else {
-                    await closeFailedClient(client)
-                    return
-                }
                 switch caught {
                 // `behind`: the rows held, in the Mac's order; the refresh after this bind asks the rest.
-                case .whole(let merged, _), .behind(let merged, _):
-                    snapshot = merged
-                    listPath = "since"
+                case .whole(let merged, _), .behind(let merged, _): snapshot = merged
                 case .stale, .unchanged: snapshot = try await firstList(nil, pages: setup.pages, from: client)
                 }
             } else if let merged = await caughtUpAtBind(client, before, first: listed, snapshots: makesSnapshots) {
                 snapshot = merged
-                listPath = "catch_up"
             } else if let listed, !(prepared.paged || tooLarge) {
-                // Asked with no `limit`: the daemon answers every row, or `too_large` (read as pages).
                 snapshot = listed
-                listPath = "one_reply"
             } else {
                 snapshot = try await firstList(listed, pages: setup.pages || tooLarge, from: client)
             }
-            Self.listLog.notice("workspaces bind: whole list ms=\(Self.milliseconds(since: listAsked), privacy: .public) bytes=\(snapshot.count, privacy: .public) since_setup_ms=\(Self.milliseconds(since: prepared.startedAt), privacy: .public) path=\(listPath, privacy: .public) asked_paged=\(prepared.paged, privacy: .public) mac_pages=\(setup.pages, privacy: .public)")
+            Self.listLog.notice("workspaces bind: whole list ms=\(Self.milliseconds(since: listAsked), privacy: .public) bytes=\(snapshot.count, privacy: .public) since_setup_ms=\(Self.milliseconds(since: prepared.startedAt), privacy: .public)")
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
                 return
@@ -893,8 +861,6 @@ public final class WorkspaceSync {
         setupTask?.cancel()
         setupTask = nil
         eventTask?.cancel()
-        settleTask?.cancel()
-        settleTask = nil
         refreshTask?.cancel()
         updateTask?.cancel()
         eventTask = nil
@@ -1071,7 +1037,6 @@ public final class WorkspaceSync {
     /// One line of the daemon's event stream, read as the line's task reads it (tests).
     func receiveLine(_ line: Data) {
         let event = DaemonEvent.parse(line)
-        readReasons.line(line, coarse: event == .treeChanged, macID: macID)
         if event == .treeChanged, let exited = DaemonEvent.surfaceEnd(line) { noteExited(exited) }
         enqueue(event, sequence: nil)
     }
@@ -1140,11 +1105,6 @@ public final class WorkspaceSync {
         case .treeChanged: return sequence <= arrangementSequence
         // Memory-only notification text and subscription loss aren't in a tree.
         case .notification, .resubscribe: return false
-        // Told apart by its revision, not its place: rows at or below the document held change
-        // nothing, and rows dropped would leave it behind the Mac's until the next change.
-        case .sidebarDocument: return false
-        // As the document's rows: told apart by its revision (`PersonalRowsFollow`).
-        case .personalRows: return false
         default: return sequence <= snapshotSequence
         }
     }
@@ -1234,28 +1194,9 @@ public final class WorkspaceSync {
                         case .notification(let post):
                             onNotification?(post)
                         case .treeChanged:
-                            // A line that follows both replies is told each change of them: nothing to read.
-                            if reads.coarseEventReads {
-                                arrangementStale = true
-                                readReasons.stale("coarse_event")
-                            } else {
-                                settleCheck(client)
-                            }
-                        case .sidebarDocument(let line):
-                            if settleTask != nil { settleCheck(client) }
-                            try await mergeDocument(line, from: client, into: projection)
-                            guard self.client === client, !Task.isCancelled else { return }
-                            continue
-                        case .personalRows(let line):
-                            if settleTask != nil { settleCheck(client) }
-                            try await mergePersonal(line, from: client, into: projection)
-                            guard self.client === client, !Task.isCancelled else { return }
-                            continue
+                            arrangementStale = true
                         case .resubscribe:
                             arrangementStale = true
-                            readReasons.stale("resubscribe")
-                            // Rows may have been lost with the subscription.
-                            reads.documentStale = true
                             _ = try await client.request("subscribe", params: ["tree_events": "deltas"])
                             await onResumed?(.resubscribed)
                             // Only the line that holds the rows asks its terminals to read again.
@@ -1529,28 +1470,27 @@ public final class WorkspaceSync {
     nonisolated static let pagedMacsLimit = 64
 
     /// Forgets every Mac's paging record (sign-out: the next account's Macs are asked afresh).
-    nonisolated static func forgetAllPages(in record: WorkspacePagesRecord = .standard) {
-        pagesLock.withLockUnchecked {
-            record.defaults.removeObject(forKey: pagedMacsKey)
-            record.defaults.removeObject(forKey: unpagedMacsKey)
-            record.defaults.removeObject(forKey: snapshotMacsKey)
-        }
+    nonisolated static func forgetAllPages() {
+        UserDefaults.standard.removeObject(forKey: pagedMacsKey)
+        UserDefaults.standard.removeObject(forKey: unpagedMacsKey)
+        UserDefaults.standard.removeObject(forKey: snapshotMacsKey)
     }
 
     /// Whether the next setup with `macID` asks for the list's first page: unless its daemon did
     /// not page at the last setup. The developer switch `workspaces.firstList` set to `whole` keeps
     /// the one-reply list, to compare the two.
-    nonisolated static func listsFirstPage(_ macID: String, in record: WorkspacePagesRecord = .standard) -> Bool {
-        guard UserDefaults.standard.string(forKey: "devswitch.workspaces.firstList") != "whole" else { return false }
-        return record.defaults.stringArray(forKey: unpagedMacsKey)?.contains(macID) != true
+    nonisolated static func listsFirstPage(_ macID: String) -> Bool {
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: "devswitch.workspaces.firstList") != "whole" else { return false }
+        return defaults.stringArray(forKey: unpagedMacsKey)?.contains(macID) != true
     }
 
     /// Whether `macID`'s daemon paged at an earlier setup, so it takes `known` too (a daemon that pages
     /// is new enough). A Mac not seen yet is asked for its first page with `limit` alone: an older
     /// daemon refuses `known` (its Mac lane does not take the field from a phone), and a setup is sent
     /// before the Mac says what it serves (`WorkspaceSyncKnownTests.anOlderDaemonNeverGetsKnown`).
-    nonisolated static func pagedBefore(_ macID: String, in record: WorkspacePagesRecord = .standard) -> Bool {
-        record.defaults.stringArray(forKey: pagedMacsKey)?.contains(macID) == true
+    nonisolated static func pagedBefore(_ macID: String) -> Bool {
+        UserDefaults.standard.stringArray(forKey: pagedMacsKey)?.contains(macID) == true
     }
 
     /// The setup's `list-workspaces` for its first page.
@@ -1558,34 +1498,26 @@ public final class WorkspaceSync {
         known ? ["known": [String: Any](), "limit": wholeListPageLimit] : ["limit": wholeListPageLimit]
     }
 
-    nonisolated static func notePages(_ pages: Bool, macID: String, in record: WorkspacePagesRecord = .standard) {
-        note(macID, in: pagedMacsKey, pages, of: record)
-        note(macID, in: unpagedMacsKey, !pages, of: record)
+    nonisolated static func notePages(_ pages: Bool, macID: String) {
+        note(macID, in: pagedMacsKey, pages)
+        note(macID, in: unpagedMacsKey, !pages)
     }
 
-    /// One writer at a time: the record is one array a key, read, changed and written back, and two
-    /// lines (a Mac's bind and another's, or a removed Mac's forgetting) wrote over each other's
-    /// entry when they did so at once.
-    // lint:allow lock - a read and a write of one defaults array; nothing waits inside.
-    nonisolated static let pagesLock = OSAllocatedUnfairLock()
-
-    nonisolated static func note(_ macID: String, in key: String, _ listed: Bool, of record: WorkspacePagesRecord) {
-        pagesLock.withLockUnchecked {
-            let defaults = record.defaults
-            var macs = defaults.stringArray(forKey: key) ?? []
-            guard macs.contains(macID) != listed else { return }
-            macs.removeAll { $0 == macID }
-            if listed { macs.append(macID) }
-            if macs.count > pagedMacsLimit { macs.removeFirst(macs.count - pagedMacsLimit) }
-            defaults.set(macs, forKey: key)
-        }
+    private nonisolated static func note(_ macID: String, in key: String, _ listed: Bool) {
+        let defaults = UserDefaults.standard
+        var macs = defaults.stringArray(forKey: key) ?? []
+        guard macs.contains(macID) != listed else { return }
+        macs.removeAll { $0 == macID }
+        if listed { macs.append(macID) }
+        if macs.count > pagedMacsLimit { macs.removeFirst(macs.count - pagedMacsLimit) }
+        defaults.set(macs, forKey: key)
     }
 
     /// Forgets what the phone learned about `macID`'s paging (a removed Mac, tests).
-    nonisolated static func forgetPages(macID: String, in record: WorkspacePagesRecord = .standard) {
-        note(macID, in: pagedMacsKey, false, of: record)
-        note(macID, in: unpagedMacsKey, false, of: record)
-        noteSnapshots(false, macID: macID, in: record)
+    nonisolated static func forgetPages(macID: String) {
+        note(macID, in: pagedMacsKey, false)
+        note(macID, in: unpagedMacsKey, false)
+        noteSnapshots(false, macID: macID)
     }
 
     /// A whole tree (a list or a bind) replaces what the frame gathered: it holds every row.
@@ -1700,9 +1632,6 @@ public final class WorkspaceSync {
                     // A phone that holds the Mac's rows and a place in its changes asks what changed
                     // past it (`catchUp`): a few rows, not the whole list again.
                     var caught: WorkspaceProjection.CaughtUp = snapshots ? try await catchUp(client, projection) : .stale
-                    // A place the Mac cannot answer (it restarted): told which rows are held, it
-                    // sends the ones that differ (`caughtUpHolding`), not the list.
-                    if snapshots, case .stale = caught { caught = await caughtUpHolding(client, projection, at: "refresh") }
                     // A row the Mac's order names and the next catch-up does not bring either is
                     // not one on its way: the list is read whole.
                     if case .behind = caught, behind {
@@ -1810,129 +1739,7 @@ public final class WorkspaceSync {
     }
 
     /// Reads the order and pins again on the next list (after the phone's own pin or move).
-    /// The document is read whole then: the phone shows its own change with the list that
-    /// follows it, not when the change's rows arrive.
-    public func invalidateArrangement() {
-        arrangementStale = true
-        readReasons.stale("own_change")
-        reads.documentStale = true
-    }
-
-    /// The backstop of a coarse event that read nothing (`ArrangementReads.coarseEventReads`): once
-    /// the Mac's stream has been quiet for `arrangementSettleDelay`, the list asks `list-personal`
-    /// with the revision it holds. A Mac whose personal state is the one held answers `unchanged`
-    /// in about a hundred bytes; any other answer is the whole reply, drawn as after any read. So a
-    /// personal change the Mac sent no event for is on the phone a few seconds after the Mac goes
-    /// quiet, where before it came with the coarse event's own read.
-    ///
-    /// After the quiet, not at the event: the Mac app's add is two personal commits around its
-    /// `tree-changed`, and a read between them is a whole reply the second event does not follow.
-    /// Each event of the arrangement that arrives meanwhile starts the wait again.
-    private func settleCheck(_ client: DaemonClient) {
-        settleTask?.cancel()
-        let delay = arrangementSettleDelay
-        // task-owner: one wait per line, replaced by the next event, cancelled with the line (`stopUpdates`).
-        settleTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
-            guard let self, !Task.isCancelled, self.client === client else { return }
-            settleTask = nil
-            arrangementStale = true
-            readReasons.stale("settle_check")
-            await refresh()
-        }
-    }
-
-    /// The document's rows from the Mac (`sidebar-doc-changed`): merged into the document held
-    /// (Rust), and the list rearranged, as after a whole read. Rows that do not follow what is
-    /// held throw, and the list is asked again with the document whole.
-    private func mergeDocument(_ line: Data, from client: DaemonClient, into projection: WorkspaceProjection) async throws {
-        // No document followed on this line (yet): the coarse event after this one reads it.
-        guard let follower = reads.follower else { return }
-        let held = arrangement
-        let merged = await Task.detached { () -> (step: SidebarDocumentFollower.Step, arrangement: SidebarArrangement?) in
-            let step = follower.apply(line)
-            guard case .applied(let document) = step, let held else { return (step, nil) }
-            return (step, ArrangementReads.arrangement(held, document: document))
-        }.value
-        guard self.client === client, !Task.isCancelled else { return }
-        switch merged.step {
-        case .held:
-            return
-        case .applied(let document):
-            if let next = merged.arrangement {
-                reads.document = document
-                documentEventsMerged += 1
-                arrangement = next
-                // As a list answered `unchanged` with a new arrangement (`refresh`).
-                let tree = await projection.rearrange(next)
-                guard self.client === client, !Task.isCancelled else { return }
-                if let tree {
-                    dropPendingPublication()
-                    self.tree = tree
-                    onTree?(tree)
-                }
-                return
-            }
-            // Merged, but not a document this build draws from: read it again.
-            fallthrough
-        case .reread:
-            reads.follower = nil
-            reads.documentStale = true
-            arrangementStale = true
-            readReasons.stale("document_rows")
-            throw DaemonReplyError(message: "sidebar document rows do not follow the document held")
-        }
-    }
-
-    /// The person's order changed on the Mac and the event says how (`personal-changed` with a
-    /// change set): merged into the `list-personal` reply held (Rust), and the list rearranged, as
-    /// after a whole read. An event that does not follow the reply held, or carries no change set
-    /// (a group, profile or pin change), throws: the list is asked again and the reply read whole,
-    /// as every `personal-changed` was before.
-    private func mergePersonal(_ line: Data, from client: DaemonClient, into projection: WorkspaceProjection) async throws {
-        guard let follower = reads.personalFollower, let held = arrangement else {
-            // No reply followed on this line (yet): as the coarse event.
-            arrangementStale = true
-            readReasons.stale("personal_no_follower")
-            throw DaemonReplyError(message: "no list-personal reply is followed on this line")
-        }
-        let takesKnown: Bool = daemonCapabilities?.contains(ArrangementReads.personalKnownCapability) == true
-        let merged = await Task.detached { () -> (step: PersonalRowsFollow.Step, arrangement: SidebarArrangement?, known: ArrangementReads.PersonalKnown?) in
-            let step = follower.apply(line)
-            guard case .applied(let reply) = step else { return (step, nil, nil) }
-            return (step, ArrangementReads.arrangement(held, personal: reply), takesKnown ? ArrangementReads.PersonalKnown(reply: reply) : nil)
-        }.value
-        guard self.client === client, !Task.isCancelled else { return }
-        switch merged.step {
-        case .held:
-            return
-        case .applied(let reply):
-            if let next = merged.arrangement {
-                reads.personal = reply
-                reads.personalKnown = merged.known
-                personalEventsMerged += 1
-                arrangement = next
-                // As a list answered `unchanged` with a new arrangement (`refresh`).
-                let tree = await projection.rearrange(next)
-                guard self.client === client, !Task.isCancelled else { return }
-                if let tree {
-                    dropPendingPublication()
-                    self.tree = tree
-                    onTree?(tree)
-                }
-                return
-            }
-            // Merged, but not a reply this build draws from: read it again.
-            fallthrough
-        case .reread:
-            // The follower may be ahead of or behind the reply held: the whole read makes a new one.
-            readReasons.stale(ArrangementReadReasons.personalReread(line, held: reads.personalKnown?.revision))
-            reads.personalFollower = nil
-            reads.personalKnown = nil
-            arrangementStale = true
-            throw DaemonReplyError(message: "personal-changed does not follow the list-personal reply held")
-        }
-    }
+    public func invalidateArrangement() { arrangementStale = true }
 
     /// Reads the Mac's personal order and pinned tiles when a change may have
     /// moved them. A Mac without either keeps the daemon's order and pin flags.
@@ -1943,68 +1750,23 @@ public final class WorkspaceSync {
         // from the last bytes received.
         let loads = WorkspaceListLoadRecorder.shared
         let loadMac = macID
-        // A Mac that takes `known` answers `unchanged` in a few bytes when its personal state is
-        // the one held (`ArrangementReads`).
-        let takesKnown: Bool = daemonCapabilities?.contains(ArrangementReads.personalKnownCapability) == true
-        let heldPersonal: Data? = reads.personal
-        let heldKnown: ArrangementReads.PersonalKnown? = heldPersonal == nil ? nil : reads.personalKnown
         let personalSent = ContinuousClock.now
-        let personalReply = try? await client.requestReceiving(
-            "list-personal", params: ArrangementReads.personalParams(known: heldKnown, takesKnown: takesKnown))
+        let personalReply = try? await client.requestReceiving("list-personal")
+        let personal = personalReply?.data
         if let personalReply {
             loads.request(macID: loadMac, cmd: "list-personal", sent: personalSent, firstByte: personalReply.firstByteAt,
                           lastByte: personalReply.receivedAt, wireBytes: personalReply.wireBytes, bytes: personalReply.data.count)
         }
-        let personalKept: Bool = heldKnown != nil && personalReply.map { Self.isUnchanged($0.data) } == true
-        let personal: Data? = personalKept ? heldPersonal : personalReply?.data
-        // The reply's follower: the one held while the Mac says the reply held is its own, a new
-        // one for a reply read whole.
-        let followsPersonal: Bool = daemonCapabilities?.contains(ArrangementReads.personalDeltasCapability) == true
-            && ArrangementReads.capabilities().contains(ArrangementReads.personalDeltasCapability)
-        let heldPersonalFollower: PersonalRowsFollow? = personalKept ? reads.personalFollower : nil
-        // The document: the one its follower holds, unless it must be read (no follower, a lost
-        // subscription, the phone's own change, rows that did not follow).
-        let follows: Bool = daemonCapabilities?.contains(ArrangementReads.documentDeltasCapability) == true
-            && !ArrangementReads.capabilities().isEmpty
-        let heldFollower: SidebarDocumentFollower? = follows && !reads.documentStale ? reads.follower : nil
-        var document: Data? = heldFollower == nil ? nil : reads.document
-        var layout: Data?
-        let readsDocument: Bool = document == nil
-        if readsDocument {
-            let documentSent = ContinuousClock.now
-            document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
-            loads.read(macID: loadMac, "sidebar.get", sent: documentSent, bytes: document?.count ?? 0)
-            // The Mac's old layout gives the pins only when it answers no document.
-            let read: Data? = document
-            if await Task.detached(operation: { !ArrangementReads.isDocument(read) }).value {
-                let layoutSent = ContinuousClock.now
-                layout = try? await client.resourceRequest("sidebar_layout.get", deadline: .seconds(10))
-                loads.read(macID: loadMac, "sidebar_layout.get", sent: layoutSent, bytes: layout?.count ?? 0)
-            }
-        }
-        let whole: (personal: Data?, layout: Data?, document: Data?) = (personal, layout, document)
-        let made = await Task.detached { () -> (arrangement: SidebarArrangement, known: ArrangementReads.PersonalKnown?, follower: SidebarDocumentFollower?,
-                                                personalFollower: PersonalRowsFollow?) in
-            let arrangement = Self.arrangement(personal: whole.personal, layout: whole.layout, document: whole.document)
-            // What the new personal reply says of itself, and a follower of the new document.
-            let known = personalKept ? heldKnown : (takesKnown ? whole.personal.flatMap { ArrangementReads.PersonalKnown(reply: $0) } : nil)
-            let follower = readsDocument
-                ? (follows && arrangement.documentRows != nil ? whole.document.flatMap { SidebarDocumentFollower(reply: $0) } : nil)
-                : heldFollower
-            let personalFollower = followsPersonal && arrangement.rows != nil
-                ? heldPersonalFollower ?? whole.personal.flatMap { PersonalRowsFollow(reply: $0) } : nil
-            return (arrangement, known, follower, personalFollower)
-        }.value
+        let layoutSent = ContinuousClock.now
+        let layout = try? await client.resourceRequest("sidebar_layout.get", deadline: .seconds(10))
+        loads.read(macID: loadMac, "sidebar_layout.get", sent: layoutSent, bytes: layout?.count ?? 0)
+        let documentSent = ContinuousClock.now
+        let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
+        loads.read(macID: loadMac, "sidebar.get", sent: documentSent, bytes: document?.count ?? 0)
+        let next = await Task.detached { Self.arrangement(personal: personal, layout: layout, document: document) }.value
         // Bound to another Mac meanwhile: not this one's.
         guard self.client === client else { return }
-        reads.personal = personal
-        reads.personalKnown = made.known
-        reads.personalFollower = made.personalFollower
-        reads.document = made.follower == nil ? nil : document
-        reads.follower = made.follower
-        reads.documentStale = false
-        arrangement = made.arrangement
-        readReasons.read(macID: loadMac, personalBytes: personalReply?.data.count, unchanged: personalKept, documentRead: readsDocument)
+        arrangement = next
     }
 
     /// The Mac's order, groups, rooms and pins from `list-personal`, `sidebar.get` and
@@ -2045,14 +1807,7 @@ public final class WorkspaceSync {
     nonisolated static func listCapabilities(_ defaults: UserDefaults = .standard) -> [String] {
         var words: [String] = []
         if defaults.string(forKey: "devswitch.workspaces.omitEmpty") != "off" { words.append(omitEmptyCapability) }
-        let slim = defaults.string(forKey: "devswitch.workspaces.slim")
-        if slim != "off" { words.append(slimRowsCapability) }
-        // Both: a daemon that knows the second answers it, an older one the first.
-        if slim != "off", slim != "v1" {
-            words.append(slimRowsV2Capability)
-            // Its rows with their digests (`WorkspaceSync+Held.swift`), unless `workspaces.have` is off.
-            if defaults.string(forKey: "devswitch.workspaces.have") != "off" { words.append(rowDigestCapability) }
-        }
+        if defaults.string(forKey: "devswitch.workspaces.slim") != "off" { words.append(slimRowsCapability) }
         return words
     }
 
@@ -2066,14 +1821,6 @@ public final class WorkspaceSync {
     /// The client capability that asks for slim `list-workspaces` rows: every workspace, screen, pane and
     /// tab with only the fields `DaemonTree` and `WorkspaceProjection` read (cmux-tui `tree_json::slim_fields`).
     nonisolated static let slimRowsCapability = "list-workspaces-slim-v1"
-    /// The second slim row (cmux-tui `tree_json::slim2_fields`): the slim row without each terminal's identity
-    /// (`terminal_id`, `terminal_incarnation`, `terminal_resource_id`), `short_id` and `content_resource_id`, and with
-    /// a parked tab as the tab it becomes. A terminal the Mac starts lazily changes no row of it (after a daemon
-    /// restart those rows were 249 KB of catch-up for 1,002 workspaces). The phone names a tab's terminal by the
-    /// tab instead (`DaemonTree.terminalTabs`, `terminalByTabCapability`).
-    nonisolated static let slimRowsV2Capability = "list-workspaces-slim-v2"
-    /// The daemon's capability for `resolve-terminal {tab}`: where a tab is now and the terminal it shows.
-    nonisolated static let terminalByTabCapability = "terminal-by-tab-v1"
 
     /// The daemon's capability for `known` on `list-workspaces`.
     nonisolated static let knownCapability = "list-workspaces-known-v1"
@@ -2148,20 +1895,104 @@ enum HeldTreeTimer {
     }
 }
 
-/// Where the phone keeps what it learned of each Mac's list: whether its daemon pages
-/// (`WorkspaceSync.pagedMacsKey`, `unpagedMacsKey`) and makes snapshots (`snapshotMacsKey`), by Mac
-/// id. The app's is its standard defaults, under the same keys as before.
-///
-/// A coordinator is given its own in tests. Before, every coordinator in a process read and wrote
-/// the standard defaults: a test's Mac `m1` that pages lost its entry to another suite's `m1` that
-/// does not, bound at the same moment, and its next setup asked for the whole list in one reply
-/// (`WorkspacesChannelLostTests`, 2026-12-14: one row of 60 published as the list).
-public struct WorkspacePagesRecord: @unchecked Sendable {
-    let defaults: UserDefaults
+extension WorkspaceSync {
+    /// What the phone's `daemon` line lists in `set-client-info`; a `catch-up` lists the same
+    /// for its own read, so its tree reads as this line's does.
+    nonisolated static let clientCapabilities = ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1",
+                                                omitEmptyCapability, slimRowsCapability]
 
-    public init(_ defaults: UserDefaults) {
-        self.defaults = defaults
+    /// Where a `catch-up` starts: the held tree's `known`, the line position its answer will
+    /// cover (taken before the channel opens, as ``refresh()`` takes it before its list), and
+    /// the line it starts on (`line`), whose answer it is. Nil while the line sets up or lists,
+    /// or on a daemon that does not take `known`: today's list answers then.
+    func catchUpStart() async -> (known: WorkspaceProjection.KnownTree?, coveredThrough: UInt64, line: Int)? {
+        guard let client, !initializing, refreshTask == nil, listsKnown else { return nil }
+        let line = connectionSerial
+        // The line's projection, named with it: a test that binds another line at `named` still
+        // reads this line's `known`.
+        let projection = projection
+        let known = await projection.known
+        return (known, await client.receivedPosition, line)
     }
 
-    public static let standard = WorkspacePagesRecord(.standard)
+    /// Applies a `catch-up` reply's tree (`data`, the daemon's `list-workspaces` answer) as
+    /// ``refresh()`` applies its own list's: `unchanged` keeps the tree and orders it again, a
+    /// whole tree replaces it. Only on the line the catch-up started on (`line`, from
+    /// ``catchUpStart()``): on a newer line (a redial while it read, which the foreground return
+    /// both catches up and does) its tree is older than that line's own list, and its
+    /// `coveredThrough` counts the old line's wire, so on the new line's count it would drop
+    /// the events below it. The line is checked as it starts and again after each await (`owns`;
+    /// a line that still owns the rows still has its client).
+    ///
+    /// False when it was not applied: the line changed, as it starts the line is setting up or a
+    /// list is running, or a whole tree failed to parse. A list that ran and ended since
+    /// ``catchUpStart()`` is not seen. The foreground caller then lists, on the line that holds the
+    /// rows; the relay's caller ignores it.
+    @discardableResult
+    func applyCatchUp(_ data: Data, unchanged: Bool, coveredThrough: UInt64, line: Int) async -> Bool {
+        guard owns(line), !initializing, refreshTask == nil else { return false }
+        let projection = projection
+        let task = Task { [weak self] () -> Bool in
+            guard let self else { return false }
+            await updateTask?.value
+            guard owns(line), !Task.isCancelled else { return false }
+            // As in `refresh()`: the tree this applies replaces what the frame gathered, which
+            // the next frame would otherwise publish over it.
+            if unchanged {
+                let next = await projection.rearrange(arrangement)
+                guard owns(line), !Task.isCancelled else { return false }
+                snapshotSequence = max(snapshotSequence, coveredThrough)
+                discardBeforeSnapshot()
+                lastError = nil
+                if let next {
+                    dropPendingPublication()
+                    tree = next
+                    onTree?(next)
+                } else {
+                    flushPublication()
+                }
+                return true
+            }
+            do {
+                let next = try await projection.reset(snapshot: data, macID: macID,
+                                                      previous: pendingPublication?.tree.workspaces ?? tree?.workspaces ?? [],
+                                                      agents: agents, activity: activity, arrangement: arrangement)
+                guard owns(line), !Task.isCancelled else { return false }
+                snapshotSequence = max(snapshotSequence, coveredThrough)
+                discardBeforeSnapshot()
+                dropPendingPublication()
+                tree = next
+                lastError = nil
+                onTree?(next)
+                return true
+            } catch {
+                log.error("catch-up tree: \(String(describing: error), privacy: .public)")
+                return false
+            }
+        }
+        let runs = ListRuns()
+        _ = runs.ask(joining: false)
+        runs.start()
+        refreshRuns = runs
+        refreshTask = Task { [weak self] in
+            _ = await task.value
+            runs.finish()
+            guard let self else { runs.end(); return }
+            if refreshRuns === runs {
+                refreshTask = nil
+                refreshRuns = nil
+                // Refresh callers that arrived during cache application share one following
+                // list and wait for it, using the current list-coalescing implementation.
+                if runs.wantsAnother, owns(line) {
+                    await refresh()
+                    runs.start()
+                    runs.finish()
+                } else {
+                    drain()
+                }
+            }
+            runs.end()
+        }
+        return await task.value
+    }
 }
