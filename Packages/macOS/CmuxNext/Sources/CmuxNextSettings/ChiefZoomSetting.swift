@@ -4,9 +4,7 @@ import Foundation
 /// ACP agent chat panes so each surface can be sized independently.
 public struct ChiefZoomSetting: Sendable {
     public init() {}
-    public static let configPath = ["home", "chiefZoom"]
-    public static let fallback = 1.0
-    public static let range: ClosedRange<Double> = 0.5...2.0
+    /// The zoom commands' step (home.json); `configPath`, `fallback` and `range` are generated from that file.
     public static let step = 0.1
 
     public static func parse(_ root: JSONValue, diagnostics: inout [SettingsDiagnostic]) -> Double {
