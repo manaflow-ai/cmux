@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50254443870",
+  "recorded_at": "2026-12-18T08:27:05Z",
+  "reason": "cmux-tui 13092c6c5b9a changes the image's cmux-tui (pinned 0741c96a61f1)",
+  "dry_run": false,
+  "cmux_tui": "13092c6c5b9abc71ce08d27276e7e73d15174a8f",
+  "fixes": [
+    {
+      "sha": "ef2fbb2159d36e4743b6a3fa93a83b4326cfd525",
+      "mergedAt": "2026-12-18T07:42:25+00:00",
+      "subject": "fix(acpmux): bound session/load replay bytes, coalesce chunks, and abort on close (#86457)"
+    },
+    {
+      "sha": "9c3569863f8644168ed94151ba6d1dee975ed731",
+      "mergedAt": "2026-12-17T23:37:14-08:00",
+      "subject": "Classic upgrade migration runs once per install (#86353)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T08:27:05Z",
+    "snapshot_id": "sh-ed311883463b47479d5113eaf2f455eb",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50254443870): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fdb9c77b865fdd9902d4b3cdef3fa9ef56c0bdb4",
+    "image": "cloud-native-auto-13092c6c-50254443870-1",
+    "revision": "ci-50254443870-1",
+    "at": "2026-12-18T08:27:05Z"
+  },
+  "rolled_back": false
+}
