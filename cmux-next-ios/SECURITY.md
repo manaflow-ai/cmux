@@ -760,8 +760,9 @@ manaflow-ai/cmux#13742 (comment 6534420678).
 
 ## `site-data`: a Mac's sign-in for a page on the iPhone (2026-12-04; on by default since T45)
 
-A Mac's browser page that opens in the phone's own browser (Open New Pages: On
-iPhone, the default since 2026-12-04, or Open on iPhone) can bring the Mac
+A Mac's browser page that opens in the phone's own browser (Open New Pages:
+Automatic for a public page, the default since 2026-12-17; Always on iPhone, the
+default from 2026-12-04; or Open on iPhone) can bring the Mac
 browser tab's cookies and local storage for that page's site, so it loads
 signed in as it is on the Mac (`site_data.rs`, PROTOCOL.md `site-data`; hq RFD
 0089). It hands the person's own session cookies to the person's own approved

@@ -10,7 +10,7 @@ import SwiftUI
 
 /// Sign-ins from Macs, end to end on synthetic data: a Mac lists a new browser tab at its dev
 /// server's sign-in-only page (`http://localhost:38617/dashboard`), the real rule puts it on the
-/// phone (Open New Pages: On iPhone), the real `NativeBrowserTabs` asks (the production alert on
+/// phone (the demo pins Open New Pages to Always on iPhone), the real `NativeBrowserTabs` asks (the production alert on
 /// the production tab page), takes the Mac's `site-data` frame and sets it in the Mac's own data
 /// store, and the page loads through the real `localhost` forwarder from an in-process server that
 /// shows whether the request carried the sign-in cookie. Nothing leaves the simulator.
