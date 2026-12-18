@@ -51,8 +51,7 @@ public final class ImportSuggestionsCenter {
     /// The `cmux import` read in flight, and when the last one started.
     @ObservationIgnored var installRead: Task<Void, Never>?
     @ObservationIgnored var installsReadAt: Date?
-    /// Settings asked for the installs before ``start(host:registry:)`` gave a host: the start reads them then.
-    @ObservationIgnored var installsWanted = false
+    @ObservationIgnored var installsWanted = false // Settings listed installs before start(host:registry:) gave a host: start reads them
     /// The first launch's install offer is up (one at a time).
     @ObservationIgnored var offering = false
     @ObservationIgnored private var activation: (any NSObjectProtocol)?
