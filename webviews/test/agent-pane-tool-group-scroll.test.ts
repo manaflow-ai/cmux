@@ -226,6 +226,12 @@ await requireBrowserLane("agent-pane-tool-group-scroll.test.ts", async () => {
         };
       });
     const collapsed = await readBox();
+    console.log("COLLAPSED", JSON.stringify(collapsed));
+    console.log("COLLAPSED_STEPS", JSON.stringify(await page.evaluate(() => {
+      const n = document.querySelector(".cv-run-scroll");
+      const br = n.getBoundingClientRect();
+      return { boxRect: {top:br.top,bottom:br.bottom,h:br.height}, scrollTop: n.scrollTop, scrollHeight: n.scrollHeight, clientHeight: n.clientHeight, steps: [...n.querySelectorAll(".cv-step")].map((el,i) => { const r = el.getBoundingClientRect(); return {i, top: Math.round(r.top-br.top), bot: Math.round(r.bottom-br.top), h: Math.round(r.height), txt: (el.textContent||"").slice(0,30)}; }) };
+    })));
     expect(collapsed.boxHeight).toBeLessThanOrEqual(225);
     expect(collapsed.hasOpen).toBe(false);
     expect(collapsed.openExtra).toBe("");
@@ -242,6 +248,12 @@ await requireBrowserLane("agent-pane-tool-group-scroll.test.ts", async () => {
       { timeout: 10_000 },
     );
     const expanded = await readBox();
+    console.log("EXPANDED", JSON.stringify(expanded));
+    console.log("EXPANDED_STEPS", JSON.stringify(await page.evaluate(() => {
+      const n = document.querySelector(".cv-run-scroll");
+      const br = n.getBoundingClientRect();
+      return { boxRect: {top:br.top,bottom:br.bottom,h:br.height}, scrollTop: n.scrollTop, scrollHeight: n.scrollHeight, clientHeight: n.clientHeight, steps: [...n.querySelectorAll(".cv-step")].map((el,i) => { const r = el.getBoundingClientRect(); return {i, top: Math.round(r.top-br.top), bot: Math.round(r.bottom-br.top), h: Math.round(r.height), txt: (el.textContent||"").slice(0,30)}; }) };
+    })));
     expect(expanded.bodyHeight).toBeGreaterThan(40);
     // Box grows by only the opened body's height (224 + bodyHeight), not flooding collapsed rows above.
     expect(Math.abs(expanded.boxHeight - (collapsed.boxHeight + expanded.bodyHeight))).toBeLessThanOrEqual(4);
