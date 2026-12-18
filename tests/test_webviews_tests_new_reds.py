@@ -424,6 +424,19 @@ def command(name):
     return textwrap.dedent("\n".join(script))
 
 
+def workflow_job(text, name):
+    start = text.index(f"\n  {name}:\n") + 1
+    return re.split(r"\n  [a-z][a-z0-9-]*:\n", text[start:], maxsplit=1)[0]
+
+
+def stage_head_tools(repo):
+    shutil.copy(PIN, repo / "scripts/ci" / PIN.name)
+    # The checkout saves these too. The fixture runs only the verdict steps.
+    for name in ("apt-no-service-restarts.sh", "playwright-install.sh", "compile_preflight.py", "ci_process_tree.py"):
+        (repo / "scripts/ci" / name).touch()
+    shutil.copy(ROOT / ".node-version", repo / ".node-version")
+
+
 class Workflow(unittest.TestCase):
     def test_base_replay_uses_the_same_runner_deadline_as_the_head(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -483,7 +496,7 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("react-apps-head-results-shard${{ matrix.shard }}-attempt", text)
         self.assertIn("overwrite: true", text)
         self.assertIn("react-apps-base-check:", text)
-        base = text[text.index("  react-apps-base-check:"):text.index("  runners:")]
+        base = workflow_job(text, "react-apps-base-check")
         # The base builds with its own declared bun, before it installs anything.
         self.assertLess(base.index("run: scripts/cmux-next/private-bun.sh"), base.index("bun install --frozen-lockfile"))
         self.assertIn("actions/download-artifact@", text)
@@ -493,7 +506,7 @@ class Workflow(unittest.TestCase):
         self.assertIn("printf '{}\\n' > \"$BASE_RESULTS\"", text)
         self.assertNotIn('cp "$HEAD_RESULTS" "$BASE_RESULTS"', text)
         self.assertIn('CMUX_WEB_TEST_FILES_FROM="$files"', text)
-        shard = text[text.index("  react-apps-check-shard:"):text.index("  react-doctor:")]
+        shard = workflow_job(text, "react-apps-check-shard")
         self.assertIn("fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}", shard)
 
     def test_the_base_job_replays_on_the_merge_parent(self):
@@ -501,12 +514,13 @@ class Workflow(unittest.TestCase):
         base job replayed on a base 12 commits older than the one its head shards merged onto, where
         agent-pane-no-capsules still passed, and charged the change with the merge parent's own red."""
         text = WORKFLOW.read_text(encoding="utf-8")
-        base = text[text.index("  react-apps-base-check:"):text.index("  runners:")]
+        base = workflow_job(text, "react-apps-base-check")
         self.assertNotIn("github.event.pull_request.base.sha", base)
-        checkout = base[base.index("      - name: Checkout the merge commit\n"):]
-        checkout = checkout[: checkout.index("\n      - name:", 10)]
-        self.assertIn("fetch-depth: 2", checkout)
-        self.assertNotIn("ref:", checkout)
+        for kind in ("sparse", "full"):
+            checkout = base[base.index(f"      - name: Checkout the {kind} merge commit\n"):]
+            checkout = checkout[: checkout.index("\n      - name:", 10)]
+            self.assertIn("fetch-depth: 2", checkout)
+            self.assertNotIn("ref:", checkout)
         detach = base.index("          git checkout -q --detach HEAD^1\n")
         self.assertLess(detach, base.index("run: scripts/cmux-next/private-bun.sh"))
         self.assertLess(detach, base.index("bun install --frozen-lockfile"))
@@ -517,7 +531,7 @@ class Workflow(unittest.TestCase):
         others (2026-11-07), on the verdict's critical path of every green webview head. The setup now
         runs only when the shard has reds, or when its results cannot be read; the compare still runs."""
         text = WORKFLOW.read_text(encoding="utf-8")
-        base = text[text.index("  react-apps-base-check:"):text.index("  runners:")]
+        base = workflow_job(text, "react-apps-base-check")
         count = base[base.index("      - name: Use the merge parent as the base\n"):]
         count = count[: count.index("\n      - name:", 10)]
         self.assertLess(base.index("      - name: Download head webview results\n"),
@@ -526,13 +540,16 @@ class Workflow(unittest.TestCase):
         self.assertIn("webviews_test_results.py --failed-files", count)
         self.assertIn("reds=unknown", count)
         gate = "if: ${{ steps.head.outputs.reds != '0'"
-        for step in ("Setup Bun", "Use the base's bun", "Cache Bun package cache", "Cache Playwright browsers",
+        for step in ("Download the early base results", "Download the head bundles from R2",
+                     "Download the head bundles without OIDC", "Download the base bundles from R2",
+                     "Download the base bundles without OIDC", "Setup Bun", "Use the base's bun",
+                     "Cache Bun package cache", "Cache Playwright browsers",
                      "Setup Node", "Install webview dependencies", "Build base web bundles",
                      "Install headless engines"):
             with self.subTest(step=step):
                 body = base[base.index(f"      - name: {step}\n"):]
                 body = body[: body.index("\n      - name:", 10)]
-                self.assertIn(gate, body)
+                self.assertIn(gate, body.replace("${{ (", "${{ "))
         # The install, the build and the browsers also wait on reds the base's push history cannot answer
         # (tests/test_webviews_test_history.py, Known).
         compare = base[base.index("      - name: Run base reds and compare\n"):]
@@ -626,8 +643,7 @@ class Workflow(unittest.TestCase):
             git("checkout", "-qb", "change")
             (repo / "webviews/src").mkdir()
             (repo / "webviews/src/other.ts").write_text("export {}\n")
-            shutil.copy(PIN, repo / "scripts/ci" / PIN.name)  # the head has the font pin, the merge parent not
-            shutil.copy(ROOT / ".node-version", repo / ".node-version")  # and the Node pin the checkout step reads
+            stage_head_tools(repo)  # the head has the font pin, the merge parent not
             git("add", "-A")
             git("commit", "-qm", "the change: touches nothing the red file reads")
             git("checkout", "-q", "base")
@@ -670,7 +686,7 @@ class Workflow(unittest.TestCase):
             self.assertFalse((repo / "scripts/ci" / PIN.name).exists())
             self.assertEqual((runner_temp / PIN.name).read_bytes(), PIN.read_bytes())
             text = WORKFLOW.read_text(encoding="utf-8")
-            base = text[text.index("  react-apps-base-check:"):text.index("  runners:")]
+            base = workflow_job(text, "react-apps-base-check")
             install = base[base.index("      - name: Install headless engines\n"):]
             install = install[: install.index("\n      - name:", 10)]
             self.assertIn('&& "$RUNNER_TEMP/pin-browser-test-font.sh"', install)
@@ -704,7 +720,7 @@ class Workflow(unittest.TestCase):
         git("commit", "-qm", "base: the file passes")
         git("checkout", "-qb", "change")
         (repo / "webviews" / red).write_text(body(["mounts the gallery frame"] if change_breaks_it else []) + "// changed\n")
-        shutil.copy(PIN, repo / "scripts/ci" / PIN.name)
+        stage_head_tools(repo)
         git("add", "-A")
         git("commit", "-qm", "the change")
         git("checkout", "-q", "base")
@@ -733,6 +749,7 @@ class Workflow(unittest.TestCase):
                    GITHUB_SHA=merge, GITHUB_OUTPUT=str(output), HEAD_RESULTS=str(head_results),
                    BASE_RESULTS=str(runner_temp / "base-results.json"),
                    HEAD_RERUN=str(runner_temp / "head-rerun-results.json"), CMUX_NEXT_STYLE_GUARDS="warn",
+                   JOB_TIMEOUT_MINUTES="75", REPLAY_RESERVE="1700",
                    CMUX_WEB_TEST_JOBS="1", CMUX_WEB_TEST_RETRIES="0", CMUX_WEB_TEST_FILE_TIMEOUT="10",
                    TAP_TESTS_STATE="off")
         run = lambda name, cwd: subprocess.run(["bash", "-eu", "-c", command(name)], cwd=cwd, env=env,
@@ -771,7 +788,7 @@ class Workflow(unittest.TestCase):
 
     def test_the_job_fails_on_the_change_reds_the_head_rerun_did_not_clear(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        base = text[text.index("  react-apps-base-check:"):text.index("  runners:")]
+        base = workflow_job(text, "react-apps-base-check")
         replay = base[base.index("      - name: Run base reds and compare\n"):]
         self.assertIn("continue-on-error: true", replay[: replay.index("run: |")])
         last = base[base.index("      - name: Fail on the change's own reds\n"):]
