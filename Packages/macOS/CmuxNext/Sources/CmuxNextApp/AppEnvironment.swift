@@ -25,6 +25,9 @@ struct AppEnvironment: Sendable {
     /// The immersive onboarding opens at launch: a DEBUG `--immersive-onboarding`, or this channel's first launch of
     /// cmux 2.0 (``openFirstLaunchOnboarding(screenReader:defaults:)``).
     var immersiveOnboarding = false
+    /// This channel is an update from classic cmux (``FirstLaunchOnboarding/isClassicUpgrade``): no walk, no first-run
+    /// cards, and the launch restores classic's workspaces and settings without asking, terminal-first with classic's keys.
+    var classicUpgrade = false
     /// DEBUG-only auth capture fixture. This composes isolated, offline auth
     /// dependencies for fleet captures; it is never enabled in release builds.
     let authCaptureFixture: Bool
@@ -142,13 +145,18 @@ struct AppEnvironment: Sendable {
 
     /// cmux 2.0's onboarding at this channel's first launch of it (``FirstLaunchOnboarding``): the immersive walk
     /// opens at launch, before the classic migration. Read after ``relaunchBehind`` and ``secondCopy`` are set.
+    /// `classicSessions`: classic's saved-session folder (``BuildStatePaths/classicSessionsDirectory(environment:)``,
+    /// this build's own for a DEV build); nil skips the classic check.
     mutating func openFirstLaunchOnboarding(screenReader: Bool, defaults: UserDefaults = .standard,
-                                            isDebugBuild: Bool = Self.isDebugCompile) {
+                                            isDebugBuild: Bool = Self.isDebugCompile,
+                                            classicSessions: URL? = BuildStatePaths.current.classicSessionsDirectory()) {
         let isShipping = FirstLaunchOnboarding.isShippingChannel(launch.build, isDebugBuild: isDebugBuild)
+        let onboarding = FirstLaunchOnboarding(defaults: defaults)
+        classicUpgrade = onboarding.classicUpgrade(steps: launchSteps, classicSessions: classicSessions)
         let facts = FirstLaunchOnboarding.Facts(
-            finished: FirstLaunchOnboarding(defaults: defaults).isFinished, shipping: isShipping, steps: launchSteps,
+            finished: onboarding.isFinished, shipping: isShipping, steps: launchSteps,
             noActivate: noActivate, testWindow: testWindow != nil || captureShellHome != nil || authCaptureFixture || showcase,
-            relaunchBehind: relaunchBehind != nil, secondCopy: secondCopy, screenReader: screenReader)
+            relaunchBehind: relaunchBehind != nil, secondCopy: secondCopy, screenReader: screenReader, classicUser: classicUpgrade)
         if FirstLaunchOnboarding.opensAtLaunch(facts) { immersiveOnboarding = true }
     }
 

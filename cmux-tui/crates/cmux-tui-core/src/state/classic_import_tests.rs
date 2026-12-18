@@ -281,6 +281,19 @@ fn a_first_launch_plans_records_and_a_relaunch_makes_nothing() {
     assert_eq!(relaunch["decision"], json!({"decision": "skip", "reason": "unchanged"}));
     assert_eq!(relaunch["plan"], Value::Null);
 
+    // The metadata-only launch probe follows the same one-migration rule when
+    // Classic saves again. A later save waits for Import from cmux Classic.
+    let mut later: Value = serde_json::from_slice(&std::fs::read(home.session()).unwrap()).unwrap();
+    later["createdAt"] = json!(1_791_900_000.0);
+    std::fs::write(home.session(), serde_json::to_vec(&later).unwrap()).unwrap();
+    let changed_probe =
+        mux.classic_import_probe(Some(&home.places()), BUNDLE, Mode::Automatic).unwrap();
+    assert_eq!(
+        changed_probe["decision"],
+        json!({"decision": "skip", "reason": "already_migrated"}),
+        "{changed_probe}"
+    );
+
     // Import from Classic brings back the ones closed here (none of next-<n> is open).
     let manual = plan(&mux, &home, Mode::Manual);
     assert_eq!(manual["decision"], Value::Null);

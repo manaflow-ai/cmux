@@ -392,6 +392,7 @@ import {
 import {
   OpenBackgroundTasks,
   requestBackgroundFocus,
+  syncBackgroundFocus,
   useBackgroundFocus,
   type BackgroundTaskTarget,
 } from "./backgroundTasks/openBackgroundTasks";
@@ -2045,6 +2046,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const agent = revealedSubagent(value);
     if (agent === undefined) return void revealTurnWhenShown(value);
     if (isBackgroundPane(agent)) {
+      syncBackgroundFocus();
       setOwnBackgroundPane(true);
       return;
     }
