@@ -1,6 +1,6 @@
 {
   "id": "browser-mac-sign-in-consent",
-  "title": "A Mac's browser page opens on the iPhone by default (Open New Pages: On iPhone) and asks \"Use your sign-in from <Mac>?\" (Allow, Always Allow, Don't Allow) before its first load; the answer is remembered per Mac (Settings > Browser > Sign-ins from Macs: Ask, Always Allow, Never Allow, with none, one and several Macs); with consent the Mac's site-data hand-off sets only that site's cookies and storage in the Mac's own data store, capped at 24 hours; the Mac's switch off says so once, an older Mac says nothing, an incognito tab is refused, and no page falls back to the stream (light and dark)",
+  "title": "A Mac's browser page that opens on the iPhone (Open New Pages: Always on iPhone, pinned by the demo) asks \"Use your sign-in from <Mac>?\" (Allow, Always Allow, Don't Allow) before its first load; the answer is remembered per Mac (Settings > Browser > Sign-ins from Macs: Ask, Always Allow, Never Allow, with none, one and several Macs); with consent the Mac's site-data hand-off sets only that site's cookies and storage in the Mac's own data store, capped at 24 hours; the Mac's switch off says so once, an older Mac says nothing, an incognito tab is refused, and no page falls back to the stream (light and dark)",
   "source": ["regression:21"],
   "kit": [
     "CmuxMobileModelTests/MacSignInsTests",

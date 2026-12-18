@@ -6,7 +6,7 @@ import SwiftUI
 private let theme = CmuxMobileTheme.standard
 
 /// Settings → Browser: where a browser page opened while linked to a Mac shows
-/// (`BrowserOpenDefault`, On iPhone by default), and whether each Mac's pages bring that Mac's
+/// (`BrowserOpenDefault`, Automatic by default), and whether each Mac's pages bring that Mac's
 /// sign-in (`MacSignIns`). A checkmarked list of the three placement choices, as iOS Settings
 /// lists one choice of a few (Mail → Preview, Safari → Open Links), under Automatic what it decides
 /// for each kind of page, then one row per Mac with its own choice (Ask, Always Allow, Never Allow).
