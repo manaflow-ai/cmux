@@ -2459,6 +2459,10 @@ path = "tests/test_verify_signed_dev_app.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_diff_sidecar_cargo_reuse.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_diff_sidecar_handshake_runnable_arch.py"
 lane = "linux-guard"
 
