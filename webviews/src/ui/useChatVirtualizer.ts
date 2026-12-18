@@ -342,7 +342,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const readOffsetRef = useRef<((offset: number) => void) | null>(null);
   // One offset read per ResizeObserver batch (`measureElement` below), cleared after the batch's task.
   const offsetReadRef = useRef(false);
-  const visibleSizeChange = useRef(false);
+  const visibleGrowth = useRef(false);
   const lastHoldOffsetRef = useRef(0);
   const inCommitRef = useRef(false);
   const [, updatePlacement] = useState(0);
@@ -394,19 +394,18 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         offsetReadRef.current = true;
         queueMicrotask(() => {
           offsetReadRef.current = false;
-          visibleSizeChange.current = false;
+          visibleGrowth.current = false;
         });
         readOffsetIn(instance, readOffsetRef.current);
       }
       const size = measureElement(element, entry, instance);
-      if (entry && !visibleSizeChange.current && instance.range) {
+      if (entry && !visibleGrowth.current && instance.range) {
         const index = instance.indexFromElement(element);
-        // Only visible size changes need a placement render. Ignore ref measurements, unchanged
-        // boxes and overscan. TanStack sends one change after the whole batch.
+        // Only growth with a visible successor can cover its text. Ignore ref measurements,
+        // unchanged boxes and overscan. TanStack sends one change after the whole batch.
         if (index >= instance.range.startIndex && index < instance.range.endIndex) {
           const item = instance.measurementsCache[index];
-          const cachedSize = item && (instance.itemSizeCache.get(item.key) ?? item.size);
-          if (item && size !== cachedSize) visibleSizeChange.current = true;
+          if (item && size > (instance.itemSizeCache.get(item.key) ?? item.size)) visibleGrowth.current = true;
         }
       }
       return size;
@@ -425,8 +424,8 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       // in the same frame so the viewport never flashes blank for a frame.
       const holdReleased = lastHoldOffsetRef.current !== 0 && nextHold === 0 && !inCommitRef.current;
       if (holdReleased) lastHoldOffsetRef.current = 0;
-      if (!visibleSizeChange.current && !holdReleased) return;
-      visibleSizeChange.current = false;
+      if (!visibleGrowth.current && !holdReleased) return;
+      visibleGrowth.current = false;
       if (!sync) flushSync(() => updatePlacement((revision) => revision + 1));
     },
     anchorTo: "end",

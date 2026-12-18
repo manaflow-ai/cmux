@@ -260,9 +260,6 @@ public final class LiveCoordinator {
     /// Each Mac's last agent catalog (its agents, models, effort levels, modes), so a new chat's
     /// picker shows the Mac's choices at once while the Mac is asked again (``newChatChoices``).
     @ObservationIgnored public var catalogCache: AgentCatalogCache? = .standard
-    /// Where each Mac's chat list is kept across relaunches (`AcpmuxHub+ListDisk.swift`): a launch
-    /// follows the list from the last run's position instead of reading it whole. Nil: not kept.
-    @ObservationIgnored public var chatListDisk: AcpmuxListDisk? = .standard
     /// The session each provisional chat's kept records name, once read from disk
     /// (``PendingAgentSource``): the rebuild opens it even if the cache's memory let the entry go.
     @ObservationIgnored var keptSessionIDs: [String: String] = [:]
@@ -1204,7 +1201,6 @@ public final class LiveCoordinator {
                                  deviceName: deviceName, feedStore: feedStore, feedOverride: feedOverride)
         session.workspaces.pagesRecord = pagesRecord
         session.acpmux.transcriptCache = transcriptCache
-        if let chatListDisk, !userID.isEmpty { session.acpmux.keepList(in: chatListDisk, account: userID, mac: mac.id) }
         session.acpmux.pageCache = pageCache
         let macID = mac.id
         // Every whole catalog the Mac answers is kept for the next new chat's picker.
@@ -1274,7 +1270,6 @@ public final class LiveCoordinator {
         // of the account may be written back after sign-out deleted it.
         if stopped {
             session.acpmux.transcriptCache = nil
-            session.acpmux.stopKeepingList()
             session.acpmux.pageCache = nil
         }
         Task {
@@ -1469,7 +1464,6 @@ public final class LiveCoordinator {
         transcriptCache = nil
         pageCache = nil
         catalogCache = nil
-        chatListDisk = nil
         keptSessionIDs = [:]
         ChiefSources.shared.stop()
         incidents.stop()
@@ -1546,8 +1540,6 @@ public final class LiveCoordinator {
             saveSnapshot()
         }
         incidents.appActive(false)
-        // Each Mac's chat list as held now: a launch after a kill here follows from it.
-        for session in sessions.values { session.acpmux.saveList() }
         for session in sessions.values { session.link.send(.background) }
         discovery.pause()
         presence?.backgrounded = true

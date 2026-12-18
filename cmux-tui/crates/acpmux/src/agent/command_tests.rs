@@ -761,6 +761,22 @@ fn no_agent_or_child_inherits_the_background_priority() {
 }
 
 #[test]
+fn local_sandbox_wrapper_preserves_the_final_environment() {
+    let mut original = Command::new("/usr/bin/true");
+    original.env_clear().env("ACPMUX_ENV_PARITY", "final").env_remove("PATH");
+    let expected = command_env_cleared(&original);
+    let wrapped = wrap_local_sandbox_command(
+        original,
+        "/usr/bin/sandbox-exec",
+        vec!["-p".into(), "(version 1)".into()],
+        None,
+        &std::collections::BTreeMap::new(),
+        &expected,
+    );
+    assert_eq!(command_env_cleared(&wrapped), expected);
+}
+
+#[test]
 fn antigravity_acp_passes_gemini_dir_for_isolated_account_home() {
     let profile: HarnessProfile = serde_json::from_value(serde_json::json!({
         "argv": ["agy", "acp"],

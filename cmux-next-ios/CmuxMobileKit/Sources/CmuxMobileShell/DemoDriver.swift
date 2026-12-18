@@ -314,13 +314,9 @@ struct DemoDriver {
             case "long":
                 model.demoFillComposer((1...9).map { "Line \($0) of a longer message for the agent" }.joined(separator: "\n"), attachments: false)
             case "sending":
-                // A draft with attachments whose upload takes a few seconds: the send button waits.
-                model.demoSlowUploads(bytesPerSecond: Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_UPLOAD_BPS"] ?? "") ?? 24 << 10)
+                // A draft with attachments whose upload takes a few seconds: the send button sending.
                 model.demoFillComposer("Here is the log", attachments: true)
-            case "uploads":
-                // `CMUX_MOBILE_DEMO_ATTACH` (and its rate, size and failing names): the upload chips.
-                model.demoFillComposer(ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_ATTACH_TEXT"] ?? "", attachments: false)
-                if let plan = DemoUploadPlan.fromEnvironment() { await model.demoAttach(plan) }
+                model.demoSlowUploads(seconds: Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_UPLOAD_SECONDS"] ?? "") ?? 2)
             default:
                 model.demoFillComposer("Can you check why the build fails on the\nsecond step? The log is attached, and the\nscreenshots show the error dialog.", attachments: true)
             }

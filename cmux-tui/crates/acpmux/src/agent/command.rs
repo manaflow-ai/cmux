@@ -6,9 +6,13 @@ use anyhow::{Result, anyhow};
 use std::process::Stdio;
 use tokio::process::Command;
 
+#[path = "command_helpers.rs"]
+mod command_helpers;
 #[cfg(unix)]
 mod grok_key;
 mod host_env;
+#[path = "local_sandbox_command.rs"]
+mod local_sandbox_command;
 
 use host_env::apply_remote_base;
 #[cfg(test)]
@@ -664,7 +668,7 @@ fn build_harness_command(
         cmd.envs(crate::projected_git_env::entries(&current, cwd));
     }
     if opencode_ask {
-        ask_opencode(&mut cmd, name, !remote_environment);
+        command_helpers::ask_opencode(&mut cmd, name, !remote_environment);
     }
     cmd
         // Claude refuses to nest inside another Claude session.
@@ -731,7 +735,7 @@ fn build_harness_command(
         let launcher = [Some(program.as_str()), Some(name), family]
             .into_iter()
             .flatten()
-            .any(|p| crate::sr2_priority::is_sr2_launcher(p) || is_sr_launcher(p));
+            .any(|p| crate::sr2_priority::is_sr2_launcher(p) || command_helpers::is_sr_launcher(p));
         // Interactive or background (subrouter_priority.rs), after the lines already set; only
         // on a gateway's route, never on a direct Anthropic request.
         let env = command_env_with(&cmd, !remote_environment);
@@ -842,36 +846,28 @@ fn build_harness_command(
         names.dedup();
         cmd.env(crate::codex_pool::THREAD_ENV, names.join(","));
     }
+    cmd = local_sandbox_command::apply(cmd, profile, cwd, session, &env, remote_environment)?;
+    cmd
+        // Claude refuses to nest inside another Claude session.
+        .env_remove("CLAUDECODE")
+        .env_remove("CLAUDE_CODE_ENTRYPOINT")
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    // Own process group, so stopping the session stops everything the
+    // agent started underneath it (background shells included). Windows: a
+    // job object (`job.rs`), made where the agent is spawned.
+    #[cfg(unix)]
+    cmd.process_group(0);
+    // A sub-session's harness execs only in the folder its start checked (`cwd_pin.rs`).
+    #[cfg(unix)]
+    crate::cwd_pin::CwdPin::pin(crate::cwd_pin::CwdPin::current(), &mut cmd);
     Ok((cmd, codex))
 }
 
-/// OpenCode asked to ask (`opencode_ask.rs`): the `OPENCODE_CONFIG_CONTENT`
-/// `cmd` gives its agent (the profile's, else the inherited one) asks before
-/// every tool. One that is not a JSON object is kept, with a warning; the chat
-/// logs `policy_unenforced` either way (`hub/policy_mode.rs`).
-fn ask_opencode(cmd: &mut Command, name: &str, inherit_ambient: bool) {
-    use crate::opencode_ask::{CONFIG_ENV, asking_config};
-    let existing = command_env_with(cmd, inherit_ambient)
-        .into_iter()
-        .find(|(key, _)| key == CONFIG_ENV)
-        .map(|(_, value)| value);
-    match asking_config(existing.as_deref()) {
-        Some(config) => {
-            cmd.env(CONFIG_ENV, config);
-        }
-        None => tracing::warn!(
-            harness = %name,
-            "{CONFIG_ENV} is not a JSON object: kept as it is, so OpenCode is not asked to ask before each tool"
-        ),
-    }
-}
-
-/// Whether `program` (or a profile name) is the subrouter launcher: `sr` (`sr claude ...`) or
-/// the `claude-sr` profile named for it, which runs through the subrouter gateway.
-fn is_sr_launcher(program: &str) -> bool {
-    let base = std::path::Path::new(program.trim()).file_name().and_then(|n| n.to_str());
-    base.is_some_and(|b| b == "sr" || b == "claude-sr")
-}
+pub(super) use self::local_sandbox_command::wrap_local_sandbox_command;
 
 /// How Claude Code started from `profile` writes its question previews
 /// (`hub/questions.rs` `PreviewFormat`): its own
@@ -927,6 +923,8 @@ pub(crate) fn resolved_profile_env(
     profile: &HarnessProfile,
 ) -> Result<std::collections::BTreeMap<String, String>> {
     let mut env = profile.env.clone();
+    // This file name is private launch metadata, never a secret reference or a child variable.
+    env.remove(crate::local_sandbox::FLAG_ORIGIN);
     if !crate::config::profiles::has_env_refs(&env) {
         return Ok(env);
     }
