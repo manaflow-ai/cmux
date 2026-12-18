@@ -4,6 +4,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextRemote
 import CmuxNextWorkspaceRepair
+import CmuxNextWakeups
 import Foundation
 import Observation
 
