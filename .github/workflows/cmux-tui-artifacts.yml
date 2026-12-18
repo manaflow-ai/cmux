@@ -132,6 +132,13 @@ on:
         required: false
         default: false
         type: boolean
+      tree_loop:
+        # cmux-tui-tree-loop.yml's dispatch: the fat build legs take the warm route (vars.CMUX_TUI_TREE_LOOP_RUNNER,
+        # default Blacksmith 32 vCPU, whose sticky disk keeps each leg's cargo target), so the build is incremental.
+        description: "The tree loop's dispatch: fat legs on the warm route"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   # One group per feat-cmux-next or nightly-next push (cx-73f2), per other
@@ -1859,7 +1866,7 @@ jobs:
       # The NIGHTLY's own tree (nightly-next) takes a label no other build names, which the owned hosts serve
       # first: on the shared bulk label its legs queued behind every lane's tree build (run 48418834045:
       # 70+ min queued, 2026-12-09).
-      linux_fat_runner: ${{ github.ref == 'refs/heads/nightly-next' && 'cmux-owned-build-x64-64vcpu' || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && !vars.CI_OVERFLOW_LINUX && 'cmux-owned-build-x64' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || '' }}
+      linux_fat_runner: ${{ inputs.tree_loop && (vars.CMUX_TUI_TREE_LOOP_RUNNER || 'blacksmith-32vcpu-ubuntu-2404') || github.ref == 'refs/heads/nightly-next' && 'cmux-owned-build-x64-64vcpu' || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && !vars.CI_OVERFLOW_LINUX && 'cmux-owned-build-x64' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || '' }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
       package_pypi: false
@@ -2147,7 +2154,7 @@ jobs:
       # The NIGHTLY's own tree (nightly-next) takes a label no other build names, which the owned hosts serve
       # first: on the shared bulk label its legs queued behind every lane's tree build (run 48418834045:
       # 70+ min queued, 2026-12-09).
-      linux_fat_runner: ${{ github.ref == 'refs/heads/nightly-next' && 'cmux-owned-build-x64-64vcpu' || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && !vars.CI_OVERFLOW_LINUX && 'cmux-owned-build-x64' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || '' }}
+      linux_fat_runner: ${{ inputs.tree_loop && (vars.CMUX_TUI_TREE_LOOP_RUNNER || 'blacksmith-32vcpu-ubuntu-2404') || github.ref == 'refs/heads/nightly-next' && 'cmux-owned-build-x64-64vcpu' || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && !vars.CI_OVERFLOW_LINUX && 'cmux-owned-build-x64' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || '' }}
       # Raw R2 artifacts are not npm releases and must never claim that an
       # older published package can reproduce their source contents.
       version: 0.0.0-r2.sha-${{ github.sha }}
