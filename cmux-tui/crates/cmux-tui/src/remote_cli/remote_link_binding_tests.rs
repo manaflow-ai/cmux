@@ -28,7 +28,6 @@ impl Sidecar {
                 workspace_http: None,
                 relays: Vec::new(),
                 carrier_grant_config: None,
-                iroh: false,
                 advertised_routes: Vec::new(),
                 resume_lease: Duration::from_secs(2),
                 replaceable_sidecar: true,

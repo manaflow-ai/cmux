@@ -40,7 +40,6 @@ pub(crate) fn reject_unsupported_remote_options(args: &Args) -> anyhow::Result<(
         || !args.relay_endpoints.is_empty()
         || !args.relay_slots.is_empty()
         || !args.relay_credentials.is_empty()
-        || args.iroh
         || !args.advertised_routes.is_empty();
     if requested {
         anyhow::bail!(

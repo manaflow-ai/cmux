@@ -4,12 +4,6 @@ use super::*;
 mod file_section;
 
 impl Config {
-    /// Whether the hub carrier binds its iroh path (`hub_carrier_iroh.rs`): `irohDirect` when it
-    /// is set, else on exactly where `directPort` names a port (not 0).
-    pub fn iroh_on(&self) -> bool {
-        iroh_on_by(self.iroh_direct, self.direct_port)
-    }
-
     /// Set a host-wide session resource setting from the CLI. `default`,
     /// `none`, and `clear` remove an override and restore the computed default.
     /// `acpmux config --set KEY=VALUE`: a permission-mode key
@@ -104,18 +98,6 @@ impl Config {
                 "false" | "off" | "0" => Some(false),
                 "" | "none" | "unset" => None,
                 _ => anyhow::bail!("lane_gh_fallback must be true, false or none"),
-            };
-            return Ok(());
-        }
-        if matches!(
-            key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
-            "iroh_direct" | "irohdirect"
-        ) {
-            self.iroh_direct = match value.trim().to_ascii_lowercase().as_str() {
-                "true" | "on" | "1" => Some(true),
-                "false" | "off" | "0" => Some(false),
-                "" | "none" | "unset" => None,
-                _ => anyhow::bail!("iroh_direct must be true, false or none"),
             };
             return Ok(());
         }
@@ -593,9 +575,4 @@ pub(crate) fn parse_lane_gh_carrier(value: &str) -> Result<Option<Vec<String>>> 
         }
     }
     Ok(Some(owners))
-}
-
-/// [`Config::iroh_on`] from the two keys.
-pub(crate) fn iroh_on_by(iroh_direct: Option<bool>, direct_port: Option<u16>) -> bool {
-    iroh_direct.unwrap_or(matches!(direct_port, Some(port) if port != 0))
 }
