@@ -2,6 +2,7 @@
 import CmuxAgentBrands
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 
@@ -16,13 +17,18 @@ struct TaskComposerOptionsSheet: View {
     let sent: TaskDraft?
     let blocker: TaskStartBlocker?
     @Environment(\.dismiss) private var dismiss
+    /// Where the task runs, kept by a reader behind the sheet (`TaskComposerRoute`): the Mac's
+    /// folders follow its activity, and the Folder menu read live was built again, in a new order,
+    /// with every publish of agents at work while it was open.
+    @State private var route = MenuSnapshot<TaskComposerRoute>(same: TaskComposerRoute.same)
 
     private var draft: TaskDraft { sent ?? creator.taskDraft }
+    private var routeNow: TaskComposerRoute { route.model ?? TaskComposerRoute(creator, draft: draft, orTarget: true) }
     /// The task's Mac; with no agent set up on any Mac, the Mac it would run on (named, not
     /// "No Mac online", beside the note that says to set up an agent there).
-    private var mac: MacDevice? { creator.taskMac(for: draft) ?? creator.targetMac }
-    private var folders: [String] { mac.map { creator.taskFolders(on: $0.id) } ?? [] }
-    private var folder: String? { mac.flatMap { creator.taskFolder(for: draft, on: $0.id) } }
+    private var mac: MacDevice? { routeNow.mac }
+    private var folders: [String] { routeNow.folders }
+    private var folder: String? { routeNow.folder }
 
     var body: some View {
         NavigationStack {
@@ -54,6 +60,11 @@ struct TaskComposerOptionsSheet: View {
                         .accessibilityIdentifier("taskComposer.options.done")
                 }
             }
+        }
+        .background {
+            MenuSnapshotReader(snapshot: route, read: { [creator, sent] in
+                TaskComposerRoute(creator, draft: sent ?? creator.taskDraft, orTarget: true)
+            })
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
@@ -118,9 +129,12 @@ struct TaskComposerOptionsSheet: View {
     }
 
     @ViewBuilder private var macRow: some View {
-        let macs = creator.taskMacs
+        let macs = routeNow.macs
         if macs.count > 1, let mac {
             Menu {
+                #if DEBUG
+                let _ = MenuBuildProbe.built("taskComposer.mac")
+                #endif
                 Picker("Mac", selection: Binding(get: { mac.id }, set: { if sent == nil { creator.taskDraft.chooseMac($0) } })) {
                     ForEach(macs) { Text(sameNames.displayName($0)).tag($0.id) }
                 }
@@ -144,6 +158,9 @@ struct TaskComposerOptionsSheet: View {
                 .accessibilityIdentifier("taskComposer.folder.none")
         } else {
             Menu {
+                #if DEBUG
+                let _ = MenuBuildProbe.built("taskComposer.folder")
+                #endif
                 Picker("Folder", selection: Binding(get: { folder ?? "" }, set: { if sent == nil { creator.taskDraft.directory = $0 } })) {
                     ForEach(folders, id: \.self) { directory in
                         Text(NewWorkspaceButton.folderName(directory)).tag(directory)
