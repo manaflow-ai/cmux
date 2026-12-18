@@ -117,13 +117,14 @@ impl Hub {
 
 /// Maps candidate Antigravity stores (`<store>`) to their log folders (`<store>/log`).
 fn log_dirs_from_homes(homes: Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
-    let mut dirs: Vec<std::path::PathBuf> =
-        homes.into_iter().map(|home| home.join("log")).collect();
+    let dirs: Vec<std::path::PathBuf> = homes.into_iter().map(|home| home.join("log")).collect();
     #[cfg(test)]
     if let Some(dir) = AGY_LOGS_FOR_TEST.lock().unwrap_or_else(|e| e.into_inner()).clone()
         && !dirs.contains(&dir)
     {
+        let mut dirs = dirs;
         dirs.push(dir);
+        return dirs;
     }
     dirs
 }
