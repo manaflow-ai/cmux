@@ -170,7 +170,7 @@
   position: fixed;
   z-index: var(--layer-modal);
   isolation: isolate;
-  overflow: hidden;
+  overflow: clip;
   gap: 0;
   padding: 0;
   /* The composer's shape (Leo, 2026-12-13: "the text box theme needs to be the same as the composer's text
@@ -193,6 +193,13 @@
 .cv-annotation-layer .cv-annotation-editor.cv-annotation-editor--anchored {
   position: absolute;
   pointer-events: auto;
+}
+/* Placed above the selection (or clamped to the band's bottom edge): anchor its bottom edge at
+   `top` via `translate: 0 -100%` (independent of `transform` used by enter/shake keyframes), so
+   multiline height transitions expand upward smoothly without snapping `top` ahead of `height`. */
+.cv-annotation-layer .cv-annotation-editor[data-anchor="bottom"] {
+  translate: 0 -100%;
+  transform-origin: 0 100%;
 }
 @keyframes cv-annotation-editor-enter {
   from {
@@ -236,12 +243,17 @@
 .cv-annotation-editor__body {
   position: relative;
   flex-shrink: 0;
+  overflow: clip;
   transition: height var(--cmux-motion-micro) var(--cv-annotation-ease);
 }
 .cv-annotation-editor__field {
   position: absolute;
-  /* One 24 px line centred in the 44 px pill: 10 above, 10 below; 44 at the right for Send. */
-  inset: var(--cv-annotation-field-inset) calc(32px + 12px) var(--cv-annotation-field-inset) 16px;
+  /* One 24 px line centred in the 44 px pill: 10 above, 10 below; 44 at the right for Send.
+     Height is set directly to the measured line count (decoupled from __body's transitioning bottom
+     edge) so typing a newline never forces a transient scrollTop jump mid-transition. */
+  top: var(--cv-annotation-field-inset);
+  right: calc(32px + 12px);
+  left: 16px;
   width: auto;
   min-height: var(--cv-annotation-line);
   margin: 0;
@@ -256,11 +268,11 @@
   font: inherit;
   font-size: var(--cv-annotation-font-size);
   line-height: var(--cv-annotation-line);
-  white-space: nowrap;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
 }
 .cv-annotation-editor__field[data-mode="edit"] {
   right: 16px;
-  bottom: 0;
 }
 .cv-annotation-editor__field[data-multiline] {
   white-space: pre-wrap;

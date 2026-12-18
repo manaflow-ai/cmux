@@ -137,7 +137,12 @@ afterEach(async () => {
   saved.clear();
 });
 
-function mountEditor(doc: Document, initialComment = "", scrollHeightForValue?: (value: string) => number) {
+function mountEditor(
+  doc: Document,
+  initialComment = "",
+  scrollHeightForValue?: (value: string) => number,
+  options?: { selectionY?: number; clip?: { top: number; bottom: number }; mode?: "create" | "edit" },
+) {
   const scroller = doc.createElement("div");
   scroller.className = "acpmux-scroll";
   scroller.style.position = "relative";
@@ -153,7 +158,7 @@ function mountEditor(doc: Document, initialComment = "", scrollHeightForValue?: 
   const range = doc.createRange();
   range.setStart(textNode, 0);
   range.setEnd(textNode, 9);
-  const rect = new DOMRect(40, 200, 100, 20);
+  const rect = new DOMRect(40, options?.selectionY ?? 200, 100, 20);
   range.getClientRects = () => [rect] as unknown as DOMRectList;
   range.getBoundingClientRect = () => rect;
 
@@ -170,14 +175,14 @@ function mountEditor(doc: Document, initialComment = "", scrollHeightForValue?: 
   const surface: AnnotationSurface<OverlayAnnotation, OverlayCandidate> = {
     candidate: () => undefined,
     range: () => range,
-    clip: () => ({ top: 0, bottom: 600 }),
+    clip: () => options?.clip ?? { top: 0, bottom: 600 },
     bounds: () => ({ left: 0, right: 800 }),
     watched: () => ({ root: scroller }),
     keeps: () => true,
     scroller: () => scroller,
   };
   const store: AnnotationOverlayStore<OverlayAnnotation, OverlayCandidate> = {
-    draft: { annotations: [annotation], editing: { id: "a1", mode: "create" } },
+    draft: { annotations: [annotation], editing: { id: "a1", mode: options?.mode ?? "create" } },
     add: () => {},
     setComment: () => {},
     remove: () => {},
@@ -363,4 +368,134 @@ test("annotation editor shares the composer & Session Info floating surface toke
   expect(editorThemeCss).toContain(
     "--ui-surface-stroke: var(--acpmux-composer-edge, var(--composer-material-edge, var(--surface-popover-stroke)));",
   );
+});
+
+test("above-placed editor stays bottom-anchored across newline add/delete without snapping top or leaking scrollTop", async () => {
+  const doc = installDom();
+  const linesHeight = (value: string) => Math.max(1, value.split("\n").length) * 24;
+  const { render } = mountEditor(doc, "first line", linesHeight, { selectionY: 240 });
+  await render();
+
+  const editor = doc.querySelector<HTMLElement>(".cv-annotation-editor")!;
+  const field = doc.querySelector<HTMLTextAreaElement>(".cv-annotation-editor__field")!;
+  expect(editor.dataset.anchor).toBe("bottom");
+  // spanTop (240) - GAP (8) = 232: bottom edge stays pinned here for every line count.
+  expect(editor.style.top).toBe("232px");
+  expect(editor.style.height).toBe("44px");
+  expect(field.style.height).toBe("24px");
+
+  const setInput = async (next: string, simulatedPreResizeScrollTop = 0) => {
+    const setter = Object.getOwnPropertyDescriptor(doc.defaultView!.HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      field.scrollTop = simulatedPreResizeScrollTop;
+      setter.call(field, next);
+      field.dispatchEvent(new doc.defaultView!.Event("input", { bubbles: true }));
+    });
+  };
+
+  // Typing Shift+Enter across lines 2..4 grows height smoothly from the pinned bottom edge,
+  // sizes the textarea immediately, and clears any pre-resize browser scrollTop jump.
+  for (const [count, editorHeight, fieldHeight] of [
+    [2, "68px", "48px"],
+    [3, "92px", "72px"],
+    [4, "116px", "96px"],
+  ] as const) {
+    await setInput(Array.from({ length: count }, (_, i) => `line ${i + 1}`).join("\n"), 24);
+    expect(editor.dataset.anchor).toBe("bottom");
+    expect(editor.style.top).toBe("232px");
+    expect(editor.style.height).toBe(editorHeight);
+    expect(field.style.height).toBe(fieldHeight);
+    expect(field.scrollTop).toBe(0);
+  }
+
+  // Past the 4-line cap, height stays capped and user/caret scrollTop is preserved.
+  await setInput("1\n2\n3\n4\n5", 24);
+  expect(editor.dataset.anchor).toBe("bottom");
+  expect(editor.style.top).toBe("232px");
+  expect(editor.style.height).toBe("116px");
+  expect(field.style.height).toBe("96px");
+  expect(field.scrollTop).toBe(24);
+
+  // Backspacing newlines shrinks back down while keeping the bottom anchor edge stationary.
+  for (const [count, editorHeight, fieldHeight] of [
+    [4, "116px", "96px"],
+    [3, "92px", "72px"],
+    [2, "68px", "48px"],
+    [1, "44px", "24px"],
+  ] as const) {
+    await setInput(Array.from({ length: count }, (_, i) => `line ${i + 1}`).join("\n"), 12);
+    expect(editor.dataset.anchor).toBe("bottom");
+    expect(editor.style.top).toBe("232px");
+    expect(editor.style.height).toBe(editorHeight);
+    expect(field.style.height).toBe(fieldHeight);
+    expect(field.scrollTop).toBe(0);
+  }
+});
+
+test("below-placed editor stays top-anchored when unclamped and bottom-anchored when clamped at band bottom", async () => {
+  const doc = installDom();
+  const linesHeight = (value: string) => Math.max(1, value.split("\n").length) * 24;
+  // Selection near top of clip (y = 20, bottom = 40) places the editor below at top = 48px.
+  const { render } = mountEditor(doc, "one", linesHeight, {
+    selectionY: 20,
+    clip: { top: 0, bottom: 130 },
+  });
+  await render();
+
+  const editor = doc.querySelector<HTMLElement>(".cv-annotation-editor")!;
+  const field = doc.querySelector<HTMLTextAreaElement>(".cv-annotation-editor__field")!;
+  expect(editor.dataset.anchor).toBe("top");
+  expect(editor.style.top).toBe("48px");
+  expect(editor.style.height).toBe("44px");
+
+  const setInput = async (next: string) => {
+    const setter = Object.getOwnPropertyDescriptor(doc.defaultView!.HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(field, next);
+      field.dispatchEvent(new doc.defaultView!.Event("input", { bubbles: true }));
+    });
+  };
+
+  // Line 2 (48 + 68 = 116 <= 122) stays top-anchored at 48px.
+  await setInput("one\ntwo");
+  expect(editor.dataset.anchor).toBe("top");
+  expect(editor.style.top).toBe("48px");
+  expect(editor.style.height).toBe("68px");
+
+  // Line 3 (48 + 92 = 140 > 122) clamps at clip.bottom - GAP (122px) and anchors to the bottom edge;
+  // growing to line 4 keeps that bottom edge stationary at 122px instead of snapping top upward.
+  await setInput("one\ntwo\nthree");
+  expect(editor.dataset.anchor).toBe("bottom");
+  expect(editor.style.top).toBe("122px");
+  expect(editor.style.height).toBe("92px");
+
+  await setInput("one\ntwo\nthree\nfour");
+  expect(editor.dataset.anchor).toBe("bottom");
+  expect(editor.style.top).toBe("122px");
+  expect(editor.style.height).toBe("116px");
+});
+
+test("editor CSS anchors bottom-pinned growth via translate, clips non-scrolling containers, and keeps field pre-wrap", () => {
+  const annotationsCss = readFileSync(join(import.meta.dir, "annotations.css"), "utf8");
+
+  const editorBlock = annotationsCss.match(/\.cv-annotation-layer \.cv-annotation-editor\s*\{([^}]*)\}/);
+  expect(editorBlock).not.toBeNull();
+  expect(editorBlock![1]).toContain("overflow: clip;");
+
+  const bottomAnchorBlock = annotationsCss.match(
+    /\.cv-annotation-layer \.cv-annotation-editor\[data-anchor="bottom"\]\s*\{([^}]*)\}/,
+  );
+  expect(bottomAnchorBlock).not.toBeNull();
+  expect(bottomAnchorBlock![1]).toContain("translate: 0 -100%;");
+  expect(bottomAnchorBlock![1]).toContain("transform-origin: 0 100%;");
+
+  const bodyBlock = annotationsCss.match(/\.cv-annotation-editor__body\s*\{([^}]*)\}/);
+  expect(bodyBlock).not.toBeNull();
+  expect(bodyBlock![1]).toContain("overflow: clip;");
+
+  const fieldBlock = annotationsCss.match(/\.cv-annotation-editor__field\s*\{([^}]*)\}/);
+  expect(fieldBlock).not.toBeNull();
+  expect(fieldBlock![1]).toContain("white-space: pre-wrap;");
+  expect(fieldBlock![1]).not.toContain("white-space: nowrap;");
+  expect(fieldBlock![1]).not.toMatch(/\b(inset|bottom)\s*:/);
 });

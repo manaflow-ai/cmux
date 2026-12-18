@@ -797,7 +797,9 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   }, []);
   const filesRow = files.length > 0 || reading > 0 || note !== undefined ? EDITOR_FILES : 0;
   const footer = (mode === "edit" ? EDITOR_FOOTER : 0) + filesRow;
-  const height = EDITOR_COLLAPSED + (Math.min(lines, EDITOR_MAX_LINES) - 1) * EDITOR_LINE + footer;
+  const visibleLines = Math.min(lines, EDITOR_MAX_LINES);
+  const fieldHeight = visibleLines * EDITOR_LINE;
+  const height = EDITOR_COLLAPSED + (visibleLines - 1) * EDITOR_LINE + footer;
   // Files picked, pasted or dropped on the editor go on this comment, never the composer's prompt.
   const attach = (list: File[]) => {
     if (!store.attach || !list.length) return;
@@ -885,6 +887,11 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
     else if (!placedOnce.current || resized) placedOnce.current = { below, nudge, height };
   });
   const top = free + nudge;
+  // Anchor by the stationary edge so height transitions expand away from the selection (or away from
+  // the band edge when clamped) instead of snapping `top` ahead of `height` (Leo, 2026-12-17:
+  // "and the annotations text box on new lines also jolts...").
+  const anchorBottom = below ? nudge < 0 : nudge <= 0;
+  const anchorY = anchorBottom ? top + height : top;
 
   const close = () => {
     store.open(undefined);
@@ -939,21 +946,29 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
 
   // The lines the words take at the field's width: measured wrapped at no height with overflow hidden
   // so measuring never flashes a scrollbar or loses scroll position while typing past the 4-line cap.
+  // Lines 1..4 size the field directly to the target line count and clear any browser pre-resize
+  // scrollTop so adding/deleting newlines never jumps line 1 out of view during the height transition.
   useLayoutEffect(() => {
     const node = field.current;
     if (!node) return;
     const savedScrollTop = node.scrollTop;
-    const { whiteSpace, height: shown, overflowY } = node.style;
+    const { whiteSpace, overflowY } = node.style;
     node.style.whiteSpace = "pre-wrap";
     node.style.overflowY = "hidden";
     node.style.height = "0px";
     const taken = node.scrollHeight;
+    const nextLines = Math.max(1, Math.round(taken / EDITOR_LINE));
+    const nextFieldHeight = Math.min(nextLines, EDITOR_MAX_LINES) * EDITOR_LINE;
     node.style.whiteSpace = whiteSpace;
     node.style.overflowY = overflowY;
-    node.style.height = shown;
-    if (savedScrollTop > 0 && node.scrollTop !== savedScrollTop) node.scrollTop = savedScrollTop;
-    setLines(Math.max(1, Math.round(taken / EDITOR_LINE)));
-  }, [value]);
+    node.style.height = `${nextFieldHeight}px`;
+    if (nextLines <= EDITOR_MAX_LINES) {
+      if (node.scrollTop !== 0) node.scrollTop = 0;
+    } else if (savedScrollTop > 0 && node.scrollTop !== savedScrollTop) {
+      node.scrollTop = savedScrollTop;
+    }
+    setLines(nextLines);
+  }, [value, mode, attaches]);
 
   // Escape anywhere (no menu or dialog open) acts as it does in the field; a press outside keeps or
   // drops a new annotation by where it lands, and closes an opened one.
@@ -1009,10 +1024,11 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
       className={`cv-annotation-editor ui-glass-floats${origin ? " cv-annotation-editor--anchored" : ""}`}
       data-composer-material=""
       data-mode={mode}
+      data-anchor={anchorBottom ? "bottom" : "top"}
       data-attaches={attaches ? "" : undefined}
       style={{
         left: left - (origin?.x ?? 0),
-        top: top - (origin?.y ?? 0),
+        top: anchorY - (origin?.y ?? 0),
         width: EDITOR_WIDTH,
         height,
         visibility: hidden ? "hidden" : undefined,
@@ -1046,6 +1062,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
           data-multiline={multiline ? "" : undefined}
           data-overflowing={overflowing ? "" : undefined}
           data-mode={mode}
+          style={{ height: fieldHeight }}
           {...{ [SCROLL_ONLY_THUMB_ATTRIBUTE]: "" }}
           value={value}
           rows={1}
