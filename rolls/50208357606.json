@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50208357606",
+  "recorded_at": "2026-12-18T02:32:17Z",
+  "reason": "cmux-tui f2758f1aa8f6 changes the image's cmux-tui (pinned adc18167cf31)",
+  "dry_run": false,
+  "cmux_tui": "f2758f1aa8f6aa0494469ed553832f79dde23445",
+  "fixes": [
+    {
+      "sha": "03b205f3ec78170574599f884014a318695896e9",
+      "mergedAt": "2026-12-18T02:06:03Z",
+      "subject": "acpmux: a start pinned with --machine local stays on its host; no redirect onto a person's machine (#86312)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T02:32:17Z",
+    "snapshot_id": "sh-ccf7eb018ef8465e9690d33a2dcbd109",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50208357606): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "67d23365c934ec6c82bbc14353664056dbeaf463",
+    "image": "cloud-native-auto-f2758f1a-50208357606-1",
+    "revision": "ci-50208357606-1",
+    "at": "2026-12-18T02:32:17Z"
+  },
+  "rolled_back": false
+}
