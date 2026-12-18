@@ -346,6 +346,23 @@ mod compactor_tests {
     use super::*;
 
     #[test]
+    fn summaries_skip_models_that_need_an_update_or_were_already_refused() {
+        let rows = offered_compactors(
+            &[json!({"id":"codex","chiefFamily":"codex"})],
+            &["codex".into()],
+            "codex",
+            &[
+                json!({"id":"denied","unavailable":true}),
+                json!({"id":"update","unavailable":"Update Codex to check availability"}),
+                json!({"id":"working","name":"old","unavailable":"Refused"}),
+                json!({"id":"working","name":"Ready","unavailable":false}),
+            ],
+        );
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[1]["name"], "Ready · codex");
+    }
+
+    #[test]
     fn summary_rows_preserve_remote_visibility_and_only_offer_usable_models() {
         let answer = json!({"harnesses": {
             "pi":{"family":"pi"}, "work":{"pickerHidden":true}, "cmux":{"particle":true},

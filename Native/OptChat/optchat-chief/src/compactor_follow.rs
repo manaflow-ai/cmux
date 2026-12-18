@@ -442,6 +442,38 @@ mod tests {
     }
 
     #[test]
+    fn resetting_the_summary_speed_releases_a_fast_codex_route() {
+        let inputs = inputs();
+        let mut selected = choice(Some("codex"), Some("gpt-6-sol"));
+        let ordinary = route(&selected, &inputs);
+        selected.compactor_speed = Some("fast".into());
+        let fast = route(&selected, &inputs);
+        assert_ne!(ordinary, fast);
+        selected.compactor_speed = None;
+        assert_eq!(route(&selected, &inputs), ordinary);
+    }
+
+    #[test]
+    fn an_api_only_summary_choice_does_not_start_an_agent_probe_after_restart() {
+        for agent in ["pi", "opencode"] {
+            let mut selected = choice(Some("codex"), None);
+            selected.compactor_harness = Some(agent.into());
+            selected.compactor_model = Some("direct:morph-ultra/morph-kimik31".into());
+            let probes = |chat, sub| {
+                crate::host::probe_harnesses(chat, None, sub, &selected)
+                    .split(',')
+                    .any(|h| h == agent)
+            };
+            assert!(!probes(None, None));
+            assert!(probes(Some(agent), None));
+            assert!(probes(None, Some(agent)));
+            selected.compactor_model = None;
+            let asked = crate::host::probe_harnesses(None, None, None, &selected);
+            assert!(asked.split(',').any(|h| h == agent));
+        }
+    }
+
+    #[test]
     fn a_claude_chief_compacts_on_its_claude_harness_with_haiku() {
         let r = route(&choice(None, None), &inputs());
         assert_eq!(
