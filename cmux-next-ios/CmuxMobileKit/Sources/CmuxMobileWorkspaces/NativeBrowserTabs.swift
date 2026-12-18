@@ -530,7 +530,10 @@ public final class NativeBrowserTabs {
             nativeKeys.insert(next)
             if let model = models[next] { observe(model, key: next) }
         }
-        for key in placed.seen.keys.filter({ $0.hasSuffix(old) && Self.tab(ofKey: $0) == old }) {
+        for key in placed.seen.keys.filter({ key in
+            Self.tab(ofKey: key) == old &&
+                (macID == nil || Self.macID(ofKey: key) == nil || Self.macID(ofKey: key) == macID)
+        }) {
             placed.move(key, to: key.replacingOccurrences(of: old, with: new, options: [.anchored, .backwards]))
         }
         setNeedsSave()
