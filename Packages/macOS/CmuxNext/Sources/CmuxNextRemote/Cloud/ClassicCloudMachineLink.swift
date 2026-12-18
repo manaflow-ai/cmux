@@ -106,7 +106,7 @@ public actor ClassicCloudMachineLink {
         }
         try paths.prepare()
         do {
-            let hubSocket = paths.wireGuardHubSocket(machineID: machineID)
+            let hubSocket = (NSTemporaryDirectory() as NSString).appendingPathComponent("cmux-classic-wg-\(machineID).sock")
             if hub == nil || hub?.isRunning != true {
                 unlink(hubSocket)
                 let token = Self.makeToken()
@@ -120,7 +120,7 @@ public actor ClassicCloudMachineLink {
                 try process.start()
                 _ = try await process.firstLine(within: .seconds(45), label: "classic Cloud WireGuard hub") {
                     if case .hubReady = CloudLinkEvent.parse($0) { return true }
-                    return nil
+                    return false
                 }
                 guard generation == attempt else { throw ClassicCloudMachineLinkError.stopped }
                 watchHub(process, generation: attempt)
@@ -170,7 +170,7 @@ public actor ClassicCloudMachineLink {
         unlink(localSocket)
         let process = ChildProcess(executable: binary,
                                    arguments: ["remote", "connect", route, "--headless", "--json",
-                                               "--state-dir", paths.linkStateDirectory.path,
+                                               "--state-dir", paths.linkState.path,
                                                "--local-socket", localSocket, "--wireguard-hub", hubSocket,
                                    "--wireguard-hub-token-stdin", "--carrier", "--vm-kind", "owner",
                                    "--exit-with-parent"],
