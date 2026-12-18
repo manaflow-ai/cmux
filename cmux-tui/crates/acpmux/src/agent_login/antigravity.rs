@@ -110,6 +110,28 @@ pub(super) fn suppress_cli_browser_launch(
     Ok(())
 }
 
+/// Applies browser-suppression environment variables and `PATH` shims for sign-in CLIs whose
+/// page is opened by the caller (`!opens_itself`).
+pub(super) fn prepare_browser_env(
+    folder: &Path,
+    cli: &Cli,
+    agent: Agent,
+    opens_itself: bool,
+    cmd: &mut tokio::process::Command,
+) -> Result<(), LoginError> {
+    if !opens_itself {
+        suppress_cli_browser_launch(folder, cli, cmd)?;
+    }
+    if agent == Agent::Antigravity {
+        cmd.env("NO_BROWSER", "true");
+    }
+    Ok(())
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "lifecycle_journey_tests.rs"]
 mod lifecycle_journey_tests;
+
+#[cfg(all(test, acpmux_tests_rest, unix))]
+#[path = "antigravity_login_tests.rs"]
+mod antigravity_login_tests;

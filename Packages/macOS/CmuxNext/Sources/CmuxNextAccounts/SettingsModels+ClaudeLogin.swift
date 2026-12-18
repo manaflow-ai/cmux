@@ -265,15 +265,12 @@ extension SettingsModels {
                 if claudeLogins[target]?.phase == "cancelling" {
                     return await settleClaudeCancellation(target)
                 }
-                let browserOwner = "claude:\(id)"
-                let opensItself = started["opensItself"] == .bool(true)
+                let browserOwner = "claude:\(id)", opensItself = started["opensItself"] == .bool(true)
                 if let automatic = started["autoUrl"]?.stringValue.flatMap(URL.init(string:)),
                    let port = AgentPaneSignInPage.callbackPort(automatic),
                    started["callbackPort"]?.intValue == Int(port) {
                     if opensItself { return try await finishClaudeAttempt(target, code: nil) }
-                    let current: CloudClaudeMachine.CallbackScope = { [weak self] in
-                        self?.claudeLoginAttempts[target]?.id == id && self?.claudeLogins[target]?.phase == "approving"
-                    }
+                    let current: CloudClaudeMachine.CallbackScope = { [weak self] in self?.claudeLoginAttempts[target]?.id == id && self?.claudeLogins[target]?.phase == "approving" }
                     let openCallback = machine?.openCallback ?? presentClaudeCallback
                     let opened = await openCallback?(automatic, browserOwner, current) == true
                     try checkClaudeAccount(target, account)

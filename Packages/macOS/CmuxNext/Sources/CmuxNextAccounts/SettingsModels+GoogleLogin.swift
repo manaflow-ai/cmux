@@ -80,15 +80,12 @@ extension SettingsModels {
                 if cloudGoogleLogins[agent]?.phase == "cancelling" {
                     return await settleGoogleCancellation(agent)
                 }
-                let browserOwner = "\(agent):\(id)"
-                let opensItself = started["opensItself"] == .bool(true)
+                let browserOwner = "\(agent):\(id)", opensItself = started["opensItself"] == .bool(true)
                 if let automatic = started["autoUrl"]?.stringValue.flatMap(URL.init(string:)),
                    let port = AgentPaneSignInPage.callbackPort(automatic),
                    started["callbackPort"]?.intValue == Int(port) {
                     if opensItself { return try await finishGoogleAttempt(agent: agent, code: nil) }
-                    let current: CloudClaudeMachine.CallbackScope = { [weak self] in
-                        self?.cloudGoogleLoginAttempts[agent]?.id == id && self?.cloudGoogleLogins[agent]?.phase == "approving"
-                    }
+                    let current: CloudClaudeMachine.CallbackScope = { [weak self] in self?.cloudGoogleLoginAttempts[agent]?.id == id && self?.cloudGoogleLogins[agent]?.phase == "approving" }
                     let opened = await machine.openCallback(automatic, browserOwner, current)
                     guard cloudClaudeAccount?() == account else { throw CancellationError() }
                     guard cloudGoogleLoginAttempts[agent]?.id == id, cloudGoogleLogins[agent]?.phase == "approving" else { return }
