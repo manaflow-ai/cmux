@@ -317,6 +317,12 @@ pub(super) fn offered_compactors(
         }
         if id == current {
             for model in models {
+                // acpmux deliberately keeps some rows for display, with a
+                // reason a chat cannot use the model (for example an update).
+                // Check this before deduplicating a usable row with the same ID.
+                if model["unavailable"] == true || model["unavailable"].is_string() {
+                    continue;
+                }
                 let Some(value) = model["id"]
                     .as_str()
                     .filter(|v| !v.is_empty() && *v != "default")

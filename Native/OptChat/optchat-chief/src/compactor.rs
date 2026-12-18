@@ -1081,6 +1081,7 @@ impl AcpmuxCompactor {
         std::hash::Hash::hash(&self.model(), &mut h);
         // ...and the route it started on.
         std::hash::Hash::hash(&self.harness(), &mut h);
+        std::hash::Hash::hash(&self.spec.fast, &mut h);
         std::hash::Hasher::finish(&h)
     }
 

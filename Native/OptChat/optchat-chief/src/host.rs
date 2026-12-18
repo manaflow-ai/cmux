@@ -137,14 +137,6 @@ pub fn subagent_harness_for(
         .to_owned()
 }
 
-/// Whether compactor sessions of `family` run at the fast tier for the set
-/// compactor `speed` (a speed the family does not have runs at the default).
-fn compactor_speed_fast(speed: Option<&str>, family: Family) -> bool {
-    speed.is_some_and(|s| {
-        crate::engine::check_speed(s, family).is_ok() && crate::engine::is_fast(Some(s))
-    })
-}
-
 /// `ACPMUX_PROBE_HARNESSES` of the acpmux daemon this host starts: the
 /// harnesses the Chief can use, so its model probes never start another
 /// harness's agent (a Claude-only Chief never starts codex-acp). The set
@@ -157,17 +149,21 @@ pub fn probe_harnesses(
     sub: Option<&str>,
     engine: &crate::engine::EngineChoice,
 ) -> String {
-    let names: std::collections::BTreeSet<&str> = [
-        chief,
-        compactor,
-        sub,
-        engine.harness.as_deref(),
-        engine.compactor_harness.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .chain([DEFAULT_HARNESS, SR2_HARNESS])
-    .collect();
+    // A direct profile identifies a file. It never needs a coding agent
+    // just to populate the text summarizer's menu. Independently selected
+    // chat, subagent or environment overrides still get their own probes.
+    let saved = engine.compactor_harness.as_deref().filter(|_| {
+        !engine
+            .compactor_model
+            .as_deref()
+            .is_some_and(|m| m.starts_with("direct:morph-ultra/"))
+    });
+    let names: std::collections::BTreeSet<&str> =
+        [chief, compactor, sub, engine.harness.as_deref(), saved]
+            .into_iter()
+            .flatten()
+            .chain([DEFAULT_HARNESS, SR2_HARNESS])
+            .collect();
     names.into_iter().collect::<Vec<_>>().join(",")
 }
 
@@ -822,10 +818,14 @@ fn start(
     // engine.json's compactor fields apply at host start (engine.rs).
     let engine_choice_file = crate::engine::load(&crate::engine::path(home));
     let chief_set = env("OPTCHAT_CHIEF_HARNESS").or_else(|| env("MUX_HARNESS"));
-    let compactor_set = crate::engine::compactor_harness_setting(
-        env("OPTCHAT_COMPACTOR_HARNESS"),
-        &engine_choice_file,
-    );
+    let compactor_override = env("OPTCHAT_COMPACTOR_HARNESS");
+    let compactor_set =
+        crate::engine::compactor_harness_setting(compactor_override.clone(), &engine_choice_file);
+    let compactor_probe = if env("OPTCHAT_COMPACTOR_MODEL").is_some() {
+        compactor_set.as_deref()
+    } else {
+        compactor_override.as_deref()
+    };
     let sub_set = env("OPTCHAT_SUBAGENT_HARNESS");
     // The acpmux daemon this host starts runs the children: pinned too. Its
     // model probes start only the harnesses this Chief can use.
@@ -842,7 +842,7 @@ fn start(
         "ACPMUX_PROBE_HARNESSES".to_owned(),
         probe_harnesses(
             chief_set.as_deref(),
-            compactor_set.as_deref(),
+            compactor_probe,
             sub_set.as_deref(),
             &engine_choice_file,
         ),
@@ -1128,6 +1128,7 @@ fn start(
             let inputs = crate::compactor_follow::RouteInputs {
                 set_harness: None,
                 set_model: env("OPTCHAT_COMPACTOR_MODEL"),
+                set_speed: env("OPTCHAT_COMPACTOR_SPEED"),
                 followable,
                 families: families.clone(),
                 turn: harness.clone(),
@@ -1190,6 +1191,7 @@ fn start(
     .then(|| crate::compactor_follow::RouteInputs {
         set_harness: None,
         set_model: env("OPTCHAT_COMPACTOR_MODEL"),
+        set_speed: env("OPTCHAT_COMPACTOR_SPEED"),
         followable: families
             .iter()
             .filter(|(name, _)| !is_brain(name))
@@ -1338,8 +1340,8 @@ fn start(
     // Compactor sessions require their own presets and configuration, which
     // OPTCHAT_CHIEF_ISOLATE never turns off: without them, every node would
     // run the user's hooks, MCP servers and auto-memory on the chat's text.
-    // The compactor's speed (OPTCHAT_COMPACTOR_SPEED, else engine.json's
-    // compactor_speed), fixed at host start like its harness.
+    // The first route's tier. A following compactor reads the saved tier
+    // again for every new node and keeps in-flight nodes on their route.
     let compactor_speed =
         env("OPTCHAT_COMPACTOR_SPEED").or_else(|| engine_choice_file.compactor_speed.clone());
     let compactor_fast = match compactor_speed.as_deref() {
@@ -1364,7 +1366,9 @@ fn start(
             crate::compactor::prepare_codex_homes_at(
                 paths,
                 &crate::compactor::user_codex_home(),
-                compactor_fast,
+                // A dynamic slot can serve both speeds. Keep config.toml
+                // neutral and apply Fast on the session that requests it.
+                follow.is_none() && compactor_fast,
             )?;
         }
         required.extend(compactor_presets(
@@ -1394,7 +1398,7 @@ fn start(
                 && let Err(e) = crate::compactor::prepare_codex_homes_in(
                     paths,
                     &crate::compactor::user_codex_home(),
-                    compactor_speed_fast(compactor_speed.as_deref(), Family::Codex),
+                    false,
                     offset..offset + count,
                 )
             {
@@ -1729,12 +1733,13 @@ fn start(
                         harness: compactor_harness.clone(),
                         family: compactor_family,
                         model: compactor_model.clone(),
+                        fast: compactor_fast,
                     };
                     let build_route: crate::compactor_follow::Build = {
                         let (paths, home) = (paths.clone(), home.to_path_buf());
                         let (port, slots, trace) = (port.clone(), slots.clone(), trace.clone());
                         let (log, ttl) = (compactor_log.clone(), shared_ttl.clone());
-                        let (effort, speed) = (compactor_effort.clone(), compactor_speed.clone());
+                        let effort = compactor_effort.clone();
                         let alternate = env("OPTCHAT_COMPACTOR_ALT_HARNESS");
                         let model_fallback = env("OPTCHAT_CHIEF_MODEL");
                         let admitted = admitted.clone();
@@ -1749,7 +1754,7 @@ fn start(
                             );
                             let spec = crate::compactor::CompactorSpec {
                                 effort: effort.clone().or(spec.effort.clone()),
-                                fast: compactor_speed_fast(speed.as_deref(), r.family),
+                                fast: r.fast,
                                 // Every followed family has its range (the
                                 // others left `followable` above).
                                 slot_offset: slot_offsets
@@ -2507,6 +2512,7 @@ fn start(
                 harness: compactor_harness.clone(),
                 family: compactor_family,
                 model: static_compactor_model.clone(),
+                fast: compactor_fast,
             };
             let pick_route: Arc<dyn Fn() -> crate::compactor_follow::Route + Send + Sync> =
                 match follower.clone() {

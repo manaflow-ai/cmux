@@ -27,12 +27,13 @@ use optchat_host::{CompactModel, CompactRequest, Followup, ModelError, NodeId, R
 use crate::acpmux::Family;
 use crate::engine::EngineChoice;
 
-/// The harness, family and model one compactor builds with.
+/// A compactor and its warm sessions keep the model and service tier they started with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Route {
     pub harness: String,
     pub family: Family,
     pub model: Option<String>,
+    pub fast: bool,
 }
 
 /// What a route is chosen from, besides engine.json.
@@ -42,6 +43,8 @@ pub struct RouteInputs {
     pub set_harness: Option<String>,
     /// `OPTCHAT_COMPACTOR_MODEL`: the compactor's model, always.
     pub set_model: Option<String>,
+    /// An explicit host speed overrides a saved choice at every route change.
+    pub set_speed: Option<String>,
     /// The harnesses compaction may follow: those acpmux admits, open-source
     /// brains left out (their own turn presets; a deny-all compactor session
     /// is not what they run).
@@ -56,6 +59,10 @@ pub struct RouteInputs {
 }
 
 impl RouteInputs {
+    fn fast(&self, family: Family, saved: Option<&str>) -> bool {
+        family == Family::Codex && crate::engine::is_fast(self.set_speed.as_deref().or(saved))
+    }
+
     fn family(&self, harness: &str) -> Family {
         self.followable
             .get(harness)
@@ -84,6 +91,7 @@ pub fn route(choice: &EngineChoice, inputs: &RouteInputs) -> Route {
             harness: harness.clone(),
             family: inputs.family(harness),
             model: Some(model.to_owned()),
+            fast: false,
         };
     }
     // A set harness only when its presets are there: a followable one, or
@@ -124,6 +132,7 @@ pub fn route(choice: &EngineChoice, inputs: &RouteInputs) -> Route {
         harness,
         family,
         model,
+        fast: inputs.fast(family, choice.compactor_speed.as_deref()),
     }
 }
 
@@ -187,6 +196,7 @@ impl FollowingCompactor {
             let mut choice = crate::engine::load(&auxiliary_engine);
             choice.compactor_harness = None;
             choice.compactor_model = None;
+            choice.compactor_speed = None;
             route(&choice, &auxiliary_inputs)
         }));
         following.inputs = Some(saved_inputs);
@@ -314,6 +324,7 @@ impl crate::brain::ReactionJudge for FollowingCompactor {
                         harness: h.to_owned(),
                         family,
                         model: crate::compactor::compactor_model_for(family),
+                        fast: inputs.fast(family, None),
                     };
                     let backend = self.for_route(&explicit);
                     (explicit, backend)
@@ -451,6 +462,13 @@ mod tests {
         assert_ne!(ordinary, fast);
         selected.compactor_speed = None;
         assert_eq!(route(&selected, &inputs), ordinary);
+        assert!(fast.fast && !ordinary.fast);
+        let forced = RouteInputs {
+            set_speed: Some("fast".into()),
+            ..inputs
+        };
+        assert_eq!(route(&selected, &forced), fast);
+        assert!(!route(&choice(Some("claude"), None), &forced).fast);
     }
 
     #[test]

@@ -272,6 +272,25 @@ fn never_store_reasoning_tool_calls_or_partial_summaries() {
 }
 
 #[test]
+fn resetting_fast_cannot_reuse_a_warm_codex_session() {
+    use crate::prompt::CacheTtl;
+    let dir = tempfile::tempdir().unwrap();
+    let spec = crate::compactor::compactor_spec(
+        &Paths::new(dir.path()),
+        dir.path(),
+        "codex",
+        Family::Codex,
+        Some("gpt"),
+    );
+    let mut owner = AcpmuxCompactor::new(Arc::new(Catalog), spec, Slots::new(1));
+    let key = |owner: &AcpmuxCompactor| owner.warm_key(None, CacheTtl::OneHour, false);
+    owner.spec.fast = true;
+    let fast = key(&owner);
+    owner.spec.fast = false;
+    assert_ne!(key(&owner), fast);
+}
+
+#[test]
 fn nonstandard_harness_or_explicit_effort_stays_on_the_agent() {
     let dir = tempfile::tempdir().unwrap();
     let spec = crate::compactor::compactor_spec(
