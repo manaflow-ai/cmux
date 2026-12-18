@@ -1791,7 +1791,9 @@ impl Brain {
             ));
         }
         // A refused turn names the person's last message it answers and how many refused in a row.
-        let refused_post = outcome.refused && !(quiet || tool_stopped || unstarted);
+        let refused_post = outcome.refused
+            && outcome.error.as_deref() != Some(crate::acpmux::UNCONFIRMED)
+            && !(quiet || tool_stopped || unstarted);
         self.refused_in_row = if refused_post {
             self.refused_in_row.saturating_add(1)
         } else {
@@ -1816,9 +1818,7 @@ impl Brain {
                 outcome.reply,
                 outcome.error,
                 quiet || tool_stopped || unstarted,
-                outcome
-                    .refused
-                    .then_some((asked.as_deref(), self.refused_in_row)),
+                refused_post.then_some((asked.as_deref(), self.refused_in_row)),
                 &failed,
             )
         };
@@ -2541,11 +2541,16 @@ fn ended_turn_text(
 ) -> String {
     match (reply, error, refused) {
         _ if quiet => String::new(),
-        (reply, Some(error), _) if error == crate::acpmux::UNCONFIRMED => {
-            reply.map_or_else(|| error.clone(), |text| format!("{text}\n\n{error}"))
-        }
         (None, Some(error), Some((asked, in_row))) => {
             crate::harness_gate::refused_reply(&error, asked, in_row)
+        }
+        (reply, Some(error), _) if error == crate::acpmux::UNCONFIRMED => {
+            match reply
+                .filter(|text| !text.trim().is_empty() && !crate::membership::is_no_reply(text))
+            {
+                Some(text) => format!("{text}\n\n{error}"),
+                None => error,
+            }
         }
         (Some(reply), Some(error), _) => format!("{reply}\n\n({failed}: {error})"),
         (Some(reply), None, _) => reply,

@@ -27,6 +27,18 @@ fn a_timeout_after_a_reply_or_elsewhere_still_fails() {
 
 #[test]
 fn an_uncertain_result_never_starts_an_automatic_replay() {
+    for empty in ["NO_REPLY", "  "] {
+        assert_eq!(
+            ended_turn_text(
+                Some(empty.into()),
+                Some(UNCONFIRMED.into()),
+                false,
+                None,
+                "turn failed"
+            ),
+            UNCONFIRMED
+        );
+    }
     for partial in [None, Some("I opened the workspace.".to_owned())] {
         let outcome = TurnOutcome {
             reply: partial.clone(),
