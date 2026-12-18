@@ -128,7 +128,10 @@ fn bare_numbers_bind_only_on_this_chats_evidence() {
             ("#52509", "manaflow-ai/cmuxterm-hq#52509"),
             ("#52867", "manaflow-ai/cmuxterm-hq#52867"),
             ("#52822", "manaflow-ai/cmuxterm-hq#52822"),
-            // #52773 and #52290: named nowhere, so text; a list carries only a repository it wrote.
+            // Named nowhere, but their list's other numbers are all hq's: a list is one repository's
+            // (Leo 2026-12-10: "this is weird that a lot of numbers weren't linked").
+            ("#52773", "manaflow-ai/cmuxterm-hq#52773"),
+            ("#52290", "manaflow-ai/cmuxterm-hq#52290"),
         ])
     );
 }

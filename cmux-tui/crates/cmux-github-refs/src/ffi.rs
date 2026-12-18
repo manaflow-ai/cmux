@@ -144,9 +144,9 @@ pub extern "C" fn gr_forget(chat: u32) {
     with(|store| store.forget_in(chat));
 }
 
-/// The references in `text` (Store::scan_text), as six u32s each at `gr_out32_ptr`: start, end,
-/// the number's low and high halves, 1 when bare, and the repository's id + 1 (0: the text named
-/// none). Returns how many.
+/// The references in `text` (Store::scan_text), as seven u32s each at `gr_out32_ptr`: start, end,
+/// the number's low and high halves, 1 when bare, the repository's id + 1 (0: the text named
+/// none), and its group (the index of its list's first reference). Returns how many.
 ///
 /// # Safety
 /// UTF-16 text the page wrote.
@@ -163,7 +163,7 @@ pub unsafe extern "C" fn gr_scan(ptr: *const u16, len: usize) -> usize {
         // GitHub's numbers are under ten digits, so the high half is small.
         let (low, high) = (link.number as u32, (link.number >> 32) as u32);
         let repo = link.repo.map_or(0, |repo| repo + 1);
-        out.extend_from_slice(&[start, end, low, high, u32::from(link.bare), repo]);
+        out.extend_from_slice(&[start, end, low, high, u32::from(link.bare), repo, link.group]);
     }
     links.len()
 }
@@ -187,6 +187,62 @@ pub extern "C" fn gr_resolve(chat: u32, number: f64, upto: u32) -> u32 {
     // A JavaScript number; GitHub's are whole and under ten digits.
     let number = if (1.0..1e10).contains(&number) { number as u64 } else { 0 };
     with(|store| store.resolve_in(chat, number, upto).map_or(0, |repo| repo + 1))
+}
+
+/// [`gr_resolve`] of a bare `#N` with the other bare numbers of its list (Store::resolve_group):
+/// `siblings` is four UTF-16-sized units a number, lowest first.
+///
+/// # Safety
+/// Units the page wrote, in that form.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gr_resolve_group(
+    chat: u32,
+    number: f64,
+    upto: u32,
+    siblings: *const u16,
+    len: usize,
+) -> u32 {
+    let number = if (1.0..1e10).contains(&number) { number as u64 } else { 0 };
+    // SAFETY: the page wrote it.
+    let units = unsafe { utf16(siblings, len) };
+    let siblings: Vec<u64> = units
+        .chunks_exact(4)
+        .map(|quad| quad.iter().rev().fold(0u64, |n, &unit| (n << 16) | u64::from(unit)))
+        .collect();
+    with(|store| store.resolve_group(chat, number, &siblings, upto).map_or(0, |repo| repo + 1))
+}
+
+/// The commits and agents in `chat`'s `text` (Store::prose_ids), as four u32s each at
+/// `gr_out32_ptr`: start, end, kind (1 a commit, 2 an agent) and, for a commit, its repository's
+/// id + 1 (0: the caller's), for an agent its index (gr_agent). Returns how many.
+///
+/// # Safety
+/// UTF-16 text the page wrote.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gr_ids(chat: u32, ptr: *const u16, len: usize) -> usize {
+    // SAFETY: the page wrote it.
+    let text = unsafe { utf16(ptr, len) };
+    let chat = (chat != u32::MAX).then_some(chat);
+    let ids = with(|store| store.prose_ids(chat, text));
+    let mut out = OUT32.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    out.clear();
+    for id in &ids {
+        let start = u32::try_from(id.start).unwrap_or(u32::MAX);
+        let end = u32::try_from(id.end).unwrap_or(u32::MAX);
+        let (kind, value) = match id.kind {
+            crate::IdKind::Commit { repo } => (1, repo.map_or(0, |repo| repo + 1)),
+            crate::IdKind::Agent { agent } => (2, agent),
+        };
+        out.extend_from_slice(&[start, end, kind, value]);
+    }
+    ids.len()
+}
+
+/// The id of agent `index` (gr_ids), UTF-8 at `gr_out_ptr`.
+#[unsafe(no_mangle)]
+pub extern "C" fn gr_agent(index: u32) -> usize {
+    let id = with(|store| store.agent(index).to_owned());
+    answer(id.into_bytes())
 }
 
 /// The app-wide store to save, when it changed since the last call; else 0 bytes.

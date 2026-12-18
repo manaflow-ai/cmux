@@ -4,6 +4,7 @@ import { UrlChip } from "../chips/LinkChips";
 import { linkedText } from "../chips/linkedText";
 import { softBreakNodes } from "./softBreaksModel";
 import { BareReferenceChip } from "../chips/BareReferenceChip";
+import { TextIdChip } from "../chips/TextIdChip";
 import { proseIds } from "./proseIds";
 import { StartedSessionChip } from "../started/StartedSessionCard";
 import { splitMentions } from "../started/startedSessions";
@@ -39,7 +40,28 @@ function linkedGithubText(
   let at = 0;
   refs.forEach((reference, index) => {
     if (reference.start > at) out.push(...linkedText(text.slice(at, reference.start), `${key}-${index}-before`));
-    if (reference.kind === "commit" && reference.quiet)
+    if (reference.kind === "agent" || (reference.kind === "commit" && reference.pending)) {
+      // A bare SHA or an agent name: what the chat's known ids say it is (TextIdChip.tsx).
+      const commit = reference.kind === "commit" ? reference : undefined;
+      out.push(
+        <TextIdChip
+          key={`${key}-${index}`}
+          text={text}
+          start={reference.start}
+          written={commit ? commit.written : reference.text}
+          label={reference.text}
+          quiet={commit?.quiet}
+          commitHref={
+            commit
+              ? (repo) => {
+                  const owner = repo ?? commit.fallback;
+                  return owner ? `https://github.com/${owner}/commit/${commit.sha}` : undefined;
+                }
+              : undefined
+          }
+        />,
+      );
+    } else if (reference.kind === "commit" && reference.quiet)
       out.push(
         reference.href ? (
           <a key={`${key}-${index}`} className="cv-sha" href={reference.href} rel="noreferrer">
@@ -57,6 +79,7 @@ function linkedGithubText(
         <BareReferenceChip
           key={`${key}-${index}`}
           number={reference.bare}
+          siblings={reference.siblings}
           href={repository ? `https://github.com/${repository}/pull/${reference.bare}` : undefined}
           text={reference.text}
         />,

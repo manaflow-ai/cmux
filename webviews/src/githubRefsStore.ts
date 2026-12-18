@@ -30,13 +30,24 @@ type Exports = {
   gr_scan(ptr: number, len: number): number;
   gr_repo_name(id: number): number;
   gr_resolve(chat: number, number: number, upto: number): number;
+  gr_resolve_group(chat: number, number: number, upto: number, siblings: number, len: number): number;
+  gr_ids(chat: number, ptr: number, len: number): number;
+  gr_agent(index: number): number;
   gr_export(): number;
   gr_import(ptr: number, len: number): void;
 };
 
 /** A `#N` in a reply: its span (UTF-16, a string's indices), number, whether the text wrote no
  *  repository, and the repository the text names (undefined: ask `resolveBare`). */
-export type ScannedReference = { start: number; end: number; number: number; bare: boolean; repository?: string };
+export type ScannedReference = {
+  start: number;
+  end: number;
+  number: number;
+  bare: boolean;
+  repository?: string;
+  /** The bare numbers of its list (`PRs: #1, #2 and #3`) it resolves with (`resolveBare`). */
+  siblings?: readonly number[];
+};
 
 /** Where the app-wide part is kept between launches (`owner/repo n n n` lines). */
 const SAVED = "cmux.githubRefs.v1";
@@ -154,7 +165,8 @@ const LAST = 0xffff_ffff;
 
 /** Whether `text` can name a repository at all; most rows (a command's output, prose) do not, and
  *  never reach the store. */
-export const mayName = (text: string) => /#|github\.com|-R|--repo/.test(text);
+export const mayName = (text: string) =>
+  /#|github\.com|-R|--repo|agent|session|helper|commit|\bsha\b|started|spawned|\[[\w./-]+ [0-9a-f]{7,40}\]/i.test(text);
 
 /** Reads the texts a chat showed, each at its row (`chat` undefined: app-wide only), in one call;
  *  returns the chat's version after ([`chatVersion`]). */
@@ -218,9 +230,11 @@ export function scanReferences(text: string): ScannedReference[] {
     (ptr, len) => exports.gr_scan(ptr, len),
   );
   const out: ScannedReference[] = [];
-  const fields = new Uint32Array(exports.memory.buffer, exports.gr_out32_ptr(), count * 6);
-  for (let at = 0; at < fields.length; at += 6) {
+  const fields = new Uint32Array(exports.memory.buffer, exports.gr_out32_ptr(), count * 7);
+  const groups: number[] = [];
+  for (let at = 0; at < fields.length; at += 7) {
     const repo = fields[at + 5]!;
+    groups.push(fields[at + 6]!);
     out.push({
       start: fields[at]!,
       end: fields[at + 1]!,
@@ -229,17 +243,86 @@ export function scanReferences(text: string): ScannedReference[] {
       ...(repo ? { repository: repoName(repo - 1) } : {}),
     });
   }
+  // Each open bare number's list: the open bare numbers of its group, shared by them.
+  const lists = new Map<number, number[]>();
+  out.forEach((ref, index) => {
+    if (!ref.bare || ref.repository) return;
+    const group = groups[index]!;
+    let list = lists.get(group);
+    if (!list) lists.set(group, (list = []));
+    list.push(ref.number);
+  });
+  out.forEach((ref, index) => {
+    const list = lists.get(groups[index]!);
+    if (list && list.length > 1 && ref.bare && !ref.repository) ref.siblings = list;
+  });
   scanned.set(text, out);
   return out;
 }
 
 /** The repository a bare `#n` in the turn ending at row `upto` means in `chat` (what the chat
  *  named up to there), or undefined (it stays text). */
-export function resolveBare(chat: string | undefined, number: number, upto = LAST): string | undefined {
+export function resolveBare(
+  chat: string | undefined,
+  number: number,
+  upto = LAST,
+  siblings?: readonly number[],
+): string | undefined {
   if (chat === undefined) return undefined;
   const id = chatId(chat);
-  const repo = wasm!.gr_resolve(id, number, Math.min(upto, LAST));
+  const where = Math.min(upto, LAST);
+  const repo = siblings?.length
+    ? withUnits(
+        siblings.length * 4,
+        (into) =>
+          siblings.forEach((n, at) => {
+            // Four 16-bit parts, lowest first: GitHub's numbers are under 2^53.
+            for (let part = 0; part < 4; part++) into[at * 4 + part] = Math.floor(n / 2 ** (16 * part)) & 0xffff;
+          }),
+        (ptr, len) => wasm!.gr_resolve_group(id, number, where, ptr, len),
+      )
+    : wasm!.gr_resolve(id, number, where);
   return repo ? repoName(repo - 1) : undefined;
+}
+
+/** A commit or an agent in a reply's text (Rust `Store::prose_ids`): a hex word links only when
+ *  the store saw it as a commit or the words before it say so ("commit", "sha", "merged"), and an
+ *  id the chat's tool results named as a helper or session is that agent, never GitHub (Leo
+ *  2026-12-10: "this shouldn't be linked to the github then. linking to helpers maybe can be
+ *  special? idk"). */
+export type TextId =
+  | { start: number; end: number; kind: "commit"; repository?: string }
+  | { start: number; end: number; kind: "agent"; agent: string };
+
+/** Each chat's ids per text, while the chat names the same things (`chatVersion`). */
+let idsByChat = new Map<number, { version: number; texts: Map<string, TextId[]> }>();
+
+/** The commits and agents in `text` as `chat` reads it (undefined: no chat, only the app's). */
+export function textIds(chat: string | undefined, text: string): TextId[] {
+  const exports = instance();
+  const id = chat === undefined ? NO_CHAT : chatId(chat);
+  const version = chat === undefined ? exports.gr_repo_count() : exports.gr_chat_version(id);
+  let kept = idsByChat.get(id);
+  if (!kept || kept.version !== version || kept.texts.size > MAX_SCANNED) {
+    kept = { version, texts: new Map() };
+    idsByChat.set(id, kept);
+  }
+  const known = kept.texts.get(text);
+  if (known) return known;
+  const count = withUnits(
+    text.length,
+    (into) => put(into, 0, text),
+    (ptr, len) => exports.gr_ids(id, ptr, len),
+  );
+  const fields = Array.from(new Uint32Array(exports.memory.buffer, exports.gr_out32_ptr(), count * 4));
+  const out: TextId[] = [];
+  for (let at = 0; at < fields.length; at += 4) {
+    const [start, end, kind, value] = [fields[at]!, fields[at + 1]!, fields[at + 2]!, fields[at + 3]!];
+    if (kind === 2) out.push({ start, end, kind: "agent", agent: answer(exports.gr_agent(value)) });
+    else out.push({ start, end, kind: "commit", ...(value ? { repository: repoName(value - 1) } : {}) });
+  }
+  kept.texts.set(text, out);
+  return out;
 }
 
 /** Forgets everything (tests). */
@@ -249,6 +332,7 @@ export function resetGithubRefs(): void {
   names = [];
   scanned = new Map();
   scannedWith = -1;
+  idsByChat = new Map();
   if (saveTimer !== undefined) clearTimeout(saveTimer);
   saveTimer = undefined;
 }
