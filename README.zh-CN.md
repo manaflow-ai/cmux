@@ -1,7 +1,7 @@
 > 此翻译由 Claude 生成。如有改进建议，欢迎提交 PR。
 
 <h1 align="center">cmux</h1>
-<p align="center">基于 Ghostty 的 macOS 终端，带有垂直标签页和为 AI 编程代理设计的通知系统</p>
+<p align="center">基于 Ghostty 的 macOS 终端，提供垂直标签页，以及专为 AI 编程代理设计的通知系统</p>
 
 <p align="center">
   <a href="https://github.com/manaflow-ai/cmux/releases/latest/download/cmux-macos.dmg">
@@ -33,7 +33,7 @@
 <tr>
 <td width="40%" valign="middle">
 <h3>通知提示环</h3>
-当编程代理需要您注意时，窗格会显示蓝色光环，标签页会高亮
+当编程代理需要你关注时，窗格周围会显示蓝色提示环，对应的标签页也会高亮
 </td>
 <td width="60%">
 <img src="./docs/assets/notification-rings.png" alt="通知提示环" width="100%" />
@@ -42,7 +42,7 @@
 <tr>
 <td width="40%" valign="middle">
 <h3>通知面板</h3>
-在一处查看所有待处理通知，快速跳转到最新未读通知
+集中查看所有待处理通知，快速跳转到最新未读通知
 </td>
 <td width="60%">
 <img src="./docs/assets/sidebar-notification-badge.png" alt="侧边栏通知徽章" width="100%" />
@@ -51,7 +51,7 @@
 <tr>
 <td width="40%" valign="middle">
 <h3>内置浏览器</h3>
-在终端旁边分割出浏览器窗格，提供从 <a href="https://github.com/vercel-labs/agent-browser">agent-browser</a> 移植的可脚本化 API
+在终端旁边打开一个浏览器窗格，通过移植自 <a href="https://github.com/vercel-labs/agent-browser">agent-browser</a> 的 API 用脚本控制浏览器
 </td>
 <td width="60%">
 <img src="./docs/assets/built-in-browser.png" alt="内置浏览器" width="100%" />
@@ -78,7 +78,7 @@
 <tr>
 <td width="40%" valign="middle">
 <h3>Claude Code Teams</h3>
-<code>cmux claude-teams</code> 一条命令运行 Claude Code 的队友模式。队友以原生分割的形式生成，侧边栏显示元数据和通知。无需 tmux。
+<code>cmux claude-teams</code> 一条命令运行 Claude Code 的队友模式。各个代理队友会在应用原生的分屏窗格中启动，侧边栏显示元数据和通知。无需 tmux。
 </td>
 <td width="60%">
 <img src="./docs/assets/claude-code-teams.png" alt="Claude Code Teams" width="100%" />
@@ -86,11 +86,11 @@
 </tr>
 </table>
 
-- **浏览器导入** — 从 Chrome、Firefox、Arc 及 20 多种浏览器导入 Cookie、历史记录和会话，让浏览器窗格启动即已登录
+- **浏览器导入** — 从 Chrome、Firefox、Arc 及 20 多种浏览器导入 Cookie、历史记录和会话，让浏览器窗格打开时就能沿用已有的登录状态
 - **自定义命令** — 在 [`cmux.json`](https://cmux.com/docs/custom-commands) 中定义项目专属操作，通过命令面板启动
 - **可脚本化** — 通过 CLI 和 socket API 创建工作区、分割窗格、发送按键和自动化浏览器操作
 - **原生 macOS 应用** — 使用 Swift 和 AppKit 构建，非 Electron。启动快速，内存占用低。
-- **兼容 Ghostty** — 读取您现有的 `~/.config/ghostty/config` 配置文件中的主题、字体和颜色设置
+- **兼容 Ghostty** — 沿用现有 `~/.config/ghostty/config` 中的主题、字体和颜色设置
 - **GPU 加速** — 由 libghostty 驱动，渲染流畅
 - **键盘快捷键** — 为工作区、分割、浏览器等提供[丰富的快捷键](https://cmux.com/docs/keyboard-shortcuts)
 - **开源** — 免费且采用 GPL 许可
@@ -103,7 +103,7 @@
   <img src="./docs/assets/macos-badge.png" alt="下载 cmux macOS 版" width="180" />
 </a>
 
-打开 `.dmg` 文件并将 cmux 拖动到"应用程序"文件夹。cmux 通过 Sparkle 自动更新，您只需下载一次。
+打开 `.dmg` 文件并将 cmux 拖到“应用程序”文件夹。cmux 通过 Sparkle 自动更新，你只需下载一次。
 
 ### Homebrew
 
@@ -118,7 +118,7 @@ brew install --cask cmux
 brew upgrade --cask cmux
 ```
 
-首次启动时，macOS 可能会要求您确认打开来自已验证开发者的应用。点击**打开**即可继续。
+首次启动时，macOS 可能会要求你确认打开来自已验证开发者的应用。点击**打开**即可继续。
 
 ### Shell 补全
 
@@ -141,13 +141,13 @@ cmux completion fish | source
 
 ## 为什么做 cmux？
 
-我同时运行大量 Claude Code 和 Codex 会话。之前我用 Ghostty 开了一堆分割窗格，依靠 macOS 原生通知来了解代理何时需要我。但 Claude Code 的通知内容总是千篇一律的"Claude is waiting for your input"，没有任何上下文信息，而且标签页一多，连标题都看不清了。
+我同时运行大量 Claude Code 和 Codex 会话。之前我用 Ghostty 开了一堆分割窗格，依靠 macOS 原生通知来了解代理何时需要我。但 Claude Code 的通知内容总是千篇一律的“Claude is waiting for your input”，没有任何上下文信息，而且标签页一多，连标题都看不清了。
 
-我试过几个编程协调工具，但大多数都是 Electron/Tauri 应用，性能让我不满意。我也更喜欢终端，因为 GUI 协调工具会把你锁定在它们的工作流里。所以我用 Swift/AppKit 构建了 cmux，作为一个原生 macOS 应用。它使用 libghostty 进行终端渲染，并读取您现有的 Ghostty 配置中的主题、字体和颜色设置。
+我试过几个编程协调工具，但大多数都是 Electron/Tauri 应用，性能让我不满意。我也更喜欢终端，因为 GUI 协调工具会把你锁定在它们的工作流里。所以我用 Swift/AppKit 构建了 cmux，作为一个原生 macOS 应用。它使用 libghostty 进行终端渲染，并读取你现有的 Ghostty 配置中的主题、字体和颜色设置。
 
-主要新增的是侧边栏和通知系统。侧边栏有垂直标签页，显示每个工作区的 git 分支、关联 PR 状态/编号、工作目录、监听端口和最新通知文本。通知系统能捕获终端序列（OSC 9/99/777），并提供 CLI（`cmux notify`），您可以将其接入 Claude Code、OpenCode 等代理的钩子。当代理等待时，其窗格会显示蓝色光环，标签页会在侧边栏高亮，这样我就能在多个分割窗格和标签页之间一眼看出哪个需要我。Cmd+Shift+U 可以跳转到最新的未读通知。
+主要新增的是侧边栏和通知系统。侧边栏有垂直标签页，显示每个工作区的 git 分支、关联 PR 状态/编号、工作目录、监听端口和最新通知文本。通知系统能捕获终端序列（OSC 9/99/777），并提供 CLI（`cmux notify`），你可以将其接入 Claude Code、OpenCode 等代理的钩子。当代理等待时，其窗格会显示蓝色光环，标签页会在侧边栏高亮，这样我就能在多个分割窗格和标签页之间一眼看出哪个需要我。Cmd+Shift+U 可以跳转到最新的未读通知。
 
-内置浏览器拥有从 [agent-browser](https://github.com/vercel-labs/agent-browser) 移植的可脚本化 API。代理可以抓取无障碍树快照、获取元素引用、执行点击、填写表单和执行 JS。您可以在终端旁边分割出浏览器窗格，让 Claude Code 直接与您的开发服务器交互。
+内置浏览器拥有从 [agent-browser](https://github.com/vercel-labs/agent-browser) 移植的可脚本化 API。代理可以抓取无障碍树快照、获取元素引用、执行点击、填写表单和执行 JS。你可以在终端旁边分割出浏览器窗格，让 Claude Code 直接与你的开发服务器交互。
 
 所有操作都可以通过 CLI 和 socket API 进行脚本化 — 创建工作区/标签页、分割窗格、发送按键、在浏览器中打开 URL。
 
@@ -157,7 +157,7 @@ cmux 不规定开发者应该如何使用工具。它是一个带有 CLI 的终�
 
 cmux 是原语，而非解决方案。它提供终端、浏览器、通知、工作区、分割、标签页，以及控制这一切的 CLI。cmux 不强迫你以特定方式使用编程代理。你用这些原语构建什么，完全取决于你自己。
 
-最优秀的开发者一直在构建自己的工具。还没有人找到与代理协作的最佳方式，那些构建封闭产品的团队也没有找到。最接近自己代码库的开发者会最先找到答案。
+最优秀的开发者一直在构建自己的工具。还没有人找到与代理协作的最佳方式，那些构建封闭产品的团队也没有找到。最了解自己代码库的开发者会最先找到答案。
 
 给一百万个开发者可组合的原语，他们会比任何自上而下设计的产品团队更快地找到最高效的工作流。
 
@@ -185,18 +185,20 @@ cmux 是原语，而非解决方案。它提供终端、浏览器、通知、工
 | ⌥ ⌘ B | 切换右侧边栏 |
 | ⌘ ⇧ E | 切换右侧边栏焦点 |
 
-### 界面
+### 标签页（Surface）
+
+Surface 指窗格内的标签页，可以是终端或浏览器。一个窗格可以包含多个标签页。
 
 | 快捷键 | 操作 |
 |----------|--------|
-| ⌘ T | 新建界面 |
-| ⌘ ⇧ ] | 下一个界面 |
-| ⌘ ⇧ [ | 上一个界面 |
-| ⌃ Tab | 下一个界面 |
-| ⌃ ⇧ Tab | 上一个界面 |
-| ⌃ 1–8 | 跳转到界面 1–8 |
-| ⌃ 9 | 跳转到最后一个界面 |
-| ⌘ W | 关闭界面 |
+| ⌘ T | 新建标签页 |
+| ⌘ ⇧ ] | 下一个标签页 |
+| ⌘ ⇧ [ | 上一个标签页 |
+| ⌃ Tab | 下一个标签页 |
+| ⌃ ⇧ Tab | 上一个标签页 |
+| ⌃ 1–8 | 跳转到标签页 1–8 |
+| ⌃ 9 | 跳转到最后一个标签页 |
+| ⌘ W | 关闭标签页 |
 
 ### 分割窗格
 
@@ -205,7 +207,7 @@ cmux 是原语，而非解决方案。它提供终端、浏览器、通知、工
 | ⌘ D | 向右分割 |
 | ⌘ ⇧ D | 向下分割 |
 | ⌥ ⌘ ← → ↑ ↓ | 按方向切换焦点窗格 |
-| ⌘ ⇧ H | 闪烁聚焦面板 |
+| ⌘ ⇧ H | 让当前获得焦点的面板闪烁 |
 
 ### 浏览器
 
@@ -214,7 +216,7 @@ cmux 是原语，而非解决方案。它提供终端、浏览器、通知、工
 
 | 快捷键 | 操作 |
 |----------|--------|
-| ⌘ ⇧ L | 在分割中打开浏览器 |
+| ⌘ ⇧ L | 在分屏窗格中打开浏览器 |
 | ⌘ L | 聚焦地址栏 |
 | ⌘ [ | 后退 |
 | ⌘ ] | 前进 |
@@ -289,7 +291,7 @@ cmux hooks setup --agent opencode
 
 `cmux hooks setup` 会安装它能找到的受支持 agent，并为跳过的 agent 打印摘要。受支持的恢复集成包括 Claude Code、Codex、Grok、OpenCode、Pi、Amp、Cursor CLI、Gemini、Rovo Dev、Copilot、CodeBuddy、Factory 和 Qoder。当在设置中启用了 Claude 集成时，Claude Code 由 cmux Claude wrapper 处理。
 
-高级用户和集成可以把自定义恢复命令绑定到当前终端 surface。这适用于 tmux 会话或自定义 agent CLI 等拥有持久状态的工具：
+高级用户和集成程序可以将自定义恢复命令绑定到当前终端标签页（surface）。这适用于 tmux 会话或自定义 agent CLI 等拥有持久状态的工具：
 
 ```bash
 cmux surface resume set --kind tmux --checkpoint work --shell "tmux attach -t work"
@@ -297,7 +299,7 @@ cmux surface resume show --json
 cmux surface resume clear --checkpoint work
 ```
 
-这个绑定会继续关联到 cmux surface。通过公开 CLI 或 socket 创建的绑定会保存用于检查和手动恢复，除非您为某个签名命令前缀批准了自动恢复。已批准的前缀还会绑定到工作目录和确切的环境变量值（如果存在）。可在 **设置 > 终端 > 恢复命令** 中查看或编辑批准项。cmux 只会自动运行它标记为可信的恢复绑定，例如从运行中进程检测到的 tmux 绑定或用户批准的前缀。令牌、密码、密钥和 API key 等敏感环境变量键会在保存恢复绑定前被丢弃。
+这个绑定会一直关联到对应的 cmux 标签页。通过公开 CLI 或 socket 创建的绑定会保存用于检查和手动恢复，除非你为某个签名命令前缀批准了自动恢复。已批准的前缀还会绑定到工作目录和确切的环境变量值（如果存在）。可在 **设置 > 终端 > 恢复命令** 中查看或编辑批准项。cmux 只会自动运行它标记为可信的恢复绑定，例如从运行中进程检测到的 tmux 绑定或用户批准的前缀。令牌、密码、密钥和 API key 等敏感环境变量键会在保存恢复绑定前被丢弃。
 
 如需让恢复的 agent 终端保持空闲，而不是自动运行其恢复命令，请关闭 **设置 > 终端 > 重新打开时恢复 Agent 会话**，或在 `~/.config/cmux/cmux.json` 中设置：
 
@@ -311,7 +313,7 @@ cmux surface resume clear --checkpoint work
 
 这只会禁用自动的 agent 恢复命令。cmux 仍会恢复保存的布局、工作目录、回滚缓冲区和浏览器历史。
 
-如果您需要手动重新应用上次保存的快照，请使用：
+如果你需要手动重新应用上次保存的快照，请使用：
 - `文件 > 重新打开上一个会话`
 - `⌘ ⇧ O`
 - `cmux restore-session`
@@ -332,7 +334,7 @@ cmux 不是 Ghostty 的分支。它把 [libghostty](https://github.com/ghostty-o
 
 ### 有 iOS 应用吗？
 
-有，目前处于测试阶段。在 Mobile Connect 窗口中将您的 iPhone 与 Mac 配对，即可从手机连接到您的终端，并可选择转发终端通知。它以 cmux BETA 的形式通过 TestFlight 发布。请参阅 [iOS 文档](https://cmux.com/docs/ios)。
+有，目前处于测试阶段。在 Mobile Connect 窗口中将你的 iPhone 与 Mac 配对，即可从手机连接到你的终端，并可选择转发终端通知。它以 cmux BETA 的形式通过 TestFlight 发布。请参阅 [iOS 文档](https://cmux.com/docs/ios)。
 
 ### cmux 支持哪些编程代理？
 
@@ -344,11 +346,11 @@ cmux 不是 Ghostty 的分支。它把 [libghostty](https://github.com/ghostty-o
 
 ### 我可以用 cmux 操作远程机器吗？
 
-可以。通过 SSH 打开工作区并连接到远程 tmux 会话，这样代理可以在远程主机上运行，而您从 cmux 来驱动它们。请参阅 [SSH 和远程](https://cmux.com/docs/ssh)。
+可以。通过 SSH 打开工作区并连接到远程 tmux 会话，这样代理可以在远程主机上运行，而你从 cmux 来驱动它们。请参阅 [SSH 和远程](https://cmux.com/docs/ssh)。
 
 ### 通知是如何工作的？
 
-当某个进程需要关注时，cmux 会在窗格周围显示通知提示环、在侧边栏显示未读徽章、弹出通知气泡，以及 macOS 桌面通知。这些会通过标准终端转义序列（OSC 9/99/777）自动触发，您也可以用 [cmux CLI](https://cmux.com/docs/notifications#cli-usage) 和 [agent hooks](https://cmux.com/docs/notifications#integration-examples) 来触发它们。任何支持 hooks 或 OSC 的代理都可使用，包括 Claude Code、Codex、OpenCode 和 pi。
+当某个进程需要关注时，cmux 会在窗格周围显示通知提示环、在侧边栏显示未读徽章、弹出通知气泡，以及 macOS 桌面通知。这些会通过标准终端转义序列（OSC 9/99/777）自动触发，你也可以用 [cmux CLI](https://cmux.com/docs/notifications#cli-usage) 和 [agent hooks](https://cmux.com/docs/notifications#integration-examples) 来触发它们。任何支持 hooks 或 OSC 的代理都可使用，包括 Claude Code、Codex、OpenCode 和 pi。
 
 ### cmux 可编程吗？
 
@@ -360,23 +362,23 @@ cmux 可以在终端旁边分割出一个真正的浏览器窗格，并且它完
 
 ### cmux 有 skills 吗？
 
-有。Skills 是可复用的工作流，您可以将其交给任何运行在 cmux 中的代理，用于诸如 CLI 控制、工作区自动化、设置和浏览器界面等任务。可在 [cmux-skills](https://github.com/manaflow-ai/cmux-skills) 浏览开放的合集，或阅读 [skills 文档](https://cmux.com/docs/skills)。
+有。Skills 是可复用的工作流，你可以将其交给任何运行在 cmux 中的代理，用于诸如 CLI 控制、工作区自动化、设置和浏览器界面等任务。可在 [cmux-skills](https://github.com/manaflow-ai/cmux-skills) 浏览开放的合集，或阅读 [skills 文档](https://cmux.com/docs/skills)。
 
 ### 我可以自定义键盘快捷键吗？
 
-终端键绑定从您的 Ghostty 配置文件（`~/.config/ghostty/config`）中读取。cmux 专属的快捷键（工作区、分割、浏览器、通知）可在设置中自定义。完整列表请参阅 [默认快捷键](https://cmux.com/docs/keyboard-shortcuts)。
+终端键绑定从你的 Ghostty 配置文件（`~/.config/ghostty/config`）中读取。cmux 专属的快捷键（工作区、分割、浏览器、通知）可在设置中自定义。完整列表请参阅 [默认快捷键](https://cmux.com/docs/keyboard-shortcuts)。
 
 ### 我可以自定义 cmux 吗？
 
-可以。终端渲染使用您的 Ghostty 配置，因此主题、字体、颜色和光标会直接沿用。cmux 自己在 `~/.config/cmux/cmux.json` 中的设置控制侧边栏、标签栏、分割窗格和行为，并且每个[键盘快捷键](https://cmux.com/docs/keyboard-shortcuts)都可编辑。请参阅 [配置](https://cmux.com/docs/configuration)。
+可以。终端渲染使用你的 Ghostty 配置，因此主题、字体、颜色和光标会直接沿用。cmux 自己在 `~/.config/cmux/cmux.json` 中的设置控制侧边栏、标签栏、分割窗格和行为，并且每个[键盘快捷键](https://cmux.com/docs/keyboard-shortcuts)都可编辑。请参阅 [配置](https://cmux.com/docs/configuration)。
 
 ### 我的会话会被保存吗？
 
-会。cmux 在重新启动时会恢复您的窗口、工作区、窗格、工作目录和回滚缓冲区，并且这些状态能在整机重启后保留，而不仅仅是退出应用。像 Claude Code、Codex 和 OpenCode 这样的 agent 会话也会回来。请参阅 [会话恢复](https://cmux.com/docs/session-restore)。
+会。cmux 在重新启动时会恢复你的窗口、工作区、窗格、工作目录和回滚缓冲区，并且这些状态能在整机重启后保留，而不仅仅是退出应用。像 Claude Code、Codex 和 OpenCode 这样的 agent 会话也会回来。请参阅 [会话恢复](https://cmux.com/docs/session-restore)。
 
 ### 它与 tmux 相比如何？
 
-tmux 是一个在任意终端内运行的终端复用器。cmux 是一个带 GUI 的原生 macOS 应用：垂直标签页、分割窗格、内嵌浏览器和 socket API，全部内置，无需配置文件或前缀键。也就是说，很多人乐于把 cmux 与 SSH 和 tmux 一起使用，而 cmux 可以原生连接到您的远程 tmux 会话（[测试版](https://cmux.com/docs/remote-tmux)）。
+tmux 是一个在任意终端内运行的终端复用器。cmux 是一个带 GUI 的原生 macOS 应用：垂直标签页、分割窗格、内嵌浏览器和 socket API，全部内置，无需配置文件或前缀键。也就是说，很多人乐于把 cmux 与 SSH 和 tmux 一起使用，而 cmux 可以原生连接到你的远程 tmux 会话（[测试版](https://cmux.com/docs/remote-tmux)）。
 
 ### cmux 免费吗？
 
@@ -384,11 +386,11 @@ tmux 是一个在任意终端内运行的终端复用器。cmux 是一个带 GUI
 
 ### 我如何支持 cmux？
 
-cmux 免费且开源，并将一直如此。如果您想支持开发并提前体验接下来的功能，包括 cmux AI、iOS 应用和 Cloud VMs，请查看 [cmux Pro](https://cmux.com/api/billing/checkout?plan=pro)。
+cmux 免费且开源，并将一直如此。如果你想支持开发并提前体验接下来的功能，包括 cmux AI、iOS 应用和 Cloud VMs，请查看 [cmux Pro](https://cmux.com/api/billing/checkout?plan=pro)。
 
 ### 我有功能请求或发现了 bug？
 
-我们很想听到。请在 GitHub 上提交 [issue](https://github.com/manaflow-ai/cmux/issues) 或 [pull request](https://github.com/manaflow-ai/cmux/pulls)，或者 [给我们发邮件](mailto:founders@cmux.com?subject=cmux%20feature%20request)。
+欢迎反馈。请在 GitHub 上提交 [issue](https://github.com/manaflow-ai/cmux/issues) 或 [pull request](https://github.com/manaflow-ai/cmux/pulls)，或者 [给我们发邮件](mailto:founders@cmux.com?subject=cmux%20feature%20request)。
 
 ## Star History
 
@@ -407,7 +409,7 @@ cmux 免费且开源，并将一直如此。如果您想支持开发并提前体
 - 在 X 上关注我们：[@cmux](https://x.com/cmux)、[@lawrencecchen](https://x.com/lawrencecchen)、[@austinywang](https://x.com/austinywang)
 - 加入 [Discord](https://discord.gg/xsgFEVrWCZ) 讨论
 - 创建和参与 [GitHub Issues](https://github.com/manaflow-ai/cmux/issues) 和[讨论](https://github.com/manaflow-ai/cmux/discussions)
-- 告诉我们您在用 cmux 构建什么
+- 告诉我们你在用 cmux 构建什么
 
 ## 社区
 
@@ -426,7 +428,7 @@ cmux 免费且开源，并将一直如此。如果您想支持开发并提前体
 
 ## cmux Pro
 
-cmux 免费、开源，并将一直如此。如果您想支持开发并提前体验即将推出的功能：
+cmux 免费、开源，并将一直如此。如果你想支持开发并提前体验即将推出的功能：
 
 **[获取 cmux Pro](https://cmux.com/api/billing/checkout?plan=pro)**
 
