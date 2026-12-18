@@ -133,7 +133,24 @@ jobs:
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
           sparse-checkout: |
             /*
-            !/cmux-next-ios/verify/
+            !/cmux-next-ios/
+            !/Packages/
+            !/plans/
+            !/docs/
+            !/examples/
+            !/backend/
+            !/art/
+            !/workers/
+            !/Native/
+            !/ios/
+            !/first-party-apps/
+            !/Assets.xcassets/
+            !/design/
+            !/experiments/
+            !/web/
+            /web/tests/
+            /web/data/model-catalog/
+            /web/services/upstreamError.ts
           persist-credentials: false
 
       # The push base is not in a depth-2 clone; fetch it alone (an unknown one runs everything). `all` runs every
@@ -389,6 +406,9 @@ jobs:
         env:
           REACT_APPS_CLASS: ${{ steps.react-shards.outputs.class }}
         run: |
+          # --source hashes worktree files, including arbitrary imports outside webviews/.
+          # Restore the usual checkout for both revisions only on this path.
+          git sparse-checkout set --no-cone '/*' '!/cmux-next-ios/verify/'
           plan="$RUNNER_TEMP/base-bundle-plan"
           mkdir -p "$plan"
           cp scripts/ci/webviews_test_history.py "$plan/"
