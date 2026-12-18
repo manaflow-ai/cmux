@@ -12074,7 +12074,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     onRevoke: () => void callNative("chat.permission_chat.revoke", {}),
     onRefresh: () => void callNative("chat.permission_groups.refresh", {}),
   };
-  const permissionStill = usePermissionUpkeep(snapshot.permissionGroups, permissionActions);
+  const permissionStill = usePermissionUpkeep(
+    snapshot.permissionGroups,
+    permissionActions,
+    true,
+    Boolean(snapshot.sessionId && snapshot.chatAttached && connected && snapshot.connection !== "failed"),
+  );
   const hasPermissionGroups = groupsHoldStack(snapshot.permissionGroups, permissionStill);
   // The open question waits for a prompt sent under it (trustQuestionDrawn): a new or idle chat shows none.
   const trustOpen = trustQuestionDrawn(trustAsk.ask, {
