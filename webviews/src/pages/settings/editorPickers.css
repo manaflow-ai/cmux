@@ -1,0 +1,170 @@
+/* Code Editor visual & segmented pickers: Tab size (.crafted-seg + live indentation preview) and Diff layout (56×32 thumbnails). */
+:root[data-settings-look="refined"] .settings .ed-tabsize-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .ed-tabsize-custom {
+  display: inline-flex;
+  align-items: center;
+}
+
+:root[data-settings-look="refined"] .settings .ed-indent-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  margin-top: var(--ds-space-2);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-md);
+  background: color-mix(in srgb, var(--polish-ink) 3.5%, var(--polish-base));
+  border: 1px solid var(--look-line);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  overflow: hidden;
+}
+
+:root[data-settings-look="refined"] .settings .ed-indent-code {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+  white-space: pre;
+  color: var(--polish-ink);
+  min-width: 0;
+  overflow: hidden;
+}
+
+:root[data-settings-look="refined"] .settings .ed-indent-kw {
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .ed-indent-guide {
+  color: var(--accent);
+  opacity: 0.72;
+}
+
+:root[data-settings-look="refined"] .settings .ed-indent-meta {
+  font-family: var(--font-sans);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Diff layout 56×32 visual thumbnail picker matching #83006 token-strict style. */
+:root[data-settings-look="refined"] .settings .row:has([data-diff-layout-picker]) .row-control {
+  width: auto;
+  max-width: none;
+}
+
+:root[data-settings-look="refined"] .settings .dl-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .dl-opt {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ds-space-1);
+  color: var(--polish-muted);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  font-weight: var(--weight-regular);
+  user-select: none;
+  cursor: default;
+}
+
+:root[data-settings-look="refined"] .settings .dl-box {
+  inline-size: 56px;
+  height: 32px;
+  border-radius: var(--ds-radius-md);
+  border: 1.5px solid var(--look-control-line);
+  background: color-mix(in srgb, var(--polish-ink) 4%, var(--polish-base));
+  overflow: hidden;
+  display: flex;
+  padding: var(--ds-space-1);
+  gap: var(--grid-half-step);
+  transition:
+    border-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    transform var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .dl-opt:hover:not([data-on]) .dl-box {
+    border-color: var(--polish-muted);
+  }
+
+  :root[data-settings-look="refined"] .settings .dl-opt:hover:not([data-on]) {
+    color: var(--polish-ink);
+  }
+}
+
+:root[data-settings-look="refined"] .settings .dl-opt:active .dl-box {
+  /* pressed-state: tactile diff layout thumbnail press feedback */
+  transform: scale(0.96);
+}
+
+:root[data-settings-look="refined"] .settings .dl-opt[data-on] {
+  color: var(--polish-ink);
+  font-weight: var(--weight-emphasis);
+}
+
+:root[data-settings-look="refined"] .settings .dl-opt[data-on] .dl-box {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+:root[data-settings-look="refined"] .settings .dl-opt:has(.crafted-sr-radio:focus-visible) .dl-box {
+  outline: 2px solid var(--polish-focus);
+  outline-offset: 2px;
+}
+
+:root[data-settings-look="refined"] .settings .dl-col {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--grid-half-step);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .dl-divider {
+  inline-size: 1px;
+  align-self: stretch;
+  background: var(--look-control-line);
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .dl-divider-auto {
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--polish-placeholder) 0 3px,
+    transparent 3px 5px
+  );
+  opacity: 0.65;
+}
+
+:root[data-settings-look="refined"] .settings .dl-line {
+  block-size: 3px;
+  border-radius: var(--ds-radius-xs);
+  background: color-mix(in srgb, var(--polish-ink) 22%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .dl-line-short {
+  inline-size: 70%;
+}
+
+:root[data-settings-look="refined"] .settings .dl-line-del {
+  background: color-mix(in srgb, var(--danger) 55%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .dl-line-add {
+  background: color-mix(in srgb, var(--success) 55%, transparent);
+}

@@ -5,6 +5,7 @@ import type { SchemaRow } from "../schema";
 import { t, text } from "../strings";
 import { NumberField } from "./NumberField";
 import { Select } from "./Select";
+import { TabSizeEditor } from "./TabSizeEditor";
 import type { EditorProps } from "./types";
 
 const CUSTOM = "__custom__";
@@ -43,7 +44,9 @@ function formatWithUnit(value: number, row: SchemaRow): string {
  * `editor.fontSize`, `editor.tabSize`), matching `DurationEditor` and `ZoomEditor`. Always keeps
  * any custom stored value as a selectable option and offers `Custom…` for arbitrary in-range entry.
  */
-export function DiscreteNumberEditor({ row, value, disabled, labelId }: EditorProps) {
+export function DiscreteNumberEditor(props: EditorProps) {
+  if (props.row.key === "editor.tabSize") return <TabSizeEditor {...props} />;
+  const { row, value, disabled, labelId } = props;
   const store = useStore();
   const range = row.range!;
   const config = DISCRETE_CONFIGS[row.key]!;

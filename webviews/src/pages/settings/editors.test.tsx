@@ -13,7 +13,7 @@ const restore = installDom();
 afterAll(() => restore());
 const { changeValue, click, fire, ops, renderPage, resetRow, rowElement, run, settle } = await import("./testing");
 const { isDuration } = await import("./editors/DurationEditor");
-const DISCRETE_NUMBER_KEYS: ReadonlySet<string> = new Set(["terminal.fontSize", "editor.fontSize", "editor.tabSize"]);
+const DISCRETE_NUMBER_KEYS: ReadonlySet<string> = new Set(["terminal.fontSize", "editor.fontSize"]);
 const { ROW_LEVELS } = await import("./rowLevelsData");
 const { PHASE1_CARDS, PHASE1_PAGES } = await import("./phase1Overhaul");
 const { shownCategories } = await import("./categories");
@@ -38,6 +38,8 @@ function editorProblem(row: SchemaRow, control: Element): string | null {
     case "choice": {
       if (row.key === "appearance.accent") return has("[data-accent-swatches]") ? null : "no accent swatches";
       if (row.key === "appearance.mode") return has("[data-mode-select] select") ? null : "no mode menu";
+      if (row.key === "diff.layout")
+        return has("[data-diff-layout-picker]") && has('input[type="radio"]', choices) ? null : "no diff layout picker";
       const unsetOption = row.default === null && row.key !== "appearance.backgroundBlur" ? 1 : 0;
       return has("select") && has("option", choices + unsetOption) ? null : "no menu";
     }
@@ -48,6 +50,8 @@ function editorProblem(row: SchemaRow, control: Element): string | null {
     case "number":
       if (row.key === "app.uiScale" || row.key === "agentPane.zoom")
         return has("select") && !has("input") ? null : "no zoom menu";
+      if (row.key === "editor.tabSize")
+        return has("[data-tab-size-picker]") && has('input[type="radio"]', 4) ? null : "no tab size segmented picker";
       if (DISCRETE_NUMBER_KEYS.has(row.key))
         return has("select") && !has('input[type="range"]') ? null : "no discrete number menu";
       // A time row with a wide range is a menu of durations (DurationEditor), not a slider.
@@ -373,7 +377,7 @@ describe("editors", () => {
   // Lucas 2026-11-12: segments in a card read as "containers inside containers"; every choice is a
   // menu, a short one too.
   test("every choice row is a menu, a short one too", async () => {
-    for (const key of ["app.quitBehavior", "diff.layout"]) {
+    for (const key of ["app.quitBehavior", "editor.lineNumbers"]) {
       const choice = rowsByKey.get(key)!;
       page = await renderPage({ path: `/settings/${homes.get(choice.key)?.category ?? choice.section}` });
       const row = rowElement(page.container, choice.key);
