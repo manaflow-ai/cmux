@@ -13,7 +13,7 @@ import {
   type DiffViewerAppearance,
 } from "../../appearance";
 import { monacoScrollerOptions, type ScrollerStyle } from "../../scrollers";
-import { DEFAULT_OPAQUE_DARK_HEX, compositeOverOpaque, ensureOpaqueHex, hexAlpha } from "./colors";
+import { DEFAULT_OPAQUE_DARK_HEX, ensureOpaqueHex } from "./colors";
 import { keybindingEntries, type KeybindingEntry } from "./vscodeKeys";
 
 export type WordWrap = "off" | "on" | "bounded" | "wordWrapColumn";
@@ -484,9 +484,7 @@ export const EDITOR_STYLE_DEFAULTS = {
   "--cmux-editor-ruler": "color-mix(in srgb, var(--cmux-editor-foreground) 12%, transparent)",
   "--cmux-editor-scrollbar": "color-mix(in srgb, var(--cmux-editor-foreground) 18%, transparent)",
   "--cmux-editor-scrollbar-hover": "color-mix(in srgb, var(--cmux-editor-foreground) 28%, transparent)",
-  "--cmux-editor-sticky-scroll-background": "var(--cmux-surface-solid, var(--cmux-app-content, Canvas))",
-  "--cmux-editor-sticky-scroll-hover":
-    "color-mix(in srgb, var(--cmux-editor-foreground) 6%, var(--cmux-editor-sticky-scroll-background))",
+  "--cmux-editor-sticky-scroll-hover": "color-mix(in srgb, var(--cmux-editor-foreground) 6%, transparent)",
   "--cmux-editor-sticky-scroll-border": "var(--page-separator)",
   "--cmux-editor-widget-background": "var(--surface-popup)",
   "--cmux-editor-widget-border": "var(--page-separator)",
@@ -501,8 +499,16 @@ export type EditorStyleVariable = keyof typeof EDITOR_STYLE_DEFAULTS;
 
 /** The `--cmux-editor-*` properties that become Monaco theme colors, and the Monaco color each sets. */
 export const MONACO_THEME_VARIABLES: Array<[EditorStyleVariable, string[]]> = [
-  ["--cmux-editor-background", ["editor.background", "editorGutter.background", "minimap.background"]],
-  ["--cmux-editor-sticky-scroll-background", ["editorStickyScroll.background", "editorStickyScrollGutter.background"]],
+  [
+    "--cmux-editor-background",
+    [
+      "editor.background",
+      "editorGutter.background",
+      "minimap.background",
+      "editorStickyScroll.background",
+      "editorStickyScrollGutter.background",
+    ],
+  ],
   ["--cmux-editor-sticky-scroll-hover", ["editorStickyScrollHover.background"]],
   ["--cmux-editor-sticky-scroll-border", ["editorStickyScroll.border"]],
   ["--cmux-editor-foreground", ["editor.foreground"]],
@@ -535,14 +541,12 @@ export const MONACO_THEME_VARIABLES: Array<[EditorStyleVariable, string[]]> = [
 ];
 
 /**
- * Monaco color keys for surfaces that float over scrolling editor lines (sticky scroll headers,
- * hover/suggest/find/peek/marker widgets). Every key here is guaranteed opaque (`#rrggbbff`) so
- * scrolling code underneath never bleeds through and double-prints on top of pinned/overlay text.
+ * Monaco color keys for floating popup widgets (hover, suggest, find, marker navigation, peek)
+ * that sit above live unclipped editor code. Every key here is guaranteed opaque (`#rrggbbff`) so
+ * code behind a popup never bleeds through. Sticky scroll itself stays transparent over the page
+ * backdrop because `stickyScrollClip.ts` clips scrolled lines cleanly below the sticky header.
  */
 export const OPAQUE_MONACO_OVERLAY_KEYS = [
-  "editorStickyScroll.background",
-  "editorStickyScrollGutter.background",
-  "editorStickyScrollHover.background",
   "editorWidget.background",
   "editorSuggestWidget.background",
   "editorHoverWidget.background",
@@ -555,9 +559,12 @@ export const OPAQUE_MONACO_OVERLAY_KEYS = [
   "peekViewTitle.background",
 ] as const;
 
+const TRANSPARENT_HEX = "#00000000"; // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+
 /**
- * Resolves Monaco theme colors from the page's `--cmux-editor-*` properties while ensuring every
- * floating overlay surface in `OPAQUE_MONACO_OVERLAY_KEYS` is opaque (alpha = 255).
+ * Resolves Monaco theme colors from the page's `--cmux-editor-*` properties. Sticky scroll keeps
+ * the editor's seamless transparent backdrop (with no dark drop-shadow bar) while every floating
+ * popup in `OPAQUE_MONACO_OVERLAY_KEYS` is guaranteed opaque (alpha = 255).
  */
 export function resolveEditorChromeColors(
   resolveVariable: (variable: EditorStyleVariable) => string | null,
@@ -568,31 +575,9 @@ export function resolveEditorChromeColors(
     const color = resolveVariable(variable);
     if (color) for (const key of keys) chrome[key] = color;
   }
+  chrome["editorStickyScroll.shadow"] = TRANSPARENT_HEX;
   const surfaceHex = ensureOpaqueHex(solidSurfaceFallback, DEFAULT_OPAQUE_DARK_HEX);
-  const editorBg = chrome["editor.background"];
-  const stickyBg = chrome["editorStickyScroll.background"];
-  const stickyMatchesSurface = !stickyBg || ensureOpaqueHex(stickyBg, surfaceHex) === surfaceHex;
-  // When a user theme sets a non-transparent `--cmux-editor-background` without overriding
-  // `--cmux-editor-sticky-scroll-background`, composite it over the solid surface so sticky headers
-  // match the editor surface while remaining fully opaque.
-  const stickyBase =
-    editorBg && (hexAlpha(editorBg) ?? 0) > 0 && stickyMatchesSurface
-      ? (compositeOverOpaque(editorBg, surfaceHex) ?? surfaceHex)
-      : ensureOpaqueHex(stickyBg, surfaceHex);
-  chrome["editorStickyScroll.background"] = stickyBase;
-  chrome["editorStickyScrollGutter.background"] = stickyBase;
-  chrome["editorStickyScrollHover.background"] = ensureOpaqueHex(
-    chrome["editorStickyScrollHover.background"],
-    stickyBase,
-  );
   for (const key of OPAQUE_MONACO_OVERLAY_KEYS) {
-    if (
-      key === "editorStickyScroll.background" ||
-      key === "editorStickyScrollGutter.background" ||
-      key === "editorStickyScrollHover.background"
-    ) {
-      continue;
-    }
     chrome[key] = ensureOpaqueHex(chrome[key], surfaceHex);
   }
   return chrome;

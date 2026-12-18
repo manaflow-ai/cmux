@@ -35,6 +35,7 @@ import {
   type EditorSettings,
 } from "./settings";
 import { DEFAULT_OPAQUE_DARK_HEX, DEFAULT_OPAQUE_LIGHT_HEX, cssColorToHex } from "./colors";
+import { installStickyScrollClip } from "./stickyScrollClip";
 import type { VimHandle } from "./vimMode";
 import { markScrolling, onScrollerStyleChange, scrollerStyle } from "../../scrollers";
 
@@ -341,6 +342,9 @@ export class MonacoView implements CodeView {
       theme: this.themeName(),
     } as monaco.editor.IStandaloneEditorConstructionOptions);
     this.disposables.push(
+      // Hide scrolled lines and gutter numbers behind the sticky header via clip-path instead of
+      // painting an opaque slab, so wallpaper/glass backdrops stay seamless through sticky scroll.
+      { dispose: installStickyScrollClip(this.editor.getContainerDomNode()) },
       monaco.editor.registerLinkOpener({
         open: (uri) => {
           this.callbacks.openLink(uri.toString(true));

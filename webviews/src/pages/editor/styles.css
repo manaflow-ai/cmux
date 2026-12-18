@@ -21,8 +21,7 @@
   --cmux-editor-ruler: color-mix(in srgb, var(--cmux-editor-foreground) 12%, transparent);
   --cmux-editor-scrollbar: color-mix(in srgb, var(--cmux-editor-foreground) 18%, transparent);
   --cmux-editor-scrollbar-hover: color-mix(in srgb, var(--cmux-editor-foreground) 28%, transparent);
-  --cmux-editor-sticky-scroll-background: var(--cmux-surface-solid, var(--cmux-app-content, Canvas));
-  --cmux-editor-sticky-scroll-hover: color-mix(in srgb, var(--cmux-editor-foreground) 6%, var(--cmux-editor-sticky-scroll-background));
+  --cmux-editor-sticky-scroll-hover: color-mix(in srgb, var(--cmux-editor-foreground) 6%, transparent);
   --cmux-editor-sticky-scroll-border: var(--page-separator);
   --cmux-editor-widget-background: var(--surface-popup);
   --cmux-editor-widget-border: var(--page-separator);
@@ -228,10 +227,4 @@ body {
 .monaco-editor .monaco-inputbox.synthetic-focus {
   outline: none !important;
   border-color: color-mix(in srgb, var(--page-text) 40%, transparent) !important;
-}
-
-/* Keep Monaco's sticky-scroll header opaque across its full width (including the gutter and any
-   trailing strip beside the scrollable lines) so scrolling code never bleeds through pinned scopes. */
-.ed-host .monaco-editor .sticky-widget {
-  background-color: var(--vscode-editorStickyScroll-background, var(--cmux-editor-sticky-scroll-background));
 }
