@@ -167,19 +167,19 @@ extension HomeChiefSettingsView {
         // One flat list, as Meet Chief's: no family headers, no Recent section (Lucas 2026-12-08).
         // Without a resolved model, selecting index zero would claim the first family runs.
         let automatic = snapshot.model == nil && shown.standingModel == nil
-        fill(model, shown.models, current: snapshot.model, standing: shown.standingModel,
-             head: automatic ? HomeEngineStrings.automaticModel : shown.defaultModel, headed: automatic)
+        HomeChiefPickerMenu.fill(model, shown.models, current: snapshot.model, standing: shown.standingModel,
+                                 head: automatic ? HomeEngineStrings.automaticModel : shown.defaultModel, headed: automatic)
         // Each model's catalog description and the id a pick writes, as its tooltip.
         let details = Dictionary(shown.menu.items.map { ($0.value, $0.detail) }, uniquingKeysWith: { first, _ in first })
         for item in model.itemArray {
             if let value = item.representedObject as? String, case let detail?? = details[value] { item.toolTip = detail }
         }
-        fill(effort, shown.namedEfforts, current: snapshot.effort, standing: shown.standingEffort, head: shown.defaultEffort)
+        HomeChiefPickerMenu.fill(effort, shown.namedEfforts, current: snapshot.effort, standing: shown.standingEffort, head: shown.defaultEffort)
         // Standard is the brain's "default" speed: it clears the field, as Default did.
-        fill(speed, [("fast", HomeEngineStrings.speedFast)], current: snapshot.speed == "default" ? nil : snapshot.speed, standing: nil,
-             head: HomeEngineStrings.speedStandard, headed: true)
+        HomeChiefPickerMenu.fill(speed, [("fast", HomeEngineStrings.speedFast)], current: snapshot.speed == "default" ? nil : snapshot.speed, standing: nil,
+                                 head: HomeEngineStrings.speedStandard, headed: true)
         if let row = speed.superview, row.isHidden == shown.offersFast { row.isHidden = !shown.offersFast }
-        showCompactor(snapshot)
+        HomeChiefPickerMenu.showCompactor(compactor, snapshot: snapshot, source: source)
         reactionRows.show(snapshot)
         showComputer(snapshot.computer)
         stats.stringValue = snapshot.turns.first.map(HomeEngineStrings.lastTurn) ?? HomeEngineStrings.noTurn
@@ -195,30 +195,13 @@ extension HomeChiefSettingsView {
         }
     }
 
-    /// `values` (value, title), and the current value kept even when it is not one of them (titled by
-    /// `title`). While nothing is chosen the `standing` row is selected: the picker says what runs
-    /// ("Opus 5.5", "Medium"), with no "Default" item (Lucas 2026-12-08: "don't show default anywhere").
-    /// A `head` item (value nil: clears the field) comes first when `headed` (Speed's Standard), when
-    /// there is no row at all, or on a pinned FFI older than the standing rows (its "Default (…)").
-    /// Rust's `chief_settings.popupItems`.
-    func fill(_ button: NSPopUpButton, _ values: [(value: String, title: String)], current: String?, standing: String?,
-              head: String, headed: Bool = false, title: (String) -> String = { $0 }) {
-        button.removeAllItems()
-        let popup = HomeChiefCardRules.popupItems(values, current: current, currentTitle: current.map(title), standing: standing)
-        let headed = headed || popup.selectedItem == nil || popup.items.isEmpty
-        if headed {
-            button.addItem(withTitle: head)
-            button.lastItem?.representedObject = nil
-        }
-        for item in popup.items {
-            // Added as items, not by title: two ids can read as one name, and addItem(withTitle:) keeps only one.
-            let entry = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
-            entry.representedObject = item.value
-            // A value shown by a name keeps its id where a person can still find it.
-            entry.toolTip = item.toolTip
-            button.menu?.addItem(entry)
-        }
-        button.selectItem(at: headed ? popup.selected : popup.selectedItem ?? 0)
+    @discardableResult
+    func pickCompactor() -> Task<Void, Never>? {
+        guard let item = compactor.selectedItem else { return nil }
+        let option = item.representedObject as? ChiefEngineReport.Compactor
+        guard option != nil || compactor.indexOfSelectedItem == 0 else { return nil }
+        // One write also clears a previous route's speed tier (e.g. Codex Fast).
+        return pick(["compactor_harness": option?.harness, "compactor_model": option?.model, "compactor_speed": nil])
     }
 
     /// The Harness picker's Connect other models… item, which opens Settings > Models.

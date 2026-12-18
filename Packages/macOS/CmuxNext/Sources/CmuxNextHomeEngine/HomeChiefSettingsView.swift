@@ -197,62 +197,7 @@ public final class HomeChiefSettingsView: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         setAccessibilityRole(.group)
         setAccessibilityLabel(HomeEngineStrings.title)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = Metrics.space1
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        let topConstraint = stack.topAnchor.constraint(equalTo: topAnchor)
-        let bottomConstraint = stack.bottomAnchor.constraint(equalTo: bottomAnchor)
-        stackTopConstraint = topConstraint
-        stackBottomConstraint = bottomConstraint
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: Self.width),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
-            topConstraint,
-            bottomConstraint,
-        ])
-        buildHeader()
-        addFullWidth(headerView)
-        failure.font = Typography.caption
-        failure.ink = .danger
-        failure.preferredMaxLayoutWidth = Self.width - 2 * Self.inset - 16
-        failure.isHidden = true
-        let failureWrap = HomeChiefQuietRowView.inset(failure, horizontal: 8, top: 2, bottom: 4)
-        failureContainer = failureWrap
-        addFullWidth(failureWrap)
-        for tab in HomeChiefProfileTab.allCases {
-            let section = sections[tab]
-            section.orientation = .vertical
-            section.alignment = .leading
-            section.spacing = 2
-            section.setAccessibilityIdentifier("cmux.home.chief.section.\(tab.rawValue)")
-            addFullWidth(section)
-        }
-        sections[.details].isHidden = true
-        filling = .settings
-        addEngineCard()
-        addPrimaryRow(to: quickRows)
-        addFullWidth(quickRows)
-        sections[.settings].setCustomSpacing(Self.cardGap, after: quickRows)
-        addFullWidth(connectionsDivider)
-        connections.onResize = { [weak self] in
-            self?.syncDividers()
-            self?.onResize()
-        }
-        addFullWidth(connections)
-        addFullWidth(automationsDivider)
-        addFullWidth(automationsHeader)
-        automationRows.onAction = { [weak self] id, action in self?.changeAutomation(id, action) }
-        addFullWidth(automationRows)
-        showsAutomations = false
-        filling = .computer
-        addComputerRow()
-        filling = nil
-        addFullWidth(footerBar)
-        syncDividers()
-        showHarnessRow()
+        buildContents()
         refresh()
     }
 
