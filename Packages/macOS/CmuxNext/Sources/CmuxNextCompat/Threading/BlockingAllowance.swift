@@ -22,4 +22,8 @@ public struct BlockingAllowance: Sendable, Equatable {
     /// the process exits right after it, so a bounded final flush there cannot delay a frame
     /// (Chrome allows blocking during browser shutdown the same way).
     public static let terminate = BlockingAllowance(reviewed: "terminate")
+
+    /// The first launch of cmux 2.0 on a channel lists classic's Application Support folder once, before the first
+    /// frame, to keep a person updating from classic out of the onboarding walk (`FirstLaunchOnboarding`).
+    public static let firstLaunchClassicProbe = BlockingAllowance(reviewed: "firstLaunchClassicProbe")
 }
