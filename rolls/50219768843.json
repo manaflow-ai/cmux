@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50219768843",
+  "recorded_at": "2026-12-18T03:58:40Z",
+  "reason": "cmux-tui 966650bd290e changes the image's cmux-tui (pinned 6acb2c7f3980)",
+  "dry_run": false,
+  "cmux_tui": "966650bd290e92af70378ab229d3cfec8beb516a",
+  "fixes": [
+    {
+      "sha": "966650bd290e92af70378ab229d3cfec8beb516a",
+      "mergedAt": "2026-12-17T19:34:22-08:00",
+      "subject": "Browser Use drives app tabs with reliable cursor feedback (#86344)"
+    },
+    {
+      "sha": "e5bba55156675b0bd9bf517c7f0ef159945945a7",
+      "mergedAt": "2026-12-18T03:32:26Z",
+      "subject": "chore(next): base autofix at e3ad787eae58"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T03:58:40Z",
+    "snapshot_id": "sh-a45060c9b254456592da42abfe9f1876",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50219768843): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "eee9330ae71e25dc461dfaecf4ce82c1034e1f7d",
+    "image": "cloud-native-auto-966650bd-50219768843-1",
+    "revision": "ci-50219768843-1",
+    "at": "2026-12-18T03:58:40Z"
+  },
+  "rolled_back": false
+}
