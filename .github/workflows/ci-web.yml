@@ -2625,6 +2625,15 @@ jobs:
         timeout-minutes: 20
         with:
           fetch-depth: 2
+          # Green heads only join results and compare in webviews/. Keep both
+          # commits and fetch the rest of the base only for a possible replay.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/
+            /.node-version
+            /scripts/ci/
+            /webviews/package.json
           persist-credentials: false
 
       # Each head shard's artifact in a folder of its own name (no merge-multiple: every shard has the same file names).
@@ -2705,6 +2714,11 @@ jobs:
             reds="$(printf '%s' "$failed" | grep -c . || true)"
           else
             reds=unknown
+          fi
+          # Include unknown results. History keys, builds and any later head
+          # rerun all need the ordinary full working tree.
+          if [ "$reds" != 0 ]; then
+            git sparse-checkout disable
           fi
           echo "head shard reds: $reds"
           echo "reds=$reds" >> "${GITHUB_OUTPUT:-/dev/null}"
