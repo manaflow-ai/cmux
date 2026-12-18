@@ -614,6 +614,49 @@ mod tests {
     }
 
     #[test]
+    fn a_memory_pick_does_not_send_attachments_or_reactions_to_the_summary_provider() {
+        use crate::brain::ReactionJudge;
+        use crate::brain::images::Describe;
+        use crate::brain::reaction_wake::JudgeAsk;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("engine.json");
+        let mut settings = choice(Some("codex"), Some("chat"));
+        settings.compactor_harness = Some("pi".into());
+        settings.compactor_model = Some("morph-ultra/morph-kimik31".into());
+        crate::engine::save(&path, &settings).unwrap();
+        let mut inputs = inputs();
+        inputs.followable.insert("pi".into(), Family::Other);
+        let follower = FollowingCompactor::from_engine(
+            path.clone(),
+            inputs,
+            Box::new(|r| {
+                Arc::new(Fake {
+                    name: r.harness.clone(),
+                    seen: Arc::default(),
+                })
+            }),
+            Arc::new(|_| {}),
+        );
+        assert_eq!(follower.route().harness, "pi");
+        assert_eq!(follower.route().model, settings.compactor_model);
+        assert_eq!(follower.describe(vec![]).unwrap(), "described by codex");
+        let answer = follower
+            .judge(&JudgeAsk {
+                harness: None,
+                model: None,
+                effort: None,
+                prompt: "reaction".into(),
+            })
+            .unwrap();
+        assert_eq!(answer, "SKIP: codex");
+        settings.compactor_harness = None;
+        settings.compactor_model = None;
+        crate::engine::save(&path, &settings).unwrap();
+        assert_eq!(follower.route().harness, "codex");
+        assert_eq!(follower.route().model.as_deref(), Some("chat"));
+    }
+
+    #[test]
     fn describe_and_reaction_judge_follow_active_harness_and_strip_claude_models() {
         use crate::brain::ReactionJudge;
         use crate::brain::images::Describe;
