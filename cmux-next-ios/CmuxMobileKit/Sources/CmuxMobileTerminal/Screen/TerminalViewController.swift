@@ -759,7 +759,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // not legible between and below the toolbar pills or at the
         // composer's corners (R1-2). Above the card the soft edge fades.
         // What the page shows of its terminal until the Mac's rows are drawn (its last frame,
-        // or the skeleton): over the rows it stands in for and under the dock, so the key row
+        // or its loading mark): over the rows it stands in for and under the dock, so the key row
         // and the composer are whole from the first frame whatever the link does. Over the
         // page (a SwiftUI overlay of the page), a kept frame hid them until the attach.
         let cover = UIHostingController(rootView: TerminalPageCover(model: model, layout: coverLayout))

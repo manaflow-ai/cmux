@@ -30,8 +30,8 @@ public enum TerminalSessionEvent: Sendable, Equatable {
 }
 
 /// Whether the screen shows the Mac's terminal yet. Anything but `attached`
-/// draws the honest placeholder (a skeleton terminal, a spinner and a short
-/// label), never made-up output.
+/// draws the honest placeholder (the page as last seen, or the terminal's
+/// loading mark), never made-up output.
 public enum TerminalConnectionState: Sendable, Equatable {
     /// No terminal on the Mac yet: the link, the workspace tree or the first
     /// attach is still coming. `mac` names the Mac when it is known.
@@ -100,6 +100,11 @@ public enum TerminalConnectionState: Sendable, Equatable {
         case .attached: return nil
         }
     }
+
+    /// Whether a page with nothing of its terminal to show is loading it (the link is on its way,
+    /// or up with the rows still to draw): its loading mark moves. An offline Mac or a failed
+    /// attach is not a wait; the mark rests and the page's line says what happened.
+    public var marksLoading: Bool { isReaching || isAttached }
 
     /// Whether the link is on its way (connecting or reconnecting), not given up or offline: the
     /// quiet line's spinner shows only then.

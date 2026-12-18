@@ -48,7 +48,8 @@ public struct RecoveryGalleryRoot: View {
         Group {
             switch scene {
             case "terminal":
-                TerminalConnectingView(topInset: 60)
+                // A terminal never drawn on this phone, waiting for its Mac: the loading mark, moving.
+                TerminalConnectingView(topInset: 60, animates: true)
                     .background(Color.black)
             case "card":
                 cards
