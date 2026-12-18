@@ -42,8 +42,8 @@ slot's workspace is no warmer than nothing in another's, and with 10 to 13
 slots a mini kept one or two of them: about half of fast-tier's jobs started
 cold (an LRU replay of the job logs, 2026-10-30). A shared root is a directory
 STORE/spm-scratch/<fingerprint of root k> whose `src` is a mirror of the job's
-checkout at a path every slot shares. `lease` holds the lowest-numbered root no
-other job holds, exclusively, for the job; mirrors the checkout into it, keeping
+checkout at a path every slot shares. `lease` prefers roots with a SwiftPM plan,
+holds a free root exclusively for the job; mirrors the checkout into it, keeping
 the time of every file whose content the root already has, so SwiftPM rebuilds
 only what differs from the last build there, on any slot; links the root's
 packages as `link` does; and prints `root=<src>` to $GITHUB_OUTPUT, where the job
@@ -816,8 +816,8 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
     root is free and the disk has no room for another (the caller then links WORKSPACE as before).
 
     A root is held exclusively by its <fingerprint>.lock (a holder keeps it for the job), so two jobs never
-    build in one root; glaeda-disk and prune see it held. Roots are numbered and a job takes the lowest free
-    one, so the mini keeps as many as jobs ran at once, as far as free disk above the reserve allows.
+    build in one root; glaeda-disk and prune see it held. Among equally warm roots a job takes the lowest
+    free number, so the mini keeps as many as jobs ran at once, as far as free disk above the reserve allows.
     FINGERPRINTS (tests) names root k's directory instead of shared_fingerprint(..., k)."""
     if not owned_runner(runner) or not store.is_dir():
         return None
@@ -867,7 +867,11 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
             raise  # locks do not work here: the caller links its own workspace
         return fd
 
-    # Every root that exists, lowest first; then new ones in order while the disk has room for one.
+    # A cancellation can leave a lower root empty. Prefer an existing plan, preserving numeric
+    # order on ties. This is a hint only: recheck the directory and measure warmth under lock.
+    if len(existing) > 1:
+        existing.sort(key=kept_build, reverse=True)
+    # Try existing roots before making another.
     # A root another job holds or is making (its lock taken) is passed over, never waited for.
     for target in itertools.chain(existing, new_roots()):
         lock_existed = lock_path(target).exists()
@@ -888,7 +892,11 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
                 # The largest root measured, and never less than a whole build: a store with no root yet, or
                 # only partly built ones, must not admit roots for zero bytes.
                 estimate = max([ROOT_BYTES_UNMEASURED, *(size for size, _ in (tree_stats(entry) for entry in known))])
-                prune(scratch, sizes=sizes, room=estimate)
+                # scratch_cap already reserves one job's growth. Only the excess needs
+                # extra room. Keep the full margin when another pending root can use it.
+                pending_root = any(entry != target and unbuilt_and_held(entry) for entry in entries(scratch))
+                room = estimate if pending_root else max(0, estimate - job_growth_bytes())
+                prune(scratch, sizes=sizes, room=room)
             pending = sum(1 for entry in entries(scratch) if entry != target and unbuilt_and_held(entry))
             if free_bytes(scratch) - root_admission_reserve_bytes(estimate) - pending * estimate < estimate:
                 break
