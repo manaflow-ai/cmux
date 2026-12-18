@@ -3,8 +3,8 @@
 //! a home of its own), first with a harness that daemon does not have, then
 //! with a slot preset it never installed. No compactor session can ever
 //! start: each node is stuck on its first failure with a typed setup error,
-//! both turns start at once, and the conversation is told why the lines
-//! stay unsummarized.
+//! both turns start at once, and Home shows a system notice until the
+//! compactor recovers.
 //!
 //! Run: `ACPMUX_BIN=<cmux-tui target>/debug/acpmux cargo test --test
 //! compactor_setup_acpmux -- --ignored`.
@@ -17,8 +17,10 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use optchat_chief::acpmux::{Acpmux, AgentEvent, Family};
+use optchat_chief::brain::Input;
 use optchat_chief::compactor::{AcpmuxCompactor, compactor_presets, compactor_spec};
 use optchat_chief::paths::Paths;
+use optchat_chief::settle_status::SettleStatus;
 use optchat_core::{Kind, PLACEHOLDER};
 use optchat_host::{Config, OptChat, SystemClock};
 use serde_json::Value;
@@ -190,6 +192,14 @@ fn a_compactor_that_cannot_start_holds_no_turn_and_says_why() {
         Arc::new(|_: &str| {}),
         chat.clone(),
     );
+    // The default Chief surfaces faults in Home through state/compactor.json.
+    // A message would enter the same chat that is waiting on this compactor.
+    let state = dir.path().join("state");
+    h.brain = h
+        .brain
+        .with_compactor_messages(false)
+        .with_compactor_harness(Some(HARNESS.to_owned()))
+        .with_settle_status(SettleStatus::new(&state.join("settle.json")));
     h.connect();
     h.say("user_local", "where do releases go?");
     let first = until_prompt(&mut h, 1);
@@ -203,10 +213,17 @@ fn a_compactor_that_cannot_start_holds_no_turn_and_says_why() {
     assert!(prompt_text(&h, 0).contains(PLACEHOLDER));
     assert!(prompt_text(&h, 1).contains(PLACEHOLDER));
     let sends = owner.lock().unwrap().sends();
+    assert!(!sends.iter().any(|(_, t)| t.contains(SETUP_ERROR)));
+    let notice = state.join("compactor.json");
+    let fault: Value = serde_json::from_slice(&std::fs::read(&notice).unwrap()).unwrap();
+    let reason = fault["error"].as_str().unwrap();
     assert!(
-        sends.iter().any(|(_, t)| t.contains(SETUP_ERROR)),
-        "the conversation is told it is a setup error: {sends:?}"
+        reason.contains(SETUP_ERROR) && reason.contains(HARNESS),
+        "{reason}"
     );
+    h.brain.step(Input::CompactorStatus(Ok(())));
+    h.settle_posts();
+    assert!(!notice.exists(), "a successful probe must clear the notice");
 
     // A harness the daemon admits, but a slot preset nobody installed: the
     // compactor installs it once more, then it is a setup error too.

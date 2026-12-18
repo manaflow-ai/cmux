@@ -276,8 +276,7 @@ pub const ESSENTIALS: &[(&str, Essentials)] = &[
     // dumpster (`more: Some(&[])`). Connected Devices… shows only while another device views the
     // tab's terminal; Add Tab to Group ends with New Tab Group via `CHOICE_TRAILERS`.
     ("tab", Essentials {
-        top: &[A("newTab.toRight"),
-               S,
+        top: &[A("newTab.toRight"), A("palette.forkAgentConversation"),
                A("duplicateTab"), A("reloadTab"), A("renameTab"),
                A("palette.toggleTabPin"), A("toggleTabAudioMute"), A("terminal.connectedDevices")],
         group: &[A("tabGroup.create"), C("tabGroup.addTab"), A("tabGroup.removeTab"), A("tab.moveToNewWindow")],
