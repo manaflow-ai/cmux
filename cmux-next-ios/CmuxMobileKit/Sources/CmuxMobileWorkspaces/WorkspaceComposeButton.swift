@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxAgentBrands
 import CmuxMobileDesign
+import CmuxMobileSupport
 import CmuxMobileModel
 import SwiftUI
 
@@ -47,6 +48,9 @@ struct WorkspaceComposeButton: View, Equatable {
     var browsesFolders = false
     /// A tap while `target` is nil: say why no workspace can be made (the app's toast).
     var unavailable: () -> Void = {}
+    /// The panel opened (true) or closed (false): the list's `MenuSnapshot` keeps the model still
+    /// while it is open (`WorkspaceComposeHost`).
+    var presented: (Bool) -> Void = { _ in }
     let create: (NewWorkspaceStart, String?) -> Void
 
     /// Its values, not `creator` or the actions.
@@ -429,6 +433,9 @@ struct WorkspaceComposeButton: View, Equatable {
             .accessibilityIdentifier("workspaces.openRecent")
             .id(ComposeSection.recent)
         if expanded == .recent {
+            #if DEBUG
+            let _ = WorkspaceComposeProbe.recentsShown.append(recents)
+            #endif
             VStack(spacing: 0) {
                 ForEach(recents, id: \.self) { directory in
                     ComposeChildButton(symbol: "folder", title: Self.folderName(directory), detail: directory) {
@@ -489,6 +496,7 @@ struct WorkspaceComposeButton: View, Equatable {
             isOpen = open
             if !open { expanded = nil }
         }
+        presented(open)
     }
 
     /// An option: the panel morphs back into the button as the option runs.
@@ -947,16 +955,40 @@ public enum WorkspaceComposeDemo: Sendable {
     static var optionsAppeared = 0
     /// The options went past the panel's tallest and scrolled.
     static var scrolled = false
+    /// Each order Open Recent's folders were laid out in while it was open (`ComposeMenuStableTests`).
+    static var recentsShown: [[String]] = []
 }
 #endif
 
 /// The compose button over the Workspaces list, and the room the list leaves under its last row.
-/// The model reads the workspaces (recent folders), so it is its own view: a Mac update re-runs
-/// this, not the list's page.
+/// Its model reads the workspaces (the recent folders, ordered by the Mac's activity, which agents
+/// at work move several times a second), so it comes through a `MenuSnapshot`: a Mac update re-runs
+/// the reader behind the button, not the button, and while the panel is open it keeps what it
+/// showed when it opened, so Open Recent's folders never move under the finger. A Mac that can no
+/// longer take a workspace still reaches an open panel (it closes).
 struct WorkspaceComposeHost: View {
     let host: WorkspacesList
 
-    var body: some View { host.composeButton() }
+    var body: some View {
+        let host = host
+        MenuSnapshotHost(passesWhileOpen: { $0.target != $1.target }, read: { host.composeModel() }) { model, snapshot in
+            host.composeButton(model) { snapshot.setPresented($0) }
+        }
+    }
+}
+
+/// The compose panel's values (`WorkspacesList.composeModel()`), not its actions.
+struct WorkspaceComposeModel: Equatable {
+    var target: MacDevice?
+    var showsMacPicker: Bool
+    var sameNames: MacNameDisambiguation
+    var recents: [String]
+    var tap: NewWorkspaceTap?
+    var options: WorkspaceCreationOptions?
+    var macs: [MacDevice]
+    var canNewGroup: Bool
+    var agentDestinations: [NewAgentChatDestination]
+    var browsesFolders: Bool
 }
 
 /// The agent rows' brand marks (Aziz, 2026-12-15: "for claude and codex here we should use the Claude
