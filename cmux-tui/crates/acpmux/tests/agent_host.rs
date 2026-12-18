@@ -18,6 +18,8 @@ mod codex_pool_keeper;
 mod daemon_env;
 #[path = "agent_host/managed_suggestions.rs"]
 mod managed_suggestions;
+#[path = "agent_host/moved_wrapper.rs"]
+mod moved_wrapper;
 #[path = "agent_host/orphan_exit.rs"]
 mod orphan_exit;
 #[path = "agent_host/reattach_once.rs"]
