@@ -51,6 +51,7 @@ public final class ImportSuggestionsCenter {
     /// The `cmux import` read in flight, and when the last one started.
     @ObservationIgnored var installRead: Task<Void, Never>?
     @ObservationIgnored var installsReadAt: Date?
+    @ObservationIgnored var installsWanted = false // Settings listed installs before start(host:registry:) gave a host: start reads them
     /// The first launch's install offer is up (one at a time).
     @ObservationIgnored var offering = false
     @ObservationIgnored private var activation: (any NSObjectProtocol)?
@@ -97,6 +98,7 @@ public final class ImportSuggestionsCenter {
     public func start(host: ImportCardsHost, registry: ActionRegistry) {
         self.host = host
         self.registry = registry
+        if installsWanted { readInstallsIfStale() } // Settings listed before the host came: nothing else asks again
         guard !started else { return }
         started = true
         restoreJobs()
