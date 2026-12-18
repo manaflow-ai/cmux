@@ -161,8 +161,8 @@ test("a call still running when the person sent stays in the fold it started in,
   } as AcpmuxRow;
   const going = live(at([running, steer, call("docs", T + 207_000, "in_progress")]));
   const ended = end(at([done, steer, call("docs", T + 207_000), reply("a2", T + 220_000, "Both done.", false)]));
-  // The current call stays visible, while the completed pre-steer projection folds its old work away.
-  expect(kept(going).some((id) => id.startsWith("build"))).toBe(false);
+  // The current call stays visible, while the completed projection folds it back into its stretch.
+  expect(kept(going).some((id) => id.startsWith("build"))).toBe(true);
   expect(kept(ended).some((id) => id.startsWith("build"))).toBe(false);
   expect(headers(going).map((row) => row.id)).toEqual(["worked-p1", "worked-s1"]);
   expect(headers(ended).map((row) => row.id)).toEqual(["worked-p1", "worked-s1"]);
