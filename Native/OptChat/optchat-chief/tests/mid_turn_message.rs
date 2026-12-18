@@ -526,16 +526,8 @@ fn codex_pending_stop_covers_already_queued_followups_only() {
     assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
     assert!(h.owner.lock().unwrap().sends().is_empty());
     assert!(h.brain.state().awaiting.is_empty());
-    assert!(
-        h.brain
-            .state()
-            .stopped_reply
-            .as_ref()
-            .unwrap()
-            .messages
-            .iter()
-            .any(|m| m.id == second.id)
-    );
+    let stopped = h.brain.state().stopped_reply.as_ref().unwrap();
+    assert!(stopped.messages.iter().any(|m| m.id == second.id));
     assert_eq!(
         h.log()
             .iter()
@@ -547,11 +539,8 @@ fn codex_pending_stop_covers_already_queued_followups_only() {
     h.settle_posts();
     let inner = h.agents.inner.lock().unwrap();
     assert_eq!(inner.prompts.len(), 2);
-    assert!(
-        serde_json::to_string(&inner.prompts[1])
-            .unwrap()
-            .contains("after Stop")
-    );
+    let next = serde_json::to_string(&inner.prompts[1]).unwrap();
+    assert!(next.contains("after Stop"));
 }
 
 fn update_correction(h: &mut Harness, mut correction: cmux_conversation::Message, deleted: bool) {
@@ -752,14 +741,8 @@ fn codex_receipt_timeout_does_not_repeat_a_possibly_executed_instruction() {
     h.settle_posts();
     assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
     assert!(h.brain.awaiting_replies().is_empty());
-    assert!(
-        h.owner
-            .lock()
-            .unwrap()
-            .sends()
-            .iter()
-            .any(|(_, t)| t.contains("confirm"))
-    );
+    let owner = h.owner.lock().unwrap();
+    assert!(owner.sends().iter().any(|(_, t)| t.contains("confirm")));
 }
 
 #[test]
@@ -844,13 +827,11 @@ fn restart_preserves_unconfirmed_delivery_without_answering_later_messages() {
     assert!(restored.state().logged_seq < next.seq);
     assert!(restored.state().outbox.iter().any(|entry| matches!(&entry.op,
         cmux_conversation::Op::MessageSend {answers,..} if answers==std::slice::from_ref(&correction.id))));
-    assert!(
-        restored
-            .state()
-            .resumes
-            .iter()
-            .all(|r| r.messages.iter().all(|msg| !msg.contains("old correction")))
-    );
+    for resume in &restored.state().resumes {
+        for message in &resume.messages {
+            assert!(!message.contains("old correction"));
+        }
+    }
 }
 
 #[test]
