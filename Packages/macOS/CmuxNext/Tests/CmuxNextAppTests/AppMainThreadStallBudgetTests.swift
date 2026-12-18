@@ -56,10 +56,10 @@ struct AppMainThreadStallBudgetTests {
 
     /// Runs `step` inside one main run-loop turn, then the run loop for `settle` so the app's follow-on work
     /// (main-queue blocks, observers, layout, the display commit) runs and is timed too.
-    static func onRunLoop(settle: Double = 0.25, _ step: @escaping @MainActor () -> Void) {
+    static func onRunLoop(settle: Double = 0.25, returnAfterSourceHandled: Bool = false, _ step: @escaping @MainActor () -> Void) {
         CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue) { MainActor.assumeIsolated { step() } }
         CFRunLoopWakeUp(CFRunLoopGetMain())
-        CFRunLoopRunInMode(.defaultMode, settle, false)
+        CFRunLoopRunInMode(.defaultMode, settle, returnAfterSourceHandled)
     }
 
     /// Wall over thread CPU of a 40 ms spin on this thread, clamped 1...3: how much this host slows the main
@@ -136,10 +136,10 @@ struct AppMainThreadStallBudgetTests {
                 for k in 0..<Self.switches {
                     let id = ids[(k * 37) % ids.count]
                     DebugWorkspaceSwitch.began(controller)
-                    // Let each switch's sidebar, layout, theme, and display follow-up work finish before
-                    // starting the next cold workspace. A 50 ms window overlaps those turns and measures
-                    // accumulated work as one stall instead of the cost of a completed switch.
-                    Self.onRunLoop(settle: 0.25) { controller.showWorkspace(requested: id) }
+                    // Stop after the switch source so its synchronous work is measured separately from
+                    // the follow-up layout, display, and frame work drained before the next switch.
+                    Self.onRunLoop(settle: 0.25, returnAfterSourceHandled: true) { controller.showWorkspace(requested: id) }
+                    Self.onRunLoop(settle: 0.25) {}
                 }
             }
             Self.onRunLoop(settle: 1.0) {}
