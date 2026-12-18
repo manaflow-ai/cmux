@@ -110,3 +110,5 @@ rust-file	cmux-tui/crates/acpmux/src/cli/output.rs	1806	64
 rust-file	cmux-tui/crates/acpmux/src/cli/run/standard.rs	2152	32
 rust-file	cmux-tui/crates/cmux-tui/src/cli/agents/chat.rs	1506	64
 rust-file	cmux-tui/crates/cmux-tui/src/cli/agents/chat_control.rs	1015	27
+swift-file	CmuxNextUpdater/UpdaterService.swift	781	1
+swift-type	CmuxNextUpdater/UpdaterService	4561	0
