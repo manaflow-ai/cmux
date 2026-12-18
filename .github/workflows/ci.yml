@@ -519,6 +519,8 @@ jobs:
               echo "Draft pull request whose head only merged the base into a green head; routing nothing (full-ci runs it)."
               BASE_SHA="$MERGE_SHA"
             fi
+            # Use the detector's exact comparison for feature tips, including a green-head delta.
+            export CMUX_WEB_DIFF_BASE="$BASE_SHA"
             # Keep both sides of renames visible to path-based guard routing.
             # A guarded file moved into docs/ must still run its owning checks.
             rm -f ${RUNNER_TEMP}/cmux-ci-base-workflow.yml

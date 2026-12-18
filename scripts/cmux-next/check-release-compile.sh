@@ -220,6 +220,7 @@ if (( kept_path )); then
   }
   [[ "${xcode_binary_module_guard_offline:-0}" != 1 ]] || package_update_args=(-skipPackageUpdates)
 fi
+cmux_next_record_build_start "$derived_data" 0 || echo "warning: could not record build start" >&2
 status=0
 build || status=$?
 if (( status && ${#extra_settings[@]} )); then

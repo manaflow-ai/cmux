@@ -2334,22 +2334,28 @@ function TranscriptView({
     registry,
     heights: new WeakMap(),
   });
-  const measurementSession = useRef(sessionId);
-  if (measurementSession.current !== sessionId) {
+  const measurementSession = useRef(sessionId ?? "");
+  const nextMeasurementKey = sessionId ?? "";
+  if (measurementSession.current !== nextMeasurementKey) {
+    const adoptedSession =
+      measurementSession.current === "" && nextMeasurementKey !== "" && measurementCache.current.size > 0;
     // Row ids and versions are local to an acpmux session and a new session can reuse both, so old prepared markdown and DOM heights must never place the new one.
+    // Adopting the session for an already-drawn first prompt keeps its measured cache intact.
     // A chat shown takes the layout it left in this page, if any: rows place at their drawn heights and estimates re-measure none (conversation/keptLayouts.ts).
-    measurementSession.current = sessionId;
-    measurementCache.current.clear();
-    rowHeights.current = { registry, heights: new WeakMap() };
-    pendingDrawn.current.clear();
-    const shown =
-      sessionId === undefined
-        ? undefined
-        : keptLayouts.show(sessionId, chatLook, attachmentView, registry, gridScale());
-    // Drawn heights name their session (`DrawnHeight.sessionId`), so they place only its rows. Noted as last asked (`askDrawn`): the commit's report of each row at its kept height asks nothing (`flushDrawn`).
-    if (shown && shown !== drawn) {
-      drawnAsk.current = { ran: true, result: shown };
-      setDrawn(shown);
+    measurementSession.current = nextMeasurementKey;
+    if (!adoptedSession) {
+      measurementCache.current.clear();
+      rowHeights.current = { registry, heights: new WeakMap() };
+      pendingDrawn.current.clear();
+      const shown =
+        sessionId === undefined
+          ? undefined
+          : keptLayouts.show(sessionId, chatLook, attachmentView, registry, gridScale());
+      // Drawn heights name their session (`DrawnHeight.sessionId`), so they place only its rows. Noted as last asked (`askDrawn`): the commit's report of each row at its kept height asks nothing (`flushDrawn`).
+      if (shown && shown !== drawn) {
+        drawnAsk.current = { ran: true, result: shown };
+        setDrawn(shown);
+      }
     }
   }
   const drawnRef = useRef(drawn);
@@ -3903,7 +3909,7 @@ function TranscriptView({
   const estimated = useMemo(() => {
     const layoutStart = acpmuxPerf.enabled ? performance.now() : 0;
     // Session is a memo input: its cache is cleared synchronously above even when a host reuses the same rows array for a newly selected chat.
-    const sameSession = measurementSession.current === sessionId;
+    const sameSession = measurementSession.current === (sessionId ?? "");
     const cache = sameSession ? measurementCache.current : new Map();
     const lookChanged = measuredLook.current !== chatLook || measuredView.current !== attachmentView;
     measuredLook.current = chatLook;
@@ -6118,7 +6124,7 @@ function TranscriptView({
   useEffect(() => () => pacing.stop(), [pacing]);
   // Find in Chat: a new current match scrolls its row in (maybe unmounted), then the match itself once
   // drawn; every commit repaints highlights over mounted rows.
-  const findQuery = find?.open ? find.query : "";
+  const findQuery = find?.open ? (find.settledQuery ?? find.query) : "";
   const findTarget = find?.matches[find.active];
   const findTargetRowId = findTarget?.rowId;
   const findTargetOccurrence = findTarget?.occurrence;

@@ -4,7 +4,7 @@
 import { setStreamingRowBlocked } from "../streamingRow";
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect } from "react";
 import type { AcpmuxRow } from "../model";
-import { type ChatFind, isFindRow, useChatFind } from "./chatFind";
+import { type ChatFind, type FindViewportAnchor, isFindRow, useChatFind } from "./chatFind";
 import { hiddenRowFolds } from "./turns";
 
 export function ChatFindScope({
@@ -12,6 +12,7 @@ export function ChatFindScope({
   shown,
   openFold,
   showHeld,
+  readAnchor,
   findRef,
   children,
 }: {
@@ -24,10 +25,12 @@ export function ChatFindScope({
   /// Puts a row back that the pane holds out of the transcript while the reader is scrolled up
   /// (turnEndHold.ts `rowsToHold`), so a match in it can be shown.
   showHeld?: (rowId: string) => void;
+  /// Reads the transcript's viewport anchor when starting a search (`null` = following at latest).
+  readAnchor?: () => FindViewportAnchor | null | undefined;
   findRef: RefObject<ChatFind | undefined>;
   children: (find: ChatFind) => ReactNode;
 }) {
-  const find = useChatFind(rows);
+  const find = useChatFind(rows, { readAnchor, shownRows: shown });
   findRef.current = find;
   // While Find is open it searches the pane's rows, so a streamed chunk draws through the pane
   // (streamingRow.ts) and new text is found as it comes.

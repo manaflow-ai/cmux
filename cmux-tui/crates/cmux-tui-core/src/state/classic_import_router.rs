@@ -562,6 +562,12 @@ impl Mux {
                 {
                     Decision::Skip(SkipReason::Unchanged)
                 }
+                Load::Ledger(ledger)
+                    if ledger.declined_at.is_none()
+                        && (ledger.observed_classic_files.is_some() || ledger.source.is_some()) =>
+                {
+                    Decision::Skip(SkipReason::AlreadyMigrated)
+                }
                 Load::Ledger(_) => Decision::Merge,
                 Load::None => Decision::FirstRun,
             };

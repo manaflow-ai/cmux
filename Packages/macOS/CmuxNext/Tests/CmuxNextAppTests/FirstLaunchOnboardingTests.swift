@@ -14,8 +14,8 @@ import Foundation
 import Testing
 
 /// cmux 2.0 first-launch onboarding (``FirstLaunchOnboarding``) and in-onboarding cmux Classic import:
-/// - Every shipping channel (updating from classic, updating from an earlier NEXT build, or fresh install)
-///   opens v2.0 onboarding once, independent of classic/v1 first-run keys.
+/// - Every shipping channel (updating from an earlier NEXT build, or fresh install) opens v2.0 onboarding once,
+///   independent of classic/v1 first-run keys; an update from classic never does (``FirstLaunchClassicUpgradeTests``).
 /// - Finishing or skipping marks `onboarding.v2.finished` and wakes the post-onboarding launch steps
 ///   (`untilImmersiveOnboardingFinished()`).
 /// - Demo workspace sweeping closes only IDs created by the tour (persisted across crashes) and never
@@ -110,20 +110,20 @@ struct FirstLaunchOnboardingTests {
         try await withTempDefaults("app-env") { defaults in
             let sideLaunch = LaunchIdentity(bundleID: "com.cmuxterm.app.nightly.side-try-cmux-1a2b3c", tag: nil, socketPath: "/tmp/side.sock")
             var sideEnv = AppEnvironment.current([:], arguments: ["cmux"], launch: sideLaunch)
-            sideEnv.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false)
+            sideEnv.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false, classicSessions: nil)
             #expect(!sideEnv.immersiveOnboarding, "side-instance copy of NIGHTLY must not auto-open onboarding")
 
             var sideOptIn = AppEnvironment.current([:], arguments: ["cmux", "--onboarding"], launch: sideLaunch)
-            sideOptIn.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false)
+            sideOptIn.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false, classicSessions: nil)
             #expect(sideOptIn.immersiveOnboarding, "explicit --onboarding still opens immersive onboarding on dev/side builds")
 
             let nightlyLaunch = LaunchIdentity(bundleID: "com.cmuxterm.app.nightly", tag: nil, socketPath: "/tmp/nightly.sock")
             var debugNightly = AppEnvironment.current([:], arguments: ["cmux"], launch: nightlyLaunch)
-            debugNightly.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: true)
+            debugNightly.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: true, classicSessions: nil)
             #expect(!debugNightly.immersiveOnboarding, "DEBUG compile must not auto-open onboarding even on a shipping bundle id")
 
             var releaseNightly = AppEnvironment.current([:], arguments: ["cmux"], launch: nightlyLaunch)
-            releaseNightly.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false)
+            releaseNightly.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false, classicSessions: nil)
             #expect(releaseNightly.immersiveOnboarding, "Release shipping channel still auto-opens onboarding on first launch")
         }
     }

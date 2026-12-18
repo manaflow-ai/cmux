@@ -98,13 +98,7 @@ impl Brain {
                 self.prewarm_next_turn();
             }
             AgentEvent::Down => self.agents_up = false,
-            AgentEvent::Ended => {
-                // home-state-ownership.md section 3: the host lives inside its
-                // acpmux daemon's lifetime; the next Home open starts both.
-                self.agents_up = false;
-                self.fatal =
-                    Some("the acpmux daemon ended (sessions were ended); the host stops".into());
-            }
+            AgentEvent::Ended => self.daemon_ended(),
             AgentEvent::SessionChanged(session) => self.on_session(session),
             AgentEvent::BackgroundTurn { session_id, state } => {
                 self.on_background_turn(&session_id, &state)

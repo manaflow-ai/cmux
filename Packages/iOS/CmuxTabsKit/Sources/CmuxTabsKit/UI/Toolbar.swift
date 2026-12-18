@@ -292,15 +292,19 @@ struct TabsToolbar: View {
             }
             if showsStrip, hostOwnsSides, let ids = m.stripButtonIDs {
                 // Match the 44-point inline row. The split sidebar already
-                // covers the leading gutter when it is visible.
+                // covers the leading gutter when it is visible. On iPhone the bar's own
+                // Back and Tabs sit 16 pt from the edges and 4 pt above the strip's middle
+                // (iOS 26.5), so the pair is in the same place whichever of them shows.
                 let circle = CGRect(x: 0, y: 0, width: 44, height: 44)
-                let inset: CGFloat = 10
+                let phone = UIDevice.current.userInterfaceIdiom != .pad
+                let inset: CGFloat = phone ? 4 : 10
+                let y = row.midY - (phone ? 4 : 0)
                 exitCircle(circle)
                     .accessibilityIdentifier(ids.exit)
-                    .position(x: layout.back.minX - (m.leadingInsetCovered ? 0 : inset) + circle.midX, y: row.midY)
+                    .position(x: layout.back.minX - (m.leadingInsetCovered ? 0 : inset) + circle.midX, y: y)
                 rightButton(circle)
                     .accessibilityIdentifier(ids.tabs)
-                    .position(x: layout.right.maxX + inset - circle.midX, y: row.midY)
+                    .position(x: layout.right.maxX + inset - circle.midX, y: y)
             }
             if !hostOwnsSides {
                 backSlot(layout.back)

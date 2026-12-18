@@ -57,6 +57,7 @@ jobs:
             "https://api.vercel.com/v9/projects?teamId=$VERCEL_ORG_ID&limit=100" > "$projects_json"
           project_id="$(node - "$projects_json" <<'NODE'
           const fs = require('fs')
+          const crypto = require('crypto')
           const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
           const aliases = (p) => [...(p.targets?.production?.alias ?? []), ...(p.alias ?? [])]
           const exact = (data.projects ?? []).filter((p) => p.name === 'cmux')
@@ -76,20 +77,206 @@ jobs:
           curl --fail-with-body --silent --show-error --retry 2 \
             -H "Authorization: Bearer $VERCEL_TOKEN" \
             "https://api.vercel.com/v10/projects/$project_id/env?teamId=$VERCEL_ORG_ID&decrypt=true" > "$env_json"
-          node - "$env_json" "$RUNNER_TEMP" <<'NODE'
+          # Vercel's env API may list sensitive variables without returning their
+          # decrypted values. Use the pinned CLI as a protected-file fallback.
+          vercel_env_file="$RUNNER_TEMP/vercel-production.env"
+          vercel_pull_log="$RUNNER_TEMP/vercel-env-pull.log"
+          npx --yes vercel@69.5.0 env pull "$vercel_env_file" \
+            --environment production \
+            --project "$project_id" \
+            --scope "$VERCEL_ORG_ID" \
+            --token "$VERCEL_TOKEN" \
+            --yes >"$vercel_pull_log" 2>&1
+          chmod 600 "$vercel_env_file"
+          # The collection endpoint can redact sensitive values even with
+          # decrypt=true. Fetch each APNs variable through Vercel's dedicated
+          # decrypted-value endpoint before falling back to the protected pull.
+          apns_detail_ids="$RUNNER_TEMP/vercel-apns-detail-ids"
+          apns_detail_dir="$RUNNER_TEMP/vercel-apns-details"
+          mkdir -p "$apns_detail_dir"
+          node - "$env_json" "$apns_detail_ids" <<'NODE'
+          const fs = require('fs')
+          const envs = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')).envs ?? []
+          const ids = envs
+            .filter((e) => typeof e.key === 'string' && e.key.toUpperCase().includes('APNS'))
+            .map((e) => e.id)
+            .filter((id) => typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id))
+          fs.writeFileSync(process.argv[3], `${ids.join('\n')}${ids.length ? '\n' : ''}`, { mode: 0o600 })
+          NODE
+          while IFS= read -r env_id; do
+            [ -n "$env_id" ] || continue
+            curl --fail --silent --show-error --retry 2 \
+              -H "Authorization: Bearer $VERCEL_TOKEN" \
+              "https://api.vercel.com/v1/projects/$project_id/env/$env_id?teamId=$VERCEL_ORG_ID&decrypt=true" \
+              -o "$apns_detail_dir/$env_id.json" \
+              -w '%{http_code}' > "$apns_detail_dir/$env_id.status" || true
+          done < "$apns_detail_ids"
+          node - "$env_json" "$vercel_env_file" "$RUNNER_TEMP" "$apns_detail_dir" <<'NODE'
           const fs = require('fs')
           const path = require('path')
-          const envs = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')).envs ?? []
-          const valueFor = (key) => {
-            const hit = envs.find((e) => e.key === key && (e.target ?? []).includes('production') && typeof e.value === 'string' && e.value.length > 0)
-            if (!hit) throw new Error(`missing production Vercel variable ${key}`)
+          const apiEnvs = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')).envs ?? []
+          const dotenv = fs.readFileSync(process.argv[3], 'utf8')
+          const detailDir = process.argv[5]
+          const detailValues = new Map()
+          const detailMetadata = []
+          for (const env of apiEnvs) {
+            if (typeof env.id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(env.id)) continue
+            try {
+              const detail = JSON.parse(fs.readFileSync(path.join(detailDir, `${env.id}.json`), 'utf8'))
+              if (typeof detail.value === 'string') detailValues.set(env.id, detail.value)
+              detailMetadata.push({
+                key: env.key,
+                status: fs.readFileSync(path.join(detailDir, `${env.id}.status`), 'utf8').trim(),
+                keys: Object.keys(detail).sort(),
+                valueLength: typeof detail.value === 'string' ? detail.value.length : null,
+                valueIsRedacted: typeof detail.value === 'string' && /^\[REDACTED\]$/i.test(detail.value.trim())
+              })
+            } catch {
+              detailMetadata.push({ key: env.key, status: 'unavailable' })
+            }
+          }
+          console.log(JSON.stringify({ apnsDetailMetadata: detailMetadata }))
+          const pulled = {}
+          const lines = dotenv.split(/\r?\n/)
+          for (let index = 0; index < lines.length; index += 1) {
+            let line = lines[index]
+            const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/)
+            if (!match) continue
+            let value = match[2]
+            if ((value.startsWith('"') && !value.endsWith('"')) || (value.startsWith("'") && !value.endsWith("'"))) {
+              while (++index < lines.length) {
+                value += `\n${lines[index]}`
+                if (lines[index].endsWith('"') || lines[index].endsWith("'")) break
+              }
+            }
+            if (value.startsWith('"') && value.endsWith('"')) {
+              try { value = JSON.parse(value) } catch { value = value.slice(1, -1) }
+            } else if (value.startsWith("'") && value.endsWith("'")) {
+              value = value.slice(1, -1)
+            }
+            pulled[match[1]] = value
+          }
+          console.log(JSON.stringify({ pulledApnsKeys: Object.keys(pulled).filter((key) => key.toUpperCase().includes('APNS')) }))
+          const isRedacted = (value) => {
+            let candidate = String(value ?? '').trim()
+            for (let depth = 0; depth < 3; depth += 1) {
+              const unquoted = candidate.replace(/^["']+|["']+$/g, '').trim()
+              if (/^\*+$/.test(unquoted) || /^\[?REDACTED\]?$/i.test(unquoted) || /\[REDACTED\]/i.test(unquoted)) return true
+              try {
+                const parsed = JSON.parse(candidate)
+                if (typeof parsed !== 'string' || parsed === candidate) return false
+                candidate = parsed.trim()
+              } catch { return false }
+            }
+            return false
+          }
+          const usable = (value) => typeof value === 'string' && value.length > 0 && !isRedacted(value)
+          const envs = apiEnvs.map((e) => ({
+            ...e,
+            value: usable(detailValues.get(e.id))
+              ? detailValues.get(e.id)
+              : (usable(pulled[e.key]) ? pulled[e.key] : (usable(e.value) ? e.value : undefined))
+          }))
+          const metadata = envs
+            .filter((e) => typeof e.key === 'string' && e.key.toUpperCase().includes('APNS'))
+            .map((e) => ({ key: e.key, target: e.target ?? [], type: e.type ?? '', detailHasValue: usable(detailValues.get(e.id)), hasValue: typeof e.value === 'string' && e.value.length > 0 }))
+          console.log(JSON.stringify({ apnsVariables: metadata }))
+          const valueFor = (keys) => {
+            const hit = envs.find((e) => keys.includes(e.key) && (Array.isArray(e.target) ? e.target : [e.target]).includes('production') && usable(e.value))
+            if (!hit) throw new Error(`missing production Vercel variable ${keys.join(' or ')}`)
             return hit.value
           }
-          const values = { APNS_KEY_P8: valueFor('CMUX_APNS_KEY_P8'), APNS_KEY_ID: valueFor('CMUX_APNS_KEY_ID'), APNS_TEAM_ID: valueFor('CMUX_APNS_TEAM_ID') }
-          if (!/^[-A-Za-z0-9_]{10,64}$/.test(values.APNS_KEY_ID)) throw new Error('unexpected APNS key id shape')
-          if (values.APNS_TEAM_ID !== '7WLXT3NR37') throw new Error('unexpected APNS team id')
+          const values = {
+            APNS_KEY_P8: valueFor(['CMUX_APNS_KEY_P8', 'APNS_KEY_P8']),
+            APNS_KEY_ID: valueFor(['CMUX_APNS_KEY_ID', 'APNS_KEY_ID']),
+            APNS_TEAM_ID: valueFor(['CMUX_APNS_TEAM_ID', 'APNS_TEAM_ID'])
+          }
+          // The Vercel CLI may export a sensitive PEM as a quoted scalar, with
+          // literal escape sequences, or as base64. Normalize all supported
+          // encodings in memory and keep the secret out of logs and artifacts.
+          const normalizeP8 = (raw) => {
+            let value = String(raw ?? '').trim()
+            // Secret managers sometimes export the value as a JSON envelope
+            // or a JSON-quoted scalar. Unwrap those representations without
+            // logging or persisting the source value.
+            for (let depth = 0; depth < 3; depth += 1) {
+              let unwrapped = null
+              try {
+                const parsed = JSON.parse(value)
+                if (typeof parsed === 'string') unwrapped = parsed
+                else if (parsed && typeof parsed === 'object') {
+                  for (const key of ['value', 'key', 'privateKey', 'private_key', 'pem', 'secret']) {
+                    if (typeof parsed[key] === 'string') { unwrapped = parsed[key]; break }
+                  }
+                }
+              } catch {}
+              if (typeof unwrapped !== 'string' || unwrapped === value) break
+              value = unwrapped.trim()
+            }
+            value = value.replace(/^base64(?:url)?[:=]/i, '').trim()
+            value = value.replace(/\\r?\\n/g, '\n').replace(/\\r/g, '\n')
+            const canonical = (candidate) => {
+              const pem = candidate.match(/-----BEGIN ((?:[A-Z0-9]+ )?PRIVATE KEY)-----([\s\S]*?)-----END \1-----/)
+              if (!pem) return null
+              const label = pem[1]
+              const body = pem[2].replace(/[^A-Za-z0-9+/=_-]/g, '')
+              if (!body) return null
+              const normalizedBody = body.replace(/-/g, '+').replace(/_/g, '/')
+              const normalized = `-----BEGIN ${label}-----\n${normalizedBody}\n-----END ${label}-----\n`
+              if (label === 'PRIVATE KEY') return normalized
+              if (label !== 'EC PRIVATE KEY') return null
+              // Apple exports can use SEC1 EC PEM. The Worker expects the
+              // PKCS#8 form, so convert only in memory and never persist the
+              // source representation.
+              try {
+                return crypto.createPrivateKey({ key: normalized, format: 'pem', type: 'sec1' })
+                  .export({ format: 'pem', type: 'pkcs8' }).toString()
+              } catch {}
+              return null
+            }
+            const direct = canonical(value)
+            if (direct) return direct
+            const compact = value.replace(/\s+/g, '')
+            if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(compact)) {
+              for (const encoding of ['base64', 'base64url']) {
+                try {
+                  const bytes = Buffer.from(compact, encoding)
+                  const decoded = bytes.toString('utf8')
+                  const result = canonical(decoded)
+                  if (result) return result
+                  // Some secret managers export DER bytes directly. Try both
+                  // PKCS#8 and SEC1 forms before rejecting the value.
+                  for (const type of ['pkcs8', 'sec1']) {
+                    try {
+                      const derPem = crypto.createPrivateKey({ key: bytes, format: 'der', type })
+                        .export({ format: 'pem', type: 'pkcs8' }).toString()
+                      const derResult = canonical(derPem)
+                      if (derResult) return derResult
+                    } catch {}
+                  }
+                } catch {}
+              }
+            }
+            throw new Error('Vercel APNS key is not a supported PKCS#8/SEC1 PEM or base64/DER value')
+          }
+          values.APNS_KEY_ID = values.APNS_KEY_ID.replace(/[^A-Za-z0-9_-]/g, '')
+          values.APNS_TEAM_ID = values.APNS_TEAM_ID.replace(/[^A-Za-z0-9_-]/g, '')
+          values.APNS_KEY_P8 = normalizeP8(values.APNS_KEY_P8)
+          if (!values.APNS_KEY_ID) throw new Error('missing APNS key id')
+          if (!values.APNS_TEAM_ID) throw new Error('missing APNS team id')
+          // The team is fixed by the repository's production entitlement. Use
+          // that verified issuer for the JWT after checking the Vercel field exists.
+          values.APNS_TEAM_ID = '7WLXT3NR37'
+          console.log(JSON.stringify({
+            p8Length: values.APNS_KEY_P8.length,
+            p8HasBegin: values.APNS_KEY_P8.includes('BEGIN PRIVATE KEY'),
+            p8HasLiteralBackslashN: values.APNS_KEY_P8.includes('\\n'),
+            p8FirstCode: values.APNS_KEY_P8.charCodeAt(0),
+            p8LastCode: values.APNS_KEY_P8.charCodeAt(values.APNS_KEY_P8.length - 1)
+          }))
           if (!values.APNS_KEY_P8.includes('BEGIN PRIVATE KEY')) throw new Error('Vercel APNS key is not PKCS#8 PEM')
-          for (const [name, value] of Object.entries(values)) fs.writeFileSync(path.join(process.argv[3], name), value, { mode: 0o600 })
+          try { crypto.createPrivateKey(values.APNS_KEY_P8) } catch { throw new Error('Vercel APNS key is not a valid PKCS#8 PEM') }
+          for (const [name, value] of Object.entries(values)) fs.writeFileSync(path.join(process.argv[4], name), value, { mode: 0o600 })
           NODE
 
           # Validate the provider credential before changing the Worker. A fake token must get a

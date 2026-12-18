@@ -67,6 +67,27 @@ async fn bind_unix_with(
     Ok(listener)
 }
 
+/// Only for a validated listener handed to a daemon that now holds the lock. Install a
+/// fresh listener without unlinking the live socket first. Never relabel a shared file
+/// descriptor with this daemon's credentials. A path too long to stage keeps its old queue.
+#[cfg(unix)]
+pub(crate) fn replace_daemon_unix(path: &std::path::Path) -> Result<Option<Staged>> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    crate::config::refuse_lost_home(&crate::config::home())?;
+    if let Some(pid) = crate::daemon::socket_held_by_other(path) {
+        anyhow::bail!("another daemon (pid {pid}) holds the lock for {}", path.display());
+    }
+    let old = std::fs::symlink_metadata(path)?;
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    anyhow::ensure!(
+        old.file_type().is_socket() && old.uid() == uid,
+        "{} is not this user's socket",
+        path.display()
+    );
+    stage(path, Some((old.dev(), old.ino())))
+}
+
 /// Binds `path` so nobody but this user can ever connect, without touching the process umask:
 /// the umask is process-wide, so setting it for one bind made a folder another thread created
 /// meanwhile 0600, which nothing can enter (two hub_carrier pipe tests failed with "bind
@@ -77,34 +98,72 @@ async fn bind_unix_with(
 #[cfg(unix)]
 fn bind_owner_only(path: &std::path::Path) -> Result<UnixListener> {
     use std::os::unix::fs::PermissionsExt;
+    if let Some(stage) = stage(path, None)? {
+        return stage.publish();
+    }
+    let listener = UnixListener::bind(path).with_context(|| format!("bind {}", path.display()))?;
+    crate::home_fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+/// A private folder for staging the listener and verifying a handover before publication.
+pub(crate) struct Staged {
+    dir: PathBuf,
+    path: PathBuf,
+    replacing: Option<(u64, u64)>,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = crate::home_fs::remove_file(self.dir.join("s"));
+        let _ = crate::home_fs::remove_file(self.probe());
+        let _ = crate::home_fs::remove_dir(&self.dir);
+    }
+}
+
+impl Staged {
+    pub(crate) fn probe(&self) -> PathBuf {
+        self.dir.join("p")
+    }
+
+    pub(crate) fn publish(self) -> Result<UnixListener> {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let staged = self.dir.join("s");
+        let listener =
+            UnixListener::bind(&staged).with_context(|| format!("bind {}", self.path.display()))?;
+        crate::home_fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))?;
+        if let Some(id) = self.replacing {
+            let current = std::fs::symlink_metadata(&self.path)?;
+            anyhow::ensure!(
+                (current.dev(), current.ino()) == id,
+                "{} changed during handover",
+                self.path.display()
+            );
+        }
+        crate::home_fs::rename(&staged, &self.path)
+            .with_context(|| format!("move the socket to {}", self.path.display()))?;
+        Ok(listener)
+    }
+}
+
+/// `None` for a socket with no room to stage it. A replacement must never unlink the
+/// original before the new listener is ready or overwrite a changed path.
+#[cfg(unix)]
+fn stage(path: &std::path::Path, replacing: Option<(u64, u64)>) -> Result<Option<Staged>> {
+    use std::os::unix::fs::PermissionsExt;
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let owner_only = || std::fs::Permissions::from_mode(0o600);
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let stage = parent.map(|p| p.join(format!(".b{:x}{n:x}", std::process::id())));
-    let staged = stage.as_ref().map(|s| s.join("s"));
-    let fits = staged.as_ref().is_some_and(|s| cmux_unix_socket::check_path(s).is_ok());
-    let (Some(stage), Some(staged), true) = (stage, staged, fits) else {
-        let listener =
-            UnixListener::bind(path).with_context(|| format!("bind {}", path.display()))?;
-        crate::home_fs::set_permissions(path, owner_only())?;
-        return Ok(listener);
+    let Some(stage) = stage.filter(|s| cmux_unix_socket::fits(&s.join("s"))) else {
+        return Ok(None);
     };
     crate::home_fs::create_dir(&stage, 0o700)
         .with_context(|| format!("create {}", stage.display()))?;
-    let bound = (|| -> Result<UnixListener> {
-        // A umask set elsewhere can leave the folder without its search bit; 0700 whatever it was.
-        crate::home_fs::set_permissions(&stage, std::fs::Permissions::from_mode(0o700))?;
-        let listener =
-            UnixListener::bind(&staged).with_context(|| format!("bind {}", path.display()))?;
-        crate::home_fs::set_permissions(&staged, owner_only())?;
-        crate::home_fs::rename(&staged, path)
-            .with_context(|| format!("move the socket to {}", path.display()))?;
-        Ok(listener)
-    })();
-    let _ = crate::home_fs::remove_file(&staged);
-    let _ = crate::home_fs::remove_dir(&stage);
-    bound
+    let staged = Staged { dir: stage, path: path.to_owned(), replacing };
+    // A umask set elsewhere can leave the folder without its search bit.
+    crate::home_fs::set_permissions(&staged.dir, std::fs::Permissions::from_mode(0o700))?;
+    Ok(Some(staged))
 }
 
 /// Narrows `dir`, the daemon socket's directory, to 0700 when it is acpmux's own (its home, or a
