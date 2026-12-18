@@ -337,7 +337,10 @@ def command(path: str, root: Path = ROOT, config=None) -> tuple[list[str], Path]
     if kind_of(path) == "sh":
         return ["bash", rel], cwd
     src = (root / path).read_text(errors="replace")
-    if "__main__" in src:
+    # A script-style test (top-level checks, no unittest and no pytest `def test_`) runs as a script: under
+    # unittest discover it ran at import, found no TestCase and exited 5 "NO TESTS RAN" after printing PASS
+    # (tests/test_nightly_next_delta_check.py in cmux#76341's run 47753758767).
+    if "__main__" in src or not (UNITTEST.search(src) or PYTEST_FUNCTION.search(src)):
         return [sys.executable, rel], cwd
     d = os.path.dirname(rel) or "."
     return [sys.executable, "-m", "unittest", "discover", "-s", d, "-t", d, "-p", os.path.basename(rel), "-v"], cwd
@@ -345,6 +348,7 @@ def command(path: str, root: Path = ROOT, config=None) -> tuple[list[str], Path]
 
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.M)
 UNITTEST = re.compile(r"^\s*(import .*\bunittest\b|from unittest[ .])", re.M)
+PYTEST_FUNCTION = re.compile(r"^(async )?def test_", re.M)
 
 
 def run_one(path: str, root: Path, timeout: int) -> tuple[str, bool, str]:
