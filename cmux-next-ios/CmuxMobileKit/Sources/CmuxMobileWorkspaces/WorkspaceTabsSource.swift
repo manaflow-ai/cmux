@@ -677,6 +677,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if addingToGroupTab != nil { addingToGroupTab = nil }
         if savedGroupsChooser != nil { savedGroupsChooser = nil }
         if renamingTab != nil { renamingTab = nil }
+        // The grid's More, about the workspace: its questions go unanswered too.
+        if renamingWorkspace != nil { renamingWorkspace = nil }
+        if groupingWorkspace != nil { groupingWorkspace = nil }
+        if closingWorkspace != nil { closingWorkspace = nil }
+        if choosingWorkspaceIcon != nil { choosingWorkspaceIcon = nil }
         // The close's question waits on the person's answer: answered "no", the tab stays.
         resolvePendingClose(false)
         if forkingTab != nil { forkingTab = nil }
@@ -1771,6 +1776,18 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     /// The tab whose name the person is editing (the screen shows the field).
     public var renamingTab: WorkspaceTab?
+    /// The grid's More asked about the workspace itself (+WorkspaceMenu): Rename…'s field, Move
+    /// Workspace to New Group's, Close Workspace's question and Set Icon…'s picker. The screen
+    /// shows them.
+    var renamingWorkspace: Workspace?
+    var groupingWorkspace: Workspace?
+    var closingWorkspace: Workspace?
+    var choosingWorkspaceIcon: Workspace?
+    /// The grid's More asked for one of the kit's own steps (New Tab, Select Tabs, Close All
+    /// Tabs): `TabsView`'s `overviewRequest`, which takes it and sets it back to nil.
+    public var overviewRequest: TabsKitOverviewRequest?
+    /// Where Copy Link puts its text: the system pasteboard (tests read what was copied here).
+    @ObservationIgnored var copyText: (String) -> Void = { UIPasteboard.general.string = $0 }
 
     public func startRename(_ id: TabsKitTab.ID) {
         renamingTab = workspaceTab(id)

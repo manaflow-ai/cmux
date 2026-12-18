@@ -145,6 +145,14 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// Groups of items above Close Tab and Close Other Tabs in a card's
     /// long-press menu (Safari: Copy Link, Duplicate Tab). Default none.
     func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]]
+    /// The grid's More menu (the top-right ellipsis), when the host makes it: what the tabs belong
+    /// to, when the host has actions for it (a window, a workspace). Non-empty, it is the whole
+    /// menu: the kit adds no row of its own, and the host offers the kit's steps (New Tab, Select
+    /// Tabs, Close All Tabs) by setting `TabsView`'s `overviewRequest`. Empty: the kit's own Close
+    /// All Tabs. A section's `title` is its header (the workspace's name over short rows about it);
+    /// a row with `children` opens as a submenu. Read when the menu's rows are, so keep it cheap.
+    /// Default: none.
+    func overviewMenu() -> [TabsKitMenuSection]
     /// Pinned tabs (Safari's pinned area above the grid): list them first in
     /// `tabs`. With `supportsPinning` the card menu offers Pin / Unpin Tab
     /// and Select Tabs offers Pin N Tabs.
@@ -230,6 +238,7 @@ extension TabsDataSource {
     public func refreshCardStill(for id: TabsKitTab.ID) {}
     public func letGoWarmAhead() {}
     public func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
+    public func overviewMenu() -> [TabsKitMenuSection] { [] }
     public var supportsReordering: Bool { false }
     public var pinnedTabIDs: Set<TabsKitTab.ID> { [] }
     public var supportsPinning: Bool { false }

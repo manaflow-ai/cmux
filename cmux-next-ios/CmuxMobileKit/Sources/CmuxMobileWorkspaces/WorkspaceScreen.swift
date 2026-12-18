@@ -113,8 +113,11 @@ public struct WorkspaceScreen: View {
     }
 
     public var body: some View {
-        TabsView(source: source, isShowingOverview: $showsGrid)
+        TabsView(source: source, isShowingOverview: $showsGrid,
+                 overviewRequest: Binding(get: { source.overviewRequest }, set: { source.overviewRequest = $0 }))
             .tabsKitTheme(tabsTheme)
+            // The grid's More's questions about the workspace (`WorkspaceGridMenu`), over the grid.
+            .modifier(WorkspaceMenuQuestions(source: source, moreSize: TabsKitTheme.mobile.metrics.overviewTopControl))
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
                 if showsGrid, !source.isSelectingTabs {

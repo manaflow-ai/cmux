@@ -195,8 +195,9 @@ struct TabOverview<Source: TabsDataSource>: View {
     @Environment(\.tabsKitLeadingCorner) private var leadingCorner
     /// A card dragged from its lifted context-menu preview to another slot.
     @State private var dragging: String?
-    /// Select Tabs mode and its selection.
-    @State private var selecting = false
+    /// Select Tabs mode (`TabsView`'s, so the host's More can start it: `TabsKitOverviewRequest`)
+    /// and its selection.
+    @Binding var selecting: Bool
     @State private var selection = TabSelection()
     /// Which cards are in the tree (`CardResidency`).
     @State private var residency = CardResidency()
@@ -593,12 +594,14 @@ struct TabOverview<Source: TabsDataSource>: View {
             .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
             .position(x: layout.size.width - 20 - d / 2, y: y)
             .accessibilityLabel("Done")
+            .accessibilityIdentifier("tabs.select.done")
             Text(selection.title)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(theme.colors.label)
                 .padding(.horizontal, 12).frame(height: 28)
                 .glassEffect(.regular, in: .capsule)
                 .position(x: layout.size.width / 2, y: layout.top + 14)
+                .accessibilityIdentifier("tabs.select.title")
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
     }
@@ -608,7 +611,9 @@ struct TabOverview<Source: TabsDataSource>: View {
         let y = layout.safeTop + 4 + d / 2
         return ZStack(alignment: .topLeading) {
             Menu {
-                Button("Close All Tabs", systemImage: "xmark", role: .destructive, action: onCloseAll)
+                // The host's menu when it makes one (a workspace's: New Tab, Select Tabs, its own
+                // actions, Close All Tabs), else the kit's Close All Tabs.
+                OverviewHostMenu(source: source, onCloseAll: onCloseAll)
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: theme.metrics.toolbarGlyph, weight: .medium))

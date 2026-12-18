@@ -14,6 +14,7 @@ import UIKit
 public struct TabsView<Source: TabsDataSource>: View {
     let source: Source
     let isShowingOverview: Binding<Bool>?
+    let overviewRequest: Binding<TabsKitOverviewRequest?>?
     @Environment(\.tabsKitTheme) private var theme
     /// The window's own bottom inset, for a host that owns the bottom edge
     /// (`TabsKitTheme.Metrics.ownsBottomEdge`): read as the view is made, then from the probe.
@@ -24,9 +25,13 @@ public struct TabsView<Source: TabsDataSource>: View {
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
     /// kit sets it when the user opens or closes the grid.
-    public init(source: Source, isShowingOverview: Binding<Bool>? = nil) {
+    /// `overviewRequest`: a host that makes the grid's More (`TabsDataSource.overviewMenu()`) sets it
+    /// to ask for the kit's own steps there (New Tab, Select Tabs, Close All Tabs); the kit takes
+    /// each as from its own control and sets it back to nil.
+    public init(source: Source, isShowingOverview: Binding<Bool>? = nil, overviewRequest: Binding<TabsKitOverviewRequest?>? = nil) {
         self.source = source
         self.isShowingOverview = isShowingOverview
+        self.overviewRequest = overviewRequest
     }
 
     public var body: some View {
@@ -41,7 +46,7 @@ public struct TabsView<Source: TabsDataSource>: View {
                     let safeBottom = theme.metrics.ownsBottomEdge
                         ? windowBottom.map { min($0, outer.safeAreaInsets.bottom) } ?? outer.safeAreaInsets.bottom
                         : outer.safeAreaInsets.bottom
-                    TabsScreen(source: source, isShowingOverview: isShowingOverview, size: full.size, safeTop: outer.safeAreaInsets.top,
+                    TabsScreen(source: source, isShowingOverview: isShowingOverview, overviewRequest: overviewRequest, size: full.size, safeTop: outer.safeAreaInsets.top,
                                safeBottom: safeBottom,
                                // Through a back swipe that carries the screen away, the keyboard as it was
                                // before (`KeyboardPopCarry`).
@@ -73,6 +78,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
     let source: Source
     let isShowingOverview: Binding<Bool>?
+    let overviewRequest: Binding<TabsKitOverviewRequest?>?
     let size: CGSize
     let safeTop: CGFloat
     let safeBottom: CGFloat
@@ -123,6 +129,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @Environment(\.layoutDirection) private var layoutDirection
     /// Close All Tabs is waiting for the person's answer.
     @State private var confirmingCloseAll: CloseAllConfirmation?
+    /// Select Tabs is on (the grid's `TabOverview` draws it; the host's More can start it).
+    @State private var selectingTabs = false
     /// The page <-> grid transition (one interruptible progress value).
     @State private var zoomDriver = TabZoomDriver()
     /// Swipe-to-close offsets of the grid's cards.
@@ -238,6 +246,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     Button("Cancel", role: .cancel) {}
                 } message: { confirmation in
                     Text(confirmation.message)
+                }
+                .onChange(of: overviewRequest?.wrappedValue) { _, request in
+                    guard let request else { return }
+                    overviewRequest?.wrappedValue = nil
+                    takeOverviewRequest(request)
                 }
 
             if chrome.swiping, showsStrip {
@@ -587,6 +600,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     onScrolling: { source.overviewScrollingChanged($0) },
                     onQueueSelect: { queuedOpen = $0 },
                     onPressChanged: { pressedCard = $0 },
+                    selecting: $selectingTabs,
                     isVisible: overviewVisible,
                     isSettled: zoomState.phase == .overview,
                     transition: zoomState.motion)
@@ -958,6 +972,23 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// tab, on Safari's new-tab spring. A refused create leaves the grid as
     /// it was.
     private func newTabFromOverview(_ option: TabsKitNewTabOption) { newTab(option, zoom: .plus) }
+
+    /// The host's grid More asked for a step of the kit's (`TabsKitOverviewRequest`): the same
+    /// step as the kit's own control for it, on the grid only.
+    private func takeOverviewRequest(_ request: TabsKitOverviewRequest) {
+        switch request {
+        case .closeAll:
+            if !tabs.isEmpty { confirmingCloseAll = CloseAllConfirmation(ids: tabs.map(\.id)) }
+        case .selectTabs:
+            // A card's Select Tabs, with no card chosen yet (Safari's Select Tabs from its menu).
+            guard overviewVisible, zoomState.phase == .overview, !tabs.isEmpty, !selectingTabs else { return }
+            selectingTabs = true
+        case let .newTab(option):
+            // The grid's (+), as tapped.
+            guard source.newTabOptions.contains(option) else { return }
+            newTabFromOverview(option)
+        }
+    }
 
     private func newTab(_ option: TabsKitNewTabOption, zoom: NewTabZoom) {
         guard zoomState.phase == .overview, pendingNewTab == nil else { return }
