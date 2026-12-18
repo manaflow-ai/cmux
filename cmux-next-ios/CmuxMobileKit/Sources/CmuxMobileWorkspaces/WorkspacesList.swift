@@ -1378,6 +1378,15 @@ struct WorkspacesToolbarHost: View {
     static var builds = 0
     /// Body runs of the layers above the menu, by name, to find the one a publish re-runs.
     static var layers: [String: Int] = [:]
+    static var lastToolbar: [String: String] = [:]
+
+    /// Counts each field of the toolbar's model that changed since its last run (`changed.<field>`).
+    static func noteToolbar(_ model: WorkspacesToolbar.Model) {
+        var now: [String: String] = [:]
+        for child in Mirror(reflecting: model).children { if let label = child.label { now[label] = String(describing: child.value) } }
+        for (key, value) in now where lastToolbar[key] != nil && lastToolbar[key] != value { layers["changed.\(key)", default: 0] += 1 }
+        lastToolbar = now
+    }
 }
 #endif
 
@@ -1510,6 +1519,7 @@ struct WorkspacesToolbar: View, Equatable {
     var body: some View {
         #if DEBUG
         let _ = NewWorkspaceMenuProbe.layers["toolbar", default: 0] += 1
+        let _ = NewWorkspaceMenuProbe.noteToolbar(model)
         #endif
         let model = model
         let host = host
