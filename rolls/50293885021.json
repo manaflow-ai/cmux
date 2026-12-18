@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50293885021",
+  "recorded_at": "2026-12-18T12:32:26Z",
+  "reason": "cmux-tui 8fc8433eed39 changes the image's cmux-tui (pinned b9be815901b8)",
+  "dry_run": false,
+  "cmux_tui": "8fc8433eed397319306e344b010828223e01fb0a",
+  "fixes": [
+    {
+      "sha": "566296bff5d803fd4da9f121233b8a3943a94185",
+      "mergedAt": "2026-12-18T11:53:06+00:00",
+      "subject": "fix(chief): keep subagent workspaces in the background (#86594)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T12:32:26Z",
+    "snapshot_id": "sh-b139db159d734672a80a6c0cc3aa3730",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50293885021): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "86129d3a6717cff8aaedcf42c808687d952842f4",
+    "image": "cloud-native-auto-8fc8433e-50293885021-1",
+    "revision": "ci-50293885021-1",
+    "at": "2026-12-18T12:32:26Z"
+  },
+  "rolled_back": false
+}
