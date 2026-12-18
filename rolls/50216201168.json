@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50216201168",
+  "recorded_at": "2026-12-18T03:30:57Z",
+  "reason": "cmux-tui e3ad787eae58 changes the image's cmux-tui (pinned a9482bf6b547)",
+  "dry_run": false,
+  "cmux_tui": "e3ad787eae58fab02fbf42ad5c70332adbd6d3b2",
+  "fixes": [
+    {
+      "sha": "e3ad787eae58fab02fbf42ad5c70332adbd6d3b2",
+      "mergedAt": "2026-12-18T03:06:54Z",
+      "subject": "Annotate strict describe schemas for protocol skew (#86364)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T03:30:57Z",
+    "snapshot_id": "sh-6c90f92d051d49f29a71a44f2a35183b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50216201168): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "afda8450ccfcf0ff1444f7399e969e2eb17e71af",
+    "image": "cloud-native-auto-e3ad787e-50216201168-1",
+    "revision": "ci-50216201168-1",
+    "at": "2026-12-18T03:30:57Z"
+  },
+  "rolled_back": false
+}
