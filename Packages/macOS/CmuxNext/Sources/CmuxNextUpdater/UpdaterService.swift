@@ -308,6 +308,8 @@ public final class UpdaterService {
     @ObservationIgnored public var presentUpdateUI: (() -> Void)?
     /// Sparkle is about to relaunch into the update (set by the App: the quit keeps every terminal).
     @ObservationIgnored public var willRelaunch: (() -> Void)?
+    /// The quit ``willRelaunch`` announces is Switch to cmux Classic's: it ends sessions (Classic never reconnects).
+    @ObservationIgnored public var relaunchEndsSessions = false
     /// Quits and reopens the app behind once it exits (``UpdateRelaunchBehind``): the first closure
     /// runs just before the quit (false: the user came into the app, so no quit), the second when
     /// the app did not quit, the third when the first said no. Nil (tests, hosts without it) lets
@@ -775,34 +777,5 @@ public final class UpdaterService {
 
     private func bool(_ key: String, fallback: Bool) -> Bool {
         (defaults.object(forKey: key) as? Bool) ?? (Bundle.main.object(forInfoDictionaryKey: key) as? Bool) ?? fallback
-    }
-}
-
-extension UpdaterService {
-    /// ``switchChannel(to:)`` by name (`stable`, `nightly`, `dev`); nil means the counterpart of
-    /// the running app. On the DEV app `nightly` names cmux NEXT's NIGHTLY, its counterpart.
-    @discardableResult
-    public func switchChannel(named name: String?) throws -> Task<String?, Never> {
-        let counterpart = identity.channelSwitchTarget
-        let requested = name.flatMap { name in
-            counterpart.flatMap { $0.isNamed(name) ? $0 : nil } ?? AppChannelSwitchTarget(rawValue: name.lowercased())
-        }
-        guard let target = requested ?? identity.channelSwitchTarget, name == nil || requested != nil else {
-            throw UpdaterUnavailable.cannotSwitch(to: name ?? "?", from: identity.track)
-        }
-        return try switchChannel(to: target)
-    }
-
-    /// Why switching channels is impossible here (DEV/RC builds have no counterpart), or nil.
-    public var channelSwitchUnavailableReason: String? {
-        guard let target = identity.channelSwitchTarget else {
-            return UpdaterUnavailable.cannotSwitch(to: "stable/nightly", from: identity.track).description
-        }
-        return managedChannelRefusal(target)?.description
-    }
-
-    /// Why installing is impossible here, or nil.
-    public var installUnavailableReason: String? {
-        controller != nil && disabledReason == nil ? nil : UpdaterUnavailable(reason: disabledReason).description
     }
 }
