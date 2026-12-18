@@ -308,3 +308,4 @@ holds the allowance back while a nested run of the main run loop runs other work
 | Reason | Why the wait cannot move off the main thread |
 |---|---|
 | `terminate` | `applicationWillTerminate(_:)` runs on the main thread and the process exits right after it: a bounded final flush there cannot delay a frame (Chrome allows blocking during shutdown the same way). |
+| `firstLaunchClassicProbe` | First-launch onboarding must decide whether Classic state exists before choosing its path. The checked session-directory probe is bounded and runs once during startup. |

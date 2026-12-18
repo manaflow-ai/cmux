@@ -22,4 +22,8 @@ public struct BlockingAllowance: Sendable, Equatable {
     /// the process exits right after it, so a bounded final flush there cannot delay a frame
     /// (Chrome allows blocking during browser shutdown the same way).
     public static let terminate = BlockingAllowance(reviewed: "terminate")
+
+    /// First-launch migration must decide whether Classic state exists before onboarding can
+    /// choose its path. The checked directory probe is bounded and runs once during startup.
+    public static let firstLaunchClassicProbe = BlockingAllowance(reviewed: "firstLaunchClassicProbe")
 }
