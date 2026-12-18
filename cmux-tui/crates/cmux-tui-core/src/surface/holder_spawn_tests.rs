@@ -60,6 +60,39 @@ fn holder_children_identify_as_cmux() {
     assert_eq!(environment.get(OsStr::new("COLORTERM")), Some(&OsString::from("truecolor")));
 }
 
+/// A shell on the holder gets a UTF-8 `LANG` when neither the daemon nor
+/// the launch sets one (launchd starts the daemon without it), and keeps a
+/// `LANG` either of them sets.
+#[cfg(target_vendor = "apple")]
+#[test]
+fn holder_children_get_a_utf8_lang_when_none_is_set() {
+    let lang = |launch_env: Vec<(String, String)>, inherited: BTreeMap<OsString, OsString>| {
+        let launch = crate::shell_integration::ShellLaunch {
+            command: vec!["/bin/zsh".to_string()],
+            env: launch_env,
+        };
+        holder_environment(&launch, &SurfaceOptions::default(), inherited)
+            .get(OsStr::new("LANG"))
+            .cloned()
+    };
+
+    let defaulted = lang(Vec::new(), BTreeMap::new());
+    assert!(
+        defaulted.as_ref().is_some_and(|lang| lang.to_string_lossy().ends_with(".UTF-8")),
+        "a shell without LANG got {defaulted:?}"
+    );
+    let empty = BTreeMap::from([(OsString::from("LANG"), OsString::new())]);
+    assert_ne!(lang(Vec::new(), empty), Some(OsString::new()), "an empty LANG stayed empty");
+    let inherited = BTreeMap::from([(OsString::from("LANG"), OsString::from("C"))]);
+    assert_eq!(lang(Vec::new(), inherited), Some(OsString::from("C")), "the daemon's LANG lost");
+    let launch_env = vec![("LANG".to_string(), "ar_SA.UTF-8".to_string())];
+    assert_eq!(
+        lang(launch_env, BTreeMap::new()),
+        Some(OsString::from("ar_SA.UTF-8")),
+        "the launch's LANG lost"
+    );
+}
+
 /// Reattaching a holder terminal replays its prologue and ring tail through
 /// the live parser. Queries (like DA1 `\x1b[c`), bells, and notifications in
 /// those historical bytes must be suppressed so stale `\x1b[?62;22c` replies

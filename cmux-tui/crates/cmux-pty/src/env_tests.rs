@@ -126,3 +126,56 @@ fn spawn_sets_pwd_to_the_cwd_path_string_not_its_real_path()
     assert_eq!(shown_explicit, explicit, "the caller's PWD did not win");
     Ok(())
 }
+
+/// A child that would start with no `LANG` gets a UTF-8 one, as classic
+/// cmux's Ghostty gave its shells: a daemon started by launchd has none, and
+/// in the C locale zsh shows typed Arabic as `<0627>`. The environment is
+/// cleared so the test runner's own `LANG` cannot stand in for the default.
+/// A caller's own `LANG`, set or removed, still wins.
+#[cfg(target_vendor = "apple")]
+#[test]
+fn spawn_gives_a_child_without_lang_a_utf8_lang() -> Result<(), Box<dyn std::error::Error>> {
+    let child_lang =
+        |configure: &dyn Fn(&mut PtyCommand)| -> Result<String, Box<dyn std::error::Error>> {
+            let pair = open(PtySize { rows: 24, cols: 200, pixel_width: 0, pixel_height: 0 })?;
+            let mut command = PtyCommand::new("/bin/sh");
+            command.args(["-c", "printf 'probe:[%s]' \"${LANG-unset}\""]);
+            command.env_clear();
+            configure(&mut command);
+            let mut spawned = pair.spawn(command)?;
+            let mut reader = spawned.master.try_clone_reader()?;
+            let mut output = Vec::new();
+            let mut buffer = [0u8; 1024];
+            while let Ok(count) = io::Read::read(&mut reader, &mut buffer) {
+                if count == 0 {
+                    break;
+                }
+                output.extend_from_slice(&buffer[..count]);
+                if output.windows(7).any(|window| window == b"probe:[") && output.ends_with(b"]") {
+                    break;
+                }
+            }
+            let _ = spawned.child.wait();
+            let text = String::from_utf8_lossy(&output).into_owned();
+            let probed = text
+                .split("probe:[")
+                .nth(1)
+                .and_then(|rest| rest.strip_suffix(']'))
+                .ok_or_else(|| format!("the child printed no LANG: {text:?}"))?;
+            Ok(probed.to_string())
+        };
+
+    let defaulted = child_lang(&|_| {})?;
+    assert!(defaulted.ends_with(".UTF-8"), "a child without LANG got {defaulted:?}");
+    assert_eq!(
+        child_lang(&|command| command.env("LANG", "C"))?,
+        "C",
+        "the caller's LANG did not win"
+    );
+    assert_eq!(
+        child_lang(&|command| command.env_remove("LANG"))?,
+        "unset",
+        "a removed LANG came back"
+    );
+    Ok(())
+}
