@@ -1367,6 +1367,13 @@ struct WorkspacesToolbarHost: View {
     var body: some View { host.toolbarHost() }
 }
 
+#if DEBUG
+/// How many times the New Workspace menu's content was built (`OpenRecentMenuStableTests`).
+@MainActor enum NewWorkspaceMenuProbe {
+    static var builds = 0
+}
+#endif
+
 /// A row's inputs as plain values: SwiftUI compares them and skips the row
 /// (its body, menu and accessibility actions) when none changed, so an update
 /// costs O(changed rows), not O(rows).
@@ -2439,6 +2446,9 @@ struct NewWorkspaceButton: View, Equatable {
     /// Task… is not here: it is the floating button above the tab bar (`NewTaskFloatingButton`).
     /// Each folder list appears once, inside a submenu, not as a page of rows.
     @ViewBuilder private var menu: some View {
+        #if DEBUG
+        let _ = NewWorkspaceMenuProbe.builds += 1
+        #endif
         if let mac = target, let options {
             // 1. Start something new: an agent chat, a terminal, a browser.
             if macs.count > 1 || !showsMacPicker {
