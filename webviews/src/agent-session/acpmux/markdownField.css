@@ -274,6 +274,7 @@
 
 /* Editor box behavior required by the clean-room composer spec. */
 .acpmux-md-root {
+  position: relative;
   min-width: 0;
 }
 .acpmux-md {
