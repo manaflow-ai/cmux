@@ -435,11 +435,19 @@ struct ChatTurnBar: View {
     }
 
     private func label(count: Int) -> String {
-        if navigator.bookmarkedOnly && count == 0 { return String(localized: "No bookmarked prompts") }
-        guard let position = navigator.position, position < count else {
-            return navigator.bookmarkedOnly ? String(localized: "\(count) bookmarked") : String(localized: "\(count) turns")
+        Self.label(count: count, position: navigator.position, bookmarkedOnly: navigator.bookmarkedOnly)
+    }
+
+    /// The bar's text. The counts are keyed with plural variations: "\(count) turns" had no singular,
+    /// so a one-turn chat read "1 turns".
+    static func label(count: Int, position: Int?, bookmarkedOnly: Bool) -> String {
+        if bookmarkedOnly && count == 0 { return String(localized: "No bookmarked prompts") }
+        guard let position, position < count else {
+            return bookmarkedOnly
+                ? String(localized: "mobile.agentChat.turns.bookmarkedCount \(count)", bundle: .module)
+                : String(localized: "mobile.agentChat.turns.count \(count)", bundle: .module)
         }
-        return navigator.bookmarkedOnly ? String(localized: "Bookmark \(position + 1) of \(count)")
+        return bookmarkedOnly ? String(localized: "Bookmark \(position + 1) of \(count)")
             : String(localized: "Turn \(position + 1) of \(count)")
     }
 }
