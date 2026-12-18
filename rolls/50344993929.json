@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50344993929",
+  "recorded_at": "2026-12-18T17:14:09Z",
+  "reason": "cmux-tui f83396cf1f99 changes the image's cmux-tui (pinned b6a69a30df3c)",
+  "dry_run": false,
+  "cmux_tui": "f83396cf1f9963e35f01b199f302734000a50894",
+  "fixes": [
+    {
+      "sha": "f83396cf1f9963e35f01b199f302734000a50894",
+      "mergedAt": "2026-12-18T16:42:10Z",
+      "subject": "feat(acpmux): clone Antigravity Desktop conversations into CLI store on adopt (#86448)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T17:14:09Z",
+    "snapshot_id": "sh-78693079b01c4981b8015325b6ac4627",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50344993929): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f1738cd00327064877f5691dc5ef7f545b112b85",
+    "image": "cloud-native-auto-f83396cf-50344993929-1",
+    "revision": "ci-50344993929-1",
+    "at": "2026-12-18T17:14:09Z"
+  },
+  "rolled_back": false
+}
