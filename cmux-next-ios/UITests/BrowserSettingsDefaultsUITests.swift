@@ -89,9 +89,11 @@ final class BrowserSettingsDefaultsUITests: XCTestCase {
             app.launch()
             let choose = app.scrollViews["setup.teams.choose"]
             if choose.waitForExistence(timeout: 3), app.buttons["Manaflow"].exists { app.buttons["Manaflow"].tap() }
+            // Sign out is Settings' last row, below the fold: the list loads it once scrolled to.
+            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 40), "\(look): Settings\n\(app.debugDescription)")
             let signOut = app.buttons["settings.logout"]
-            XCTAssertTrue(signOut.waitForExistence(timeout: 40), "\(look): Settings' Sign out\n\(app.debugDescription)")
-            for _ in 0..<10 where !signOut.isHittable { app.windows.firstMatch.swipeUp(velocity: .slow) }
+            for _ in 0..<12 where !(signOut.exists && signOut.isHittable) { app.windows.firstMatch.swipeUp() }
+            XCTAssertTrue(signOut.waitForExistence(timeout: 10), "\(look): Settings' Sign out\n\(app.debugDescription)")
             pause(0.8)
             attach(app, "settings-sign-out-red-\(look)")
             let red = Self.redPixels(signOut)
