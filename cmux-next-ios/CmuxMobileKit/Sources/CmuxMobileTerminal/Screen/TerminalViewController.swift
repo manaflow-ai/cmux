@@ -2190,7 +2190,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// queue is empty. Following, a reset or a full-screen app end it. A Jump to bottom from held
     /// rows glides over the rows as they are (what waited would drop a page of them every other
     /// frame of the glide) and the output goes on when it ends at the prompt.
-    static let readerHoldLimit = 4 << 20
+    /// (Under the queue's high water, 8 MiB, where the session is asked to pause. The bench's agent
+    /// redraws 57 KB a second: 105 s of it. An agent at 10 KB a second: ten minutes.)
+    static let readerHoldLimit = 6 << 20
     /// The fewest and the most rows the mirror dropped at once, since its last reset.
     private var prunePage: (least: Int, most: Int)?
     /// (A count taken with a viewport request out can be a few rows: never less than 256.)

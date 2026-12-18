@@ -503,7 +503,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertEqual(renumbered.values.reduce(0, +), 0, "the rows under a page at rest were dropped for newer ones: \(renumbered)")
         XCTAssertGreaterThan(sum("reader-hold."), 0, "no output was held for the reader at the oldest rows: \(counters)")
         XCTAssertGreaterThan(sum("reader-hold-ended."), 0, "the output held for the reader never went on: \(counters)")
-        XCTAssertEqual(sum("reader-hold-spent."), 0, "the held output went over its limit in a run that writes under 1 MB")
+        XCTAssertEqual(sum("reader-hold-spent."), 0, "the held output went over its limit (6 MiB; this run holds about 3.6 MB)")
     }
 
     /// The run both tests above make: `rest` seconds at the oldest row held before the pull.
