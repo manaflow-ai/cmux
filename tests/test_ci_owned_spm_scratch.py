@@ -751,6 +751,20 @@ class Scratch(unittest.TestCase):
         scratch.release_holders()
         self.assertEqual(self.lease().parent.name, "root-0")  # the lowest free root, the warmest
 
+    def test_a_kept_build_beats_an_empty_lower_root_unless_busy(self):
+        self.checkout()
+        empty = self.lease()
+        built = self.lease()
+        plan = built / "Packages/macOS/B/.build/arm64-apple-macosx/debug/description.json"
+        plan.parent.mkdir(parents=True)
+        plan.write_text("{}")
+        scratch.release_holders()
+        verdict = {}
+        self.assertEqual(self.lease(verdict=verdict), built)
+        self.assertEqual(verdict["state"], "warm")
+        self.assertEqual(self.lease(), empty)  # the warm root is held now
+        self.assertIsNone(self.lease())
+
     def test_two_jobs_that_both_find_no_root_make_two(self):
         # Both saw an empty scratch: the one that loses root 0's lock goes on to root 1.
         self.checkout()

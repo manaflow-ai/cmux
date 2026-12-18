@@ -42,8 +42,8 @@ slot's workspace is no warmer than nothing in another's, and with 10 to 13
 slots a mini kept one or two of them: about half of fast-tier's jobs started
 cold (an LRU replay of the job logs, 2026-10-30). A shared root is a directory
 STORE/spm-scratch/<fingerprint of root k> whose `src` is a mirror of the job's
-checkout at a path every slot shares. `lease` holds the lowest-numbered root no
-other job holds, exclusively, for the job; mirrors the checkout into it, keeping
+checkout at a path every slot shares. `lease` prefers a free root with a kept
+build, holds it exclusively for the job, mirrors the checkout into it, keeping
 the time of every file whose content the root already has, so SwiftPM rebuilds
 only what differs from the last build there, on any slot; links the root's
 packages as `link` does; and prints `root=<src>` to $GITHUB_OUTPUT, where the job
@@ -821,8 +821,8 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
     root is free and the disk has no room for another (the caller then links WORKSPACE as before).
 
     A root is held exclusively by its <fingerprint>.lock (a holder keeps it for the job), so two jobs never
-    build in one root; glaeda-disk and prune see it held. Roots are numbered and a job takes the lowest free
-    one, so the mini keeps as many as jobs ran at once, as far as free disk above the reserve allows.
+    build in one root; glaeda-disk and prune see it held. A kept build wins over an empty root. Within
+    each group a job takes the lowest free number, subject to the same disk reserve.
     FINGERPRINTS (tests) names root k's directory instead of shared_fingerprint(..., k)."""
     if not owned_runner(runner) or not store.is_dir():
         return None
@@ -842,6 +842,21 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
         return scratch / (fingerprints[k] if fingerprints is not None else shared_fingerprint(parts, k))
 
     existing = [root(k) for k in range(count) if root(k).is_dir() and not root(k).is_symlink()]
+
+    def preferred_roots():
+        # A job cancelled before planning leaves an empty low-numbered root.
+        # Look only until we get a lease. This is a hint: take() below still
+        # owns exclusion and we measure the verdict again under that lock.
+        if len(existing) < 2:
+            yield from existing
+            return
+        empty = []
+        for candidate in existing:
+            if kept_build(candidate):
+                yield candidate
+            else:
+                empty.append(candidate)
+        yield from empty
 
     def new_roots():
         # Not bounded by the scan above: another job may take root k (or make it) after the scan and
@@ -872,9 +887,9 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
             raise  # locks do not work here: the caller links its own workspace
         return fd
 
-    # Every root that exists, lowest first; then new ones in order while the disk has room for one.
+    # Every root that exists, kept builds first; then new ones in order while the disk has room for one.
     # A root another job holds or is making (its lock taken) is passed over, never waited for.
-    for target in itertools.chain(existing, new_roots()):
+    for target in itertools.chain(preferred_roots(), new_roots()):
         lock_existed = lock_path(target).exists()
         if not target.is_symlink() and target.is_dir():
             fd = take(target)
