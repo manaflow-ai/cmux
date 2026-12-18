@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 
@@ -101,6 +102,9 @@ struct ScreensPage: View {
             Spacer()
             if source.canEditTabs {
                 Menu {
+                    #if DEBUG
+                    let _ = MenuBuildProbe.built("screens.screen")
+                    #endif
                     if !screen.isActive {
                         Button("Select Screen", systemImage: "checkmark.rectangle.stack") { Task { await source.selectScreen(screen) } }
                     }

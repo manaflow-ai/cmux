@@ -3,6 +3,7 @@ import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileMarkdown
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 
@@ -319,6 +320,9 @@ struct FeedFilterMenu: View {
         let _ = FeedMenuProbe.shared.menuBodies += 1
         #endif
         Menu {
+            #if DEBUG
+            let _ = MenuBuildProbe.built("feed.filter")
+            #endif
             Picker("Show", selection: $store.filter) {
                 ForEach(FeedFilter.allCases, id: \.self) { Text($0.rawValue) }
             }
@@ -399,6 +403,9 @@ private struct FeedWorkspaceToggles: View {
     @Environment(AppStore.self) private var appStore
 
     var body: some View {
+        #if DEBUG
+        let _ = MenuBuildProbe.built("feed.filter.workspaces")
+        #endif
         ForEach(appStore.workspaces) { workspace in
             Toggle(workspace.title, isOn: Binding(
                 get: { !store.mutedWorkspaces.contains(workspace.id) },

@@ -4,6 +4,7 @@ import CmuxSpinner
 import CmuxTabsKit
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxMobileScreenSharing
 import SwiftUI
 import UIKit
@@ -690,6 +691,9 @@ private struct WorkspaceGridMenuRows: View {
     let source: WorkspaceTabsSource
 
     var body: some View {
+        #if DEBUG
+        let _ = MenuBuildProbe.built("workspace.grid.more")
+        #endif
         TabsKitMenuRows(source.overviewMenu())
     }
 }

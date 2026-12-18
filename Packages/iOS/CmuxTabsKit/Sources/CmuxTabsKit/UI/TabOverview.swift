@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileSupport
 import SwiftUI
 import UIKit
 
@@ -743,6 +744,9 @@ struct TabOverview<Source: TabsDataSource>: View {
         let y = topControlCenter
         return ZStack(alignment: .topLeading) {
             Menu {
+                #if DEBUG
+                let _ = MenuBuildProbe.built("tabs.grid.more")
+                #endif
                 // The host's menu when it makes one (a workspace's: New Tab, Select Tabs, its own
                 // actions, Close All Tabs), else the kit's Close All Tabs.
                 OverviewHostMenu(source: source, onCloseAll: onCloseAll)
@@ -834,6 +838,9 @@ struct TabOverview<Source: TabsDataSource>: View {
         Group {
             if options.count > 1 {
                 Menu {
+                    #if DEBUG
+                    let _ = MenuBuildProbe.built("tabs.grid.new")
+                    #endif
                     ForEach(options) { option in
                         // `Image(tabsSymbol:)`: the app's own symbols (the agent's mark, Claude's and
                         // Codex's logos) too, which `systemImage:` does not load.

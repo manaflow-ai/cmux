@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 
@@ -165,6 +166,9 @@ struct PanesScreen: View {
     }
 
     @ViewBuilder private func paneMenu(_ pane: WorkspaceLayout.Pane, screen: WorkspaceLayout.Screen, layout: WorkspaceLayout) -> some View {
+        #if DEBUG
+        let _ = MenuBuildProbe.built("panes.pane")
+        #endif
         Section {
             ForEach(PaneSplit.allCases, id: \.self) { direction in
                 Button(direction.title, systemImage: direction.systemImage) { Task { await source.split(pane, direction) } }
@@ -229,6 +233,9 @@ struct PanesScreen: View {
     }
 
     @ViewBuilder private func tabMenu(_ tab: WorkspaceTab, in pane: WorkspaceLayout.Pane, layout: WorkspaceLayout) -> some View {
+        #if DEBUG
+        let _ = MenuBuildProbe.built("panes.tab")
+        #endif
         Button("Open Tab", systemImage: "arrow.up.forward.square") {
             source.activate(tab.id)
             dismiss()

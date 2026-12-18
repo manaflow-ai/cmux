@@ -453,6 +453,9 @@ struct ChatComposer: View {
     /// row naming its current value. The button names the model and, when they fit, the effort.
     private var pickerMenu: some View {
         Menu {
+            #if DEBUG
+            let _ = MenuBuildProbe.built("chat.picker")
+            #endif
             // The model row is there whenever the agent offers models, even when the current one
             // is not among them (a default the account lacks, D4).
             if store.currentModelID != nil || !store.models.isEmpty { modelSubmenu }

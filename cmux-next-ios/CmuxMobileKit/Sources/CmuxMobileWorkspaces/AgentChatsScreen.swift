@@ -427,6 +427,12 @@ struct AgentChatsScreen: View {
         _model = State(initialValue: AgentChatsModel(macID: source.workspace?.macID ?? "", backend: source.chatsBackend))
     }
 
+    /// On a model made elsewhere (tests: a Mac whose chats change live).
+    init(source: WorkspaceTabsSource, model: AgentChatsModel) {
+        self.source = source
+        _model = State(initialValue: model)
+    }
+
     var body: some View {
         @Bindable var model = model
         content
@@ -437,6 +443,9 @@ struct AgentChatsScreen: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        #if DEBUG
+                        let _ = MenuBuildProbe.built("agentChats.filter")
+                        #endif
                         Picker("Show", selection: $model.scope) {
                             ForEach(AgentChatScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }

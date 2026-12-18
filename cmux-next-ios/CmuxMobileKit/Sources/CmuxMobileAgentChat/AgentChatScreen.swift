@@ -6,6 +6,7 @@ import CmuxMobileDesign
 import CmuxMobileDiff
 import CmuxMobileMarkdown
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 import UIKit
@@ -593,6 +594,9 @@ public struct AgentChatScreen: View {
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .principal) {
             Menu {
+                #if DEBUG
+                let _ = MenuBuildProbe.built("chat.title")
+                #endif
 
                 Button("Files and Artifacts", systemImage: "folder") { surface.showArtifacts = true }
                 Button("Agent Edits", systemImage: "plus.forwardslash.minus") { surface.openAllChanges(of: store) }
@@ -629,6 +633,9 @@ public struct AgentChatScreen: View {
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu {
+                #if DEBUG
+                let _ = MenuBuildProbe.built("chat.more")
+                #endif
                 Button("Files and Artifacts", systemImage: "folder") { surface.showArtifacts = true }
                 // Built when chosen: a ShareLink took the whole transcript on every streamed token.
                 Button("Share Transcript", systemImage: "square.and.arrow.up") { ChatShare.present(AgentChatSurface.transcriptText(store)) }

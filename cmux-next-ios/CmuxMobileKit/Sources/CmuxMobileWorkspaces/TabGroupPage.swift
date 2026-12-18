@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -141,6 +142,9 @@ struct TabGroupPage: View {
                 renaming = true
             }
             Menu {
+                #if DEBUG
+                let _ = MenuBuildProbe.built("tabGroup.color")
+                #endif
                 ForEach(WorkspaceTab.TabGroupRef.colors, id: \.self) { color in
                     Button {
                         Task { await source.editGroup(.setColor(color), group: groupID) }
