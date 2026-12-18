@@ -38,7 +38,7 @@ final class PaneToolbar: PaneControlsRefreshing {
         /// every tab again at once (10 tabs, cx-codh2).
         var behind = false
         var nativeOwnerID: ObjectIdentifier?
-        var nativeItems: [PaneTabRowTool] = []
+        var nativeItems: [PaneTabRowTool]?
         var nativeEnabled = false, isFocused = true
     }
 
@@ -112,7 +112,22 @@ final class PaneToolbar: PaneControlsRefreshing {
             model.onTabRowToolInvoked?(id, menuItemID)
         }
         view.isPaneFocused = state.isFocused; update(target: state.behind ? target : state.target, kind: state.behind ? kind : state.kind,
-               zoomed: state.zoomed, pinned: state.pinned, paneKinds: state.paneKinds, nativeItems: state.nativeItems, nativeEnabled: state.nativeEnabled)
+               zoomed: state.zoomed, pinned: state.pinned, paneKinds: state.paneKinds, nativeItems: items(for: state), nativeEnabled: state.nativeEnabled)
+    }
+
+    /// Switching to a cold chat selects its model before the page has sent its first tool list.
+    /// Keep just the shared icons in their slots until then. No menu, badge, toggle, or action
+    /// belongs to the incoming chat yet. A published [] is authoritative, including in Inspector.
+    private func items(for state: State) -> [PaneTabRowTool] {
+        if let items = state.nativeItems { return items }
+        guard state.nativeEnabled, state.nativeOwnerID != nil, state.target != nil, state.kind == nil else { return [] }
+        return view.nativeItems.compactMap { tool in
+            switch tool.id {
+            case "summary", "inspector", "terminal", "splitDown", "browser", "changes", "files", "preview", "newTab", "chat-menu":
+                PaneTabRowTool(id: tool.id, symbol: tool.symbol, label: tool.label, enabled: false, glass: tool.glass)
+            default: nil
+            }
+        }
     }
 
     private static func state(_ pane: PaneController) -> State {
@@ -120,11 +135,11 @@ final class PaneToolbar: PaneControlsRefreshing {
         let nativeEnabled = displayedModel?.tabRow.nativeToolsEnabled == true && pane.view.barPosition == .top && !pane.view.isBandActive && !pane.view.hidesStrip && pane.view.shownStripHeight > 0 && pane.view.verticalTabs == nil
         let pinned = pane.services.settings.map { PaneToolbarButtonsSetting.current($0).pinned } ?? []
         let resolver = TabTitleResolver(services: pane.services), paneKinds = Set(pane.pane.tabs.compactMap { kind($0, isNewTabPage: resolver.isNewTabPage($0)) })
-        guard let key = pane.stripModel.selectedID?.rawValue else { return State(zoomed: pane.stripModel.zoomsSelected, pinned: pinned, paneKinds: paneKinds, nativeOwnerID: displayedModel.map(ObjectIdentifier.init), nativeItems: displayedModel?.tabRowTools ?? [], nativeEnabled: nativeEnabled, isFocused: isFocused) }
+        guard let key = pane.stripModel.selectedID?.rawValue else { return State(zoomed: pane.stripModel.zoomsSelected, pinned: pinned, paneKinds: paneKinds, nativeOwnerID: displayedModel.map(ObjectIdentifier.init), nativeItems: displayedModel?.publishedTabRowTools, nativeEnabled: nativeEnabled, isFocused: isFocused) }
         guard let tab = pane.pane.tabs.first(where: { $0.id == key }) else {
-            return State(zoomed: pane.stripModel.zoomsSelected, pinned: pinned, paneKinds: paneKinds, behind: !(key.hasPrefix(LocalPageTab.prefix) || key.hasPrefix(LocalBrowserTab.prefix)), nativeOwnerID: displayedModel.map(ObjectIdentifier.init), nativeItems: displayedModel?.tabRowTools ?? [], nativeEnabled: nativeEnabled, isFocused: isFocused)
+            return State(zoomed: pane.stripModel.zoomsSelected, pinned: pinned, paneKinds: paneKinds, behind: !(key.hasPrefix(LocalPageTab.prefix) || key.hasPrefix(LocalBrowserTab.prefix)), nativeOwnerID: displayedModel.map(ObjectIdentifier.init), nativeItems: displayedModel?.publishedTabRowTools, nativeEnabled: nativeEnabled, isFocused: isFocused)
         }
-        return State(target: key, kind: kind(tab, isNewTabPage: resolver.isNewTabPage(tab)), zoomed: pane.stripModel.zoomsSelected, pinned: pinned, paneKinds: paneKinds, nativeOwnerID: displayedModel.map(ObjectIdentifier.init), nativeItems: displayedModel?.tabRowTools ?? [], nativeEnabled: nativeEnabled, isFocused: isFocused)
+        return State(target: key, kind: kind(tab, isNewTabPage: resolver.isNewTabPage(tab)), zoomed: pane.stripModel.zoomsSelected, pinned: pinned, paneKinds: paneKinds, nativeOwnerID: displayedModel.map(ObjectIdentifier.init), nativeItems: displayedModel?.publishedTabRowTools, nativeEnabled: nativeEnabled, isFocused: isFocused)
     }
 
     static func kind(_ tab: TabModel, isNewTabPage: Bool) -> Kind? {
