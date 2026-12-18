@@ -3654,6 +3654,22 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.sha || '' }}
+          # The DB suite discovers tests under web/. Keep every lockfile in
+          # the shared Bun cache key, even on jobs that only install web.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/
+            /scripts/ci/
+            /web/
+            /schemas/
+            /clients/ts/
+            /webviews/bun.lock
+            /cmux-tui/frontends/web/bun.lock
+            /scripts/react-doctor/bun.lock
+            /agent-chat/bun.lock
+            /backend/bun.lock
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
