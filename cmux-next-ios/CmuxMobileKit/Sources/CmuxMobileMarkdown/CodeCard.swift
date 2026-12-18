@@ -3,7 +3,7 @@ import CmuxMobileDesign
 import SwiftUI
 import UIKit
 
-/// SPEC 4.6 code card: `codeBg`, radius 20, 40 pt header with language and
+/// SPEC 4.6 code card: `codeBg`, shared 16 pt radius, 40 pt header with language and
 /// copy, mono body in a horizontal scroll view, capped height with a fade and
 /// "Show all N lines".
 public struct CodeCard: View {
@@ -16,7 +16,7 @@ public struct CodeCard: View {
     @State private var shownLines = 0
     @State private var copied = false
     @State private var copiedReset: Task<Void, Never>?
-    @ScaledMetric(relativeTo: .footnote) private var codeSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .body) private var codeSize: CGFloat = CmuxMobileChatPresentation.standard.codeFontSize
     /// Settings → Terminal → Wrap code and diff lines.
     @AppStorage(CmuxMobilePreferences.Key.wrapCode) private var wrapCode = CmuxMobilePreferences.defaultWrapCode
 
@@ -92,7 +92,7 @@ public struct CodeCard: View {
                         LinearGradient(colors: [.cmuxMobileCodeBackground.opacity(0), .cmuxMobileCodeBackground], startPoint: .top, endPoint: .bottom)
                             .frame(height: 48)
                         Button(moreLabel) { reveal() }
-                        .font(.subheadline.weight(.semibold))
+                        .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).weight(.semibold))
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, minHeight: 40)
                         .background(Color.cmuxMobileCodeBackground)
@@ -102,14 +102,14 @@ public struct CodeCard: View {
             // Opened part way: the rest a tap at a time.
             if shownLines > 0, shownLines < lineCount {
                 Button(moreLabel) { reveal() }
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).weight(.semibold))
                     .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, minHeight: 40)
             }
         }
-        .background(Color.cmuxMobileCodeBackground, in: .rect(cornerRadius: 20, style: .continuous))
+        .background(Color.cmuxMobileCodeBackground, in: .rect(cornerRadius: CmuxMobileChatPresentation.standard.cardRadius, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: CmuxMobileChatPresentation.standard.cardRadius, style: .continuous)
                 .strokeBorder(Color(uiColor: .separator).opacity(0.5), lineWidth: 0.5)
         }
     }
@@ -119,7 +119,7 @@ public struct CodeCard: View {
             Image(systemName: language == "diff" ? "plus.forwardslash.minus" : (isShell ? "terminal" : "chevron.left.forwardslash.chevron.right"))
                 .font(.system(size: 13))
             Text(title ?? displayLanguage)
-                .font(.footnote.weight(.medium))
+                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).weight(.medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer()
