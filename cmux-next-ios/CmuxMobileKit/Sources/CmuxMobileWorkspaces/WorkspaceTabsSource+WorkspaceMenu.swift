@@ -17,7 +17,7 @@ extension WorkspaceTabsSource {
             canDuplicate: creator.canDuplicate(workspace), isPinned: workspace.isPinned, isGrouped: workspace.group != nil,
             groupChoices: creator.groupChoices(for: workspace).map { .init(id: $0.id, name: $0.displayName) },
             newTabOptions: newTabOptions.map { .init(id: $0.id, title: $0.title, systemImage: $0.systemImage) },
-            tabCount: workspace.tabs.count, color: WorkspaceColor(stored: workspace.colorHex), hasColor: workspace.colorHex != nil, hasIcon: workspace.icon != nil,
+            tabCount: workspace.tabs.count, color: WorkspaceColor(stored: workspace.colorHex), hasColor: workspace.colorHex != nil,
             hasUnread: workspace.hasUnread, hasLink: workspace.copyLinkText != nil)
     }
 
@@ -68,8 +68,6 @@ extension WorkspaceTabsSource {
             creator.setColor(workspace, color)
         case .chooseIcon:
             choosingWorkspaceIcon = workspace
-        case .removeIcon:
-            creator.setIcon(workspace, nil)
         case let .setPinned(pinned):
             theme.haptics.selection()
             withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setPinned(workspace, pinned) }

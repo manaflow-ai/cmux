@@ -5,7 +5,7 @@
   Color, Pin / Unpin Workspace, Mark as Read / Unread, Duplicate Workspace, Dismiss Highlight; Move to Group, Move to
   Space, Remove from Group; Copy Workspace Link; Archive Workspace, Close Workspace
 - Phone: the tab grid's More, in four sections: New (the grid's (+) options) and Select Tabs; under the workspace's
-  name Rename…, Appearance (Color, Reset Color, Set Icon…, Remove Icon), Pin, Mark as Read / Unread, Duplicate, Move
+  name Rename…, Appearance (the palette, Reset Color, Set Icon…), Pin, Mark as Read / Unread, Duplicate, Move
   to Group…, Remove from Group, Copy Link; then Close All Tabs and Close Workspace. Each row is the Workspaces row's
   own `WorkspaceCreator` call, or the grid's own step for New, Select Tabs and Close All Tabs.
 - State: partial

@@ -27,10 +27,10 @@ import UIKit
     static func facts(title: String = "cmux", canManage: Bool = true, canArrange: Bool = true, canGroup: Bool = true, canDuplicate: Bool = true,
                       isPinned: Bool = false, isGrouped: Bool = false, groups: [Facts.Group] = [],
                       newTab: [Facts.NewTab] = [terminal, chat, browser], tabs: Int = 3, color: WorkspaceColor? = nil, hasColor: Bool? = nil,
-                      hasIcon: Bool = false, hasUnread: Bool = false, hasLink: Bool = true) -> Facts {
+                      hasUnread: Bool = false, hasLink: Bool = true) -> Facts {
         Facts(title: title, canManage: canManage, canArrange: canArrange, canGroup: canGroup, canDuplicate: canDuplicate,
               isPinned: isPinned, isGrouped: isGrouped, groupChoices: groups, newTabOptions: newTab, tabCount: tabs, color: color,
-              hasColor: hasColor ?? (color != nil), hasIcon: hasIcon, hasUnread: hasUnread, hasLink: hasLink)
+              hasColor: hasColor ?? (color != nil), hasUnread: hasUnread, hasLink: hasLink)
     }
 
     static func titles(_ sections: [WorkspaceGridMenu.Section]) -> [[String]] { sections.map { $0.rows.map(\.title) } }
@@ -117,27 +117,27 @@ import UIKit
         #expect(pin.title == "Unpin" && pin.systemImage == "pin.slash" && pin.action == .setPinned(false))
     }
 
-    /// Appearance is the Workspaces row's folder: the palette (the current color checked, the others
-    /// their swatch) and Reset Color; Set Icon… and Remove Icon.
+    /// Appearance is the Workspaces row's folder, one level deep: the palette (the current color
+    /// checked, the others their swatch), Reset Color while it has a color, then Set Icon… (the
+    /// picker has Remove Icon).
     @Test func appearanceOffersThePaletteAndTheIcon() throws {
+        let colorNames = WorkspaceColor.allCases.map(\.title)
         let plain = try #require(Self.row(WorkspaceGridMenu(Self.facts()), "workspace.appearance"))
-        #expect(Self.titles(plain.children) == [["Color"], ["Set Icon…"]])
-        let colors = plain.children[0][0].children.flatMap { $0 }
-        #expect(colors.map(\.title) == WorkspaceColor.allCases.map(\.title))
+        #expect(Self.titles(plain.children) == [colorNames, ["Set Icon…"]])
+        let colors = plain.children[0]
         #expect(colors.map(\.swatch) == WorkspaceColor.allCases.map { Optional($0) })
         #expect(colors.map(\.action) == WorkspaceColor.allCases.map { .setColor($0) })
         #expect(plain.children[1][0].action == .chooseIcon)
 
-        let styled = try #require(Self.row(WorkspaceGridMenu(Self.facts(color: .blue, hasIcon: true)), "workspace.appearance"))
+        let styled = try #require(Self.row(WorkspaceGridMenu(Self.facts(color: .blue)), "workspace.appearance"))
+        #expect(Self.titles(styled.children) == [colorNames, ["Reset Color"], ["Set Icon…"]])
+        let blue = try #require(styled.children[0].first { $0.title == "Blue" })
+        #expect(blue.systemImage == "checkmark" && blue.swatch == nil)
+        #expect(styled.children[1][0].action == .setColor(nil))
         // A color of the Mac's own (not one of the palette): nothing checked, Reset Color offered.
         let own = try #require(Self.row(WorkspaceGridMenu(Self.facts(hasColor: true)), "workspace.appearance"))
-        #expect(Self.titles(own.children)[0] == ["Color", "Reset Color"])
-        #expect(!own.children[0][0].children.flatMap { $0 }.contains { $0.systemImage == "checkmark" })
-        #expect(Self.titles(styled.children) == [["Color", "Reset Color"], ["Set Icon…", "Remove Icon"]])
-        let blue = try #require(styled.children[0][0].children.flatMap { $0 }.first { $0.title == "Blue" })
-        #expect(blue.systemImage == "checkmark" && blue.swatch == nil)
-        #expect(styled.children[0][1].action == .setColor(nil))
-        #expect(styled.children[1][1].action == .removeIcon)
+        #expect(Self.titles(own.children) == [colorNames, ["Reset Color"], ["Set Icon…"]])
+        #expect(!own.children[0].contains { $0.systemImage == "checkmark" })
     }
 
     /// The row's Group folder: the Mac's other groups, then a new one by itself; Remove from Group
@@ -231,29 +231,21 @@ import UIKit
     }
 
     /// Appearance's palette colors the workspace, Reset Color clears it; Set Icon… opens the
-    /// row's picker over the screen, Remove Icon clears the icon.
+    /// row's picker over the screen.
     @Test func appearanceColorsAndIconsTheWorkspace() throws {
         let rig = Self.rig()
-        let appearance = try #require(Self.item(rig, "Appearance"))
-        let color = try #require(appearance.children.first?.first)
-        let purple = try #require(color.children.flatMap { $0 }.first { $0.title == "Purple" })
+        func appearance() -> [TabsKitMenuItem] { (Self.item(rig, "Appearance")?.children ?? []).flatMap { $0 } }
+        let purple = try #require(appearance().first { $0.title == "Purple" })
         #expect(purple.image != nil)
         purple.action()
         #expect(WorkspaceColor(stored: rig.store.workspace(id: "ws-cmux")?.colorHex) == .purple)
-        let reset = try #require(Self.item(rig, "Appearance")?.children.first?.first { $0.title == "Reset Color" })
-        reset.action()
+        try #require(appearance().first { $0.title == "Reset Color" }).action()
         #expect(rig.store.workspace(id: "ws-cmux")?.colorHex == nil)
+        #expect(!appearance().contains { $0.title == "Reset Color" })
 
-        let icon = try #require(Self.item(rig, "Appearance")?.children.last?.first)
-        #expect(icon.title == "Set Icon…")
-        icon.action()
+        try #require(appearance().first { $0.title == "Set Icon…" }).action()
         #expect(rig.source.choosingWorkspaceIcon?.id == "ws-cmux")
         #expect(rig.source.sheetCoversPage)
-        rig.source.choosingWorkspaceIcon = nil
-        _ = rig.store.updateWorkspace("ws-cmux") { $0.icon = "star" }
-        let remove = try #require(Self.item(rig, "Appearance")?.children.last?.first { $0.title == "Remove Icon" })
-        remove.action()
-        #expect(rig.store.workspace(id: "ws-cmux")?.icon == nil)
     }
 
     /// Mark as Read / Unread flips the workspace's unread mark, and the row follows.

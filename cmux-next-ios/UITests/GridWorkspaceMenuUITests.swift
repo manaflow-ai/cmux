@@ -188,7 +188,7 @@ final class GridWorkspaceMenuUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tabs.overview.more"].exists, "the grid after Cancel\n\(app.debugDescription)")
     }
 
-    /// Appearance: Reset Color clears the workspace's color (its row then has none to reset); a
+    /// Appearance: Reset Color clears the workspace's color (its folder then has none to reset); a
     /// palette color sets it again; Set Icon… opens the Workspaces row's picker over the grid.
     @MainActor
     func testAppearanceColorsAndIcons() throws {
@@ -203,13 +203,9 @@ final class GridWorkspaceMenuUITests: XCTestCase {
         pause(0.8)
         openMore(app)
         row(app, .appearance).tap()
-        XCTAssertTrue(app.buttons["Color"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Reset Color"].firstMatch.exists, "no color to reset after Reset Color\n\(app.debugDescription)")
-        app.buttons["Color"].firstMatch.tap()
         let purple = app.buttons["Purple"].firstMatch
         XCTAssertTrue(purple.waitForExistence(timeout: 5), "the palette\n\(app.debugDescription)")
-        pause(1.0)
-        shot(app, "color-submenu")
+        XCTAssertFalse(app.buttons["Reset Color"].firstMatch.exists, "no color to reset after Reset Color\n\(app.debugDescription)")
         purple.tap()
         pause(0.8)
         openMore(app)

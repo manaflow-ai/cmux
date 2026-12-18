@@ -31,7 +31,7 @@ enum WorkspaceActionCopy {
 /// 1. Create: the grid's (+) options: one is a New Tab row; several, a New submenu (the (+)
 ///    menu's own name, and the Mac row's New folder).
 /// 2. Organize: Select Tabs, as from a card's menu.
-/// 3. The workspace, under its name: Rename…, Appearance (color, icon), Pin, Mark as Read /
+/// 3. The workspace, under its name: Rename…, Appearance (its color, Set Icon…), Pin, Mark as Read /
 ///    Unread, Move to Group…, Remove from Group, Duplicate, Copy Link. The Mac's workspace row
 ///    menu in its order, each row offered only where the workspace's row in Workspaces offers
 ///    it: nothing for a Mac that is offline or a workspace still being made, pin, appearance, read
@@ -56,7 +56,6 @@ struct WorkspaceGridMenu: Equatable {
         /// Nil: Reset Color.
         case setColor(WorkspaceColor?)
         case chooseIcon
-        case removeIcon
         case setPinned(Bool)
         case setUnread(Bool)
         /// Into the group with this id (one of `Facts.groupChoices`).
@@ -112,7 +111,6 @@ struct WorkspaceGridMenu: Equatable {
         var color: WorkspaceColor? = nil
         /// Any color (Reset Color).
         var hasColor = false
-        var hasIcon = false
         var hasUnread = false
         /// The Mac sent the workspace's link (Copy Link).
         var hasLink = false
@@ -139,10 +137,8 @@ struct WorkspaceGridMenu: Equatable {
     static var renameTitle: String { String(localized: "mobile.workspaceGridMenu.rename", defaultValue: "Rename…", bundle: .module) }
     static var renameSpoken: String { String(localized: "mobile.workspaceGridMenu.rename.spoken", defaultValue: "Rename Workspace", bundle: .module) }
     static var appearanceTitle: String { String(localized: "mobile.workspaceGridMenu.appearance", defaultValue: "Appearance", bundle: .module) }
-    static var colorTitle: String { String(localized: "mobile.workspaceGridMenu.color", defaultValue: "Color", bundle: .module) }
     static var resetColorTitle: String { String(localized: "mobile.workspaceGridMenu.resetColor", defaultValue: "Reset Color", bundle: .module) }
     static var iconTitle: String { String(localized: "mobile.workspaceGridMenu.icon", defaultValue: "Set Icon…", bundle: .module) }
-    static var removeIconTitle: String { String(localized: "mobile.workspaceGridMenu.removeIcon", defaultValue: "Remove Icon", bundle: .module) }
     static func pinTitle(pinned: Bool) -> String {
         pinned ? String(localized: "mobile.workspaceGridMenu.unpin", defaultValue: "Unpin", bundle: .module)
             : String(localized: "mobile.workspaceGridMenu.pin", defaultValue: "Pin", bundle: .module)
@@ -217,22 +213,18 @@ struct WorkspaceGridMenu: Equatable {
     private static func workspaceRows(_ facts: Facts) -> [Row] {
         var rows = [Row(id: "workspace.rename", title: renameTitle, spoken: renameSpoken, systemImage: WorkspaceActionCopy.renameSymbol, action: .rename)]
         if facts.canArrange {
-            // The Workspaces row's Appearance folder: the palette (the current color checked) and
-            // Reset Color; Set Icon… and Remove Icon.
+            // The Workspaces row's Appearance folder, one level deep: the palette (the current
+            // color checked, the others their swatch), Reset Color, then Set Icon… (the picker has
+            // Remove Icon).
             let colors = WorkspaceColor.allCases.map { color in
                 facts.color == color
                     ? Row(id: "workspace.color.\(color.rawValue)", title: color.title, systemImage: "checkmark", action: .setColor(color))
                     : Row(id: "workspace.color.\(color.rawValue)", title: color.title, systemImage: "circle.fill", swatch: color, action: .setColor(color))
             }
-            var color = [Row(id: "workspace.color", title: colorTitle, systemImage: "paintpalette", children: [colors])]
-            if facts.hasColor {
-                color.append(Row(id: "workspace.color.reset", title: resetColorTitle, systemImage: "circle.slash", action: .setColor(nil)))
-            }
-            var icon = [Row(id: "workspace.icon", title: iconTitle, systemImage: "app.badge", action: .chooseIcon)]
-            if facts.hasIcon {
-                icon.append(Row(id: "workspace.icon.remove", title: removeIconTitle, systemImage: "minus.circle", action: .removeIcon))
-            }
-            rows.append(Row(id: "workspace.appearance", title: appearanceTitle, systemImage: "paintbrush", children: [color, icon]))
+            let reset = facts.hasColor ? [Row(id: "workspace.color.reset", title: resetColorTitle, systemImage: "circle.slash", action: .setColor(nil))] : []
+            let icon = [Row(id: "workspace.icon", title: iconTitle, systemImage: "app.badge", action: .chooseIcon)]
+            rows.append(Row(id: "workspace.appearance", title: appearanceTitle, systemImage: "paintbrush",
+                            children: [colors, reset, icon].filter { !$0.isEmpty }))
             rows.append(Row(id: "workspace.pin", title: pinTitle(pinned: facts.isPinned), spoken: pinSpoken(pinned: facts.isPinned),
                             systemImage: WorkspaceActionCopy.pinSymbol(pinned: facts.isPinned), action: .setPinned(!facts.isPinned)))
             rows.append(Row(id: "workspace.unread", title: unreadTitle(unread: facts.hasUnread), spoken: unreadSpoken(unread: facts.hasUnread),
