@@ -4426,9 +4426,7 @@ jobs:
       CMUX_TUI_TREE_KEY: ${{ inputs.same_tree_sha == '' && needs.path_route.outputs.tree_fetch_key || '' }}
       # Why: note-245
       CMUX_NEXT_FOLD_GENERATED: ${{ needs.path_route.outputs.generated_host == 'daemon-test' }}
-      # The test targets this job's suites live in (tests/test_cmux_next_daemon_test_products.py). Swift Build links one
-      # statically linked .xctest per test target, so `swift build --build-tests` built every target's bundle and filled
-      # the runner's disk for the 3 bundles the suites run.
+      # Why: docs/ci/cmux-next-workflow-notes/2026-12-18-daemon-test-products.md
       CMUX_NEXT_DAEMON_TEST_PRODUCTS: CmuxNextDaemonTests CmuxNextMobileTests CmuxNextAppTests
     steps:
       # Why: note-246
