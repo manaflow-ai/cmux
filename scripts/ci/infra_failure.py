@@ -124,6 +124,8 @@ CODE = (
     pattern("rust-error", r"^error(?:\[[\w:]+\])?: .*\n\s*--> \S+:\d+:\d+|^error: aborting due to", ""),
     pattern("compile-error", r"\S+\.(?:swift|m|mm|c|h|cc|cpp|ts|tsx|js|mjs|py|rs|zig|go):\d+:\d+: error: ", ""),
     pattern("swift-test", r"^✘ (?:Test|Suite) .+ (?:recorded an issue|failed after)|\.swift:\d+: error: -\[", ""),
+    pattern("simulator-test", r"^iOS simulator test cases: Failed [1-9]\d*,"
+            r"|^FAILED: CmuxMobileKit-Package / \S+ / \S+ / \S+", ""),
     pattern("rust-test", r"^test .+ \.\.\. FAILED$|^failures:$|panicked at ", ""),
     pattern("python-test", r"^(?:FAIL|ERROR): test\w* \(|^AssertionError|^FAILED \S+::", ""),
     pattern("js-test", r"^\(fail\) |^ FAIL |✗ .+ failed|Tests? Files? +\d+ failed|AssertionError", ""),
