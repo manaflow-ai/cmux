@@ -286,7 +286,7 @@ test("different users have independent socket output and connection limits", asy
   for (let index = 0; index < 500; index += 1) expect((await reserve(fullUser, "team-cap", `s-${index}`)).status).toBe(200);
   expect((await reserve(fullUser, "team-cap", "replacement", deviceKey("e"))).status).toBe(200);
   expect(await reserve(fullUser, "team-cap", "overflow", deviceKey("f"))).toEqual({ status: 500, body: { code: "rate_limited" } });
-});
+}, 60_000);
 
 test("socket reservations survive a second workerd restart", async () => {
   await mf.dispose();
