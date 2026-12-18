@@ -191,6 +191,7 @@ class Run:
             self.env["HOME"] = os.path.join(self.scratch, "home")
             self.env["TMPDIR"] = os.path.join(self.scratch, "tmp") + "/"
             self.env["CMUX_NEXT_CONFIG_FILE"] = os.path.join(self.scratch, "cmux.json")
+            self.sock_dir = os.path.dirname(self.sock)
         else:
             self.pid, self.sock = self.relaunch(["--chat-open-trace-launch"] if trace_launch else [])
         self.app = bm.App(self.app_path, self.sock)
@@ -208,12 +209,11 @@ class Run:
         with open(os.path.join(self.scratch, "app.log"), "a") as log:
             subprocess.Popen([binary, *args], env=full, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
                              start_new_session=True)
-        home = full["HOME"]
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             pid = next((p for p, _, cmd in bm.process_table() if bm.is_binary(cmd, binary)), None)
-            path = bm.control_socket(self.app_path, pid, [os.path.join(home, ".local", "state", "cmux"), "/tmp",
-                                                          full["TMPDIR"]]) if pid else None
+            # The first launch's socket folder (bench_memory.launch found it), then the temp folders.
+            path = bm.control_socket(self.app_path, pid, [self.sock_dir, "/tmp", full["TMPDIR"]]) if pid else None
             if path:
                 return pid, path
             time.sleep(0.5)  # test script: waiting for the relaunched app's socket
