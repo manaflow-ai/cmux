@@ -19,6 +19,7 @@
 //! | `vmk` | optional: `owner` when the person owns the machine, else `team` or absent |
 //! | `chats` | optional: the acpmux sessions a teammate may reach, 1 to [`MAX_GRANT_CHATS`] names |
 //! | `name` | optional: the person's display name, 1 to [`MAX_NAME_CHARS`] printable characters |
+//! | `install_authorization` | optional: an opaque handle for checking the Mac install's authorization |
 //!
 //! `vmk` follows the link token's convention ([`VmKind`]): absent never means
 //! owner, and an explicit `null` or another value is malformed. Only an
@@ -64,6 +65,12 @@ use crate::token::{TokenRefusal, TokenRefused, VmKind};
 /// The JWS `typ` of a carrier grant.
 pub const GRANT_TYP: &str = "cmux-carrier+jwt";
 
+/// A Cloud host that can refresh install authorization for live carrier sessions.
+pub const INSTALL_AUTHORIZATION_CAPABILITY: &str = "carrier-install-authorization-v1";
+
+/// Maximum number of install handles in a Cloud authorization check.
+pub const MAX_INSTALL_AUTHORIZATIONS: usize = 32;
+
 /// The longest a grant may live (`exp - iat`), in seconds.
 pub const MAX_GRANT_LIFETIME_SECS: u64 = 300;
 
@@ -91,6 +98,14 @@ pub const MAX_PRESENTATIONS: u8 = 4;
 
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
+/// The platform and host accept the same bounded compact handle representation.
+pub fn valid_install_authorization(handle: &str) -> bool {
+    (1..=1024).contains(&handle.len())
+        && handle
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
 /// A grant that passed every check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CarrierGrant {
@@ -108,12 +123,29 @@ pub struct CarrierGrant {
     pub chats: Option<Vec<String>>,
     /// `name` as signed: the person's display name, if the grant has one.
     pub name: Option<String>,
+    /// The signed handle for the install that opened this session, if present.
+    pub install_authorization: Option<InstallAuthorization>,
+}
+
+/// The signed grant's opaque install authorization handle. Keep it out of logs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct InstallAuthorization(String);
+
+impl std::fmt::Debug for InstallAuthorization {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("<redacted>")
+    }
 }
 
 impl CarrierGrant {
     /// Whether the grant marks the person as the machine's owner.
     pub fn owner(&self) -> bool {
         self.vm_kind == Some(VmKind::Owner)
+    }
+
+    /// The handle to use for a control-plane authorization check.
+    pub fn install_authorization(&self) -> Option<&str> {
+        self.install_authorization.as_ref().map(|authorization| authorization.0.as_str())
     }
 }
 
@@ -135,6 +167,8 @@ struct Claims {
     chats: Option<Vec<String>>,
     #[serde(default, deserialize_with = "present")]
     name: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    install_authorization: Option<String>,
 }
 
 /// A missing `vmk` is `None`; a present one must be a signed role (an
@@ -322,6 +356,12 @@ impl CarrierGrantVerifier {
                 "chats",
             ),
             (c.name.as_deref().is_some_and(|value| !display_name(value)), "name"),
+            (
+                c.install_authorization
+                    .as_deref()
+                    .is_some_and(|handle| !valid_install_authorization(handle)),
+                "install_authorization",
+            ),
         ];
         if let Some(reason) = checks.iter().find_map(|(failed, reason)| failed.then_some(*reason)) {
             return Err(no(Invalid, reason));
@@ -346,6 +386,7 @@ impl CarrierGrantVerifier {
             vm_kind: c.vmk,
             chats: c.chats,
             name: c.name,
+            install_authorization: c.install_authorization.map(InstallAuthorization),
         };
         if !accept(&grant) {
             return Err(no(Invalid, "no_known_service"));

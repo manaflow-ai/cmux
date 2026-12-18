@@ -81,6 +81,7 @@ fn grant_claims(noise_key: &[u8; 32], jti: u8) -> Value {
 
 struct Daemon {
     auth: Arc<AuthDatabase>,
+    daemon: Arc<RemoteDaemon>,
     server: DirectWebSocketServer,
     accepted: mpsc::Receiver<Arc<ServerConnection>>,
     _state: tempfile::TempDir,
@@ -95,14 +96,14 @@ async fn daemon(verifier: Option<CarrierGrantVerifier>) -> Daemon {
     }
     let (daemon, accepted) = RemoteDaemon::new(auth.clone(), SessionLimits::default());
     let server = serve_direct_websocket_with_options(
-        daemon,
+        daemon.clone(),
         "127.0.0.1:0".parse().unwrap(),
         65_535,
         DirectWebSocketOptions::default(),
     )
     .await
     .unwrap();
-    Daemon { auth, server, accepted, _state: state }
+    Daemon { auth, daemon, server, accepted, _state: state }
 }
 
 fn verifier(signer: &Signer, now: &Arc<AtomicU64>) -> CarrierGrantVerifier {
@@ -220,6 +221,64 @@ async fn a_valid_grant_admits_and_the_session_outlives_its_expiry() {
         .expect_err("a spent grant opened a second session");
 
     client.close().await.unwrap();
+    daemon.server.shutdown().await.unwrap();
+}
+
+/// A denied install authorization closes its live client link while a second install stays connected.
+#[tokio::test]
+async fn revoked_install_closes_only_its_live_carrier_session() {
+    let signer = Signer::generate();
+    let now = Arc::new(AtomicU64::new(NOW));
+    let mut daemon = daemon(Some(verifier(&signer, &now))).await;
+    let mut links = Vec::new();
+    for (id, handle) in [(41, "install.active"), (42, "install.revoked")] {
+        let identity = StaticIdentity::generate().unwrap();
+        let mut claims = grant_claims(&identity.public_key(), id);
+        claims["install_authorization"] = json!(handle);
+        let token = signer.sign(GRANT_TYP, &claims);
+        let client = dial(&daemon, identity, token, SessionId([id; 16])).await.unwrap();
+        let server =
+            tokio::time::timeout(CONNECT_TIMEOUT, daemon.accepted.recv()).await.unwrap().unwrap();
+        client
+            .send(Lane::Interactive, 1, Bytes::from_static(b"open"), FrameFlags::empty())
+            .await
+            .unwrap();
+        let frame = tokio::time::timeout(CONNECT_TIMEOUT, server.receive())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame.payload, b"open".as_slice());
+        links.push((client, server));
+    }
+
+    let mut revoked_state = links[1].0.subscribe_state();
+    assert_eq!(*revoked_state.borrow(), ConnectionState::Connected);
+    tokio::select! {
+        observed = tokio::time::timeout(
+            CONNECT_TIMEOUT,
+            revoked_state.wait_for(|state| *state != ConnectionState::Connected),
+        ) => {
+            let _state = observed.expect("the revoked client's link stayed open").unwrap();
+        }
+        () = cmux_remote::carrier_authorization::watch(&daemon.daemon, async |handles| {
+            assert_eq!(handles, ["install.active", "install.revoked"]);
+            Some(vec![true, false])
+        }) => panic!("the authorization watcher exited"),
+    }
+    assert_eq!(daemon.daemon.connections().await.len(), 1);
+    let (active_client, active_server) = &links[0];
+    active_client
+        .send(Lane::Interactive, 2, Bytes::from_static(b"still open"), FrameFlags::empty())
+        .await
+        .unwrap();
+    let frame = tokio::time::timeout(CONNECT_TIMEOUT, active_server.receive())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(frame.payload, b"still open".as_slice());
+    active_client.close().await.unwrap();
     daemon.server.shutdown().await.unwrap();
 }
 

@@ -837,6 +837,14 @@ impl<H: Http> CloudClient<H> {
         super::carrier_ticket::reply_for(&answer)
     }
 
+    /// Refresh active carrier authorization as this bound machine.
+    pub(super) fn carrier_authorization(&mut self, handles: &[String], now_wall_ms: u64) -> Value {
+        let path = format!("/v1/cloud/machines/{}/carrier-authorization", self.bound.machine);
+        let answer =
+            self.post_with_token(&path, &json!({ "authorizations": handles }), now_wall_ms);
+        super::carrier_authorization::reply_for(&answer, handles.len())
+    }
+
     /// One apps route as this machine's `vm` install (`apps_call.rs`, checked before it gets
     /// here): the platform's status and body, with the machine the install speaks for.
     pub fn apps_call(&mut self, call: &super::apps_call::AppsCall, now_wall_ms: u64) -> Value {

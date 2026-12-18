@@ -13,6 +13,7 @@ pub(crate) fn grant(vm_kind: Option<VmKind>, chats: Option<&[&str]>) -> CarrierG
         vm_kind,
         chats: chats.map(|chats| chats.iter().map(|chat| (*chat).to_owned()).collect()),
         name: None,
+        install_authorization: None,
     }
 }
 
