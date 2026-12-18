@@ -108,7 +108,8 @@ jobs:
             curl --fail --silent --show-error --retry 2 \
               -H "Authorization: Bearer $VERCEL_TOKEN" \
               "https://api.vercel.com/v1/projects/$project_id/env/$env_id?teamId=$VERCEL_ORG_ID" \
-              > "$apns_detail_dir/$env_id.json" || rm -f "$apns_detail_dir/$env_id.json"
+              -o "$apns_detail_dir/$env_id.json" \
+              -w '%{http_code}' > "$apns_detail_dir/$env_id.status" || true
           done < "$apns_detail_ids"
           node - "$env_json" "$vercel_env_file" "$RUNNER_TEMP" "$apns_detail_dir" <<'NODE'
           const fs = require('fs')
@@ -117,13 +118,24 @@ jobs:
           const dotenv = fs.readFileSync(process.argv[3], 'utf8')
           const detailDir = process.argv[5]
           const detailValues = new Map()
+          const detailMetadata = []
           for (const env of apiEnvs) {
             if (typeof env.id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(env.id)) continue
             try {
               const detail = JSON.parse(fs.readFileSync(path.join(detailDir, `${env.id}.json`), 'utf8'))
               if (typeof detail.value === 'string') detailValues.set(env.id, detail.value)
-            } catch {}
+              detailMetadata.push({
+                key: env.key,
+                status: fs.readFileSync(path.join(detailDir, `${env.id}.status`), 'utf8').trim(),
+                keys: Object.keys(detail).sort(),
+                valueLength: typeof detail.value === 'string' ? detail.value.length : null,
+                valueIsRedacted: typeof detail.value === 'string' && /^\[REDACTED\]$/i.test(detail.value.trim())
+              })
+            } catch {
+              detailMetadata.push({ key: env.key, status: 'unavailable' })
+            }
           }
+          console.log(JSON.stringify({ apnsDetailMetadata: detailMetadata }))
           const pulled = {}
           const lines = dotenv.split(/\r?\n/)
           for (let index = 0; index < lines.length; index += 1) {
