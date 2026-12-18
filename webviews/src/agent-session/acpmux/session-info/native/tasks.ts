@@ -340,7 +340,11 @@ const phaseMark = (state: WorkflowAgent["state"]): NativeInfoTone =>
         : "muted";
 
 /// One line of a workflow's end: the first non-empty line of its error (or what it said).
-const firstLine = (text: string | undefined) => text?.split("\n").find((line) => line.trim())?.trim();
+const firstLine = (text: string | undefined) =>
+  text
+    ?.split("\n")
+    .find((line) => line.trim())
+    ?.trim();
 
 /// The workflows' rows. A running one: its title, counts and time on one row, its description only
 /// where it says more than the title, then every phase in source order (including pending ones) and an
