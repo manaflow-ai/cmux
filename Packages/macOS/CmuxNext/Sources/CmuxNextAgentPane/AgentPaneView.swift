@@ -468,7 +468,7 @@ public final class AgentPaneView: NSView {
             guard let window = self?.window else { return }
             CmuxToastCenter.shared.show(toast, in: window)
         }
-        installHostGlass()
+        installHostGlass(); model.onNewTabChange = { [weak self] in self?.topBar.handleNewTabChange() }
     }
 
     private func applyIconFamily() {
@@ -779,8 +779,8 @@ public final class AgentPaneView: NSView {
         deliver([.focusLocation], scripts: ["window.dispatchEvent(new Event('acpmux-focus-location'))"])
     }
 
-    /// The page's surface for overrides (R55): new tab page until a chat starts.
-    var surfaceKind: SurfaceKind { model.newTab != nil ? .newTabPage : .agentPane }
+    /// The page's surface for overrides (R55): new tab page while its New Tab view is shown, else agent pane.
+    var surfaceKind: SurfaceKind { topBar.drawsNewTab ? .newTabPage : .agentPane }
 
     /// Pushes ``shortcuts`` to the page.
     func applyShortcuts() {
