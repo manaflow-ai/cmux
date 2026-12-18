@@ -155,7 +155,7 @@ export interface TurnActionsDeps {
   nextStepKey: (fire: () => void) => () => void;
   asker: string | undefined;
   /// Only the fields the memo's deps array names.
-  snapshot: Pick<AcpmuxSnapshot, "sessionId" | "commands"> & {
+  snapshot: Pick<AcpmuxSnapshot, "sessionId" | "commands" | "forkPending"> & {
     summary?: Pick<Summary, "hostKind" | "cwd" | "harness" | "model" | "backgroundsWork">;
   };
   subagentRelayChat: string | undefined;
@@ -494,6 +494,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
       promptTurns: stablePromptSeqs,
     }),
     forkSeq,
+    forkPending: Boolean(snapshot.forkPending),
     // No client yet (a reload, a reconnect) is a read to try again, never "acpmux has no such image".
     promptImage: (id: string) => directClient.current?.promptImage(id) ?? Promise.reject(new Error("no_client")),
     ...(stableEditSeqs.size > 0 && {
