@@ -978,7 +978,7 @@ def sampler_start(pid, seconds, path):
                                  text=True, errors="replace")
     except OSError as error:
         return None, f"the sampler did not start: {error!r}", False
-    first = child.stdout.readline() if (_readable([child.stdout], SAMPLE_START_S), [], [])[0] else None
+    first = child.stdout.readline() if _readable([child.stdout], SAMPLE_START_S) else None
     return child, first, child.poll() is None
 
 

@@ -1254,6 +1254,33 @@ class LaneRunnerTests(unittest.TestCase):
         self.assertEqual(log[:2], [log[0], "end test_serial"], log)
         self.assertTrue(log[0].startswith("start test_serial"), log)
 
+    def test_past_the_budget_no_test_starts_and_the_rest_are_named_not_failed(self) -> None:
+        # python-tests-reading-changes on the base: a wide selection ran past its step's 900 s with no verdict
+        # (base linux run 46582641561). With --budget the lane ends with the verdict of what ran.
+        names = ["test_par_a", "test_par_b", "test_par_c"]
+        registry = "version = 1\n" + "".join(self.entry(name, "lane-a") for name in names)
+        clock = [1000.0]
+        timeouts = []
+
+        def fake_run_one(path, env, log_path, timeout):
+            timeouts.append(timeout)
+            clock[0] += 200.0
+            return runner.Result(path, 0, 200.0, "")
+
+        with mock.patch.object(runner.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(runner, "run_one", fake_run_one):
+            code, _, output = self.run_lane(registry, names, "--lane", "lane-a", "--jobs", "1",
+                                            "--budget", "300", "--timeout", "900", peers=0)
+        self.assertEqual(code, 0, output)
+        # The first starts with 300 s left (timeout 360: the grace), the second with 100 s (160), the third not.
+        self.assertEqual(timeouts, [360.0, 160.0])
+        self.assertIn("1 of 3 tests not run: past the 300 s budget", output)
+        self.assertIn("not run (past the budget): tests/test_par_c.py", output)
+        self.assertNotIn("FAILED", output)
+        result = subprocess.run([sys.executable, str(RUNNER), "--lane", "linux-guard", "--list", "--budget=0"],
+                                cwd=ROOT, capture_output=True, text=True)
+        self.assertIn("--budget must be a positive finite number", result.stderr)
+
     def test_a_failure_reports_every_failing_test_after_running_all(self) -> None:
         names = ["test_par_fail", "test_par_ok", "test_par_other_fail"]
         registry = "version = 1\n" + "".join(self.entry(name, "lane-a") for name in names)
