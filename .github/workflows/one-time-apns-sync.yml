@@ -4,6 +4,12 @@ name: One-time production APNs credential sync
 # cmux.com Vercel deployment into the cmux-next mobile Worker. No credential is
 # written to logs or artifacts. Remove this workflow after verification.
 on:
+  # GitHub must register a dispatch-only workflow on the branch before
+  # `gh workflow run` can address it. This push trigger is limited to the
+  # workflow file itself and the job below skips push events.
+  push:
+    paths:
+      - .github/workflows/one-time-apns-sync.yml
   workflow_dispatch:
     inputs:
       confirm:
@@ -20,7 +26,7 @@ env:
 
 jobs:
   sync:
-    if: github.ref == 'refs/heads/feat-cmux-next' && inputs.confirm == 'sync-production-apns'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && inputs.confirm == 'sync-production-apns'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: cmux-next-production
