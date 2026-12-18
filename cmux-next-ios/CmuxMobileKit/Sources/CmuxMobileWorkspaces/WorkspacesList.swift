@@ -1288,7 +1288,8 @@ public struct WorkspacesList: View {
         }
     }
 
-    func toolbarHost() -> some View {
+    /// The toolbar's values, read from the store (each Mac update re-reads them).
+    func toolbarModel() -> WorkspacesToolbar.Model {
         let target = target
         let macs = macs
         let entries = macs.count > 1 ? macText.entries(MacFilterMemo.Input(macs: macs, accountMacs: accountMacs, connection: store.macConnection,
@@ -1307,7 +1308,7 @@ public struct WorkspacesList: View {
             agentDestinations: NewAgentChatDestination.all(creator),
             browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false
         )
-        return WorkspacesToolbar(model: model, host: self).equatable()
+        return model
     }
 
     /// On for the chosen scope; turning one on chooses it (turning the chosen one off does nothing).
@@ -1359,13 +1360,59 @@ struct WorkspacesRefreshWatch: View {
     }
 }
 
-/// The toolbar's model (its New Workspace menu lists recent folders by the Mac's activity): its
-/// own view, so reading the workspaces for it does not re-run the page.
+/// The toolbar, kept apart from the workspaces it is worked out from. Its New Workspace menu lists
+/// the Mac's recent folders, ordered by activity, which agents at work move several times a second.
+/// A toolbar that read them re-ran each time, and SwiftUI re-hosts bar items on every run without
+/// asking their `Equatable` views, so the menu was rebuilt, and re-laid out while it was open (Aziz,
+/// 2026-12-17: Open Recent "looks like it's being cut in half momentarily with one half sliding
+/// up"). `WorkspacesToolbarReader` reads them instead and hands the toolbar a new model only when
+/// more than that order changed (`WorkspacesToolbar.Model.sameMenu`): the menu keeps the order it
+/// was built with until a folder comes or goes. A plain tap still reads the newest folder at the tap.
 struct WorkspacesToolbarHost: View {
     let host: WorkspacesList
+    @State private var shown = ShownWorkspacesToolbar()
 
-    var body: some View { host.toolbarHost() }
+    var body: some View {
+        #if DEBUG
+        let _ = NewWorkspaceMenuProbe.layers["toolbarHost", default: 0] += 1
+        #endif
+        WorkspacesToolbarReader(host: host, shown: shown)
+            // Until the reader's first change lands, the model read here (this run only).
+            .background { WorkspacesToolbar(model: shown.model ?? host.toolbarModel(), host: host) }
+    }
 }
+
+/// The model the toolbar shows (`WorkspacesToolbarHost`).
+@MainActor @Observable final class ShownWorkspacesToolbar {
+    var model: WorkspacesToolbar.Model?
+}
+
+/// Reads the toolbar's model on each Mac update and passes on only a change the menu shows.
+struct WorkspacesToolbarReader: View {
+    let host: WorkspacesList
+    let shown: ShownWorkspacesToolbar
+
+    var body: some View {
+        #if DEBUG
+        let _ = NewWorkspaceMenuProbe.layers["reader", default: 0] += 1
+        #endif
+        let shown = shown
+        Color.clear
+            .accessibilityHidden(true)
+            .onChange(of: host.toolbarModel(), initial: true) { _, model in
+                if shown.model.map({ !$0.sameMenu(as: model) }) ?? true { shown.model = model }
+            }
+    }
+}
+
+#if DEBUG
+/// How many times the New Workspace menu's content was built (`OpenRecentMenuStableTests`).
+@MainActor enum NewWorkspaceMenuProbe {
+    static var builds = 0
+    /// Body runs of the layers above the menu, by name, to find the one a publish re-runs.
+    static var layers: [String: Int] = [:]
+}
+#endif
 
 /// A row's inputs as plain values: SwiftUI compares them and skips the row
 /// (its body, menu and accessibility actions) when none changed, so an update
@@ -1477,14 +1524,29 @@ struct WorkspacesToolbar: View, Equatable {
         var agentDestinations: [NewAgentChatDestination] = []
         /// Browse Folders… on the target Mac (`MacFolderBrowsing.offersBrowsing`).
         var browsesFolders = false
+
+        /// Equal but for the order of the target Mac's folders and the folder a plain tap would use
+        /// (both follow the Mac's activity, which agents at work move several times a second).
+        nonisolated func sameMenu(as other: Model) -> Bool {
+            guard Set(recents) == Set(other.recents), recents.count == other.recents.count, tap?.start == other.tap?.start,
+                  agentDestinations.map(\.menuKey) == other.agentDestinations.map(\.menuKey) else { return false }
+            var mine = self
+            (mine.recents, mine.tap, mine.agentDestinations) = (other.recents, other.tap, other.agentDestinations)
+            return mine == other
+        }
     }
 
     let model: Model
     let host: WorkspacesList
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.model == b.model }
+    /// Equal when only the order of the target Mac's folders moved (agents at work): the bar items,
+    /// New Workspace's menu with them, are not re-hosted for it (`NewWorkspaceButton.==`).
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.model.sameMenu(as: b.model) }
 
     var body: some View {
+        #if DEBUG
+        let _ = NewWorkspaceMenuProbe.layers["toolbar", default: 0] += 1
+        #endif
         let model = model
         let host = host
         Color.clear
@@ -2331,6 +2393,12 @@ struct NewAgentChatDestination: Equatable, Identifiable {
     var mac: MacDevice
     var folders: [String]
     var id: String { mac.id }
+    /// The Mac and its folders, in any order (`WorkspacesToolbar.Model.sameMenu`).
+    var menuKey: MenuKey { MenuKey(mac: mac, folders: Set(folders)) }
+    struct MenuKey: Equatable {
+        var mac: MacDevice
+        var folders: Set<String>
+    }
 
     /// Every Mac the phone can create on whose agents are set up, with at least one folder.
     @MainActor
@@ -2439,6 +2507,9 @@ struct NewWorkspaceButton: View, Equatable {
     /// Task… is not here: it is the floating button above the tab bar (`NewTaskFloatingButton`).
     /// Each folder list appears once, inside a submenu, not as a page of rows.
     @ViewBuilder private var menu: some View {
+        #if DEBUG
+        let _ = NewWorkspaceMenuProbe.builds += 1
+        #endif
         if let mac = target, let options {
             // 1. Start something new: an agent chat, a terminal, a browser.
             if macs.count > 1 || !showsMacPicker {
