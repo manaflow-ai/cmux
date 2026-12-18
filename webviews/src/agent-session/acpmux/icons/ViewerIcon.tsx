@@ -3,7 +3,7 @@ import { renderIconSvg } from "./IconSvg";
 import type { IconLayer } from "./types";
 import { VIEWER_ICONS, type ViewerIconName } from "./viewerIcons";
 
-/// Renders one of the 7 registry icons used by viewer overlays through the shared `renderIconSvg`
+/// Renders one of the registry icons used by viewer overlays through the shared `renderIconSvg`
 /// helper without pulling the full 462 kB `cmuxIcons.json` catalog into viewer bundles.
 export function ViewerIcon({
   name,

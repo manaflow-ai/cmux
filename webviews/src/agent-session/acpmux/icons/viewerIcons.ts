@@ -63,6 +63,22 @@ export const VIEWER_ICONS = {
       },
     ],
   },
+  "action.add": {
+    line: [
+      {
+        d: "M12 5L12 19M5 12L19 12",
+        op: "stroke",
+        w: 1.5,
+      },
+    ],
+    solid: [
+      {
+        d: "M12 5L12 19M5 12L19 12",
+        op: "stroke",
+        w: 2.0,
+      },
+    ],
+  },
   "composer.attach": {
     line: [
       {

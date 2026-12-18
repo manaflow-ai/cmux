@@ -9,6 +9,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, memo,
 import { createPortal } from "react-dom";
 import { Button } from "../ui/Button";
 import { Tooltip } from "../ui/Tooltip";
+import { Menu, MenuButton, MenuItem, MenuPopup } from "../ui/Menu";
 import { Surface } from "../ui/surface/Surface";
 import { focusRoute } from "../ui/focusRoute";
 import { ViewerIcon as Icon } from "../agent-session/acpmux/icons/ViewerIcon";
@@ -96,6 +97,9 @@ export type AnnotationOverlayStore<A extends OverlayAnnotation, C extends Overla
   closed?(): void;
   /** Reads `files` onto annotation `id`'s comment; the note to show when some were refused. */
   attach?(id: string, files: File[]): Promise<string | undefined>;
+  /** The attach button's look: "plus", as the composer's + (the default); "clip", a paperclip; "menu",
+   *  a + that opens a short list of what to attach. */
+  attachStyle?: "plus" | "clip" | "menu";
   /** Takes file `attachmentId` off annotation `id`'s comment. */
   detach?(id: string, attachmentId: string): void;
 };
@@ -113,6 +117,9 @@ export type AnnotationLabels = {
   save: string;
   /** The editor's attach button (a store with `attach`). */
   attach?: string;
+  /** The attach menu's rows (`attachStyle` "menu"): any file, or a picture or video. */
+  attachFile?: string;
+  attachMedia?: string;
   /** A file chip's ×. */
   removeAttachment?(name: string): string;
   /** A chip standing for a file still being read. */
@@ -814,6 +821,14 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   };
   const attachRef = useRef(attach);
   attachRef.current = attach;
+  // The chooser opens for any file, or (the menu's second row) pictures and videos only.
+  const pick = (accept?: string) => {
+    const input = chooser.current;
+    if (!input) return;
+    if (accept) input.accept = accept;
+    else input.removeAttribute("accept");
+    input.click();
+  };
   // A file drag over the editor is its own: the composer's drop overlay (document listeners) never
   // sees it, so a drop here never lands in the prompt too.
   useEffect(() => {
@@ -1075,9 +1090,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
             }
           }}
         />
-        {mode === "create" && attaches ? (
-          <AttachButton label={labels.attach} onPick={() => chooser.current?.click()} />
-        ) : null}
+        {mode === "create" && attaches ? <AttachButton labels={labels} look={store.attachStyle} onPick={pick} /> : null}
         {mode === "create" ? (
           <Button
             bare
@@ -1113,7 +1126,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
           >
             <Icon name="action.delete" size={16} />
           </Button>
-          {attaches ? <AttachButton label={labels.attach} onPick={() => chooser.current?.click()} /> : null}
+          {attaches ? <AttachButton labels={labels} look={store.attachStyle} onPick={pick} /> : null}
           <span className="cv-annotation-editor__spacer" />
           <Button
             bare
@@ -1148,19 +1161,44 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   );
 }
 
-/** The editor's attach button: the composer's attach glyph, a quiet 28 px disc. */
-function AttachButton({ label, onPick }: { label?: string; onPick: () => void }) {
+/** The editor's attach button, a quiet 28 px disc. Its glyph follows the composer's + (Leo, 2026-12-16,
+ *  in the response-annotation box: "i also feel like maybe this should be a + instead of a paperclip
+ *  maybe... idk tho!"); the paperclip and a + with a short menu stay as looks for the gallery. */
+function AttachButton({
+  labels,
+  look = "plus",
+  onPick,
+}: {
+  labels: AnnotationLabels;
+  look?: "plus" | "clip" | "menu";
+  onPick: (accept?: string) => void;
+}) {
+  const glyph = <Icon name={look === "clip" ? "composer.attach" : "action.add"} size={16} />;
+  if (look !== "menu")
+    return (
+      <Button
+        bare
+        className="cv-annotation-editor__attach"
+        aria-label={labels.attach}
+        title={labels.attach}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => onPick()}
+      >
+        {glyph}
+      </Button>
+    );
   return (
-    <Button
-      bare
-      className="cv-annotation-editor__attach"
-      aria-label={label}
-      title={label}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={onPick}
-    >
-      <Icon name="composer.attach" size={16} />
-    </Button>
+    <Menu>
+      <MenuButton className="cv-annotation-editor__attach" label={labels.attach ?? ""} title={labels.attach}>
+        {glyph}
+      </MenuButton>
+      <MenuPopup side="bottom" align="end" className="cv-annotation-attach-menu">
+        <MenuItem onSelect={() => onPick()}>{labels.attachFile ?? labels.attach}</MenuItem>
+        <MenuItem onSelect={() => onPick("image/*,video/*,.mov,.mp4,.m4v")}>
+          {labels.attachMedia ?? labels.attach}
+        </MenuItem>
+      </MenuPopup>
+    </Menu>
   );
 }
 

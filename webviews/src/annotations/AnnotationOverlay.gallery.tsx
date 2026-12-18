@@ -13,7 +13,13 @@ import {
 } from "./AnnotationOverlay";
 
 type Sample = { id: string; annotation?: string; number?: number; word: string };
-type Props = { editing?: "create" | "edit"; comment?: string; scroll?: boolean; above?: boolean };
+type Props = {
+  editing?: "create" | "edit";
+  comment?: string;
+  scroll?: boolean;
+  above?: boolean;
+  attach?: "plus" | "clip" | "menu";
+};
 
 const LABELS: AnnotationLabels = {
   addToChat: "Add to chat",
@@ -26,6 +32,9 @@ const LABELS: AnnotationLabels = {
   delete: "Delete",
   cancel: "Cancel",
   save: "Save",
+  attach: "Attach",
+  attachFile: "Attach file",
+  attachMedia: "Attach picture or video",
 };
 
 // Replies above the annotated one, so a scrolling variant has content to scroll through.
@@ -37,7 +46,7 @@ const EARLIER = [
 const TEXT =
   "Retry uploads three times, then give up and show the error. The client reads the limit from its config, so a slow network can raise it without a new build.";
 
-function OverlayStage({ editing, comment, scroll, above }: Props) {
+function OverlayStage({ editing, comment, scroll, above, attach }: Props) {
   const root = useRef<HTMLParagraphElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [samples, setSamples] = useState<Sample[]>([
@@ -72,6 +81,7 @@ function OverlayStage({ editing, comment, scroll, above }: Props) {
     remove: (id) => setSamples((list) => list.filter((item) => item.id !== id)),
     open: setOpen,
     focus: () => undefined,
+    ...(attach ? { attach: async () => undefined, attachStyle: attach } : {}),
   };
   return (
     <div
@@ -130,6 +140,18 @@ export default componentEntry<Props>({
     "editor-scroll": {
       props: { editing: "create", comment: "Follows the words.", scroll: true },
       note: "The comment editor open in a scrolling reply list: scroll it (the capture sets scrollTop) and the marker and the editor stay on their words.",
+    },
+    "attach-plus": {
+      props: { editing: "create", comment: "Attach a file with +.", attach: "plus" },
+      note: "The attach button as a + (the composer's own glyph): one press opens the file chooser.",
+    },
+    "attach-clip": {
+      props: { editing: "create", comment: "Attach a file with a paperclip.", attach: "clip" },
+      note: "The attach button as the paperclip it was.",
+    },
+    "attach-menu": {
+      props: { editing: "create", comment: "Attach with a + and a menu.", attach: "menu" },
+      note: "A + that opens a short list: any file, or a picture or video.",
     },
     "editor-above": {
       props: { editing: "create", comment: "Take it from config.", above: true },
