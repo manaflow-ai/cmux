@@ -4116,6 +4116,14 @@ body {
     transparent
   );
 }
+/* Expanding a tool call, command, diff, or thought inside the run temporarily lifts the cap
+   (matching `.cv-tool-output[data-preview="all"]`) so an expansion at the bottom is not clipped
+   into the 24px fade mask; once every inner item closes, the compact 224px cap returns in one
+   frame (no animated height/max-height, fold.ts rule 7). */
+.cv-run-scroll[data-has-open-child],
+.cv-run-scroll:has([aria-expanded="true"]:not([aria-haspopup]), .cv-anchored-collapse, details[open]) {
+  max-height: min(70vh, 640px);
+}
 .cv-run-scroll[data-fade-top] {
   --cv-run-fade-top: calc(var(--grid-base) * 6);
 }

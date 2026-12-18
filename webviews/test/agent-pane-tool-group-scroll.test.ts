@@ -173,4 +173,90 @@ await requireBrowserLane("agent-pane-tool-group-scroll.test.ts", async () => {
     expect(Math.abs((await transcript.evaluate((node) => node.scrollTop)) - before)).toBeLessThanOrEqual(1);
     await page.close();
   });
+
+  test("box run: expanding a bottom command temporarily lifts the 224px cap and restores it on collapse", async () => {
+    const port = (vite!.httpServer!.address() as { port: number }).port;
+    const page = await browser!.newPage({ viewport: { width: 1100, height: 800 } });
+    await page.addInitScript(() => localStorage.clear());
+    await page.goto(
+      `http://127.0.0.1:${port}${galleryFrame("agent-pane.transcript", { variant: "tool-run-scrolled-fade" })}`,
+      { waitUntil: "domcontentloaded" },
+    );
+    const box = page.locator(".cv-run-scroll").first();
+    await box.waitFor({ timeout: 30_000 });
+    await page.waitForFunction(
+      () => {
+        const node = document.querySelector<HTMLElement>(".cv-run-scroll");
+        return Boolean(node && node.clientHeight > 200 && node.scrollHeight > node.clientHeight + 40);
+      },
+      undefined,
+      { timeout: 10_000 },
+    );
+    await box.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
+    const collapsed = await box.evaluate((node) => ({
+      height: Math.round(node.getBoundingClientRect().height),
+      hasOpen: node.hasAttribute("data-has-open-child"),
+    }));
+    expect(collapsed.height).toBeLessThanOrEqual(225);
+    expect(collapsed.hasOpen).toBe(false);
+
+    // Click the bottom command inside .cv-run-scroll to expand it.
+    const lastCommand = box.locator("button.cv-command").last();
+    await lastCommand.click();
+    await page.waitForFunction(
+      () => {
+        const node = document.querySelector<HTMLElement>(".cv-run-scroll");
+        return Boolean(node?.hasAttribute("data-has-open-child") && node.getBoundingClientRect().height > 300);
+      },
+      undefined,
+      { timeout: 10_000 },
+    );
+    const expanded = await page.evaluate(() => {
+      const node = document.querySelector<HTMLElement>(".cv-run-scroll")!;
+      const boxRect = node.getBoundingClientRect();
+      const openBtn = node.querySelector<HTMLElement>('button.cv-command[aria-expanded="true"]')!;
+      const body = openBtn.closest<HTMLElement>(".cv-step")!.querySelector<HTMLElement>(".cv-anchored-collapse")!;
+      const bodyRect = body.getBoundingClientRect();
+      const visibleBodyPx = Math.max(
+        0,
+        Math.min(bodyRect.bottom, boxRect.bottom) - Math.max(bodyRect.top, boxRect.top),
+      );
+      return {
+        boxHeight: Math.round(boxRect.height),
+        bodyHeight: Math.round(bodyRect.height),
+        visibleBodyPx: Math.round(visibleBodyPx),
+        clippedBelowPx: Math.max(0, Math.round(bodyRect.bottom - boxRect.bottom)),
+      };
+    });
+    expect(expanded.boxHeight).toBeGreaterThan(224);
+    expect(expanded.bodyHeight).toBeGreaterThan(40);
+    expect(expanded.clippedBelowPx).toBe(0);
+    expect(expanded.visibleBodyPx).toBe(expanded.bodyHeight);
+
+    // Collapsing the command restores the compact 224px cap and keeps its header visible inside the box.
+    await lastCommand.click();
+    await page.waitForFunction(
+      () => {
+        const node = document.querySelector<HTMLElement>(".cv-run-scroll");
+        return Boolean(node && !node.hasAttribute("data-has-open-child") && node.getBoundingClientRect().height <= 225);
+      },
+      undefined,
+      { timeout: 10_000 },
+    );
+    const restored = await page.evaluate(() => {
+      const node = document.querySelector<HTMLElement>(".cv-run-scroll")!;
+      const boxRect = node.getBoundingClientRect();
+      const lastBtn = [...node.querySelectorAll<HTMLElement>("button.cv-command")].at(-1)!;
+      const btnRect = lastBtn.getBoundingClientRect();
+      return {
+        boxHeight: Math.round(boxRect.height),
+        headerVisibleInBox: btnRect.top >= boxRect.top - 1 && btnRect.bottom <= boxRect.bottom + 1,
+      };
+    });
+    expect(restored.boxHeight).toBeLessThanOrEqual(225);
+    expect(restored.headerVisibleInBox).toBe(true);
+    await page.close();
+  });
 });
