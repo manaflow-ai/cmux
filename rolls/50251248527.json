@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50251248527",
+  "recorded_at": "2026-12-18T08:02:40Z",
+  "reason": "cmux-tui eadbab36d75a changes the image's cmux-tui (pinned f27076c6e771)",
+  "dry_run": false,
+  "cmux_tui": "eadbab36d75a8a201ec266ffa1456079ecfa6005",
+  "fixes": [
+    {
+      "sha": "eadbab36d75a8a201ec266ffa1456079ecfa6005",
+      "mergedAt": "2026-12-18T07:17:27Z",
+      "subject": "fix(mcp): restore acpmux_wrap_up tool name in code_mode.rs to fix base compile (#86514)"
+    },
+    {
+      "sha": "0cc488b1ed414372a9758ab5d2bb43a5023a023a",
+      "mergedAt": "2026-12-17T22:34:28-08:00",
+      "subject": "refactor(mcp,acpmux): strip behavioral steers and agent_guidance altogether (#86495)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T08:02:40Z",
+    "snapshot_id": "sh-1b160c7230184003b2d6bcd840a1e907",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50251248527): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "af3810e63c9d846efcb7a5c1c06f911b522a8fc7",
+    "image": "cloud-native-auto-eadbab36-50251248527-1",
+    "revision": "ci-50251248527-1",
+    "at": "2026-12-18T08:02:40Z"
+  },
+  "rolled_back": false
+}
