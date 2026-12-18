@@ -56,6 +56,15 @@ public enum JoystickLook: String, CaseIterable, Sendable {
         }
     }
 
+    /// The dragged thumb carries an arrow just ahead of it (the looks whose lit arrow is on the
+    /// rim, under the thumb at the end of its travel).
+    public var leadsWithArrow: Bool {
+        switch self {
+        case .chevrons, .dpad, .bloom: true
+        case .dot, .dial, .knurl, .stick: false
+        }
+    }
+
     /// How lit a mark at `angle` (radians, 0 = right, clockwise as on screen) is while the drag
     /// points at `direction`: 1 on its own axis, fading to 0 a quarter turn away. Nil direction
     /// (resting or inside the dead zone) lights nothing.

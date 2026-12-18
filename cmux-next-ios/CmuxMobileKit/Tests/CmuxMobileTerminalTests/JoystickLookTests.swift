@@ -31,6 +31,12 @@ import Testing
         #expect(JoystickLook.dot.floatingThumbDiameter == 12)
     }
 
+    /// Only a look with a floating thumb can carry an arrow ahead of it, and today's dot carries none.
+    @Test func leadArrowNeedsAFloatingThumb() {
+        for look in JoystickLook.allCases where look.leadsWithArrow { #expect(look.floatingThumbDiameter != nil) }
+        #expect(!JoystickLook.dot.leadsWithArrow)
+    }
+
     #if os(iOS)
     /// The dial's notch turns the short way: never more than a half turn from up.
     @Test func dialNotchTurnsTheShortWay() {
