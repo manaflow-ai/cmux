@@ -9134,6 +9134,28 @@ class OpenHeadPlacementRerun(unittest.TestCase):
         self.assertEqual([call for call in api.calls if call.startswith("rerun")], [f"rerun-job:{self.PLACEMENT_ID}"])
         self.assertIn(f"GitHub refused the re-run of {rescue.CMUX_NEXT_PLACEMENT_JOB}", result)
 
+    def test_cancel_requires_the_same_successful_placement_at_send_time(self):
+        for change in (None, {"id": 4242}, {"conclusion": "failure"}, {"status": "in_progress"}):
+            with self.subTest(change=change):
+                clock, api, target = self.world(self.shape())
+                cancel, jobs = api.cancel, api.jobs
+
+                def changed(run_id, attempt):
+                    current = jobs(run_id, attempt)
+                    if change is None:
+                        return [item for item in current if item.get("id") != self.PLACEMENT_ID]
+                    return [{**item, **change} if item.get("id") == self.PLACEMENT_ID else item for item in current]
+
+                def cancel_with_change(run_id, before_send=None):
+                    with unittest.mock.patch.object(api, "jobs", changed):
+                        cancel(run_id, before_send=before_send)
+
+                api.cancel = cancel_with_change
+                result, _ = self.run_rescue(api, clock, target)
+                self.assertIn("placement", result)
+                self.assertNotIn("cancel", api.calls)
+                self.assertFalse([call for call in api.calls if call.startswith("rerun")], api.calls)
+
     def test_a_job_that_queues_while_the_guard_reads_the_run_drops_the_cancel(self):
         # open_head_guard() reads the jobs after the run: a job outside the placement's subtree that queued while the
         # run read was slow (a retry, a rate limit) shows in that later read, so the cancel never leaves it behind.
