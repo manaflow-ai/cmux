@@ -362,7 +362,20 @@ extension LiveCoordinator {
         // The chats' channel opens now, behind `auth`: the Mac holds it until the pairing passes,
         // so `initialize` and the first page of chats ride beside the pairing's last round trip
         // instead of after it (ask-48f698fc26). The hub applies nothing before `passed`.
-        let chats = Task { [weak self] in await self?.bindChats(session, link, passed: passed) }
+        // Open the chat channel in parallel, but do not let it mark the hub ready until the
+        // relay cold open has had a chance to serve the cached first frame. If the channel
+        // wins the pairing race, `relayColdOpen` sees `isReady` and returns without a cache read.
+        #if canImport(CmuxMobileLinkFFI)
+        let coldOpen = Task { [weak self] in
+            guard await passed.value else { return }
+            await self?.relayColdOpen(session, on: link)
+        }
+        #else
+        let coldOpen = Task { () }
+        #endif
+        let chats = Task { [weak self] in
+            await self?.bindChats(session, link, passed: passed, beforeReady: coldOpen)
+        }
         guard await passed.value else {
             // Nothing on this link is served now: terminals, files and uploads say
             // "not connected" instead of `unpaired`, and Retry pairs again.
@@ -372,6 +385,12 @@ extension LiveCoordinator {
             }
             return
         }
+        guard session.currentLink === link, sessions[macID] === session else { return }
+#if canImport(CmuxMobileLinkFFI)
+        // Pairing writes the Mac's trusted push identity. The bind gate above keeps the live
+        // hub from becoming ready until this cache request has completed.
+        await coldOpen.value
+#endif
         guard session.currentLink === link, sessions[macID] === session else { return }
         // Served: allowed, also by a Mac that predates pairing or a phone without keys.
         if macAccess[macID] != .allowed { macAccess[macID] = .allowed }
@@ -416,7 +435,8 @@ extension LiveCoordinator {
     }
 
     /// Opens `link`'s `acpmux` channel and binds the chats to it, gated on `passed`.
-    private func bindChats(_ session: MacSession, _ link: any MacLink, passed: Task<Bool, Never>) async {
+    private func bindChats(_ session: MacSession, _ link: any MacLink, passed: Task<Bool, Never>,
+                           beforeReady: Task<Void, Never>) async {
         // This link binds its own channel: a recovery left from the last one stops.
         session.agentsKeeper.stop()
         do {
@@ -428,11 +448,21 @@ extension LiveCoordinator {
                 await channel.close(code: "eof", reason: "link replaced")
                 return
             }
-            await session.acpmux.bind(channel, until: { await passed.value })
+            await session.acpmux.bind(channel, until: { [weak self, weak session] in
+                guard await passed.value else { return false }
+                await beforeReady.value
+                guard let self, let session else { return false }
+                return await self.isCurrent(session, on: link)
+            })
             if session.acpmux.isReady { feedStore.syncState = .live }
         } catch {
             log.error("acpmux channel: \(String(describing: error), privacy: .public)")
         }
+    }
+
+    /// Identity checks from an acpmux gate hop back to the coordinator actor.
+    private func isCurrent(_ session: MacSession, on link: any MacLink) -> Bool {
+        session.currentLink === link && sessions[session.macID] === session
     }
 
     /// `session`'s link once its pairing passed, for channels that may overtake
