@@ -129,6 +129,7 @@ struct WorkspaceComposeButton: View, Equatable {
             switch note.object as? WorkspaceComposeDemo {
             case .open: setOpen(true)
             case .close: setOpen(false)
+            case .toggleRecent: toggle(.recent)
             case .primary:
                 guard isOpen, let mac = target else { return }
                 let current = creator.tapStart(on: mac.id)
@@ -257,6 +258,9 @@ struct WorkspaceComposeButton: View, Equatable {
     /// row opened in place, a short screen, Accessibility sizes) they scroll, with no indicator (Aziz,
     /// 2026-12-10: "ideally no scroll knob"), and a row that opens scrolls up to show its choices.
     @ViewBuilder private func optionsList(scrolls: Bool, height: CGFloat) -> some View {
+        #if DEBUG
+        let _ = WorkspaceComposeProbe.scrolled = WorkspaceComposeProbe.scrolled || scrolls
+        #endif
         let options = optionsStack
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -267,6 +271,9 @@ struct WorkspaceComposeButton: View, Equatable {
                     optionsHeight = height
                 }
             }
+            #if DEBUG
+            .onAppear { WorkspaceComposeProbe.optionsAppeared += 1 }
+            #endif
         if scrolls {
             ScrollViewReader { reader in
                 ScrollView { options }
@@ -910,13 +917,22 @@ private struct ComposeOptionDivider: View {
 /// The `workspace-new` demo's hand on the compose button (DemoDriver): open its panel, close it,
 /// or tap the panel's New Workspace.
 public enum WorkspaceComposeDemo: Sendable {
-    case open, close, primary
+    /// `toggleRecent` opens or closes the Open Recent row in place, as a tap on it does.
+    case open, close, primary, toggleRecent
 
     static let name = Notification.Name("cmuxMobile.demo.workspaceCompose")
 
     @MainActor public static func post(_ request: WorkspaceComposeDemo) {
         NotificationCenter.default.post(name: name, object: request)
     }
+}
+
+/// How many times the panel's options were put on screen: once per opening of the panel; a row
+/// opening or closing in place adds none (`WorkspaceComposeOpenRecentTests`).
+@MainActor enum WorkspaceComposeProbe {
+    static var optionsAppeared = 0
+    /// The options went past the panel's tallest and scrolled.
+    static var scrolled = false
 }
 #endif
 
