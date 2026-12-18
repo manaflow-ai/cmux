@@ -32,7 +32,8 @@ function drawFrame() {
   readerClock += 1000 / 60;
   const now = performance.now();
   // A callback can cancel another in this frame. New requests belong to the next frame.
-  for (const id of [...pendingFrames.keys()]) {
+  const scheduled = [...pendingFrames.keys()];
+  for (const id of scheduled) {
     const callback = pendingFrames.get(id);
     pendingFrames.delete(id);
     callback?.(now);
