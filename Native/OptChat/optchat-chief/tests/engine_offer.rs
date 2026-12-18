@@ -63,6 +63,15 @@ fn serve(listener: UnixListener, fanout: Duration, requests: Arc<Mutex<Vec<Value
                             ));
                             catalog
                         }
+                        "_acpmux/models" if req["params"]["probe"] == json!(["codex"]) => {
+                            let mut bootstrap = catalog();
+                            let codex = &mut bootstrap["harnesses"][0];
+                            codex["catalog"] = json!({"modelSource":"catalog"});
+                            // Nonempty built-in menu, before the account list arrives.
+                            codex["models"] = json!([{"id":"gpt-6-sol","name":"GPT-6 Sol"}]);
+                            codex["topModels"] = Value::Null;
+                            bootstrap
+                        }
                         "_acpmux/models" => catalog(),
                         "_acpmux/harnesses" => harnesses(),
                         _ => json!({}),
@@ -82,7 +91,7 @@ fn serve(listener: UnixListener, fanout: Duration, requests: Arc<Mutex<Vec<Value
 /// This machine's harnesses in the fake's `_acpmux/models` answer.
 fn catalog() -> Value {
     json!({"harnesses": [
-        {"harness": "codex", "kind": "acp", "models": [
+        {"harness": "codex", "kind": "acp", "catalog": {"modelSource":"catalog"}, "topModels":["gpt-6-sol"], "models": [
             {"id": "gpt-6-sol", "name": "GPT-6 Sol"},
         ]},
         {"harness": "claude-sr", "kind": "claude-stdio", "models": [
@@ -1264,6 +1273,16 @@ fn the_summary_menu_follows_its_own_harness_while_chat_stays_on_claude() {
     assert!(summary_models(&prior).contains(&json!(["claude-sr", "opus"])));
     let codex = engine(&mut b, pick("codex", "default"));
     assert_eq!(summary_models(&codex), [json!(["codex", "gpt-6-sol"])]);
+    let pending = |report: &Value| {
+        report["offered"]["compactors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["harness"] == "codex" && row["catalogPending"] == true)
+    };
+    assert!(pending(&codex), "a bundled model is not the account's list");
+    let ready = engine(&mut b, EngineRequest::Show);
+    assert!(!pending(&ready));
     let saved = engine(&mut b, pick("codex", "gpt-6-sol"));
     let reopened = engine(&mut b, EngineRequest::Show);
     for report in [codex, saved, reopened] {
