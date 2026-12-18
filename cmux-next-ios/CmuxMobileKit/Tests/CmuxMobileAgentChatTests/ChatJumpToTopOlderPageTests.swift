@@ -183,6 +183,64 @@ import UIKit
         #expect(chat.source.asks > asksBefore, "the reader's own scroll at the top reads the page before")
     }
 
+    // MARK: The top of the loaded history is never a dead end (T113)
+
+    /// Whether the edge's "Load earlier messages" control is drawn where the reader sees it.
+    private func offersLoadEarlier(_ chat: Chat) -> Bool {
+        guard let frame = chat.controller.transcriptList.edgeSpinners.loadEarlierFrame else { return false }
+        let inset = chat.scroll.adjustedContentInset
+        let seen = CGRect(x: 0, y: chat.scroll.contentOffset.y + inset.top, width: chat.scroll.bounds.width,
+                          height: chat.scroll.bounds.height - inset.top - inset.bottom)
+        return seen.intersects(frame)
+    }
+
+    /// Aziz, 2026-12-17: at the top of the only page loaded, an empty block and nothing to load more
+    /// with. Jump to top rests there and reads nothing above the reader (2026-12-15), and nothing else
+    /// asks: the block above the first turn stayed empty until a drag. Now the block offers
+    /// "Load earlier messages", and a tap reads the page before.
+    @Test func theTopAfterJumpToTopOffersLoadEarlierAndATapReadsThePageBefore() async throws {
+        try await onTheSteadyList(.pages) {
+            let chat = try await chat()
+            defer { chat.window.isHidden = true }
+            let asksBefore = chat.source.asks
+            chat.controller.scrollTranscript(toTop: true, animated: false)
+            await until(chat) { chat.fromTopRest < 2 }
+            await chat.frames(60)
+            try #require(chat.source.asks == asksBefore, "the jump read nothing above the reader")
+            #expect(chat.store.hasEarlierHistory)
+            #expect(offersLoadEarlier(chat), "the top of the loaded history offers nothing: the block above t60 is empty")
+            chat.controller.transcriptList.edgeSpinners.tapLoadEarlier()
+            await until(chat) { chat.source.asks > asksBefore }
+            #expect(chat.source.asks == asksBefore + 1, "the tap read the page before")
+            await chat.frames(4)
+            #expect(!offersLoadEarlier(chat), "the control stays while the page is read")
+            #expect(chat.controller.transcriptList.edgeSpinners.isShowing(.top), "the spinner shows while the Mac reads")
+        }
+    }
+
+    /// The reader scrolls to the top themselves and rests there; the page they asked for fails (the
+    /// source answers with nothing and older turns still on the Mac). Nothing moves, so nothing asks
+    /// again: the block offers "Load earlier messages" instead of staying empty.
+    @Test func aFailedPageAtTheTopOffersLoadEarlier() async throws {
+        try await onTheSteadyList(.pages) {
+            let chat = try await chat()
+            defer { chat.window.isHidden = true }
+            chat.fingerDown()
+            await chat.drag(by: -(chat.scroll.contentOffset.y + chat.scroll.adjustedContentInset.top), steps: 8)
+            chat.fingerUp()
+            await until(chat) { chat.store.isLoadingEarlier }
+            try #require(chat.store.isLoadingEarlier, "the scroll up asked for the page before")
+            let asks = chat.source.asks
+            chat.store.apply(.earlierPage([], hasEarlier: true))
+            await chat.frames(60)
+            guard chat.source.asks == asks else { return }  // Asked again on its own: not a dead end either.
+            #expect(offersLoadEarlier(chat), "the failed page left the top with nothing to load more with")
+            chat.controller.transcriptList.edgeSpinners.tapLoadEarlier()
+            await until(chat) { chat.source.asks > asks }
+            #expect(chat.source.asks == asks + 1)
+        }
+    }
+
     /// The reader paged up through t30 (read from the Mac), and went back to the newest rows: t30 to t59
     /// went to this phone's disk. The jump shows that page off disk, the top of what the reader went
     /// through, and asks the Mac for nothing: t0 to t29 stay there.
