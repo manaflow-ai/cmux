@@ -245,11 +245,9 @@ public final class AddressBarView: NSView {
             density.bind(badges.trailingAnchor.constraint(equalTo: trailingAnchor)) { -OmnibarStyle.badgesTrailingInset },
             badges.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
-        panel.onPick = { [weak self] row, disposition in
-            self?.commitMarkedText()
-            self?.controller.send(.rowClick(row: row, disposition))
-        }
+        panel.onPick = { [weak self] row, disposition in self?.commitMarkedText(); self?.controller.send(.rowClick(row: row, disposition)) }
         panel.onHover = { [weak self] row, pointer in self?.controller.send(.rowHover(row: row, pointer: pointer)) }
+        panel.onPreviewFavicon = { [weak self] in self?.chip.previewFavicon = zsh }
         keptCard.onDrop = { [weak self] in
             self?.panel.dismiss()
             self?.updateChrome()
@@ -648,7 +646,7 @@ public final class AddressBarView: NSView {
             updateBackdropReach()
         }
         let site = PageInfoSite(url: state.pageURL, security: security)
-        chip.show(OmnibarPresentation(state), site: site, source: rowFavicon)
+        chip.indicator = PageInfoIndicator.resolve(site: site, chip: OmnibarPresentation(state).chip)
         updateStarVisibility()
         updateBadgeSpace() // a new label (Not secure, a keyword) may not fit the bar's width
         updateQuietIcons(fade: nil)

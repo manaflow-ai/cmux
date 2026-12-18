@@ -21,9 +21,6 @@ public nonisolated struct OmnibarPresentation: Equatable, Sendable {
     public var hasFocus: Bool
     /// What the leading page-info button shows.
     public var chip: Chip
-    /// The highlighted suggestion the chip stands for while input is in progress (an `input` chip): a page row's
-    /// site icon replaces the chip's globe (`SuggestionRowView.siteIconRequest`). Nil otherwise.
-    public var chipRow: BrowserSuggestion?
 
     /// The leading button: the page's security indicator, or while user
     /// input is in progress an icon for that input (it shows the match type
@@ -55,15 +52,6 @@ public nonisolated struct OmnibarPresentation: Equatable, Sendable {
         rows = state.isPopupOpen ? state.popup.rows : []
         highlighted = state.isPopupOpen ? state.popup.highlighted : nil
         chip = Self.chip(for: state)
-        chipRow = Self.chipRow(for: state, chip: chip)
-    }
-
-    private static func chipRow(for state: OmnibarState, chip: Chip) -> BrowserSuggestion? {
-        guard case .input = chip, let row = state.popup.highlighted, state.popup.rows.indices.contains(row) else { return nil }
-        switch state.phase {
-        case .editing, .focused: return state.popup.rows[row]
-        case .idle, .committing: return nil
-        }
     }
 
     private static func chip(for state: OmnibarState) -> Chip {

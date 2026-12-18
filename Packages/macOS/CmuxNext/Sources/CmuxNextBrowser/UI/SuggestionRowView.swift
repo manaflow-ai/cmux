@@ -36,7 +36,10 @@ final class SuggestionRowView: NSView {
     var faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)?
     /// The page whose icon shows (or loads) now, and the load.
     private var faviconURL: URL?
+    private var faviconFetched = false
     private(set) var faviconTask: Task<Void, Never>?
+    /// Called when this highlighted row finishes loading its site icon so the bar chip updates in sync.
+    var onFaviconLoaded: (() -> Void)?
     /// True while the row draws a site icon instead of its kind glyph.
     private(set) var showsFavicon = false
 
@@ -91,14 +94,19 @@ final class SuggestionRowView: NSView {
         }
         let request = Self.siteIconRequest(suggestion)
         let page = request?.url
-        if page != faviconURL {
-            // Another page: its glyph until its icon arrives.
-            faviconURL = page
-            faviconTask?.cancel()
-            faviconTask = nil
-            showsFavicon = false
-            iconKind = nil
+        let needsUpgradeFetch = request?.fetching == true && !faviconFetched && !showsFavicon && faviconTask == nil
+        if page != faviconURL || needsUpgradeFetch {
+            if page != faviconURL {
+                // Another page: its glyph until its icon arrives.
+                faviconURL = page
+                faviconTask?.cancel()
+                faviconTask = nil
+                showsFavicon = false
+                iconKind = nil
+                faviconFetched = false
+            }
             if let request, let source = faviconSource {
+                faviconFetched = request.fetching
                 // task-owner: this row; cancelled when the row shows another page.
                 faviconTask = Task { [weak self] in
                     let image = await source(request.url, request.fetching)
@@ -183,6 +191,7 @@ final class SuggestionRowView: NSView {
         showsFavicon = true
         iconKind = nil
         icon.image = sized
+        if isHighlighted { onFaviconLoaded?() }
     }
 
     override func layout() {
