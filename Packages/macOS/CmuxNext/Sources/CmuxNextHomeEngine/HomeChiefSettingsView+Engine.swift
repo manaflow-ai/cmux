@@ -14,6 +14,7 @@ extension HomeChiefSettingsView {
     /// paired server's (a cloud Chief), then a read of it.
     @discardableResult
     public func use(_ source: any HomeChiefEngineSource) -> Task<Void, Never> {
+        cancelSummaryRead()
         self.source = source
         engineSourceID = UUID()
         engineWrite = nil
@@ -81,6 +82,7 @@ extension HomeChiefSettingsView {
         changeFailed = false
         engineReadID = UUID()
         let sourceID = engineSourceID
+        cancelSummaryRead()
         let previous = engineWrite
         let writeID = UUID()
         engineWriteID = writeID
@@ -100,6 +102,9 @@ extension HomeChiefSettingsView {
             case .success(let snapshot):
                 // Keep the last accepted pick for rollback without moving the controls mid-write.
                 if latest { show(snapshot) } else { shownEngine = snapshot }
+                if latest, fields.keys.contains("compactor_harness") {
+                    refreshSummaryModels(after: snapshot)
+                }
                 onEngineChanged()
             case .failure(let error):
                 guard latest else { return }
@@ -142,6 +147,7 @@ extension HomeChiefSettingsView {
     /// The card closed: a note about a change is said and seen, so the next open starts clear. A
     /// picture's note, set after its open panel closed the card, waits for the next open.
     func cardClosed() {
+        cancelSummaryRead()
         vault.close()
         connections.close()
         guard changeFailed else { return }

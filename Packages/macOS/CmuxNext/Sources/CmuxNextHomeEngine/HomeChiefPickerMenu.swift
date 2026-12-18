@@ -65,3 +65,35 @@ enum HomeChiefPickerMenu {
         compactor.selectItem(at: selected)
     }
 }
+
+extension HomeChiefSettingsView {
+    func cancelSummaryRead() {
+        summaryRead?.cancel()
+        summaryRead = nil
+    }
+
+    /// An accepted write can precede acpmux's first model list. Keep the menu
+    /// usable while the list loads. Never resend the write or adopt other settings.
+    func refreshSummaryModels(after snapshot: HomeChiefSnapshot) {
+        guard let harness = snapshot.compactorHarness, snapshot.compactorModel == nil,
+              snapshot.compactors.contains(where: { $0.harness == harness && $0.catalogEmpty == true }) else { return }
+        let source = source
+        // task-owner: a new pick, host switch or closed card cancels these three reads.
+        summaryRead = Task { [weak self] in
+            for seconds in [1, 2, 4] {
+                do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+                guard !Task.isCancelled, self != nil else { return }
+                let answer = await Task.detached { try? await source.read() }.value
+                guard !Task.isCancelled, let self, var current = shownEngine,
+                      current.compactorHarness == harness, current.compactorModel == nil else { return }
+                guard let answer, !answer.compactors.isEmpty else { continue }
+                guard answer.compactorHarness == harness, answer.compactorModel == nil else { return }
+                guard answer.compactors.contains(where: { $0.harness == harness && $0.model == nil && $0.catalogEmpty != true }) else { continue }
+                current.compactors = answer.compactors
+                shownEngine = current
+                HomeChiefPickerMenu.showCompactor(compactor, snapshot: current, source: source)
+                return
+            }
+        }
+    }
+}

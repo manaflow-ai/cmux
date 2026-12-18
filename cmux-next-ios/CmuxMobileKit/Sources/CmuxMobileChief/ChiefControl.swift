@@ -94,11 +94,31 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
         var model: String?
         var name: String
         var particle: Bool?
+        var catalogEmpty: Bool?
         var selection: SummarySelection { .init(harness: harness, model: model) }
     }
 
     var summarySelection: SummarySelection {
         .init(harness: choice.compactorHarness, model: choice.compactorModel)
+    }
+
+    /// A first model list can arrive after a successful pick. The phone
+    /// only updates the menu, leaving the accepted settings alone.
+    @MainActor
+    func refreshedSummaryOptions(clock: any Clock<Duration>, read: () async throws -> ChiefEngineReport) async -> [Compactor]? {
+        let selection = summarySelection
+        guard selection.harness != nil, selection.model == nil,
+              offered.compactors.contains(where: { $0.selection == selection && $0.catalogEmpty == true }) else { return nil }
+        for seconds in [1, 2, 4] {
+            do { try await clock.sleep(for: .seconds(seconds)) } catch { return nil }
+            guard !Task.isCancelled else { return nil }
+            guard let fresh = try? await read() else { continue }
+            guard !Task.isCancelled, fresh.summarySelection == selection else { return nil }
+            if fresh.offered.compactors.contains(where: { $0.selection == selection && $0.catalogEmpty != true }) {
+                return fresh.offered.compactors
+            }
+        }
+        return nil
     }
 
     public struct Offered: Codable, Sendable, Equatable {

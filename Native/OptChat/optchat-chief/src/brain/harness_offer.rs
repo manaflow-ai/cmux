@@ -316,6 +316,16 @@ pub(super) fn offered_compactors(
             rows.push(json!({"harness":id,"model":format!("direct:{model}"),"name":format!("{title} · Morph Ultra API · {source}")}));
         }
         if id == current {
+            // After an explicit harness pick, acpmux starts a background
+            // probe. Its first report can still lack a list. Static direct
+            // profiles above do not make that agent's catalog ready.
+            if !models.iter().any(|m| {
+                m["id"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty() && id != "default")
+            }) {
+                rows[start]["catalogEmpty"] = json!(true);
+            }
             for model in models {
                 // acpmux deliberately keeps some rows for display, with a
                 // reason a chat cannot use the model (for example an update).

@@ -30,6 +30,7 @@ public struct ChiefSettingsView: View {
     let onMessage: (() -> Void)?
     private let computer = ChiefComputer.shared
     @State private var report: ChiefEngineReport?
+    @State private var pendingSummary: ChiefEngineReport.SummarySelection?
     /// A change or stop the Mac did not take (a failed read is the session's ``ChiefSession/engineProblem``).
     @State private var engineError: String?
     @State private var saving = false
@@ -443,6 +444,7 @@ public struct ChiefSettingsView: View {
                 defer { saving = false }
                 do {
                     let answer = try await control.setCompactor(next)
+                    pendingSummary = answer.summarySelection
                     report = answer
                     session.adopt(answer)
                     engineError = nil
@@ -465,6 +467,17 @@ public struct ChiefSettingsView: View {
             }
         }
         .accessibilityIdentifier("chief.settings.memorySummaries")
+        .task(id: saving ? nil : pendingSummary) {
+            guard !saving, pendingSummary == selection, let control = session.control else { return }
+            let store = session.store
+            let options = await current.refreshedSummaryOptions(clock: session.clock) { try await control.engine() }
+            guard !Task.isCancelled, !saving, session.store === store, let options,
+                  var latest = session.engineReport, latest.summarySelection == selection,
+                  report?.summarySelection == selection else { return }
+            latest.offered.compactors = options
+            report = latest
+            session.adopt(latest)
+        }
     }
 
     private func stop() async {
