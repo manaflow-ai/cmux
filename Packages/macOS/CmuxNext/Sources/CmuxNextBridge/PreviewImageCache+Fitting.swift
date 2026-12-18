@@ -4,7 +4,7 @@ public import CoreGraphics
 /// card's pixel size off the main thread, so the card's layer never decodes and scales a full page in a frame.
 extension PreviewImageCache {
     /// The size a page thumbnail is kept at (covers widened hover cards, workspace split tiles, and drag ghosts at 2x Retina).
-    public static let pagePixelSize = CGSize(width: 960, height: 960)
+    public nonisolated static let pagePixelSize = CGSize(width: 960, height: 960)
 
     /// Target pixel size for aspect-fill (`cover`) rendering into `targetPixelSize` without ever upscaling,
     /// capped for extreme aspect ratios so memory stays bounded. Returns nil when `imageSize` needs no downscale.
