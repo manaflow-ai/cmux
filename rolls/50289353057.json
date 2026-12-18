@@ -34,8 +34,19 @@
     "superseded": false
   },
   "rollback": {
-    "result": "pushed",
+    "result": "verified",
     "commit": "a6eed19d29997779d5a73257d1780b9e7a80389d",
-    "at": "2026-12-18T12:34:26Z"
-  }
+    "at": "2026-12-18T12:34:26Z",
+    "deploys": {
+      "1": {
+        "commit": "a6eed19d29997779d5a73257d1780b9e7a80389d",
+        "run": "https://github.com/manaflow-ai/cmux/actions/runs/50296297768",
+        "deploy": "success",
+        "product_smoke": "success",
+        "boot_image": "cloud-native-auto-8fc8433e-50293885021-1",
+        "at": "2026-12-18T12:42:42Z"
+      }
+    }
+  },
+  "rollback_failed": false
 }
