@@ -376,6 +376,7 @@ export class TurnRenderCache {
   /// Counters for diagnostics, benchmarks, and unit tests.
   stats = {
     mdHits: 0,
+    mdKeyRows: 0,
     mdMisses: 0,
     rowHits: 0,
     rowMisses: 0,
@@ -723,9 +724,17 @@ export class TurnRenderCache {
       }
       let kept = this.rowKeys.get(row);
       if (!kept || kept.text !== text || kept.at !== row.at || kept.kind !== row.kind || kept.variant !== variant) {
-        const of = [markdownCacheKey(text, row.at)];
-        // Also without messageAt (many callers omit messageAt).
-        if (row.at !== undefined) of.push(markdownCacheKey(text, undefined));
+        // Resize changes the trailing height key. Hashing the unchanged Markdown again here
+        // would scan the entire transcript on every frame of a divider drag.
+        let of: string[];
+        if (kept?.text === text && kept.at === row.at) {
+          of = kept.keys.slice(0, row.at === undefined ? 1 : 2);
+        } else {
+          this.stats.mdKeyRows += 1;
+          of = [markdownCacheKey(text, row.at)];
+          // Also without messageAt (many callers omit messageAt).
+          if (row.at !== undefined) of.push(markdownCacheKey(text, undefined));
+        }
         const rowKey = width > 0 ? this.rowKey(row, width, scale, lookKey) : undefined;
         if (rowKey) of.push(rowKey);
         this.rowKeys.set(row, (kept = { text, at: row.at, kind: row.kind, variant, keys: of }));
