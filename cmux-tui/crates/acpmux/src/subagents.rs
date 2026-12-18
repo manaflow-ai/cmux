@@ -285,14 +285,7 @@ impl SubagentTree {
     /// ``annotate``; a replayed update (`live` false: a `session/load` replays history) never
     /// changes which background subagents run, since the replay may hold a start without its end.
     pub fn annotate_live(&mut self, params: &mut Value, live: bool) -> Option<String> {
-        let owner = params
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .filter(|sid| {
-                self.owns(sid)
-                    || self.chat.as_deref().is_some_and(|chat| is_child_session(chat, sid))
-            })
-            .map(str::to_owned);
+        let owner = self.update_owner(params);
         if let (Some(child), Some(update)) = (owner.as_deref(), params.get("update")) {
             let preview = self.previews.entry(child.to_owned()).or_default();
             match update.get("sessionUpdate").and_then(Value::as_str) {

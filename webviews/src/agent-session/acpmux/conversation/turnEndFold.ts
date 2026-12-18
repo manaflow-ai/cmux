@@ -820,7 +820,24 @@ function endOnReaderScroll(
   };
 }
 
-/// Where `nodes` lie in the view without any fold translate: offset parent's top plus their offsets. All read before any write.
+/// Inline vertical offset from `style.transform` (`RowFrame` places composited rows like
+/// `LIVE_THINKING` with `top: 0; transform: translateY(placedTop)` so downward travel produces zero
+/// CLS). Reading `style.transform` costs no layout and ignores Web Animations on CSS `translate`.
+function inlineTranslateY(node: HTMLElement): number {
+  const transform = node.style.transform;
+  if (!transform) return 0;
+  const matchY = /translateY\(\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:px)?\s*\)/i.exec(transform);
+  if (matchY) return Number.parseFloat(matchY[1]!) || 0;
+  const match3d = /translate3d\(\s*[^,]+,\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:px)?\s*,/i.exec(transform);
+  if (match3d) return Number.parseFloat(match3d[1]!) || 0;
+  const match2d = /translate\(\s*[^,]+,\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:px)?\s*\)/i.exec(transform);
+  if (match2d) return Number.parseFloat(match2d[1]!) || 0;
+  return 0;
+}
+
+/// Where `nodes` lie in the view without any fold translate: offset parent's top plus their offsets
+/// (including any composited `style.transform` vertical translate used in place of `top`). All read
+/// before any write.
 function layoutTops(nodes: readonly HTMLElement[]): number[] {
   const parents = new Map<Element | null, number>();
   return nodes.map((node) => {
@@ -830,7 +847,7 @@ function layoutTops(nodes: readonly HTMLElement[]): number[] {
       top = parent ? parent.getBoundingClientRect().top + parent.clientTop : 0;
       parents.set(parent, top);
     }
-    return top + node.offsetTop;
+    return top + node.offsetTop + inlineTranslateY(node);
   });
 }
 
@@ -1462,14 +1479,11 @@ export function playTurnEnd(
     /// it is laid out. Read in the pass's read phase so it costs no layout; `restart` says why.
     const drawnTop = new Map<HTMLElement, number>();
     const preciseHeights = new Map<HTMLElement, number>();
-    nodes.forEach((node, index) => {
+    for (const node of nodes) {
       const box = node.getBoundingClientRect();
       drawnTop.set(node, box.top);
       preciseHeights.set(node, box.height);
-      // RowFrame places the new live line with translateY and top: 0. It only fades, so its
-      // drawn top is also its landing position. offsetTop would test clearance at the thread's top.
-      if (node.dataset.rowId === LIVE_LINE && !was.has(LIVE_LINE) && node.style.transform) tops[index] = box.top;
-    });
+    }
     for (const snapshot of snapshots.values()) drawnTop.set(snapshot, snapshot.getBoundingClientRect().top);
     // The lowest kept row, where it was drawn, and how far from its place it starts. A row arriving under
     // it (next turn's prompt, live line and reply during the fold) moves with it: placed and drawn at
@@ -2241,7 +2255,7 @@ export function playTurnEnd(
         .filter((boundary) => boundary !== undefined)
         .at(-1);
       if (!first || !below || nodes.length === 0) return;
-      const parentTop = tops[0]! - nodes[0]!.offsetTop;
+      const parentTop = tops[0]! - nodes[0]!.offsetTop - inlineTranslateY(nodes[0]!);
       // The line over the work was out of the window at turn end (long turn, read at its bottom): the
       // card starts at the first folded row's top and lands under the folded line.
       const header = nodes.findIndex((node) => node.classList.contains(`acpmux-${WORKED}`));
