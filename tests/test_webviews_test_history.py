@@ -1243,9 +1243,21 @@ class Workflow(unittest.TestCase):
         import yaml
         steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["react-apps-base-check"]["steps"]
         by_name = {s["name"]: s for s in steps}
-        checkout = by_name["Checkout the merge commit"]["with"]
-        self.assertEqual(checkout["sparse-checkout"], "${{ steps.plan.outputs.paths }}")
-        self.assertIs(checkout["sparse-checkout-cone-mode"], False)
+        sparse = by_name["Checkout the sparse merge commit"]
+        full = by_name["Checkout the full merge commit"]
+        self.assertEqual(sparse["if"], "${{ steps.plan.outputs.paths != '' }}")
+        self.assertEqual(full["if"], "${{ steps.plan.outputs.paths == '' }}")
+        self.assertEqual(sparse["with"]["sparse-checkout"], (
+            "/.github/actions/\n"
+            "/.node-version\n"
+            "/scripts/ci/\n"
+            "/scripts/cmux-next/private-bun.sh\n"
+            "/scripts/cmux-next/web-bundle-key.py\n"
+            "/scripts/cmux-next/build-web-bundles.sh\n"
+            "/webviews/package.json\n"
+        ))
+        self.assertIs(sparse["with"]["sparse-checkout-cone-mode"], False)
+        self.assertNotIn("sparse-checkout", full["with"])
         self.assertEqual(by_name["Download the early base results"]["if"], "${{ steps.head.outputs.reds != '0' }}")
         # Preserve the planner's fail-safe full checkout when a shard map cannot be decoded.
         for data, count in [("{}", "0"), ('{"a.ts": true}', "0"), ('{"a.ts": false}', "1"), ("{", "unknown")]:

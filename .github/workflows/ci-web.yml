@@ -2701,14 +2701,34 @@ jobs:
       # lags it once the base moves: #27045's replay ran on a base 12 commits
       # older, where agent-pane-no-capsules still passed, so a red the merge
       # parent already had (#27019's capsule bars) was charged to the change.
-      - name: Checkout the merge commit
+      # Green maps need the comparison tools only. Keep this set literal so the
+      # workflow guards can verify every local action and script it reaches.
+      - name: Checkout the sparse merge commit
+        if: ${{ steps.plan.outputs.paths != '' }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
         with:
           fetch-depth: 2
-          filter: ${{ steps.plan.outputs.paths && 'blob:none' || '' }}
+          filter: blob:none
           sparse-checkout-cone-mode: false
-          sparse-checkout: ${{ steps.plan.outputs.paths }}
+          sparse-checkout: |
+            /.github/actions/
+            /.node-version
+            /scripts/ci/
+            /scripts/cmux-next/private-bun.sh
+            /scripts/cmux-next/web-bundle-key.py
+            /scripts/cmux-next/build-web-bundles.sh
+            /webviews/package.json
+          persist-credentials: false
+
+      # A red or unreadable map needs the complete base tree. Select it before
+      # fetching so replay never expands a sparse checkout after setup.
+      - name: Checkout the full merge commit
+        if: ${{ steps.plan.outputs.paths == '' }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
