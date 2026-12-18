@@ -1448,3 +1448,124 @@ test("Antigravity invoke_subagent reads Model/Workspace and send_message wakes c
   expect(fold.all().find((one) => one.id === "call_agy_1")?.state).toBe("running");
   expect(fold.all().find((one) => one.id === "call_agy_1")?.action).toBe("Re-check workflows");
 });
+
+test("Antigravity invoke_subagent survives parent turn completion and reload even without logged background flag", async () => {
+  const { subagentsLeft } = await import("./subagentFold");
+  const { withSubagentLines } = await import("./runningTray");
+  const { foldBackgroundRuns } = await import("../conversation/backgroundRuns");
+
+  const fold = new SubagentFold();
+  fold.startTurn();
+  const baseAt = 1_800_000_000_000;
+
+  // Replay 31 Antigravity `invoke_subagent` calls whose logged metadata omitted `background: true`
+  // (for example, pre-fix logs or unlinked spawns where `agy acp` omitted `rawOutput`).
+  for (let i = 1; i <= 31; i += 1) {
+    const id = `call_agy_${i}`;
+    fold.reduce(
+      {
+        seq: i * 2 - 1,
+        at: baseAt + i * 100,
+        msg: {
+          params: {
+            _meta: {
+              acpmux: {
+                subagents: [
+                  {
+                    id,
+                    parent: null,
+                    kind: "self",
+                    task: `Helper ${i}`,
+                    toolCallId: id,
+                    state: "running",
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: id,
+        name: "invoke_subagent",
+        status: "in_progress",
+        rawInput: { TypeName: "self", Role: `Helper ${i}`, Prompt: `Work ${i}` },
+      },
+    );
+    fold.reduce(
+      {
+        seq: i * 2,
+        at: baseAt + i * 100 + 50,
+        msg: {
+          params: {
+            _meta: {
+              acpmux: {
+                subagents: [
+                  {
+                    id,
+                    parent: null,
+                    kind: "self",
+                    task: `Helper ${i}`,
+                    toolCallId: id,
+                    state: "running",
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: id,
+        name: "invoke_subagent",
+        status: "completed",
+      },
+    );
+  }
+
+  // Parent turn finishes ("Worked for 2m 46s"): live Antigravity subagents MUST stay running!
+  const left = subagentsLeft("turn_result", { status: "completed" })!;
+  expect(fold.stopRunning(left, baseAt + 166_000)).toBe(false);
+  expect(fold.all().filter((a) => a.state === "running")).toHaveLength(31);
+  expect(fold.all().every((a) => a.background === true)).toBe(true);
+
+  // Only 7 of the 31 actually finish via `subagent_state_update`; the other 24 stay running.
+  for (let i = 1; i <= 7; i += 1) {
+    fold.reduce(
+      {
+        seq: 100 + i,
+        at: baseAt + 170_000 + i * 100,
+        msg: {
+          params: {
+            _meta: {
+              acpmux: {
+                subagents: [{ id: `call_agy_${i}`, parent: null, state: "completed" }],
+              },
+            },
+          },
+        },
+      },
+      { sessionUpdate: "subagent_state_update", subagentSessionId: `call_agy_${i}`, state: "completed" },
+    );
+  }
+
+  const all = fold.all();
+  expect(all.filter((a) => a.state === "running")).toHaveLength(24);
+  expect(all.filter((a) => a.state === "completed")).toHaveLength(7);
+
+  // Transcript done-line folding must only fold the 7 truly completed subagents (not all 31).
+  const groupRows = fold.takeRows();
+  const lined = withSubagentLines(groupRows, new Map(), false);
+  const folded = foldBackgroundRuns([...lined], new Set(), false);
+  const runRow = folded.find((r) => r.backgroundRun);
+  expect(runRow?.backgroundRun?.subagents).toBe(7);
+  expect(runRow?.backgroundRun?.finished).toBe(7);
+  expect(runRow?.backgroundRun?.subagentEnd).toBe("finished");
+
+  // Harness exit (`HARNESS_GONE`) still ends background subagents as disconnected.
+  const exited = subagentsLeft("exited", {})!;
+  expect(fold.stopRunning(exited, baseAt + 200_000)).toBe(true);
+  expect(fold.all().filter((a) => a.state === "disconnected")).toHaveLength(24);
+});

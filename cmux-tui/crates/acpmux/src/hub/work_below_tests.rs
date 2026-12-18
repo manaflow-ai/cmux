@@ -319,3 +319,148 @@ async fn measure_relaunch_expiry_ends() {
     );
     hub.shutdown_all().await;
 }
+
+/// Reproduces daemon restart (`adopt_held` -> `subagents_from_log` -> `seed_subagents`) while
+/// Antigravity `invoke_subagent` children (both linked and unlinked) are still running past their
+/// parent turn: `names_subagents` and `kind_index::names_subagent` MUST read the logged
+/// `invoke_subagent` tool calls so `SubagentTree` restores `antigravity.agents`, `background`,
+/// `running_antigravity_children`, and `antigravity_unlinked_running` instead of losing them.
+#[tokio::test]
+async fn subagents_from_log_restores_antigravity_invoke_subagent_across_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {"antigravity": {"kind": "acp", "argv": ["agy", "acp"]}},
+        "defaultHarness": "antigravity",
+        "store": {"mode": "local"}
+    }))
+    .unwrap();
+    let store = crate::store::open(&cfg.store, dir.path()).unwrap();
+    let meta: crate::store::SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA,
+        "id": "chat-agy-restart",
+        "name": "chat-agy-restart",
+        "harness": "antigravity",
+        "family": "antigravity",
+        "cwd": dir.path(),
+        "status": "idle",
+        "createdAt": 1,
+        "updatedAt": 1,
+        "agentSessionId": "f7e3c3e6-c5ce-40f0-99b6-916dd8839f1d"
+    }))
+    .unwrap();
+    store.save(&meta).unwrap();
+    let hub = Hub::new(cfg, store);
+    let session = hub.resolve("chat-agy-restart").unwrap();
+
+    let now = now_ms();
+    let child_linked = "7d937ffe-46a3-4a30-a067-e04b3951b29d";
+    let mut tree_writer = crate::subagents::SubagentTree::default();
+    tree_writer.set_own(Some("f7e3c3e6-c5ce-40f0-99b6-916dd8839f1d"));
+
+    let mut append_annotated = |kind: &str, update: Value, at: u64| {
+        let mut params = json!({"sessionId": "chat-agy-restart", "update": update});
+        tree_writer.annotate_at(&mut params, true, at);
+        hub.append_at(
+            &session,
+            "in",
+            kind,
+            json!({"jsonrpc": "2.0", "method": method::SESSION_UPDATE, "params": params}),
+            None,
+            Some(at),
+        );
+    };
+
+    // 1. Linked Antigravity subagent (`conversationId` in completion output).
+    append_annotated(
+        "tool_call",
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_linked",
+            "name": "invoke_subagent",
+            "status": "in_progress",
+            "rawInput": {"Role": "Linked Worker", "TypeName": "self", "Prompt": "Fix bug A"}
+        }),
+        now - 10_000,
+    );
+    append_annotated(
+        "tool_call_update",
+        json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_linked",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "rawInput": {"Role": "Linked Worker", "TypeName": "self", "Prompt": "Fix bug A"},
+            "rawOutput": {"conversationId": child_linked}
+        }),
+        now - 9_500,
+    );
+
+    // 2. Unlinked Antigravity subagent (`completed` omits `rawOutput`/`content`).
+    append_annotated(
+        "tool_call",
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_unlinked",
+            "name": "invoke_subagent",
+            "status": "in_progress",
+            "rawInput": {"Role": "Unlinked Worker", "TypeName": "self", "Prompt": "Fix bug B"}
+        }),
+        now - 9_000,
+    );
+    append_annotated(
+        "tool_call_update",
+        json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_unlinked",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "rawInput": {"Role": "Unlinked Worker", "TypeName": "self", "Prompt": "Fix bug B"}
+        }),
+        now - 8_500,
+    );
+
+    // Parent turn completes and a later turn starts.
+    hub.append_at(
+        &session,
+        "mux",
+        "turn_result",
+        json!({"status": "completed"}),
+        None,
+        Some(now - 5_000),
+    );
+    hub.append_at(
+        &session,
+        "mux",
+        "turn_started",
+        json!({"turnId": "t2"}),
+        None,
+        Some(now - 2_000),
+    );
+
+    // Simulate daemon restart rebuilding subagents from the persisted log (including kind-index).
+    let rebuilt = hub.subagents_from_log(&session, "inc-1");
+    hub.seed_subagents(&session, rebuilt);
+
+    let live = session.subagents.lock().unwrap();
+    assert_eq!(
+        live.background_running(),
+        2,
+        "both Antigravity subagents must remain live after restart"
+    );
+    assert_eq!(
+        live.antigravity_running(),
+        vec![("call_linked".to_owned(), child_linked.to_owned())],
+        "linked child must remain tracked for live transcript tailing"
+    );
+    let unlinked = live.antigravity_unlinked_running();
+    assert_eq!(
+        unlinked.len(),
+        1,
+        "unlinked child must remain pending disk resolution: {unlinked:?}"
+    );
+    assert_eq!(unlinked[0].0, "call_unlinked");
+    assert_eq!(unlinked[0].1.as_deref(), Some("Fix bug B"));
+    assert_eq!(unlinked[0].2.as_deref(), Some("Unlinked Worker"));
+    drop(live);
+    hub.shutdown_all().await;
+}
