@@ -91,6 +91,14 @@ fn non_loopback_addresses() -> Vec<std::net::IpAddr> {
 }
 
 #[test]
+fn a_teammates_machine_forward_answers_team() {
+    let mut rig = rig(&["vm-get", "connect-info-team"]);
+    let answer = rig.server.handle(&forward(3000, "team-1")).unwrap();
+    assert_eq!(answer["vm_kind"], "team", "{answer}");
+    assert_eq!(echo(local(&answer), b"team"), b"team");
+}
+
+#[test]
 fn a_second_forward_for_the_same_machine_and_port_returns_the_same_local_port() {
     let mut rig = rig(FIXTURES);
     let first = rig.server.handle(&forward(5173, "f-1")).unwrap();

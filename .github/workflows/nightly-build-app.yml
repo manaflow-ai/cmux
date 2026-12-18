@@ -892,7 +892,7 @@ jobs:
         if: always() && inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && inputs.decide_track != 'nightly'
         run: bash scripts/ci/nightly-steps/app-bound-rust-targets.sh
       - name: Save Xcode compilation cache
-        if: inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly' || steps.release-derived-data.outputs.mode == '') && steps.compilation-cache-restore.outputs.cache-hit != 'true' && steps.compilation-cache-bound.outputs.save == 'true'
+        if: inputs.nightly_next_unsigned_run=='' && (inputs.decide_track == 'nightly' || steps.release-derived-data.outputs.mode=='') && steps.compilation-cache-restore.outputs.cache-matched-key == '' && steps.compilation-cache-bound.outputs.save == 'true'
         uses: ./.github/actions/cache-save
         env: &cache-save-env
           AWS_ACCESS_KEY_ID: ${{ (inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND) == 'r2' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
