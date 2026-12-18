@@ -6,21 +6,22 @@ import SwiftUI
 private let theme = CmuxMobileTheme.standard
 
 /// The line under an open workspace's title in the bar (`WorkspaceSubtitle`), live: it reads the
-/// workspace, its Mac and the phone's connection, so a tab opened, an agent that starts waiting or a
+/// workspace and its Mac, so a tab opened, an agent that starts waiting or a
 /// Mac that goes offline re-runs this line alone. It shows the widest of the subtitle's lines that
 /// fits; the last one truncates at its end. VoiceOver reads the widest line whatever is shown.
 struct WorkspaceSubtitleText: View {
     let source: WorkspaceTabsSource
     @AppStorage(DevSwitch.workspaceSubtitle.key) private var styleValue = DevSwitch.workspaceSubtitle.defaultValue
+    /// The Mac's offline state says so only once it has lasted the shared quiet bound.
+    @State private var macOffline = QuietStatusGate(delay: WorkspaceSubtitle.macOfflineDelay)
 
     var body: some View {
+        let workspace = source.workspace
+        let mac = workspace.flatMap { workspace in source.store.teams.lazy.flatMap(\.macs).first { $0.id == workspace.macID } }
+        let facts = workspace.map { WorkspaceSubtitle.Facts(workspace: $0, mac: mac, macOfflineShown: macOffline.isShown) }
+            ?? WorkspaceSubtitle.Facts(tabs: 0, macName: "")
         WorkspaceSubtitleLine(facts: facts, style: WorkspaceSubtitle.Style(switchValue: styleValue))
-    }
-
-    private var facts: WorkspaceSubtitle.Facts {
-        guard let workspace = source.workspace else { return WorkspaceSubtitle.Facts(tabs: 0, macName: "") }
-        let mac = source.store.teams.lazy.flatMap(\.macs).first { $0.id == workspace.macID }
-        return WorkspaceSubtitle.Facts(workspace: workspace, mac: mac, phoneOffline: source.store.isOffline)
+            .onChange(of: mac?.isOnline ?? true, initial: true) { _, online in macOffline.update(down: !online) }
     }
 }
 

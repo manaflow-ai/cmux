@@ -1,3 +1,4 @@
+import CmuxMobileDesign
 import CmuxMobileModel
 import Foundation
 
@@ -30,7 +31,9 @@ public enum WorkspaceSubtitle {
         }
     }
 
-    /// What the line can say, read from the workspace, its Mac and the phone.
+    /// What the line can say, read from the workspace and its Mac. The phone's own connection is not
+    /// here: the app says that itself, with its retry and its quiet delay (a state the person cannot act on
+    /// in this line would be a second, unbounded notice of it).
     public struct Facts: Equatable, Sendable {
         public var tabs: Int
         /// Tabs whose agent waits on the person (a permission, a question, its turn).
@@ -41,27 +44,25 @@ public enum WorkspaceSubtitle {
         public var agents: Int
         /// The Mac's name; empty when the account does not list the Mac.
         public var macName: String
-        /// False when the account lists the Mac as offline.
+        /// False once the account has listed the Mac offline for ``WorkspaceSubtitle/macOfflineDelay``.
         public var macOnline: Bool
-        /// The phone itself has no connection.
-        public var phoneOffline: Bool
         /// The workspace's git branch, if the Mac reports one.
         public var branch: String?
 
         public init(tabs: Int, waiting: Int = 0, working: Int = 0, agents: Int = 0, macName: String,
-                    macOnline: Bool = true, phoneOffline: Bool = false, branch: String? = nil) {
+                    macOnline: Bool = true, branch: String? = nil) {
             self.tabs = tabs
             self.waiting = waiting
             self.working = working
             self.agents = agents
             self.macName = macName
             self.macOnline = macOnline
-            self.phoneOffline = phoneOffline
             self.branch = branch
         }
 
-        /// Reads the counts from the workspace's tab stubs (kept in memory: no disk read).
-        public init(workspace: Workspace, mac: MacDevice?, phoneOffline: Bool) {
+        /// Reads the counts from the workspace's tab stubs (kept in memory: no disk read). `macOfflineShown`
+        /// is the Mac's offline state past its quiet bound; nil reads the account's listing as it is.
+        public init(workspace: Workspace, mac: MacDevice?, macOfflineShown: Bool? = nil) {
             var waiting = 0, working = 0, agents = 0
             for stub in workspace.tabStubs {
                 if stub.isAgent { agents += 1 }
@@ -73,7 +74,7 @@ public enum WorkspaceSubtitle {
             }
             let branch = workspace.branch?.trimmingCharacters(in: .whitespacesAndNewlines)
             self.init(tabs: workspace.tabStubs.count, waiting: waiting, working: working, agents: agents,
-                      macName: mac?.name ?? "", macOnline: mac?.isOnline ?? true, phoneOffline: phoneOffline,
+                      macName: mac?.name ?? "", macOnline: macOfflineShown.map(!) ?? mac?.isOnline ?? true,
                       branch: branch?.isEmpty == false ? branch : nil)
         }
     }
@@ -98,6 +99,11 @@ public enum WorkspaceSubtitle {
     }
 
     public static let separator = " · "
+
+    /// How long the Mac is listed offline before the line says so: the shared connection-quiet bound
+    /// (``QuietStatusGate/threshold``), so a Mac that relinks in a moment changes nothing here. The view
+    /// runs it (`WorkspaceSubtitleText`); `Facts.macOnline` is false only once it has passed.
+    @MainActor public static var macOfflineDelay: Duration { QuietStatusGate.threshold }
 
     /// The lines to try, widest first: each drops the least important part of the one before.
     /// Never empty: a workspace with nothing to say still says its tab count.
@@ -142,9 +148,8 @@ public enum WorkspaceSubtitle {
 
     // MARK: Parts
 
-    /// The phone offline, else the Mac offline (named: the person may have more than one).
+    /// The Mac offline, as the account lists it (named: the person may have more than one).
     static func connection(_ facts: Facts) -> Part? {
-        if facts.phoneOffline { return Part(String(localized: "Offline"), .offline) }
         guard !facts.macOnline else { return nil }
         let text = facts.macName.isEmpty
             ? String(localized: "Mac offline")

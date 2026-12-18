@@ -11,14 +11,14 @@ import Foundation
 /// - `ws-subtitle-agents`: a Codex chat added; one agent waiting for permission, two working (4 tabs).
 /// - `ws-subtitle-long`: a long workspace name on a long-named Mac, with 42 tabs and agents.
 /// - `ws-subtitle-one`: a single tab.
-/// - `ws-subtitle-mac-offline`: the workspace's Mac offline.
-/// - `ws-subtitle-phone-offline`: the phone with no connection.
-/// - `ws-subtitle-live`: opens quiet, then a tab opens, an agent starts working, one waits, the Mac
-///   goes offline and comes back, about 2.5 s apart: the line follows each without a navigation.
+/// - `ws-subtitle-mac-offline`: the workspace's Mac offline (said once it has lasted 10 s, the quiet bound).
+/// - `ws-subtitle-live`: opens quiet, then a tab opens, an agent starts working, one waits, about 2.5 s
+///   apart, then the Mac goes offline (said 10 s later) and comes back 13 s after: the line follows
+///   each without a navigation.
 extension DemoDriver {
     nonisolated static let workspaceSubtitleNames: Set<String> = [
         "ws-subtitle-quiet", "ws-subtitle-agents", "ws-subtitle-long", "ws-subtitle-one",
-        "ws-subtitle-mac-offline", "ws-subtitle-phone-offline", "ws-subtitle-live",
+        "ws-subtitle-mac-offline", "ws-subtitle-live",
     ]
 
     func workspaceSubtitle(_ name: String) async {
@@ -43,8 +43,6 @@ extension DemoDriver {
         case "ws-subtitle-mac-offline":
             setSubtitleAgents(waiting: 1, working: 0)
             setSubtitleMac(online: false)
-        case "ws-subtitle-phone-offline":
-            store.isOffline = true
         default:
             break
         }
@@ -66,7 +64,8 @@ extension DemoDriver {
         setSubtitleAgents(waiting: 1, working: 1)
         await pause(2.5)
         setSubtitleMac(online: false)
-        await pause(2.5)
+        // The line names the Mac offline once that has lasted the quiet bound (10 s).
+        await pause(13.0)
         setSubtitleMac(online: true)
     }
 

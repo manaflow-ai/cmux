@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxMobileModel
 import Foundation
 import Testing
@@ -50,13 +51,10 @@ import Testing
         #expect(Self.texts(Facts(tabs: 120, macName: "Mini")).first == "Mini · 120 tabs")
     }
 
-    @Test func offlineLeadsAndNamesTheMac() {
+    @Test func macOfflineLeadsAndNamesIt() {
         let macOff = Facts(tabs: 3, waiting: 1, macName: "Studio", macOnline: false)
         #expect(Self.texts(macOff) == ["Studio offline · 1 waiting · 3 tabs", "Studio offline · 1 waiting", "Studio offline"])
         #expect(WorkspaceSubtitle.lines(macOff, style: .status)[0].parts[0].tone == .offline)
-        // The phone's own connection wins over the Mac's.
-        let phoneOff = Facts(tabs: 3, macName: "Studio", macOnline: false, phoneOffline: true)
-        #expect(Self.texts(phoneOff).first == "Offline · 3 tabs")
         #expect(Self.texts(Facts(tabs: 2, macName: "", macOnline: false)).first == "Mac offline · 2 tabs")
     }
 
@@ -90,6 +88,16 @@ import Testing
         }
     }
 
+    /// The phone's own connection is the app's notice to give (with its retry and quiet delay), never
+    /// a second, unbounded one in this line.
+    @Test func lineNeverSaysThePhoneIsOffline() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        for file in ["WorkspaceSubtitle.swift", "WorkspaceSubtitleText.swift"] {
+            let text = try String(contentsOf: url.appendingPathComponent("Sources/CmuxMobileWorkspaces/\(file)"), encoding: .utf8)
+            #expect(!text.contains("isOffline"), "\(file)")
+        }
+    }
+
     @Test func accessibilityReadsTheWidestLine() {
         let facts = Facts(tabs: 6, waiting: 1, working: 2, macName: "MacBook Pro")
         #expect(WorkspaceSubtitle.accessibilityText(facts, style: .status) == "1 waiting · 2 working · MacBook Pro · 6 tabs")
@@ -108,13 +116,23 @@ import Testing
             lastActivityAt: Date(timeIntervalSince1970: 0)
         )
         let mac = MacDevice(id: "mac-1", name: "MacBook Pro", isOnline: false)
-        let facts = Facts(workspace: workspace, mac: mac, phoneOffline: false)
+        let facts = Facts(workspace: workspace, mac: mac)
         #expect(facts == Facts(tabs: 5, waiting: 1, working: 1, agents: 3, macName: "MacBook Pro", macOnline: false, branch: "main"))
         // No Mac listed: online, unnamed; a blank branch is no branch.
         var bare = workspace
         bare.branch = " "
-        #expect(Facts(workspace: bare, mac: nil, phoneOffline: true)
-            == Facts(tabs: 5, waiting: 1, working: 1, agents: 3, macName: "", macOnline: true, phoneOffline: true, branch: nil))
+        #expect(Facts(workspace: bare, mac: nil)
+            == Facts(tabs: 5, waiting: 1, working: 1, agents: 3, macName: "", macOnline: true, branch: nil))
+    }
+
+    /// "<Mac> offline" waits the shared connection-quiet bound: the view's gate decides, not the listing.
+    @MainActor @Test func macOfflineWaitsTheQuietBound() {
+        #expect(WorkspaceSubtitle.macOfflineDelay == QuietStatusGate.threshold)
+        let workspace = Workspace(id: "ws", macID: "m", title: "w", directory: "/", tabs: [], lastActivityAt: .distantPast)
+        let listedOffline = MacDevice(id: "m", name: "Studio", isOnline: false)
+        #expect(Facts(workspace: workspace, mac: listedOffline, macOfflineShown: false).macOnline, "not yet past the bound")
+        #expect(!Facts(workspace: workspace, mac: listedOffline, macOfflineShown: true).macOnline)
+        #expect(Self.texts(Facts(workspace: workspace, mac: listedOffline, macOfflineShown: false)).first == "Studio · No tabs")
     }
 
     /// The grid's title and its header both show this line, not a line of their own.
