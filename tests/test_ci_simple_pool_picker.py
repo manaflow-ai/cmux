@@ -368,6 +368,20 @@ def observed(runners, pools, *, jobs=4, env=None, runners_error=None):
 class ConfiguredPoolTests(unittest.TestCase):
     """Only the pools CI_OWNED_POOL_SLOTS lists are owned pools."""
 
+    def test_invalid_slot_counts_cannot_select_pools_or_roles(self):
+        root = picker.role_label_of(STD, "root")
+        gui = picker.role_label_of(STD, "gui")
+        online = [runner("mini", [STD], busy=False)]
+        for invalid in (True, 1.5, "2", 0, -1, None):
+            with self.subTest(count=invalid):
+                env = {**OWNED_ENV, "CI_OWNED_POOL_SLOTS": json.dumps({STD: invalid})}
+                self.assertFalse(observed(online, {}, jobs=1, env=env).owned)
+                env["CI_OWNED_POOL_SLOTS"] = json.dumps({STD: 1, root: invalid, gui: invalid})
+                state = observed(online, {}, jobs=1, env=env)
+                self.assertFalse(state.owned[0].gui)
+                outputs = picker.write_outputs(picker.Choice(STD, "owned", owned=True), 1, env=env)
+                self.assertEqual((outputs["root_runner"], outputs["gui_runner"]), ("", ""))
+
     def test_an_unlisted_owned_looking_label_is_never_picked(self):
         # Ten idle aws runners carry glaeda-std-xcode-26.3, which sorts before
         # the minis' 26.6; picking it sent compile admission to five runners
