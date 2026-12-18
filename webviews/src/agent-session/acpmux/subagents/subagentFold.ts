@@ -398,7 +398,10 @@ export class SubagentFold {
     }
     // Antigravity `send_message` updates the target subagent (waking it) while still rendering its
     // own message row in the transcript via MessageCard.
-    if (update?.name === "send_message" && (!call || !this.spawnCalls.has(call))) return false;
+    const isAntigravitySend =
+      update?.name === "send_message" ||
+      (typeof update?.title === "string" && /^(?:run\s+)?send_message$/i.test(update.title.trim()));
+    if (isAntigravitySend && (!call || !this.spawnCalls.has(call))) return false;
     return events.length > 0;
   }
 
@@ -1243,7 +1246,7 @@ export class SubagentFold {
     const agent = id ? this.agents.get(id) : undefined;
     if (!agent) return;
     let changed = false;
-    const input = update?.rawInput;
+    const input = update?.rawInput ?? update?.args;
     if (input && typeof input === "object") {
       const workspace = text(input.Workspace ?? input.workspace)?.toLowerCase();
       if ((input.isolation === "worktree" || workspace === "branch" || workspace === "share") && !agent.isolated) {
@@ -1266,7 +1269,7 @@ export class SubagentFold {
     for (const part of Array.isArray(update?.content) ? update.content : []) {
       const said = part?.content?.text;
       if (typeof said !== "string") continue;
-      const found = agent.agentId ? undefined : agentIdIn(said);
+      const found = agent.agentId ? undefined : (agentIdIn(said) ?? conversationIdIn(said));
       if (found) {
         agent.agentId = found;
         changed = true;
@@ -1274,6 +1277,17 @@ export class SubagentFold {
       const worktree = worktreeIn(said);
       if (worktree && (worktree.path !== agent.worktree?.path || worktree.branch !== agent.worktree?.branch)) {
         agent.worktree = worktree;
+        changed = true;
+      }
+    }
+    if (!agent.agentId && update?.rawOutput !== undefined) {
+      const raw = update.rawOutput;
+      const fromRaw =
+        typeof raw === "string"
+          ? (agentIdIn(raw) ?? conversationIdIn(raw))
+          : text(raw?.conversationId ?? raw?.conversation_id);
+      if (fromRaw) {
+        agent.agentId = fromRaw;
         changed = true;
       }
     }
@@ -1341,6 +1355,13 @@ export class SubagentFold {
 /// last, as Claude appends it after the report, which may itself say `agentId:`.
 export function agentIdIn(text: string): string | undefined {
   return [...text.matchAll(/\bagentId:\s*([A-Za-z0-9_-]+)/g)].at(-1)?.[1];
+}
+
+/// The child conversationId an Antigravity `invoke_subagent` result names (`"conversationId": "..."`
+/// or `conversationId: ...`), so `AgentNamesContext` and `AgentOpenContext` map a `send_message`
+/// recipient UUID back to the subagent's role and view even when daemon metadata omitted `agentId`.
+export function conversationIdIn(text: string): string | undefined {
+  return [...text.matchAll(/"?conversationId"?\s*:\s*"?([A-Za-z0-9_-]+)"?/g)].at(-1)?.[1];
 }
 
 /// The worktree a Claude Code Agent call's result reports for a subagent that ran in one and

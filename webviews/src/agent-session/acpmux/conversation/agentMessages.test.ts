@@ -336,4 +336,78 @@ test("Antigravity send_message with Recipient/Message and daemon recipient name 
     2,
   );
   expect(agentMessage(gmail.tool!)).toBeUndefined();
+
+  // Live Antigravity ACP emits `title: "Run send_message"` with `name: "send_message"` and args/rawInput.
+  const liveRun = mergeToolItem(
+    undefined,
+    withRecipient(
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "agy-send-live",
+        name: "send_message",
+        title: "Run send_message",
+        kind: "other",
+        status: "completed",
+        args: {
+          Recipient: "f8219bfa-f2ca-4086-905d-beb38536b04a",
+          Message: "Pick Variant A with the gear glyph.",
+        },
+        rawInput: {
+          Recipient: "f8219bfa-f2ca-4086-905d-beb38536b04a",
+          Message: "Pick Variant A with the gear glyph.",
+        },
+      },
+      { _meta: { acpmux: { recipient: "Badge Designer" } } },
+    ),
+    "agy-send-live",
+    "",
+    3,
+  );
+  expect(agentMessage(liveRun.tool!)).toEqual({
+    channel: "agent",
+    to: "f8219bfa-f2ca-4086-905d-beb38536b04a",
+    toName: "Badge Designer",
+    text: "Pick Variant A with the gear glyph.",
+  });
+
+  // Args-only Antigravity update (without rawInput) still populates inputSummary and parses cleanly.
+  const argsOnly = mergeToolItem(
+    undefined,
+    {
+      sessionUpdate: "tool_call",
+      toolCallId: "agy-send-args",
+      name: "send_message",
+      title: "Run send_message",
+      kind: "other",
+      status: "in_progress",
+      args: {
+        Recipient: "4c4a2a74-bab2-4489-b56f-a72b9e2e6f58",
+        Message: "Check the failing preflight.",
+      },
+    },
+    "agy-send-args",
+    "",
+    4,
+  );
+  expect(agentMessage(argsOnly.tool!)).toEqual({
+    channel: "agent",
+    to: "4c4a2a74-bab2-4489-b56f-a72b9e2e6f58",
+    text: "Check the failing preflight.",
+  });
+
+  // A "Run " prefix on an MCP tool of a similar name must still not match.
+  const runGmail = mergeToolItem(
+    undefined,
+    {
+      sessionUpdate: "tool_call",
+      toolCallId: "mcp-gmail-2",
+      title: "Run mcp__gmail__send_message",
+      status: "completed",
+      rawInput: { Recipient: "alice@example.com", Message: "Hi" },
+    },
+    "mcp-gmail-2",
+    "",
+    5,
+  );
+  expect(agentMessage(runGmail.tool!)).toBeUndefined();
 });
