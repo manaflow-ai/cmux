@@ -7053,6 +7053,10 @@ name = "cmux-next-ios:NotificationService"
 paths = ["cmux-next-ios/NotificationService/**"]
 
 [[unit]]
+name = "cmux-next-ios:Symbols"
+paths = ["cmux-next-ios/Symbols/**"]
+
+[[unit]]
 name = "cmux-next-ios:UITests"
 paths = ["cmux-next-ios/UITests/**"]
 

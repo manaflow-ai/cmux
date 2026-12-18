@@ -776,7 +776,9 @@ final class TerminalSurfaceView: UIView {
         return (cgImage, frame)
     }
 
-    private static let snapshotContext = CIContext(options: [.cacheIntermediates: false])
+    /// The stills' one context (`TerminalPresentedCopy.context`): made and warmed off the main
+    /// thread when a terminal page first appears, not by the first still.
+    private static var snapshotContext: CIContext { TerminalPresentedCopy.context }
 
     /// The rows of the presented frame that `clip` (this view's points)
     /// shows, copied out of Ghostty's IOSurface on the main thread (a memcpy
@@ -1130,7 +1132,33 @@ struct TerminalPresentedCopy: @unchecked Sendable {
     /// Where those pixels go, in the surface view's points.
     let frame: CGRect
 
-    private nonisolated(unsafe) static let context = CIContext(options: [.cacheIntermediates: false])
+    fileprivate nonisolated(unsafe) static let context = CIContext(options: [.cacheIntermediates: false])
+
+    /// Makes the context and its pipeline once, off the main thread, when a terminal page first
+    /// appears. The first still of a launch is taken in the tap that opens the tab grid
+    /// (`TerminalModel.captureSnapshot`), and making the context there was 11 of its 25 ms on an
+    /// iPhone at 120 Hz (2026-12-15): frames of the zoom's start.
+    static func warm() { _ = warmed }
+
+    private static let warmed: Void = {
+        Task.detached(priority: .utility) { _ = warmUp() }
+    }()
+
+    /// Draws a few pixels of a surface in the frames' format through the context; false when no
+    /// image came out.
+    @discardableResult
+    static func warmUp() -> Bool {
+        let properties: [String: Any] = [
+            kIOSurfaceWidth as String: 8,
+            kIOSurfaceHeight as String: 8,
+            kIOSurfaceBytesPerElement as String: 4,
+            kIOSurfacePixelFormat as String: UInt32(0x42475241), // 'BGRA', Ghostty's frames
+        ]
+        guard let surface = IOSurfaceCreate(properties as CFDictionary) else { return false }
+        let image = CIImage(ioSurface: unsafeBitCast(surface, to: IOSurface.self))
+        guard !image.extent.isEmpty else { return false }
+        return context.createCGImage(image, from: image.extent) != nil
+    }
 
     /// The image, on any thread (Core Image's context is thread safe).
     func makeImage() -> CGImage? {

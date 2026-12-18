@@ -32753,6 +32753,24 @@
         "nullable": true
       }
     },
+    "request:api.describe": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:api.list": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:api.llms": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:artifact/create": {
       "/*untyped*": {
         "ty": "json",
@@ -44275,6 +44293,24 @@
       }
     },
     "response:agent/credentials.update": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:api.describe": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:api.list": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:api.llms": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
