@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50260437109",
+  "recorded_at": "2026-12-18T09:02:16Z",
+  "reason": "cmux-tui 7165d01be4e9 changes the image's cmux-tui (pinned 3893e45dc808)",
+  "dry_run": false,
+  "cmux_tui": "7165d01be4e9eee5af48b1d9f82274eee2c4c9f1",
+  "fixes": [
+    {
+      "sha": "2589a300fabd6d3a39f11bda002f0322735a7904",
+      "mergedAt": "2026-12-18T08:16:15Z",
+      "subject": "fix(acpmux): preserve non-Claude subagents on orphan exit and arm wait handoffs before hibernate kill (#86480)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T09:02:16Z",
+    "snapshot_id": "sh-006f74671d674ea99304f45e387dc19e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50260437109): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c87fc34f200f577136805c59c995b2ec77f71050",
+    "image": "cloud-native-auto-7165d01b-50260437109-1",
+    "revision": "ci-50260437109-1",
+    "at": "2026-12-18T09:02:16Z"
+  },
+  "rolled_back": false
+}
