@@ -70,6 +70,19 @@ impl TranscriptTail {
         &self.snapshot
     }
 
+    /// Whether the last complete line reached EOF, including any intervening writes.
+    pub(crate) fn caught_up(&self, file: &std::fs::File) -> bool {
+        file.metadata().is_ok_and(|meta| self.offset == meta.len())
+    }
+
+    /// Marks a previously settled child running again (e.g. after `send_message` woke it) while
+    /// preserving `offset` past the already-read terminal entry so polling waits for new lines.
+    pub fn mark_running(&mut self) {
+        self.sent_to_parent = false;
+        self.used_async_waiter = false;
+        self.snapshot.state = ChildState::Running;
+    }
+
     /// Reads any complete newly appended JSONL lines from `file`, updating state incrementally.
     /// Returns `true` when at least one new line was processed.
     pub fn poll_file(
