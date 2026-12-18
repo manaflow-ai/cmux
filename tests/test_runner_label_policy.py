@@ -358,9 +358,11 @@ class VersionFreeMacLabels(unittest.TestCase):
 
     def test_the_one_shape_variables_keep_their_one_shape(self) -> None:
         for name in ("CI_NIGHTLY_TRUSTED_RUNNER", "CI_NIGHTLY_NEXT_TRUSTED_RUNNER", "CI_NIGHTLY_NEXT_BUILD_RUNNER"):
-            for label in ("mac-std", "mac-trusted-std", "mac-nightly"):
+            for label in ("mac-std", "mac-trusted-std", "mac-nightly-only", "mac-nightly", "mac-nightly-light", "mac-nightly-xl"):
                 with self.subTest(name=name, label=label):
-                    self.assertEqual(self.drifted(name, label), [name])
+                    allowed = name == "CI_NIGHTLY_NEXT_BUILD_RUNNER" and label in (
+                        "mac-nightly", "mac-nightly-light", "mac-nightly-xl")
+                    self.assertEqual(self.drifted(name, label), [] if allowed else [name])
 
     def test_the_guards_owned_shape_is_still_the_versioned_one(self) -> None:
         # The guard judges workflow text; a version-free label reaches a job only as a variable's value.

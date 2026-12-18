@@ -46,6 +46,15 @@ def runner_block(workflow: str) -> list[str]:
 
 
 class Values(unittest.TestCase):
+    def test_plain_mac_variables(self) -> None:
+        runners = "CI_NIGHTLY_NEXT_BUILD_RUNNER=mac-nightly\nMACOS_RUNNER_IOS=mac-ios-sim\n"
+        slots = {"mac-std": 60, "mac-root-std": 23, "mac-light": 23, "mac-root-light": 7,
+                 "mac-ios-sim": 36, "mac-gui": 10}
+        self.assertEqual(check.problems(env(CMUX_CI_RUNNER_VARIABLES=runners, CI_OWNED_POOL_SLOTS=json.dumps(slots))), [])
+        for invalid in ("CI_NIGHTLY_NEXT_BUILD_RUNNER=mac-nightly-fake", "MACOS_RUNNER_PR=mac-ios-sim",
+                        "CI_NIGHTLY_NEXT_BUILD_RUNNER=mac-trusted-std"):
+            self.assertTrue(check.problems(env(CMUX_CI_RUNNER_VARIABLES=invalid)), invalid)
+
     def test_good_values_pass(self) -> None:
         self.assertEqual(check.problems(env()), [])
         self.assertEqual(check.problems(env(CI_OWNED_POOL_SLOTS="")), [])
