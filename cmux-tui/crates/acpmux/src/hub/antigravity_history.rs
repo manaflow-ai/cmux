@@ -24,6 +24,7 @@ const STEP_USER_INPUT: i64 = 14;
 /// `steps.step_type` for a model tool call carrying `toolCallId` at `step_payload` field 5->4->1.
 const STEP_TOOL_CALL: i64 = 132;
 /// Bound on any read-only SQLite query so a huge or locked DB never stalls a chat load.
+// timeout: matches cmux-chat-index read-only SQLite deadline; past it falls back cleanly to untimed.
 const SQLITE_DEADLINE: Duration = Duration::from_secs(2);
 
 /// Recovered wall-clock timestamps (ms since Unix epoch) for one replayed turn.
