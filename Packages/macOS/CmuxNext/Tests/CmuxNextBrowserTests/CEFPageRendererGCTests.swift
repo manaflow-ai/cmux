@@ -140,4 +140,28 @@ import Testing
         await gc.check()
         #expect(!gc.hasMaintenanceScheduled)
     }
+
+    @Test func pageOpenedArmsPostLaunchQuietCheckAndPeriodicMaintenance() async {
+        let renderers = Renderers()
+        renderers.used = [4: 100 * Self.mb]
+        let gc = CEFPageRendererGC(
+            pages: { [Page(browser: 4, isCmuxPage: true, rendererClients: [6])] },
+            heapUsed: { renderers.used[$0] },
+            collect: { browser in
+                renderers.collected.append(browser)
+                renderers.used[browser] = 40 * Self.mb
+            },
+            quietDelay: .milliseconds(20),
+            maintenanceDelay: .seconds(10))
+        gc.pageOpened()
+        #expect(gc.hasQuietScheduled)
+        #expect(gc.stats["opens"] == 1)
+        // Wait for the post-launch quiet check to run and arm periodic maintenance.
+        for _ in 0..<50 where !gc.hasMaintenanceScheduled {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(renderers.collected.count >= 2)
+        #expect(gc.stats["quiet_checks", default: 0] >= 1)
+        #expect(gc.hasMaintenanceScheduled)
+    }
 }

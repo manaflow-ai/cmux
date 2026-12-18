@@ -143,3 +143,36 @@ fn inline_script_without_description_falls_back_to_workflow_and_first_code_line(
     assert_eq!(events[0]["task"], "phase(\"Discover\")");
     assert!(events[0].get("argsDigest").is_none());
 }
+
+#[test]
+fn nameless_run_workflow_update_preserves_name_and_stamps_started_at() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    tree.set_clock(1_700_000_000_000);
+    let input = json!({
+        "Description": "Audit open PRs across packages",
+        "ScriptPath": "/tmp/workflows/audit_prs.py",
+    });
+
+    let running = annotate(&mut tree, workflow_call("in_progress", input));
+    assert_eq!(running[0]["name"], "audit_prs");
+    assert_eq!(running[0]["startedAt"], 1_700_000_000_000u64);
+
+    tree.set_clock(1_700_000_004_000);
+    let done = annotate(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": CALL,
+            "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "All clear"}}]
+        }),
+    );
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert_eq!(done[0]["kind"], "workflow");
+    assert_eq!(done[0]["name"], "audit_prs");
+    assert_eq!(done[0]["startedAt"], 1_700_000_000_000u64);
+    assert_eq!(done[0]["state"], "completed");
+    assert_eq!(done[0]["lastMessage"], "All clear");
+    assert!(tree.running_now(true).is_empty());
+}

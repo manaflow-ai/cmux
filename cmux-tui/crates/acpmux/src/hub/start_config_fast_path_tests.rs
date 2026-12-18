@@ -23,6 +23,21 @@ fn bare_meta() -> SessionMeta {
 }
 
 #[test]
+fn cold_start_uses_only_the_active_models_reported_levels() {
+    let mut meta = bare_meta();
+    meta.config_options = Some(
+        json!([
+            {"id":"model","currentValue":"astra"},
+            {"id":"reasoning_effort","options":[{"value":"ultra"}]}
+        ])
+        .into(),
+    );
+    assert!(session_offers(&meta, "astra", "ultra"));
+    assert!(!session_offers(&meta, "sol", "ultra"));
+    assert!(!session_offers(&meta, "astra", "persistent"));
+}
+
+#[test]
 fn already_on_start_model_matches_reported_legacy_and_config_option() {
     let mut meta = bare_meta();
     assert!(!already_on_start_model(&meta, "gpt-6.2-sol"));

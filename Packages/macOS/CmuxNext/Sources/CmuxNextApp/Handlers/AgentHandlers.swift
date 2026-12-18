@@ -43,17 +43,17 @@ enum AgentHandlers {
         registry.bind("agentPaneZoomOut", run: { invocation in try setAgentPaneZoom("agentPaneZoomOut", by: -AgentPaneZoomSetting.step, context: context, invocation: invocation) })
         registry.bind("agentPaneZoomReset", run: { invocation in try resetAgentPaneZoom(context, invocation: invocation) })
         registry.bindEffect("agentPaneReload", effect: { focusedAgentView("agentPaneReload", context, $0)?.reloadForPerson(); return .done })
-        // The Chief chat follows the same setting (HomeNativeTranscriptView.followZoom): no view to look up.
+        // Chief has its own zoom setting. ACP agent chat panes keep `agentPane.zoom`.
         registry.bindEffect("home.zoomIn", requires: nil, effect: { _ in
-            try stepAgentPaneZoom(by: AgentPaneZoomSetting.step, context: context)
+            try stepChiefZoom(by: ChiefZoomSetting.step, context: context)
             return .done
         })
         registry.bindEffect("home.zoomOut", requires: nil, effect: { _ in
-            try stepAgentPaneZoom(by: -AgentPaneZoomSetting.step, context: context)
+            try stepChiefZoom(by: -ChiefZoomSetting.step, context: context)
             return .done
         })
         registry.bindEffect("home.zoomReset", requires: nil, effect: { _ in
-            try resetAgentPaneZoom(context)
+            try resetChiefZoom(context)
             return .done
         })
         registry.bindEffect("palette.forkAgentConversationTo", requires: nil, effect: { invocation in
@@ -340,6 +340,7 @@ enum AgentHandlers {
     }
 
     private static let agentPaneZoomPath = AgentPaneZoomSetting.configPath
+    private static let chiefZoomPath = ChiefZoomSetting.configPath
 
     private static func focusedAgentView(_ id: ActionID, _ context: AppActionContext, _ invocation: ActionInvocation) -> AgentPaneView? {
         chatView(context, invocation) ?? context.registry.refuse(.noChat, id)
@@ -369,6 +370,16 @@ enum AgentHandlers {
         view.zoom = AgentPaneZoomSetting.fallback
     }
 
+    private static func stepChiefZoom(by delta: Double, context: AppActionContext) throws -> Double {
+        try AppearanceHandlers.requireUnmanaged(chiefZoomPath, context)
+        let current = context.services.settings.map { $0.snapshot.chiefZoom } ?? Double(context.design.chiefZoom)
+        let next = min(max(current + delta, ChiefZoomSetting.range.lowerBound), ChiefZoomSetting.range.upperBound)
+        context.design.chiefZoom = CGFloat(next)
+        context.writeSetting("set Chief zoom", chiefZoomPath, .number(next), reloadOnFailure: true)
+        SurfaceZoomIndicator.show(percent: Int((next * 100).rounded()), in: context.services.windows.active?.window)
+        return next
+    }
+
     /// Steps `agentPane.zoom` by `delta` (clamped), live and in cmux.json, and shows the percent: the new zoom.
     @discardableResult
     private static func stepAgentPaneZoom(by delta: Double, context: AppActionContext) throws -> Double {
@@ -387,6 +398,13 @@ enum AgentHandlers {
         try AppearanceHandlers.requireUnmanaged(agentPaneZoomPath, context)
         context.design.agentPaneZoom = CGFloat(AgentPaneZoomSetting.fallback)
         context.writeSetting("reset agent chat zoom", agentPaneZoomPath, nil, reloadOnFailure: true)
+        SurfaceZoomIndicator.show(percent: 100, in: context.services.windows.active?.window)
+    }
+
+    private static func resetChiefZoom(_ context: AppActionContext) throws {
+        try AppearanceHandlers.requireUnmanaged(chiefZoomPath, context)
+        context.design.chiefZoom = CGFloat(ChiefZoomSetting.fallback)
+        context.writeSetting("reset Chief zoom", chiefZoomPath, nil, reloadOnFailure: true)
         SurfaceZoomIndicator.show(percent: 100, in: context.services.windows.active?.window)
     }
 

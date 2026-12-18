@@ -60,10 +60,10 @@ import Testing
         #expect(box.events.isEmpty)
         // Still hidden, the stream ends (the Mac closed the terminal): what
         // was held is shown, in order, before the end.
-        session.handle(FakeTerminalDaemon.line(["event": "detached", "surface": 7, "reason": "closed"]))
+        session.handle(FakeTerminalDaemon.line(["event": "detached", "surface": 7]))
         let gridAt = box.events.firstIndex(of: .hostGrid(columns: 120, rows: 40))
         let wideAt = box.events.firstIndex(of: .output(Self.wide))
-        let exitedAt = box.events.firstIndex(of: .exited(code: 0))
+        let exitedAt = box.events.firstIndex(of: .closedOnMac)
         #expect(gridAt != nil && wideAt != nil && exitedAt != nil)
         #expect(gridAt! < wideAt! && wideAt! < exitedAt!)
     }

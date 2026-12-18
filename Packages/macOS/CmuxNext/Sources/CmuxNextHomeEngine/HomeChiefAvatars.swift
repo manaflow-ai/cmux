@@ -10,7 +10,8 @@ public import Foundation
 /// A text avatar (letters or an emoji) has no registry field and stays in that Chief's own
 /// `optchat/profile.json`. A picture profile.json still names (from before) moves to the
 /// registry once, after a copy of it and of profile.json goes to ``backupFolder``. Without a
-/// registry (a cloud Chief), or while the daemon cannot be reached, the Chief's files are read.
+/// registry (a cloud Chief) the Chief's files are read; while the daemon cannot be reached (a launch,
+/// before the Chief owner answers), the picture the registry gave last, else the Chief's files.
 ///
 /// ```swift
 /// let avatars = HomeChiefAvatars(muxHome: home, registry: DaemonChiefAvatarRegistry(connection: connection))
@@ -103,17 +104,59 @@ public nonisolated struct HomeChiefAvatars: Sendable {
         let files = files(chief)
         if let registry, let refs {
             if let sha = refs[chief] {
-                if let cached = await cached(sha) { return cached }
-                do {
-                    if let picture = try await registry.picture(of: chief) { return await show(picture) ?? last }
-                } catch {
-                    if let last { return last }
+                if let cached = await cached(sha) {
+                    await remember(sha, of: chief)
+                    return cached
                 }
+                do {
+                    if let picture = try await registry.picture(of: chief),
+                       let shown = await show(picture) {
+                        await remember(sha, of: chief)
+                        return shown
+                    }
+                } catch {}
+                if let last { return last }
+                if let known = await knownPicture(of: chief) { return known }
             } else if let moved = await move(files, chief: chief, to: registry) {
-                return await show(moved)
+                if let shown = await show(moved) {
+                    await remember(moved.sha256, of: chief)
+                    return shown
+                }
+            } else {
+                await remember(nil, of: chief)
             }
+        } else if registry != nil, let known = await knownPicture(of: chief) {
+            // The registry is out of reach (a launch, before the Chief owner answers): the picture it gave
+            // last, never one profile.json still names from before (Settings > Chief writes the registry alone).
+            return known
         }
         return await Task.detached { files.tileAvatar() }.value
+    }
+
+    /// The file that keeps the SHA-256 of Chief `chief`'s last registry picture; nil for an id that is no file name.
+    private func knownFile(_ chief: String) -> URL? {
+        guard !chief.isEmpty, chief.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else { return nil }
+        return cache.appendingPathComponent("chief-\(chief).sha256")
+    }
+
+    /// Records `sha` as Chief `chief`'s registry picture (nil: it has none), for ``knownPicture(of:)``.
+    private func remember(_ sha: String?, of chief: String) async {
+        guard let file = knownFile(chief) else { return }
+        let cache = cache
+        await Task.detached(priority: .utility) {
+            guard let sha else { try? FileManager.default.removeItem(at: file); return }
+            guard (try? String(contentsOf: file, encoding: .utf8)) != sha else { return }
+            try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+            try? Data(sha.utf8).write(to: file, options: .atomic)
+        }.value
+    }
+
+    /// Chief `chief`'s last registry picture, from the cache; nil when none was recorded or it is not cached.
+    private func knownPicture(of chief: String) async -> HomeChiefAvatar? {
+        guard let file = knownFile(chief) else { return nil }
+        guard let sha = await Task.detached(priority: .utility, operation: { try? String(contentsOf: file, encoding: .utf8) }).value,
+              !sha.isEmpty else { return nil }
+        return await cached(sha)
     }
 
     /// The cached file of the picture named `sha`, squared as the list draws it; nil when not cached.
@@ -192,6 +235,7 @@ public nonisolated struct HomeChiefAvatars: Sendable {
     public func clearPicture(chief: String) async throws {
         let files = files(chief)
         try await registry?.clearPicture(of: chief)
+        await remember(nil, of: chief)
         await Task.detached { files.clearPicture() }.value
     }
 }

@@ -84,7 +84,9 @@ python3 scripts/measure/cloud-mvp-nightly-readback.py prepare --app "$app" --con
 eval "$("$side" env "$name")"
 # The runner's acpmux names are not the copy's (run 46212427562: the CLI asked a daemon no one started).
 unset ACPMUX_HOME ACPMUX_SOCKET ACPMUX_SESSION_ID
-"$side" launch "$name" -- --skip-onboarding >&2 || exit 3
+# LaunchServices may omit a bundle environment entry on a copied NIGHTLY. Pass the root on the launch itself too,
+# so the app and its bundled CLI always resolve the same credential store.
+"$side" launch "$name" --env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT" -- --skip-onboarding >&2 || exit 3
 python3 scripts/measure/chat-repo-nightly-readback.py --app "$app" --repo "$repo" --name "$cname" --dmg "$dmg" --out "$out" \
   --control-socket "$("$side" socket "$name")" 2>&1 | tee "$out/run.log"
 status=${PIPESTATUS[0]}

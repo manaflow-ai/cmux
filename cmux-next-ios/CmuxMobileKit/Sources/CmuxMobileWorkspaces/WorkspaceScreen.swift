@@ -23,6 +23,10 @@ extension TabsKitTheme {
         tabs.colors.overviewTop = TabsKitTheme.Colors.pair(0xF2F2F7, 0x1C1C1E)
         tabs.colors.overviewBottom = TabsKitTheme.Colors.pair(0xE5E5EA, 0x000000)
         tabs.colors.accent = TabsKitTheme.Colors.pair(0x1C1C1E, 0x636366)
+        // Select Tabs' mark and outline: the label's own contrast, not the quiet accent (a mid gray
+        // mark and outline on the dark grid read much like an unselected card's).
+        tabs.colors.selectionFill = TabsKitTheme.Colors.pair(0x1C1C1E, 0xFFFFFF)
+        tabs.colors.selectionGlyph = TabsKitTheme.Colors.pair(0xFFFFFF, 0x000000)
         // The bar under the status bar (Leo 2026-11-23: "we keep the "safari" esque thing. but we
         // move it to the top"): the bottom is the composer's, and Back stays one tap away with
         // the keyboard up.
@@ -179,8 +183,7 @@ public struct WorkspaceScreen: View {
     }
 
     public var body: some View {
-        TabsView(source: source, isShowingOverview: $showsGrid, isRequestingCloseAll: $requestsCloseAll)
-            .tabsKitTheme(tabsTheme)
+        tabs
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
                 if showsGrid, !source.isSelectingTabs, !hostBar {
@@ -305,6 +308,9 @@ public struct WorkspaceScreen: View {
                     .keyboardShortcut(.defaultAction)
             }
             .modifier(TabMoveAndGroupSheets(source: source))
+            // The grid's More, about the workspace itself: Rename…, Move Workspace to
+            // New Group and Close Workspace ask here, as from its row in Workspaces.
+            .modifier(WorkspaceMenuQuestions(source: source, moreSize: hostBar ? 36 : TabsKitTheme.mobile.metrics.overviewTopControl))
             // Closing a tab with a running program asks first (Codex QA F9).
             // While a page is pushed (Screens, Panes, a tab group), its own copy of this question shows (this screen is under it).
             .alert(source.pendingClose?.title ?? "", isPresented: Binding(
@@ -317,6 +323,22 @@ public struct WorkspaceScreen: View {
             } message: {
                 Text(source.pendingClose?.message ?? "")
             }
+    }
+
+    /// The tabs screen. Pushed on a stack, it is built from the display frame after the push's first
+    /// (`PageAfterPushFrame`): that frame carries the destination's controller, the transition and the
+    /// bar's morph into Back and Tabs, which this screen's own modifiers keep making.
+    @ViewBuilder private var tabs: some View {
+        let kitTheme = tabsTheme
+        if splitDetail == nil {
+            PageAfterPushFrame {
+                TabsView(source: source, isShowingOverview: $showsGrid, isRequestingCloseAll: $requestsCloseAll)
+                    .tabsKitTheme(kitTheme)
+            }
+        } else {
+            TabsView(source: source, isShowingOverview: $showsGrid, isRequestingCloseAll: $requestsCloseAll)
+                .tabsKitTheme(kitTheme)
+        }
     }
 
     private var toast: some View {
@@ -459,7 +481,8 @@ public final class WorkspaceDemoDirector {
 /// morphs out of the Workspaces list's leading item and back into it, and Tabs on the trailing side,
 /// out of the list's filter and New Workspace. On the page the kit's strip sits between them in the
 /// bar's row, so the bar shows no title; in the grid the bar's title is the workspace and its subtitle
-/// the Mac and tab count (the old grid header's two lines), and Select Tabs' Close | More take Back's place.
+/// the Mac and tab count (the old grid header's two lines). In Select Tabs the row is the kit's alone
+/// (Close and More, the count, Done): the bar shows no Back, no title and no More then.
 struct WorkspaceHostBar: ViewModifier {
     let source: WorkspaceTabsSource
     let shown: Bool
@@ -469,13 +492,13 @@ struct WorkspaceHostBar: ViewModifier {
     @Binding var showsGrid: Bool
     @Binding var requestsCloseAll: Bool
 
-    /// Select Tabs supplies its own controls and selection count across the row.
-    func showsGridTitle(idiom: UIUserInterfaceIdiom) -> Bool {
-        showsGrid && (idiom != .pad || !source.isSelectingTabs)
-    }
+    /// Select Tabs supplies its own controls and selection count across the row, on every device:
+    /// the bar cannot lay its title out round controls it does not draw, so a title left in the
+    /// row ran under them (on iPhone the workspace's Mac line showed through Close and More).
+    var showsGridTitle: Bool { showsGrid && !source.isSelectingTabs }
 
     func body(content: Content) -> some View {
-        let showTitle = showsGridTitle(idiom: UIDevice.current.userInterfaceIdiom)
+        let showTitle = showsGridTitle
         if shown {
             content
                 // On the page the bar shows no title at all: the strip is in its place, and a title (or
@@ -515,6 +538,9 @@ struct WorkspaceHostBar: ViewModifier {
                         ToolbarItem(placement: .topBarTrailing) {
                             Menu {
                                 Button("Close All Tabs", systemImage: "xmark", role: .destructive) { requestsCloseAll = true }
+                                // The workspace's own actions (Rename, Pin, its group,
+                                // Duplicate, Close Workspace), under the rows about every tab.
+                                WorkspaceGridMenuRows(source: source)
                             } label: {
                                 Label("More", systemImage: "ellipsis")
                             }
@@ -656,4 +682,14 @@ struct WorkspaceGridHeader: View {
     }
 }
 
+/// The workspace's own rows of the grid's More, read from the source in a view of their own: the
+/// bar's items (rebuilt with the screen) only name this view, and what the rows read (the pin, the
+/// Mac's groups, its link) re-runs these rows alone.
+private struct WorkspaceGridMenuRows: View {
+    let source: WorkspaceTabsSource
+
+    var body: some View {
+        TabsKitMenuRows(source.overviewMenu())
+    }
+}
 #endif

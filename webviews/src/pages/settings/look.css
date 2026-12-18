@@ -1637,7 +1637,7 @@
   border: 1px solid var(--look-control-line);
 }
 
-/* Visual Thumbnail Picker for Transparency: Solid vs Liquid Glass (Lab parity, zero raw backdrop-filter) */
+/* Thumbnail pickers for Transparency and Work style. */
 :root[data-settings-look="refined"] .settings .thumb-group {
   display: inline-flex;
   gap: var(--look-px-10);
@@ -1700,17 +1700,34 @@
   box-shadow: var(--look-shadow-24);
 }
 
-:root[data-settings-look="refined"] .settings .thumb-opt:hover:not(:disabled) .thumb-box {
+:root[data-settings-look="refined"] .settings [data-work-style-picker] .thumb-opt {
+  position: relative;
+  cursor: pointer;
+}
+
+:root[data-settings-look="refined"] .settings [data-work-style-picker] .thumb-opt:has(:disabled) {
+  cursor: default;
+  opacity: var(--ds-disabled-opacity);
+}
+
+:root[data-settings-look="refined"] .settings [data-work-style-picker] .thumb-box {
+  display: block;
+  height: var(--look-px-40);
+  color: var(--polish-ink);
+  padding: 0;
+}
+
+:root[data-settings-look="refined"] .settings .thumb-opt:hover:not(:disabled, [data-on], :has(:disabled)) .thumb-box {
   border-color: var(--polish-muted);
 }
 
-:root[data-settings-look="refined"] .settings .thumb-opt[aria-pressed="true"] {
+:root[data-settings-look="refined"] .settings .thumb-opt:is([aria-pressed="true"], [data-on]) {
   color: var(--polish-ink);
-  /* pressed-state: allow selected transparency thumbnail label emphasis */
+  /* pressed-state: allow selected thumbnail label emphasis */
   font-weight: var(--look-weight-medium);
 }
 
-:root[data-settings-look="refined"] .settings .thumb-opt[aria-pressed="true"] .thumb-box {
+:root[data-settings-look="refined"] .settings .thumb-opt:is([aria-pressed="true"], [data-on]) .thumb-box {
   border-color: var(--accent);
   box-shadow:
     var(--look-shadow-25);
@@ -1720,7 +1737,8 @@
   outline: none;
 }
 
-:root[data-settings-look="refined"] .settings .thumb-opt:focus-visible .thumb-box {
+:root[data-settings-look="refined"] .settings .thumb-opt:focus-visible .thumb-box,
+:root[data-settings-look="refined"] .settings .thumb-opt input[type="radio"]:focus-visible + .thumb-box {
   outline: 2px solid var(--polish-focus);
   outline-offset: 2px;
 }
