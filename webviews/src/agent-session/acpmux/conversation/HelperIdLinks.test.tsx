@@ -112,8 +112,8 @@ test("8-char helper conversationId prefixes link to child subagents instead of G
 
   const helperButtons = [...container.querySelectorAll<HTMLButtonElement>("button[data-helper-link]")];
   expect(helperButtons.map((btn) => btn.textContent)).toEqual(["af37618c", "2b09c4c9", "201cce8a", "f8219bfa"]);
-  expect(helperButtons[0]!.getAttribute("title")).toBe("Codebase Researcher — Inspect markdown auto-linker");
-  expect(helperButtons[1]!.getAttribute("title")).toBe("Test Runner");
+  expect(helperButtons[0]!.getAttribute("aria-label")).toBe("Codebase Researcher — Inspect markdown auto-linker");
+  expect(helperButtons[1]!.getAttribute("aria-label")).toBe("Test Runner");
 
   // Helper chips must never render the GitHub octocat mark.
   for (const btn of helperButtons) {
@@ -212,7 +212,7 @@ test("child subsessions match by sessionId or agentSessionId (full or prefix) an
   const buttons = [...container.querySelectorAll<HTMLButtonElement>("button[data-helper-link]")];
   expect(buttons.map((btn) => btn.textContent)).toEqual(["b7e4d1a0", "sess-c0ffee12-9999", "Other"]);
   expect(buttons[0]!.getAttribute("data-helper-kind")).toBe("subsession");
-  expect(buttons[0]!.getAttribute("title")).toBe("Build Verifier");
+  expect(buttons[0]!.getAttribute("aria-label")).toBe("Build Verifier");
 
   // Unrelated session's prefix in bare prose is NOT hijacked; it stays a GitHub commit link.
   const anchors = [...container.querySelectorAll<HTMLAnchorElement>("a[href]")];

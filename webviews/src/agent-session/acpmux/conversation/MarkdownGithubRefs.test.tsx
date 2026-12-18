@@ -58,7 +58,7 @@ test("known child helper hex prefixes take priority over GitHub commit auto-link
     </HelperLinksContext.Provider>,
   );
   expect(html).toContain('data-helper-link=""');
-  expect(html).toContain('title="Codebase Researcher"');
+  expect(html).toContain('aria-label="Codebase Researcher"');
   expect(html).not.toContain("https://github.com/manaflow-ai/cmux/commit/af37618c");
   expect(html).toContain('href="https://github.com/manaflow-ai/cmux/commit/9a8b7c6d"');
 });
