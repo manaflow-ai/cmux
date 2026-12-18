@@ -466,7 +466,12 @@ struct WorkspaceComposeButton: View, Equatable {
     }
 
     /// A row's choices come in under it: they fade and drop from the row as the panel grows to them.
-    private static let expandTransition = AnyTransition.opacity.combined(with: .offset(y: -8))
+    /// Closing, they fade out in about five frames: the rows under them slide up over the room they
+    /// leave, and a slower fade drew those rows over the choices' words.
+    private static let expandTransition = AnyTransition.asymmetric(
+        insertion: .opacity.combined(with: .offset(y: -8)),
+        removal: .opacity.animation(.easeOut(duration: 0.08))
+    )
 
     private func toggle(_ section: ComposeSection) {
         withAnimation(Self.openAnimation.unlessReduceMotion) { expanded = expanded == section ? nil : section }
