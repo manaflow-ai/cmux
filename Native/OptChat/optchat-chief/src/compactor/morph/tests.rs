@@ -269,6 +269,10 @@ fn never_store_reasoning_tool_calls_or_partial_summaries() {
     assert!(reply(&value).unwrap_err().refused);
     assert!(reply(&response("  ")).is_err());
     assert_eq!(reply(&response("summary")).unwrap(), Reply::text("summary"));
+    let summary = format!("user: asked:\n{}", "a".repeat(499));
+    assert_eq!(summary.len(), 512);
+    let with_lead = format!("Here is the line:\n{summary}");
+    assert_eq!(reply(&response(&with_lead)).unwrap().text, summary);
 }
 
 #[test]
@@ -332,6 +336,21 @@ fn long_limits_park_nodes_and_shared_waits_make_no_second_request() {
         assert!(error.retry_after.unwrap() > optchat_host::MAX_RETRY_WAIT);
     }
     assert_eq!(handle.join().unwrap().len(), 1);
+    let attempts: Vec<_> = traces(dir.path())
+        .into_iter()
+        .filter(|v| v["ev"] == "node")
+        .map(|v| v["prompts"].as_u64().unwrap())
+        .collect();
+    assert_eq!(attempts, [1, 0]);
+}
+
+#[test]
+fn a_cut_response_retries_without_revealing_the_body() {
+    let truncated = response_json(br#"{"private":"secret"#.as_slice()).unwrap_err();
+    assert!(crate::host::probe_retry_wait(&truncated.message, 0).is_some());
+    assert!(!truncated.message.contains("secret"));
+    let invalid = response_json(b"invalid".as_slice()).unwrap_err();
+    assert!(crate::host::probe_retry_wait(&invalid.message, 0).is_none());
 }
 
 #[test]

@@ -1,7 +1,6 @@
 //! A Chief memory probe must not run a whole coding agent, even when
 //! its configured text endpoint is unavailable.
 mod common;
-mod exe;
 
 use common::{FakeAgents, default_script, slots};
 use optchat_chief::acpmux::{Acpmux, AgentEvent, AgentPort, Family};
@@ -37,9 +36,11 @@ fn run_probe(real: bool) {
         if real {
             let daemon = dir.path().join("acpmux");
             std::fs::create_dir(&daemon).unwrap();
-            let bin = dir.path().join("bin");
-            std::fs::create_dir(&bin).unwrap();
-            exe::write_executable(&bin.join("opencode"), "#!/bin/sh\nexit 1\n");
+            let bin = dir.path().join(".opencode/bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            // A stand-in installed in the standard location. It cannot
+            // run a session or resolve an actual provider.
+            std::fs::copy("/usr/bin/false", bin.join("opencode")).unwrap();
             let profile = json!({
                 "harnesses": {"opencode": {"argv": [bin.join("opencode"), "acp"]}},
                 "defaults": {"opencode": {"model": "default-model"}}
@@ -101,8 +102,9 @@ fn run_probe(real: bool) {
             std::sync::Arc::new(|line| eprintln!("{line}")),
         );
         rx.recv_timeout(common::WAIT).unwrap();
-        let admitted = port.allows_opencode_compaction(&config);
-        let wrong_dir = port.allows_opencode_compaction(home);
+        let root = config.parent().unwrap();
+        let admitted = port.allows_opencode_compaction(root, &config, &config);
+        let wrong_dir = port.allows_opencode_compaction(root, &config, home);
         let result = optchat_host::probe(compactor.as_ref(), "SYS");
         assert!(optchat_chief::acpmux_daemon::shutdown_started(&|_| {}));
         assert_eq!(admitted, Ok(true));

@@ -25,14 +25,17 @@ impl Provider {
         owner: &super::AcpmuxCompactor,
         model: &str,
     ) -> Result<Option<Self>, super::ModelError> {
-        let Some(dir) = config_dir() else {
+        let Some((home, dir, data)) = directories() else {
             return Ok(None);
         };
         if owner.model().as_deref() != Some(model)
-            || !owner.port.allows_opencode_compaction(&dir).map_err(|_| {
-                super::ModelError::new("OpenCode compactor network error contacting acpmux")
-            })?
-            || !global_only(&owner.spec.work).unwrap_or(false)
+            || !owner
+                .port
+                .allows_opencode_compaction(&home, &dir, &data)
+                .map_err(|_| {
+                    super::ModelError::new("OpenCode compactor network error contacting acpmux")
+                })?
+            || !global_only(&owner.spec.work, &home, &data).unwrap_or(false)
         {
             return Ok(None);
         }
@@ -117,7 +120,7 @@ impl Provider {
     }
 }
 
-fn config_dir() -> Option<PathBuf> {
+fn directories() -> Option<(PathBuf, PathBuf, PathBuf)> {
     if [
         "OPENCODE_CONFIG",
         "OPENCODE_CONFIG_DIR",
@@ -132,17 +135,23 @@ fn config_dir() -> Option<PathBuf> {
     {
         return None;
     }
-    let dir = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")))?;
-    dir.is_absolute().then(|| dir.join("opencode"))
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let root = |key: &str, default: &str| {
+        std::env::var_os(key)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(default))
+            .join("opencode")
+    };
+    let config = root("XDG_CONFIG_HOME", ".config");
+    let data = root("XDG_DATA_HOME", ".local/share");
+    (home.is_absolute() && config.is_absolute() && data.is_absolute())
+        .then_some((home, config, data))
 }
 
 // OpenCode merges project, organization and managed overrides after the
 // global file. Check for their presence only. Do not resolve a provider
 // from the work directory or transfer any of these settings to Chief.
-fn global_only(work: &Path) -> Option<bool> {
-    let home = PathBuf::from(std::env::var_os("HOME")?);
+fn global_only(work: &Path, home: &Path, data: &Path) -> Option<bool> {
     #[cfg(target_os = "macos")]
     let managed = {
         let prefs = Path::new("/Library/Managed Preferences");
@@ -160,10 +169,7 @@ fn global_only(work: &Path) -> Option<bool> {
     };
     #[cfg(not(target_os = "macos"))]
     let managed = Path::new("/etc/opencode");
-    let data = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".local/share"));
-    unmodified(&work.join("shared"), &home, managed, &data.join("opencode"))
+    unmodified(&work.join("shared"), home, managed, data)
 }
 
 fn unmodified(cwd: &Path, home: &Path, managed: &Path, data: &Path) -> Option<bool> {

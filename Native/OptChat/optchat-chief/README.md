@@ -1094,7 +1094,7 @@ written (55%) with the session key alone. The compactor keeps its
 
 ### OpenCode with Morph Ultra
 
-When the compactor uses the standard `opencode acp` harness with
+When the compactor uses a native `opencode acp` installation with
 `morph-ultra/morph-dsv41flash`, its `-1017` variant, or
 `morph-ultra/morph-kimik31`, Chief can send text summaries and its startup
 probe directly to that provider. The request contains the compaction
@@ -1106,7 +1106,9 @@ their existing routes.
 This requires an explicit model and a literal HTTPS OpenAI-compatible
 provider in the user's global `opencode/opencode.json` under the XDG config
 directory. After queueing, Chief asks the local acpmux daemon to check the
-active profile, defaults and lockdown rules. Older daemons, custom launchers,
+active profile, defaults and lockdown rules. The daemon checks that the
+executable has a standard installation path and that both processes see
+the same home, configuration and data directories. Older daemons, custom launchers,
 alternate harnesses, model remapping and configuration overrides keep using
 OpenCode. Chief checks for managed and project files and an active OpenCode
 organization before using the global file. It reads the endpoint and key

@@ -1150,7 +1150,12 @@ impl AgentPort for FakeAgents {
         Ok(())
     }
 
-    fn allows_opencode_compaction(&self, dir: &std::path::Path) -> Result<bool, String> {
+    fn allows_opencode_compaction(
+        &self,
+        _home: &Path,
+        dir: &Path,
+        _data: &Path,
+    ) -> Result<bool, String> {
         Ok(self.harness_catalog()?["opencodeCompaction"] == json!(dir))
     }
 

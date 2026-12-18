@@ -115,6 +115,7 @@ impl Morph {
         let permit = self.budget.acquire(bytes, request.imported);
         let wait = opened.elapsed();
         let mut usage = None;
+        let mut sent = false;
         // Recheck the daemon and resolve the key and endpoint together
         // after queueing. Never keep a revoked provider alive across nodes.
         let result = match (self.resolve)(owner, &self.model) {
@@ -127,6 +128,7 @@ impl Morph {
                 Err(delay) => Err(throttled(429, delay)),
                 Ok(mut permit) => {
                     let body = messages(&self.model, request, followups);
+                    sent = true;
                     self.send(provider, body, &mut permit, &mut usage)
                 }
             },
@@ -148,7 +150,7 @@ impl Morph {
             error: None,
         });
         stats.wait += wait;
-        stats.prompts += 1;
+        stats.prompts += u32::from(sent);
         stats.error = result.as_ref().err().map(|e| e.message.clone());
         if let Some(usage) = usage {
             let sum = stats.usage.get_or_insert_default();
@@ -190,8 +192,10 @@ impl Morph {
                 return Err(ModelError::new("OpenCode compactor network error"));
             }
         };
-        let value: Value = serde_json::from_reader(response.into_reader().take(1024 * 1024))
-            .map_err(|_| ModelError::new("invalid OpenCode compactor response"))?;
+        // The provider accepted the request. A broken response can still
+        // have used the estimated tokens even if its usage never arrives.
+        permit.received(None);
+        let value = response_json(response.into_reader())?;
         *usage = counts(&value["usage"]);
         permit.received(*usage);
         reply(&value)
@@ -233,6 +237,16 @@ impl Morph {
             stats.error.as_deref().unwrap_or("ok"),
         ));
     }
+}
+
+fn response_json(reader: impl Read) -> Result<Value, ModelError> {
+    serde_json::from_reader(reader.take(1024 * 1024)).map_err(|error| {
+        if error.is_io() || error.is_eof() {
+            ModelError::new("OpenCode compactor network error")
+        } else {
+            ModelError::new("invalid OpenCode compactor response")
+        }
+    })
 }
 
 fn throttled(status: u16, delay: Duration) -> ModelError {
@@ -338,5 +352,5 @@ fn reply(value: &Value) -> Result<Reply, ModelError> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| ModelError::new("empty OpenCode compactor response"))?;
-    Ok(Reply::text(text))
+    Ok(Reply::text(super::strip_preamble(text)))
 }

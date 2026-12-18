@@ -3,7 +3,7 @@
 //! routes notifications to the turn that owns a session or to the brain.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -391,7 +391,12 @@ pub trait AgentPort: Send + Sync {
 
     /// Only the local daemon can confirm that a text request using this
     /// global config would respect its current harness and account settings.
-    fn allows_opencode_compaction(&self, _dir: &std::path::Path) -> Result<bool, String> {
+    fn allows_opencode_compaction(
+        &self,
+        _home: &Path,
+        _config: &Path,
+        _data: &Path,
+    ) -> Result<bool, String> {
         Ok(false)
     }
 
@@ -1857,9 +1862,17 @@ impl AgentPort for Acpmux {
             .map_err(|e| format!("harnesses: {e}"))
     }
 
-    fn allows_opencode_compaction(&self, dir: &std::path::Path) -> Result<bool, String> {
+    fn allows_opencode_compaction(
+        &self,
+        home: &Path,
+        config: &Path,
+        data: &Path,
+    ) -> Result<bool, String> {
         self.client()?
-            .request("_acpmux/harnesses", json!({"opencodeCompaction": dir}))
+            .request(
+                "_acpmux/harnesses",
+                json!({"opencodeCompaction": {"home": home, "config": config, "data": data}}),
+            )
             .map(|reply| reply["opencodeCompaction"] == true)
             .map_err(|e| format!("harnesses: {e}"))
     }
