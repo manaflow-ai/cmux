@@ -361,3 +361,44 @@ fn antigravity_invoke_subagent_outlives_parent_turn_and_settles_via_transcript_o
     );
     assert_eq!(orphan.active_subagent_count(), 0);
 }
+
+#[test]
+fn orphan_waits_for_unread_child_activity_but_never_for_an_exited_harness() {
+    let dir = cmux_unix_socket::short_test_dir("orphan-tail");
+    let log = dir.path().join("transcript.jsonl");
+    let mut orphan = Orphan::default();
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "rawOutput": {"conversationId": "child", "logAbsoluteUri": log.to_str().unwrap()},
+        })),
+        true,
+    );
+    let done = "{\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"content\":\"ok\"}\n";
+    let wake = "{\"type\":\"USER_INPUT\",\"content\":\"continue\"}";
+    std::fs::write(&log, format!("{done}{wake}")).unwrap();
+    orphan.reconcile_agy_with_dirs(&[]);
+    assert_eq!(orphan.active_subagent_count(), 1, "unread wake follows old DONE");
+    std::fs::write(&log, format!("{done}{wake}\n")).unwrap();
+    orphan.reconcile_agy_with_dirs(&[]);
+    assert_eq!(orphan.active_subagent_count(), 1);
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "subagent_spawned", "subagentSessionId": "native",
+        })),
+        true,
+    );
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "subagent_state_update", "subagentSessionId": "native",
+            "state": "waiting_for_dependents",
+        })),
+        true,
+    );
+    assert_eq!(orphan.active_subagent_count(), 2, "a waiting child has not finished");
+    orphan.note_entry(&Entry::Exit { code: None }, true);
+    assert_eq!(orphan.active_subagent_count(), 0);
+}
