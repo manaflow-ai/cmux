@@ -9,7 +9,7 @@ fn fixture(test: impl FnOnce(&Path, &Path, &Path, &Path)) {
     let socket = home.join("acpmux.sock");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir(root.join("optchat")).unwrap();
-    for folder in [&root, &home] {
+    for folder in [&root, &home, &root.join("optchat")] {
         std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     test(&user, &home, &socket, &root);
@@ -48,6 +48,8 @@ fn changed_socket_replaced_directory_and_client_selected_path_never_restore() {
         home_fs::write(&record, key.as_bytes()).unwrap();
         std::fs::rename(root.join("optchat"), root.join("older")).unwrap();
         std::fs::create_dir(root.join("optchat")).unwrap();
+        std::fs::set_permissions(root.join("optchat"), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
         assert_eq!(take(home, socket, user, false), None);
         assert!(candidate(&user.join("other"), user).is_none());
         assert!(candidate(Path::new("relative/acpmux"), user).is_none());
@@ -55,7 +57,19 @@ fn changed_socket_replaced_directory_and_client_selected_path_never_restore() {
 }
 
 #[test]
-fn refuses_a_redirected_record_or_data_folder_and_a_nonprivate_root() {
+fn replacing_the_acpmux_home_at_the_same_path_invalidates_the_binding() {
+    fixture(|user, home, socket, root| {
+        let key = binding(home, socket, root).unwrap();
+        std::fs::rename(home, root.join("first")).unwrap();
+        std::fs::create_dir(home).unwrap();
+        std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700)).unwrap();
+        home_fs::write(home.join(FILE), key.as_bytes()).unwrap();
+        assert_eq!(take(home, socket, user, false), None);
+    });
+}
+
+#[test]
+fn refuses_redirects_a_writable_parent_and_nonprivate_data() {
     fixture(|user, home, socket, root| {
         let elsewhere = home.join("elsewhere");
         home_fs::write(&elsewhere, binding(home, socket, root).unwrap().as_bytes()).unwrap();
@@ -63,8 +77,15 @@ fn refuses_a_redirected_record_or_data_folder_and_a_nonprivate_root() {
         assert_eq!(take(home, socket, user, false), None);
         assert!(elsewhere.exists());
         std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(binding(home, socket, root).is_some());
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o775)).unwrap();
         assert!(binding(home, socket, root).is_none());
         std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(root.join("optchat"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        assert!(binding(home, socket, root).is_none());
+        std::fs::set_permissions(root.join("optchat"), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
         std::fs::rename(root.join("optchat"), root.join("older")).unwrap();
         symlink(root.join("older"), root.join("optchat")).unwrap();
         assert!(binding(home, socket, root).is_none());

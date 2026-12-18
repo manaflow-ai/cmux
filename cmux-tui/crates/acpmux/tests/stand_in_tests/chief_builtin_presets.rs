@@ -310,7 +310,8 @@ async fn restarted_codex(tag: &str, nightly: bool) {
     let socket = home.join("acpmux.sock");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(mux.join("optchat")).unwrap();
-    std::fs::set_permissions(&mux, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&mux, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(mux.join("optchat"), std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(
         home.join("config.json"),
         json!({"harnesses":{"fcodex":{"argv":["python3",FAKE],"family":"codex"}}}).to_string(),

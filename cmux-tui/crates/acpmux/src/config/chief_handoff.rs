@@ -43,12 +43,16 @@ fn binding(home: &Path, socket: &Path, root: &Path) -> Option<blake3::Hash> {
     let meta = std::fs::symlink_metadata(root).ok()?;
     // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };
-    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+    // The app or CLI can make the parent with the login umask, before
+    // optchat-chief creates the private data folder (Paths::create).
+    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o022 != 0 {
         return None;
     }
     let optchat = root.join("optchat");
     let data = std::fs::symlink_metadata(&optchat).ok()?;
-    if !data.is_dir() || data.uid() != uid || data.mode() & 0o022 != 0 {
+    let daemon = std::fs::symlink_metadata(home).ok()?;
+    let private = |m: &std::fs::Metadata| m.is_dir() && m.uid() == uid && m.mode() & 0o077 == 0;
+    if !private(&data) || !private(&daemon) {
         return None;
     }
     super::validate_private_state_ancestors(&optchat).ok()?;
@@ -56,7 +60,7 @@ fn binding(home: &Path, socket: &Path, root: &Path) -> Option<blake3::Hash> {
     for path in [home, socket, root] {
         digest.update(path.as_os_str().as_encoded_bytes()).update(&[0]);
     }
-    for entry in [meta, data] {
+    for entry in [meta, data, daemon] {
         digest.update(&entry.dev().to_le_bytes()).update(&entry.ino().to_le_bytes());
     }
     Some(digest.finalize())
