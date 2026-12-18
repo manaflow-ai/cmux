@@ -71,8 +71,7 @@ export function WorkingFor({
   const doing = sending ? t("send.sending", { target: sendName }) : shown;
   const parts = counts ? workingParts(counts) : [];
   const toggles = onToggle !== undefined && !row.below;
-  // Nothing under the fold yet (turns.ts `liveFoldHidesWork`): the chevron keeps its slot unseen and
-  // the label opens nothing, so the first finished step only shows the chevron and moves nothing.
+  // A completed fold with no rows keeps its chevron slot unseen and its label inert.
   const empty = toggles && row.foldEmpty === true;
   // The ticking "Working for 42s" the toggle holds room for: the same words at the widest time of
   // its shape across units, so a tick, "59s" into "1m 0s" too, moves nothing after the toggle.

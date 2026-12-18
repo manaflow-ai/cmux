@@ -615,9 +615,8 @@ export type AcpmuxRow = {
   /// A row a background turn made: that turn's id, so its line can fold it (backgroundTurns.ts).
   inBackground?: string;
   /// A running-turn row already there when the chat opened or reloaded (v1 chat: direct.ts
-  /// `noteReadWork`), with how many of its items were (activity rows; 0 otherwise). The running turn
-  /// draws it folded from the first frame, as the row store sends an open turn's settled work
-  /// (turns.ts `withoutReadWork`).
+  /// `noteReadWork`), with how many of its items were read (activity rows; 0 otherwise). The direct
+  /// store preserves this attach boundary while the active turn keeps the row visible.
   readAtOpen?: number;
   /// An agent reply to the person's own prompt (conversation/turns.ts answeringPerson): its text draws
   /// even if only punctuation (visibleMessage.ts).
@@ -762,8 +761,8 @@ export type AcpmuxRow = {
   folded?: boolean;
   /// A Worked-for row's actual open state, including a provisional key from paged history.
   foldOpen?: boolean;
-  /// A running turn's header whose fold has nothing to open yet (turns.ts `liveFoldHidesWork`): the
-  /// first call still runs on the live line, or no step came. No chevron until work lands.
+  /// A running turn header whose explicitly closed fold has nothing to open yet: the first call still
+  /// runs on the live line, or no step came. No chevron until work lands.
   foldEmpty?: boolean;
   /// A turn's header ("Worked for", turns.ts `turnHeaderId`) is one row for the whole turn: `running`
   /// while it runs ("Working for 32s", clock ticking from `at`, held at `durationMs` once the answer

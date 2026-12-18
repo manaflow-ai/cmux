@@ -134,11 +134,12 @@ const kept = (rows: AcpmuxRow[]) =>
   rows.filter((row) => row.kind !== "thinking" && (row.kind !== "turnSummary" || row.superseded)).map((row) => row.id);
 
 for (const final of [false, true])
-  test(`steered ${final ? "after the final answer" : "after a reply"}, answered with a reply alone: nothing moves`, () => {
+  test(`steered ${final ? "after the final answer" : "after a reply"}, active rows stay visible until the end`, () => {
     const answered = turn(messages.steered!, final, [reply("a2", T + 220_000, "Here it is.", final)]);
-    const going = turn(messages.steered!, final, []);
-    expect(kept(live(answered)).slice(0, kept(live(going)).length)).toEqual(kept(live(going)));
-    expect(kept(end(answered))).toEqual(kept(live(answered)));
+    const liveAnswered = kept(live(answered));
+    const ended = kept(end(answered));
+    expect(liveAnswered).toContain("a2");
+    expect(ended).toEqual(liveAnswered.filter((id) => id !== "ls"));
   });
 
 test("a call still running when the person sent stays in the fold it started in, through the end", () => {
@@ -160,7 +161,7 @@ test("a call still running when the person sent stays in the fold it started in,
   } as AcpmuxRow;
   const going = live(at([running, steer, call("docs", T + 207_000, "in_progress")]));
   const ended = end(at([done, steer, call("docs", T + 207_000), reply("a2", T + 220_000, "Both done.", false)]));
-  // The call draws in neither frame outside its fold, and the fold under the message holds the same.
+  // The current call stays visible, while the completed pre-steer projection folds its old work away.
   expect(kept(going).some((id) => id.startsWith("build"))).toBe(false);
   expect(kept(ended).some((id) => id.startsWith("build"))).toBe(false);
   expect(headers(going).map((row) => row.id)).toEqual(["worked-p1", "worked-s1"]);
@@ -183,7 +184,7 @@ test("the stretch's Worked for reads the ended turn's time when the harness star
 });
 
 for (const final of [false, true])
-  test(`steered ${final ? "after the final answer" : "after a reply"}: the end changes the live header's words, nothing else`, () => {
+  test(`steered ${final ? "after the final answer" : "after a reply"}: the end folds active calls and changes the header`, () => {
     const going = turn(messages.steered!, final, [call("gh", T + 207_000)]);
     const answered = [...going, reply("a2", T + 220_000, "https://github.com/x/y/pull/1", final)];
     const ended = turnView(
@@ -204,7 +205,7 @@ for (const final of [false, true])
     );
     const before = live(answered).filter((row) => row.kind !== "thinking");
     const after = ended.filter((row) => row.kind !== "turnSummary" || row.superseded);
-    expect(after.map((row) => row.id)).toEqual(before.map((row) => row.id));
+    expect(after.map((row) => row.id)).toEqual(before.filter((row) => row.kind !== "activity").map((row) => row.id));
     const [, under] = headers(ended);
     // The stretch after the message ends at its own answer (else the turn's end), never at the one
     // before the message ("Worked for 0s").

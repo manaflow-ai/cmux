@@ -12674,10 +12674,8 @@ export class AcpmuxDirectClient {
     return this.replaces.get(sessionId) ?? 0;
   }
 
-  /// A v1 chat opened mid-turn folds its settled work at once (acpmux-book `open_fold`): rows
-  /// held at first draw and attach are `readAtOpen` (turns.ts `withoutReadWork`) till turn end.
-  /// Leo: "i see this rush and barrage of tool calls and message on a sort of "renewed-load"
-  /// of chats. but they get folded/hidden anyways".
+  /// A v1 chat opened mid-turn records the work present at first draw and attach as `readAtOpen`,
+  /// so the store can preserve the attach boundary while the active turn continues.
   private noteReadWork(working: boolean, fromStore: boolean): void {
     const session = this.selectedSessionId;
     let read = this.readWork;

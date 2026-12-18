@@ -1,19 +1,10 @@
 // l10n-allow-file: test fixtures.
-// A quiet call under the running turn's closed "Working for" moves only the live line: the pane
-// keeps its snapshot and the line hears the call (liveCallLine.ts). Anything the line cannot tell
-// from that one call, or a pass that draws the pane's older rows, redraws the pane.
+// A quiet call under the running turn's default active presentation redraws the pane. The line
+// bypass still handles calls under an explicitly closed fold, or a pass that draws older rows.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "./model";
 import { LIVE_THINKING, WORKED, turnView } from "./conversation/turns";
-import {
-  callOnly,
-  drewLiveLine,
-  lineCalledNow,
-  liveCallLine,
-  liveCallLineHeard,
-  setLiveLine,
-  setOpenRows,
-} from "./liveCallLine";
+import { callOnly, drewLiveLine, liveCallLine, liveCallLineHeard, setLiveLine, setOpenRows } from "./liveCallLine";
 import { drewThoughts } from "./liveThought";
 import { markOneRowChange } from "./rowChanges";
 
@@ -73,32 +64,17 @@ afterEach(() => {
   drewThoughts(undefined);
 });
 
-test("a hidden call's start names it on the line and its end returns the line to Thinking", () => {
+test("a current quiet call redraws the pane instead of moving only the line", () => {
   const first = snapshot([prompt, reply, work(1, [read("r1", "completed")])]);
-  const drawn = paneDraws(first);
-  const drawnLine = line(drawn)!;
-  expect(drawnLine.doing).toBeUndefined();
+  paneDraws(first);
 
   const started = after(first, [prompt, reply, work(2, [read("r1", "completed"), read("r2", "in_progress")])], 2);
-  const start = callOnly(first, started);
-  expect(start).toBeDefined();
-  // The line the pane would draw from the newer snapshot, without the pane.
-  const fresh = line(turnView(started.rows as AcpmuxRow[], new Set(), options))!;
-  expect(start!.line.doing).toBe(fresh.doing);
-  expect(start!.line.doing).toBeDefined();
-  setLiveLine(start!.line);
-  expect(lineCalledNow(drawnLine)).toBe(start!.line);
-  // The transcript draws its rows again (a scroll): the same line, still ahead, no redraw.
-  drewLiveLine(drawn);
-  expect(flushes).toBe(0);
+  expect(callOnly(first, started)).toBeUndefined();
+  expect(line(transcriptDraws(started))?.doing).toContain("r2");
 
   const ended = after(started, [prompt, reply, work(3, [read("r1", "completed"), read("r2", "completed")])], 2);
-  const end = callOnly(started, ended);
-  expect(end).toBeDefined();
-  expect(end!.line.doing).toBeUndefined();
-  expect(end!.line.doing).toBe(line(turnView(ended.rows as AcpmuxRow[], new Set(), options))!.doing);
-  setLiveLine(end!.line);
-  expect(lineCalledNow(drawnLine)).toBe(end!.line);
+  expect(callOnly(started, ended)).toBeUndefined();
+  expect(line(transcriptDraws(ended))?.doing).toBeUndefined();
 });
 
 test("an open fold redraws the pane: its rows show the calls", () => {
@@ -108,17 +84,12 @@ test("an open fold redraws the pane: its rows show the calls", () => {
   expect(callOnly(first, started)).toBeUndefined();
 });
 
-test("opening the fold while the line is ahead draws the newest snapshot at once", () => {
+test("a current quiet call redraws the pane instead of requiring a fold to open", () => {
   const first = snapshot([prompt, reply, work(1, [read("r1", "completed")])]);
   paneDraws(first);
   const started = after(first, [prompt, reply, work(2, [read("r1", "completed"), read("r2", "in_progress")])], 2);
-  setLiveLine(callOnly(first, started)!.line);
-  // The fold opens: the transcript draws the pane's older rows, without r2.
-  transcriptDraws(first, new Set([`${WORKED}-${prompt.id}`]));
-  expect(flushes).toBe(1);
-  // The pane drew the newest; the next call is told from it.
-  paneDraws(started);
-  expect(lineCalledNow(line(turnView(started.rows as AcpmuxRow[], new Set(), options))!)).toBeDefined();
+  expect(callOnly(first, started)).toBeUndefined();
+  expect(line(paneDraws(started))?.doing).toContain("r2");
 });
 
 test("a call of an earlier turn, under a later prompt, redraws the pane", () => {
@@ -165,9 +136,8 @@ test("another bypass between calls moves the turn's rows on with it", () => {
     [prompt, replied.rows[1]!, work(2, [read("r1", "completed"), read("r2", "in_progress")])],
     2,
   );
-  const start = callOnly(replied, started);
-  expect(start).toBeDefined();
-  expect(start!.line.doing).toBe(line(turnView(started.rows as AcpmuxRow[], new Set(), options))!.doing);
+  expect(callOnly(replied, started)).toBeUndefined();
+  expect(line(transcriptDraws(started))?.doing).toContain("r2");
 });
 
 test("the activity row's own running flag and call count move with its calls, as the client sends them", () => {
@@ -180,33 +150,23 @@ test("the activity row's own running flag and call count move with its calls, as
   const first = snapshot([prompt, reply, counted(1, [read("r1", "completed")])]);
   paneDraws(first);
   const started = after(first, [prompt, reply, counted(2, [read("r1", "completed"), read("r2", "in_progress")])], 2);
-  const start = callOnly(first, started);
-  expect(start).toBeDefined();
-  expect(start!.line.doing).toBe(line(turnView(started.rows as AcpmuxRow[], new Set(), options))!.doing);
-  setLiveLine(start!.line);
+  expect(callOnly(first, started)).toBeUndefined();
+  expect(line(transcriptDraws(started))?.doing).toContain("r2");
   const ended = after(started, [prompt, reply, counted(3, [read("r1", "completed"), read("r2", "completed")])], 2);
-  expect(callOnly(started, ended)).toBeDefined();
+  expect(callOnly(started, ended)).toBeUndefined();
+  expect(line(transcriptDraws(ended))?.doing).toBeUndefined();
 });
 
-test("a hidden call that leaves the line's look as it is tells the line nothing new", () => {
+test("a current call does not use the live-line bypass", () => {
   const first = snapshot([prompt, reply, work(1, [read("r1", "completed")])]);
-  const drawnLine = line(paneDraws(first))!;
+  paneDraws(first);
   const started = after(first, [prompt, reply, work(2, [read("r1", "completed"), read("r2", "in_progress")])], 2);
-  const start = callOnly(first, started)!;
   let heard = 0;
   const stop = liveCallLineHeard.subscribe(() => (heard += 1));
   try {
-    setLiveLine(start.line);
-    expect(heard).toBe(1);
-    // The same line at a later version (a call's status only, under one that runs on): no render.
-    const same = { ...start.line, version: start.line.version + 1 } as AcpmuxRow;
-    setLiveLine(same);
-    expect(heard).toBe(1);
-    // The line still reads the newest one at its next render.
-    expect(lineCalledNow(drawnLine)).toBe(same);
-    // A line that draws differently is heard.
-    setLiveLine({ ...same, doing: "Reading src/r9.ts" } as AcpmuxRow);
-    expect(heard).toBe(2);
+    expect(callOnly(first, started)).toBeUndefined();
+    expect(line(transcriptDraws(started))?.doing).toContain("r2");
+    expect(heard).toBe(0);
   } finally {
     stop();
   }

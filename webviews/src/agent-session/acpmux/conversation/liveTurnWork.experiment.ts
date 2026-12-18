@@ -1,13 +1,11 @@
 // l10n-allow-file: experiment descriptions are gallery (developer tool) text, never shown in the pane.
 import { defineExperiment } from "../../../experiments/experiment";
 
-/// What a running turn draws above its one live status line. The default is `folded`: the replies
-/// and the one live line of `line`, under a closed "Working for" whose click opens the work (#50987,
-/// the user, 2026-11-22: a running turn showing every tool call and thought open is overwhelming; the
+/// What a running turn draws above its one live status line. The default remains named `folded` for
+/// experiment continuity, but keeps every active row in sight under "Working for" (#50987: thinking,
+/// tools, replies, and notices must not disappear while the turn is current; the
 /// Codex app and chatgpt.com fold a running turn's steps into one live line with the latest step,
-/// which a click opens). Opened, the turn draws as `open` does, under the fold key its "Worked for"
-/// takes when it ends, so the end keeps the reader's choice and moves nothing; a steer moves nothing
-/// either, since no finished run draws while it is closed. A turn drawn with no "Working for" keeps
+/// which a click opens). A turn drawn with no "Working for" keeps
 /// its calls in sight, as `open`. Under `open` every finished call stays in sight on its own line and
 /// nothing folds until the turn ends, when its work folds once under "Worked for" (the ended-turn
 /// path, `shapeTurn`). A steer or a reply mid-turn then
@@ -28,12 +26,12 @@ export const liveTurnWork = defineExperiment({
   id: "live-turn-work",
   title: "Work in a running turn",
   description:
-    "What a running turn draws above its live status line: one live line under a closed Working for, every call on its own line, every finished run folded, or nothing but the replies.",
+    "What a running turn draws above its live status line: every active row, every call on its own line, every finished run folded, or nothing but the replies.",
   arms: {
     folded: {
-      label: "One live line under a closed Working for",
+      label: "Every active row under Working for",
       description:
-        "The replies stay in sight; the work is the one live line, and the Working for over it opens every call.",
+        "Thinking, tools, replies, and notices stay in sight while the turn runs; the completed turn folds normally.",
     },
     open: {
       label: "Every call in sight until the turn ends",
