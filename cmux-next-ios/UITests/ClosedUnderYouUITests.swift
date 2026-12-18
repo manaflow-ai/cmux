@@ -50,7 +50,7 @@ final class ClosedUnderYouUITests: XCTestCase {
         let app = launch("closed-workspace-draft", dark: true)
         defer { app.terminate() }
         let toggle = app.buttons["workspace.sidebarToggle"]
-        let row = app.buttons["workspace.row.ws-cmux"]
+        let row = app.buttons["MobileWorkspaceRow-ws-cmux"]
         let field = app.textViews["terminal.composer.field"]
         XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 30))
         XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
@@ -132,7 +132,7 @@ final class ClosedUnderYouUITests: XCTestCase {
                           "\(mode): back to Workspaces, which says what closed, in its words\n\(app.debugDescription)")
             XCTAssertTrue(waitGone(page, 5), "\(mode): the closed workspace's page went back")
             attach(app, "workspace-\(mode)-2-back")
-            XCTAssertTrue(waitGone(app.buttons["workspace.row.ws-strip"], 5), "\(mode): its row left the list")
+            XCTAssertTrue(waitGone(app.buttons["MobileWorkspaceRow-ws-strip"], 5), "\(mode): its row left the list")
             attach(app, "workspace-\(mode)-3-row-gone")
             app.terminate()
         }
@@ -165,7 +165,7 @@ final class ClosedUnderYouUITests: XCTestCase {
         XCTAssertTrue(page.waitForExistence(timeout: 30), "the design workspace opened\n\(app.debugDescription)")
         XCTAssertTrue(text(app, "“zsh” was closed on Mac Studio").waitForExistence(timeout: 15), "back to Workspaces, which names the tab\n\(app.debugDescription)")
         XCTAssertTrue(waitGone(page, 5), "back to Workspaces, not an empty page")
-        XCTAssertTrue(app.buttons["workspace.row.ws-design"].exists, "the kept workspace stays listed")
+        XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-design"].exists, "the kept workspace stays listed")
         attach(app, "last-tab-kept-1-back")
         app.terminate()
     }

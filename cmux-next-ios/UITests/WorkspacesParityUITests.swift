@@ -17,7 +17,7 @@ import XCTest
 final class WorkspacesParityUITests: UIStateCaptureCase {
     typealias C = UIStateCaptureCase
     static let group = "workspaces-parity"
-    static let rowPrefix = "workspace.row."
+    static let rowPrefix = "MobileWorkspaceRow-"
 
     /// The list rig at rest on 60 seeded rows, signals on. `bump` names the row the Mac reports new
     /// activity on; `remove` the one it deletes.

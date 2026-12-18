@@ -96,7 +96,7 @@ final class ChatOpenStillUITests: XCTestCase {
     private func stressWorkspaces(_ look: String) throws {
         let app = launch(look, stress: true)
         defer { app.terminate() }
-        let seeded = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.ws-stress'"))
+        let seeded = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'MobileWorkspaceRow-ws-stress'"))
         guard seeded.firstMatch.waitForExistence(timeout: 20) else {
             throw XCTSkip("this build has no stress fleet (the ios-next/stress-mock lane)")
         }
@@ -111,7 +111,7 @@ final class ChatOpenStillUITests: XCTestCase {
             }
             let id = row.identifier
             opened.insert(id)
-            let name = "stress \(round + 1) \(id.replacingOccurrences(of: "workspace.row.", with: ""))"
+            let name = "stress \(round + 1) \(id.replacingOccurrences(of: "MobileWorkspaceRow-", with: ""))"
             opens.append(measure(app, name) { row.tap() })
             // A busy chat read at its newest row while it streams (I58).
             if round == 2 { opens.append(rest(app, seconds: 8, name + " at rest")) }
@@ -220,7 +220,7 @@ final class ChatOpenStillUITests: XCTestCase {
     /// The row, scrolled into view.
     @MainActor
     private func findRow(_ app: XCUIApplication, _ id: String) -> XCUIElement? {
-        let row = app.buttons["workspace.row.\(id)"].firstMatch
+        let row = app.buttons["MobileWorkspaceRow-\(id)"].firstMatch
         let list = app.collectionViews["workspaces.list"].firstMatch
         var tries = 0
         while !(row.exists && row.isHittable), tries < 8 {

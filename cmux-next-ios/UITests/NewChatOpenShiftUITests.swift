@@ -51,7 +51,7 @@ final class NewChatOpenShiftUITests: XCTestCase {
 
     @MainActor
     private func open(_ app: XCUIApplication, row id: String, trace: String, _ name: String) {
-        let row = app.buttons["workspace.row.\(id)"].firstMatch
+        let row = app.buttons["MobileWorkspaceRow-\(id)"].firstMatch
         let list = app.collectionViews["workspaces.list"].firstMatch
         var tries = 0
         while !(row.exists && row.isHittable), tries < 6 {

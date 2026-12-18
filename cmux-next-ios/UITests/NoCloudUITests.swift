@@ -42,7 +42,7 @@ final class NoCloudUITests: XCTestCase {
             pause(1.5)
             attach(app, "\(look)-4-workspaces")
             assertNoCloud(app, "\(look) Workspaces")
-            let row = app.buttons["workspace.row.ws-cmux"]
+            let row = app.buttons["MobileWorkspaceRow-ws-cmux"]
             XCTAssertTrue(row.waitForExistence(timeout: 30), "\(look): workspace row\n\(app.debugDescription)")
             row.tap()
             let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs' OR label BEGINSWITH[c] 'Show All Tabs' OR label BEGINSWITH[c] 'Tab overview'")).firstMatch

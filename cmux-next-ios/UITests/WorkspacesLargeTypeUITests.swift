@@ -131,7 +131,7 @@ final class WorkspacesLargeTypeUITests: XCTestCase {
             let pill = app.descendants(matching: .any).matching(identifier: "connection.banner").firstMatch
             let top = max(bar, pill.exists ? pill.frame.maxY : 0)
             let bottom = app.tabBars.firstMatch.exists ? app.tabBars.firstMatch.frame.minY : app.frame.maxY
-            let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace.row."))
+            let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "MobileWorkspaceRow-"))
                 .allElementsBoundByIndex
                 .filter { $0.exists && $0.frame.minY >= top && $0.frame.maxY <= bottom && $0.frame.height > 0 }
             for row in rows {
@@ -175,7 +175,7 @@ final class WorkspacesLargeTypeUITests: XCTestCase {
     /// The rows are in, the banner (if any) is up, and its entrance and the list's move are over.
     @MainActor
     private func ready(_ app: XCUIApplication, _ name: String, banner: Bool) -> Bool {
-        guard app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30) else {
+        guard app.buttons["MobileWorkspaceRow-ws-cmux"].waitForExistence(timeout: 30) else {
             attach(app.screenshot(), "\(name)-no-rows")
             XCTFail("\(name): the mock rows never showed\n\(app.debugDescription)")
             return false
@@ -201,7 +201,7 @@ final class WorkspacesLargeTypeUITests: XCTestCase {
     /// The topmost workspace row's frame.
     @MainActor
     private func firstRow(_ app: XCUIApplication) -> CGRect? {
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace.row."))
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "MobileWorkspaceRow-"))
             .allElementsBoundByIndex.filter(\.exists).map(\.frame).filter { !$0.isEmpty }
             .min { $0.minY < $1.minY }
     }

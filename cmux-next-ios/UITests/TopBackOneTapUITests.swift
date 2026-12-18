@@ -39,7 +39,7 @@ final class TopBackOneTapUITests: XCTestCase {
         for round in 1...2 {
             for workspace in ["ws-cmux", "ws-web", "ws-ios"] {
                 let step = "r\(round)-\(workspace)"
-                let row = app.buttons["workspace.row.\(workspace)"]
+                let row = app.buttons["MobileWorkspaceRow-\(workspace)"]
                 XCTAssertTrue(row.waitForExistence(timeout: 15), "\(step): row")
                 row.tap()
                 let page = app.descendants(matching: .any)["workspace.\(workspace)"]
@@ -64,7 +64,7 @@ final class TopBackOneTapUITests: XCTestCase {
                 XCTAssertTrue(above, "\(step): Back is not above the keyboard (\(back.frame) vs \(keyboard.frame))")
                 // One tap, wherever Back is: a hidden Back's tap lands on the keyboard and stays put.
                 if back.exists { back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
-                let home = app.buttons["workspace.row.\(workspace)"].waitForExistence(timeout: 8)
+                let home = app.buttons["MobileWorkspaceRow-\(workspace)"].waitForExistence(timeout: 8)
                     && !app.descendants(matching: .any)["workspace.\(workspace)"].exists
                 print("CMUX_TOP_BACK \(step) one tap: \(home ? "workspaces" : "STILL IN WORKSPACE")")
                 XCTAssertTrue(home, "\(step): one tap on Back did not reach Workspaces")

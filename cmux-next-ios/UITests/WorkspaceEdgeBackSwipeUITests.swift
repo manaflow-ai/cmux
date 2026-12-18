@@ -229,7 +229,7 @@ final class WorkspaceEdgeBackSwipeUITests: XCTestCase {
         let list = app.navigationBars["Workspaces"]
         let onList = list.waitForExistence(timeout: 8) && app.tabBars.firstMatch.waitForExistence(timeout: 5)
         pause(1.0)
-        let row = app.buttons["workspace.row.ws-cmux"].exists
+        let row = app.buttons["MobileWorkspaceRow-ws-cmux"].exists
         let keyboardGone = waitForKeyboard(app, up: false, timeout: 3)
         let probeAfterCommit = probe(app)
         // The list's own bar came back whole (NavigationBarOwner): its height and Teams; New Workspace's compose button over the list.
@@ -333,7 +333,7 @@ final class WorkspaceEdgeBackSwipeUITests: XCTestCase {
     /// Back into the workspace after a check found it gone (a red: the bug left it).
     @MainActor
     private func reopen(_ app: XCUIApplication, _ kind: Kind, page: XCUIElement, name: String) {
-        let row = app.buttons["workspace.row.ws-cmux"]
+        let row = app.buttons["MobileWorkspaceRow-ws-cmux"]
         if row.waitForExistence(timeout: 8) { row.tap() }
         _ = page.waitForExistence(timeout: 10)
         pause(1.5)

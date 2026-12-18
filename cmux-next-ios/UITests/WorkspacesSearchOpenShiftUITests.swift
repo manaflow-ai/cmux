@@ -31,7 +31,7 @@ final class WorkspacesSearchOpenShiftUITests: XCTestCase {
         app.passFirstRunSetup()
         let list = app.collectionViews["workspaces.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 30), "workspace list\n\(app.debugDescription)")
-        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.'")).firstMatch
+        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'MobileWorkspaceRow-'")).firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 30), "a workspace row\n\(app.debugDescription)")
         // One row, by its identifier, through the whole check.
         let row = app.buttons[first.identifier]

@@ -196,7 +196,7 @@ final class ToolbarPlacementUITests: XCTestCase {
         app.launch()
         app.passFirstRunSetup()
         // `ws-strip` (a build with horizontal tabs' mock data), else the mock `cmux` workspace.
-        let strip = app.buttons["workspace.row.ws-strip"], cmux = app.buttons["workspace.row.ws-cmux"]
+        let strip = app.buttons["MobileWorkspaceRow-ws-strip"], cmux = app.buttons["MobileWorkspaceRow-ws-cmux"]
         XCTAssertTrue(cmux.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         let id = strip.exists ? "ws-strip" : "ws-cmux"
         (strip.exists ? strip : cmux).tap()

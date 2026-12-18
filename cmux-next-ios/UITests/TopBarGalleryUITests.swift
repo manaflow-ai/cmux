@@ -14,7 +14,7 @@ final class TopBarGalleryUITests: XCTestCase {
                                     "-cmux-mobile-topbar-variant", variant]
             app.launch()
             app.passFirstRunSetup()
-            let row = app.buttons["workspace.row.ws-cmux"]
+            let row = app.buttons["MobileWorkspaceRow-ws-cmux"]
             XCTAssertTrue(row.waitForExistence(timeout: 30), "\(variant): row")
             row.tap()
             _ = app.descendants(matching: .any)["workspace.ws-cmux"].waitForExistence(timeout: 15)

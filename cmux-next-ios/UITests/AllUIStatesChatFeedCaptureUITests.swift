@@ -108,7 +108,7 @@ final class AllUIStatesChatFeedCaptureUITests: UIStateCaptureCase {
                            ("tour-permission-in-chat", 28), ("tour-question-in-chat", 34), ("tour-diff", 42), ("tour-changes", 52)]),
             Scene(group: g, id: "pending-permission-codex", args: ["-cmux-mobile-tab", "workspaces"]) { app in
                 C.steps([
-                    { C.tap(app.buttons["workspace.row.ws-ghostty"], "ws-ghostty row") },
+                    { C.tap(app.buttons["MobileWorkspaceRow-ws-ghostty"], "ws-ghostty row") },
                     { C.pause(1.5); return C.tap(app.buttons["Tabs"].firstMatch, "Tabs") },
                     { C.tap(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'codex' AND label ENDSWITH ', tab'")).firstMatch, "Codex card") },
                 ])

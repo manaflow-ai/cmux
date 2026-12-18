@@ -59,8 +59,8 @@ class NativeScrollEdgeParityUITests: UIStateCaptureCase {
     @MainActor
     static func openWorkspace(_ app: XCUIApplication) -> String? {
         C.steps([
-            { C.wait(app.buttons["workspace.row.ws-strip"], "workspace row", timeout: 40) },
-            { C.tap(app.buttons["workspace.row.ws-strip"], "workspace row") },
+            { C.wait(app.buttons["MobileWorkspaceRow-ws-strip"], "workspace row", timeout: 40) },
+            { C.tap(app.buttons["MobileWorkspaceRow-ws-strip"], "workspace row") },
             { C.wait(app.buttons.matching(tabsLabel).firstMatch, "Tabs", timeout: 20) },
             { C.pause(2.5); return nil },
         ])

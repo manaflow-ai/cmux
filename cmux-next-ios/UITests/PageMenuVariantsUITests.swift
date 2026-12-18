@@ -63,7 +63,7 @@ final class PageMenuVariantsUITests: XCTestCase {
             app.terminate()
         }
         app.passFirstRunSetup()
-        let row = app.buttons["workspace.row.ws-strip"]
+        let row = app.buttons["MobileWorkspaceRow-ws-strip"]
         guard row.waitForExistence(timeout: 30) else { return XCTFail("\(name): workspace row\n\(app.debugDescription)") }
         mark(name, "open")
         row.tap()

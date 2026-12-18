@@ -33,7 +33,7 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         let app = launch(a, ["-cmux-mobile-tab", "workspaces"], env: ["CMUX_MOBILE_MOCK_STRIP": "1"])
         defer { app.terminate() }
         app.passFirstRunSetup()
-        let strip = app.buttons["workspace.row.ws-strip"], cmux = app.buttons["workspace.row.ws-cmux"]
+        let strip = app.buttons["MobileWorkspaceRow-ws-strip"], cmux = app.buttons["MobileWorkspaceRow-ws-cmux"]
         XCTAssertTrue(cmux.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         (strip.exists ? strip : cmux).tap()
         XCTAssertTrue(tabsButton(app).waitForExistence(timeout: 20), "\(a): the workspace\n\(app.debugDescription)")

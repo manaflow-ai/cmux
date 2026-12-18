@@ -77,7 +77,7 @@ final class TopToastPlacementUITests: XCTestCase {
                                 "-cmux-mobile-refuse-next-create"] + extra
         app.launch()
         app.passFirstRunSetup()
-        XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30), "workspace list\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-cmux"].waitForExistence(timeout: 30), "workspace list\n\(app.debugDescription)")
         return app
     }
 

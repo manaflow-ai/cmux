@@ -55,7 +55,7 @@ final class TopToastMovesWithScreenUITests: XCTestCase {
                                 "-cmux-mobile-lose-next-create", "-cmux-mobile-banner-demo", "reconnecting"]
         app.launch()
         app.passFirstRunSetup()
-        XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30), "workspace list\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-cmux"].waitForExistence(timeout: 30), "workspace list\n\(app.debugDescription)")
         let new = app.descendants(matching: .any)["workspaces.new"].firstMatch
         XCTAssertTrue(new.waitForExistence(timeout: 30), "New Workspace compose button\n\(app.debugDescription)")
         new.tap()

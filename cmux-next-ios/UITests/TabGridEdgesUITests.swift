@@ -189,7 +189,7 @@ final class TabGridEdgesUITests: XCTestCase {
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>"]
         app.launch()
         app.passFirstRunSetup()
-        let row = app.buttons["workspace.row.ws-strip"]
+        let row = app.buttons["MobileWorkspaceRow-ws-strip"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         row.tap()
         let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch

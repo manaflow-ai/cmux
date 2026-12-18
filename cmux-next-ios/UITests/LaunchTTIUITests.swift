@@ -31,9 +31,9 @@ class LaunchTTIUITests: XCTestCase {
     /// Workspaces in the list (the rig's `ws-s0` ... `ws-s149`).
     static let workspaceCount = 150
     /// `ws-s0` is an agent workspace waiting on the person: it opens on its chat.
-    static let chatWorkspace = "workspace.row.ws-s0"
+    static let chatWorkspace = "MobileWorkspaceRow-ws-s0"
     /// `ws-s2` copies the mock `cmux-next-ios` workspace: its first tab is a terminal.
-    static let terminalWorkspace = "workspace.row.ws-s2"
+    static let terminalWorkspace = "MobileWorkspaceRow-ws-s2"
     static let warmIterations = 10
 
     var phase: String { "warm" }

@@ -31,14 +31,14 @@ final class ReviewDemoUITests: XCTestCase {
     func testWorkspaceTitlesAndVoiceOverUseTheAppLanguage() {
         let app = launch(look: "light", language: "fr", locale: "fr_FR")
         defer { app.terminate() }
-        let website = app.buttons["workspace.row.review-ws-web"]
+        let website = app.buttons["MobileWorkspaceRow-review-ws-web"]
         XCTAssertTrue(website.waitForExistence(timeout: 30))
         XCTAssertTrue(app.navigationBars["Espaces de travail"].exists)
         XCTAssertTrue(app.tabBars.buttons["Espaces"].exists)
         XCTAssertTrue(app.tabBars.buttons["Réglages"].exists)
         XCTAssertTrue(website.label.contains("website"))
         XCTAssertTrue(website.label.contains("Terminé"), website.label)
-        let idle = app.buttons["workspace.row.review-ws-api"]
+        let idle = app.buttons["MobileWorkspaceRow-review-ws-api"]
         XCTAssertTrue(idle.label.contains("inactif"), idle.label)
         XCTAssertTrue(idle.label.contains("feature/search"), idle.label)
         attach(app, "fr-workspaces")
@@ -51,11 +51,11 @@ final class ReviewDemoUITests: XCTestCase {
             defer { app.terminate() }
 
             // Workspaces: the demo Mac's three workspaces, none waiting for a Mac.
-            let website = app.buttons["workspace.row.review-ws-web"]
+            let website = app.buttons["MobileWorkspaceRow-review-ws-web"]
             XCTAssertTrue(website.waitForExistence(timeout: 30), "the demo's website workspace\n\(app.debugDescription)")
-            XCTAssertTrue(app.buttons["workspace.row.review-ws-api"].exists, "the demo's api-server workspace")
-            XCTAssertTrue(app.buttons["workspace.row.review-ws-notes"].exists, "the demo's notes workspace")
-            XCTAssertFalse(app.buttons["workspace.row.ws-cmux"].exists, "no developer sample data")
+            XCTAssertTrue(app.buttons["MobileWorkspaceRow-review-ws-api"].exists, "the demo's api-server workspace")
+            XCTAssertTrue(app.buttons["MobileWorkspaceRow-review-ws-notes"].exists, "the demo's notes workspace")
+            XCTAssertFalse(app.buttons["MobileWorkspaceRow-ws-cmux"].exists, "no developer sample data")
             attach(app, "\(look)-01-workspaces")
 
             // The terminal: its shell plays its last commands, then answers one typed here.

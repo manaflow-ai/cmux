@@ -192,7 +192,7 @@ final class QuickSlideLandingUITests: XCTestCase {
                                 "-devswitch.tabs.quickSlideLanding", landing]
         app.launch()
         app.passFirstRunSetup()
-        let row = app.buttons["workspace.row.ws-strip"]
+        let row = app.buttons["MobileWorkspaceRow-ws-strip"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         row.tap()
         XCTAssertTrue(app.descendants(matching: .any)["tabs.strip"].waitForExistence(timeout: 15))

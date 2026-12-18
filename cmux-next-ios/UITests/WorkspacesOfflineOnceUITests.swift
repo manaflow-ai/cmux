@@ -70,7 +70,7 @@ final class WorkspacesOfflineOnceUITests: XCTestCase {
         defer { app.terminate() }
         guard let pill = waitForPill(app, name) else { return }
         // Every Mac offline opens their folds: the Mac Studio's rows show under the note.
-        let row = app.buttons.matching(identifier: "workspace.row.ws-cmux").firstMatch
+        let row = app.buttons.matching(identifier: "MobileWorkspaceRow-ws-cmux").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), "\(name): the offline Mac's rows are open\n\(app.debugDescription)")
         let places = titlePlaces(app)
         attach(app.screenshot(), name)
@@ -97,7 +97,7 @@ final class WorkspacesOfflineOnceUITests: XCTestCase {
     @MainActor
     private func otherStates(_ look: String) {
         let cases: [(id: String, args: [String], ready: @MainActor (XCUIApplication) -> XCUIElement)] = [
-            ("list", [], { $0.buttons.matching(identifier: "workspace.row.ws-cmux").firstMatch }),
+            ("list", [], { $0.buttons.matching(identifier: "MobileWorkspaceRow-ws-cmux").firstMatch }),
             ("online-empty", ["-cmux-mobile-mock-no-workspaces", "YES"],
              { $0.staticTexts.matching(NSPredicate(format: "label == %@", "No workspaces")).firstMatch }),
             ("loading", ["-cmux-mobile-demo", "retry-first-launch"],

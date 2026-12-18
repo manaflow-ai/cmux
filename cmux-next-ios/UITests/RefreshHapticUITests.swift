@@ -45,7 +45,7 @@ final class RefreshHapticUITests: XCTestCase {
         app.launch()
         app.passFirstRunSetup()
         defer { app.terminate() }
-        let row = app.buttons["workspace.row.ws-cmux"].firstMatch
+        let row = app.buttons["MobileWorkspaceRow-ws-cmux"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 30), "the Workspaces rows\n\(app.debugDescription)")
         sleep(1)
         attach(app, "workspaces-1-idle-\(mode)")

@@ -24,7 +24,7 @@ final class WorkspacesListUITests: XCTestCase {
     @MainActor
     func testRowMenuSwipesSearchFoldAndOpen() throws {
         let app = launch()
-        let row = app.buttons["workspace.row.ws-cmux"]
+        let row = app.buttons["MobileWorkspaceRow-ws-cmux"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         attach(app, "list")
 
@@ -63,10 +63,10 @@ final class WorkspacesListUITests: XCTestCase {
         // An offline Mac's fold line unfolds its rows in place.
         let fold = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspaces.fold.'")).firstMatch
         if fold.waitForExistence(timeout: 5) {
-            let before = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.'")).count
+            let before = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'MobileWorkspaceRow-'")).count
             fold.tap()
             let unfolded = expectation(for: NSPredicate { _, _ in
-                app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.'")).count > before
+                app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'MobileWorkspaceRow-'")).count > before
             }, evaluatedWith: nil)
             wait(for: [unfolded], timeout: 5)
             attach(app, "unfolded")
@@ -81,8 +81,8 @@ final class WorkspacesListUITests: XCTestCase {
         attach(app, "search")
         app.searchFields.firstMatch.tap()
         app.searchFields.firstMatch.typeText("ghostty")
-        XCTAssertTrue(app.buttons["workspace.row.ws-ghostty"].waitForExistence(timeout: 5) ||
-                      app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.'")).count >= 1,
+        XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-ghostty"].waitForExistence(timeout: 5) ||
+                      app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'MobileWorkspaceRow-'")).count >= 1,
                       "search results\n\(app.debugDescription)")
         attach(app, "search-results")
         // iOS 26's search bar closes with an "x" button (no "Cancel").

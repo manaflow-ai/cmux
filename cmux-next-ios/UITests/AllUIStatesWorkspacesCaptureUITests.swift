@@ -9,7 +9,7 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
 
     @MainActor
     private static func openCmux(_ app: XCUIApplication) -> String? {
-        tap(app.buttons["workspace.row.ws-cmux"], "ws-cmux row")
+        tap(app.buttons["MobileWorkspaceRow-ws-cmux"], "ws-cmux row")
     }
 
     @MainActor
@@ -35,7 +35,7 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
                     { C.tap(C.any(app, "workspaces.fold.mbp"), "offline Mac fold") },
                     // The opened rows start under the tab bar: bring them up before the tap.
                     { C.scrollDown(app, times: 2) },
-                    { C.tap(app.buttons["workspace.row.ws-zed"], "ws-zed row") },
+                    { C.tap(app.buttons["MobileWorkspaceRow-ws-zed"], "ws-zed row") },
                     { app.alerts.firstMatch.waitForExistence(timeout: 5) ? nil : "no offline alert" },
                 ])
             },
@@ -120,35 +120,35 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
                     { C.tap(C.any(app, "workspaces.newGroup"), "New Workspace Group…") },
                 ])
             },
-            Scene(group: g, id: "row-context-menu", args: Self.list) { app in C.longPress(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") },
-            Scene(group: g, id: "row-swipe-actions", args: Self.list) { app in C.swipeLeft(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") },
+            Scene(group: g, id: "row-context-menu", args: Self.list) { app in C.longPress(app.buttons["MobileWorkspaceRow-ws-cmux"], "ws-cmux row") },
+            Scene(group: g, id: "row-swipe-actions", args: Self.list) { app in C.swipeLeft(app.buttons["MobileWorkspaceRow-ws-cmux"], "ws-cmux row") },
             Scene(group: g, id: "rename-alert", args: Self.list) { app in
-                C.steps([{ C.longPress(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") }, { C.tap(app.buttons["Rename"].firstMatch, "Rename") }])
+                C.steps([{ C.longPress(app.buttons["MobileWorkspaceRow-ws-cmux"], "ws-cmux row") }, { C.tap(app.buttons["Rename"].firstMatch, "Rename") }])
             },
             Scene(group: g, id: "close-confirm", args: Self.list) { app in
-                C.steps([{ C.swipeLeft(app.buttons["workspace.row.ws-web"], "ws-web row") }, { C.tap(app.buttons["Close"].firstMatch, "Close") }])
+                C.steps([{ C.swipeLeft(app.buttons["MobileWorkspaceRow-ws-web"], "ws-web row") }, { C.tap(app.buttons["Close"].firstMatch, "Close") }])
             },
             Scene(group: g, id: "close-others-confirm", args: Self.list) { app in
                 C.steps([
-                    { C.longPress(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") },
+                    { C.longPress(app.buttons["MobileWorkspaceRow-ws-cmux"], "ws-cmux row") },
                     { C.scrollDown(app, times: 2) },
                     { C.tap(app.buttons["Close"].firstMatch, "Close folder") },
                     { C.tap(C.label(app, contains: "Close Other"), "Close Other Workspaces") },
                 ])
             },
             Scene(group: g, id: "icon-picker", args: Self.list) { app in
-                C.steps([{ C.longPress(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") }, { C.scrollDown(app) }, { C.tap(app.buttons["Appearance"].firstMatch, "Appearance") }, { C.tap(C.label(app, contains: "Set Icon"), "Set Icon…") }])
+                C.steps([{ C.longPress(app.buttons["MobileWorkspaceRow-ws-cmux"], "ws-cmux row") }, { C.scrollDown(app) }, { C.tap(app.buttons["Appearance"].firstMatch, "Appearance") }, { C.tap(C.label(app, contains: "Set Icon"), "Set Icon…") }])
             },
             Scene(group: g, id: "move-to-new-group", args: Self.list) { app in
                 C.steps([
-                    { C.longPress(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") },
+                    { C.longPress(app.buttons["MobileWorkspaceRow-ws-cmux"], "ws-cmux row") },
                     { C.scrollDown(app, times: 2) },
                     { C.tap(app.buttons["Group"].firstMatch, "Group folder") },
                     { C.tap(C.label(app, contains: "Move Workspace to Group"), "Move Workspace to Group…") },
                 ])
             },
             Scene(group: g, id: "appearance-submenu", args: Self.list) { app in
-                C.steps([{ C.longPress(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") }, { C.scrollDown(app) }, { C.tap(app.buttons["Appearance"].firstMatch, "Appearance") }])
+                C.steps([{ C.longPress(app.buttons["MobileWorkspaceRow-ws-cmux"], "ws-cmux row") }, { C.scrollDown(app) }, { C.tap(app.buttons["Appearance"].firstMatch, "Appearance") }])
             },
             // The filter and grouping persist across launches: these run last.
             Scene(group: g, id: "filtered-to-mac", args: Self.list) { app in

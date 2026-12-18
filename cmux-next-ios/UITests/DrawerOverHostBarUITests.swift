@@ -39,7 +39,7 @@ final class DrawerOverHostBarUITests: XCTestCase {
     /// Opens ws-cmux's page and its active tab's drawer (a tap on the strip's active chip).
     @MainActor
     private func openDrawer(_ app: XCUIApplication, _ step: String) -> XCUIElement? {
-        let row = app.buttons["workspace.row.ws-cmux"]
+        let row = app.buttons["MobileWorkspaceRow-ws-cmux"]
         XCTAssertTrue(row.waitForExistence(timeout: 20), "\(step): no workspace row")
         row.tap()
         let tabs = app.navigationBars.buttons["workspace.tabs"]

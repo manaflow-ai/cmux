@@ -39,7 +39,7 @@ final class WorkspacesEdgeUITests: XCTestCase {
         if choose.waitForExistence(timeout: 5) { app.buttons["Manaflow"].tap() }
         let list = app.collectionViews["workspaces.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 40), "the Workspaces list\n\(app.debugDescription)")
-        XCTAssertTrue(app.buttons["workspace.row.ws-s1"].waitForExistence(timeout: 20), "the seeded rows\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["MobileWorkspaceRow-ws-s1"].waitForExistence(timeout: 20), "the seeded rows\n\(app.debugDescription)")
         return (app, list)
     }
 
@@ -50,10 +50,10 @@ final class WorkspacesEdgeUITests: XCTestCase {
     func testBusyRowHoldsWhileScrollingAndMovesAtRest() {
         let (app, list) = launch()
         defer { app.terminate() }
-        let row = app.buttons["workspace.row.\(Self.busy)"]
+        let row = app.buttons["MobileWorkspaceRow-\(Self.busy)"]
         RowFrames.bring(row, toMiddleOf: list)
         XCTAssertTrue(row.exists && row.isHittable, "the busy row is on screen\n\(app.debugDescription)")
-        let before = RowFrames.settled(list, prefix: "workspace.row.")
+        let before = RowFrames.settled(list, prefix: "MobileWorkspaceRow-")
         edgeShot(app, "reorder-1-reading")
         // The Mac reports the activity while the finger is down: a short drag, then a hold.
         DispatchQueue.global().asyncAfter(deadline: .now() + 1.2) { RigSignal.post("bump") }
@@ -63,7 +63,7 @@ final class WorkspacesEdgeUITests: XCTestCase {
         // The finger lifted with no fling: the list is at rest, and the held order applies once.
         XCTAssertTrue(row.waitForNonExistence(timeout: 5) || !row.isHittable,
                       "the busy row went to the top at rest\n\(app.debugDescription)")
-        let after = RowFrames.settled(list, prefix: "workspace.row.")
+        let after = RowFrames.settled(list, prefix: "MobileWorkspaceRow-")
         edgeShot(app, "reorder-2-rested")
         let counts = list.value as? String ?? ""
         edgeNote("before: \(before.keys.sorted())\nafter: \(after.keys.sorted())\ncounts: \(counts)", "reorder-counts")
@@ -82,19 +82,19 @@ final class WorkspacesEdgeUITests: XCTestCase {
     func testRowRemovedWhileReadClosesItsGapOnly() {
         let (app, list) = launch()
         defer { app.terminate() }
-        let row = app.buttons["workspace.row.\(Self.removed)"]
+        let row = app.buttons["MobileWorkspaceRow-\(Self.removed)"]
         RowFrames.bring(row, toMiddleOf: list)
         XCTAssertTrue(row.exists && row.isHittable, "the row to remove is on screen\n\(app.debugDescription)")
-        let before = RowFrames.settled(list, prefix: "workspace.row.")
-        XCTAssertNotNil(before["workspace.row.\(Self.removed)"], "the row is measured: \(before.keys.sorted())")
+        let before = RowFrames.settled(list, prefix: "MobileWorkspaceRow-")
+        XCTAssertNotNil(before["MobileWorkspaceRow-\(Self.removed)"], "the row is measured: \(before.keys.sorted())")
         edgeShot(app, "ws15-1-reading")
 
         RigSignal.post("remove")
         XCTAssertTrue(row.waitForNonExistence(timeout: 10), "the deleted workspace leaves the list\n\(app.debugDescription)")
-        let after = RowFrames.settled(list, prefix: "workspace.row.")
+        let after = RowFrames.settled(list, prefix: "MobileWorkspaceRow-")
         edgeShot(app, "ws15-2-removed")
         XCTAssertEqual(app.state, .runningForeground, "no crash")
-        let report = RowFrames.expectGapClosed(before: before, after: after, removed: "workspace.row.\(Self.removed)")
+        let report = RowFrames.expectGapClosed(before: before, after: after, removed: "MobileWorkspaceRow-\(Self.removed)")
         edgeNote(report, "ws15-frames")
 
         // The list still scrolls and the row stays gone.
@@ -108,9 +108,9 @@ final class WorkspacesEdgeUITests: XCTestCase {
     func testRotationKeepsTheRowBeingRead() throws {
         let (app, list) = launch()
         defer { app.terminate() }
-        let target = app.buttons["workspace.row.\(Self.removed)"]
+        let target = app.buttons["MobileWorkspaceRow-\(Self.removed)"]
         RowFrames.bring(target, toMiddleOf: list)
-        let before = RowFrames.settled(list, prefix: "workspace.row.")
+        let before = RowFrames.settled(list, prefix: "MobileWorkspaceRow-")
         let reader = try XCTUnwrap(RowFrames.reader(before, in: list), "a row being read")
         let window = app.windows.firstMatch.frame
         edgeShot(app, "ws19-1-portrait")
@@ -118,7 +118,7 @@ final class WorkspacesEdgeUITests: XCTestCase {
 
         for (step, orientation) in [UIDeviceOrientation.landscapeLeft, .portrait, .landscapeRight, .portrait].enumerated() {
             XCUIDevice.shared.orientation = orientation
-            let frames = RowFrames.settled(list, prefix: "workspace.row.")
+            let frames = RowFrames.settled(list, prefix: "MobileWorkspaceRow-")
             let turned = app.windows.firstMatch.frame
             edgeShot(app, "ws19-\(step + 2)-\(orientation == .portrait ? "portrait" : "landscape")")
             lines.append("step \(step) orientation \(orientation.rawValue): window \(turned), reader \(frames[reader].map { "\($0)" } ?? "off screen")")

@@ -53,7 +53,7 @@ final class WorkspacePushToolbarMorphUITests: XCTestCase {
         let app = launch(look)
         for workspace in ["ws-cmux", "ws-web"] {
             let step = "\(look)-\(workspace)"
-            let row = app.buttons["workspace.row.\(workspace)"]
+            let row = app.buttons["MobileWorkspaceRow-\(workspace)"]
             XCTAssertTrue(row.waitForExistence(timeout: 20), "\(step): row\n\(app.debugDescription)")
             attach(app, "\(step)-1-list")
             row.tap()
@@ -124,7 +124,7 @@ final class WorkspacePushToolbarMorphUITests: XCTestCase {
             // that one, so the same walk records both.
             if systemBack(app).exists { systemBack(app).tap() } else { app.buttons["Workspaces"].firstMatch.tap() }
             attach(app, "\(step)-6-pop")
-            let home = app.buttons["workspace.row.\(workspace)"].waitForExistence(timeout: 10)
+            let home = app.buttons["MobileWorkspaceRow-\(workspace)"].waitForExistence(timeout: 10)
             print("CMUX_PUSH_MORPH \(step) back: \(home ? "workspaces" : "STILL IN WORKSPACE")")
             XCTAssertTrue(home, "\(step): Back did not reach Workspaces")
             // The list's own bar is back (its New Workspace item), not left hidden or half-morphed.

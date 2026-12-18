@@ -335,7 +335,7 @@ final class QuickSlideUITests: XCTestCase {
                                 "-devswitch.shell.toolbarPlacement", placement]
         app.launch()
         app.passFirstRunSetup()
-        let row = app.buttons["workspace.row.ws-strip"]
+        let row = app.buttons["MobileWorkspaceRow-ws-strip"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         row.tap()
         _ = app.descendants(matching: .any)["workspace.ws-strip"].waitForExistence(timeout: 15)

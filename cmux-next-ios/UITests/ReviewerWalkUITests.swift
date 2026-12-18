@@ -127,7 +127,7 @@ final class ReviewerWalkUITests: XCTestCase {
 
         // Workspaces, the demo Mac's workspaces, a terminal, its tabs, + menu and the browser tab.
         app = launch(look: look, tab: "workspaces")
-        let website = app.buttons["workspace.row.review-ws-web"]
+        let website = app.buttons["MobileWorkspaceRow-review-ws-web"]
         if website.waitForExistence(timeout: 20) {
             pause(1)
             shot(app, "workspaces")
@@ -189,7 +189,7 @@ final class ReviewerWalkUITests: XCTestCase {
         // The other demo workspaces open on their terminals too.
         for (row, name) in [("review-ws-api", "api-server"), ("review-ws-notes", "notes")] {
             app = launch(look: look, tab: "workspaces")
-            let button = app.buttons["workspace.row.\(row)"]
+            let button = app.buttons["MobileWorkspaceRow-\(row)"]
             if button.waitForExistence(timeout: 20) {
                 button.tap()
                 if app.textViews["terminal.composer.field"].waitForExistence(timeout: 20) {

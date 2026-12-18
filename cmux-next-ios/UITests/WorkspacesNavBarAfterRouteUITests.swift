@@ -36,7 +36,7 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
     @MainActor
     func testLinkOverAnOpenWorkspaceThenBack() {
         let app = launch("dark", tab: "workspaces")
-        let row = app.buttons["workspace.row.ws-web"]
+        let row = app.buttons["MobileWorkspaceRow-ws-web"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "ws-web row\n\(app.debugDescription)")
         row.tap()
         XCTAssertTrue(page(app, "ws-web").waitForExistence(timeout: 15), "ws-web opens")
@@ -132,7 +132,7 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
     func testRowTapThenBack() {
         let app = launch("light", tab: "workspaces")
         assertRootBar(app, "tap-00-root")
-        let row = app.buttons["workspace.row.ws-cmux"]
+        let row = app.buttons["MobileWorkspaceRow-ws-cmux"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "ws-cmux row\n\(app.debugDescription)")
         row.tap()
         backAndCheck(app, from: "ws-cmux", "tap")
@@ -209,7 +209,7 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
     private func rowTap(_ look: String, way: Leave) {
         let app = launch(look, tab: "workspaces")
         assertRootBar(app, "tap-\(way.rawValue)-00-root")
-        let row = app.buttons["workspace.row.ws-cmux"]
+        let row = app.buttons["MobileWorkspaceRow-ws-cmux"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "ws-cmux row\n\(app.debugDescription)")
         row.tap()
         backAndCheck(app, from: "ws-cmux", "tap-\(way.rawValue)-\(look)", way: way)

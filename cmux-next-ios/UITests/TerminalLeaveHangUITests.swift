@@ -42,7 +42,7 @@ final class TerminalLeaveHangUITests: XCTestCase {
             }
             worst["back", default: 0] = max(worst["back", default: 0], backMs)
             if round == 1 { shot(app, "left-to-list") }
-            let row = app.buttons.matching(identifier: "workspace.row.ws-cmux").firstMatch
+            let row = app.buttons.matching(identifier: "MobileWorkspaceRow-ws-cmux").firstMatch
             if row.waitForExistence(timeout: 5) { row.tap() }
             // The workspace opens on the tab it shows first; the zsh tab from the grid when that is
             // another one.

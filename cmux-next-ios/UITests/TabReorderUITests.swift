@@ -23,7 +23,7 @@ final class TabReorderUITests: XCTestCase {
 
         // First run of mock data: pick the team whose Mac holds the workspace.
         if live == nil { app.passFirstRunSetup() }
-        let row = app.buttons["workspace.row.\(live ?? "ws-cmux")"]
+        let row = app.buttons["MobileWorkspaceRow-\(live ?? "ws-cmux")"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         row.tap()
 

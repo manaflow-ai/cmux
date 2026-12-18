@@ -136,7 +136,7 @@ final class EmptyGroupFoldUITests: XCTestCase {
     @MainActor
     private func expect(_ app: XCUIApplication, _ rows: [String], shown: Bool, _ message: String) {
         for id in rows {
-            let row = app.buttons.matching(identifier: "workspace.row.\(id)").firstMatch
+            let row = app.buttons.matching(identifier: "MobileWorkspaceRow-\(id)").firstMatch
             let ok = shown ? row.waitForExistence(timeout: 5) : row.waitForNonExistence(timeout: 5)
             XCTAssertTrue(ok, "\(message): \(id) \(shown ? "missing" : "still shown")\n\(app.debugDescription)")
         }
