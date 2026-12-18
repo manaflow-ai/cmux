@@ -46,13 +46,21 @@ impl Hub {
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
         let (hub, session) = (self.clone(), session.clone());
+        let cancels = session.cancels.load(std::sync::atomic::Ordering::SeqCst);
         // Cancelled with the hub (a shutdown, an update): `tx` drops, as a dropped answer drops
         // it, and the answer that comes later is in the host's log for the next daemon
         // (`steer_answered_unread`).
         self.scope.spawn_until_cancelled("unread-steer", async move {
-            let Ok(answer) = answer.await else { return };
+            let answer = if codex {
+                let Ok(answer) = tokio::time::timeout(std::time::Duration::from_secs(15), answer).await else { return };
+                answer
+            } else {
+                answer.await
+            };
+            let Ok(answer) = answer else { return };
             let answer = if codex { answer.and_then(super::steer_end::codex_steer_result) } else { answer };
             if let Some(prompt_id) = prompt_id
+                && session.cancels.load(std::sync::atomic::Ordering::SeqCst) == cancels
                 && matches!(&answer, Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
             {
                 hub.requeue_unread_steer(&session, &prompt_id);
@@ -73,11 +81,7 @@ impl Hub {
         codex: bool,
     ) {
         let Some(prompt_id) = prompt_id.filter(|id| !id.is_empty()) else { return };
-        let message = logged.pointer("/error/message").and_then(Value::as_str);
-        let refused = codex && logged.get("result").is_some_and(|value| {
-            matches!(super::steer_end::codex_steer_result(value.clone()), Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
-        });
-        if refused || message.is_some_and(|m| m.starts_with(crate::claude_stdio::STEER_NO_TURN)) {
+        if refused(logged, codex) {
             self.requeue_unread_steer(session, prompt_id);
         }
     }
@@ -122,6 +126,14 @@ impl Hub {
             self.start_restored(session);
         }
     }
+}
+
+pub(super) fn refused(logged: &Value, codex: bool) -> bool {
+    let message = logged.pointer("/error/message").and_then(Value::as_str);
+    let refused = codex && logged.get("result").is_some_and(|value| {
+            matches!(super::steer_end::codex_steer_result(value.clone()), Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
+        });
+    refused || message.is_some_and(|m| m.starts_with(crate::claude_stdio::STEER_NO_TURN))
 }
 
 /// Whether the steer logged as `msg` runs as the next turn when its turn ends unread, as

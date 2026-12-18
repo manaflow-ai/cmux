@@ -40,7 +40,7 @@ pub(super) fn steers_unadvertised(info: Option<&Value>) -> bool {
 /// Whether the agent of `agentInfo` `info` answers a turn's earlier prompt `end_turn` as soon as a
 /// steer arrives while the turn runs on (`agy acp`): that answer is a handoff, not the turn's end
 /// (`HandoffSlot`). OpenCode and codex-acp answer every prompt when the turn really ends.
-fn answers_earlier_prompt_early(info: Option<&Value>) -> bool {
+pub(super) fn answers_earlier_prompt_early(info: Option<&Value>) -> bool {
     info.and_then(|i| i.get("name")).and_then(Value::as_str) == Some("Antigravity ACP Server")
 }
 
@@ -128,37 +128,38 @@ fn release_idle(all: &mut std::collections::HashMap<String, HandoffSteer>, id: &
     }
 }
 
-struct HandoffSlot<'a> {
-    session: &'a Session,
-    turn_id: &'a str,
+pub(super) struct HandoffSlot {
+    session_id: String,
+    ended: tokio::sync::watch::Sender<Option<(String, Value)>>,
+    turn_id: String,
     seq: std::sync::atomic::AtomicU64,
     previous: std::sync::OnceLock<Option<String>>,
 }
 
-impl<'a> HandoffSlot<'a> {
-    fn new(session: &'a Session, turn_id: &'a str) -> Self {
+impl HandoffSlot {
+    fn new(session: &Session, turn_id: &str) -> Self {
         Self {
-            session,
-            turn_id,
+            session_id: session.id.clone(),
+            ended: session.steer_end.clone(),
+            turn_id: turn_id.to_owned(),
             seq: std::sync::atomic::AtomicU64::new(NO_HANDOFF_SEQ),
             previous: std::sync::OnceLock::new(),
         }
     }
 
     fn enter(&self, steer: bool) {
-        self.previous
-            .get_or_init(|| self.session.steer_end.borrow().as_ref().map(|(id, _)| id.clone()));
+        self.previous.get_or_init(|| self.ended.borrow().as_ref().map(|(id, _)| id.clone()));
         let mut all = handoffs();
         let g = if !steer {
-            let h = all.entry(self.session.id.clone()).or_default();
+            let h = all.entry(self.session_id.clone()).or_default();
             h.turn_id.clear();
-            h.turn_id.push_str(self.turn_id);
+            h.turn_id.push_str(&self.turn_id);
             h.next_gen = 1;
             h.live.clear();
             h.live.insert(0);
             h.fallback = None;
             0
-        } else if let Some(h) = all.get_mut(&self.session.id)
+        } else if let Some(h) = all.get_mut(&self.session_id)
             && h.turn_id == self.turn_id
         {
             let g = h.next_gen;
@@ -175,12 +176,12 @@ impl<'a> HandoffSlot<'a> {
     /// never replace that Stop with the earlier prompt's provisional end_turn.
     fn publish(&self, value: Value) {
         let Some(previous) = self.previous.get() else { return };
-        self.session.steer_end.send_if_modified(|current| {
+        self.ended.send_if_modified(|current| {
             // Compare and publish together. Even a stale callback from an
             // older turn cannot replace a new turn's Stop.
             if current
                 .as_ref()
-                .is_some_and(|(turn, _)| turn == self.turn_id || previous.as_ref() != Some(turn))
+                .is_some_and(|(turn, _)| turn == &self.turn_id || previous.as_ref() != Some(turn))
             {
                 return false;
             }
@@ -195,7 +196,7 @@ impl<'a> HandoffSlot<'a> {
             return HandoffOutcome::Normal;
         }
         let mut all = handoffs();
-        let Some(h) = all.get_mut(&self.session.id).filter(|h| h.turn_id == self.turn_id) else {
+        let Some(h) = all.get_mut(&self.session_id).filter(|h| h.turn_id == self.turn_id) else {
             return HandoffOutcome::Normal;
         };
         h.live.remove(&g);
@@ -222,12 +223,12 @@ impl<'a> HandoffSlot<'a> {
         } else {
             HandoffOutcome::Normal
         };
-        release_idle(&mut all, &self.session.id);
+        release_idle(&mut all, &self.session_id);
         outcome
     }
 }
 
-impl Drop for HandoffSlot<'_> {
+impl Drop for HandoffSlot {
     fn drop(&mut self) {
         let g = self.seq.swap(NO_HANDOFF_SEQ, std::sync::atomic::Ordering::SeqCst);
         if g == NO_HANDOFF_SEQ {
@@ -235,19 +236,67 @@ impl Drop for HandoffSlot<'_> {
         }
         let fallback = {
             let mut all = handoffs();
-            let Some(h) = all.get_mut(&self.session.id).filter(|h| h.turn_id == self.turn_id)
+            let Some(h) = all.get_mut(&self.session_id).filter(|h| h.turn_id == self.turn_id)
             else {
                 return;
             };
             h.live.remove(&g);
             let fallback = if h.live.is_empty() { h.fallback.take() } else { None };
-            release_idle(&mut all, &self.session.id);
+            release_idle(&mut all, &self.session_id);
             fallback
         };
         if let Some(fallback) = fallback {
             self.publish(fallback);
         }
     }
+}
+
+/// Replay handoffs in wire order before the restored turn accepts a new
+/// steer. An earlier end_turn is provisional while a later prompt runs.
+pub(super) fn adopt_handoffs(session: &Session, turn_id: &str, steers: usize) -> Vec<HandoffSlot> {
+    (0..=steers)
+        .map(|index| {
+            let slot = HandoffSlot::new(session, turn_id);
+            slot.enter(index != 0);
+            slot
+        })
+        .collect()
+}
+
+type PromptAnswer = tokio::sync::oneshot::Receiver<Result<Value, RpcError>>;
+
+pub(super) async fn adopted_handoff_answer(
+    slots: Vec<HandoffSlot>,
+    own: PromptAnswer,
+    steers: Vec<PromptAnswer>,
+) -> Result<Value, RpcError> {
+    use futures::StreamExt;
+    let mut pending = slots
+        .into_iter()
+        .zip(std::iter::once(own).chain(steers))
+        .enumerate()
+        .map(|(index, (slot, response))| async move {
+            let result = response
+                .await
+                .unwrap_or_else(|_| Err(RpcError::internal("agent response channel dropped")));
+            (index, slot, result)
+        })
+        .collect::<futures::stream::FuturesUnordered<_>>();
+    while let Some((index, slot, result)) = pending.next().await {
+        match slot.finish(&result) {
+            HandoffOutcome::WaitForNewer => continue,
+            HandoffOutcome::PublishFinal(value) | HandoffOutcome::PublishFallback(value) => {
+                return Ok(value);
+            }
+            HandoffOutcome::Normal if index == 0 || result.as_ref().is_ok_and(ends_turn) => {
+                return result;
+            }
+            HandoffOutcome::Normal => {}
+        }
+    }
+    // A new live steer took over while these replies were in flight. Its
+    // final answer (or a forced Stop) is published on session.steer_end.
+    std::future::pending().await
 }
 
 /// Whether an agent's answer to a steer says that the turn ended.
@@ -881,7 +930,9 @@ impl Hub {
                 self.inbox_notice_unwritten(session, &prompt_id);
             }
             Err(stopped_steer_refused())
-        } else if stop_held.load(std::sync::atomic::Ordering::SeqCst)
+        } else if (stop_held.load(std::sync::atomic::Ordering::SeqCst)
+            || (!from_agent
+                && session.cancels.load(std::sync::atomic::Ordering::SeqCst) != cancels))
             && matches!(&answer, Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
         {
             Err(stopped_steer_refused())

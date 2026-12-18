@@ -88,3 +88,14 @@ async fn codex_recovery_does_not_end_the_turn_on_a_late_receipt() {
         }
     }
 }
+
+#[tokio::test]
+async fn codex_recovery_never_runs_a_refused_steer_after_stop() {
+    let (hub, session) = hub_with_a_steer();
+    let (agent, answer) = tokio::sync::oneshot::channel();
+    let watched = hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, true);
+    session.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    agent.send(Ok(json!({"outcome":"promptRequired"}))).unwrap();
+    assert!(watched.await.unwrap().is_err());
+    assert_eq!(queued(&hub, &session), 0, "Stop must not start the rejected input again");
+}
