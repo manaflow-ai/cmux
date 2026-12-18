@@ -287,8 +287,11 @@ fn a_first_launch_plans_records_and_a_relaunch_makes_nothing() {
     assert_eq!(keys(&manual).len(), 4);
 }
 
+/// A baseline an earlier build recorded made nothing: the launch brings
+/// classic's save over anyway (it never asks), and a No recorded after it
+/// does not hold the save back either.
 #[test]
-fn first_contact_while_cmux_next_was_in_use_records_classic_as_seen() {
+fn a_baseline_or_a_no_does_not_hold_classics_save_back() {
     let mux = Mux::new_for_test("classic-import-baseline", SurfaceOptions::default());
     let home = home(true);
     let probe =
@@ -303,7 +306,8 @@ fn first_contact_while_cmux_next_was_in_use_records_classic_as_seen() {
     );
     assert_eq!(reply["value"]["state"], "completed");
     assert_eq!(reply["value"]["workspaces"], 0);
-    assert_eq!(probe()["decision"], json!({"decision": "skip", "reason": "unchanged"}));
+    assert_eq!(probe()["decision"], json!({"decision": "merge"}));
+    assert_eq!(keys(&plan(&mux, &home, Mode::Automatic)).len(), 4);
     assert_ne!(
         mux.classic_import_probe(Some(&home.places()), BUNDLE, Mode::Manual).unwrap()["already_imported"],
         true
@@ -316,7 +320,7 @@ fn first_contact_while_cmux_next_was_in_use_records_classic_as_seen() {
     assert!(changed["source"].is_null() && changed["error"].is_null());
     assert!(plan(&mux, &home, Mode::Manual)["error"].is_string());
     record(&mux, &home, json!({"event": "decline"}), "decline");
-    assert_eq!(probe()["decision"], json!({"decision": "skip", "reason": "declined"}));
+    assert_eq!(probe()["decision"], json!({"decision": "merge"}));
     assert_ne!(
         mux.classic_import_probe(Some(&home.places()), BUNDLE, Mode::Manual).unwrap()["already_imported"],
         true
@@ -561,32 +565,33 @@ fn a_damaged_ledger_stops_every_automatic_run_until_a_manual_import() {
     assert_eq!(relaunch["decision"], json!({"decision": "skip", "reason": "unchanged"}));
 }
 
-/// Cancel on the launch's preview stands: later launches skip with
-/// `declined` whatever classic saves, a cut-off run still resumes, and a
-/// manual run's `begin` or `finish` takes the No back.
+/// The launch imports without asking: a No an earlier build recorded on the
+/// launch's preview does not hold classic's save back, neither the save it was
+/// given on nor a later one. A manual run's `begin` or `finish` clears it.
 #[test]
-fn a_launchs_no_stands_until_a_manual_run() {
+fn a_recorded_no_does_not_hold_the_launchs_import_back() {
     let mux = Mux::new_for_test("classic-import-decline", SurfaceOptions::default());
     let home = home(true);
     let first = plan(&mux, &home, Mode::Automatic);
     assert_eq!(first["decision"], json!({"decision": "first_run"}));
-    // First contact: the No is recorded with the save the preview showed.
+    // First contact: an earlier build recorded the No with the save the preview showed.
     record(&mux, &home, json!({"event": "decline", "source": first["source"]}), "no");
     let ledger = home.ledger_json();
     assert_eq!(ledger["state"], "completed");
     assert!(ledger["declinedAt"].is_f64(), "{ledger}");
     assert_eq!(ledger["source"], first["source"]);
-    assert_eq!(
-        plan(&mux, &home, Mode::Automatic)["decision"],
-        json!({"decision": "skip", "reason": "declined"})
-    );
-    // Classic saves again: still no question.
+    let probe = checked_ok(&mux, &home, "classic_import.plan", json!({"mode": "automatic"}), None);
+    assert_eq!(probe["decision"], json!({"decision": "merge"}));
+    let same = plan(&mux, &home, Mode::Automatic);
+    assert_eq!(same["decision"], json!({"decision": "merge"}));
+    assert_eq!(keys(&same).len(), 4, "{same}");
+    // Classic saves again: still every workspace, with no question.
     let mut later: Value = serde_json::from_slice(&std::fs::read(home.session()).unwrap()).unwrap();
     later["createdAt"] = json!(1_791_900_000.0);
     std::fs::write(home.session(), serde_json::to_vec(&later).unwrap()).unwrap();
     let relaunch = plan(&mux, &home, Mode::Automatic);
-    assert_eq!(relaunch["decision"], json!({"decision": "skip", "reason": "declined"}));
-    assert_eq!(relaunch["plan"], Value::Null);
+    assert_eq!(relaunch["decision"], json!({"decision": "merge"}));
+    assert_eq!(keys(&relaunch).len(), 4, "{relaunch}");
 
     // Import Workspaces from Classic cmux still plans everything, and its begin clears the No.
     let manual = plan(&mux, &home, Mode::Manual);
@@ -734,6 +739,66 @@ fn the_newest_channel_is_read_and_a_broken_one_falls_back() {
 
 /// `outline: true` plans the same workspaces with every tab's scrollback left
 /// out; without it a terminal's scrollback is its replay text.
+/// The way back for a Claude tab an earlier import left at a shell: close
+/// its workspace, then Import Workspaces from Classic cmux. Classic's save is
+/// never changed, so the manual run reopens the workspace from it, and the
+/// Claude classic saved at its prompt as not running resumes on its own, in
+/// the folder Claude filed the conversation under.
+#[test]
+fn a_reimport_after_closing_resumes_the_claude_an_earlier_import_left_waiting() {
+    let mux = Mux::new_for_test("classic-import-claude-again", SurfaceOptions::default());
+    let home = home(true);
+    // Folders that exist: a missing one opens at home instead.
+    let repo = home.0.join("repo");
+    let feature = repo.join("worktrees/feature");
+    std::fs::create_dir_all(&feature).unwrap();
+    let (repo, feature) = (repo.to_string_lossy(), feature.to_string_lossy());
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(home.session()).unwrap()).unwrap();
+    let panel = saved["windows"][0]["tabManager"]["workspaces"][0]["panels"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|panel| panel["type"] == "terminal")
+        .unwrap();
+    panel["terminal"] = json!({
+        "workingDirectory": feature,
+        "wasAgentRunning": false,
+        "agent": {"kind": "claude", "sessionId": "e1d5db88-aee2-4bd4-bd53-496152785a85",
+                  "hadActivePromptTurn": false, "workingDirectory": feature},
+        "resumeBinding": {"source": "agent-hook", "kind": "claude", "autoResume": true,
+                          "checkpointId": "e1d5db88-aee2-4bd4-bd53-496152785a85",
+                          "cwd": repo, "launchFlavor": {"kind": "local"}}
+    });
+    std::fs::write(home.session(), serde_json::to_vec(&saved).unwrap()).unwrap();
+    let agents = |reply: &Value| -> Vec<Value> {
+        let mut found = Vec::new();
+        fn walk(node: &Value, found: &mut Vec<Value>) {
+            match node {
+                Value::Object(map) => {
+                    if let Some(agent) = map.get("agent").filter(|agent| !agent.is_null()) {
+                        found.push(agent.clone());
+                    }
+                    map.values().for_each(|value| walk(value, found));
+                }
+                Value::Array(items) => items.iter().for_each(|value| walk(value, found)),
+                _ => {}
+            }
+        }
+        walk(&reply["plan"], &mut found);
+        found
+    };
+    let first = plan(&mux, &home, Mode::Automatic);
+    run(&mux, &home, &first, "update");
+    assert_eq!(plan(&mux, &home, Mode::Automatic)["plan"], Value::Null);
+    // None of next-<n> is open here: the person closed the workspace.
+    let again = plan(&mux, &home, Mode::Manual);
+    let claude = agents(&again);
+    assert_eq!(claude.len(), 1, "{again}");
+    assert_eq!(claude[0]["session_id"], "e1d5db88-aee2-4bd4-bd53-496152785a85");
+    assert_eq!(claude[0]["auto_resume"], true);
+    assert_eq!(claude[0]["working_directory"], json!(repo));
+}
+
 #[test]
 fn an_outline_plan_leaves_scrollback_out() {
     let mux = Mux::new_for_test("classic-import-outline", SurfaceOptions::default());
@@ -894,14 +959,15 @@ fn classic_import_replies_match_the_embedded_catalog() {
     );
     assert_eq!(declined["value"]["state"], "completed", "{declined}");
     assert!(home.ledger_json()["declinedAt"].is_f64());
-    let skipped = checked_ok(
+    // A recorded No no longer holds the launch's import back.
+    let merged = checked_ok(
         &mux,
         &home,
         "classic_import.plan",
         json!({"mode": "automatic", "consented": true}),
         None,
     );
-    assert_eq!(skipped["decision"], json!({"decision": "skip", "reason": "declined"}));
+    assert_eq!(merged["decision"], json!({"decision": "merge"}));
     // A decline without a source (a resumed run's No) passes too.
     checked_ok(
         &mux,

@@ -23,6 +23,24 @@ import Testing
         #expect(alive)
     }
 
+    /// A socket the owner welcomes and that drops at once, again and again, backs off: a welcome
+    /// is no proof the socket holds. Before, every welcome cleared the count, so the loop dialed
+    /// every second for ever (1, 1, 1, ... s). A socket that held `heldAfter` starts over.
+    @Test func aSocketWelcomedThenDroppedAtOnceBacksOff() {
+        typealias Core = ChiefCloudBackend.Core
+        var attempt = 0
+        var delays: [Duration] = []
+        for _ in 0 ..< 7 {
+            // The loop's arithmetic per ended socket: the count after the end, its wait, one more.
+            attempt = Core.attempt(after: attempt, welcomedFor: .milliseconds(100))
+            delays.append(Core.retryDelay(attempt: attempt))
+            attempt += 1
+        }
+        #expect(delays == [1, 2, 4, 8, 16, 30, 30].map { Duration.seconds($0) })
+        #expect(Core.attempt(after: 5, welcomedFor: Core.heldAfter) == 0)
+        #expect(Core.attempt(after: 5, welcomedFor: nil) == 5)
+    }
+
     @Test func pongsRacingOnTwoQueuesResumeOnce() async {
         for _ in 0..<200 {
             _ = await ChiefCloudBackend.Core.ping(using: { pong in

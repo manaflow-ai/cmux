@@ -9,6 +9,7 @@ and every CLI subcommand extracted from nightly.yml.
 """
 from __future__ import annotations
 
+import functools
 import itertools
 import json
 import os
@@ -598,5 +599,109 @@ class GateEvaluatorsAndCliTests(unittest.TestCase):
         nsm.validate_rc_build_commit(SHA_A, SHA_A, SHA_A, "all", '["x86_64", "arm64", "universal"]')
 
 
+def export_gate_matrix(directory: Path) -> None:
+    """Write two exact byte streams for prism-reuse.py compare, outside ordinary CI.
+
+    python3 tests/test_nightly_state_machine.py --export-gates /tmp/nightly-gates
+    python3 ../prism/scripts/prism-reuse.py compare /tmp/nightly-gates/{workflow,controller}.bin
+
+    Each record is seven UTF-8 strings separated by NUL, terminated by LF.
+    The fixed input alphabet below contains neither delimiter.
+    """
+    sys.path.insert(0, str(ROOT / "scripts" / "nightly-sim"))
+    import sim
+
+    outputs = sim.load_yaml(sim.DEFAULT_WORKFLOW)["jobs"]["decide"]["outputs"]
+    names = ("should_build", "decision_reason", "should_publish", "no_publish",
+             "manual_source_admission", "push_like", "optional_variants")
+    flag = ("false", "true")
+    optional = ("", "1")
+    axes = {
+        "github.repository": ("manaflow-ai/cmux", "other"),
+        "github.ref": ("refs/heads/nightly-next", "other"),
+        "github.event_name": ("workflow_dispatch", "push", "schedule"),
+        "inputs.nightly_next_loop_retry": optional,
+        "inputs.nightly_next_unsigned_run": optional,
+        "inputs.rc_dry": optional,
+        "steps.prepare.outputs.pin": optional,
+        "steps.app-input-digest.outputs.skip_unchanged": flag,
+        "steps.saved-data.outcome": ("success", "failure"),
+        **{"steps.decide.outputs." + key: flag for key in (
+            "should_build", "should_publish", "rc_dry_run", "no_publish", "fast_build",
+            "build_only", "continue_only")},
+        "steps.decide.outputs.republish_run": optional,
+        "steps.decide.outputs.track": ("nightly-next", "other"),
+        "steps.decide.outputs.one_job": flag,
+    }
+    constants = {"steps.decide.outputs.decision_reason": "build",
+                 "steps.decide.outputs.optional_variants": "a,b"}
+
+    def leaves(node):
+        # Cache only expressions with static reads. Refuse new syntax until
+        # its dependencies are understood, including dynamically indexed keys.
+        kind = node[0]
+        if kind == "prop":
+            path = []
+            while node[0] == "prop":
+                path.append(node[2])
+                node = node[1]
+            if node[0] != "ctx":
+                raise ValueError(f"unsupported property root {node}")
+            yield ".".join([node[1], *reversed(path)])
+        elif kind in ("cmp", "and", "or", "not"):
+            for child in node[2:] if kind == "cmp" else node[1:]:
+                yield from leaves(child)
+        elif kind != "lit":
+            raise ValueError(f"unsupported gate expression {kind}")
+
+    def context(items):
+        result = {}
+        for key, value in items:
+            *parts, field = key.split(".")
+            target = result
+            for part in parts:
+                target = target.setdefault(part, {})
+            target[field] = value
+        return result
+
+    dependencies = {}
+    for name in names:
+        tree = sim.expr.parse(sim.expr.condition_text(outputs[name]))
+        fields = set(leaves(tree))
+        unknown = fields - axes.keys() - constants.keys()
+        if unknown:
+            raise ValueError(f"missing input axes for {name}: {sorted(unknown)}")
+        dependencies[name] = tuple(sorted(fields))
+
+    @functools.lru_cache(maxsize=32768)
+    def render(name, values):
+        ev = sim.expr.Evaluator(context(zip(dependencies[name], values)))
+        return sim.expr.to_string(sim.expr.render(outputs[name], ev))
+
+    def encode(values):
+        return ("\0".join(values) + "\n").encode("utf-8")
+
+    directory.mkdir(parents=True, exist_ok=False)
+    with (directory / "workflow.bin").open("xb") as before, (directory / "controller.bin").open("xb") as after:
+        for index, values in enumerate(itertools.product(*axes.values())):
+            case = dict(zip(axes, values), **constants)
+            ctx = context(case.items())
+            steps = ctx["steps"]
+            gates = nsm.decide_output_strings(
+                github=ctx["github"], inputs=ctx["inputs"], decide=steps["decide"]["outputs"],
+                skip_unchanged=steps["app-input-digest"]["outputs"]["skip_unchanged"],
+                saved_data_outcome=steps["saved-data"]["outcome"], rc_prepare_pin=steps["prepare"]["outputs"]["pin"])
+            expected = encode(render(name, tuple(case[k] for k in dependencies[name])) for name in names)
+            actual = encode(gates[name] for name in names)
+            before.write(expected)
+            after.write(actual)
+            if expected != actual:
+                raise AssertionError(f"gate mismatch at case {index}: {case!r}: {expected!r} != {actual!r}")
+    print(f"{index + 1} cases matched, {render.cache_info().misses} expression evaluations")
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--export-gates":
+        export_gate_matrix(Path(sys.argv[2]))
+    else:
+        unittest.main()

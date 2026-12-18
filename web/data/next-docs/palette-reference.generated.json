@@ -1,7 +1,7 @@
 {
   "version": 1,
   "counts": {
-    "entries": 1528,
+    "entries": 1529,
     "shortcuts": 211
   },
   "sections": [
@@ -3674,6 +3674,12 @@
           "title": "Next Tab or Workspace",
           "shortcut": null,
           "command": null
+        },
+        {
+          "id": "appPane.open",
+          "title": "Open App in Pane…",
+          "shortcut": null,
+          "command": "cmux app-pane open"
         },
         {
           "id": "tab.pictureInPicture",
