@@ -183,8 +183,7 @@ public struct WorkspaceScreen: View {
     }
 
     public var body: some View {
-        TabsView(source: source, isShowingOverview: $showsGrid, isRequestingCloseAll: $requestsCloseAll)
-            .tabsKitTheme(tabsTheme)
+        tabs
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
                 if showsGrid, !source.isSelectingTabs, !hostBar {
@@ -324,6 +323,22 @@ public struct WorkspaceScreen: View {
             } message: {
                 Text(source.pendingClose?.message ?? "")
             }
+    }
+
+    /// The tabs screen. Pushed on a stack, it is built from the display frame after the push's first
+    /// (`PageAfterPushFrame`): that frame carries the destination's controller, the transition and the
+    /// bar's morph into Back and Tabs, which this screen's own modifiers keep making.
+    @ViewBuilder private var tabs: some View {
+        let kitTheme = tabsTheme
+        if splitDetail == nil {
+            PageAfterPushFrame {
+                TabsView(source: source, isShowingOverview: $showsGrid, isRequestingCloseAll: $requestsCloseAll)
+                    .tabsKitTheme(kitTheme)
+            }
+        } else {
+            TabsView(source: source, isShowingOverview: $showsGrid, isRequestingCloseAll: $requestsCloseAll)
+                .tabsKitTheme(kitTheme)
+        }
     }
 
     private var toast: some View {
