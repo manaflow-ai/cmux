@@ -1,0 +1,16 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "settings.home.chiefZoom.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The display size for the Chief chat. Cmd-0 resets it."
+          }
+        }
+      }
+    }
+  }
+}
