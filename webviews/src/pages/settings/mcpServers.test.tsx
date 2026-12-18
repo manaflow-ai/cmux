@@ -79,6 +79,28 @@ test("Sign In starts that server's sign-in and the row waits for the person", as
   page.unmount();
 });
 
+test("a device-code sign-in shows the code the person enters on the page", async () => {
+  const page = await renderPage({ path: "/settings/mcpServers" });
+  await settle();
+  const element = card(page.container);
+  // The host reports a waiting device-code sign-in (GitHub's kind): the row names the code.
+  page.provider.mcpServers = {
+    ...page.provider.mcpServers,
+    servers: page.provider.mcpServers.servers.map((row) =>
+      row.name === "slack"
+        ? { ...row, signingIn: true, page: "https://github.com/login/device", code: "ABCD-1234" }
+        : row,
+    ),
+  };
+  await act(async () =>
+    element.querySelector<HTMLButtonElement>('[data-mcp-server="slack"] [data-mcp-action="signin"]')!.click(),
+  );
+  await settle();
+  const waiting = element.querySelector<HTMLElement>('[data-mcp-server="slack"] [data-mcp-waiting]')!;
+  expect(waiting.textContent).toBe("Enter the code ABCD-1234 on the page in the cmux tab.");
+  page.unmount();
+});
+
 test("Remove asks once more, and only the second click removes it", async () => {
   const page = await open();
   await settle();

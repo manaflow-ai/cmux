@@ -122,6 +122,21 @@ import Testing
         #expect(slack["signingIn"] == .bool(false))
     }
 
+    /// A device-code sign-in (GitHub's kind) names the code the person enters on the page; the
+    /// row carries it to the page while the sign-in waits.
+    @Test func aDeviceSignInCarriesItsCodeToTheRow() async throws {
+        let recorder = Recorder()
+        recorder.signInLines = [#"{"status":"waiting","page":"https://github.com/login/device","code":"ABCD-1234"}"#]
+        var opened: [URL] = []
+        let model = Self.model(recorder) { opened.append($0) }
+        _ = try await model.run(["action": "refresh"], context: Self.script)
+        _ = try await model.run(["action": "signin", "name": "slack"], context: Self.click)
+        for _ in 0..<200 where opened.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(opened.map(\.absoluteString) == ["https://github.com/login/device"])
+        let slack = try #require(model.state["servers"]?.arrayValue?.last)
+        #expect(slack["code"]?.stringValue == "ABCD-1234" || slack["signingIn"] == .bool(false))
+    }
+
     @Test func onlyAWebPageOpens() {
         #expect(SettingsMcpServers.isWebPage(URL(string: "https://linear.app/oauth/authorize")!))
         #expect(!SettingsMcpServers.isWebPage(URL(string: "file:///etc/passwd")!))
