@@ -5,15 +5,29 @@
 # cmux-has-docker, a label no owned runner carries (25 jobs queued from 2026-12-07 17:20Z with none running).
 # Leo, 2026-12-08: "but why bother" / "why docker". Now they run on plain cmux-linux (or its overflow) and call this.
 #
-# Order: the owned-ci image's baked copy (/opt/swift-6.2, cmuxterm-hq build-fleet/owned-ci/Dockerfile); else the
-# runner's tool cache from an earlier job; else the swift.org tarball, checked against SWIFT_SHA256, into the tool
-# cache. The runtime libraries the toolchain links (the swift:6.2-noble image's list) are installed with sudo when
-# missing. Writes the bin directory to $GITHUB_PATH when set and prints it as the last line.
+# Order: already on PATH; else the baked image/host copy (/opt/swift-6.2); else the runner's tool cache from an
+# earlier job (${RUNNER_TOOL_CACHE}/swift-6.2.4 or /opt/hostedtoolcache/swift-6.2.4); else the swift.org tarball,
+# checked against SWIFT_SHA256, into the tool cache. The runtime libraries the toolchain links (the swift:6.2-noble
+# image's list) are installed with sudo when missing. Writes the bin directory to $GITHUB_PATH when set and prints
+# it as the last line.
 set -euo pipefail
 
 SWIFT_VERSION=6.2.4  # the swift:6.2-noble image these jobs pinned (sha256:d6f8f611...) reports 6.2.4
-SWIFT_SHA256=15608c4fa0364ef906014343d81639cf58169e8a40de2b2d3503c3f35a8bb66d  # swift-6.2.4-RELEASE-ubuntu24.04.tar.gz
-SWIFT_URL="https://download.swift.org/swift-${SWIFT_VERSION}-release/ubuntu2404/swift-${SWIFT_VERSION}-RELEASE/swift-${SWIFT_VERSION}-RELEASE-ubuntu24.04.tar.gz"
+case "$(uname -m)" in
+  x86_64)
+    SWIFT_ARCH_SUFFIX=""
+    SWIFT_SHA256=15608c4fa0364ef906014343d81639cf58169e8a40de2b2d3503c3f35a8bb66d  # swift-6.2.4-RELEASE-ubuntu24.04.tar.gz
+    ;;
+  aarch64)
+    SWIFT_ARCH_SUFFIX="-aarch64"
+    SWIFT_SHA256=420bcde2ee4b2a36e49524b15373d0cb24eb4b679103f8cc8349af8a768832b7  # swift-6.2.4-RELEASE-ubuntu24.04-aarch64.tar.gz
+    ;;
+  *)
+    echo "::error::ensure-swift: unsupported Linux architecture $(uname -m)" >&2
+    exit 1
+    ;;
+esac
+SWIFT_URL="https://download.swift.org/swift-${SWIFT_VERSION}-release/ubuntu2404${SWIFT_ARCH_SUFFIX}/swift-${SWIFT_VERSION}-RELEASE/swift-${SWIFT_VERSION}-RELEASE-ubuntu24.04${SWIFT_ARCH_SUFFIX}.tar.gz"
 # swift:6.2-noble's Dockerfile apt list (the toolchain's link and runtime needs).
 DEPS=(binutils git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev libpython3-dev
       libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev pkg-config tzdata unzip zlib1g-dev)
@@ -21,9 +35,16 @@ DEPS=(binutils git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev 
 have() { [ -x "$1/swift" ] && "$1/swift" --version 2>/dev/null | grep -q "Swift version ${SWIFT_VERSION} "; }
 
 bin=""
-for dir in /opt/swift-6.2/usr/bin "${RUNNER_TOOL_CACHE:-$HOME/.cache}/swift-${SWIFT_VERSION}/usr/bin"; do
-  if have "$dir"; then bin="$dir"; break; fi
-done
+if p="$(command -v swift 2>/dev/null)" && have "$(dirname "$p")"; then
+  bin="$(dirname "$p")"
+else
+  for dir in \
+    /opt/swift-6.2/usr/bin \
+    "${RUNNER_TOOL_CACHE:-$HOME/.cache}/swift-${SWIFT_VERSION}/usr/bin" \
+    "/opt/hostedtoolcache/swift-${SWIFT_VERSION}/usr/bin"; do
+    if have "$dir"; then bin="$dir"; break; fi
+  done
+fi
 
 missing=()
 for p in "${DEPS[@]}"; do dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p"); done

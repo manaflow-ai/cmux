@@ -744,7 +744,7 @@
   },
   "ios-source-scanners-linux.yml": {
    "draft": true,
-   "draft_why": "Every pull request head that touches the iPhone app, draft or ready, not only the land tier: the scanners take about a minute on one Linux runner, and #74050 merged banned copy because CmuxMobileKit's tests run only after the merge (#72470). Without draft a ready head before land is on the cheap tier and this would start only at land.",
+   "draft_why": "Every pull request head that touches the iPhone app sources or scanners, draft or ready, not only the land tier: the scanners take under a second on one Linux runner, and #74050 merged banned copy because CmuxMobileKit's tests run only after the merge (#72470). Without draft a ready head before land is on the cheap tier and this would start only at land.",
    "types": [
     "opened",
     "synchronize",
@@ -752,10 +752,15 @@
     "ready_for_review"
    ],
    "paths": [
-    "cmux-next-ios/**",
+    "cmux-next-ios/CmuxMobileKit/Sources/**",
+    "cmux-next-ios/App/**",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/NoRawTimeoutCopyTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/RemovedChiefStatesTests.swift",
+    "cmux-next-ios/scripts/ios_source_scanners.py",
+    "scripts/ci/ensure-swift.sh",
     ".github/workflows/ios-source-scanners-linux.yml"
    ],
-   "paths_why": "The scanners read the kit's Sources and the app target (cmux-next-ios/CmuxMobileKit/Sources, cmux-next-ios/App) and live in cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests; the whole folder keeps the filter simple, a docs-only change skips it.",
+   "paths_why": "Only the trees and scripts the scanners actually read (cmux-next-ios/CmuxMobileKit/Sources, cmux-next-ios/App, the two scanner test files, cmux-next-ios/scripts/ios_source_scanners.py, scripts/ci/ensure-swift.sh and the workflow); PRs that only add parity notes under cmux-next-ios/verify/ (such as #86415) or touch cmux-next-ios/rust/ skip it.",
    "skip_docs_only": true
   },
   "nightly-sim.yml": {
