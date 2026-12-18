@@ -10,4 +10,12 @@ public protocol HoverCardSizeReporting: AnyObject {
     /// The card rests: the body may measure the sizes a next change will ask for (after this frame's commit, off any
     /// press).
     func prepareSizes()
+    /// Caps the card's expanded height to the vertical room below a pinned top edge (`maxHeight`),
+    /// within the enclosing visible room (`roomHeight`), so details scroll inside instead of yanking
+    /// the card upward. Passing `nil` clears any cap.
+    func setMaxCardHeight(_ maxHeight: CGFloat?, roomHeight: CGFloat?)
+}
+
+public extension HoverCardSizeReporting {
+    func setMaxCardHeight(_ maxHeight: CGFloat?, roomHeight: CGFloat?) {}
 }
