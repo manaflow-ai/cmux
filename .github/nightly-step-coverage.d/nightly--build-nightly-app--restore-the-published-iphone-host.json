@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-nightly-app",
-  "step": "Restore the published iPhone host",
-  "plumbing": true
-}

@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "publish-nightly",
-  "step": "Record verified nightly publication",
-  "nightly_only": "edits published GitHub release body"
-}

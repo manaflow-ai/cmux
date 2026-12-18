@@ -51,12 +51,12 @@ impl EarlyOptions {
 /// SIGKILL to a probe's process group (its agent leads one, `agent/command.rs`) when the probe
 /// is dropped before it ended its agent itself.
 #[cfg(unix)]
-pub(super) struct EndGroupOnDrop(pub(super) Option<i32>);
+pub(in crate::hub) struct EndGroupOnDrop(pub(in crate::hub) Option<i32>);
 
 #[cfg(unix)]
 impl EndGroupOnDrop {
     /// The probe ended its agent: nothing is left to signal, and the group id may be reused.
-    pub(super) fn disarm(&mut self) {
+    pub(in crate::hub) fn disarm(&mut self) {
         self.0 = None;
     }
 }
@@ -75,7 +75,31 @@ impl Drop for EndGroupOnDrop {
     }
 }
 
-#[cfg(test)]
+/// Injects the active cmux Models OpenRouter connection's `OPENROUTER_API_KEY` into a probe's
+/// environment when the profile itself does not carry one, matching `route_switch.rs`.
+/// Without this, `agent::harness_command` refuses every `openrouter` probe with
+/// "Connect OpenRouter in Models" even after the user connects OpenRouter in Settings > Models.
+pub(super) fn apply_openrouter_route_env(
+    dir: Option<&std::path::Path>,
+    state: &std::path::Path,
+    env: &mut std::collections::BTreeMap<String, String>,
+) {
+    if env.contains_key("OPENROUTER_API_KEY") {
+        return;
+    }
+    let bindings = crate::routes::bindings(state);
+    let Some(id) = crate::routes::automatic_connection(dir, &bindings, "openrouter") else {
+        return;
+    };
+    let Ok(route) = crate::routes::find(dir, &id) else {
+        return;
+    };
+    if let Ok(route_env) = crate::routes::env_for(&route, "openrouter", state) {
+        crate::routes::apply(env, &route_env);
+    }
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -108,5 +132,37 @@ mod tests {
     fn no_update_leaves_the_answer_as_it_came() {
         let answer = json!({"sessionId": "s1", "configOptions": null});
         assert_eq!(EarlyOptions::default().into_answer(answer.clone()), answer);
+    }
+
+    #[test]
+    fn openrouter_probe_reads_key_from_cmux_models_connection_route() {
+        let root = tempfile::tempdir().unwrap();
+        let routes_dir = root.path().join("routes");
+        std::fs::create_dir_all(&routes_dir).unwrap();
+        let secret = root.path().join("or-key");
+        std::fs::write(&secret, "sk-or-v1-test").unwrap();
+        crate::private_file::owner_only(&secret);
+        let toml = format!(
+            "kind = \"direct-api-key\"\nprovider = \"openrouter\"\nfamilies = [\"openrouter\"]\nopenai_base_url = \"https://openrouter.ai/api/v1\"\nsecret = \"file:{}\"\n",
+            secret.display()
+        );
+        std::fs::write(routes_dir.join("openrouter-models.toml"), toml).unwrap();
+        let mut env = std::collections::BTreeMap::new();
+        apply_openrouter_route_env(Some(&routes_dir), root.path(), &mut env);
+        let profile: crate::config::HarnessProfile = serde_json::from_value(json!({
+            "argv": ["opencode", "acp"],
+            "family": "openrouter",
+            "env": env,
+        }))
+        .unwrap();
+        let cmd =
+            crate::agent::harness_command("openrouter", &profile, root.path(), None, None).unwrap();
+        let resolved: std::collections::BTreeMap<_, _> =
+            crate::agent::command_env(&cmd).into_iter().collect();
+        assert_eq!(
+            resolved.get("OPENROUTER_API_KEY").map(String::as_str),
+            Some("sk-or-v1-test"),
+            "probe must inject OPENROUTER_API_KEY from the saved Models connection route"
+        );
     }
 }

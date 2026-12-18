@@ -140,7 +140,10 @@ pub fn open(cfg: &SessionCfg, cursor_metadata: bool, ltr: bool) -> Res<Halves> {
     };
     let name =
         format!("{} from screencapturekit iosurface", cmux_encode::H264Encoder::name(&encoder));
-    let injector = Injector::new(capture.bounds(), (width, height))?;
+    // A window session drives the window's app in the background (input.rs `Route::Window`);
+    // a display session posts at the HID tap as before.
+    let route = input::route_for(window, window.and_then(window::owner_pid));
+    let injector = Injector::new(capture.bounds(), (width, height), route)?;
     let frames = MacFrames {
         frames: capture.frames(),
         size: (width, height),

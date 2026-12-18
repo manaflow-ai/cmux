@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "published-in",
-  "step": "Install gh if this runner lacks it",
-  "plumbing": true
-}

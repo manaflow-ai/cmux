@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "runner-preflight",
-  "step": "Read the preflight without a git fetch",
-  "plumbing": true
-}

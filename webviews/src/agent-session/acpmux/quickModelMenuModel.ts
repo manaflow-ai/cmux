@@ -72,7 +72,7 @@ export type QuickMenu = {
   families?: QuickFamilies;
   /// The chat's agent CLI has an update (hq#2569 #12): a quiet footer under the list starts it, apart
   /// from the model choices and their held height.
-  update?: { text: string; run(): void };
+  update?: { text: string; run(): void; skip?(): void };
   /// Every agent CLI on this Mac with an update, the chat's own first (harnessUpdateList.ts): drawn
   /// in `update`'s place as Harness updates available.
   updates?: HarnessUpdates;
@@ -201,6 +201,8 @@ export type QuickFamily = {
   cloudReason?: string;
   /// Runs a signed-out harness's login (its Log In row).
   logIn?(): void;
+  /// The terminal login command resolved from the full catalog (including ACP Registry agents).
+  loginCommand?: string;
   logInLabel?: string;
   /// The row runs in place and keeps the menu open (Refresh models: its result shows in the same tab).
   logInKeepsOpen?: true;

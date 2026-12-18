@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "verify-recovered-nightly-next",
-  "step": "Initialize cmux-next notices submodule",
-  "plumbing": true
-}

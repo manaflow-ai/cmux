@@ -102,6 +102,7 @@ const FAMILY_DESCRIPTORS: Record<string, StackDescriptor> = {
 };
 
 export function descriptorForConnection(c: ModelConnection): StackDescriptor {
+  if (c.kind === "subscription" && c.families.includes("antigravity")) return ANTIGRAVITY;
   // Handle native-login rows before provider fallback (older daemons mapped Antigravity to provider="openai").
   if (c.kind === "native-login") {
     const hint = `${c.id} ${c.label}`.toLowerCase();

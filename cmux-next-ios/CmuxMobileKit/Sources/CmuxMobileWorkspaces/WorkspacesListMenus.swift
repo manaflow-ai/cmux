@@ -333,7 +333,7 @@ extension WorkspacesList {
     }
 
     private func action(_ title: String, _ symbol: String, destructive: Bool = false, _ run: @escaping () -> Void) -> UIAction {
-        UIAction(title: title, image: UIImage(systemName: symbol), attributes: destructive ? .destructive : []) { _ in run() }
+        UIAction(title: title, image: CmuxSymbol.image(symbol), attributes: destructive ? .destructive : []) { _ in run() }
     }
 }
 #endif

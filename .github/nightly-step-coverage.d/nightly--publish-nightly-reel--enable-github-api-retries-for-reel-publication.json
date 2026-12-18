@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "publish-nightly-reel",
-  "step": "Enable GitHub API retries for reel publication",
-  "plumbing": true
-}

@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly-compilation-cache.yml",
-  "job": "refresh-test-compilation-cache",
-  "step": "Collect resolved Swift packages",
-  "plumbing": true
-}

@@ -9,6 +9,17 @@ import OSLog
 import SwiftUI
 import UIKit
 
+#if DEBUG
+/// Whether the transcript lists made in this task ignore memory warnings. A unit test that counts
+/// the turns its list holds sets it (`$ignoredInThisTest.withValue(true)`) around the making of
+/// its transcript: the full kit run has suites that post the system's warning on purpose
+/// (`AgentCardRasterMemoryTests`, `FeedWebLeaseTests`), and each one spilled every other suite's
+/// open list down to `AgentChatStore.pressureKeep` turns mid-test.
+enum ChatListMemoryPressure {
+    @TaskLocal static var ignoredInThisTest = false
+}
+#endif
+
 /// The transcript's one-column layout: each row's frame is its gap plus the sum of the
 /// heights above it. A row's height is known once its cell measured it, kept per
 /// (row id, content revision, disclosures, width, text size), and estimated until then. Visible rows
@@ -753,6 +764,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     let collectionView: ChatTranscriptCollectionView
     let layout: ChatTranscriptLayout
     private(set) var store: AgentChatStore
+    #if DEBUG
+    /// `ChatListMemoryPressure.ignoredInThisTest` when this list was made.
+    private let ignoresMemoryPressure = ChatListMemoryPressure.ignoredInThisTest
+    #endif
     let surface: AgentChatSurface
     /// What the list shows: the store's turns, or a subagent's transcript.
     private(set) var source: ChatTranscriptSource
@@ -985,7 +1000,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func show(store: AgentChatStore) {
         guard store !== self.store else { return }
         topJump = nil
-        firstPageAsked = false
+        topJumpRests = false
         jumpRoute = ChatJumpTop.route
         seekLands = false
         placeSeeks = false
@@ -1032,7 +1047,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // The oldest turn shown came into view (the reader scrolled up, or the first page is
         // shorter than the screen): read the page before it. The list keeps the reader's rows
         // in place as it lands (`reload`'s anchor).
-        if shownID == "session-start", source.pagesHistory, store.hasEarlierHistory, steadyWaitingTurns == 0 { store.loadEarlier() }
+        if shownID == "session-start", source.pagesHistory, store.hasEarlierHistory, steadyWaitingTurns == 0, !topJumpRests { store.loadEarlier() }
         // A subagent's oldest row in memory came into view: its newest page on disk comes back.
         if indexPath.item == 0, let earlier = source.earlier, earlier.canLoad() { earlier.load() }
         // A sent message's row stays hidden while its copy flies to it (`ChatSendMotion`): from the
@@ -1089,15 +1104,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// landed and still leaves the reader near the top asks for the next). The source holds one
     /// more page ahead, so a fling up meets rows, never an empty top. Not on the tab grid's
     /// card, which holds its transcript.
-    /// A jump to the top is going through the pages before the first row (the transcript
-    /// controller's `topIntent`), or the controller is putting the reader back at the top after a
-    /// reload: not the reader's scroll, so it asks for no page here. The controller asks for the
-    /// page before once a frame (`readOlderForTop`); asked for here as well, at each offset it
-    /// set, two pages (or more) went in within one frame.
-    var placingAtTop = false
-
     private func readAheadIfNear() {
-        if placingAtTop { return }
         // Far over the room kept for turns on disk: the page there, not the pages on the way.
         if seekIfOverRoom() { return }
         // A subagent's window reads its pages off disk the same way (`SubagentWindow`).
@@ -1114,7 +1121,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         guard readsAhead, source.pagesHistory, loaded, !surface.holdsTranscript, store.hasEarlierHistory, !store.isLoadingEarlier else { return }
         // Steady: the page that landed goes in first; the next is asked for from where the reader is then.
-        guard steadyWaitingTurns == 0 else { return }
+        guard steadyWaitingTurns == 0, !topJumpRests else { return }
         // The shared paged-list measure (`PagedList`'s `.up` edge): screens of history above the reader.
         let screensAbove = screensToRows(.up)
         guard screensAbove.isFinite else { return }
@@ -1122,8 +1129,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-        // A finger scrolls the list itself: a place the indicator asked for is dropped.
+        // A finger scrolls the list itself: a place the indicator asked for is dropped, and the pages
+        // before the oldest row are read ahead again after a jump to the top.
         if !placeSeeks { wantedPlace = nil }
+        topJumpRests = false
         scrollDelegate?.scrollViewWillBeginDragging?(scrollView)
     }
 
@@ -1168,6 +1177,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// becomes the newest turns at once, and what the reader left is older history.
     func showNewest() {
         topJump = nil
+        topJumpRests = false
         guard endsBeforeNewest else { return }
         store.collapseToNewest()
         reload()
@@ -1205,61 +1215,45 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     #if DEBUG
     private static let benchNamesRows = ChatScrollBench.isRequested
     /// The bench's control (`CMUX_MOBILE_CHAT_SPILL_CONTROL=1`): the window is kept as it was before
-    /// each side spilled on its own and Jump to top went by one seek, to measure what those changed.
+    /// each side spilled on its own, to measure what that changed.
     static let spillWaitsForAll = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_SPILL_CONTROL"] == "1"
     #else
     static let spillWaitsForAll = false
     #endif
-    /// The reader goes to the chat's first turn (Jump to top) while it is on this phone's disk:
-    /// the list becomes the chat's first page at once, laid out before it shows, and `landed` is
-    /// called when it is in. False: the first turn is in memory (or still on the Mac), and the
-    /// list scrolls there.
+    /// The reader goes to the top of what they have read (Jump to top) while its oldest turn is on
+    /// this phone's disk: the list becomes that page at once, laid out before it shows, and `landed`
+    /// is called when it is in. Turns still on the Mac before it are not asked for: the reader's own
+    /// paging up from there reads them (Aziz, 2026-12-15: "jump to top should jump to the top of the
+    /// highest traversed page ... instead of trying to traverse through all pages forcibly and with
+    /// delay"). False: the oldest turn held is in memory (the list scrolls there), or the store is
+    /// busy with a page for a moment.
     func showOldest(_ landed: @escaping () -> Void) -> Bool {
-        guard steady != nil, source.pagesHistory, loaded else { return false }
-        if store.collapseToOldest() || store.showFirstPage() {
-            topJump = landed
-            return true
-        }
-        // The Mac has turns before the oldest on this phone's disk: the window goes to the oldest
-        // there in one seek (the rows on screen stay until its page is in), not through every
-        // page on the way, and the jump goes on to the Mac's from there (`readOlderForTop`).
-        // A chosen jump route (`devswitch.chat.jumpTop` not `pages`) waits for the chat's first
-        // page instead (`showFirstPage`, `waitForFirstPage`), so it takes no seek here.
-        guard jumpRoute == .pages, !Self.spillWaitsForAll, !surface.holdsTranscript, !seekLands, steadyWaitingTurns == 0, steadyWaitingBelow == 0,
-              store.turnsOnDisk > 2 * Self.seekPageTurns, store.seek(toHeld: 0) else { return false }
-        seekLands = true
-        placeSeeks = true
-        wantedPlace = nil
+        guard steady != nil, source.pagesHistory, loaded, store.collapseToOldest() else { return false }
         topJump = landed
-        ChatPerfSignal.count("chat.seeks")
         return true
     }
 
-    /// Whether turns before the first one in the list are elsewhere (on disk, on the Mac) and a
-    /// jump to the top can show the chat's first page in their place (`showOldest`), now or once
-    /// it is read. False: the first turn is in the list, or this list pages another way.
+    /// Whether the oldest turn this phone holds is on its disk, before the first one in the list: a
+    /// jump to the top shows its page in their place (`showOldest`), now or once the store is free.
+    /// False: the oldest turn held is in the store, or this list pages another way. Turns still on
+    /// the Mac do not count: the jump never goes to them.
     var pagesToTop: Bool {
-        steady != nil && source.pagesHistory && loaded && store.hasEarlierHistory
-            && (store.source.readsFirstPage || !store.earlierOnMac)
+        steady != nil && source.pagesHistory && loaded && store.oldestOnDisk
     }
 
-    /// The chat's first page is read ahead at the open (`AgentChatStore.readFirstPageAhead`, asked by the
-    /// store beside the newest page), so a jump to the top has it. Asked here once more when the list's
-    /// first rows are in: a store that opened before the route was chosen has not asked.
-    private var firstPageAsked = false
-
-    /// The chat's first turn is in the store but not in the list: it waits for its rows' heights
-    /// (`steadyCommit`), with nothing older on disk or on the Mac.
-    var firstTurnWaits: Bool {
-        steady != nil && source.pagesHistory && loaded && !store.hasEarlierHistory && steadyWaitingTurns > 0
+    /// The oldest turn this phone holds is in the store but not in the list: it waits for its rows'
+    /// heights (`steadyCommit`), with none held on disk before it. The Mac may have older turns; the
+    /// jump does not go to them.
+    var oldestHeldWaits: Bool {
+        steady != nil && source.pagesHistory && loaded && store.turnsOnDisk == 0 && steadyWaitingTurns > 0
     }
 
-    /// Jump to top while the chat's first turns wait for their heights above the list (`firstTurnWaits`):
-    /// the list opens again from the chat's first turn, its first two screens measured now, as it does on
-    /// a first page off disk (`showOldest`), and `landed` is called when they are in. The turns after them
+    /// Jump to top while the oldest turns held wait for their heights above the list (`oldestHeldWaits`):
+    /// the list opens again from the store's first turn, its first two screens measured now, as it does on
+    /// a page off disk (`showOldest`), and `landed` is called when they are in. The turns after them
     /// were in the list and have their heights, so they go in with them. Whether it started.
     func openAtTop(_ landed: @escaping () -> Void) -> Bool {
-        guard firstTurnWaits, topJump == nil, !seekLands else { return false }
+        guard oldestHeldWaits, topJump == nil, !seekLands else { return false }
         #if DEBUG
         // `CMUX_MOBILE_CHAT_BENCH_TOP_SHORT=1`: the jump goes to the oldest row in the list, as before
         // 2026-12-11 (to show what the bench's `top.shortFrames` catches).
@@ -1272,22 +1266,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         return true
     }
 
-    /// How Jump to top gets to the chat's first turn (`ChatJumpTop.route`), taken once when the
+    /// How Jump to top moves onto the oldest turn held (`ChatJumpTop.route`), taken once when the
     /// chat opens and again when its session is replaced: the answer reads the process environment
     /// and the defaults, and this is asked at every layout the list lands. One answer for the whole
     /// open, here and in the controller, so a jump never starts on one route and lands on another.
     private(set) var jumpRoute = ChatJumpTop.route
-
-    private func readFirstPageAheadOnce() {
-        guard !firstPageAsked, steady != nil, source.pagesHistory, loaded, store.earlierOnMac else { return }
-        guard jumpRoute != .pages else { return }
-        #if DEBUG
-        // The bench's jump before the first page is read: `CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD=1`.
-        if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD"] == "1" { return }
-        #endif
-        firstPageAsked = true
-        store.readFirstPageAhead()
-    }
 
     // MARK: Edge spinners
 
@@ -1419,6 +1402,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     /// The reader moved the list, or something moved it for them: nothing keeps them at the top.
     func readerMoved() { holdsTopRest = false }
+
+    /// Jump to top is putting (or put) the reader on the oldest turn this phone holds: the page before
+    /// it (on the Mac) is not read ahead until the reader moves the list themselves (a finger, a Find
+    /// jump, a jump to the newest row, another chat). The jump goes to the top of what the reader has
+    /// been through, and a page read in above the moment it lands would be the jump reading on for them
+    /// (Aziz, 2026-12-15). The reader's own scroll up from there reads it as from any page.
+    var topJumpRests = false
     /// The screen's top toast's height, when something else knows it (tests); nil: measured
     /// (`ChatEdgeSpinners.toastHeight`).
     var topToastHeight: (() -> CGFloat)?
@@ -1539,43 +1529,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         edgeWaits = top != .none || bottom != .none
     }
 
-    /// Whether turns before the first one shown are still to come, for a reader who asked for
-    /// the chat's top (`ChatKeyboardDock.topIntent`): the page before it is asked for, unless one
-    /// is being read or is waiting to go in.
-    func readOlderForTop() -> Bool {
-        guard olderForTop else { return false }
-        if store.hasEarlierHistory, steadyWaitingTurns == 0 {
-            // The turns the jump has passed go to disk before the next page is asked for: page
-            // after page, there is no rest on the way for the spill to run in.
-            if store.turns.count > 2 * AgentChatStore.windowTrigger, !Self.spillWaitsForAll { spillAroundReader(factor: 2) }
-            store.loadEarlier()
-        }
-        return true
-    }
-
-    /// Whether a jump to the top still has turns to wait for (`readOlderForTop`, asking for none).
-    var olderForTop: Bool {
-        guard source.pagesHistory, loaded else { return false }
-        // The chat's first page has no page before it, but the store holds its turns before the
-        // list has taken them in, and they then wait for their layouts: the jump is over only
-        // when the chat's first turn has a row.
-        guard store.hasEarlierHistory else { return steadyWaitingTurns > 0 || !showsFirstTurn }
-        return true
-    }
-
-    /// Whether the first turn the store holds has a row among the list's first few (a header or
-    /// a pill may come before it).
-    private var showsFirstTurn: Bool {
-        guard let first = store.turns.first?.id else { return true }
-        return shownIDs.prefix(6).contains { rows[$0]?.turnID == first }
-    }
-
-    /// The oldest turn with a row in the list.
-    var oldestTurnShown: String? {
-        for id in shownIDs { if let turn = rows[id]?.turnID { return turn } }
-        return nil
-    }
-
     /// The rows at the top get their layouts now, so a jump there meets rows already drawn.
     func prepareTop() {
         for id in shownIDs.prefix(Self.steadyPrimeRows) {
@@ -1632,6 +1585,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     /// A memory warning: every turn above the one the reader is on goes to disk.
     func relieveMemoryPressure() {
+        #if DEBUG
+        if ignoresMemoryPressure { return }
+        #endif
         guard source.pagesHistory else { return }
         if steady != nil, !surface.following {
             spillAroundReader(keeping: AgentChatStore.pressureKeep)
@@ -2419,7 +2375,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                   anchorShift, layout.contentHeight, UIView.inheritedAnimationDuration))
         #endif
         loaded = true
-        readFirstPageAheadOnce()
         if seekLands, !ids.isEmpty, !store.isSeeking {
             seekLands = false
             landPlace()

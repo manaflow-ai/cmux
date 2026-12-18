@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "publish-nightly-next-github",
-  "step": "Install the feed order check",
-  "plumbing": true
-}

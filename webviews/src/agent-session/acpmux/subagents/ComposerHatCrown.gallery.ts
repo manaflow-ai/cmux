@@ -40,6 +40,19 @@ const loneFinished = chat(
   { isWorking: false },
 );
 
+const failedPair = chat(
+  [
+    user("Bisect the flaky fold test in the background", 4),
+    row(SUBAGENTS, 4, {
+      subagents: [
+        agent("Bisect the flaky fold test", 1, "failed", { harness: "claude" }),
+        agent("Collect the fold test logs", 2, "completed", { harness: "claude" }),
+      ],
+    }),
+  ],
+  { isWorking: false },
+);
+
 const loneCommand = chat(
   [
     user("Run the subagent test suite in the background", 2),
@@ -162,6 +175,11 @@ export default agentPaneEntry({
     "lone-finished": {
       note: "Single finished subagent: 1-line direct-click crown with no badge chrome.",
       snapshot: loneFinished,
+      experiments: { "subagent-tray-fold-head": "crown" },
+    },
+    "failed-closed": {
+      note: "A failed subagent beside a finished one, nothing running: the failed mark on the icons' centre line.",
+      snapshot: failedPair,
       experiments: { "subagent-tray-fold-head": "crown" },
     },
     "lone-command": {

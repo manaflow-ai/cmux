@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-nightly-inputs",
-  "step": "Check out the build source from this run's pack",
-  "plumbing": true
-}
