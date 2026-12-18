@@ -559,7 +559,7 @@ public final class AgentPaneView: NSView {
             // Held away and back (an adopted chat drew), or resized: the native holes follow the page.
             if moved { applyNativeRects() }
             // Out of sight for a paint hold: its window follows it there and it draws (a hidden Chromium page draws no frame).
-            if moved, drawsUnseenForHold { page.chromiumWindowMoved(); page.setChromiumVisibility(true) }
+            if moved, holdsPageAway { page.chromiumWindowMoved(); page.setChromiumVisibility(true) }
         } else { webView.frame = shown }
         placeChromiumMove(at: frame)
         ground.place(in: frame, of: self)

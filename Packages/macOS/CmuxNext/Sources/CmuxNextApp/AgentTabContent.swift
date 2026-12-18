@@ -92,7 +92,7 @@ struct AgentTabContent {
         if paneView.launchImageView == nil, let picture = picture() { paneView.showLaunchImage(picture.image, at: picture.page, paneSize: picture.pane) } else if paneView.launchImageView == nil {
             images.whenReadEnds(images.slot(key, machine: pane.daemon.machineID)) { [weak pane] in guard let pane, pane.currentTabKey == key, pane.view.launchImageView == nil else { return }; let view = pane.services.agentTabs.existingView(key, machine: pane.daemon.machineID); if view?.model.hasPainted != true { AgentTabContent(pane: pane).drawLastPage(key, until: view) } }
         }
-        guard let imageView = paneView.launchImageView else { return }
+        guard let imageView = paneView.launchImageView else { if let view, view.model.newTab != nil { view.holdChromiumPageUntilPainted(rebuilt: pane.services.agentTabs.rebuiltAway.remove(key) != nil) }; return }
         guard let view else { paneView.holdDeferredLaunchImage(ifShowing: imageView); return }
         view.standOverPicture(); view.holdChromiumPageUntilPainted(rebuilt: pane.services.agentTabs.rebuiltAway.remove(key) != nil)
         paneView.onLaunchImageCleared = { [weak view] in view?.pictureBelowWent() }
