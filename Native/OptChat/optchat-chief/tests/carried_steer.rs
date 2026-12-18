@@ -158,11 +158,27 @@ fn a_turn_with_no_carry_ends_at_its_turn_end_as_before() {
     let _ = Duration::from_millis(0);
 }
 
-/// A saved promptOutcome can omit the live answer's Claude metadata. The
-/// event log still proves there is a second reply in progress.
-#[test]
-fn a_saved_receipt_waits_for_an_already_started_carried_turn() {
-    let mut h = Harness::new(default_script());
+fn pending_carry() -> (Harness, Vec<serde_json::Value>) {
+    use std::sync::{Arc, Mutex, mpsc};
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = settings(dir.path());
+    let owner = Arc::new(Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Owner::default()
+    }));
+    // Wait for the original answer to be processed, not merely queued.
+    let (tx, rx) = mpsc::channel();
+    let mut h = Harness::configured(
+        dir,
+        default_script(),
+        owner,
+        cfg,
+        Arc::new(move |s| {
+            if s.contains("following it") {
+                let _ = tx.send(());
+            }
+        }),
+    );
     h.agents.hold(true);
     h.connect();
     h.say("user_local", "what is 19 times 21?");
@@ -181,11 +197,33 @@ fn a_saved_receipt_waits_for_an_already_started_carried_turn() {
     let later = events.split_off(2);
     h.agents.append_events("s1", events);
     h.agents.hold(false);
-    while h.agents.inner.lock().unwrap().answered_turns == 0 {
+    while rx.try_recv().is_err() {
         h.poll_step();
+        assert!(
+            !h.brain.is_idle(),
+            "the original receipt lost a pending carry"
+        );
     }
-    // Deliver the carried answer after the original receipt.
-    let end = std::time::Instant::now() + std::time::Duration::from_millis(160);
+    (h, later)
+}
+
+/// A saved promptOutcome can omit the live answer's Claude metadata. The
+/// event log still proves there is a second reply in progress.
+#[test]
+fn a_saved_receipt_waits_for_an_already_started_carried_turn() {
+    use optchat_chief::acpmux::TurnSignal;
+    let (mut h, later) = pending_carry();
+    let tx = h.agents.inner.lock().unwrap().signals["s1"].clone();
+    tx.send(TurnSignal::Handoff).unwrap();
+    h.agents
+        .inner
+        .lock()
+        .unwrap()
+        .session_status
+        .insert("s1".into(), "running".into());
+    tx.send(TurnSignal::Noted).unwrap();
+    // A healthy stream outlives the missing-session grace period.
+    let end = std::time::Instant::now() + Duration::from_millis(2250);
     while std::time::Instant::now() < end && !h.brain.is_idle() {
         h.poll_step();
     }
@@ -195,4 +233,40 @@ fn a_saved_receipt_waits_for_an_already_started_carried_turn() {
     let all = posts(&h).join(" ");
     assert!(all.contains("Corrected: 418."), "{all}");
     assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+}
+
+#[test]
+fn a_missing_carried_session_cannot_hold_stop_or_restart_the_work() {
+    use optchat_chief::acpmux::TurnSignal;
+    use optchat_chief::brain::Input;
+    for stop in [false, true] {
+        let (mut h, _) = pending_carry();
+        let tx = h.agents.inner.lock().unwrap().signals["s1"].clone();
+        {
+            let mut agent = h.agents.inner.lock().unwrap();
+            agent.ignore_cancels = usize::MAX;
+            agent.events_error = Some("unknown session".into());
+        }
+        tx.send(TurnSignal::Handoff).unwrap();
+        if stop {
+            let (reply, rx) = std::sync::mpsc::channel();
+            h.brain.step(Input::Stop { reply });
+            assert_eq!(rx.try_recv().unwrap()["stopped"], true);
+        }
+        let _ = tx.send(TurnSignal::Noted);
+        let end = std::time::Instant::now() + Duration::from_secs(4);
+        while !h.brain.is_idle() && std::time::Instant::now() < end {
+            h.poll_step();
+        }
+        assert!(h.brain.is_idle(), "missing carried reply blocked Chief");
+        h.settle_posts();
+        assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+        let all = posts(&h);
+        if stop {
+            assert!(all.is_empty(), "{all:?}");
+        } else {
+            assert_eq!(all.len(), 1);
+            assert!(all[0].contains("confirm"), "{all:?}");
+        }
+    }
 }

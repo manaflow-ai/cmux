@@ -1,5 +1,28 @@
 //! Information from a live prompt answer or its saved outcome.
 use serde_json::Value;
+use std::time::{Duration, Instant};
+
+/// Only a live carry with a readable event stream can resume the normal
+/// wait for a long tool. A disconnected daemon may still come back. If
+/// the replacement answered but lacked the session or its events, leave
+/// a short grace period for any final notification already in flight.
+pub(super) fn carry_deadline(
+    agents: &dyn crate::acpmux::AgentPort,
+    session: &str,
+    readable: bool,
+    by: Instant,
+) -> Option<Instant> {
+    use cmux_chief::acp::SessionStatus;
+    match agents.session(session) {
+        Err(_) => Some(by),
+        Ok(Some(s))
+            if readable && matches!(s.status, SessionStatus::Running | SessionStatus::Waiting) =>
+        {
+            None
+        }
+        Ok(_) => Some(by.min(Instant::now() + Duration::from_secs(2))),
+    }
+}
 
 /// Whether a prompt's answer ended its turn while Claude Code runs on into
 /// a carried turn with a message steered in after its last answer

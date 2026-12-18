@@ -996,6 +996,7 @@ pub fn run_with_drafts(
     let mut answer_failed = false;
     let mut unconfirmed = false;
     let mut handoff_until = None;
+    let mut carry_by = None;
     // When the fold ended on `turn_end` with the prompt's answer still to
     // come: the answer says whether Claude Code runs on into a carried turn
     // (a message steered in after its last answer), which this turn folds.
@@ -1056,7 +1057,7 @@ pub fn run_with_drafts(
             break;
         }
         let answer_by = ended_at.map(|t| (t + ANSWER_WAIT).max(handoff_until.unwrap_or(t)));
-        let wake = [deadline, resend, stream_due, idle_at, answer_by]
+        let wake = [deadline, resend, stream_due, idle_at, answer_by, carry_by]
             .into_iter()
             .flatten()
             .min();
@@ -1072,7 +1073,8 @@ pub fn run_with_drafts(
                 // Do not fall back to a retryable turn_error when the
                 // authoritative answer never arrives.
                 Err(RecvTimeoutError::Timeout)
-                    if answer_by.is_some_and(|by| Instant::now() >= by) =>
+                    if answer_by.is_some_and(|by| Instant::now() >= by)
+                        || carry_by.is_some_and(|by| Instant::now() >= by) =>
                 {
                     TurnSignal::Done(Err(crate::acpmux::UNCONFIRMED.into()))
                 }
@@ -1143,16 +1145,25 @@ pub fn run_with_drafts(
                 handoff_until = Some(
                     Instant::now() + crate::acpmux_daemon::HANDOFF_WAIT + Duration::from_secs(2),
                 );
+                // A carried Claude turn no longer has a prompt waiter.
+                // Bound recovery even if a tool or Stop disables idle.
+                if answered {
+                    carry_by = handoff_until;
+                }
             }
             TurnSignal::Streamed => {}
             TurnSignal::Changed | TurnSignal::Noted => {
                 stream_due = None;
                 last_fetch = Instant::now();
-                if let Err(e) = fetch(&mut fold) {
+                let fetched = fetch(&mut fold);
+                if let Err(e) = &fetched {
                     log(&format!("turn {}: {e}", start.key));
                 }
                 if fold.settled(answered) {
                     break;
+                }
+                if let Some(by) = carry_by {
+                    carry_by = receipt::carry_deadline(agents, &session, fetched.is_ok(), by);
                 }
                 if fold.ended().is_some() {
                     ended_at.get_or_insert_with(Instant::now);
