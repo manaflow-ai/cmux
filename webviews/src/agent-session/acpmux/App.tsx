@@ -832,6 +832,13 @@ import { supportsBtwGuest } from "./btwCapability";
 import { OfferDefaultsContext, offerDefaults } from "./offer/offerChoice";
 import { queueingOn, setQueueing } from "./queueing";
 import { NO_MENTIONS, StartedMentionsContext, type StartedMentions } from "./started/startedSessionCardModel";
+import {
+  buildHelperLinks,
+  descendantSessions,
+  findSessionByConversationId,
+  helperLinksKey,
+  type HelperLinkIndex,
+} from "./conversation/helperLinks";
 import { type SessionHover, SessionHoverContext } from "./started/sessionHoverCardModel";
 import { SessionHoverStore, withSessionIds } from "./started/sessionHover";
 import { pageChatStore, setPageChats } from "./chips/cmuxLinkResolve";
@@ -6708,6 +6715,26 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     }),
     [chatAgents, showSubagent],
   );
+  // Child helpers/subagents and child subsessions this chat can link inline (full UUID, short
+  // prefix, or `conversation://<id>`), taking priority over bare GitHub commit SHA auto-linking.
+  const helperChildSessions = useMemo(
+    () => descendantSessions(snapshot.sessions, shownSessionId),
+    [snapshot.sessions, shownSessionId],
+  );
+  const chatHelpersKey = helperLinksKey(chatAgents, helperChildSessions, chatMark);
+  const chatHelperLinks = useMemo<HelperLinkIndex>(
+    () =>
+      buildHelperLinks({
+        agents: chatAgents,
+        childSessions: helperChildSessions,
+        openSubagent: showSubagent,
+        openSession: openOfferChat,
+        fallbackHarness: chatMark,
+        resolveListedSession: (id) => findSessionByConversationId(subsessions.store.senderEntries().values(), id),
+      }),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on helper identity/labels, not progress ticks
+    [chatHelpersKey, showSubagent, subsessions],
+  );
   const freshWaiting = useMemo(
     () => (chatAgents.some(running) ? waitingSubagents(askedToolCalls, snapshot.subagentViews) : new Set<string>()),
     [chatAgents, askedToolCalls, snapshot.subagentViews],
@@ -11778,6 +11805,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                       <SubsessionNamesProvider
                                                         subsessions={subsessions}
                                                         started={subsessionNames}
+                                                        helpers={chatHelperLinks}
                                                       >
                                                         <StartedMentionsContext.Provider value={startedMentions}>
                                                           <FailedSendsContext.Provider value={failedSends}>
