@@ -29,7 +29,7 @@ describe("agent models route", () => {
       minVersion: "2.1.169",
       supportsOneMillion: true,
     });
-    expect(claude.find((model) => model.id === "claude-opus-4-8")).toMatchObject({ minVersion: "2.1.154", fast: true });
+    expect(claude.find((model) => model.id === "claude-opus-4-8")).toMatchObject({ minVersion: "2.1.154" });
 
     expect(agentModelCatalog.providers.codex.models.every((model) => !("efforts" in model))).toBe(true);
     expect(agentModelCatalog.providers.opencode).toEqual({
@@ -40,6 +40,18 @@ describe("agent models route", () => {
         { id: "openai/gpt-5.5", label: "GPT-5.5" },
       ],
     });
+  });
+
+  test("projects fast mode only when the catalog advertises it", () => {
+    const catalog = structuredClone(bundledSnapshot());
+    const claude = catalog.harnesses.find((entry) => entry.id === "claude")!;
+    const opus = claude.models.find((model) => model.id === "claude-opus-4-8")!;
+    const project = () => agentModelsFromCatalog(catalog).providers.claude.models.find((model) => model.id === opus.id);
+
+    opus.fast = true;
+    expect(project()).toHaveProperty("fast", true);
+    delete opus.fast;
+    expect(project()).not.toHaveProperty("fast");
   });
 
   // cx-miuo: the model catalog (services/model-catalog, what /api/models/v1 serves) is the one

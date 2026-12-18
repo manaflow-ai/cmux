@@ -5426,6 +5426,14 @@
       "title" : "Floating Chief Style",
       "type" : "string"
     },
+    "home.chiefZoom" : {
+      "default" : 1,
+      "description" : "The display size for the Chief chat. Cmd-0 resets it.",
+      "maximum" : 2,
+      "minimum" : 0.5,
+      "title" : "Chief Chat Zoom",
+      "type" : "number"
+    },
     "home.clipboardHistory" : {
       "default" : true,
       "description" : "The Chief's + menu lists text and images you copied recently, so you can add one with a click. The list stays in memory on this Mac and skips passwords. When off, cmux doesn't read your clipboard for it.",
