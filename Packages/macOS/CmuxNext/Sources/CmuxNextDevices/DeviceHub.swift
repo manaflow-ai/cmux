@@ -235,6 +235,11 @@ public final class DeviceHub {
         isFixture = true
     }
 
+    /// A fixture hub's permission list for `host`, as one reply of `GET /v1/permissions?host=` would set it.
+    func showFixturePermissions(host: String, _ list: [HubPermission]) {
+        permissions[host] = list
+    }
+
     /// Made by ``fixture(devices:)``: it talks to no server.
     @ObservationIgnored public private(set) var isFixture = false
     #endif
