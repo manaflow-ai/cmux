@@ -585,3 +585,46 @@ fn codex_pending_input_holds_the_cursor_across_a_nonwaking_post() {
     );
     assert!(h.brain.state().logged_seq >= correction.seq);
 }
+
+#[test]
+fn pending_owner_stop_ignores_delayed_refusals_on_every_family() {
+    for (harness, family) in [
+        ("claude", "claude"),
+        ("antigravity", "antigravity"),
+        ("opencode", "opencode"),
+        ("gemini", "gemini"),
+        ("pi", "pi"),
+        ("codex", "codex"),
+    ] {
+        let mut h = family_harness(harness, family);
+        {
+            let mut inner = h.agents.inner.lock().unwrap();
+            inner.steering = true;
+            inner.steer_at_end = true;
+            inner.steer_refused = true;
+        }
+        running(&mut h, "original");
+        h.say("user_local", "waiting correction");
+        h.agents.wait_steers(1);
+        let (reply, answer) = std::sync::mpsc::channel();
+        h.brain.step(optchat_chief::brain::Input::Stop { reply });
+        assert_eq!(answer.try_recv().unwrap()["stopped"], true, "{family}");
+        h.agents.hold(false);
+        h.settle_posts();
+        // The worker can send its refusal after the main turn has ended.
+        for _ in 0..3 {
+            h.poll_step();
+        }
+        h.settle_posts();
+        assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1, "{family}");
+        assert!(h.owner.lock().unwrap().sends().is_empty(), "{family}");
+        assert_eq!(
+            h.log()
+                .iter()
+                .filter(|(_, t)| t.contains("waiting correction"))
+                .count(),
+            1,
+            "{family}"
+        );
+    }
+}
