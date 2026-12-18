@@ -154,13 +154,18 @@ fn probe_leaf_size_retry_and_merge_use_only_the_compaction_contract() {
     let leaf = "user: correction for RC-77, use build 42 for 東京, keep it in staging only. Do not deploy to production.";
     let merged =
         "user: RC-77 stays in staging even if signed. Use build 42 for 東京. No production deploy.";
+    let with_reasoning = |text: &str, count: u64| {
+        let mut value = response(text);
+        value["usage"]["completion_tokens_details"] = json!({"reasoning_tokens": count});
+        value
+    };
     let (model, handle) = server(
         dir.path(),
         MODEL,
         vec![
-            ("200 OK", response("user: ping")),
-            ("200 OK", response(&"界".repeat(200))),
-            ("200 OK", response(leaf)),
+            ("200 OK", with_reasoning("user: ping", 0)),
+            ("200 OK", with_reasoning(&"界".repeat(200), 173)),
+            ("200 OK", with_reasoning(leaf, 141)),
             ("200 OK", response(merged)),
         ],
     );
@@ -222,6 +227,11 @@ fn probe_leaf_size_retry_and_merge_use_only_the_compaction_contract() {
         retry["usage"],
         json!({"input": 904, "cache_read": 4096, "cache_write": 0, "output": 390})
     );
+    // Reasoning is part of the 390 output tokens above. Never count it twice.
+    assert_eq!(retry["reasoning_tokens"], 314);
+    assert_eq!(nodes[0]["reasoning_tokens"], 0);
+    assert!(nodes[2]["reasoning_tokens"].is_null());
+    assert!(!format!("{events:?}").contains("private"));
     assert_eq!(retry["transport"], "chat.completions");
     assert_eq!(retry["timing"]["session_start_ms"], 0);
     assert!(!format!("{events:?}").contains("test-credential"));
