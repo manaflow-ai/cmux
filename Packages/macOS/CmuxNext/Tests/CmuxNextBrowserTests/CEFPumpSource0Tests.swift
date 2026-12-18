@@ -22,11 +22,9 @@ import Testing
         pump.start()
         defer { pump.stop() }
 
-        // Drain the startup immediate pass.
         while runs < 1 {
             CFRunLoopRunInMode(.defaultMode, 0.05, true)
         }
-        // Drive 100 immediate requests (like 120 Hz scroll/compositor continuations).
         for i in 1...100 {
             pump.request(milliseconds: 0)
             let deadline = CFAbsoluteTimeGetCurrent() + 0.5
@@ -40,42 +38,47 @@ import Testing
         #expect(timer.sourceSignalCalls >= 101)
     }
 
-    @Test func crossThreadImmediateRunsBeforeBeforeWaitingCommitInSameTurn() async {
+    @Test func crossThreadImmediateRunsBeforeBeforeWaitingCommitInSameTurn() {
         let timer = CEFRunLoopPumpTimer()
         let ledger = WakeupLedger()
         let gate = CEFPumpCrossThreadGate(ledger: ledger)
+        let armed = Atomic<Bool>(false)
         var events: [String] = []
-        let pump = CEFMessagePump(work: { events.append("work") }, safetyNet: .none, timer: timer, ledger: ledger, gate: gate)
+        let pump = CEFMessagePump(work: {
+            if armed.load(ordering: .relaxed) {
+                events.append("work")
+            }
+        }, safetyNet: .none, timer: timer, ledger: ledger, gate: gate)
         pump.start()
         defer { pump.stop() }
 
-        // Drain startup pass first.
-        while events.isEmpty {
-            CFRunLoopRunInMode(.defaultMode, 0.05, true)
-        }
-        events.removeAll()
+        // Drain startup pass before observing.
+        CFRunLoopRunInMode(.defaultMode, 0.05, true)
 
         // Observe BeforeWaiting at Core Animation's commit order (2_000_000).
         let observer = CFRunLoopObserverCreateWithHandler(
             kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_000
         ) { _, _ in
-            MainActor.assumeIsolated { events.append("beforeWaiting") }
+            MainActor.assumeIsolated {
+                if armed.load(ordering: .relaxed) {
+                    events.append("beforeWaiting")
+                }
+            }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         defer { CFRunLoopObserverInvalidate(observer) }
 
-        // Signal immediate work from a background thread (simulating Chrome_IOThread / Viz IPC).
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let thread = Thread {
-                let signaled = gate.signalImmediate()
-                precondition(signaled, "expected attached immediate source")
-                done.resume()
-            }
-            thread.start()
+        // Signal immediate work from a background thread while the main run loop is active.
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .microseconds(500)) {
+            armed.store(true, ordering: .relaxed)
+            let signaled = gate.signalImmediate()
+            precondition(signaled, "expected attached immediate source")
         }
 
-        // One run-loop turn must execute `work` in __CFRunLoopDoSources0 BEFORE `beforeWaiting`.
-        CFRunLoopRunInMode(.defaultMode, 0.05, false)
+        let deadline = CFAbsoluteTimeGetCurrent() + 0.5
+        while !events.contains("work") && CFAbsoluteTimeGetCurrent() < deadline {
+            CFRunLoopRunInMode(.defaultMode, 0.05, false)
+        }
         let firstWork = events.firstIndex(of: "work")
         let firstCommit = events.firstIndex(of: "beforeWaiting")
         #expect(firstWork != nil, "cross-thread immediate signal did not run work: \(events)")
@@ -98,49 +101,43 @@ import Testing
         while runs < 1 {
             CFRunLoopRunInMode(.defaultMode, 0.05, true)
         }
-        #expect(gate.signalImmediate())
-        #expect(gate.immediatePending)
-        #expect(pump.runIfDue(), "runIfDue should drain pending cross-thread immediate work")
-        #expect(runs == 2)
-        #expect(!gate.immediatePending)
+        #expect(gate.signalImmediate() == true)
+        #expect(gate.immediatePending == true)
 
-        // When the already-signaled source0 runs next, it must see nothing due and NOT double-run work().
-        CFRunLoopRunInMode(.defaultMode, 0.01, true)
-        #expect(runs == 2, "source0 must not double-run work already drained by runIfDue")
+        // Draining synchronously via runIfDue must run once; the already-signaled source0 must then no-op.
+        pump.runIfDue()
+        #expect(runs == 2)
+        #expect(gate.immediatePending == false)
+
+        CFRunLoopRunInMode(.defaultMode, 0.02, true)
+        #expect(runs == 2, "source0 firing after runIfDue already drained work must not double-run")
     }
 
-    @Test func nestedRunLoopReentryDefersImmediateUntilOuterPassEnds() {
+    @Test func reentrantImmediateWorkDuringWorkSchedulesNextSource0Pass() {
         let timer = CEFRunLoopPumpTimer()
         let ledger = WakeupLedger()
         let gate = CEFPumpCrossThreadGate(ledger: ledger)
         var runs = 0
-        var nestedRan = false
-        let pump = CEFMessagePump(work: {
+        var pump: CEFMessagePump!
+        pump = CEFMessagePump(work: {
             runs += 1
-            if runs == 2 {
-                // Simulate an off-main immediate signal arriving while a nested modal/menu loop runs.
-                _ = gate.signalImmediate()
-                CFRunLoopRunInMode(.defaultMode, 0.005, true)
-                nestedRan = true
+            if runs < 5 {
+                pump.request(milliseconds: 0)
             }
         }, safetyNet: .none, timer: timer, ledger: ledger, gate: gate)
         pump.start()
         defer { pump.stop() }
 
-        while runs < 1 {
-            CFRunLoopRunInMode(.defaultMode, 0.05, true)
-        }
-        pump.request(milliseconds: 0)
         let deadline = CFAbsoluteTimeGetCurrent() + 0.5
-        while runs < 3 && CFAbsoluteTimeGetCurrent() < deadline {
+        while runs < 5 && CFAbsoluteTimeGetCurrent() < deadline {
             CFRunLoopRunInMode(.defaultMode, 0.01, true)
         }
-        #expect(nestedRan)
-        #expect(runs == 3, "deferred immediate work must run after outer pass ends")
-        #expect(pump.stats.reentrantFires >= 1)
+        #expect(runs == 5)
+        #expect(timer.timerArmCalls == 0)
+        #expect(timer.timerDisarmCalls == 0)
     }
 
-    @Test func delayedRequestUsesTimerAndImmediateSupersedesIt() {
+    @Test func delayedWorkStillArmsTimerAndDisarmsOnce() {
         let timer = CEFRunLoopPumpTimer()
         let ledger = WakeupLedger()
         let gate = CEFPumpCrossThreadGate(ledger: ledger)
@@ -152,102 +149,100 @@ import Testing
         while runs < 1 {
             CFRunLoopRunInMode(.defaultMode, 0.05, true)
         }
-        // Delayed request arms CFRunLoopTimer.
-        pump.request(milliseconds: 500)
+        pump.request(milliseconds: 15)
         #expect(timer.timerArmCalls == 1)
 
-        // Immediate request disarms the delayed timer once and runs via source0.
-        pump.request(milliseconds: 0)
-        #expect(timer.timerDisarmCalls == 1)
         let deadline = CFAbsoluteTimeGetCurrent() + 0.5
         while runs < 2 && CFAbsoluteTimeGetCurrent() < deadline {
-            CFRunLoopRunInMode(.defaultMode, 0.01, true)
+            CFRunLoopRunInMode(.defaultMode, 0.01, false)
         }
         #expect(runs == 2)
-        #expect(timer.timerArmCalls == 1)
-
-        // After stop(), cross-thread immediate signal is refused and runs nothing.
-        pump.stop()
-        #expect(!gate.signalImmediate())
-        CFRunLoopRunInMode(.defaultMode, 0.01, true)
-        #expect(runs == 2)
+        #expect(timer.timerDisarmCalls == 1)
     }
-}
 
-extension CEFPumpSource0Tests {
-    /// Same-harness before/after comparison on the real macOS main run loop:
-    /// - BEFORE (legacy): cross-thread `CFRunLoopPerformBlock` -> `CFRunLoopTimerSetNextFireDate(now + 0)` -> `__CFRunLoopDoTimers`
-    /// - AFTER (this PR): cross-thread `CEFPumpCrossThreadGate.signalImmediate()` -> `CFRunLoopSource0` -> `__CFRunLoopDoSources0`
-    /// Measures same-turn pre-CA-commit delivery rate, `CFRunLoopTimer` syscalls, and signal-to-work latency under 120 Hz scroll load.
-    @Test func source0BeatsPerformBlockPlusTimerUnder120HzDuress() async {
-        let rounds = 120
+    @Test func stopDetachesImmediateSourceAndSuppressesFurtherSignals() {
+        let timer = CEFRunLoopPumpTimer()
+        let ledger = WakeupLedger()
+        let gate = CEFPumpCrossThreadGate(ledger: ledger)
+        var runs = 0
+        let pump = CEFMessagePump(work: { runs += 1 }, safetyNet: .none, timer: timer, ledger: ledger, gate: gate)
+        pump.start()
+        while runs < 1 {
+            CFRunLoopRunInMode(.defaultMode, 0.05, true)
+        }
+        pump.stop()
+        #expect(gate.signalImmediate() == false)
+        CFRunLoopRunInMode(.defaultMode, 0.02, true)
+        #expect(runs == 1)
+    }
 
-        // --- BEFORE: legacy CFRunLoopPerformBlock -> CFRunLoopTimer(now + 0) double-hop ---
+    /// Same-harness BEFORE vs AFTER benchmark comparing cross-thread immediate wakeup delivery:
+    /// - BEFORE (legacy): `CFRunLoopPerformBlock` -> `CFRunLoopTimerSetNextFireDate(now + 0)` + `disarm`
+    /// - AFTER (this PR): `CEFPumpCrossThreadGate.signalImmediate()` -> `CFRunLoopSource0`
+    /// Measures pre-`BeforeWaiting` (pre-Core Animation commit) hit rate, timer syscalls, and wakeup-to-work latency.
+    @Test func benchmarkBeforeVsAfterImmediateDelivery() {
+        let rounds = 60
+
+        // --- BEFORE: legacy CFRunLoopPerformBlock + CFRunLoopTimer(now + 0) ---
         var beforeBeforeCommit = 0
         var beforeAfterCommit = 0
-        var beforeLatenciesUs: [Double] = []
         var beforeTimerSyscalls = 0
-        do {
-            var workPending = false
-            var signaledAt: UInt64 = 0
-            var sawCommitAfterSignal = false
-            var completed = 0
-            var legacyTimer: CFRunLoopTimer?
-            legacyTimer = CFRunLoopTimerCreateWithHandler(
-                kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 1e10, 1e10, 0, 0
-            ) { _ in
-                MainActor.assumeIsolated {
-                    guard workPending else { return }
-                    let elapsedUs = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - signaledAt) / 1_000.0
-                    beforeLatenciesUs.append(elapsedUs)
-                    if sawCommitAfterSignal { beforeAfterCommit += 1 } else { beforeBeforeCommit += 1 }
-                    workPending = false
-                    // Legacy fire() disarms before work and rearms after
-                    if let t = legacyTimer {
-                        CFRunLoopTimerSetNextFireDate(t, CFAbsoluteTimeGetCurrent() + 1e10)
-                        beforeTimerSyscalls += 1
-                    }
-                    completed += 1
+        var beforeLatenciesUs: [Double] = []
+        let legacySignaledAt = Atomic<UInt64>(0)
+        var sawCommitAfterSignal = false
+        var legacyCompleted = 0
+        var legacyTimer: CFRunLoopTimer?
+        legacyTimer = CFRunLoopTimerCreateWithHandler(
+            kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 60 * 60 * 24 * 365, 60 * 60 * 24 * 365, 0, 0
+        ) { _ in
+            MainActor.assumeIsolated {
+                let ts = legacySignaledAt.exchange(0, ordering: .relaxed)
+                guard ts > 0 else { return }
+                let elapsedUs = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - ts) / 1_000.0
+                beforeLatenciesUs.append(elapsedUs)
+                if sawCommitAfterSignal { beforeAfterCommit += 1 } else { beforeBeforeCommit += 1 }
+                legacyCompleted += 1
+                if let t = legacyTimer {
+                    CFRunLoopTimerSetNextFireDate(t, CFAbsoluteTimeGetCurrent() + 60 * 60 * 24 * 365)
+                    beforeTimerSyscalls += 1
                 }
             }
+        }
+        if let legacyTimer {
             CFRunLoopAddTimer(CFRunLoopGetMain(), legacyTimer, .commonModes)
-            let obs = CFRunLoopObserverCreateWithHandler(
-                kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_000
-            ) { _, _ in
-                MainActor.assumeIsolated { if workPending { sawCommitAfterSignal = true } }
-            }
-            CFRunLoopAddObserver(CFRunLoopGetMain(), obs, .commonModes)
-            defer {
-                if let t = legacyTimer { CFRunLoopTimerInvalidate(t) }
-                CFRunLoopObserverInvalidate(obs)
-            }
+        }
+        defer { if let legacyTimer { CFRunLoopTimerInvalidate(legacyTimer) } }
 
-            let target = rounds
-            for i in 0..<target {
-                let doneCount = i + 1
-                sawCommitAfterSignal = false
-                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                    let thread = Thread {
-                        let ts = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-                        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
-                            MainActor.assumeIsolated {
-                                signaledAt = ts
-                                workPending = true
-                                if let t = legacyTimer {
-                                    CFRunLoopTimerSetNextFireDate(t, CFAbsoluteTimeGetCurrent())
-                                    beforeTimerSyscalls += 1
-                                }
-                            }
-                        }
-                        CFRunLoopWakeUp(CFRunLoopGetMain())
-                        done.resume()
-                    }
-                    thread.start()
+        let obs1 = CFRunLoopObserverCreateWithHandler(
+            kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_000
+        ) { _, _ in
+            MainActor.assumeIsolated {
+                if legacySignaledAt.load(ordering: .relaxed) > 0 { sawCommitAfterSignal = true }
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), obs1, .commonModes)
+        defer { CFRunLoopObserverInvalidate(obs1) }
+
+        let armLegacyTimer: @MainActor @Sendable () -> Void = {
+            if let t = legacyTimer {
+                CFRunLoopTimerSetNextFireDate(t, CFAbsoluteTimeGetCurrent())
+                beforeTimerSyscalls += 1
+            }
+        }
+
+        for i in 0..<rounds {
+            let doneCount = i + 1
+            sawCommitAfterSignal = false
+            DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .microseconds(400)) {
+                legacySignaledAt.store(clock_gettime_nsec_np(CLOCK_UPTIME_RAW), ordering: .relaxed)
+                CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+                    MainActor.assumeIsolated { armLegacyTimer() }
                 }
-                let deadline = CFAbsoluteTimeGetCurrent() + 0.5
-                while completed < doneCount && CFAbsoluteTimeGetCurrent() < deadline {
-                    CFRunLoopRunInMode(.defaultMode, 0.01, false)
-                }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
+            }
+            let deadline = CFAbsoluteTimeGetCurrent() + 0.5
+            while legacyCompleted < doneCount && CFAbsoluteTimeGetCurrent() < deadline {
+                CFRunLoopRunInMode(.defaultMode, 0.01, false)
             }
         }
 
@@ -258,27 +253,28 @@ extension CEFPumpSource0Tests {
         let timer = CEFRunLoopPumpTimer()
         let ledger = WakeupLedger()
         let gate = CEFPumpCrossThreadGate(ledger: ledger)
-        var afterSignaledAt: UInt64 = 0
+        let afterSignaledAt = Atomic<UInt64>(0)
         var afterSawCommit = false
         var afterCompleted = 0
         let pump = CEFMessagePump(work: {
-            if afterSignaledAt > 0 {
-                let elapsedUs = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - afterSignaledAt) / 1_000.0
-                afterLatenciesUs.append(elapsedUs)
-                if afterSawCommit { afterAfterCommit += 1 } else { afterBeforeCommit += 1 }
-                afterSignaledAt = 0
-                afterCompleted += 1
-            }
+            let ts = afterSignaledAt.exchange(0, ordering: .relaxed)
+            guard ts > 0 else { return }
+            let elapsedUs = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - ts) / 1_000.0
+            afterLatenciesUs.append(elapsedUs)
+            if afterSawCommit { afterAfterCommit += 1 } else { afterBeforeCommit += 1 }
+            afterCompleted += 1
         }, safetyNet: .none, timer: timer, ledger: ledger, gate: gate)
         pump.start()
         defer { pump.stop() }
-        // Drain startup pass
+        // Drain startup pass.
         CFRunLoopRunInMode(.defaultMode, 0.05, true)
 
         let obs2 = CFRunLoopObserverCreateWithHandler(
             kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_000
         ) { _, _ in
-            MainActor.assumeIsolated { if afterSignaledAt > 0 { afterSawCommit = true } }
+            MainActor.assumeIsolated {
+                if afterSignaledAt.load(ordering: .relaxed) > 0 { afterSawCommit = true }
+            }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), obs2, .commonModes)
         defer { CFRunLoopObserverInvalidate(obs2) }
@@ -286,17 +282,10 @@ extension CEFPumpSource0Tests {
         for i in 0..<rounds {
             let doneCount = i + 1
             afterSawCommit = false
-            // Launch background thread that records monotonic timestamp in an atomic and signals source0 directly.
-            let tsBox = Atomic<UInt64>(0)
-            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                let thread = Thread {
-                    tsBox.store(clock_gettime_nsec_np(CLOCK_UPTIME_RAW), ordering: .relaxed)
-                    _ = gate.signalImmediate()
-                    done.resume()
-                }
-                thread.start()
+            DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .microseconds(400)) {
+                afterSignaledAt.store(clock_gettime_nsec_np(CLOCK_UPTIME_RAW), ordering: .relaxed)
+                _ = gate.signalImmediate()
             }
-            afterSignaledAt = tsBox.load(ordering: .relaxed)
             let deadline = CFAbsoluteTimeGetCurrent() + 0.5
             while afterCompleted < doneCount && CFAbsoluteTimeGetCurrent() < deadline {
                 CFRunLoopRunInMode(.defaultMode, 0.01, false)

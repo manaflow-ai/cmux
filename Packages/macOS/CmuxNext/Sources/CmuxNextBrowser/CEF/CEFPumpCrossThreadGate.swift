@@ -33,8 +33,10 @@ nonisolated final class CEFPumpCrossThreadGate: Sendable {
         var armed: UInt64?
         /// The earliest deadline of the requests kept since the last ``take()``.
         var earliestKept: UInt64?
-        /// The main run loop's `CFRunLoopSource0` for immediate work (attached while the pump runs).
-        var immediateSource: CFRunLoopSource?
+        /// Retained opaque address of the main run loop's `CFRunLoopSource0` for immediate work
+        /// (0 when detached). Stored as `UInt` because `CFRunLoopSourceSignal` is thread-safe
+        /// across threads while `CFRunLoopSource` is not marked `Sendable` in CoreFoundation.
+        var immediateSourceAddress: UInt = 0
         /// Immediate (`delay <= 0`) cross-thread requests signaled via `immediateSource` and not yet absorbed.
         var pendingImmediate: Int = 0
     }
@@ -53,6 +55,17 @@ nonisolated final class CEFPumpCrossThreadGate: Sendable {
     /// - Parameter ledger: Where requests that wake the main thread are counted.
     init(ledger: WakeupLedger = .shared) {
         self.ledger = ledger
+    }
+
+    deinit {
+        let oldAddress = state.withLock { state -> UInt in
+            let address = state.immediateSourceAddress
+            state.immediateSourceAddress = 0
+            return address
+        }
+        if let pointer = UnsafeRawPointer(bitPattern: oldAddress) {
+            Unmanaged<CFRunLoopSource>.fromOpaque(pointer).release()
+        }
     }
 
     /// Main thread, before it changes the pump's schedule: stops keeping requests (none is
@@ -128,13 +141,19 @@ nonisolated final class CEFPumpCrossThreadGate: Sendable {
     /// signal immediate work directly without allocating a `CFRunLoopPerformBlock` closure or
     /// arming a `CFRunLoopTimer`.
     func attachImmediateSource(_ source: CFRunLoopSource?) {
-        state.withLock { state in
-            state.immediateSource = source
-            if source == nil {
+        let newAddress = source.map { UInt(bitPattern: Unmanaged.passRetained($0).toOpaque()) } ?? 0
+        let oldAddress: UInt = state.withLock { state in
+            let previous = state.immediateSourceAddress
+            state.immediateSourceAddress = newAddress
+            if newAddress == 0 {
                 let dropped = state.pendingImmediate
                 state.pendingImmediate = 0
                 if dropped > 0 { pendingImmediateCount.subtract(dropped, ordering: .relaxed) }
             }
+            return previous
+        }
+        if let pointer = UnsafeRawPointer(bitPattern: oldAddress) {
+            Unmanaged<CFRunLoopSource>.fromOpaque(pointer).release()
         }
     }
 
@@ -142,7 +161,8 @@ nonisolated final class CEFPumpCrossThreadGate: Sendable {
     /// request. Returns false when no source is attached (stopped pump or unit test double).
     func signalImmediate() -> Bool {
         let signaled: Bool = state.withLock { state in
-            guard let source = state.immediateSource else { return false }
+            guard let pointer = UnsafeRawPointer(bitPattern: state.immediateSourceAddress) else { return false }
+            let source = Unmanaged<CFRunLoopSource>.fromOpaque(pointer).takeUnretainedValue()
             state.armed = nil
             state.pendingImmediate &+= 1
             CFRunLoopSourceSignal(source)
