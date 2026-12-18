@@ -122,6 +122,25 @@ struct FirstLaunchOnboardingTests {
         }
     }
 
+    @Test func classicUpgradeOnlyAutoDetectsFromPreTwoLaunch() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data().write(to: directory.appendingPathComponent("session-com.cmuxterm.app.nightly.json"))
+
+        let oldSuite = "FirstLaunchOnboardingTests.version-gate-old.\(UUID().uuidString)"
+        let oldDefaults = try #require(UserDefaults(testSuiteName: oldSuite))
+        defer { oldDefaults.removePersistentDomain(forName: oldSuite) }
+        oldDefaults.set("1.9.9", forKey: "onboarding.v2.lastLaunchVersion")
+        #expect(FirstLaunchOnboarding(defaults: oldDefaults).classicUpgrade(steps: .standard, classicSessions: directory, currentVersion: "2.0.0"))
+
+        let newSuite = "FirstLaunchOnboardingTests.version-gate-new.\(UUID().uuidString)"
+        let newDefaults = try #require(UserDefaults(testSuiteName: newSuite))
+        defer { newDefaults.removePersistentDomain(forName: newSuite) }
+        newDefaults.set("2.0.0", forKey: "onboarding.v2.lastLaunchVersion")
+        #expect(!FirstLaunchOnboarding(defaults: newDefaults).classicUpgrade(steps: .standard, classicSessions: directory, currentVersion: "2.0.1"))
+    }
+
     @Test func classicSessionProbeRecognizesStableSave() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

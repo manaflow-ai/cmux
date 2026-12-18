@@ -19,6 +19,7 @@ public struct FirstLaunchOnboarding {
     public static let finishedKey = "onboarding.v2.finished"
     public static let classicUpgradeKey = "onboarding.v2.classicUpgrade"
     public static let classicRestoredKey = "onboarding.v2.classicRestored"
+    private static let lastLaunchVersionKey = "onboarding.v2.lastLaunchVersion"
 
     /// What a launch reads before it decides.
     public struct Facts: Sendable, Equatable {
@@ -70,9 +71,23 @@ public struct FirstLaunchOnboarding {
         }
     }
 
-    public func classicUpgrade(steps: OnboardingWindowPresenter.LaunchSteps, classicSessions: URL?) -> Bool {
-        if !isFinished, let classicSessions, Self.classicSessionExists(in: classicSessions) { recordClassicUpgrade() }
+    public func classicUpgrade(steps: OnboardingWindowPresenter.LaunchSteps, classicSessions: URL?, currentVersion: String? = nil) -> Bool {
+        let previousVersion = defaults.string(forKey: Self.lastLaunchVersionKey)
+        let isPreTwoUpdate = previousVersion.map(Self.isBeforeTwo) ?? true
+        if !isFinished, isPreTwoUpdate, let classicSessions, Self.classicSessionExists(in: classicSessions) { recordClassicUpgrade() }
+        if let currentVersion, !currentVersion.isEmpty { defaults.set(currentVersion, forKey: Self.lastLaunchVersionKey) }
         return isClassicUpgrade
+    }
+
+    private static func isBeforeTwo(_ version: String) -> Bool {
+        let hasPrerelease = version.contains("-")
+        let core = version.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: true)[0]
+        let parts = core.split(separator: ".", omittingEmptySubsequences: false).compactMap { Int($0) }
+        guard parts.count >= 2 else { return true }
+        if parts[0] < 2 { return true }
+        if parts[0] > 2 || parts[1] > 0 { return false }
+        if parts[1] < 0 { return true }
+        return parts.count < 3 || (parts[2] == 0 && hasPrerelease)
     }
 
     public var classicRestorePending: Bool { isClassicUpgrade && !defaults.bool(forKey: Self.classicRestoredKey) }
