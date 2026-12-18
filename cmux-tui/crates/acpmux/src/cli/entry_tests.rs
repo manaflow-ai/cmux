@@ -251,3 +251,19 @@ fn a_session_list_under_a_group_word_is_ls() {
     assert_eq!(rewrite(&["chats", "ls"]), (false, "chats ls".into()));
     assert_eq!(rewrite(&["ls", "session"]), (false, "ls session".into()));
 }
+
+#[test]
+fn daemon_workers_caps_to_two_through_four_and_respects_override() {
+    use crate::cli::one_shot::daemon_workers_from;
+    assert_eq!(daemon_workers_from(None, None), 2);
+    assert_eq!(daemon_workers_from(None, Some(1)), 2);
+    assert_eq!(daemon_workers_from(None, Some(2)), 2);
+    assert_eq!(daemon_workers_from(None, Some(3)), 3);
+    assert_eq!(daemon_workers_from(None, Some(4)), 4);
+    assert_eq!(daemon_workers_from(None, Some(16)), 4);
+    assert_eq!(daemon_workers_from(Some("8"), Some(16)), 8);
+    assert_eq!(daemon_workers_from(Some("0"), Some(16)), 4);
+    assert_eq!(daemon_workers_from(Some("bad"), Some(16)), 4);
+    let rt = runtime(&os(&["daemon", "run"])).unwrap();
+    assert!(rt.metrics().num_workers() <= 4 || std::env::var_os("ACPMUX_WORKERS").is_some());
+}

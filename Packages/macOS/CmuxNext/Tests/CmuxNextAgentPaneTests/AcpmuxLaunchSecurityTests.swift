@@ -99,6 +99,22 @@ struct AcpmuxLaunchSecurityTests {
         #expect(variables["DEVELOPMENT_TEST_VALUE"] == "present")
     }
 
+    @Test func spawnEnvironmentEnablesMallocSpaceEfficientUnlessOverridden() throws {
+        var environment = try Self.environment()
+        environment.passesPersonKeyAtSpawn = true
+
+        let defaults = AcpmuxDaemonLauncher.spawnEnvironment(environment, inherited: [:])
+        #expect(defaults["MallocSpaceEfficient"] == "1")
+        #expect(defaults["CMUX_MALLOC_SPACE_EFFICIENT"] == "1")
+
+        let overridden = AcpmuxDaemonLauncher.spawnEnvironment(
+            environment,
+            inherited: ["MallocSpaceEfficient": "0"]
+        )
+        #expect(overridden["MallocSpaceEfficient"] == "0")
+        #expect(overridden["CMUX_MALLOC_SPACE_EFFICIENT"] == nil)
+    }
+
     @Test func signedResolutionRejectsAnExecutableOutsideTheAppsTeam() {
         var checkedTeam: String?
         let environment = AcpmuxEnvironment.resolve(

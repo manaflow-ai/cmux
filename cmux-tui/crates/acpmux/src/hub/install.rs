@@ -513,8 +513,9 @@ impl Hub {
         let mut agents = self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner());
         if status == SessionStatus::Closed {
             live.remove(&session.id);
-        } else {
-            live.insert(session.id.clone());
+        } else if live.insert(session.id.clone()) {
+            #[cfg(unix)]
+            super::mcp_swap::notify_live_session();
         }
         if matches!(status, SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting)
         {

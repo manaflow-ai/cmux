@@ -121,3 +121,19 @@ pub(crate) fn workers_for(word_rule: Option<usize>, command: Option<&Command>) -
         command.filter(|c| one_shot(c) || !needs_multi_worker_runtime(c)).map(|_| ONE_SHOT_WORKERS)
     })
 }
+
+/// Worker threads for `daemon run`: capped at 2–4 by default so an idle daemon does not keep a
+/// Tokio worker thread per CPU core alive; overridable via `ACPMUX_WORKERS`.
+pub(crate) fn daemon_workers() -> usize {
+    daemon_workers_from(
+        std::env::var("ACPMUX_WORKERS").ok().as_deref(),
+        std::thread::available_parallelism().ok().map(std::num::NonZeroUsize::get),
+    )
+}
+
+pub(crate) fn daemon_workers_from(override_val: Option<&str>, parallelism: Option<usize>) -> usize {
+    if let Some(n) = override_val.and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n > 0) {
+        return n;
+    }
+    parallelism.map(|n| n.clamp(2, 4)).unwrap_or(2)
+}

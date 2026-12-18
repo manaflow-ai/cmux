@@ -164,6 +164,18 @@ pub(crate) fn is_app_acpmux(exe: &Path) -> bool {
     bundled_acpmux(exe, bundle_id)
 }
 
+/// Whether this process is running from a macOS `.app` bundle (whose own updater replaces it).
+pub(super) fn running_in_app_bundle() -> bool {
+    #[cfg(unix)]
+    {
+        std::env::current_exe().ok().is_some_and(|exe| is_app_acpmux(&exe))
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
 #[cfg(unix)]
 fn bundled_acpmux(exe: &Path, read_id: impl FnOnce(&Path) -> Option<String>) -> bool {
     containing_app_bundle(exe).is_some_and(|bundle| {

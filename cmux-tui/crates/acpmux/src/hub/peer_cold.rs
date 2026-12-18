@@ -162,15 +162,34 @@ impl Hub {
         true
     }
 
-    /// Starts the sweep (module docs) on the hub's scope.
+    /// Starts the sweep (module docs) on the hub's scope. Parks with no timer when no peers exist.
     pub fn peer_cold_worker(self: &Arc<Self>) -> tokio::task::JoinHandle<Option<()>> {
-        let hub = Arc::downgrade(self);
+        let weak = Arc::downgrade(self);
         self.scope.spawn_until_cancelled("peer-cold", async move {
             loop {
-                tokio::time::sleep(SWEEP_EVERY).await;
-                let Some(hub) = hub.upgrade() else { return };
+                let Some(hub) = weak.upgrade() else { return };
                 if hub.shutting_down() {
                     return;
+                }
+                if hub.peers.load().is_empty() {
+                    let wake = hub.peers.added_notify();
+                    let notified = wake.notified();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
+                    if hub.peers.load().is_empty() {
+                        drop(hub);
+                        notified.await;
+                        continue;
+                    }
+                }
+                drop(hub);
+                tokio::time::sleep(SWEEP_EVERY).await;
+                let Some(hub) = weak.upgrade() else { return };
+                if hub.shutting_down() {
+                    return;
+                }
+                if hub.peers.load().is_empty() {
+                    continue;
                 }
                 // Off the runtime's workers: a save and a walk of a peer's rows.
                 let sweep = hub.clone();

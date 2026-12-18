@@ -499,17 +499,17 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         }
     }
     #[cfg(unix)]
-    let unix_listener = match (
+    let (unix_listener, handed_unix) = match (
         handed.unix(&socket_path()),
         taken_over.unix.map(|l| listener_handover::usable(l, &socket_path())),
     ) {
-        (Some(listener), _) => listener,
+        (Some(listener), _) => (listener, true),
         (None, Some(Ok(l))) => {
             tracing::info!(
                 "serving {} handed over by the previous daemon",
                 socket_path().display()
             );
-            tokio::net::UnixListener::from_std(l)?
+            (tokio::net::UnixListener::from_std(l)?, true)
         }
         // A handed listener this start does not serve is closed (`usable` drops it) before it
         // binds: kept open, it answers the connect that looks for a live daemon at the socket.
@@ -518,7 +518,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
                 tracing::warn!("the handed-over listener is not served ({why}); binding instead");
             }
             let ours_or_gone = listener_handover::listener_is_ours_or_gone;
-            crate::server::bind_daemon_unix(&socket_path(), ours_or_gone).await?
+            (crate::server::bind_daemon_unix(&socket_path(), ours_or_gone).await?, false)
         }
     };
     #[cfg(not(unix))]
@@ -1115,13 +1115,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     #[cfg(unix)]
     let unix =
         tokio::spawn(socket_rebind::serve(hub.clone(), unix_listener, rebound_rx, v2.clone()));
-    // A socket that drops slow senders is bound again (`daemon/socket_probe.rs`). The hub's scope
-    // owns the task (its close cancels and joins it); it still ends with this function.
+    // A handed-over socket that drops slow senders is bound again (`daemon/socket_probe.rs`).
     #[cfg(unix)]
-    let socket_probe_task =
-        hub.scope.spawn_until_cancelled("socket probe", socket_probe::watch(socket_path()));
-    #[cfg(unix)]
-    let _socket_probe = AbortOnDrop(socket_probe_task.abort_handle());
+    let _socket_probe = socket_probe::spawn_if_handed(&hub.scope, socket_path(), handed_unix);
     // The connections the previous daemon had accepted and handed over (`server/conn_handover.rs`):
     // served as the ones accepted above.
     #[cfg(unix)]
@@ -1139,8 +1135,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     #[cfg(unix)]
     hung_holder::step("carrier");
     // A fleet host takes a new channel build within a minute (`cli/host_update_watch.rs`), only
-    // from the daemon `acpmux.service` runs: one in another home (a test's, a second daemon's) leaves it.
-    if home() == crate::config::default_home() {
+    // from `acpmux.service` (not another home or a macOS `.app` bundle).
+    if home() == crate::config::default_home() && !app_orphan::running_in_app_bundle() {
         hub.scope.spawn_until_cancelled("channel watch", crate::hosts::watch_channel());
     }
     let ws_shutdown = hub.ws_shutdown.clone();

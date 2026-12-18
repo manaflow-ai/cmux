@@ -105,7 +105,7 @@ fn daemon_run_without_turn_scope(args: &[OsString]) {
     let mut argv = std::env::args_os();
     let (Some(argv0), Ok(exe)) = (argv.next(), std::env::current_exe()) else { return };
     let mut command = std::process::Command::new(exe);
-    command.arg0(argv0).args(argv);
+    command.arg0(argv0).args(argv).envs(cmux_tui_platform::malloc_space::child_env());
     for key in &drop {
         command.env_remove(key);
     }
@@ -352,13 +352,11 @@ fn runtime_workers(args: &[OsString]) -> Option<usize> {
     (bridge_mcp || STDIO_MCP_SERVERS.iter().any(|name| command == name)).then_some(MCP_WORKERS)
 }
 
-/// Each runtime worker's stack: the main thread's default on Linux and macOS, not tokio's 2 MiB.
-/// The daemon's request futures (`server/requests.rs` `dispatch_request` above all) are large in a
-/// debug build, and a worker that polled one deep in adoption overflowed its stack and aborted the
-/// daemon (`tests/durable_agents.rs`, about one run in three on Linux CI). The test processes give
-/// their threads the same stack (`tests/support/daemon_env.rs`), so a hub they run in process polls
-/// these futures on the stack the daemon gives them.
+/// Worker stack: 8 MiB in debug builds (large unoptimized request futures), 2 MiB in release.
+#[cfg(debug_assertions)]
 pub const WORKER_STACK_BYTES: usize = 8 << 20;
+#[cfg(not(debug_assertions))]
+pub const WORKER_STACK_BYTES: usize = 2 << 20;
 
 #[cfg(test)]
 fn runtime(args: &[OsString]) -> std::io::Result<tokio::runtime::Runtime> {
@@ -381,7 +379,7 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
             crate::gauges::runtime_unparked();
         });
     }
-    if let Some(workers) = workers {
+    if let Some(workers) = workers.or_else(|| daemon.then(crate::cli::one_shot::daemon_workers)) {
         builder.worker_threads(workers);
     }
     builder.enable_all().build()

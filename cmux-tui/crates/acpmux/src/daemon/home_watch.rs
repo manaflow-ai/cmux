@@ -181,10 +181,15 @@ fn lexical_ancestors(path: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// How often the watch looks again with no event: the bound on how long a daemon whose socket
-/// another daemon took keeps running before its stop begins.
+/// How often the watch polls when kernel events are unavailable or dropped (fallback polling mode):
+/// the bound on how long a daemon whose socket another daemon took keeps running before its stop begins.
 #[cfg(unix)]
 pub(crate) const LOOK: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Backstop re-check interval while kernel events are healthy: long enough to avoid idle wakeups
+/// while still recovering if a kernel event is ever missed under extreme load.
+#[cfg(unix)]
+const EVENT_FALLBACK_LOOK: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// How long the look at who answers a replaced socket waits for its connect.
 #[cfg(unix)]
@@ -350,14 +355,15 @@ pub(crate) fn watch(
         };
         // A loss between reading the identities and the first watch.
         let mut lost = check();
-        // An event wakes a look at once; with none, one look every `LOOK` (a missed event, or a
-        // watch whose channel closed, then costs at most `LOOK`, never the daemon's lifetime).
+        // An event wakes a look at once; while kernel events are healthy, sleep on a long backstop
+        // instead of polling every `LOOK`. When events are unavailable (or dropped in tests), fall
+        // back to polling every `LOOK`.
         let mut events = !events_dropped_for_tests();
         while lost.is_none() {
             if events {
                 tokio::select! {
                     got = rx.recv() => events = got.is_some(),
-                    () = tokio::time::sleep(LOOK) => {}
+                    () = tokio::time::sleep(EVENT_FALLBACK_LOOK) => {}
                 }
             } else {
                 tokio::time::sleep(LOOK).await;

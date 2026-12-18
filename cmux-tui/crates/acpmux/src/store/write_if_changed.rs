@@ -33,7 +33,7 @@ pub fn write_atomic_if_changed(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// `read`'s bytes of `path`, noted as what it holds when the file was the same one before and
 /// after the read: a save of the same bytes to it is then left alone.
-pub(super) fn read_noted(
+pub(crate) fn read_noted(
     path: &Path,
     read: impl FnOnce(&Path) -> Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
