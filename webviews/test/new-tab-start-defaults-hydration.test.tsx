@@ -91,14 +91,16 @@ afterAll(async () => {
   }
 });
 
+type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+
 test("cold New Tab ComposerPickers hydrates Ask for approval + High synchronously before daemon RPCs arrive, with zero change when RPCs resolve", async () => {
   const { createRoot } = await import("react-dom/client");
+  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { OnNewTab } = await import("../src/agent-session/acpmux/newTabComposer");
   const { newTabHost } = await import("../src/agent-session/acpmux/newTabModel");
   const { setStartModeSource } = await import("../src/agent-session/acpmux/startMode");
   const { readBootChromeCache } = await import("../src/agent-session/acpmux/newtab/bootChromeCache");
-  const { emptySnapshot } = await import("../src/agent-session/acpmux/model");
 
   let resolveStartMode!: (value: { modeId: string; name?: string } | undefined) => void;
   setStartModeSource(
@@ -120,7 +122,14 @@ test("cold New Tab ComposerPickers hydrates Ask for approval + High synchronousl
   });
 
   const coldSnapshot = {
-    ...emptySnapshot(),
+    type: "snapshot",
+    protocolVersion: 1,
+    rows: [],
+    sessions: [],
+    connection: "test",
+    isWorking: false,
+    queue: [],
+    canLoadOlder: false,
     catalog: [],
     summary: {
       sessionId: "",
@@ -129,22 +138,27 @@ test("cold New Tab ComposerPickers hydrates Ask for approval + High synchronousl
       model: "gpt-6.3-astra",
       cwd: "/Users/dev/Projects",
     },
-  };
+  } as unknown as Snapshot;
 
-  act(() => {
-    root = createRoot(host);
-    root.render(
+  const queryClient = new QueryClient();
+  const renderPickers = (snapshot: Snapshot) => (
+    <QueryClientProvider client={queryClient}>
       <OnNewTab value={true}>
         <ComposerPickers
-          snapshot={coldSnapshot}
+          snapshot={snapshot}
           startsChat
           cwd="/Users/dev/Projects"
           onModel={() => {}}
           onMode={() => {}}
           onEffort={() => {}}
         />
-      </OnNewTab>,
-    );
+      </OnNewTab>
+    </QueryClientProvider>
+  );
+
+  act(() => {
+    root = createRoot(host);
+    root.render(renderPickers(coldSnapshot));
   });
 
   // Frame 0 (before _acpmux/start_mode or _acpmux/harnesses has answered): exact settings are already painted.
@@ -183,23 +197,12 @@ test("cold New Tab ComposerPickers hydrates Ask for approval + High synchronousl
         ],
       },
     ],
-  };
+  } as unknown as Snapshot;
 
   await act(async () => {
     resolveStartMode({ modeId: "agent", name: "Agent" });
     await Promise.resolve();
-    root!.render(
-      <OnNewTab value={true}>
-        <ComposerPickers
-          snapshot={hydratedSnapshot}
-          startsChat
-          cwd="/Users/dev/Projects"
-          onModel={() => {}}
-          onMode={() => {}}
-          onEffort={() => {}}
-        />
-      </OnNewTab>,
-    );
+    root!.render(renderPickers(hydratedSnapshot));
   });
 
   expect(host.querySelector(".acpmux-access-trigger")?.textContent?.trim()).toBe(accessBefore);
