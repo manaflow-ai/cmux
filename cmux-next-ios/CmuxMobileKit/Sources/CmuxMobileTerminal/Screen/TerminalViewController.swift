@@ -507,6 +507,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             && surface.frame.minY <= legibleTop + 0.5 && surface.frame.maxY < legibleBottom
             && scrollView.contentSize.height - surface.frame.maxY <= CGFloat(sample.spareRows) * cell.height
         sample.decelerating = scrollView.isDecelerating && !scrollView.isTracking
+        sample.fingerDown = scrollView.isTracking || scrollView.panGestureRecognizer.numberOfTouches > 0
         sample.rebuilding = rebuild != nil || replayGate.isReplaying || rebuildAwaitsReport
         sample.contentMoved = probeContentMoved
         if TerminalScrollProbe.shared?.tracksTop == true, !sample.rebuilding, sample.decelerating || sample.phase == .reading || scrollView.isTracking {

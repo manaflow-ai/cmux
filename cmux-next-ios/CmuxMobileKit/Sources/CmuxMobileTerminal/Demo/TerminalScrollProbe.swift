@@ -94,6 +94,8 @@ public final class TerminalScrollProbe {
         /// since are in the document a display frame before they are drawn: the gap under the
         /// last row is the band's, as it was the frame before the document had those rows.
         public var bandAtEnd = false
+        /// A finger is on the page (it holds the page where it caught it, a bounce past the top too).
+        public var fingerDown = false
         /// UIKit's deceleration moves the page (no finger on it).
         public var decelerating = false
         /// A mirror is being rebuilt and its rows are not placed yet: no row is where its number says.
@@ -573,7 +575,9 @@ public final class TerminalScrollProbe {
             if empty.empty * 2 > empty.rows { bucket.empty += 1 }
             bucket.leadingEmptyMax = max(bucket.leadingEmptyMax, empty.leading)
         }
-        if sample.phase != .interacting, -sample.legibleTop > 1.5 * sample.cellHeight {
+        // (Not under a finger: one that catches the bounce at the top holds the page there, and for the frame or
+        // two before its touch is a drag the page's phase is still the rest the caught bounce ended in.)
+        if sample.phase != .interacting, !sample.fingerDown, -sample.legibleTop > 1.5 * sample.cellHeight {
             bucket.topGapFrames += 1
             bucket.topGapMaxPt = max(bucket.topGapMaxPt, Double(-sample.legibleTop))
         }
