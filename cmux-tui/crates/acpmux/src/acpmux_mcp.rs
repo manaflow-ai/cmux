@@ -1160,6 +1160,9 @@ fn ls_result(all: &Value, args: &Value) -> Value {
         .collect();
     ok(lines.join("\n"), json!({"sessions": slim, "more": more}))
 }
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "mcp_args_tests.rs"]
+mod mcp_args_tests;
 #[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "acpmux_mcp_restart_tests.rs"]
 mod restart_tests;
