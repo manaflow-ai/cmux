@@ -167,6 +167,52 @@ status=0; crc CMUX_NEXT_RELEASE_XCODE_SETTINGS="$SET" STUB_FAIL_ALWAYS=1 STUB_FA
 crc STUB_FAIL_ALWAYS=1 STUB_FAIL_WITH="error: CAS error encountered during compilation" && fail "no settings: a failure passed"
 [[ "$(cat "$TMP/builds")" == 1 ]] || fail "without cache settings a cache-looking failure was retried"
 
+# Start state is sampled after the guard, before the first build. A retained
+# directory alone says nothing. The two local cache modes use different evidence.
+receipt="$TMP/steptmp/glaeda-warm-start.json"
+start_env=(RUNNER_TEMP="$TMP/steptmp" GITHUB_RUN_ID=123 GITHUB_RUN_ATTEMPT=2)
+crc "${start_env[@]}" GITHUB_JOB=unrelated || fail "unrelated job failed"
+[[ ! -e "$receipt" ]] || fail "an unrelated job emitted a receipt"
+crc "${start_env[@]}" GITHUB_JOB=release-compile || fail "cold compile failed"
+check_start() {
+  python3 -I - "$receipt" "$1" "$2" <<'PY'
+import json
+import sys
+with open(sys.argv[1]) as f:
+    row = json.load(f)
+assert row["bytes"] == 0
+assert row["schema"] == "cmux-warm-start/v1"
+assert (row["run_id"], row["run_attempt"]) == ("123", "2")
+assert (row["source"], row["state"]) == tuple(sys.argv[2:]), row
+PY
+}
+check_start derived_data cold
+probe() {
+  env -i PATH=/usr/bin:/bin "${start_env[@]}" GITHUB_JOB=cmux-scheme-compile \
+    /bin/bash -eu -c 'source "$1"; cmux_next_record_build_start "$2" "$3"' _ \
+    "$ROOT/scripts/cmux-next/lib/build-scratch.sh" "$TMP/probe" "$1"
+}
+db="$TMP/probe/Build/Intermediates.noindex/XCBuildData/build.db"
+mkdir -p "$(dirname "$db")" "$TMP/probe/CompilationCache.noindex"
+touch "$db"
+probe 0
+check_start derived_data cold
+echo retained > "$db"
+probe 0
+check_start derived_data warm
+probe 1
+check_start xcode_cas cold
+echo entry > "$TMP/probe/CompilationCache.noindex/entry"
+probe 1
+check_start xcode_cas warm
+crc "${start_env[@]}" GITHUB_JOB=release-compile RUNNER_TEMP="$TMP/absent" \
+  || fail "receipt write error failed the build"
+
+env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP/steptmp" CMUX_CI_STEP_KEY=test-step \
+  DEVELOPER_DIR="$TMP/dev" CMUX_XCODEBUILD_HEARTBEAT_SECONDS=1 "${start_env[@]}" GITHUB_JOB=cmux-scheme-compile \
+  /bin/bash "$ROOT/scripts/cmux-next/check-cmux-scheme-compile.sh" >"$TMP/out" 2>&1 || fail "scheme compile"
+check_start derived_data cold
+
 # 9. The stale-module clear accepts the canonical root's DerivedData only when that root is exported.
 #    Under /var/tmp: the guard accepts anything under /tmp already.
 VT=$(mktemp -d /var/tmp/cmux-release-cas-root.XXXXXX); git_fixture_trap_exit 'rm -rf "$TMP" "$SOCKDIR" "$VT"'
