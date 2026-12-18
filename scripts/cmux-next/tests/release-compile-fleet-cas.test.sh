@@ -173,7 +173,8 @@ receipt="$TMP/steptmp/glaeda-warm-start.json"
 start_env=(RUNNER_TEMP="$TMP/steptmp" GITHUB_RUN_ID=123 GITHUB_RUN_ATTEMPT=2)
 crc "${start_env[@]}" GITHUB_JOB=unrelated || fail "unrelated job failed"
 [[ ! -e "$receipt" ]] || fail "an unrelated job emitted a receipt"
-crc "${start_env[@]}" GITHUB_JOB=release-compile || fail "cold compile failed"
+crc "${start_env[@]}" GITHUB_JOB=release-compile CMUX_BUILD_METRICS_DIR="$TMP/release" || fail "cold compile failed"
+cmp "$receipt" "$TMP/release/warm-start.json" || fail "Release timing lacks its start"
 check_start() {
   python3 -I - "$receipt" "$1" "$2" <<'PY'
 import json
@@ -189,6 +190,7 @@ PY
 check_start derived_data cold
 probe() {
   env -i PATH=/usr/bin:/bin "${start_env[@]}" GITHUB_JOB=cmux-scheme-compile \
+    CMUX_BUILD_METRICS_DIR="${2:-}" \
     /bin/bash -eu -c 'source "$1"; cmux_next_record_build_start "$2" "$3"' _ \
     "$ROOT/scripts/cmux-next/lib/build-scratch.sh" "$TMP/probe" "$1"
 }
@@ -205,13 +207,23 @@ check_start xcode_cas cold
 echo entry > "$TMP/probe/CompilationCache.noindex/entry"
 probe 1
 check_start xcode_cas warm
-crc "${start_env[@]}" GITHUB_JOB=release-compile RUNNER_TEMP="$TMP/absent" \
+crc "${start_env[@]}" GITHUB_JOB=release-compile RUNNER_TEMP="$TMP/absent" CMUX_BUILD_METRICS_DIR="$TMP/no-hook" \
   || fail "receipt write error failed the build"
+cmp "$TMP/release/warm-start.json" "$TMP/no-hook/warm-start.json" || fail "hook failure suppressed the timing receipt"
+probe 0 "$TMP/absent"
+check_start derived_data warm
 
 env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP/steptmp" CMUX_CI_STEP_KEY=test-step \
   DEVELOPER_DIR="$TMP/dev" CMUX_XCODEBUILD_HEARTBEAT_SECONDS=1 "${start_env[@]}" GITHUB_JOB=cmux-scheme-compile \
+  CMUX_BUILD_METRICS_DIR="$TMP/scheme" \
   /bin/bash "$ROOT/scripts/cmux-next/check-cmux-scheme-compile.sh" >"$TMP/out" 2>&1 || fail "scheme compile"
 check_start derived_data cold
+cmp "$receipt" "$TMP/scheme/warm-start.json" || fail "scheme timing lacks its start"
+mkdir -p "$TMP/dev-timing"
+probe 1 "$TMP/dev-timing"
+check_start xcode_cas warm
+cmp "$receipt" "$TMP/dev-timing/warm-start.json" || fail "DEV timing lacks its start"
+cmp "$TMP/release/warm-start.json" "$TMP/scheme/warm-start.json" || fail "later build overwrote earlier starts"
 
 # 9. The stale-module clear accepts the canonical root's DerivedData only when that root is exported.
 #    Under /var/tmp: the guard accepts anything under /tmp already.
