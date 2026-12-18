@@ -2024,6 +2024,15 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
         def poll(self):
             return None if process_runs_any(self.pid) else 0
 
+    # A missing --harness lets the CLI choose a real provider. Check the prepared profile before
+    # dispatch, including cleanup steps revalidated separately after each comparison pass.
+    for step in steps:
+        if "chat" in step:
+            profile = prepared.notes.get("fake_harness") if prepared is not None else None
+            requested = step["chat"].get("harness")
+            if not requested or not isinstance(profile, dict) or profile.get("id") != requested:
+                raise LookError("fakeHarness: no matching test agent for chat step")
+
     runner = kit.Steps(steps, out, kit_ocr(kit), str(Path(kit.__file__).with_name("private-terms.json")))
     runner.prepared = prepared
     runner(Process(pid), sock, dict(os.environ) if env is None else env, app, out, {"rendered_at": 0})
@@ -3982,26 +3991,36 @@ FAKE_CHAT_NAMES = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini 
 LOOK_ID_SEED = "look"
 
 
-def fake_chat_state(steps: list, scratch: Path) -> str | None:
-    """A state file giving a look's flow the test agent as its chat harness, or None when the flow has no chat step.
+def fake_chat_state(steps: list, scratch: Path, state: str | None = None, flow: dict | None = None) -> str | None:
+    """Bind every chat, including compare cleanup, to the isolated test agent.
 
-    A look worker has no signed-in Claude Code, so a flow chat step that names "claude" failed with `unknown harness`
-    and the pane reload after it was rejected (agentPaneFocused): cmux#82655's base run died at the reload, before the
-    change was exercised. A --state look gets the fake harness from hq's with_fake_chat; a flow picked by the change's
-    paths had no such state. Every chat step runs on one fake harness (the first chat step's id, else claude); the
-    test agent echoes the prompt, so an `expect` its prompt holds still passes. Leo, 2026-12-12: "if the proof doesn't
-    work, then it's useless, so we either get rid of it or we improve it to the point that it's not useless."
+    The capture kit installs one profile. Both --state and path-selected flows must use it even when
+    called without a wrapper. Keep the scenario's switches and the original state file intact.
     """
-    chats = [s["chat"] for s in steps if isinstance(s, dict) and isinstance(s.get("chat"), dict)]
+    all_steps = [*steps, *((flow or {}).get("cleanup") or [])]
+    chats = [s["chat"] for s in all_steps if isinstance(s, dict) and isinstance(s.get("chat"), dict)]
     if not chats:
-        return None
-    named = next((c["harness"] for c in chats if isinstance(c.get("harness"), str)
-                  and re.fullmatch(r"[a-z0-9-]{1,32}", c["harness"])), "claude")
+        return state
+    data = json.loads(Path(state).read_text()) if state else {}
+    spec = data.get("fakeHarness", (flow or {}).get("fakeHarness"))
+    if spec is None or spec is False:
+        named = next((c["harness"] for c in chats if isinstance(c.get("harness"), str)
+                      and re.fullmatch(r"[a-z][a-z0-9-]{0,31}", c["harness"])), "claude")
+        spec = {"id": named, "name": FAKE_CHAT_NAMES.get(named, named.capitalize()), "family": named}
+    elif spec is True:
+        spec = {}
+    if not isinstance(spec, dict) or not isinstance(spec.get("env", {}), dict):
+        raise Usage("fakeHarness must be a boolean or an object with optional env settings")
+    # Match the kit's default id for fakeHarness: true and preserve explicit seeds.
+    named = spec.get("id", "fake")
     for chat in chats:
         chat["harness"] = named
+    # Built-in flows use a provider id for the look of that provider, even with a synthetic agent.
+    if not state and named in FAKE_CHAT_NAMES:
+        spec = {"name": FAKE_CHAT_NAMES[named], "family": named, **spec}
+    fake = {**spec, "id": named, "env": {"FAKE_STABLE_IDS": LOOK_ID_SEED, **spec.get("env", {})}}
     path = scratch / "fake-chat-state.json"
-    path.write_text(json.dumps({"fakeHarness": {"id": named, "name": FAKE_CHAT_NAMES.get(named, named.capitalize()),
-                                                "family": named, "env": {"FAKE_STABLE_IDS": LOOK_ID_SEED}}}))
+    path.write_text(json.dumps({"fakeHarness": fake, "tunables": data.get("tunables")}))
     return str(path)
 
 
@@ -4009,7 +4028,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     kit = load_kit(args.kit)
     scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
     flow, steps, flow_info = choose_flow(args, planned, kit, scratch)
-    home_state = args.state or (fake_chat_state(steps, scratch) if flow is not None and kit is not None else None)
+    home_state = fake_chat_state(steps, scratch, args.state, flow) if kit is not None else args.state
     refused = video_refusal(flow, getattr(args, "no_video", False))
     if refused:
         shutil.rmtree(scratch, ignore_errors=True)

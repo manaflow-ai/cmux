@@ -3763,6 +3763,61 @@ class IsolatedHarnessTest(unittest.TestCase):
                 failed = hv.kit_ocr(kit, run=lambda argv, **_: SimpleNamespace(returncode=1, stderr="error: x"))
             self.assertEqual(failed, hv.NO_OCR)
 
+    def test_state_chat_uses_a_single_offline_agent_without_modifying_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "steps.json"
+            data = {"steps": [{"chat": {"prompt": "until-cancel", "harness": "codex"}},
+                              {"chat": {"prompt": "subagents: 3"}}],
+                    "tunables": {"sidebar.bottomControls": "accountRow"}}
+            original = json.dumps(data)
+            state.write_text(original)
+            cleanup = [{"chat": {"prompt": "done", "harness": "claude"}}]
+            path = hv.fake_chat_state(data["steps"], root, str(state), {"cleanup": cleanup})
+            saved = json.loads(Path(path).read_text())
+            self.assertEqual(state.read_text(), original)
+            self.assertEqual(saved["tunables"], data["tunables"])
+            self.assertEqual(saved["fakeHarness"]["id"], "codex")
+            self.assertEqual(saved["fakeHarness"]["env"]["FAKE_STABLE_IDS"], hv.LOOK_ID_SEED)
+            self.assertTrue(all(s["chat"]["harness"] == "codex" for s in data["steps"] + cleanup))
+
+    def test_chat_scenarios_preserve_custom_fake_options_and_bind_steps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for explicit in (True, False):
+                with self.subTest(explicit=explicit):
+                    steps = [{"chat": {"prompt": "hi", "harness": "codex"}}]
+                    flow = {"fakeHarness": {"id": "fixture", "family": "claude",
+                                            "env": {"FAKE_STABLE_IDS": "scene"}}}
+                    state = root / "input.json"
+                    state.write_text(json.dumps({**flow, "steps": steps}))
+                    path = hv.fake_chat_state(steps, root, str(state) if explicit else None,
+                                              None if explicit else flow)
+                    self.assertEqual(json.loads(Path(path).read_text())["fakeHarness"], flow["fakeHarness"])
+                    self.assertEqual(steps[0]["chat"]["harness"], "fixture")
+
+    def test_no_chat_state_passes_through_and_disabled_fake_cannot_send_live(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "input.json"
+            state.write_text(json.dumps({"fakeHarness": False}))
+            self.assertEqual(hv.fake_chat_state([{"shot": "one"}], root, str(state)), str(state))
+            steps = [{"chat": {"prompt": "hello"}}]
+            path = hv.fake_chat_state(steps, root, str(state))
+            self.assertEqual(json.loads(Path(path).read_text())["fakeHarness"]["id"], "claude")
+            state.write_text(json.dumps({"fakeHarness": True}))
+            path = hv.fake_chat_state(steps, root, str(state))
+            self.assertEqual(json.loads(Path(path).read_text())["fakeHarness"]["id"], "fake")
+            self.assertEqual(steps[0]["chat"]["harness"], "fake")
+
+    def test_unprepared_or_mismatched_chat_cannot_reach_the_runner(self):
+        from types import SimpleNamespace
+        for notes in ({}, {"fake_harness": {"id": "other"}}, {"fake_harness": "failed"}):
+            with self.subTest(notes=notes), self.assertRaisesRegex(hv.LookError, "fakeHarness"):
+                hv.run_kit_steps(None, [{"chat": {"harness": "codex", "prompt": "hello"}}],
+                                 123, "socket", Path("copy.app"), Path("out"),
+                                 prepared=SimpleNamespace(notes=notes))
+
     def test_fake_harness_needs_a_kit_instead_of_silently_using_a_real_model(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp) / "steps.json"
