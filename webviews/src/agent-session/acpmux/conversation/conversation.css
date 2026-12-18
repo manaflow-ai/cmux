@@ -8121,15 +8121,90 @@ a.cv-sha:focus-visible {
 .cv-inline-preview .acpmux-render-card-title {
   color: var(--agent-muted);
 }
-.acpmux-render-card-well {
-  margin-top: var(--grid-half-step);
-  border-radius: calc(var(--grid-cards-radius) - var(--ds-space-1));
-  overflow: hidden;
-  background: light-dark(
+.acpmux-render-card-head .acpmux-render-card-open[data-prominent="true"] {
+  background: color-mix(in srgb, var(--agent-accent) 14%, transparent);
+  color: var(--agent-accent);
+  font-weight: var(--weight-emphasis);
+}
+.acpmux-render-card-head .acpmux-render-card-open[data-prominent="true"]:hover {
+  background: color-mix(in srgb, var(--agent-accent) 22%, transparent);
+}
+.acpmux-render-card-stage {
+  --render-well-bg: light-dark(
     var(--cmux-tone-light, Canvas),
     color-mix(in srgb, black 18%, var(--agent-page-bg))
   );
+  position: relative;
+  margin-top: var(--grid-half-step);
+  border-radius: calc(var(--grid-cards-radius) - var(--ds-space-1));
+  overflow: hidden;
+  background: var(--render-well-bg);
   box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border);
+}
+.acpmux-render-card-well {
+  overflow-x: hidden;
+  overflow-y: hidden;
+}
+.acpmux-render-card-stage[data-overflow-x="true"] > .acpmux-render-card-well {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.acpmux-render-card-fade-x {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--ds-space-7, 28px);
+  pointer-events: none;
+  background: linear-gradient(to right, transparent, var(--render-well-bg));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .acpmux-render-card-fade-x {
+    transition: opacity var(--cmux-motion-quick, 140ms) var(--cmux-ease-out, ease-out);
+  }
+}
+.acpmux-render-card-stage[data-scrolled-end="true"] > .acpmux-render-card-fade-x {
+  opacity: 0;
+}
+.acpmux-render-card-fade-y {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: var(--ds-space-7, 28px) var(--ds-space-3) var(--ds-space-2);
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--render-well-bg) 82%, transparent) 55%,
+    var(--render-well-bg) 100%
+  );
+}
+.acpmux-render-card-fade-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  pointer-events: auto;
+}
+.acpmux-render-card-fade-actions .acpmux-render-card-more {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  height: var(--ds-control-compact, 26px);
+  padding: 0 var(--ds-space-3);
+  border-radius: var(--ds-radius-pill, 999px);
+  background: var(--agent-surface-elevated, var(--agent-page-bg));
+  color: var(--agent-text);
+  box-shadow:
+    0 1px 4px color-mix(in srgb, black 18%, transparent),
+    inset 0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border-strong, var(--agent-border));
+}
+.acpmux-render-card-fade-actions .acpmux-render-card-more:hover {
+  background: var(--agent-surface, var(--agent-page-bg));
 }
 .acpmux-render-card-frame {
   display: block;

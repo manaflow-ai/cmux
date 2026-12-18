@@ -4,7 +4,7 @@
 // a cap that Expand lifts.
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
-import { latencyChart, plainReport, pricingCard, renderTool } from "../../../gallery/fixtures/renders";
+import { latencyChart, plainReport, pricingCard, renderTool, wideComparison } from "../../../gallery/fixtures/renders";
 
 const turn = (prompt: string, render: Parameters<typeof renderTool>[0], answer: string) =>
   chat([
@@ -44,6 +44,14 @@ export default agentPaneEntry({
         "Mock the Pro plan card with every feature",
         { html: pricingCard("Pro", "$20/mo", "#3b82f6", 30), title: "Pro plan" },
         "The card lists all 30 features; the button keeps the accent.",
+      ),
+    },
+    wide: {
+      note: "A wide 3-column comparison page (>1000 px): scrolls horizontally at 1:1 with a right fade and prominent Open preview.",
+      snapshot: turn(
+        "Compare the three composer motion variants side by side",
+        { html: wideComparison(), title: "Composer motion variants (A / B / C)" },
+        "All three variants stay readable without horizontal crushing; open in the side pane for full width.",
       ),
     },
     untitled: {
