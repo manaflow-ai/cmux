@@ -35,6 +35,14 @@ static ALLOC: acpmux::heap_sample::Sampled<std::alloc::System> =
 /// (`generic_collect`, default 10000), and arenas reserve 64 MiB at a time (`arena_reserve`, in KiB;
 /// default 1 GiB). A thread heap reads `page_full_retain` when it starts: the runtime's workers start
 /// after this. Ids from mimalloc.h's `mi_option_e` (libmimalloc-sys 0.1.49, v3).
+///
+/// Transparent huge pages off for the process (`prctl(PR_SET_THP_DISABLE)`, what mimalloc's own
+/// `allow_thp` 0 does, but that option is read at load, before `main`). With the kernel's THP on
+/// `always` (most distros, our lane VMs), the first touch of each 2 MiB of a 64 MiB arena faults in
+/// a whole huge page, and khugepaged folds purged 4 KiB holes back into huge pages, so freed memory
+/// stays resident: acpmux at 1000 items held 140 MB anonymous against a live heap near 50 MB
+/// (dhat peak at n=300). The flag is per process and inherited by the agents and hosts the daemon
+/// starts, which keep it across exec.
 #[cfg(all(target_os = "linux", target_env = "musl"))]
 fn tune_allocator() {
     const MI_OPTION_ARENA_EAGER_COMMIT: std::ffi::c_int = 4;
@@ -44,7 +52,9 @@ fn tune_allocator() {
     const MI_OPTION_PAGE_FULL_RETAIN: std::ffi::c_int = 36;
     unsafe extern "C" {
         fn mi_option_set(option: std::ffi::c_int, value: std::ffi::c_long);
+        fn prctl(option: std::ffi::c_int, ...) -> std::ffi::c_int;
     }
+    const PR_SET_THP_DISABLE: std::ffi::c_int = 41;
     // SAFETY: plain integer options of the linked mimalloc (libmimalloc-sys); read at each purge,
     // collect, arena reservation or thread heap start.
     unsafe {
@@ -53,6 +63,12 @@ fn tune_allocator() {
         mi_option_set(MI_OPTION_PAGE_FULL_RETAIN, 0);
         mi_option_set(MI_OPTION_GENERIC_COLLECT, 1000);
         mi_option_set(MI_OPTION_ARENA_RESERVE, 64 * 1024);
+    }
+    // SAFETY: a plain flag on this process's memory map; no pointer is passed. An older kernel
+    // without it answers EINVAL, and THP stays as it was.
+    unsafe {
+        let (on, unused): (std::ffi::c_ulong, std::ffi::c_ulong) = (1, 0);
+        prctl(PR_SET_THP_DISABLE, on, unused, unused, unused);
     }
 }
 
