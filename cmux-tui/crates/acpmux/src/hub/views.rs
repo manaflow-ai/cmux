@@ -1010,18 +1010,17 @@ impl Hub {
                         q.run.agent.as_deref(),
                     )),
                     // By attachment id: `_acpmux/attachment` reads each back.
-                    images: super::prompt_images::named_sourced(
-                        &q.run.blocks,
-                        q.run.display_parts.as_ref(),
-                    )
-                    .into_iter()
-                    .map(|image| QueuedImage {
-                        id: image["id"].as_str().unwrap_or_default().to_owned(),
-                        mime_type: image["mimeType"].as_str().unwrap_or_default().to_owned(),
-                        name: image["name"].as_str().map(str::to_owned),
-                        source: image.get("source").cloned(),
-                    })
-                    .collect(),
+                    images: q
+                        .run
+                        .listed_images()
+                        .iter()
+                        .map(|image| QueuedImage {
+                            id: image["id"].as_str().unwrap_or_default().to_owned(),
+                            mime_type: image["mimeType"].as_str().unwrap_or_default().to_owned(),
+                            name: image["name"].as_str().map(str::to_owned),
+                            source: image.get("source").cloned(),
+                        })
+                        .collect(),
                 })
                 .collect(),
             pending_permissions: session.pending_permissions().len() as u64,
