@@ -51,15 +51,15 @@ async function mount() {
   }
   root = createRoot(host);
   await act(async () => root!.render(<Find />));
-  expect(host.querySelector(".acpmux-find .find-pill__count")?.textContent).toBe("1 of 3");
+  expect(host.querySelector(".acpmux-find .find-pill__count")?.textContent).toBe("3 of 3");
   return host.querySelector<HTMLInputElement>("input")!;
 }
 
 const commands = [
-  { name: "Enter", key: "Enter", count: "2 of 3" },
-  { name: "Shift-Enter", key: "Enter", shiftKey: true, count: "3 of 3" },
-  { name: "Cmd-G", key: "g", metaKey: true, count: "2 of 3" },
-  { name: "Shift-Cmd-G", key: "g", metaKey: true, shiftKey: true, count: "3 of 3" },
+  { name: "Enter", key: "Enter", count: "1 of 3" },
+  { name: "Shift-Enter", key: "Enter", shiftKey: true, count: "2 of 3" },
+  { name: "Cmd-G", key: "g", metaKey: true, count: "1 of 3" },
+  { name: "Shift-Cmd-G", key: "g", metaKey: true, shiftKey: true, count: "2 of 3" },
   { name: "Escape", key: "Escape", count: null },
 ];
 
@@ -77,7 +77,7 @@ for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
         input.dispatchEvent(composing);
       });
       expect(composing.defaultPrevented).toBe(false);
-      expect(host.querySelector(".acpmux-find .find-pill__count")?.textContent).toBe("1 of 3");
+      expect(host.querySelector(".acpmux-find .find-pill__count")?.textContent).toBe("3 of 3");
       expect(dom.window.document.activeElement).toBe(input);
 
       // After composition, the same key still performs its normal Find action.
