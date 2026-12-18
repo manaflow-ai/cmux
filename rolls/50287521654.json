@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50287521654",
+  "recorded_at": "2026-12-18T11:50:36Z",
+  "reason": "cmux-tui d6f304a9c4ce changes the image's cmux-tui (pinned 0235046d52f3)",
+  "dry_run": false,
+  "cmux_tui": "d6f304a9c4ce93b2d746c5c3cfc4d40ca7a60044",
+  "fixes": [
+    {
+      "sha": "d6f304a9c4ce93b2d746c5c3cfc4d40ca7a60044",
+      "mergedAt": "2026-12-18T11:24:24Z",
+      "subject": "fix(chief): skip unused Codex ACP prompt suggestions (#86568)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T11:50:36Z",
+    "snapshot_id": "sh-9c5e84770d6a4087b427df1d570df333",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50287521654): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4103dd00cd7e4181da2ef66d63a352b242ea0fcd",
+    "image": "cloud-native-auto-d6f304a9-50287521654-1",
+    "revision": "ci-50287521654-1",
+    "at": "2026-12-18T11:50:36Z"
+  },
+  "rolled_back": false
+}
