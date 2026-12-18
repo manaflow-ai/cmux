@@ -935,8 +935,9 @@ public enum WorkspaceComposeDemo: Sendable {
     }
 }
 
-/// How many times the panel's options were put on screen: once per opening of the panel; a row
-/// opening or closing in place adds none (`WorkspaceComposeOpenRecentTests`).
+/// How many times the panel's options were put on screen: once, when the button is first laid out
+/// (they sit unseen behind the closed button); opening the panel or a row in it adds none
+/// (`WorkspaceComposeOpenRecentTests`).
 @MainActor enum WorkspaceComposeProbe {
     static var optionsAppeared = 0
     /// The options went past the panel's tallest and scrolled.

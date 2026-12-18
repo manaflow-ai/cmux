@@ -29,19 +29,21 @@ import UIKit
             recents: recents, tap: nil, options: WorkspaceCreationOptions(directories: true, agents: ["claude"], browser: true),
             macs: [mac], canNewGroup: true, newGroup: {}
         ) { _, _ in }
+        WorkspaceComposeProbe.optionsAppeared = 0
+        WorkspaceComposeProbe.scrolled = false
         let host = UIHostingController(rootView: button)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         frames(host, 5)
-        WorkspaceComposeProbe.optionsAppeared = 0
-        WorkspaceComposeProbe.scrolled = false
+        // The options are laid out, unseen, while the panel is closed, so the probe counts them once.
+        let built = WorkspaceComposeProbe.optionsAppeared
+        #expect(built == 1, "the panel's options were put on screen \(built) times before it opened")
 
         WorkspaceComposeDemo.post(.open)
         frames(host, 40)
-        let opened = WorkspaceComposeProbe.optionsAppeared
-        #expect(opened >= 1, "the panel's options never appeared")
+        #expect(WorkspaceComposeProbe.optionsAppeared == built, "opening the panel put its options on screen again")
         #expect(!WorkspaceComposeProbe.scrolled, "the panel scrolled before Open Recent opened")
 
         for round in 1 ... 2 {
@@ -49,8 +51,8 @@ import UIKit
             frames(host, 40)
             WorkspaceComposeDemo.post(.toggleRecent)
             frames(host, 40)
-            #expect(WorkspaceComposeProbe.optionsAppeared == opened,
-                    "round \(round): the options were put on screen \(WorkspaceComposeProbe.optionsAppeared - opened) more times as Open Recent opened and closed")
+            #expect(WorkspaceComposeProbe.optionsAppeared == built,
+                    "round \(round): the options were put on screen \(WorkspaceComposeProbe.optionsAppeared - built) more times as Open Recent opened and closed")
         }
         // Twelve folders run past the panel's tallest: the case that swapped the options.
         #expect(WorkspaceComposeProbe.scrolled, "Open Recent never ran past the panel's tallest")
