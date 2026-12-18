@@ -10,11 +10,9 @@ import CmuxNextActions
 
     static let destinations: [(AgentForkDestination, ActionID)] = AgentForkDestination.allCases.map { ($0, $0.actionID) }
 
-    /// The submenu's sections, split by separators so ten rows stay easy to scan (u18673): a split
-    /// beside the chat, a new strip column or row, then somewhere else (tab, workspace, window).
-    static let groups: [[AgentForkDestination]] = [
-        [.right, .left, .up, .down], [.columnRight, .columnLeft, .row], [.tab, .workspace, .window],
-    ]
+    /// The tab context menu keeps only the four nearby split directions. The remaining fork
+    /// destinations stay available through the palette and command actions.
+    static let groups: [[AgentForkDestination]] = [[.right, .left, .up, .down]]
 
     public static func menu(perform: @escaping (AgentForkDestination) -> Void) -> NSMenu {
         let menu = NSMenu(title: title)
