@@ -8,6 +8,12 @@ import CmuxUpdater
 public import Foundation
 import os
 
+/// The shared choice Classic reads after NEXT replaces it in place.
+private enum ClassicEditionPreference {
+    static let key = "cmux.edition.preferred"
+    static let classic = "classic"
+}
+
 /// What Switch to cmux Classic did.
 public enum ClassicSwitchOutcome: Equatable, Sendable {
     /// Classic is in place and the app quits into it.
@@ -120,6 +126,7 @@ extension UpdaterService {
             .stage(release, beside: Bundle.main.bundleURL)
         revert = RevertProgress(step: .swapping, target: release.version, label: label)
         let current = Bundle.main.bundleURL, build = identity.build, store = keptVersions
+        let previousEdition = defaults.string(forKey: ClassicEditionPreference.key)
         let limit = max(1, preferences.keepPreviousVersions), record = runningRecord()
         try await work.run(.userVisible, mayBlock: .files) {
             try ClassicSwap.perform(current: current, staged: staged, runningBuild: build, store: store, limit: limit, record: record)
@@ -128,7 +135,11 @@ extension UpdaterService {
         // NEXT again on its update pill instead of reinstalling it at its next quit.
         let automatic = defaults.object(forKey: Self.classicAutomaticInstallKey) as? Bool
         defaults.set(false, forKey: Self.classicAutomaticInstallKey)
-        return ClassicSwap(current: current, runningBuild: build, automaticInstall: automatic)
+        // Classic and NEXT share this defaults domain. Record the choice only after the
+        // checked app is in place, so a failed download or swap cannot strand the user.
+        defaults.set(ClassicEditionPreference.classic, forKey: ClassicEditionPreference.key)
+        return ClassicSwap(current: current, runningBuild: build, automaticInstall: automatic,
+                           previousEdition: previousEdition)
     }
 
     /// Sparkle's automatic install, as Classic reads it from the defaults both apps share.
@@ -178,6 +189,11 @@ extension UpdaterService {
             defaults.set(automatic, forKey: Self.classicAutomaticInstallKey)
         } else {
             defaults.removeObject(forKey: Self.classicAutomaticInstallKey)
+        }
+        if let previousEdition = swapped.previousEdition {
+            defaults.set(previousEdition, forKey: ClassicEditionPreference.key)
+        } else {
+            defaults.removeObject(forKey: ClassicEditionPreference.key)
         }
         revert = nil
         log.append("classic: the quit was refused; \(swapped.runningBuild) is back in place")
@@ -264,6 +280,8 @@ struct ClassicSwap: Sendable {
     let runningBuild: String
     /// Classic's automatic install before the switch turned it off; nil when it was never set.
     let automaticInstall: Bool?
+    /// The shared edition choice before NEXT staged Classic, restored if the quit is refused.
+    let previousEdition: String?
 
     /// Keeps the running build, then puts `staged` (Classic) in its place by an atomic rename on the same
     /// volume. A failure removes `staged` and leaves the running app as it was.
