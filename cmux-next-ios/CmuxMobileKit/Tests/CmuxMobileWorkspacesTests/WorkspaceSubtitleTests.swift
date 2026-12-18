@@ -147,6 +147,14 @@ import Testing
         #expect(WorkspaceSubtitle.accessibilityText(facts, style: .status, title: "cmux") == lines.first)
     }
 
+    /// A Mac offline, too long to name in a chip, still says it before the name alone.
+    @Test func macOfflineKeepsAShortFormUnderTheName() {
+        let facts = Facts(tabs: 3, macName: "Aziz's Mac Studio", macOnline: false)
+        let lines = WorkspaceSubtitle.lines(facts, style: .status, title: "cmux").map(\.text)
+        #expect(lines.first == "cmux · Aziz's Mac Studio offline · 3 tabs")
+        #expect(Array(lines.suffix(2)) == ["cmux · Mac offline", "cmux"])
+    }
+
     /// No name (or a blank one): the facts alone, as before.
     @Test func blankWorkspaceNameLeavesTheFacts() {
         let facts = Facts(tabs: 2, macName: "Studio")

@@ -117,7 +117,12 @@ public enum WorkspaceSubtitle {
         let base = lines(facts, style: style)
         guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return base }
         let name = Part(title, .title)
-        return base.filter { !$0.parts.isEmpty }.map { Line([name] + $0.parts) } + [Line([name])]
+        var lines = base.filter { !$0.parts.isEmpty }.map { Line([name] + $0.parts) }
+        // A Mac offline keeps a short form before the name alone: a named Mac rarely fits a chip.
+        if !facts.macOnline, !facts.macName.isEmpty {
+            lines.append(Line([name, Part(String(localized: "Mac offline"), .offline)]))
+        }
+        return lines + [Line([name])]
     }
 
     public static func lines(_ facts: Facts, style: Style) -> [Line] {
