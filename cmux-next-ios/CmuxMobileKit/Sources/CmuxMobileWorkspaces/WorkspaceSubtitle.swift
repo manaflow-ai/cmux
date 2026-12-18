@@ -2,7 +2,7 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import Foundation
 
-/// The line under an open workspace's title in the bar, like a chat app's channel header
+/// The line under the open tab's title in a workspace's page bar (led by the workspace's name), like a chat app's channel header
 /// ("5 members • 3 tabs"): the few things worth knowing about the workspace at a glance, in one
 /// short line that updates as its Mac publishes.
 ///
@@ -81,7 +81,8 @@ public enum WorkspaceSubtitle {
 
     /// One part of a line. `tone` lets the view tint what needs the person.
     public struct Part: Equatable, Sendable {
-        public enum Tone: Sendable { case secondary, attention, offline }
+        /// `title`: the workspace's name, leading the line under a tab's title in the page's strip.
+        public enum Tone: Sendable { case secondary, attention, offline, title }
         public var text: String
         public var tone: Tone
 
@@ -107,6 +108,18 @@ public enum WorkspaceSubtitle {
 
     /// The lines to try, widest first: each drops the least important part of the one before.
     /// Never empty: a workspace with nothing to say still says its tab count.
+    ///
+    /// `title`, the workspace's name, leads every line and is never dropped: on a tab's page the strip's
+    /// chip shows the tab's title, and the line under it names the workspace (Aziz, 2026-12-18: the
+    /// workspace's and the open tab's titles shown all the time). The last line is the name alone,
+    /// which truncates at its end.
+    public static func lines(_ facts: Facts, style: Style, title: String?) -> [Line] {
+        let base = lines(facts, style: style)
+        guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return base }
+        let name = Part(title, .title)
+        return base.filter { !$0.parts.isEmpty }.map { Line([name] + $0.parts) } + [Line([name])]
+    }
+
     public static func lines(_ facts: Facts, style: Style) -> [Line] {
         // Ordered most important first; the line shows them in `order`'s order.
         let ranked: [(rank: Int, part: Part)]
@@ -130,8 +143,8 @@ public enum WorkspaceSubtitle {
     }
 
     /// The text VoiceOver reads: the widest line, whatever the bar shows.
-    public static func accessibilityText(_ facts: Facts, style: Style) -> String {
-        lines(facts, style: style).first?.text ?? ""
+    public static func accessibilityText(_ facts: Facts, style: Style, title: String? = nil) -> String {
+        lines(facts, style: style, title: title).first?.text ?? ""
     }
 
     /// Lines from the full set down to the most important part alone, each in `order`.

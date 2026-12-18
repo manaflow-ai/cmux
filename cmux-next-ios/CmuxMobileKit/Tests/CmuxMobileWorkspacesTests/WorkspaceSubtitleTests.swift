@@ -134,5 +134,25 @@ import Testing
         #expect(!Facts(workspace: workspace, mac: listedOffline, macOfflineShown: true).macOnline)
         #expect(Self.texts(Facts(workspace: workspace, mac: listedOffline, macOfflineShown: false)).first == "Studio · No tabs")
     }
+    /// The workspace's name leads every line and is the last thing left: on a tab's page the chip shows
+    /// the tab's title and this line names the workspace, all the time.
+    @Test func workspaceNameLeadsAndIsNeverDropped() {
+        let facts = Facts(tabs: 4, waiting: 1, working: 2, macName: "Studio")
+        let lines = WorkspaceSubtitle.lines(facts, style: .status, title: "cmux").map(\.text)
+        #expect(lines.first == "cmux · 1 waiting · 2 working · Studio · 4 tabs")
+        #expect(lines.last == "cmux")
+        #expect(lines.allSatisfy { $0.hasPrefix("cmux") })
+        #expect(lines.count == WorkspaceSubtitle.lines(facts, style: .status).count + 1)
+        #expect(WorkspaceSubtitle.lines(facts, style: .status, title: "cmux").first?.parts.first?.tone == .title)
+        #expect(WorkspaceSubtitle.accessibilityText(facts, style: .status, title: "cmux") == lines.first)
+    }
+
+    /// No name (or a blank one): the facts alone, as before.
+    @Test func blankWorkspaceNameLeavesTheFacts() {
+        let facts = Facts(tabs: 2, macName: "Studio")
+        #expect(WorkspaceSubtitle.lines(facts, style: .plain, title: "  ") == WorkspaceSubtitle.lines(facts, style: .plain))
+        #expect(WorkspaceSubtitle.lines(facts, style: .plain, title: nil) == WorkspaceSubtitle.lines(facts, style: .plain))
+        #expect(WorkspaceSubtitle.lines(facts, style: .plain, title: "w").map(\.text) == ["w · Studio · 2 tabs", "w"])
+    }
 }
 #endif

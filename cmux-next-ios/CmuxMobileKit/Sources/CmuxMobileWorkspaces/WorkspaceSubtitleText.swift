@@ -21,7 +21,8 @@ struct WorkspaceSubtitleText: View {
         let mac = workspace.flatMap { workspace in source.store.teams.lazy.flatMap(\.macs).first { $0.id == workspace.macID } }
         let facts = workspace.map { WorkspaceSubtitle.Facts(workspace: $0, mac: mac, macOfflineShown: macOffline.isShown) }
             ?? WorkspaceSubtitle.Facts(tabs: 0, macName: "")
-        WorkspaceSubtitleLine(facts: facts, style: WorkspaceSubtitle.Style(switchValue: styleValue), font: nil)
+        WorkspaceSubtitleLine(facts: facts, style: WorkspaceSubtitle.Style(switchValue: styleValue), title: workspace?.title,
+                              font: nil)
             .onChange(of: mac?.isOnline ?? true, initial: true) { _, online in macOffline.update(down: !online) }
     }
 }
@@ -31,17 +32,20 @@ struct WorkspaceSubtitleText: View {
 public struct WorkspaceSubtitleLine: View {
     let facts: WorkspaceSubtitle.Facts
     let style: WorkspaceSubtitle.Style
+    /// The workspace's name, leading the line (`WorkspaceSubtitle.lines(_:style:title:)`); nil: the facts alone.
+    let title: String?
     /// Nil: the font the line is drawn in already (the strip's chip sets its own small size).
     let font: Font?
 
-    public init(facts: WorkspaceSubtitle.Facts, style: WorkspaceSubtitle.Style, font: Font? = .footnote) {
+    public init(facts: WorkspaceSubtitle.Facts, style: WorkspaceSubtitle.Style, title: String? = nil, font: Font? = .footnote) {
         self.facts = facts
         self.style = style
+        self.title = title
         self.font = font
     }
 
     public var body: some View {
-        let lines = WorkspaceSubtitle.lines(facts, style: style)
+        let lines = WorkspaceSubtitle.lines(facts, style: style, title: title)
         ViewThatFits(in: .horizontal) {
             // visible-only: one subtitle's lines, at most five, each short.
             ForEach(lines.indices, id: \.self) { index in
@@ -54,7 +58,7 @@ public struct WorkspaceSubtitleLine: View {
         }
         .transformEnvironment(\.font) { if let font { $0 = font } }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(WorkspaceSubtitle.accessibilityText(facts, style: style))
+        .accessibilityLabel(WorkspaceSubtitle.accessibilityText(facts, style: style, title: title))
         .accessibilityIdentifier("workspace.subtitle")
     }
 
@@ -75,6 +79,10 @@ public struct WorkspaceSubtitleLine: View {
                 run.inlinePresentationIntent = .stronglyEmphasized
             case .offline, .secondary:
                 run.foregroundColor = theme.colors.label2.color
+            case .title:
+                // The workspace's name, in the label's color: the line's anchor, the facts after it quieter.
+                run.foregroundColor = theme.colors.label.color
+                run.inlinePresentationIntent = .stronglyEmphasized
             }
             string += run
         }

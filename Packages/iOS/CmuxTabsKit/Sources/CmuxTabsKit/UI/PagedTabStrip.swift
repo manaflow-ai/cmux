@@ -786,7 +786,11 @@ struct PagedTabStrip: View {
         }
         let natural = 2 * m.stripChipPadding + ChipMetrics.symbolWidth(symbol, size: symbolSize, weight: weight)
             + m.stripChipIconGap + ChipMetrics.textWidth(title, size: m.stripChipFont) + ChipMetrics.slack
-        return min(chipMaxWidth, natural.rounded(.up))
+        // With a subtitle every tab's chip is at least wide enough for it to say something (the
+        // workspace's name under a short title such as "zsh"); every chip, not only the middle one, so
+        // the row keeps its places when the middle chip changes.
+        let floor = subtitle != nil && !entry.isNewTab ? m.stripChipMinWidthWithSubtitle : 0
+        return min(chipMaxWidth, max(floor, natural.rounded(.up)))
     }
 
     // MARK: Chips

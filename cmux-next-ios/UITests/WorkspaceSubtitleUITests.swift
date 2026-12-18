@@ -1,7 +1,7 @@
 import XCTest
 
 /// The line under the open tab's title in the page's strip (`WorkspaceSubtitle`, Aziz
-/// 2026-12-18): it says which agents need the person and which work, the Mac and the tab count, and it
+/// 2026-12-18): led by the workspace's name, it says which agents need the person and which work, the Mac and the tab count, and it
 /// follows the workspace live, with no navigation; a Mac offline is said after the 10 s quiet bound. The `ws-subtitle-*` demos open the cmux workspace's
 /// first tab in each state (DemoDriver+WorkspaceSubtitle).
 final class WorkspaceSubtitleUITests: XCTestCase {
@@ -14,15 +14,15 @@ final class WorkspaceSubtitleUITests: XCTestCase {
         let app = launch("ws-subtitle-agents")
         defer { app.terminate() }
         let subtitle = app.descendants(matching: .any)["workspace.subtitle"].firstMatch
-        expect(subtitle, "label == %@", argument: "1 waiting · 2 working · Aziz's Mac Studio · 4 tabs", "the agents-first line")
+        expect(subtitle, "label == %@", argument: "cmux · 1 waiting · 2 working · Aziz's Mac Studio · 4 tabs", "the agents-first line")
         attach(app, "agents")
     }
 
     @MainActor
     func testEachPrototypeLine() {
-        for (style, line) in [("place", "1 waiting · Aziz's Mac Studio · feat-cmux-next-ios · 4 tabs"),
-                              ("counts", "4 tabs · 3 agents"),
-                              ("plain", "Aziz's Mac Studio · 4 tabs")] {
+        for (style, line) in [("place", "cmux · 1 waiting · Aziz's Mac Studio · feat-cmux-next-ios · 4 tabs"),
+                              ("counts", "cmux · 4 tabs · 3 agents"),
+                              ("plain", "cmux · Aziz's Mac Studio · 4 tabs")] {
             let app = launch("ws-subtitle-agents", switchValue: style)
             let subtitle = app.descendants(matching: .any)["workspace.subtitle"].firstMatch
             expect(subtitle, "label == %@", argument: line, "the \(style) line")
@@ -36,16 +36,16 @@ final class WorkspaceSubtitleUITests: XCTestCase {
         let app = launch("ws-subtitle-live")
         defer { app.terminate() }
         let subtitle = app.descendants(matching: .any)["workspace.subtitle"].firstMatch
-        expect(subtitle, "label == %@", argument: "Aziz's Mac Studio · 3 tabs", "quiet at first")
+        expect(subtitle, "label == %@", argument: "cmux · Aziz's Mac Studio · 3 tabs", "quiet at first")
         attach(app, "live-1-quiet")
-        expect(subtitle, "label == %@", argument: "Aziz's Mac Studio · 4 tabs", "a tab opened on the Mac")
-        expect(subtitle, "label BEGINSWITH '1 working'", "an agent started working")
-        expect(subtitle, "label BEGINSWITH '1 waiting · 1 working'", "an agent waits")
+        expect(subtitle, "label == %@", argument: "cmux · Aziz's Mac Studio · 4 tabs", "a tab opened on the Mac")
+        expect(subtitle, "label BEGINSWITH 'cmux · 1 working'", "an agent started working")
+        expect(subtitle, "label BEGINSWITH 'cmux · 1 waiting · 1 working'", "an agent waits")
         attach(app, "live-2-waiting")
         // Said once the Mac has been offline for the quiet bound (10 s).
-        expect(subtitle, "label BEGINSWITH %@", argument: "Aziz's Mac Studio offline", "the Mac went offline")
+        expect(subtitle, "label BEGINSWITH %@", argument: "cmux · Aziz's Mac Studio offline", "the Mac went offline")
         attach(app, "live-3-offline")
-        expect(subtitle, "label == %@", argument: "1 waiting · 1 working · Aziz's Mac Studio · 4 tabs", "the Mac came back")
+        expect(subtitle, "label == %@", argument: "cmux · 1 waiting · 1 working · Aziz's Mac Studio · 4 tabs", "the Mac came back")
     }
 
     @MainActor
