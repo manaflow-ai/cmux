@@ -50,6 +50,14 @@ const WARM_SETTLE: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 
 /// A read's bounds: those of the pane's attach (`OPEN_PAGE_BYTES`, webviews `direct.ts`).
 const WARM_LIMIT: u64 = 400;
 const WARM_BYTES: u64 = 128 << 10;
+/// How many pages one round reads past a copy before it reads the newest page instead. A live
+/// chat's turn appends more than [`WARM_LIMIT`] records between two rounds (reply chunks, tool
+/// updates), so with one page a round its copy was behind by more than a page at nearly every
+/// round, and each round asked the newest page again: read back from the log's end, its turn's
+/// opener found, 128 KiB sent whole, the copy rewritten (cosmic-gray 2026-11-29 22:3xZ: peers'
+/// `_acpmux/events` ~500 ms each, 942 s of every 10 min). Read forward from the copy instead, the
+/// peer seeks to it and sends only what is new.
+const WARM_CATCH_UP_PAGES: u64 = 8;
 /// The kinds the pane's attach of a peer chat asks for, at most 8 (an older peer refuses more):
 /// the transcript, the commands, usage, config, bookmarks and secret cards.
 const WARM_KINDS: [&str; 7] = [
@@ -259,13 +267,15 @@ pub(super) fn plan(
             later = Some(later.map_or(due, |l| l.min(due)));
             continue;
         }
-        // Past what the copy covers, when that joins it within one page; else the newest page,
-        // which replaces a copy it does not reach.
-        let (cursor, seq) =
-            match through.filter(|to| *to < last && last.saturating_sub(*to) <= WARM_LIMIT) {
-                Some(to) => ("afterSeq", to),
-                None => ("beforeSeq", NEWEST),
-            };
+        // Past what the copy covers, when that joins it within [`WARM_CATCH_UP_PAGES`] pages
+        // (read one after another this round, `warm_reads`); else the newest page, which
+        // replaces a copy it does not reach.
+        let (cursor, seq) = match through
+            .filter(|to| *to < last && last.saturating_sub(*to) <= WARM_LIMIT * WARM_CATCH_UP_PAGES)
+        {
+            Some(to) => ("afterSeq", to),
+            None => ("beforeSeq", NEWEST),
+        };
         let mut params = json!({"sessionId": mux, "limit": WARM_LIMIT, "maxBytes": WARM_BYTES,
                                 "kinds": WARM_KINDS});
         if let Some(object) = params.as_object_mut() {
@@ -421,45 +431,59 @@ impl Hub {
             // Tried counts as read: a chat the peer refuses waits its interval too.
             let key = (name.to_owned(), ask.mux.clone());
             warm.state().read_at.insert(key, (ask.generation, Instant::now()));
-            // The link the page is asked on, read before it, as the forward path does.
-            let link = peer.link_epoch();
-            let read = peer.request_on(method::MUX_EVENTS, ask.params.clone(), Some(link)).await;
-            let mut page = match read {
-                Ok(page) => page,
-                // The link is down: nothing else of this peer is read this round; the link's
-                // return starts the next.
-                Err(e) if link_down(peer, &e) => return later,
-                // This chat only (gone meanwhile, a page it cannot give): the next one is read,
-                // and this one again after the interval.
-                Err(_) => {
-                    again(&mut later);
-                    continue;
+            let mut params = ask.params.clone();
+            // A read past the copy goes on from where its page stopped, up to
+            // [`WARM_CATCH_UP_PAGES`] pages this round; a newest page is the chat's tail already.
+            for n in 1..=WARM_CATCH_UP_PAGES {
+                // The link the page is asked on, read before it, as the forward path does.
+                let link = peer.link_epoch();
+                let read = peer.request_on(method::MUX_EVENTS, params.clone(), Some(link)).await;
+                let mut page = match read {
+                    Ok(page) => page,
+                    // The link is down: nothing else of this peer is read this round; the link's
+                    // return starts the next.
+                    Err(e) if link_down(peer, &e) => return later,
+                    // This chat only (gone meanwhile, a page it cannot give): the next one is
+                    // read, and this one again after the interval.
+                    Err(_) => {
+                        again(&mut later);
+                        break;
+                    }
+                };
+                let held = |r: &Value| r.get("events").and_then(Value::as_array).map(Vec::len);
+                let before = held(&page);
+                crate::server::strip_peer_asks(self, name, &ask.mux, method::MUX_EVENTS, &mut page);
+                if held(&page) != before {
+                    break;
                 }
-            };
-            let held = |r: &Value| r.get("events").and_then(Value::as_array).map(Vec::len);
-            let before = held(&page);
-            crate::server::strip_peer_asks(self, name, &ask.mux, method::MUX_EVENTS, &mut page);
-            if held(&page) != before {
-                continue;
-            }
-            {
-                // Kept under the lock the stop takes, so no page is kept once the daemon stops
-                // (its last flush comes after `Warm::stop`). The capture only queues the page.
-                let _capture = warm.capture.lock().unwrap_or_else(|e| e.into_inner());
-                if warm.state().stopped {
-                    return None;
+                {
+                    // Kept under the lock the stop takes, so no page is kept once the daemon
+                    // stops (its last flush comes after `Warm::stop`). The capture only queues
+                    // the page.
+                    let _capture = warm.capture.lock().unwrap_or_else(|e| e.into_inner());
+                    if warm.state().stopped {
+                        return None;
+                    }
+                    let on = (name, peer.generation, link, Some(ask.generation));
+                    if !self.capture_peer_page_ahead(on, &ask.mux, &params, &page) {
+                        // The store is behind: this page and the rest wait for the next round.
+                        again(&mut later);
+                        return later;
+                    }
                 }
-                let on = (name, peer.generation, link, Some(ask.generation));
-                if !self.capture_peer_page_ahead(on, &ask.mux, &ask.params, &page) {
-                    // The store is behind: this page and the rest wait for the next round.
-                    again(&mut later);
-                    return later;
+                // New records past the copy that did not fit one page: the next page starts
+                // where this one stopped. Past the round's pages, the rest is read after the
+                // interval (the plan continues from what the copy covers then).
+                if !cut_short(&params, &page) {
+                    break;
                 }
-            }
-            // New records past the copy that did not fit one page: the rest is read after the
-            // interval, one page a round (the plan continues from what the copy covers then).
-            if cut_short(&ask.params, &page) {
-                again(&mut later);
+                match next_after(&params, &page) {
+                    Some(to) if n < WARM_CATCH_UP_PAGES => params["afterSeq"] = json!(to),
+                    _ => {
+                        again(&mut later);
+                        break;
+                    }
+                }
             }
         }
         later
@@ -473,6 +497,15 @@ pub(super) fn cut_short(params: &Value, page: &Value) -> bool {
     let events = page.get("events").and_then(Value::as_array);
     page.get("hasMore") != Some(&Value::Bool(false))
         && events.is_some_and(|e| e.iter().filter_map(seq_of).any(|seq| seq > after))
+}
+
+/// Where the read after `page`, a page past a copy asked with `params`, starts: the seq its page
+/// holds through (`pageThrough`, else its newest record), when that is past where it started.
+pub(super) fn next_after(params: &Value, page: &Value) -> Option<u64> {
+    let after = params.get("afterSeq").and_then(Value::as_u64)?;
+    let newest = page.get("events").and_then(Value::as_array)?.iter().filter_map(seq_of).max();
+    let through = page.get("pageThrough").and_then(Value::as_u64).or(newest)?;
+    (through > after).then_some(through)
 }
 
 /// Whether `e` refused a read because peer `peer`'s link is down, not because of the chat.

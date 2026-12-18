@@ -1008,6 +1008,67 @@ fn a_page_back_while_segments_warm_reads_every_record() {
     assert_eq!(seen, expected(1500), "one read across the warm");
 }
 
+/// A forward read past a cursor in a cold segment decodes from the chunk that holds the cursor,
+/// not from the segment's start: a peer's page of an older segment decoded up to the whole
+/// segment per call (`server/requests/events_peer_bench.rs`).
+#[test]
+fn a_read_past_a_cursor_in_a_cold_segment_decodes_from_its_chunk() {
+    let home = tempfile::tempdir().unwrap();
+    let store = LocalStore::new(home.path().join("sessions"), 1024 * 1024).unwrap();
+    for seq in 1..=9000 {
+        store.append(ID, &record(seq)).unwrap();
+    }
+    store.close_log(ID);
+    assert!(move_all(&store) >= 2, "no segment went cold");
+    let page = |after: u64| {
+        DECODED.with(|n| n.set(0));
+        let mut seqs = Vec::new();
+        store
+            .scan(ID, after, &mut |rec| {
+                seqs.push(rec.seq);
+                seqs.len() < 50
+            })
+            .unwrap();
+        (seqs, DECODED.with(std::cell::Cell::get))
+    };
+    // The cursor sits in the next-to-last chunk of a cold segment of 3 chunks or more, taken
+    // from its index: a fixed seq fell in a segment's first chunk once records changed size, and
+    // a read from the start then decoded that one chunk too (CI run 46580249770). A segment's
+    // last chunk is its short tail (a few records), so a cursor 5 past that chunk's first seq
+    // fell in the next segment's first chunk, and both reads decoded that one chunk alone.
+    let (after, chunks) = store
+        .segments(ID)
+        .unwrap()
+        .iter()
+        .find_map(|(_, path)| match open_segment(path).ok()? {
+            SegmentFile::Cold(cold) if cold.index().chunks.len() >= 3 => {
+                let last = cold.index().chunks.iter().rev().nth(1)?[4];
+                (last > 0).then_some((last + 5, cold.index().chunks.len()))
+            }
+            _ => None,
+        })
+        .expect("no cold segment of 3 chunks or more");
+    let (seqs, decoded) = page(after);
+    assert_eq!(seqs, (after + 1..=after + 50).collect::<Vec<_>>());
+    assert!(decoded <= 3 * 128 * 1024, "{decoded} bytes decoded for 50 records");
+    crate::store::COLD_SEEK_OFF.with(|off| off.set(true));
+    let (before, from_start) = page(after);
+    crate::store::COLD_SEEK_OFF.with(|off| off.set(false));
+    assert_eq!(before, seqs, "the seek changed what the read returns");
+    assert!(
+        from_start > decoded * 2,
+        "{from_start} from the start against {decoded} sought (after {after}, {chunks} chunks)"
+    );
+    // Every cursor reads what a read from the start reads.
+    for after in [1, 2_199, 2_200, 2_201, 4_399, 4_400, 4_401, 8_999, 9_000] {
+        let (sought, _) = page(after);
+        crate::store::COLD_SEEK_OFF.with(|off| off.set(true));
+        let (plain, _) = page(after);
+        crate::store::COLD_SEEK_OFF.with(|off| off.set(false));
+        assert_eq!(sought, plain, "after {after}");
+    }
+}
+
 /// A segment whose archive fails on its own (here one no longer owner-only, which every state
 /// file open refuses) is left hot and as it was, and the pass moves the newer ones past it; it is
 /// not tried again on each pass. A full disk still stops the pass
