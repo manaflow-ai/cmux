@@ -1,0 +1,19 @@
+{
+  "id": "open-recent-menu-stable",
+  "title": "The New Workspace menu (Open Recent ▸ the Mac's folders) is not rebuilt while the Mac's agents work, so Open Recent opens and closes under the finger: the menu keeps its folders' order until the folders themselves change",
+  "source": [
+    "regression:open-recent-menu-stable",
+    "aziz:2026-12-17"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/OpenRecentMenuStableTests"
+  ],
+  "ui": [
+    "WorkspaceMenuOpenRecentUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/MockAgentsWorkingTicker.swift",
+    "cmux-next-ios/UITests/WorkspaceMenuOpenRecentUITests.swift"
+  ]
+}
