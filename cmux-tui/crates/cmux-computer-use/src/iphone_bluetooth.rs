@@ -14,8 +14,8 @@
 //!
 //! - `start {record}`: publishes the HID record (hex, bluetoothd's form) once; later starts answer
 //!   at once. `{"started": true}`.
-//! - `connect {address}`: opens the HID channels to a paired phone; `{"connected": bool}` after at
-//!   most [`CONNECT_WAIT`].
+//! - `connect {address}`: opens the HID channels (control and interrupt) to a paired phone;
+//!   `{"connected": bool}` after at most [`CONNECT_WAIT`].
 //! - `write {steps: [{report, after_ms}]}`: writes the reports in order, waiting `after_ms` after
 //!   each. `{"written": N}`.
 //! - `capture {udid, device_name, path}`: the phone's capture device. This worker has none, so it
@@ -265,9 +265,12 @@ pub trait Backend: Send + Sync {
     fn start(&self, record: &[u8]) -> Result<(), StartError>;
     /// Starts connecting to the paired phone at `address` (the channels open a moment later).
     fn connect(&self, address: &str);
-    /// Whether the interrupt channel to a phone is open.
+    /// Whether the current link to a phone has both HID channels open and live
+    /// ([`crate::iphone_bluetooth_link::Link::ready`]): an interrupt channel alone, or one of an
+    /// earlier link, takes bytes the phone never reads.
     fn is_connected(&self) -> bool;
-    /// Writes one report (HIDP header included) to the interrupt channel.
+    /// Writes one report (HIDP header included) to the interrupt channel; `NotConnected` unless
+    /// [`Backend::is_connected`] holds.
     fn write(&self, report: &[u8]) -> Result<(), WriteError>;
     /// Whether the started manager is still powered on (Bluetooth turned off after a start
     /// answers false, so the next start runs again and says so).

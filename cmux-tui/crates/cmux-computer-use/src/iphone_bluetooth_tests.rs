@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde_json::json;
 
 use super::*;
+use crate::iphone_bluetooth_link::{Link, NotReady, PSM_CONTROL, PSM_INTERRUPT};
 
 /// A stand-in HID device: how starts go, when the channel opens, and a log of what was written
 /// and slept.
@@ -307,4 +308,146 @@ fn only_phones_are_listened_for() {
     assert!(!may_be_phone(Some("Device1,8194")));
     assert!(!may_be_phone(Some("MacBookPro18,2")));
     assert!(!may_be_phone(Some("iPad16,3")));
+}
+
+/// A device whose readiness is [`Link`]'s, as the macOS backend's is: `dead` lists the sockets
+/// that hung up, `written` the socket each report went to.
+#[derive(Default)]
+struct Linked {
+    link: Mutex<Link<&'static str, ()>>,
+    dead: Mutex<Vec<i32>>,
+    written: Mutex<Vec<i32>>,
+}
+
+impl Linked {
+    fn ready(&self) -> Result<i32, NotReady> {
+        let dead = self.dead.lock().unwrap().clone();
+        self.link.lock().unwrap().ready(|fd| !dead.contains(&fd))
+    }
+
+    fn link(&self) -> std::sync::MutexGuard<'_, Link<&'static str, ()>> {
+        self.link.lock().unwrap()
+    }
+
+    /// A connect of `peer` whose two channels open on `control` and `interrupt`.
+    fn open(&self, peer: &'static str, control: i32, interrupt: i32) {
+        let mut link = self.link();
+        link.peer_connected(peer);
+        link.open_requested(PSM_CONTROL);
+        link.open_requested(PSM_INTERRUPT);
+        assert!(link.channel_opened(peer, PSM_CONTROL, control, ()).0);
+        assert!(link.channel_opened(peer, PSM_INTERRUPT, interrupt, ()).0);
+    }
+}
+
+impl Backend for Linked {
+    fn start(&self, _: &[u8]) -> Result<(), StartError> {
+        Ok(())
+    }
+    fn connect(&self, _: &str) {}
+    fn is_connected(&self) -> bool {
+        self.ready().is_ok()
+    }
+    fn write(&self, _: &[u8]) -> Result<(), WriteError> {
+        let fd = self.ready().map_err(|_| WriteError::NotConnected)?;
+        self.written.lock().unwrap().push(fd);
+        Ok(())
+    }
+    fn sleep(&self, _: Duration) {}
+}
+
+fn tap() -> Value {
+    json!({"op": "write", "steps": [{"report": "a10201"}, {"report": "a10200"}]})
+}
+
+#[test]
+fn a_link_with_both_channels_takes_reports_on_the_interrupt_channel() {
+    let device = Linked::default();
+    device.open("phone", 5, 6);
+    assert!(device.is_connected());
+    assert_eq!(Session::default().handle(&device, &tap()).unwrap(), json!({"written": 2}));
+    assert_eq!(device.written.lock().unwrap().clone(), vec![6, 6]);
+}
+
+/// 2026-12-17 (preview14): the control channel failed to open ("Failed to open L2CAP channel"),
+/// the interrupt channel opened, and every report answered ok while the phone showed nothing.
+#[test]
+fn write_with_no_control_channel_is_not_connected() {
+    let device = Linked::default();
+    {
+        let mut link = device.link();
+        link.peer_connected("phone");
+        link.open_requested(PSM_CONTROL);
+        link.open_requested(PSM_INTERRUPT);
+        // The failure names no channel: it is the oldest one asked for, control.
+        assert_eq!(link.channel_failed(None).0, Some(PSM_CONTROL));
+        assert!(link.channel_opened("phone", PSM_INTERRUPT, 6, ()).0);
+    }
+    assert_eq!(device.ready(), Err(NotReady::Missing(PSM_CONTROL)));
+    assert!(!device.is_connected());
+    assert_eq!(code(Session::default().handle(&device, &tap())), "bluetooth_not_connected");
+    assert!(device.written.lock().unwrap().is_empty());
+
+    // A control channel that opens on a bad socket is not open either.
+    let (taken, _) = device.link().channel_opened("phone", PSM_CONTROL, -1, ());
+    assert!(!taken);
+    assert_eq!(code(Session::default().handle(&device, &tap())), "bluetooth_not_connected");
+}
+
+/// 2026-12-17 (preview14): a link dropped without this side's disconnect callback ("not found"),
+/// the phone came back, and reports went to the earlier link's sockets.
+#[test]
+fn stale_channels_after_a_reconnect_are_not_connected() {
+    let device = Linked::default();
+    device.open("phone", 5, 6);
+    // The phone connects again: the earlier link's channels are forgotten at once.
+    device.link().peer_connected("phone");
+    assert_eq!(device.ready(), Err(NotReady::Missing(PSM_CONTROL)));
+    assert_eq!(code(Session::default().handle(&device, &tap())), "bluetooth_not_connected");
+    // Only the new link's interrupt channel opens: still not connected.
+    assert!(device.link().channel_opened("phone", PSM_INTERRUPT, 8, ()).0);
+    assert_eq!(code(Session::default().handle(&device, &tap())), "bluetooth_not_connected");
+    assert!(device.written.lock().unwrap().is_empty());
+    // Both open on the new link: reports go to the new interrupt socket, never the old one.
+    assert!(device.link().channel_opened("phone", PSM_CONTROL, 7, ()).0);
+    assert!(Session::default().handle(&device, &tap()).is_ok());
+    assert_eq!(device.written.lock().unwrap().clone(), vec![8, 8]);
+}
+
+#[test]
+fn a_disconnect_of_any_peer_or_a_dead_socket_is_not_connected() {
+    let device = Linked::default();
+    device.open("phone", 5, 6);
+    device.link().peer_disconnected();
+    assert_eq!(device.ready(), Err(NotReady::NoLink));
+
+    // A link whose drop never reached the callbacks: its socket hung up.
+    device.open("phone", 5, 6);
+    device.dead.lock().unwrap().push(6);
+    assert_eq!(device.ready(), Err(NotReady::Dead(PSM_INTERRUPT)));
+    assert_eq!(code(Session::default().handle(&device, &tap())), "bluetooth_not_connected");
+    device.dead.lock().unwrap().clear();
+    device.dead.lock().unwrap().push(5);
+    assert_eq!(device.ready(), Err(NotReady::Dead(PSM_CONTROL)));
+
+    // A channel closes: not connected until it opens again.
+    device.dead.lock().unwrap().clear();
+    assert!(device.is_connected());
+    let closed = device.link().channel_closed(|_| true);
+    assert_eq!(closed.map(|(psm, _)| psm), Some(PSM_CONTROL));
+    assert!(!device.is_connected());
+}
+
+#[test]
+fn channels_of_two_peers_are_never_one_link() {
+    let device = Linked::default();
+    device.link().peer_connected("first");
+    assert!(device.link().channel_opened("first", PSM_CONTROL, 5, ()).0);
+    // Another phone's channel starts its own link; the first phone's control is not its.
+    assert!(device.link().channel_opened("second", PSM_INTERRUPT, 6, ()).0);
+    assert_eq!(device.ready(), Err(NotReady::Missing(PSM_CONTROL)));
+    let generation = device.link().generation();
+    assert!(device.link().channel_opened("second", PSM_CONTROL, 7, ()).0);
+    assert_eq!(device.link().generation(), generation);
+    assert_eq!(device.ready(), Ok(6));
 }

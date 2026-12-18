@@ -27,14 +27,13 @@ use objc2::msg_send;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 
+use super::iphone_bluetooth_link::{describe_error, fd_alive, write_failure};
 use crate::iphone_bluetooth::{
     Backend, StartError, WriteError, authorization_gate, control_reply, may_be_phone, should_ask,
 };
+use crate::iphone_bluetooth_link::{Link, PSM_CONTROL, PSM_INTERRUPT};
 
 const CORE_BLUETOOTH: &CStr = c"/System/Library/Frameworks/CoreBluetooth.framework/CoreBluetooth";
-/// HID control and interrupt channels.
-const PSM_CONTROL: u16 = 0x11;
-const PSM_INTERRUPT: u16 = 0x13;
 /// The phone accepts the interrupt channel once the control channel is up (the HID profile's
 /// order).
 const INTERRUPT_AFTER: Duration = Duration::from_millis(200);
@@ -127,10 +126,9 @@ struct State {
     /// Every phone this side dialed or listens for, kept alive so CoreBluetooth hands it the
     /// channels the phone opens (a peer it no longer holds gets "No known channel").
     peers: Vec<Obj>,
-    control: Option<Obj>,
-    interrupt: Option<Obj>,
-    /// The interrupt channel's socket, written from the worker thread.
-    interrupt_fd: Option<i32>,
+    /// The current link and its open channels (keyed by [`peer_key`]); the interrupt channel's
+    /// socket is written from the worker thread once [`Link::ready`] says both are open.
+    link: Link<String, Obj>,
 }
 
 /// The Mac's classic Bluetooth HID device.
@@ -278,19 +276,35 @@ impl MacBluetooth {
 fn install_manager_callbacks(manager: &AnyObject, state: &Arc<Mutex<State>>, queue: Queue) {
     let on_connect = Arc::clone(state);
     let connected = RcBlock::new(move |peer: *mut AnyObject, error: *mut AnyObject| {
-        if peer.is_null() || !error.is_null() {
+        if !error.is_null() {
+            eprintln!("cmux iphone use: phone connection failed: {}", describe_error(error));
             return;
         }
         let Some(peer) = retain(peer) else { return };
-        attach(&peer.0, &on_connect);
-        open_channels(peer, queue);
+        let key = attach(&peer.0, &on_connect);
+        // Every channel of an earlier link is forgotten before this link's open.
+        let (generation, dropped) = {
+            let mut guard = lock(&on_connect);
+            let dropped = guard.link.peer_connected(key);
+            (guard.link.generation(), dropped)
+        };
+        drop(dropped);
+        eprintln!("cmux iphone use: phone connected (link {generation})");
+        open_channels(peer, queue, &on_connect, generation);
     });
     let on_disconnect = Arc::clone(state);
     let disconnected = RcBlock::new(move |_peer: *mut AnyObject, _error: *mut AnyObject| {
-        let mut guard = lock(&on_disconnect);
-        guard.interrupt = None;
-        guard.interrupt_fd = None;
-        guard.control = None;
+        // Whichever peer it names (CoreBluetooth sometimes knows none): the link is gone.
+        let (had, dropped) = {
+            let mut guard = lock(&on_disconnect);
+            let had = guard.link.has_peer();
+            (had, guard.link.peer_disconnected())
+        };
+        drop(dropped);
+        eprintln!(
+            "cmux iphone use: phone disconnected{}",
+            if had { "" } else { " (no link was open)" }
+        );
     });
     // SAFETY: both setters take a block `void (^)(CBClassicPeer *, NSError *)` and copy it.
     unsafe {
@@ -303,43 +317,62 @@ fn install_manager_callbacks(manager: &AnyObject, state: &Arc<Mutex<State>>, que
     }
 }
 
+/// How the link names a peer: its address when CoreBluetooth gives one (the same phone reached
+/// through two peer objects is one peer), else the object itself. Never logged.
+fn peer_key(peer: &AnyObject) -> String {
+    address_of(peer).unwrap_or_else(|| format!("{:p}", peer as *const AnyObject))
+}
+
 /// Watches `peer`'s L2CAP channels: control gets its transactions answered, interrupt carries the
-/// reports.
-fn attach(peer: &AnyObject, state: &Arc<Mutex<State>>) {
+/// reports. Answers the peer's [`peer_key`].
+fn attach(peer: &AnyObject, state: &Arc<Mutex<State>>) -> String {
+    let key = peer_key(peer);
     let on_open = Arc::clone(state);
+    let owner = key.clone();
     let opened = RcBlock::new(move |channel: *mut AnyObject, error: *mut AnyObject| {
-        if channel.is_null() || !error.is_null() {
+        let channel = retain(channel);
+        // SAFETY: CBL2CAPChannel's -PSM is a uint16.
+        let psm: Option<u16> =
+            channel.as_ref().map(|channel| unsafe { msg_send![&*channel.0, PSM] });
+        if !error.is_null() || channel.is_none() {
+            let (psm, dropped) = lock(&on_open).link.channel_failed(psm);
+            drop((dropped, channel));
+            let psm = psm.map_or_else(|| "unknown".to_owned(), |psm| format!("{psm:#04x}"));
+            eprintln!(
+                "cmux iphone use: HID channel psm {psm} failed to open: {}",
+                if error.is_null() { "no channel".to_owned() } else { describe_error(error) }
+            );
             return;
         }
-        let Some(channel) = retain(channel) else { return };
-        // SAFETY: CBL2CAPChannel's -PSM is a uint16 and its private -socketFD an int.
-        let (psm, fd): (u16, i32) =
-            unsafe { (msg_send![&*channel.0, PSM], msg_send![&*channel.0, socketFD]) };
-        let mut guard = lock(&on_open);
-        match psm {
-            PSM_CONTROL => {
-                answer_control(fd);
-                guard.control = Some(channel);
-            }
-            PSM_INTERRUPT => {
-                guard.interrupt_fd = Some(fd);
-                guard.interrupt = Some(channel);
-            }
-            _ => {}
+        let (Some(channel), Some(psm)) = (channel, psm) else { return };
+        // SAFETY: CBL2CAPChannel's private -socketFD is an int.
+        let fd: i32 = unsafe { msg_send![&*channel.0, socketFD] };
+        let (taken, ready, dropped) = {
+            let mut guard = lock(&on_open);
+            let (taken, dropped) = guard.link.channel_opened(owner.clone(), psm, fd, channel);
+            (taken, guard.link.ready(fd_alive).is_ok(), dropped)
+        };
+        drop(dropped);
+        if !taken {
+            eprintln!("cmux iphone use: HID channel psm {psm:#04x} opened unusable, not taken");
+            return;
         }
+        if psm == PSM_CONTROL {
+            answer_control(fd);
+        }
+        eprintln!(
+            "cmux iphone use: HID channel psm {psm:#04x} open{}",
+            if ready { "; both channels open" } else { "" }
+        );
     });
     let on_close = Arc::clone(state);
     let closed = RcBlock::new(move |channel: *mut AnyObject, _error: *mut AnyObject| {
-        let mut guard = lock(&on_close);
-        let is = |held: &Option<Obj>| {
-            held.as_ref().is_some_and(|held| std::ptr::eq(&*held.0, channel.cast_const()))
-        };
-        if is(&guard.interrupt) {
-            guard.interrupt = None;
-            guard.interrupt_fd = None;
-        }
-        if is(&guard.control) {
-            guard.control = None;
+        let closed = lock(&on_close)
+            .link
+            .channel_closed(|held| std::ptr::eq(&*held.0, channel.cast_const()));
+        if let Some((psm, held)) = closed {
+            drop(held);
+            eprintln!("cmux iphone use: HID channel psm {psm:#04x} closed");
         }
     });
     // SAFETY: both setters take a block `void (^)(CBL2CAPChannel *, NSError *)` and copy it.
@@ -352,11 +385,12 @@ fn attach(peer: &AnyObject, state: &Arc<Mutex<State>>) {
         }
     }
     let mut guard = lock(state);
-    if !guard.peers.iter().any(|held| std::ptr::eq(&*held.0, peer)) {
-        if let Some(peer) = retain((peer as *const AnyObject).cast_mut()) {
-            guard.peers.push(peer);
-        }
+    if !guard.peers.iter().any(|held| std::ptr::eq(&*held.0, peer))
+        && let Some(peer) = retain((peer as *const AnyObject).cast_mut())
+    {
+        guard.peers.push(peer);
     }
+    key
 }
 
 /// Knows every paired iPhone before it connects, so a phone that connects on its own (the person
@@ -368,13 +402,13 @@ fn attach(peer: &AnyObject, state: &Arc<Mutex<State>>) {
 /// queue; returns how many.
 fn listen_for_paired_phones(manager: &AnyObject, state: &Arc<Mutex<State>>) -> usize {
     let mut paired = Vec::new();
-    if responds(manager, objc2::sel!(retrievePairedPeersWithOptions:)) {
-        if let Some(options) = empty_dictionary() {
-            // SAFETY: -retrievePairedPeersWithOptions: takes a dictionary and answers an NSArray.
-            let list: Option<Retained<AnyObject>> =
-                unsafe { msg_send![manager, retrievePairedPeersWithOptions: &*options] };
-            paired = array_items(list.as_deref());
-        }
+    if responds(manager, objc2::sel!(retrievePairedPeersWithOptions:))
+        && let Some(options) = empty_dictionary()
+    {
+        // SAFETY: -retrievePairedPeersWithOptions: takes a dictionary and answers an NSArray.
+        let list: Option<Retained<AnyObject>> =
+            unsafe { msg_send![manager, retrievePairedPeersWithOptions: &*options] };
+        paired = array_items(list.as_deref());
     }
     if paired.is_empty() && responds(manager, objc2::sel!(sharedPairingAgent)) {
         // SAFETY: -sharedPairingAgent answers the manager's CBClassicPairingAgent (or nil), whose
@@ -395,14 +429,14 @@ fn listen_for_paired_phones(manager: &AnyObject, state: &Arc<Mutex<State>>) -> u
         }
         let Some(address) = address_of(&candidate) else { continue };
         let mut peer = candidate;
-        if responds(manager, objc2::sel!(retrievePeerWithAddress:)) {
-            if let Some(text) = ns_string(&address) {
-                // SAFETY: -retrievePeerWithAddress: takes an NSString and answers a CBClassicPeer or nil.
-                let found: Option<Retained<AnyObject>> =
-                    unsafe { msg_send![manager, retrievePeerWithAddress: &*text] };
-                if let Some(found) = found {
-                    peer = found;
-                }
+        if responds(manager, objc2::sel!(retrievePeerWithAddress:))
+            && let Some(text) = ns_string(&address)
+        {
+            // SAFETY: -retrievePeerWithAddress: takes an NSString and answers a CBClassicPeer or nil.
+            let found: Option<Retained<AnyObject>> =
+                unsafe { msg_send![manager, retrievePeerWithAddress: &*text] };
+            if let Some(found) = found {
+                peer = found;
             }
         }
         attach(&peer, state);
@@ -456,21 +490,30 @@ fn address_of(peer: &AnyObject) -> Option<String> {
     ns_text(unsafe { msg_send![peer, addressString] }).filter(|address| !address.is_empty())
 }
 
-/// Opens control, then interrupt (HID profile order). Runs on the queue.
-fn open_channels(peer: Obj, queue: Queue) {
-    open_channel(&peer.0, PSM_CONTROL);
+/// Opens control, then interrupt (HID profile order), on link `generation`; the interrupt open is
+/// skipped when another link replaced it meanwhile. Runs on the queue.
+fn open_channels(peer: Obj, queue: Queue, state: &Arc<Mutex<State>>, generation: u64) {
+    open_channel(&peer.0, PSM_CONTROL, state);
+    let state = Arc::clone(state);
     queue.after(INTERRUPT_AFTER, move || {
         // The whole `Obj` moves in (it is the Send one), not just its field.
         let peer = peer;
-        open_channel(&peer.0, PSM_INTERRUPT);
+        if lock(&state).link.generation() != generation {
+            eprintln!("cmux iphone use: link {generation} replaced before its interrupt channel");
+            return;
+        }
+        open_channel(&peer.0, PSM_INTERRUPT, &state);
     });
 }
 
-fn open_channel(peer: &AnyObject, psm: u16) {
-    if responds(peer, objc2::sel!(openL2CAPChannel:)) {
-        // SAFETY: -[CBClassicPeer openL2CAPChannel:] takes a uint16 PSM.
-        let _: () = unsafe { msg_send![peer, openL2CAPChannel: psm] };
+fn open_channel(peer: &AnyObject, psm: u16, state: &Mutex<State>) {
+    if !responds(peer, objc2::sel!(openL2CAPChannel:)) {
+        eprintln!("cmux iphone use: HID channel psm {psm:#04x} failed to open: no open call");
+        return;
     }
+    lock(state).link.open_requested(psm);
+    // SAFETY: -[CBClassicPeer openL2CAPChannel:] takes a uint16 PSM.
+    let _: () = unsafe { msg_send![peer, openL2CAPChannel: psm] };
 }
 
 /// Answers the control channel's HIDP transactions on its own thread until the channel closes.
@@ -602,18 +645,22 @@ impl Backend for MacBluetooth {
     }
 
     fn is_connected(&self) -> bool {
-        lock(&self.state).interrupt_fd.is_some()
+        lock(&self.state).link.ready(fd_alive).is_ok()
     }
 
     fn write(&self, report: &[u8]) -> Result<(), WriteError> {
-        let fd = lock(&self.state).interrupt_fd.ok_or(WriteError::NotConnected)?;
+        let ready = lock(&self.state).link.ready(fd_alive);
+        let fd = ready.map_err(|why| {
+            eprintln!("cmux iphone use: report refused: {why}");
+            WriteError::NotConnected
+        })?;
         // SAFETY: writes the report's bytes to the interrupt channel's socket, which the held
         // channel keeps open.
         let written = unsafe { libc::write(fd, report.as_ptr().cast(), report.len()) };
         if usize::try_from(written).ok() == Some(report.len()) {
             Ok(())
         } else {
-            Err(WriteError::Failed(std::io::Error::last_os_error().to_string()))
+            Err(write_failure(std::io::Error::last_os_error()))
         }
     }
 }
