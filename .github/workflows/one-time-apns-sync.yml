@@ -157,7 +157,19 @@ jobs:
             pulled[match[1]] = value
           }
           console.log(JSON.stringify({ pulledApnsKeys: Object.keys(pulled).filter((key) => key.toUpperCase().includes('APNS')) }))
-          const usable = (value) => typeof value === 'string' && value.length > 0 && !/^\*+$/.test(value) && !/^\[REDACTED\]$/i.test(value.trim())
+          const isRedacted = (value) => {
+            let candidate = String(value ?? '').trim()
+            for (let depth = 0; depth < 3; depth += 1) {
+              if (/^\*+$/.test(candidate) || /^\[REDACTED\]$/i.test(candidate)) return true
+              try {
+                const parsed = JSON.parse(candidate)
+                if (typeof parsed !== 'string' || parsed === candidate) return false
+                candidate = parsed.trim()
+              } catch { return false }
+            }
+            return false
+          }
+          const usable = (value) => typeof value === 'string' && value.length > 0 && !isRedacted(value)
           const envs = apiEnvs.map((e) => ({
             ...e,
             value: usable(detailValues.get(e.id))
