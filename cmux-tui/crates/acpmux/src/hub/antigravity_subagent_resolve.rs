@@ -245,10 +245,7 @@ fn read_child_head(
     let file = open_brain_transcript(brain_dirs, conv_id)?;
     let mut buf = Vec::new();
     file.take(CHILD_HEAD_BYTES).read_to_end(&mut buf).ok()?;
-    let slice = match buf.iter().position(|b| *b == b'\n') {
-        Some(nl) => &buf[..nl],
-        None => &buf[..],
-    };
+    let slice = buf.iter().position(|b| *b == b'\n').and_then(|nl| buf.get(..nl)).unwrap_or(&buf);
     let entry = serde_json::from_slice::<Value>(slice).ok()?;
     let raw = entry.get("content").and_then(Value::as_str)?;
     let sender = crate::antigravity_transcript::extract_message_sender(raw).map(str::to_owned);
@@ -285,8 +282,11 @@ fn match_child_conversation(
     {
         return Some(call_id.clone());
     }
-    if unlinked.len() == 1 && parent_cid.is_some() && sender.as_deref() == parent_cid {
-        return Some(unlinked[0].0.clone());
+    if let [(call_id, _, _)] = unlinked
+        && parent_cid.is_some()
+        && sender.as_deref() == parent_cid
+    {
+        return Some(call_id.clone());
     }
     None
 }
@@ -432,9 +432,11 @@ pub(super) fn discover_unlinked_from_parent_transcript(
     }
 
     // Pass 3: if exactly one unbound candidate and one unlinked spawn remain, pair them.
-    if still_unmatched.len() == 1 && remaining_calls.len() == 1 {
-        let (cid, _) = still_unmatched.remove(0);
-        let (call_id, _, _) = remaining_calls.remove(0);
+    if still_unmatched.len() == 1
+        && remaining_calls.len() == 1
+        && let (Some((cid, _)), Some((call_id, _, _))) =
+            (still_unmatched.pop(), remaining_calls.pop())
+    {
         matched.push((call_id, cid));
     }
 
