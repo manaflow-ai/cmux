@@ -603,16 +603,8 @@ impl Hub {
         let family = crate::config::derive_family(name, profile);
         let probed_family = family.clone();
         let walks = efforts::probe_walks(name, profile);
-        let mut env = profile.env.clone();
-        let places = matches!(probed_family.as_str(), "antigravity" | "openrouter")
-            .then_some(crate::routes::places(&*self.config.read().await));
-        let probe_places = places.clone();
+        let env = profile.env.clone();
         let (binary, auth, owed, signed_in_on_file) = tokio::task::spawn_blocking(move || {
-            if family == "antigravity"
-                && let Some((dir, state)) = &probe_places
-            {
-                early_options::apply_antigravity_route_env(dir.as_deref(), state, &mut env);
-            }
             let binary = program.as_deref().and_then(crate::live_models::CacheKey::of);
             let auth = crate::harness_health::agent_files::auth_fingerprint(&family, &env);
             let owed = efforts::setup_owed_refusal(&family, program.as_deref(), &env);
@@ -625,16 +617,11 @@ impl Hub {
         if let Some(refusal) = owed {
             anyhow::bail!(refusal);
         }
-        if let Some((dir, state)) = places {
+        if probed_family == "openrouter" && !resolved.env.contains_key("OPENROUTER_API_KEY") {
+            let (dir, state) = crate::routes::places(&*self.config.read().await);
             let mut probe_env = resolved.env.clone();
-            let family = probed_family.clone();
             if let Ok(updated) = tokio::task::spawn_blocking(move || {
-                early_options::apply_probe_route_env(
-                    &family,
-                    dir.as_deref(),
-                    &state,
-                    &mut probe_env,
-                );
+                early_options::apply_openrouter_route_env(dir.as_deref(), &state, &mut probe_env);
                 probe_env
             })
             .await
@@ -676,11 +663,6 @@ impl Hub {
                 efforts::no_provider_refusal(&probed_family, &res, signed_in_on_file)
             {
                 anyhow::bail!(refusal);
-            }
-            if let Some(retryable) =
-                efforts::antigravity_empty_retryable(&probed_family, &res, signed_in_on_file)
-            {
-                anyhow::bail!(retryable);
             }
             // MDM forces full access off (#23322, review 32): a session that came up in it (its
             // mode or a config option, a profile that pins nothing included) keeps nothing. Read
@@ -804,11 +786,9 @@ impl Hub {
     /// ACP harnesses whose executable binary or auth files changed on disk since their model list
     /// was probed, each list marked stale while still served and claimed once per new state.
     pub(super) async fn changed_acp_fingerprints(&self) -> std::collections::BTreeSet<String> {
-        let (routes_dir, routes_state, recorded): (_, _, Vec<_>) = {
+        let recorded: Vec<_> = {
             let cfg = self.config.read().await;
-            let (routes_dir, routes_state) = crate::routes::places(&cfg);
-            let recorded = cfg
-                .harnesses
+            cfg.harnesses
                 .iter()
                 .filter(|(name, p)| {
                     p.kind == crate::config::HarnessKind::Acp
@@ -839,8 +819,7 @@ impl Hub {
                         profile.env.clone(),
                     ))
                 })
-                .collect();
-            (routes_dir, routes_state, recorded)
+                .collect()
         };
         if recorded.is_empty() {
             return Default::default();
@@ -851,12 +830,8 @@ impl Hub {
                 .map(|(harness, read_binary, read_auth, program, family, env)| {
                     let current_binary =
                         program.as_deref().and_then(crate::live_models::CacheKey::of);
-                    let current_auth = early_options::probe_auth_fingerprint(
-                        &family,
-                        routes_dir.as_deref(),
-                        &routes_state,
-                        &env,
-                    );
+                    let current_auth =
+                        crate::harness_health::agent_files::auth_fingerprint(&family, &env);
                     (harness, read_binary, current_binary, read_auth, current_auth)
                 })
                 .collect::<Vec<_>>()

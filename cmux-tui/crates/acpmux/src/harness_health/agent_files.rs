@@ -108,13 +108,11 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
         env.get(key).filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or(fallback)
     };
     match family {
-        "antigravity" => {
-            let folder = dir("GEMINI_HOME", home.join(".gemini"));
-            vec![
-                folder.join("antigravity-acp/acp_token.json"),
-                folder.join("antigravity-cli/antigravity-oauth-token"),
-            ]
-        }
+        "antigravity" => vec![
+            dir("GEMINI_HOME", home.join(".gemini")).join("antigravity-acp/acp_token.json"),
+            dir("GEMINI_HOME", home.join(".gemini"))
+                .join("antigravity-cli/antigravity-oauth-token"),
+        ],
         "gemini" => {
             let folder = dir("GEMINI_CLI_HOME", home).join(".gemini");
             vec![
@@ -599,10 +597,10 @@ pub(crate) fn file_auth(
                 ))
             }),
         "antigravity" => set(&["GEMINI_API_KEY"]).or_else(|| {
-            let gemini_dir = dir("GEMINI_HOME", home.join(".gemini"));
             [
-                gemini_dir.join("antigravity-acp/acp_token.json"),
-                gemini_dir.join("antigravity-cli/antigravity-oauth-token"),
+                dir("GEMINI_HOME", home.join(".gemini")).join("antigravity-acp/acp_token.json"),
+                dir("GEMINI_HOME", home.join(".gemini"))
+                    .join("antigravity-cli/antigravity-oauth-token"),
             ]
             .into_iter()
             .find(|file| non_empty(file))

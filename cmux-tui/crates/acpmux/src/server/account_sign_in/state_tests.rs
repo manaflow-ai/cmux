@@ -104,7 +104,6 @@ fn families_follow_the_readiness_order_then_the_rows() {
 fn own_logins_have_their_ids() {
     assert_eq!(own_login_id("codex"), crate::routes::CODEX_LOGIN_ROUTE_ID);
     assert_eq!(own_login_id("claude"), "claude-login");
-    assert_eq!(own_login_id("antigravity"), "antigravity-login");
     assert_eq!(own_login_id("opencode"), "opencode");
 }
 
@@ -127,11 +126,9 @@ fn a_model_the_account_does_not_list_is_unavailable_for_it() {
 #[test]
 fn an_own_login_puts_the_chat_back_on_its_default_route() {
     assert_eq!(route_of_account("claude-login"), None);
-    assert_eq!(route_of_account("antigravity-login"), None);
     assert_eq!(route_of_account(crate::routes::CODEX_LOGIN_ROUTE_ID), None);
     assert_eq!(route_of_account("opencode"), None);
     assert_eq!(route_of_account("claude-2"), Some("claude-2".into()));
-    assert_eq!(route_of_account("antigravity-2"), Some("antigravity-2".into()));
 }
 
 #[test]

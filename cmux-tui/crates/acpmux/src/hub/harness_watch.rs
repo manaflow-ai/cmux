@@ -263,7 +263,6 @@ impl Hub {
             let builtin = match family.as_str() {
                 "codex" => crate::routes::CODEX_LOGIN_ROUTE_ID,
                 "claude" => crate::account_lifecycle::CLAUDE_LOGIN_ID,
-                "antigravity" => crate::account_lifecycle::ANTIGRAVITY_LOGIN_ID,
                 _ => return,
             };
             let route = match hub.session_auth(Some(&session), None, false).await {

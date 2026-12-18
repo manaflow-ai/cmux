@@ -256,15 +256,15 @@ fn login_files(
             vec![(dir.join("auth.json"), Reader::GrokAuth)]
         }
         "antigravity" => {
-            // `agy` keeps its login under `GEMINI_HOME` (`--gemini-dir`) or `~/.gemini`
-            // (`agent_login.rs` `signed_in_at`).
+            // `agy` keeps its login under `GEMINI_HOME` or `~/.gemini` (`agent_login.rs`
+            // `signed_in_at`); its CLI token stays under `~/.gemini` whatever `GEMINI_HOME` says.
             let dir = env("GEMINI_HOME")
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home.join(".gemini"));
             vec![
                 (dir.join("antigravity-acp/acp_token.json"), Reader::Stat),
-                (dir.join("antigravity-cli/antigravity-oauth-token"), Reader::Stat),
+                (home.join(".gemini/antigravity-cli/antigravity-oauth-token"), Reader::Stat),
                 (dir.join(".env"), Reader::Stat),
             ]
         }

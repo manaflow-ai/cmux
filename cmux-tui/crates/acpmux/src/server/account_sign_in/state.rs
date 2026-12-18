@@ -207,12 +207,12 @@ pub fn provider(
 }
 
 /// The id of `family`'s own login (an account with no route): Codex's built-in route, Claude's
-/// and Antigravity's listed logins, else the family (a one-login agent).
+/// listed login, else the family (a one-login agent).
 pub fn own_login_id(family: &str) -> String {
     match family {
         "codex" => crate::routes::CODEX_LOGIN_ROUTE_ID.to_owned(),
         "claude" => life::CLAUDE_LOGIN_ID.to_owned(),
-        "antigravity" => life::ANTIGRAVITY_LOGIN_ID.to_owned(),
+        "antigravity" => super::super::accounts::AGY_LOGIN.to_owned(),
         other => other.to_owned(),
     }
 }
@@ -220,6 +220,7 @@ pub fn own_login_id(family: &str) -> String {
 /// The display name of a one-login agent's row.
 fn own_name(agent: Agent) -> &'static str {
     match agent {
+        Agent::Antigravity => "Antigravity (Google)",
         Agent::OpenCode => "OpenCode",
         _ => agent.name(),
     }
@@ -415,8 +416,11 @@ pub(super) async fn models(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
 /// The route `account` binds a chat to: none for its family's own login (the chat goes back to
 /// its default), else the account's own id (a route).
 pub fn route_of_account(account: &str) -> Option<String> {
-    let own =
-        [crate::routes::CODEX_LOGIN_ROUTE_ID, life::CLAUDE_LOGIN_ID, life::ANTIGRAVITY_LOGIN_ID];
+    let own = [
+        crate::routes::CODEX_LOGIN_ROUTE_ID,
+        life::CLAUDE_LOGIN_ID,
+        super::super::accounts::AGY_LOGIN,
+    ];
     (!own.contains(&account) && !READINESS_FAMILIES.iter().any(|(f, _)| *f == account))
         .then(|| account.to_owned())
 }
