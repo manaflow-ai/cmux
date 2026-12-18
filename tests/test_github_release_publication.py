@@ -728,7 +728,11 @@ class FakeReleases:
             self.table.pop(release_id)
             return None
         if method == "PATCH":
-            self.table[release_id].update(json.loads(body))
+            payload = json.loads(body)
+            was_draft = bool(self.table[release_id].get("draft"))
+            self.table[release_id].update(payload)
+            if was_draft and "tag_name" not in payload:
+                self.table[release_id]["tag_name"] = "untagged-deadbeef"
         return dict(self.table[release_id])
 
 
@@ -972,10 +976,32 @@ class AdoptTests(unittest.TestCase):
     def test_a_draft_already_on_the_tag_skips_the_tag_move(self):
         client = self.client()
         client.table[1]["tag_name"] = "v1.2.3"
-        self.adopt(client)
+        self.adopt(client, generate_notes=False)
         self.assertFalse(client.table[1]["draft"])
-        tag_moves = [body for method, _, body in client.calls if method == "PATCH" and "tag_name" in body]
+        self.assertEqual(client.table[1]["tag_name"], "v1.2.3")
+        tag_moves = [body for method, _, body in client.calls if method == "PATCH" and body == {"tag_name": "v1.2.3"}]
         self.assertEqual(tag_moves, [])
+
+    def test_a_draft_already_on_the_tag_with_notes_restores_tag_after_delete(self):
+        client = self.client()
+        client.table[1]["tag_name"] = "v1.2.3"
+        self.adopt(client, generate_notes=True)
+        self.assertFalse(client.table[1]["draft"])
+        self.assertEqual(client.table[1]["tag_name"], "v1.2.3")
+        self.assertEqual(client.table[1]["body"], "notes")
+        writes = [(method, path) for method, path, body in client.calls
+                  if method == "DELETE" or (method == "PATCH" and "tag_name" in body)]
+        # The empty release is deleted before any PATCH claims tag_name.
+        self.assertEqual(writes[:2], [("DELETE", "/2"), ("PATCH", "/1")])
+
+    def test_adopt_without_duplicates_preserves_tag_when_writing_notes(self):
+        draft = {"id": 1, "tag_name": "v1.2.3", "name": "v1.2.3", "draft": True, "prerelease": True}
+        client = FakeReleases([draft], {1: self.NAMES})
+        self.adopt(client, generate_notes=True)
+        self.assertFalse(client.table[1]["draft"])
+        self.assertEqual(client.table[1]["tag_name"], "v1.2.3")
+        patches = [body for method, _, body in client.calls if method == "PATCH"]
+        self.assertTrue(all(body.get("tag_name") == "v1.2.3" for body in patches))
 
     def test_without_a_notes_flag_the_deleted_release_s_notes_are_kept(self):
         client = self.client()
@@ -1022,6 +1048,63 @@ class AdoptTests(unittest.TestCase):
         client_from_env.assert_not_called()
 
 
+
+
+class PublishDraftTagTests(unittest.TestCase):
+    """Draft PATCHes must always include tag_name so GitHub never resets the release to untagged-<hash>."""
+
+    NAMES = ["cmux-macos.dmg", "appcast.xml"]
+
+    def make_client(self, *, prerelease=True):
+        draft = {"id": 485186225, "tag_name": "v2.0.0", "name": "v2.0.0", "draft": True, "prerelease": prerelease}
+        return FakeReleases([draft], {485186225: self.NAMES})
+
+    def publish_args(self, **overrides):
+        defaults = dict(
+            tag="v2.0.0", release_id=485186225, expect_asset=list(self.NAMES), expect_count=2,
+            name=None, target_commitish=None, body_file=None, generate_notes=False,
+            prerelease="false", make_latest="true",
+        )
+        defaults.update(overrides)
+        return finalize.argparse.Namespace(**defaults)
+
+    def test_publish_draft_with_prerelease_patch_preserves_tag_name(self):
+        client = self.make_client(prerelease=True)
+        with patch.object(finalize.publisher, "backoff"):
+            finalize.publish(client, self.publish_args(prerelease="false", make_latest="true"))
+        patches = [body for method, _, body in client.calls if method == "PATCH"]
+        self.assertEqual(patches, [
+            {"tag_name": "v2.0.0", "prerelease": False},
+            {"tag_name": "v2.0.0", "draft": False, "make_latest": "true"},
+        ])
+        published = client.table[485186225]
+        self.assertEqual(published["tag_name"], "v2.0.0")
+        self.assertFalse(published["draft"])
+        self.assertFalse(published["prerelease"])
+
+    def test_publish_draft_without_metadata_fields_still_sends_tag_name(self):
+        client = self.make_client(prerelease=False)
+        with patch.object(finalize.publisher, "backoff"):
+            finalize.publish(client, self.publish_args(prerelease=None, make_latest="false"))
+        patches = [body for method, _, body in client.calls if method == "PATCH"]
+        self.assertEqual(patches, [
+            {"tag_name": "v2.0.0", "draft": False, "make_latest": "false"},
+        ])
+        self.assertEqual(client.table[485186225]["tag_name"], "v2.0.0")
+        self.assertFalse(client.table[485186225]["draft"])
+
+    def test_publish_draft_with_metadata_and_generated_notes_sends_tag_name_on_every_patch(self):
+        client = self.make_client(prerelease=True)
+        with patch.object(finalize.publisher, "backoff"):
+            finalize.publish(client, self.publish_args(
+                name="v2.0.0", target_commitish="abc123", generate_notes=True,
+                prerelease="false", make_latest="false",
+            ))
+        patches = [body for method, _, body in client.calls if method == "PATCH"]
+        self.assertEqual(len(patches), 2)
+        self.assertTrue(all(body.get("tag_name") == "v2.0.0" for body in patches))
+        self.assertEqual(client.table[485186225]["tag_name"], "v2.0.0")
+        self.assertEqual(client.table[485186225]["body"], "notes")
 
 if __name__ == "__main__":
     unittest.main()

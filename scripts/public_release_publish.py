@@ -293,21 +293,32 @@ def compose(records):
     return {name: data.encode() for name, data in zip(feeds.NAMES, (arm, intel, legacy))}
 
 
-def target(client, c, read):
+def pinned_release(client, c, read):
     release = finalizer.release(client, int(c["draft"]))
     finalizer.check_release(release, int(c["draft"]), c["tag"])
     require(release["target_commitish"] == c["source"], "different draft source")
     # Only an already authorized tag may be finalized. Never create or move one.
     require(read("commits/refs/tags/" + c["tag"])["sha"] == c["source"], "different tag target")
+    return release
+
+
+def latest_identity(read):
     latest = read("releases/latest")
+    return latest["id"], latest["tag_name"]
+
+
+def target(client, c, read):
+    release = pinned_release(client, c, read)
+    latest_id, latest_tag = latest_identity(read)
     if not release["draft"]:
-        require(latest["id"] == release["id"] and not release["prerelease"], "release is no longer latest")
+        require((latest_id, latest_tag) == (release["id"], c["tag"]) and not release["prerelease"],
+                "release is no longer latest")
     else:
         def version(tag):
             return tuple(map(int, tag[1:].split(".")))
-        require(re.fullmatch(r"v[0-9]+(?:\.[0-9]+){2,3}", latest["tag_name"])
-                and version(c["tag"]) > version(latest["tag_name"]), "release downgrade")
-    return release
+        require(re.fullmatch(r"v[0-9]+(?:\.[0-9]+){2,3}", latest_tag)
+                and version(c["tag"]) > version(latest_tag), "release downgrade")
+    return release, (latest_id, latest_tag)
 
 
 def missing_assets(existing, wanted):
@@ -345,7 +356,7 @@ def run(env, c, client, write, read=get):
         for name, xml in data.items():
             (folder / name).write_bytes(xml)
             assets[name] = dict(size=len(xml), digest="sha256:" + hashlib.sha256(xml).hexdigest())
-        release = target(client, c, read)
+        release, previous_latest = target(client, c, read)
         rid, draft = release["id"], release["draft"]
         ready = max(r["verified_at"] for r in records.values())
         missing = missing_assets(client.assets(rid), assets)
@@ -371,19 +382,35 @@ def run(env, c, client, write, read=get):
                     require(publisher.Asset.read(folder/name).digest == assets[name]["digest"], "bad member digest")
         loaded = time.monotonic()
         for name in sorted(missing, key=lambda n: (n in data, n)):
-            require(target(client, c, read)["draft"], "draft already published")
+            current, latest = target(client, c, read)
+            require(current["draft"], "draft already published")
+            require(latest == previous_latest, "latest changed while staging")
             client.upload(rid, publisher.Asset.read(folder/name))
         staged = time.monotonic()
         feeds.preflight(data, c["previous"], c["tag"], c["build"])
-        require(target(client, c, read)["draft"] is draft, "release state changed")
+        current, latest = target(client, c, read)
+        require(current["draft"] is draft, "release state changed")
+        require(latest == previous_latest, "latest changed while staging")
         require(not missing_assets(client.assets(rid), assets), "incomplete draft")
         if draft:
+            # Publishing defaults to Latest. Keep the previous release advertised until
+            # the public tag and its DMGs resolve, even if GitHub detaches the draft.
             args = argparse.Namespace(release_id=rid, tag=c["tag"], expect_count=len(assets), expect_asset=list(assets),
                                       name=None, target_commitish=None, body_file=None, generate_notes=False,
-                                      prerelease="false", make_latest="true")
+                                      prerelease="false", make_latest="false")
             finalizer.publish(client, args)
+            feeds.verify_downloads(data, c["tag"], c["build"])
+            feeds.preflight(data, c["previous"], c["tag"], c["build"])
+            require(not missing_assets(client.assets(rid), assets), "published assets changed")
+            published = pinned_release(client, c, read)
+            require(not published["draft"] and not published["prerelease"], "release state changed")
+            require(latest_identity(read) == previous_latest, "latest changed during publication")
+            finalizer.patch(client, rid, {"tag_name": c["tag"], "make_latest": "true"})
+        # Check again after the Latest PATCH, including when resuming after a lost response.
+        finalizer.verify_published_tag(client, rid, c["tag"], "false")
         finalized = time.monotonic()
-        require(not target(client, c, read)["draft"], "draft still private")
+        current, _ = target(client, c, read)
+        require(not current["draft"], "draft still private")
         require(not missing_assets(client.assets(rid), assets), "published assets changed")
         times.update(feeds.publish(data, c["previous"], c["tag"], c["build"]))
         times.update(fallback_download_seconds=loaded-checked, upload_seconds=staged-loaded,
