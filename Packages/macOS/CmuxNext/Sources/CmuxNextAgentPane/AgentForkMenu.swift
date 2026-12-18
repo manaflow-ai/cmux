@@ -2,8 +2,8 @@ import AppKit
 import CmuxNextActions
 
 /// Destination choices are secondary to the one-step Fork action on every surface.
-@MainActor enum AgentForkMenu {
-    static var title: String {
+@MainActor public enum AgentForkMenu {
+    public static var title: String {
         ActionCatalog.all.first { $0.id == "palette.forkAgentConversationTo" }?.title ?? ""
     }
 
@@ -15,7 +15,7 @@ import CmuxNextActions
         [.right, .left, .up, .down], [.columnRight, .columnLeft, .row], [.tab, .workspace, .window],
     ]
 
-    static func menu(perform: @escaping (AgentForkDestination) -> Void) -> NSMenu {
+    public static func menu(perform: @escaping (AgentForkDestination) -> Void) -> NSMenu {
         let menu = NSMenu(title: title)
         for group in groups {
             if menu.numberOfItems > 0 { menu.addItem(.separator()) }
@@ -30,7 +30,7 @@ import CmuxNextActions
         return menu
     }
 
-    static func item(perform: @escaping (AgentForkDestination) -> Void) -> NSMenuItem {
+    public static func item(perform: @escaping (AgentForkDestination) -> Void) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.image = AgentPaneContextMenu.icon("arrow.branch")
         item.submenu = menu(perform: perform)
