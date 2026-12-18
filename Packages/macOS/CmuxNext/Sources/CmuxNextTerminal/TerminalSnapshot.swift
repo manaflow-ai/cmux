@@ -43,7 +43,8 @@ struct SendableSurface: @unchecked Sendable {
     let surface: IOSurface
 }
 
-public enum TerminalSnapshotRenderer {
+public struct TerminalSnapshotRenderer {
+    public init() {}
     static nonisolated(unsafe) let context = CIContext(options: [.cacheIntermediates: false, .name: "cmux-next.terminal.snapshot"])
     private nonisolated static let maxCoverSide: CGFloat = 960
 

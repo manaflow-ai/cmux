@@ -2,7 +2,8 @@ public import CoreGraphics
 import WebKit
 
 /// Fast Retina hover-card thumbnails for WebKit tabs (mirrors `CEFThumbnail` so `WebKitTab` does not grow).
-public enum WebKitThumbnail {
+public struct WebKitThumbnail {
+    public init() {}
     /// Target `WKSnapshotConfiguration.snapshotWidth` (in points) so WebKit GPU-scales directly to Retina
     /// thumbnail width (`maxPixelWidth` physical pixels) instead of transferring a full-viewport bitmap across XPC.
     public nonisolated static func snapshotWidth(
