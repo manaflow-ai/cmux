@@ -10,6 +10,7 @@ use crate::daemon_env;
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Stdio};
@@ -184,8 +185,8 @@ fn a_take_over_refuses_no_connect_and_drops_no_request() {
         assert!(gone.is_some_and(|s| s.success()), "round {round}: old daemon: {gone:?}");
         // Chief checks the kernel's peer PID on a fresh connection before it sends any
         // request. A status reply from the new process alone cannot prove it can reconnect.
-        let peer = UnixStream::connect(&socket)
-            .and_then(|s| cmux_link::caller::peer_pid(std::os::fd::AsRawFd::as_raw_fd(&s)));
+        let peer =
+            UnixStream::connect(&socket).and_then(|s| cmux_link::caller::peer_pid(s.as_raw_fd()));
         peers.push((next.id(), peer));
         current = next;
     }

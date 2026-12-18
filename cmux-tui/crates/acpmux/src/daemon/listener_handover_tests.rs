@@ -1,5 +1,59 @@
 use super::*;
 
+#[tokio::test]
+async fn fresh_dials_never_go_to_a_retained_copy_and_the_old_queue_is_served() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = cmux_unix_socket::short_test_dir("lhn");
+    let path = dir.path().join("acpmux.sock");
+    let retained = UnixListener::bind(&path).unwrap();
+    let handed = retained.try_clone().unwrap();
+    let mut queued = UnixStream::connect(&path).unwrap();
+    std::io::Write::write_all(&mut queued, b"Q").unwrap();
+    let (new, pending) = activate(&path, None, Some(handed)).await.unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    let mut fresh = UnixStream::connect(&path).unwrap();
+    std::io::Write::write_all(&mut fresh, b"F").unwrap();
+    let mut drained = Vec::new();
+    drain(pending.unwrap(), |s| drained.push(s));
+    assert_eq!(drained.len(), 1);
+    assert_eq!(retained.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    let mut byte = [0u8];
+    let mut old = drained.pop().unwrap().into_std().unwrap();
+    std::io::Read::read_exact(&mut old, &mut byte).unwrap();
+    assert_eq!(&byte, b"Q");
+    let (mut current, _) = new.into_std().unwrap().accept().unwrap();
+    std::io::Read::read_exact(&mut current, &mut byte).unwrap();
+    assert_eq!(&byte, b"F");
+}
+
+#[tokio::test]
+async fn a_path_too_long_to_stage_never_loses_the_handed_listener() {
+    let dir = cmux_unix_socket::short_test_dir("lhp");
+    let padding = cmux_unix_socket::MAX_PATH_BYTES - dir.path().as_os_str().len() - 3;
+    let parent = dir.path().join("x".repeat(padding));
+    std::fs::create_dir(&parent).unwrap();
+    let path = parent.join("s");
+    let handed = UnixListener::bind(&path).unwrap();
+    let _queued = UnixStream::connect(&path).unwrap();
+    let (listener, pending) = activate(&path, None, Some(handed)).await.unwrap();
+    assert!(pending.is_none());
+    let _fresh = UnixStream::connect(&path).unwrap();
+    let listener = listener.into_std().unwrap();
+    listener.accept().unwrap();
+    listener.accept().unwrap();
+}
+
+#[tokio::test]
+async fn a_replaced_socket_path_is_never_overwritten_by_a_handover() {
+    let dir = cmux_unix_socket::short_test_dir("lhg");
+    let path = dir.path().join("acpmux.sock");
+    let handed = UnixListener::bind(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, b"new file").unwrap();
+    assert!(activate(&path, None, Some(handed)).await.is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"new file");
+}
+
 /// One process stands in for both daemons: the listeners it offers come back through the side
 /// socket as the same sockets (a connect to the original path is accepted by the copy).
 #[test]
