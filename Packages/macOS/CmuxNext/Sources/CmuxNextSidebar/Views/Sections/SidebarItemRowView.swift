@@ -78,6 +78,8 @@ class SidebarItemRowView: NSView {
     /// What ``icon`` shows now: a layout that would make the same glyph keeps the image it has (REOPEN-F7: a new image
     /// on every pass laid the icon view out and drew it again).
     private var shownGlyph: ShownGlyph?
+    /// New Agent Chat's drawn fan, kept until its agents or size change (`agentTrioGlyph`).
+    var agentTrioImage: (key: AgentTrioGlyphKey, image: NSImage)?
 
     private struct ShownGlyph: Equatable {
         let key: String
@@ -420,6 +422,10 @@ class SidebarItemRowView: NSView {
             icon.image = image
             shownGlyph = nil
             icon.frame = frame
+        } else if style == .builtIn, !isRailButton, let (image, frame) = agentTrioGlyph(column: iconFrame) {
+            icon.image = image
+            shownGlyph = nil
+            icon.frame = frame
         } else {
             showGlyph(side: glyphSide)
             // A bare glyph beside a title (Home, the band's rows, a pinned workspace's own icon after its pin) centers its
@@ -454,10 +460,13 @@ class SidebarItemRowView: NSView {
         }
         badge.frame = NSRect(x: badgeX, y: (b.height - badgeHeight) / 2, width: badgeWidth, height: badgeHeight)
         let th = ceil(title.intrinsicContentSize.height)
-        let textX = (style == .chip ? iconFrame.maxX + Metrics.space2
+        let columnTextX = (style == .chip ? iconFrame.maxX + Metrics.space2
             // `slotted`: a text-only row keeps the empty icon slot; a pinned one has its pin there already.
             : inner.text(hasLeadingMark: !bare || showsSwatchDot || (SidebarStyle.textOnlyKeepsIconSlot && !showsPin)))
             - SidebarStyle.labelCellPadding
+        // New Agent Chat's fan is wider than the icon column: its title starts one gap after it.
+        let textX = info.agentTrio != nil && style == .builtIn && icon.frame.width > 0
+            ? max(columnTextX, icon.frame.maxX + Metrics.space2 - SidebarStyle.labelCellPadding) : columnTextX
         // Beside a bare glyph (Home's house, a band row's or a pin's), the title drops 0.04 em: the capitals center on the
         // row, so a word that is mostly lowercase read higher than the glyph, whose mass sits low (Lucas 2026-11-13:
         // "Home is still a bit too high up" at Spacious). On the pixel grid; a flipped view, so down is +y.

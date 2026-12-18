@@ -50,15 +50,19 @@ public nonisolated struct KeptChatFaces: Equatable, Sendable {
     public var faces: [Face]
     /// The icon of each harness the kept chats run.
     public var harnessIcons: [String: HarnessIconSpec]
+    /// The New Agent Chat buttons' harnesses (``HarnessIcons/newChatTrio``), drawn before acpmux's first reply.
+    public var newChatTrio: [String]?
 
-    public init(localHost: String? = nil, mirroredHosts: [String] = [], faces: [Face] = [], harnessIcons: [String: HarnessIconSpec] = [:]) {
+    public init(localHost: String? = nil, mirroredHosts: [String] = [], faces: [Face] = [], harnessIcons: [String: HarnessIconSpec] = [:],
+                newChatTrio: [String]? = nil) {
         self.localHost = localHost
         self.mirroredHosts = mirroredHosts
         self.faces = faces
         self.harnessIcons = harnessIcons
+        self.newChatTrio = newChatTrio
     }
 
-    public var isEmpty: Bool { faces.isEmpty && harnessIcons.isEmpty }
+    public var isEmpty: Bool { faces.isEmpty && harnessIcons.isEmpty && newChatTrio == nil }
 
     // MARK: JSON
 
@@ -80,6 +84,7 @@ public nonisolated struct KeptChatFaces: Equatable, Sendable {
             return row
         }
         object["harnessIcons"] = harnessIcons.mapValues(\.json)
+        if let newChatTrio { object["newChatTrio"] = newChatTrio }
         return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
 
@@ -102,6 +107,7 @@ public nonisolated struct KeptChatFaces: Equatable, Sendable {
             return face.isBlank ? nil : face
         }
         harnessIcons = (object["harnessIcons"] as? [String: Any] ?? [:]).compactMapValues { HarnessIconSpec(json: $0) }
+        newChatTrio = (object["newChatTrio"] as? [Any]).map { $0.prefix(3).compactMap { $0 as? String } }
     }
 }
 
@@ -120,12 +126,14 @@ extension AgentTurnStateStore {
         }
         var kept: [String: HarnessIconSpec] = [:]
         var bytes = 0
-        for harness in harnesses.sorted() {
+        // The New Agent Chat buttons' harnesses keep their icons too: a custom one draws in the first frame.
+        for harness in harnesses.union(icons.newChatTrio ?? []).sorted() {
             guard let spec = icons.specs[harness], bytes + spec.keptBytes <= KeptChatFaces.maximumIconBytes else { continue }
             bytes += spec.keptBytes
             kept[harness] = spec
         }
-        return KeptChatFaces(localHost: localHost, mirroredHosts: mirroredHosts.sorted(), faces: faces, harnessIcons: kept)
+        return KeptChatFaces(localHost: localHost, mirroredHosts: mirroredHosts.sorted(), faces: faces, harnessIcons: kept,
+                             newChatTrio: icons.newChatTrio)
     }
 
     /// Lays the last launch's faces in before the watch's first page: each chat with no record yet reads its

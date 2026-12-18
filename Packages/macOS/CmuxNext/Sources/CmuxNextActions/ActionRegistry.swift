@@ -230,6 +230,9 @@ public final class ActionRegistry {
     /// rows (``rowIcon(_:)``) then draw the glyph the palette and hand-built menus draw (Leo 2026-11-09, of the fork:
     /// "and this fork symbol is so bad"). The App passes `NSImage.packOverride`; this core target cannot read the pack.
     @ObservationIgnored public var symbolOverride: (@MainActor (String, CGFloat) -> NSImage?)?
+    /// One action's own drawing for its catalog rows at a point size, over its symbol, or nil to draw the symbol: New
+    /// Agent Chat draws the person's most used agents (`AgentTrio`). The App passes it; this core target cannot read them.
+    @ObservationIgnored public var actionIconOverride: (@MainActor (ActionID, CGFloat) -> NSImage?)?
     /// A warm is queued and has not run yet: further changes need no second one.
     @ObservationIgnored private var bindingTableWarmQueued = false
 

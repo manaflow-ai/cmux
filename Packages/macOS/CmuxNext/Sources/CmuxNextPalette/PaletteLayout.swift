@@ -178,6 +178,9 @@ enum PaletteLayout {
     static var trailingInset: CGFloat { gutter }
     /// The icon column and a row's icon tile: 22 pt.
     static var iconBox: CGFloat { length(Spec.slot) }
+    /// The middle coin of New Agent Chat's agent fan (`AgentTrio`): its fan is about 28 pt wide, centered on the 22 pt
+    /// icon column, within the gutter and the gap to the text.
+    static var agentTrioCoin: CGFloat { length(13) }
     /// The icon column to the text, and between a row's items: 12 pt.
     static var iconGap: CGFloat { length(Spec.gap) }
     /// The icon tile's inset inside its row highlight: the smaller of its horizontal and vertical gaps.

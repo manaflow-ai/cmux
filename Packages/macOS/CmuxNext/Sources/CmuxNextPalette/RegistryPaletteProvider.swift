@@ -347,6 +347,9 @@ public final class RegistryPaletteProvider: PaletteProvider {
             item.toggleBase = (registry.action(for: actionID)?.paletteTitle?() ?? descriptor.title, descriptor.symbol)
         }
         item.actionRefs = [PaletteActionRef(actionID, isDestructive: descriptor.isDestructive)]
+        if let override = registry.actionIconOverride, override(actionID, PaletteLayout.agentTrioCoin) != nil {
+            item.drawnIcon = { [weak registry] in registry?.actionIconOverride?(actionID, PaletteLayout.agentTrioCoin) }
+        }
         item.ball = PaletteGroupColor.ball(forAction: actionID)
         item.suggestedRank = descriptor.paletteSuggestionRank
         item.aliases = ActionDescriptor.paletteAliases[actionID] ?? []

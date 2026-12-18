@@ -23,6 +23,11 @@ extension HomeNativeTranscriptView {
         firstRun.setShortcuts(terminal: terminal, agent: agent, switching: switching)
     }
 
+    /// The agents Start an Agent draws fanned in place of its glyph (`AgentTrio`, most used first); nil draws its glyph.
+    public func setFirstRunAgentTrio(_ agents: [String]?) {
+        firstRun.agent.agentTrio = agents
+    }
+
     /// Shows the Chief's first-open message above the first-run panel's hero: the welcome or a new
     /// Chief's focus question, as ``ChiefIntroStore`` picks it; the bubble rises in the first time it shows.
     /// - Parameter kind: Which intro shows.

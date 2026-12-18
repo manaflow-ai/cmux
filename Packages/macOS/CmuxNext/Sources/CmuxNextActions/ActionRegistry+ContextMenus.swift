@@ -111,7 +111,7 @@ extension ActionRegistry {
                 payload.targetMachineID = machineID
                 payload.menu = menu
                 item.representedObject = payload
-                item.image = rowIcon(descriptor.symbol)
+                item.image = rowIcon(for: descriptor)
                 // A row whose job another action's key does on the selected object shows that key (Mark as Unread: Toggle Unread).
                 if let source = ContextMenuEssentials.sharedShortcuts[id], let shortcut = effectiveShortcut(for: source) {
                     (item.keyEquivalent, item.keyEquivalentModifierMask) = (shortcut.key, shortcut.modifiers)
@@ -127,7 +127,7 @@ extension ActionRegistry {
                                            machineID: machineID, menu: menu)
                 guard !childItems.isEmpty, let title = labels[id] ?? title(for: id) else { continue }
                 let item = NSMenuItem(title: title.droppingEllipsis, action: nil, keyEquivalent: "")
-                item.image = descriptor(for: id).flatMap { rowIcon($0.symbol) }
+                item.image = descriptor(for: id).flatMap { rowIcon(for: $0) }
                 let submenu = NSMenu(title: item.title)
                 childItems.forEach(submenu.addItem)
                 item.submenu = submenu
@@ -237,6 +237,11 @@ extension ActionRegistry {
     func rowIcon(_ symbol: String) -> NSImage? {
         if symbol != "command", let drawn = symbolOverride?(symbol, NSFont.menuFont(ofSize: 0).pointSize) { return drawn }
         return Self.menuIcon(symbol)
+    }
+
+    /// An action's row icon: its own drawing when the App gave one (``actionIconOverride``), else its symbol's.
+    func rowIcon(for descriptor: ActionDescriptor) -> NSImage? {
+        actionIconOverride?(descriptor.id, NSFont.menuFont(ofSize: 0).pointSize) ?? rowIcon(descriptor.symbol)
     }
 
     /// A right-click row's icon: its action's SF Symbol as a template, inked like the row's text.

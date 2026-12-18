@@ -92,6 +92,8 @@ final class PaletteRowCell: NSTableCellView {
     private var ball: PaletteBall?
     /// The icon is a page's favicon: drawn as is, 18 pt with rounded corners, with no tile.
     private var showsFavicon = false
+    /// The row draws its own icon (``PaletteItem/drawnIcon``) at its size, centered on the icon column, with no tile.
+    private var showsDrawnIcon = false
     /// The favicon is a picture that fills the tile (``PaletteItem/imageFillsTile``).
     private var imageFillsTile = false
 
@@ -117,7 +119,12 @@ final class PaletteRowCell: NSTableCellView {
         let glyph = PaletteLayout.tileGlyph
         let iconKey = (item.image.map { "image:\(ObjectIdentifier($0).hashValue):\(item.imageFillsTile)" } ?? item.brand.map { "brand:\($0)" } ?? item.symbol)
             .map { "\($0)@\(glyph)" }
-        if symbolName != iconKey {
+        let drawn = item.drawnIcon?()
+        showsDrawnIcon = drawn != nil
+        if let drawn {
+            symbolName = nil
+            icon.image = drawn
+        } else if symbolName != iconKey {
             symbolName = iconKey
             // A page's favicon draws as is; an agent row draws its brand mark as a template,
             // tinted like the symbols.
@@ -133,7 +140,7 @@ final class PaletteRowCell: NSTableCellView {
         let drawsColor = !item.swatches.isEmpty || item.ball != nil
         swatch.isHidden = !drawsColor
         icon.isHidden = drawsColor
-        tile.isHidden = drawsColor || showsFavicon
+        tile.isHidden = drawsColor || showsFavicon || showsDrawnIcon
         self.isSelected = isSelected
         titleText = item.title
         titleFace = item.fontFamily.flatMap { PaletteFontFaces.shared.font(family: $0, size: PaletteLayout.rowFont.pointSize) }
@@ -219,7 +226,11 @@ final class PaletteRowCell: NSTableCellView {
         tile.frame = slot
         tile.layer?.cornerRadius = PaletteLayout.tileCornerRadius
         tile.layer?.borderWidth = 0.5
-        if showsFavicon {
+        if showsDrawnIcon, let size = icon.image?.size {
+            icon.frame = pixelAligned(NSRect(x: slot.midX - size.width / 2, y: slot.midY - size.height / 2, width: size.width, height: size.height))
+            icon.layer?.cornerRadius = 0
+            icon.layer?.masksToBounds = false
+        } else if showsFavicon {
             let side = imageFillsTile ? slot.width : PaletteLayout.faviconSize
             icon.frame = pixelAligned(NSRect(x: slot.midX - side / 2, y: slot.midY - side / 2, width: side, height: side))
             icon.layer?.cornerRadius = imageFillsTile ? PaletteLayout.tileCornerRadius : PaletteLayout.faviconCornerRadius

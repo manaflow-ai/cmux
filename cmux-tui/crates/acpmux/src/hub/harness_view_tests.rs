@@ -223,6 +223,50 @@ fn top(view: &Value) -> Vec<(String, u64)> {
         .collect()
 }
 
+fn trio(view: &Value) -> Vec<String> {
+    serde_json::from_value(view["newChatTrio"].clone()).unwrap()
+}
+
+fn trio_config(names: &[(&str, &str)]) -> Config {
+    let mut cfg = Config::default();
+    cfg.harnesses.clear();
+    for (name, family) in names {
+        let p = json!({"kind": "acp", "argv": ["agent"], "family": family});
+        cfg.harnesses.insert((*name).into(), serde_json::from_value(p).unwrap());
+    }
+    cfg
+}
+
+/// `newChatTrio` with fewer than three used agents: the used ones first, then the last pick and
+/// the default, then the usual agents the person has installed; one slot per logo.
+#[test]
+fn new_chat_trio_fills_from_installed_agents_one_per_logo() {
+    let used = |names: &[&str]| -> Vec<Value> { names.iter().map(|n| json!({"harness": n})).collect() };
+    let all = trio_config(&[
+        ("amp", "amp"),
+        ("chatgpt", "chatgpt"),
+        ("claude", "claude"),
+        ("codex", "codex"),
+        ("cursor", "cursor"),
+        ("gemini", "gemini"),
+    ]);
+    // One used agent: it leads, the defaults fill the rest.
+    assert_eq!(new_chat_trio(&all, &used(&["amp"]), None), ["amp", "claude", "codex"]);
+    // Two used agents that draw one logo (both OpenAI): one slot.
+    assert_eq!(new_chat_trio(&all, &used(&["chatgpt", "codex"]), None), ["chatgpt", "claude", "gemini"]);
+    // The last pick and the default come before the usual order.
+    let mut with_default = all.clone();
+    with_default.default_harness = Some("cursor".into());
+    assert_eq!(new_chat_trio(&with_default, &[], Some("amp")), ["amp", "cursor", "claude"]);
+    // A default found by family when no profile has that id; an unavailable one is skipped.
+    let mut by_family = trio_config(&[("claude-work", "claude"), ("codex", "codex"), ("gemini", "gemini")]);
+    by_family.unavailable.insert("codex".into(), "not installed".into());
+    assert_eq!(new_chat_trio(&by_family, &[], Some("removed")), ["claude-work", "gemini"]);
+    // One installed agent: one logo. None: no logos.
+    assert_eq!(new_chat_trio(&trio_config(&[("codex", "codex")]), &[], None), ["codex"]);
+    assert!(new_chat_trio(&trio_config(&[]), &[], None).is_empty());
+}
+
 /// The New Agent Chat buttons' logos (`topHarnesses`): the person's three most used agents,
 /// most first. A new person gets none; agents', scripts', Chief's and sub-session chats are not the
 /// person's picks; one family's profiles count once; ties go to the newest chat.
@@ -249,7 +293,9 @@ async fn top_harnesses_ranks_the_persons_own_chats_by_family() {
     );
     cfg.unavailable.insert("gone".into(), "not installed".into());
     let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
-    assert_eq!(top(&hub.harnesses_view().await), vec![], "a new person has no ranking");
+    let fresh = hub.harnesses_view().await;
+    assert_eq!(top(&fresh), vec![], "a new person has no ranking");
+    assert_eq!(trio(&fresh), ["claude", "codex", "gemini"], "a new person: the default trio");
 
     let mut n = 0u64;
     let mut add = |harness: &str, count: u64, updated: u64, extra: Value| {
@@ -285,6 +331,7 @@ async fn top_harnesses_ranks_the_persons_own_chats_by_family() {
         "{}",
         view["topHarnesses"]
     );
+    assert_eq!(trio(&view), ["claude-work", "codex", "gemini"], "the trio is the ranking");
     assert_eq!(view["topHarnesses"][0]["family"], "claude");
     assert_eq!(view["topHarnesses"][0]["lastUsedMs"], 200);
     hub.shutdown_all().await;

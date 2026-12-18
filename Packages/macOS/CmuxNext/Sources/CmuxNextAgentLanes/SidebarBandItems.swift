@@ -31,14 +31,14 @@ public struct SidebarBandItems {
     /// unread conversations, ``HomeService/unreadConversations``), the Chief its status (`ChiefSidebar`), and each
     /// built-in carries its action's `shortcut` for its tooltip. The update
     /// notice is the footer's pill, never an item control (SIDEBAR-FOOTER-MINIMAL). `showsStore` false hides the App Store,
-    /// `showsForum` false the Forum, `showsFeed` false the Feed.
+    /// `showsForum` false the Forum, `showsFeed` false the Feed. New Agent Chat draws `newChatTrio` (``AgentTrio``) when given.
     public static func info(for layout: SidebarLayoutDocument, registered: (ActionID) -> Bool,
                          unread: Int = 0,
                          homeUnread: Int = 0, showsStore: Bool = true, showsForum: Bool = false, showsFeed: Bool = false,
                          app: (String) -> SidebarItemInfo = { SidebarItemInfo.fallback(for: .app($0)) },
                          shortcut: (ActionID) -> String? = { _ in nil },
                          workspace: (LayoutItemRef) -> SidebarItemInfo? = { _ in nil },
-                         listed: [LayoutItem] = []) -> [LayoutItemID: SidebarItemInfo] {
+                         listed: [LayoutItem] = [], newChatTrio: [String]? = nil) -> [LayoutItemID: SidebarItemInfo] {
         var infos: [LayoutItemID: SidebarItemInfo] = [:]
         // `listed`: the built-ins the list draws in a group or a machine list, described as the bands' are.
         for item in layout.sections.flatMap(\.items) + listed {
@@ -57,6 +57,8 @@ public struct SidebarBandItems {
                 ChiefSidebar.shared.decorateHome(&info, homeUnread: homeUnread)
             } else if builtIn == .chief {
                 ChiefSidebar.shared.decorate(&info)
+            } else if builtIn == .newAgentChat {
+                info.agentTrio = newChatTrio
             }
             infos[item.id] = info
         }

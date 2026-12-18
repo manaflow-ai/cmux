@@ -1,6 +1,7 @@
-import CmuxAgentBrands
+public import CmuxAgentBrands
 public import CmuxNextSidebar
 public import CmuxNextTabs
+public import CmuxNextDaemon
 
 /// Each harness's own icon, drawn for the native surfaces (user 12922): what
 /// ``HarnessIconArtwork`` rendered from one `_acpmux/harnesses` reply. A value the tab strip and
@@ -54,5 +55,14 @@ public struct HarnessIconLookup: Equatable, Sendable {
         case .symbol(let name): (nil, .symbol(name))
         case .image(_, let favicon): (nil, .image(favicon))
         }
+    }
+}
+
+public extension HarnessIcons {
+    /// The New Agent Chat buttons' mark (``AgentTrio``): the daemon's `newChatTrio`, the placeholder
+    /// trio before any reply, nil when the daemon has no agent to show (the buttons keep their glyph).
+    var newChatMark: AgentTrio? {
+        let agents = newChatTrio ?? AgentTrio.placeholder
+        return agents.isEmpty ? nil : AgentTrio(agents)
     }
 }

@@ -85,7 +85,8 @@ public import AppKit
             case .action(let id, let title, let symbol):
                 guard let row = registry.makeMenuItem(for: id) else { continue }
                 if let title { row.title = title }
-                row.image = Self.symbol(symbol, label: row.title)
+                // New Agent Chat draws the person's most used agents (``ActionRegistry/actionIconOverride``).
+                row.image = registry.actionIconOverride?(id, NSFont.menuFont(ofSize: 0).pointSize) ?? Self.symbol(symbol, label: row.title)
                 if id == "showMainWindow", state.showsGlobalKey { showGlobalKey(on: row) }
                 menu.addItem(row)
             case .setting(let title, let key, let symbol):

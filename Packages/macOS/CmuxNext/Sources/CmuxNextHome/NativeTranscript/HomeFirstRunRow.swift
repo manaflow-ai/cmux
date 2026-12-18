@@ -1,4 +1,5 @@
 import AppKit
+import CmuxAgentBrands
 import CmuxNextDesign
 import CmuxNextHomeModel
 import CmuxNextIcons
@@ -16,6 +17,10 @@ final class HomeFirstRunRow: NSView {
     /// The row's cmux icon.
     let icon: IconName
     let shortcutLabel = ChromeLabel(labelWithString: "")
+    /// Agents drawn fanned in place of the icon (`AgentTrio`, most used first): Start an Agent's; nil draws the icon.
+    var agentTrio: [String]? {
+        didSet { if agentTrio != oldValue { applyGlyph(); needsLayout = true } }
+    }
     /// An agent row's state in the shared indicator, before its status word.
     let activity: StatusIndicatorView = { let view = StatusIndicatorView(); view.tracksWindowOcclusion = true; return view }()
     var onClick: () -> Void = {}
@@ -48,7 +53,7 @@ final class HomeFirstRunRow: NSView {
         surface.layer?.cornerCurve = .continuous
         surface.layer?.borderWidth = 1
         addSubview(surface)
-        glyph.image = NSImage.icon(icon, size: .iconRowSize(forLabelPointSize: 13))
+        applyGlyph()
         glyph.imageScaling = .scaleProportionallyDown
         label.font = .systemFont(ofSize: TypeScale.Base.body)
         label.lineBreakMode = .byTruncatingTail
@@ -71,11 +76,17 @@ final class HomeFirstRunRow: NSView {
     func applyScale(_ scale: CGFloat) {
         self.scale = scale
         surface.layer?.cornerRadius = Self.cornerRadius * scale
-        glyph.image = NSImage.icon(icon, size: .iconRowSize(forLabelPointSize: 13 * scale))
+        applyGlyph()
         label.font = .systemFont(ofSize: TypeScale.Base.body * scale)
         shortcutLabel.font = .systemFont(ofSize: TypeScale.Base.detail * scale)
         invalidateIntrinsicContentSize()
         needsLayout = true
+    }
+
+    /// The icon at the row's scale, or the agents' fan (``agentTrio``) with its middle coin at the icon's size.
+    private func applyGlyph() {
+        let side = CGFloat.iconRowSize(forLabelPointSize: 13 * scale)
+        glyph.image = agentTrio.flatMap { $0.isEmpty ? nil : AgentTrio($0).nsImage(size: side) } ?? NSImage.icon(icon, size: side)
     }
 
     /// Colours from the theme (caller runs inside `performWithTheme`).
@@ -99,7 +110,9 @@ final class HomeFirstRunRow: NSView {
         surface.frame = bounds
         let inset: CGFloat = 12 * scale
         let side = CGFloat.iconRowSize(forLabelPointSize: 13 * scale)
-        glyph.frame = CGRect(x: inset, y: (bounds.height - side) / 2, width: side, height: side)
+        // A fan is wider than the icon: its own size, the title after it.
+        let drawn = agentTrio == nil ? CGSize(width: side, height: side) : glyph.image?.size ?? CGSize(width: side, height: side)
+        glyph.frame = CGRect(x: inset, y: (bounds.height - drawn.height) / 2, width: drawn.width, height: drawn.height)
         let shortcutWidth = shortcutLabel.isHidden ? 0 : ceil(shortcutLabel.attributedStringValue.size().width) + 4
         let shortcutHeight = ceil(shortcutLabel.intrinsicContentSize.height)
         shortcutLabel.frame = CGRect(x: bounds.width - inset - shortcutWidth, y: (bounds.height - shortcutHeight) / 2,

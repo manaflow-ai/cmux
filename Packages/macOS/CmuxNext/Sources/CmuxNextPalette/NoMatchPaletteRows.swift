@@ -48,7 +48,7 @@ struct NoMatchPaletteRows {
             guard let source else { return nil }
             return row("noMatch:askAgent", PaletteStrings.noMatchAskAgent(text), "bubble.left.and.text.bubble.right") { [weak source] in
                 source?.askAgent(prompt: text)
-            }
+            }.drawingNewAgentChatIcon(registry)
         }
     }
 

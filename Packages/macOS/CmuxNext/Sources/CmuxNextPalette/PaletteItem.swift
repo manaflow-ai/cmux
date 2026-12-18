@@ -1,5 +1,6 @@
 public import CmuxNextActions
 public import CmuxNextDesign
+public import AppKit
 public import CoreGraphics
 import CmuxAgentBrands
 import Foundation
@@ -18,6 +19,10 @@ public struct PaletteItem: Identifiable {
     /// mark in the symbol's place, tinted like the symbol. Nil, or a brand without a mark,
     /// draws `symbol`.
     public var brand: String?
+    /// The row's own drawn icon, read each time the row draws (New Agent Chat's agent fan, `AgentTrio`, through
+    /// ``ActionRegistry/actionIconOverride``), drawn as is and centered on the icon column in place of the tile; nil, or
+    /// a nil answer, draws the rest.
+    public var drawnIcon: (@MainActor () -> NSImage?)?
     /// A page's favicon (Search Tabs' browser rows), drawn as is in the symbol's place.
     public var image: CGImage?
     /// `image` is a picture (a background's thumbnail) that fills the icon tile, as a theme's swatch strip does,
@@ -256,5 +261,20 @@ enum PaletteFacts {
         formatter.unitsStyle = .abbreviated
         formatter.dateTimeStyle = .named
         return formatter.localizedString(for: min(date, now), relativeTo: now)
+    }
+}
+
+extension PaletteItem {
+    /// New Agent Chat's action id (`palette.newAgentChat`), whose drawn icon a row that starts a chat shares.
+    static let newAgentChatAction: ActionID = "palette.newAgentChat"
+
+    /// This row drawing New Agent Chat's agent fan (``ActionRegistry/actionIconOverride``), read as it draws: a row
+    /// that starts a new agent chat (Ask Agent) looks like New Agent Chat's. Unchanged without an override.
+    @MainActor
+    func drawingNewAgentChatIcon(_ registry: ActionRegistry) -> PaletteItem {
+        guard registry.actionIconOverride != nil else { return self }
+        var item = self
+        item.drawnIcon = { [weak registry] in registry?.actionIconOverride?(Self.newAgentChatAction, PaletteLayout.agentTrioCoin) }
+        return item
     }
 }

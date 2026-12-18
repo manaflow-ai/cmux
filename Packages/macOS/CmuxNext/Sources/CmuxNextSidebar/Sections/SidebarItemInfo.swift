@@ -32,6 +32,9 @@ public nonisolated struct SidebarItemInfo: Hashable, Sendable {
     public var caption: String?
     /// An agent's brand mark (`AgentBrandID`), drawn instead of `icon` (a Recents chat).
     public var brand: String?
+    /// New Agent Chat's agents (`AgentTrio`, most used first), drawn fanned in place of its glyph beside a title; nil
+    /// draws its glyph. An icon-only tile keeps its glyph: the fan does not fit a square.
+    public var agentTrio: [String]?
     /// A stable per-session fallback color when the harness has no registered mark.
     public var agentColor: GroupColor?
     /// One emoji the item draws as its glyph (a workspace's emoji icon), before `brand` and `icon`.

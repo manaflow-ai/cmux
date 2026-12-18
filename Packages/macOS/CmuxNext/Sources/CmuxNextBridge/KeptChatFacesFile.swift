@@ -80,7 +80,7 @@ extension KeptChatFacesFile {
     @MainActor public func seed(_ turns: AgentTurnStateStore = .shared, preloaded: KeptChatFaces?? = nil) -> HarnessIcons {
         guard let kept = preloaded ?? read() else { return .none }
         turns.seed(kept)
-        return HarnessIcons(specs: kept.harnessIcons)
+        return HarnessIcons(specs: kept.harnessIcons, newChatTrio: kept.newChatTrio)
     }
 
     /// Keeps what `store`'s chat tabs read as (their chats, `icons` of their harnesses) for the next launch.

@@ -10,14 +10,17 @@ extension SidebarTransientItem {
     static let navPrefix = LayoutItemID.transientPrefix + "nav."
 
     /// One item per row, each titled and drawn with the look's override or the action's own title and
-    /// symbol. Unanchored: they draw in the untitled section above Home.
-    static func nav(_ rows: [SidebarNavRow]) -> [SidebarTransientItem] {
+    /// symbol. Unanchored: they draw in the untitled section above Home. A row that runs New Agent Chat draws
+    /// `newChatTrio`, the person's most used agents (`AgentTrio`), as every New Agent Chat button does.
+    static func nav(_ rows: [SidebarNavRow], newChatTrio: [String]? = nil) -> [SidebarTransientItem] {
         guard !rows.isEmpty else { return [] }
         return rows.map { row in
             let descriptor = ActionCatalog.all.first { $0.id.rawValue == row.action }
             let title = row.title ?? descriptor?.title ?? row.action
             let symbol = row.symbol ?? descriptor.map(\.symbol).flatMap { $0.isEmpty ? nil : $0 } ?? "circle"
-            return SidebarTransientItem(id: LayoutItemID(navPrefix + row.action), info: SidebarItemInfo(title: title, symbol: symbol))
+            var info = SidebarItemInfo(title: title, symbol: symbol)
+            if row.action == "palette.newAgentChat" { info.agentTrio = newChatTrio }
+            return SidebarTransientItem(id: LayoutItemID(navPrefix + row.action), info: info)
         }
     }
 

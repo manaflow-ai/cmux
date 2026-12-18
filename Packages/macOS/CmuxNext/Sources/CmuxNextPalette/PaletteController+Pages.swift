@@ -148,7 +148,11 @@ extension PaletteController {
     func goToRows() -> (@MainActor (String) -> [PaletteItem])? {
         guard sources.goTo != nil else { return nil }
         let rows = GoToPaletteRows()
-        return { [weak self] query in rows.items(query, source: self?.sources.goTo) }
+        return { [weak self] query in
+            guard let self else { return [] }
+            // Ask Agent starts a new agent chat: it draws New Agent Chat's agent fan.
+            return rows.items(query, source: self.sources.goTo).map { $0.id == "goTo:ask" ? $0.drawingNewAgentChatIcon(self.registry) : $0 }
+        }
     }
 
     public func tabsPage() -> PalettePageSpec? {

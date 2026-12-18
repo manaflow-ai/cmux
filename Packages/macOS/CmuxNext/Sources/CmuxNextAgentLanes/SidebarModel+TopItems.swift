@@ -16,12 +16,13 @@ extension SidebarModel {
     /// window of that app draws from.
     public func followTopItems(chief: ChiefSidebar = .shared,
                                document: @escaping @MainActor @Sendable () -> SidebarDocStore?,
-                               additional: @escaping @MainActor @Sendable () -> [SidebarTransientItem] = { [] }) -> Task<Void, Never> {
+                               additional: @escaping @MainActor @Sendable () -> [SidebarTransientItem] = { [] },
+                               newChatTrio: @escaping @MainActor @Sendable () -> [String]? = { nil }) -> Task<Void, Never> {
         let (initial, later) = ObservationStream.current { [weak self] in
             // Placed in a band, or anywhere in the sidebar document (a group or a machine list): never this window's
             // rows, which its workspace membership filters, so every window's feed tells the same. Each is a keyed
             // read (`layoutRefs`, `placesItem`): a workspace made, closed or moved wakes none of them.
-            (Self.topItems(chief: chief) + additional(), self.map { $0.layoutRefs.places(.builtIn(.chief)) } == true
+            (Self.topItems(chief: chief, newChatTrio: newChatTrio()) + additional(), self.map { $0.layoutRefs.places(.builtIn(.chief)) } == true
                 || document()?.placesItem(with: .builtIn(.chief)) == true,
              self.map { model in SidebarTransientItem.chiefAnchors.contains { model.layoutRefs.places($0) } } == true)
         }
@@ -42,8 +43,9 @@ extension SidebarModel {
     /// The items the feed shows now. Read inside an observation scope, so a change re-yields.
     /// The Chief is one line (Lawrence 2026-11-26: "ideally Chief is just a single line"): its subagents
     /// never draw as rows under it; the Chief pane's Subagents menu (`ChiefSidebar.allSubagents`) lists them.
-    public static func topItems(chief: ChiefSidebar = .shared) -> [SidebarTransientItem] {
-        SidebarTransientItem.nav(DesignSettings.shared.sidebarSections.nav)
+    /// `newChatTrio`: New Agent Chat's agents (`AgentTrio`), for a nav row that runs it.
+    public static func topItems(chief: ChiefSidebar = .shared, newChatTrio: [String]? = nil) -> [SidebarTransientItem] {
+        SidebarTransientItem.nav(DesignSettings.shared.sidebarSections.nav, newChatTrio: newChatTrio)
             + [DesignSettings.shared.homeChannelsEnabled && !HomeDock.classic ? SidebarTransientItem.channels : nil].compactMap(\.self)
     }
 }

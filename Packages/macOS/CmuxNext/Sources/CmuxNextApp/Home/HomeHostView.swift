@@ -48,7 +48,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     private var agentsWatch: Task<Void, Never>?
     private var chiefIntroWatch: Task<Void, Never>?
     private var chiefOnboardingWatch: Task<Void, Never>?
-    private var shortcutsWatch: Task<Void, Never>?, classicOfferWatch: Task<Void, Never>?
+    private var shortcutsWatch: Task<Void, Never>?, classicOfferWatch: Task<Void, Never>?, agentTrioWatch: Task<Void, Never>?
     private var spellCheckingWatch: Task<Void, Never>?
     private var firstPage: Task<Void, Never>?
     /// Which brain answers this conversation (this Mac's or a paired server's).
@@ -270,6 +270,9 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         }
         // task-owner: lives as long as this view; event-driven (Observation of the import scan): the Classic row
         classicOfferWatch = Task { [weak self] in for await offers in ObservationStream({ ImportSuggestionsCenter.shared.offersClassicWorkspaces }) { self?.transcript.setFirstRunOffersClassic(offers) } }
+        // task-owner: lives as long as this view; event-driven (Observation of the harness list): Start an Agent draws
+        // the person's most used agents, as every New Agent Chat button does.
+        agentTrioWatch = Task { [weak self, weak services] in for await agents in ObservationStream({ services?.harnessIcons.icons.newChatMark?.agents }) { self?.transcript.setFirstRunAgentTrio(agents) } }
         // The first-run panel waits for the first page, so a conversation
         // with history never flashes it (at once when the page is cached).
         transcript.holdsFirstRun = true
@@ -323,7 +326,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     // the app's claim registry and cancels its wake on the app's timer (both outlive this view). A guard that
     // returned off main skipped all of it.
     nonisolated deinit {
-        for task in [availability, engineWatch, headerAvatarWatch, avatarsWatch, hostWatch, agentsWatch, shortcutsWatch, classicOfferWatch, spellCheckingWatch, headerPanelsWatch, needsYouWatch, setupCardWatch, firstPage, chiefIntroWatch, chiefOnboardingWatch] {
+        for task in [availability, engineWatch, headerAvatarWatch, avatarsWatch, hostWatch, agentsWatch, shortcutsWatch, classicOfferWatch, agentTrioWatch, spellCheckingWatch, headerPanelsWatch, needsYouWatch, setupCardWatch, firstPage, chiefIntroWatch, chiefOnboardingWatch] {
             task?.cancel()
         }
         let card = card, transcript = transcript, setupCard = setupCard, computerPopup = computerPopup
