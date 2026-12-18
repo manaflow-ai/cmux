@@ -89,5 +89,41 @@ final class TopBarGlassMatchUITests: XCTestCase {
                 XCTAssertGreaterThan(value, 150, "\(name): \(label) is dark over a light terminal: \(reading)")
             }
         }
+
+        // Back to the list: its bar is the window's light or dark again (the page's appearance was
+        // the bar's only while the page was on top). Frames mid-pop show the morph.
+        back.tap()
+        for step in 1...2 {
+            let frame = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            frame.name = "top-bar-\(name)-pop-\(step)"
+            frame.lifetime = .keepAlways
+            add(frame)
+        }
+        XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 15), "\(name): Back did not reach Workspaces")
+        Thread.sleep(forTimeInterval: 1)
+        let list = XCUIScreen.main.screenshot()
+        let listPixels = RowPixels(list.image)
+        let items = app.navigationBars.buttons.allElementsBoundByIndex.filter { $0.isHittable && $0.frame.width <= 60 }
+        XCTAssertFalse(items.isEmpty, "\(name): the list's bar has no buttons\n\(app.debugDescription)")
+        var listReading: [String] = []
+        for item in items {
+            let rect = center(item.frame)
+            var samples: [Double] = []
+            for y in stride(from: Int(rect.minY * scale), to: Int(rect.maxY * scale), by: 2) {
+                for x in stride(from: Int(rect.minX * scale), to: Int(rect.maxX * scale), by: 2) { samples.append(listPixels.luma(x, y)) }
+            }
+            samples.sort()
+            let value = samples.isEmpty ? 0 : samples[samples.count / 2]
+            listReading.append("\(item.identifier.isEmpty ? item.label : item.identifier) \(Int(value))")
+            if system == .dark {
+                XCTAssertLessThan(value, 110, "\(name): the list's \(item.label) kept the page's light glass: \(listReading)")
+            } else {
+                XCTAssertGreaterThan(value, 150, "\(name): the list's \(item.label) kept the page's dark glass: \(listReading)")
+            }
+        }
+        let listShot = XCTAttachment(screenshot: list)
+        listShot.name = "top-bar-\(name)-list \(listReading.joined(separator: ", "))"
+        listShot.lifetime = .keepAlways
+        add(listShot)
     }
 }
