@@ -205,7 +205,13 @@ function sourceLine(source, line, text) {
 }
 
 /** The files (relative to webviews/) every file's findings depend on: a change to one checks every file. */
-const GLOBAL_INPUTS = ["scripts/check-stable-ref-reads.mjs", "scripts/clean-files.mjs", "reactCompiler.mjs", "package.json", "bun.lock"];
+const GLOBAL_INPUTS = [
+  "scripts/check-stable-ref-reads.mjs",
+  "scripts/clean-files.mjs",
+  "reactCompiler.mjs",
+  "package.json",
+  "bun.lock",
+];
 
 /**
  * The src/ files (relative to webviews/) a change touches, read from LIST (one repo-relative path per

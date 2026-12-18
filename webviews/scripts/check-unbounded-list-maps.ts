@@ -194,7 +194,10 @@ export function compareToBaseline(
 }
 
 /** Every .tsx under src/ that is product code (not a test, gallery, prototype, experiment or generated file). */
-export function scanSources(directory = path.join(root, "src"), cache?: ReturnType<typeof cleanFiles>): Map<string, string[]> {
+export function scanSources(
+  directory = path.join(root, "src"),
+  cache?: ReturnType<typeof cleanFiles>,
+): Map<string, string[]> {
   const found = new Map<string, string[]>();
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const file = path.join(directory, entry.name);
@@ -241,7 +244,9 @@ if (import.meta.main) {
           process.arch,
           ts.version,
           readFileSync(fileURLToPath(import.meta.url), "utf8"),
-          ...["scripts/clean-files.mjs", "package.json", "bun.lock"].map((file) => readFileSync(path.join(root, file), "utf8")),
+          ...["scripts/clean-files.mjs", "package.json", "bun.lock"].map((file) =>
+            readFileSync(path.join(root, file), "utf8"),
+          ),
         ],
         process.env.CMUX_WEB_RULE_SHADOW !== "false",
       )
