@@ -116,6 +116,20 @@ public nonisolated struct AgentPaneWakeState: Codable, Sendable, Equatable {
         self.subagentPane = subagentPane
     }
 
+    /// Preserves the tab's shown (or pending) subagent/background-tasks pane on `wake` when a page is
+    /// released under load and `pane.wakeState` returned nil or lacked `subagentPane`.
+    @MainActor
+    public static func preservingSubagent(_ wake: AgentPaneWakeState?, from model: AgentPaneModel) -> AgentPaneWakeState? {
+        let subagent = model.shownSubagent?.subagent(of: model.sessionId)
+            ?? AgentPaneShownSubagent(reveal: model.pendingRevealTurn, session: model.sessionId)?.subagent
+        var merged = wake
+        if let subagent, (merged?.subagentPane ?? "").isEmpty {
+            merged = merged ?? AgentPaneWakeState()
+            merged?.subagentPane = subagent
+        }
+        return merged.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     /// Nothing to hand back.
     public var isEmpty: Bool {
         (attachments ?? []).isEmpty && shell != true && scrollAnchor == nil && atLatest != true

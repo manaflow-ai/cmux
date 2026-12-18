@@ -702,25 +702,37 @@ impl Hub {
         record
     }
 
-    /// A start of `session`'s agent begins (`ensure_child`): a wake when the idle exit hibernated
-    /// it, timed from here.
-    pub(super) fn wake_began(&self, session: &Session) -> Option<(std::time::Instant, u64)> {
+    /// A start of `session`'s agent begins (`ensure_child`): timed for hibernation wakes and for
+    /// resuming existing sessions (`idle_governor::SLOW_RESUME_THRESHOLD_MS`).
+    pub(super) fn wake_began(&self, session: &Session) -> WakeSpan {
         // Wall time (Unix ms) it hibernated at, kept across a restart; 0 when not stored yet.
-        let at = session.read_meta(|m| m.hibernated_ms);
-        (session.hibernated_at.load(Ordering::SeqCst) != 0).then(|| (std::time::Instant::now(), at))
+        let (at, has_session) =
+            session.read_meta(|m| (m.hibernated_ms, m.agent_session_id.is_some()));
+        let hibernated = session.hibernated_at.load(Ordering::SeqCst) != 0;
+        WakeSpan {
+            began: std::time::Instant::now(),
+            hibernated_at: hibernated.then_some(at),
+            resuming: hibernated || has_session,
+        }
     }
 
-    /// The start `wake_began` timed ended: logs the wake with its cause and duration. A failed
-    /// one stays hibernated, so the next try is logged as a wake again.
+    /// The start `wake_began` timed ended: records resume duration for slow-resume idle retention,
+    /// and logs hibernation wakes with their cause and duration. A failed wake stays hibernated.
     pub(super) fn wake_ended(
-        &self,
+        self: &Arc<Self>,
         session: &Session,
-        began: Option<(std::time::Instant, u64)>,
+        span: WakeSpan,
         failed: Option<&RpcError>,
     ) {
+        let took_ms = u64::try_from(span.began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if failed.is_none() && span.resuming {
+            session.idle_rhythm.lock().unwrap_or_else(|e| e.into_inner()).record_resume_ms(took_ms);
+            if took_ms >= super::idle_governor::SLOW_RESUME_THRESHOLD_MS {
+                self.wake_idle_reaper();
+            }
+        }
         // `at`: the mark when the wake began (a stop meanwhile clears the session's).
-        let Some((began, at)) = began else { return };
-        let took_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let Some(at) = span.hibernated_at else { return };
         let slept_secs = (at != 0).then(|| crate::store::now_ms().saturating_sub(at) / 1000);
         let cause = *session.wake_cause.lock().unwrap_or_else(|e| e.into_inner());
         let cause = cause.unwrap_or("request");
@@ -932,6 +944,13 @@ impl Hub {
             timer,
         })
     }
+}
+
+/// Timing context for one `ensure_child` start ([`Hub::wake_began`], [`Hub::wake_ended`]).
+pub(super) struct WakeSpan {
+    began: std::time::Instant,
+    hibernated_at: Option<u64>,
+    resuming: bool,
 }
 
 /// One session at work and what holds it ([`Hub::sessions_at_work_detail`]).

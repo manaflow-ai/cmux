@@ -82,6 +82,13 @@ public struct ClassicWorkspaceTurn: Sendable {
     }
 }
 
+/// Determinate progress for a Classic restore.
+public struct ClassicImportProgress: Sendable {
+    public let fraction: Double
+    public let handled: Int
+    public let total: Int
+}
+
 /// One run's state, which each workspace it makes writes.
 @MainActor
 public final class ClassicMigrationRunState {
@@ -105,13 +112,13 @@ public final class ClassicMigrationRunState {
     public var reveal: String?
     public var openedInFirstWindow = false
     /// Hears the share of the plan's workspaces handled so far.
-    public let progress: (@MainActor (Double) -> Void)?
+    public let progress: (@MainActor (ClassicImportProgress) -> Void)?
     private var handledCount = 0
 
     public init(client: ClassicImportClient, outcome: ClassicMigrationOutcome, mode: ClassicImportMode, plan: ClassicMigrationPlan,
                 groups: [String: WorkspaceGroupID], hosts: [String: DaemonService],
                 parksBackgroundTerminals: Bool? = nil,
-                progress: (@MainActor (Double) -> Void)? = nil, targets: [String]) {
+                progress: (@MainActor (ClassicImportProgress) -> Void)? = nil, targets: [String]) {
         self.client = client
         self.outcome = outcome
         self.mode = mode
@@ -126,7 +133,8 @@ public final class ClassicMigrationRunState {
     /// One more of the plan's workspaces was handled: opened, left in classic or failed.
     public func handled() {
         handledCount += 1
-        progress?(Double(handledCount) / Double(max(plan.workspaces.count, 1)))
+        progress?(ClassicImportProgress(fraction: Double(handledCount) / Double(max(plan.workspaces.count, 1)),
+                                       handled: handledCount, total: plan.workspaces.count))
     }
 }
 
