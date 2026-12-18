@@ -41,11 +41,11 @@ pub(crate) fn home_signed_in(family: &str, home: &Path) -> bool {
     match family {
         "codex" => {
             crate::agent_login::signed_in_at(crate::agent_login::Agent::Codex, home)
-                || crate::server::accounts::codex_login(home).signed_in
+                || crate::agent_login::account::codex_login(home).signed_in
         }
         "claude" => {
             crate::agent_login::signed_in_at(crate::agent_login::Agent::Claude, home)
-                || crate::server::accounts::claude_login(Some(home)).signed_in
+                || crate::agent_login::account::claude_login(Some(home)).signed_in
         }
         "antigravity" => {
             crate::agent_login::signed_in_at(crate::agent_login::Agent::Antigravity, home)

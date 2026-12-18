@@ -615,10 +615,15 @@ impl Hub {
         if !no_queue {
             self.hold_retry_start(session, &prompt_id).await;
         }
-        if (session.read_meta(super::credentials::claude_login_needs_restart)
-            || (session.route_switch.load(Ordering::SeqCst) && self.route_child_is_idle(session)))
-            && let Err(e) = Box::pin(self.restart_on_route(session)).await
-        {
+        let restarts = session.read_meta(super::credentials::claude_login_needs_restart)
+            || (session.route_switch.load(Ordering::SeqCst) && self.route_child_is_idle(session));
+        if restarts {
+            // Stopping the old host is a step it must finish: dropped at the answer deadline, it
+            // would leave the old host half ended and its prompt queued behind it with no answer.
+            // The restart is bounded by the host's end deadline and answers with its own refusal.
+            admission.commit();
+        }
+        if restarts && let Err(e) = Box::pin(self.restart_on_route(session)).await {
             self.refuse_dequeued(session, waiting, &prompt_id, &turn_id, client, &e);
             drop(guard);
             return Err(e);

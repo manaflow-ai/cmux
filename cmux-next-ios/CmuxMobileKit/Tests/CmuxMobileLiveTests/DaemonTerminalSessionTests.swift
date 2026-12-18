@@ -1721,6 +1721,79 @@ final class MutableChannel: LinkChannel, @unchecked Sendable {
         #expect(typed(daemon) == [Data("a".utf8), Data("b".utf8)])
     }
 
+    /// A channel the Mac closes right after each attach, again and again: an attach is no proof
+    /// the channel holds, so each drop of one that never held waits the backoff's next delay, and
+    /// past its end the session gives up. Before, every attach cleared the count and the session
+    /// reattached every 250 ms for ever (the second drop's delay, again and again). A caller's
+    /// `reconnect` (a key, Retry, a new link) starts over: its channel's drop goes at once.
+    @Test(.timeLimit(.minutes(1))) func aChannelThatDropsRightAfterEachAttachBacksOffAndGivesUp() async throws {
+        let clock = LinkTestClock()
+        defer { clock.stop() }
+        let daemon = FakeTerminalDaemon()
+        daemon.afterAttach = nil
+        let channels = ChannelLog()
+        let session = session(daemon, channels, clock: clock)
+        defer { session.stop() }
+        // Delays apart from the liveness check's tick, so a sleep on the clock names its waiter.
+        session.reattachBackoff = [1, 2, 4]
+        session.start { _ in }
+        try await waitUntil("the attach") { session.isAttached }
+
+        // The first drop reattaches at once.
+        await channels.last?.close(code: "eof", reason: "daemon channel ended")
+        try await waitUntil("the first reattach") { attaches(daemon) == 2 && session.isAttached }
+        // The clock never moves while a channel is attached: each one drops before it held.
+        for (index, delay) in session.reattachBackoff.enumerated() {
+            await channels.last?.close(code: "eof", reason: "daemon channel ended")
+            let due = clock.now.advanced(by: .seconds(delay))
+            try await waitUntil("quick drop \(index + 2) waits \(delay) s") { clock.isSleeping(until: due) }
+            #expect(attaches(daemon) == index + 2, "reattached before the backoff's delay")
+            clock.advance(by: .seconds(delay))
+            try await waitUntil("reattach \(index + 3)") { attaches(daemon) == index + 3 && session.isAttached }
+        }
+        // Past the backoff's end: the session gives up and says so.
+        await channels.last?.close(code: "eof", reason: "daemon channel ended")
+        try await waitUntil("the session gives up") {
+            if case .failed = session.connectionState { true } else { false }
+        }
+        #expect(attaches(daemon) == session.reattachBackoff.count + 2)
+
+        // The person's Retry starts over: it attaches, and its channel's first drop goes at once.
+        session.reconnect()
+        try await waitUntil("the person's reattach") { session.isAttached }
+        let attached = attaches(daemon)
+        await channels.last?.close(code: "eof", reason: "daemon channel ended")
+        try await waitUntil("a reattach at once") { attaches(daemon) == attached + 1 && session.isAttached }
+    }
+
+    /// A channel that held ``DaemonTerminalSession/attachHeldAfter`` proved the link: its drop
+    /// reattaches at once, after earlier quick drops too.
+    @Test(.timeLimit(.minutes(1))) func aChannelThatHeldReattachesAtOnceAfterQuickDrops() async throws {
+        let clock = LinkTestClock()
+        defer { clock.stop() }
+        let daemon = FakeTerminalDaemon()
+        daemon.afterAttach = nil
+        let channels = ChannelLog()
+        let session = session(daemon, channels, clock: clock)
+        defer { session.stop() }
+        session.reattachBackoff = [1, 2, 4]
+        session.start { _ in }
+        try await waitUntil("the attach") { session.isAttached }
+        await channels.last?.close(code: "eof", reason: "daemon channel ended")
+        try await waitUntil("the first reattach") { attaches(daemon) == 2 && session.isAttached }
+        await channels.last?.close(code: "eof", reason: "daemon channel ended")
+        let due = clock.now.advanced(by: .seconds(1))
+        try await waitUntil("the quick drop waits") { clock.isSleeping(until: due) }
+        clock.advance(by: .seconds(1))
+        try await waitUntil("the second reattach") { attaches(daemon) == 3 && session.isAttached }
+
+        // This one holds (the liveness check pings the quiet channel; the Mac answers).
+        try await SessionClockDriver(clock: clock, session: session).run(for: DaemonTerminalSession.attachHeldAfter)
+        #expect(session.isAttached)
+        await channels.last?.close(code: "eof", reason: "daemon channel ended")
+        try await waitUntil("a reattach at once") { attaches(daemon) == 4 && session.isAttached }
+    }
+
     /// (ii) The attach channel goes silent (its writes vanish) with a key on
     /// its way; the link is up.
     @Test(.timeLimit(.minutes(1))) func aSilentChannelWithAKeyOnItsWayReattachesByItself() async throws {

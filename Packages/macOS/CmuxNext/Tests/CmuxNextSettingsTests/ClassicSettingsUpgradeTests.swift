@@ -92,7 +92,7 @@ import Testing
         for (path, value) in Self.expected {
             #expect(try await settings.file.value(at: path) == value, "\(path.joined(separator: "."))")
         }
-        // Moved keys are gone; one next can't express (the ring on: next's default) stays.
+        // Moved keys are gone; the unread ring is not carried, so it stays.
         #expect(try await settings.file.value(at: ["app", "newWorkspacePlacement"]) == nil)
         #expect(try await settings.file.value(at: ["app", "globalFontMagnification"]) == .number(120))
         #expect(try await settings.file.value(at: ["diffViewer", "defaultLayout"]) == nil)
@@ -134,8 +134,9 @@ import Testing
         #expect(try await settings.file.value(at: ["browser", "searchEngine"]) == .string("custom"))
         #expect(try await settings.file.value(at: ["browser", "customSearchEngine", "search"]) == .string("https://search.example/?q=%s"))
         #expect(try await settings.file.value(at: ["browser", "defaultSearchEngine"]) == nil)
-        // Classic's ring off kept the flash.
-        #expect(try await settings.file.value(at: ["notifications", "attention", "persist"]) == .bool(false))
+        // The unread ring is left to next's default.
+        #expect(try await settings.file.value(at: ["notifications", "attention", "persist"]) == nil)
+        #expect(try await settings.file.value(at: ["notifications", "unreadPaneRing"]) == .bool(false))
         #expect(try await settings.file.value(at: ["notifications", "attention", "style"]) == nil)
         // "Show Branch + Directory" is two rows in next.
         #expect(try await settings.file.value(at: ["sidebar", "workspaceRow", "branch"]) == .bool(true))
