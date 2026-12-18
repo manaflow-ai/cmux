@@ -457,3 +457,131 @@ fn family_followups_use_the_running_turn_only_when_the_adapter_accepts_them() {
         assert!(host_posts(&h).is_empty(), "{name}");
     }
 }
+
+fn codex_waiting_for_receipt(refused: bool) -> (Harness, cmux_conversation::Message) {
+    let mut h = codex_harness();
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner.steering = true;
+        inner.steer_at_end = true;
+        inner.steer_refused = refused;
+    }
+    running(&mut h, "original");
+    let correction = h.say("user_local", "old correction");
+    h.agents.wait_steers(1);
+    (h, correction)
+}
+
+#[test]
+fn codex_pending_stop_covers_already_queued_followups_only() {
+    let (mut h, _) = codex_waiting_for_receipt(true);
+    let second = h.say("user_local", "second correction");
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(optchat_chief::brain::Input::Stop { reply });
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    h.agents.hold(false);
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    assert!(h.owner.lock().unwrap().sends().is_empty());
+    assert!(h.brain.state().awaiting.is_empty());
+    assert!(
+        h.brain
+            .state()
+            .stopped_reply
+            .as_ref()
+            .unwrap()
+            .messages
+            .iter()
+            .any(|m| m.id == second.id)
+    );
+    assert_eq!(
+        h.log()
+            .iter()
+            .filter(|(_, t)| t.contains("second correction"))
+            .count(),
+        1
+    );
+    h.say("user_local", "after Stop");
+    h.settle_posts();
+    let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.prompts.len(), 2);
+    assert!(
+        serde_json::to_string(&inner.prompts[1])
+            .unwrap()
+            .contains("after Stop")
+    );
+}
+
+fn update_correction(h: &mut Harness, mut correction: cmux_conversation::Message, deleted: bool) {
+    if deleted {
+        correction.retracted_at = Some("2026-12-17T00:00:00.000Z".into());
+        correction.parts.clear();
+    } else {
+        correction.edited_at = Some("2026-12-17T00:00:00.000Z".into());
+        correction.parts = message(correction.seq, "user_local", "new correction").parts;
+    }
+    *h.owner
+        .lock()
+        .unwrap()
+        .messages
+        .iter_mut()
+        .find(|m| m.id == correction.id)
+        .unwrap() = correction.clone();
+    h.brain.step(optchat_chief::brain::Input::from(
+        optchat_chief::daemon::DaemonEvent::Changed {
+            conversation: CONV.into(),
+            change: cmux_conversation::Change::MessageUpdated {
+                message: correction,
+            },
+        },
+    ));
+}
+
+#[test]
+fn codex_pending_deleted_input_is_neither_replayed_nor_retained() {
+    for refused in [true, false] {
+        let (mut h, correction) = codex_waiting_for_receipt(refused);
+        update_correction(&mut h, correction, true);
+        h.agents.hold(false);
+        h.settle_posts();
+        assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+        assert!(!h.log().iter().any(|(_, t)| t.contains("old correction")));
+    }
+}
+
+#[test]
+fn codex_pending_refusal_replays_the_latest_edit_once() {
+    let (mut h, correction) = codex_waiting_for_receipt(true);
+    update_correction(&mut h, correction, false);
+    h.agents.hold(false);
+    h.settle_posts();
+    let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.prompts.len(), 2);
+    let text = serde_json::to_string(&inner.prompts[1]).unwrap();
+    assert!(text.contains("new correction") && !text.contains("old correction"));
+    drop(inner);
+    assert_eq!(
+        h.log()
+            .iter()
+            .filter(|(_, t)| t.contains("new correction"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn codex_pending_input_holds_the_cursor_across_a_nonwaking_post() {
+    let (mut h, correction) = codex_waiting_for_receipt(false);
+    h.say(
+        optchat_chief::chief_profile::DEFAULT_CHIEF,
+        "a reply to the first question",
+    );
+    let cursor = h.brain.state().logged_seq;
+    h.agents.hold(false);
+    h.settle_posts();
+    assert!(
+        cursor < correction.seq,
+        "{cursor} passed the pending correction"
+    );
+    assert!(h.brain.state().logged_seq >= correction.seq);
+}
