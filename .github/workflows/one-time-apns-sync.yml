@@ -181,7 +181,7 @@ jobs:
             .map((e) => ({ key: e.key, target: e.target ?? [], type: e.type ?? '', detailHasValue: usable(detailValues.get(e.id)), hasValue: typeof e.value === 'string' && e.value.length > 0 }))
           console.log(JSON.stringify({ apnsVariables: metadata }))
           const valueFor = (keys) => {
-            const hit = envs.find((e) => keys.includes(e.key) && (Array.isArray(e.target) ? e.target : [e.target]).includes('production') && typeof e.value === 'string' && e.value.length > 0)
+            const hit = envs.find((e) => keys.includes(e.key) && (Array.isArray(e.target) ? e.target : [e.target]).includes('production') && usable(e.value))
             if (!hit) throw new Error(`missing production Vercel variable ${keys.join(' or ')}`)
             return hit.value
           }
