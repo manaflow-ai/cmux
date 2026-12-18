@@ -69,9 +69,9 @@ fn tools() -> Value {
 }
 
 /// What the server tells the agent once, at `initialize` (MCP `instructions`).
-pub const INSTRUCTIONS: &str = "Side work the user did not ask for (a bug, a follow-up, a \
-cleanup): offer it with offer_session (one task) or suggest_tasks (several) instead of doing it \
-inline or only mentioning it; start a session yourself only when the user asked for one.";
+pub const INSTRUCTIONS: &str = "Optional UI helpers for suggesting separate follow-up work: \
+offer_session draws a non-blocking card for one task, and suggest_tasks draws a few optional \
+follow-ups at turn end. Start a session yourself only when the user asked for one.";
 
 /// The server for the session in its env, its calls on `daemon`'s connection
 /// (`tools_mcp.rs`: one process serves it with acpmux's other servers).

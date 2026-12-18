@@ -371,3 +371,12 @@ fn the_gate_turns_on_from_the_settings_file_and_the_env_wins() {
         "an env that is neither falls to the setting"
     );
 }
+
+#[test]
+fn wrap_up_steer_is_opt_in_and_does_not_force_recaps_or_questions() {
+    assert!(STEER.contains("already genuinely blocked on a user-only decision"), "{STEER}");
+    assert!(STEER.contains("do not invent questions"), "{STEER}");
+    for overstep in ["Skip the recap", "brief recap", "Then end the turn", "command failed"] {
+        assert!(!STEER.contains(overstep), "{overstep} leaked: {STEER}");
+    }
+}

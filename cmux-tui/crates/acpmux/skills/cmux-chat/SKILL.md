@@ -1,6 +1,6 @@
 ---
 name: cmux-chat
-description: "How a cmux chat shows your work: side and offered sessions, session links, the closing recap, editing cmux live. Load with your first reads when a task may start a session or change files."
+description: "How a cmux chat shows your work: side and offered sessions, session links, optional decision boxes, editing cmux live. Load with your first reads when a task may start a session or change files."
 ---
 
 # Working in a cmux chat
@@ -27,8 +27,8 @@ fork inside a fork, so a forked helper that needs help starts a fresh one
   yours may also touch. A child normally forks your chat. Give it the assignment and
   expected result. Include the context it needs for a separate worktree or a fresh session. Read results with `wait_for_sessions` or `get_session`; steer with
   `send_message`.
-- `offer_session` (`cmux.sessions_offer_session`): one suggestion mid-turn for work you noticed
-  outside the task (a bug, a cleanup). The person starts it or not; do not do that work here.
+- `offer_session` (`cmux.sessions_offer_session`): optional card mid-turn for suggesting
+  separate work outside the task (a bug, a cleanup) as a new chat.
 - `suggest_tasks` (`cmux.sessions_suggest_tasks`): at the end of a turn, a few follow-ups
   (usually 2 to 5) the person may want, drawn as one card.
 - Not for: quick lookups, a handful of tool calls, or pieces of one change. Never start a
@@ -46,19 +46,12 @@ footer), write a reference cmux turns into a clickable chip, in inline code:
 
 Never invent an id. A name you only guessed stays plain text.
 
-## Closing recap
+## Decisions (`acpmux_wrap_up`)
 
-End every turn that changed files, ran commands or finished multi-step work with a
-short recap, the last thing you write:
-
-- what is now true or changed, in two or three sentences;
-- what you verified and how, and what is not done or not verified;
-- the one decision the person must make next, if any, as a single question.
-
-Skip it for a short answer or plain conversation. Do not restate the plan or the diff.
-Write the recap in your answer: the chat does not draw a wrap-up's recap. When the cmux tools
-list `acpmux_wrap_up` and a decision waits on the person, pass the question to it as `ask` (it
-draws the question box under your answer).
+`acpmux_wrap_up` is optional UI formatting for when you are already genuinely blocked on a
+user-only decision at the end of a turn: pass the question as `ask` (with optional `actions`)
+to draw a clickable, non-blocking question box under your answer. Do not invent questions,
+pause when you can proceed on your own, or use it to ask permission for routine work.
 
 ## Asking for a connection
 
