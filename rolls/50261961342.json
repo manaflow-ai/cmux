@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50261961342",
+  "recorded_at": "2026-12-18T09:10:42Z",
+  "reason": "cmux-tui 152107ca0cb4 changes the image's cmux-tui (pinned 7165d01be4e9)",
+  "dry_run": false,
+  "cmux_tui": "152107ca0cb4476f0192ea5968533e31298270e3",
+  "fixes": [
+    {
+      "sha": "291206e20b07e18f0b955351fd6a20aecf1e411c",
+      "mergedAt": "2026-12-18T00:26:44-08:00",
+      "subject": "Artifact links: Rust parser, and the CLI prints a clickable link (FFI step A) (#85565)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T09:10:42Z",
+    "snapshot_id": "sh-030a037529f441ebb52505f88e8b2216",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50261961342): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "11a9d98d68ef01795034b91d3267699e316e22fa",
+    "image": "cloud-native-auto-152107ca-50261961342-1",
+    "revision": "ci-50261961342-1",
+    "at": "2026-12-18T09:10:42Z"
+  },
+  "rolled_back": false
+}
