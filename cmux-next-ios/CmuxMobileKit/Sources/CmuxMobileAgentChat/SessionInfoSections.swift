@@ -59,13 +59,20 @@ struct SessionContextUsageRow: View {
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            Gauge(value: usage.fraction) {
-                Text("Context used")
-            }
-            .gaugeStyle(.linearCapacity)
-            .labelsHidden()
-            .tint(tint)
-            .animation(.cmuxMobileSmooth.unlessReduceMotion, value: usage.fraction)
+            // A drawn capacity bar: the system's linear Gauge drew its label over the bar in a
+            // List row even with `.labelsHidden()` (simulator, 2026-12-17).
+            Capsule()
+                .fill(Color(uiColor: .tertiarySystemFill))
+                .frame(height: 8)
+                .overlay(alignment: .leading) {
+                    GeometryReader { proxy in
+                        Capsule()
+                            .fill(tint)
+                            .frame(width: max(8, proxy.size.width * min(max(usage.fraction, 0), 1)))
+                    }
+                }
+                .clipShape(.capsule)
+                .animation(.cmuxMobileSmooth.unlessReduceMotion, value: usage.fraction)
             if usage.isNearlyFull {
                 Label("Nearly full", systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote.weight(.medium))
