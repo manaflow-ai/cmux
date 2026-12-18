@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextHomeModel
 import CmuxNextSettings
 
 /// Populate Chief's menus from the connected host without mutating its settings.
@@ -64,34 +65,62 @@ enum HomeChiefPickerMenu {
         }
         compactor.selectItem(at: selected)
     }
-}
 
-extension HomeChiefSettingsView {
-    func cancelSummaryRead() {
-        summaryRead?.cancel()
-        summaryRead = nil
+    /// The Harness picker as Settings > Chief's Backend menu (``HomeChiefBackendList``): this Mac's
+    /// backends (every one the model picker lists that a Chief can run on), Claude Code selected
+    /// while none is chosen, and Connect other models… last. A brain on another host lists the brain's own harnesses.
+    static func fillHarness(_ harness: NSPopUpButton, snapshot: HomeChiefSnapshot, shown: HomeChiefEngineTitles,
+                            listedAnswer: CmuxNextSettings.JSONValue?) {
+        let titles = Dictionary(shown.harnesses.map { ($0.value, $0.title) }, uniquingKeysWith: { first, _ in first })
+        let list: [HomeChiefBackendList.Backend] = if let listedAnswer {
+            HomeChiefBackendList.parse(listedAnswer, particleOpen: DesignSettings.shared.releaseGate("particleInferenceRelease")) { id in
+                HomeChiefBackendList.displayName(id, given: titles[id], fallback: { _ in id.chiefHarnessName })
+            }
+        } else {
+            shown.harnesses.map { pick in
+                HomeChiefBackendList.Backend(
+                    id: pick.value,
+                    name: HomeChiefBackendList.displayName(pick.value, given: pick.title, fallback: { _ in pick.value.chiefHarnessName })
+                )
+            }
+        }
+        let menu = HomeChiefBackendList.options(list, harness: snapshot.harness)
+        harness.removeAllItems()
+        for row in menu.rows {
+            // Added as items, not by title: two ids can read as one name, and addItem(withTitle:) keeps only one.
+            let item = NSMenuItem(title: row.unavailable == nil ? row.name : HomeEngineStrings.backendUnavailable(row.name),
+                                  action: nil, keyEquivalent: "")
+            item.representedObject = row.id
+            item.toolTip = row.unavailable ?? (row.name == row.id ? nil : row.id)
+            harness.menu?.addItem(item)
+        }
+        harness.menu?.addItem(.separator())
+        let connect = NSMenuItem(title: HomeEngineStrings.connectOtherModels, action: nil, keyEquivalent: "")
+        connect.representedObject = HomeChiefSettingsView.connectModels
+        harness.menu?.addItem(connect)
+        harness.selectItem(at: max(0, menu.rows.firstIndex { $0.id == menu.selected } ?? 0))
     }
 
     /// An accepted write can precede acpmux's first model list. Keep the menu
     /// usable while the list loads. Never resend the write or adopt other settings.
-    func refreshSummaryModels(after snapshot: HomeChiefSnapshot) {
+    static func refreshSummaryModels(in view: HomeChiefSettingsView, after snapshot: HomeChiefSnapshot) -> Task<Void, Never>? {
         guard let harness = snapshot.compactorHarness, snapshot.compactorModel == nil,
-              snapshot.compactors.contains(where: { $0.harness == harness && $0.catalogEmpty == true }) else { return }
-        let source = source
+              snapshot.compactors.contains(where: { $0.harness == harness && $0.catalogEmpty == true }) else { return nil }
+        let source = view.source
         // task-owner: a new pick, host switch or closed card cancels these three reads.
-        summaryRead = Task { [weak self] in
+        return Task { [weak view] in
             for seconds in [1, 2, 4] {
                 do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
-                guard !Task.isCancelled, self != nil else { return }
+                guard !Task.isCancelled, view != nil else { return }
                 let answer = await Task.detached { try? await source.read() }.value
-                guard !Task.isCancelled, let self, var current = shownEngine,
+                guard !Task.isCancelled, let view, var current = view.shownEngine,
                       current.compactorHarness == harness, current.compactorModel == nil else { return }
                 guard let answer, !answer.compactors.isEmpty else { continue }
                 guard answer.compactorHarness == harness, answer.compactorModel == nil else { return }
                 guard answer.compactors.contains(where: { $0.harness == harness && $0.model == nil && $0.catalogEmpty != true }) else { continue }
                 current.compactors = answer.compactors
-                shownEngine = current
-                HomeChiefPickerMenu.showCompactor(compactor, snapshot: current, source: source)
+                view.shownEngine = current
+                HomeChiefPickerMenu.showCompactor(view.compactor, snapshot: current, source: source)
                 return
             }
         }
