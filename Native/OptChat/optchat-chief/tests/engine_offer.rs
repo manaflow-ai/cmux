@@ -36,15 +36,19 @@ const PEERS_BUDGET: Duration = Duration::from_secs(10);
 /// A fake acpmux whose `_acpmux/models` offers two harnesses. A request that
 /// does not say `localOnly` also gets a peer's harness, after `fanout` (the
 /// real acpmux asks its peers then, a slow one for up to `PEERS_BUDGET`).
-fn serve(listener: UnixListener, fanout: Duration) {
+fn serve(listener: UnixListener, fanout: Duration, requests: Arc<Mutex<Vec<Value>>>) {
     std::thread::spawn(move || {
         for conn in listener.incoming().flatten() {
+            let requests = requests.clone();
             std::thread::spawn(move || {
                 let mut out = conn.try_clone().unwrap();
                 for line in BufReader::new(conn).lines() {
                     let Ok(line) = line else { return };
                     let req: Value = serde_json::from_str(&line).unwrap();
                     let id = req["id"].clone();
+                    if req["method"] == "_acpmux/models" {
+                        requests.lock().unwrap().push(req["params"].clone());
+                    }
                     let peers = req["params"]["localOnly"] != json!(true);
                     let result = match req["method"].as_str().unwrap_or("") {
                         "_acpmux/sessions" => json!({"sessions": []}),
@@ -153,8 +157,17 @@ fn brain_with(
     families: &[(&str, optchat_chief::acpmux::Family)],
     fanout: Duration,
 ) -> Brain {
+    recording_brain(dir, families, fanout, Arc::default())
+}
+
+fn recording_brain(
+    dir: &std::path::Path,
+    families: &[(&str, optchat_chief::acpmux::Family)],
+    fanout: Duration,
+    requests: Arc<Mutex<Vec<Value>>>,
+) -> Brain {
     let socket = dir.join("acpmux.sock");
-    serve(UnixListener::bind(&socket).unwrap(), fanout);
+    serve(UnixListener::bind(&socket).unwrap(), fanout, requests);
     let acpmux = Acpmux::new(socket, None, Vec::new());
     let (events, up) = channel();
     let sink = Mutex::new(events);
@@ -1260,4 +1273,51 @@ fn the_summary_menu_follows_its_own_harness_while_chat_stays_on_claude() {
     }
     let reset = engine(&mut b, pick("default", "default"));
     assert_eq!(summary_models(&reset), summary_models(&prior));
+}
+
+#[test]
+fn the_summary_picker_reads_one_catalog_and_only_probes_an_explicit_agent() {
+    use optchat_chief::acpmux::Family;
+    let dir = tempfile::tempdir().unwrap();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut b = recording_brain(
+        dir.path(),
+        &[
+            ("claude-sr", Family::Claude),
+            ("codex", Family::Codex),
+            ("pi", Family::Other),
+        ],
+        Duration::ZERO,
+        requests.clone(),
+    )
+    .with_compactor_options(vec!["codex".into(), "pi".into()]);
+    let pick = |agent: &str, model: &str| EngineRequest::Set {
+        turn_routing: None,
+        harness: None,
+        model: None,
+        effort: None,
+        speed: None,
+        compactor_speed: None,
+        compactor_harness: Some(agent.into()),
+        compactor_model: Some(model.into()),
+        reactions: Default::default(),
+    };
+    let read = |b: &mut Brain, request| {
+        requests.lock().unwrap().clear();
+        let answer = engine(b, request);
+        assert!(answer["error"].is_null(), "{answer}");
+        std::mem::take(&mut *requests.lock().unwrap())
+    };
+    let cached = [json!({"localOnly": true})];
+    assert_eq!(read(&mut b, EngineRequest::Show), cached);
+    assert_eq!(
+        read(&mut b, pick("codex", "default")),
+        [json!({"localOnly": true, "probe": ["codex"]})]
+    );
+    assert_eq!(read(&mut b, EngineRequest::Show), cached);
+    assert_eq!(
+        read(&mut b, pick("pi", "direct:morph-ultra/morph-kimik31")),
+        cached
+    );
+    assert_eq!(read(&mut b, pick("default", "default")), cached);
 }
