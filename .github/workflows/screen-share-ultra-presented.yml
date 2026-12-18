@@ -208,6 +208,7 @@ jobs:
       - name: Upload the reports (run.jsonl, run.log, probe.txt of each half)
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        continue-on-error: true # a diagnostic upload; a transport failure must not fail the job
         with:
           name: screen-share-ultra-presented
           path: ${{ runner.temp }}/screen-share-ultra-presented
