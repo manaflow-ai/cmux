@@ -145,6 +145,20 @@ class FleetIOSBuild(unittest.TestCase):
                 self.assertEqual([b["op"] for b in route.bodies], ["submit", "status"])
                 self.assertEqual((dest / "CmuxMobileLinkFFI.swift").is_file(), expected == 0)
 
+    def test_output_respects_service_retry_after(self):
+        route = Route({"job": "j1"}, [{"verdict": "pass", "get_url": "https://store.example/out.tgz"}])
+        downloads = []
+
+        def opener(req, timeout):
+            if req.full_url == fib.ROUTE:
+                return route(req, timeout)
+            downloads.append(req)
+            raise urllib.error.HTTPError(req.full_url, 503, "busy", {"Retry-After": "60"}, io.BytesIO())
+
+        self.assertEqual(run(opener, self.out), 2)
+        self.assertEqual(len(downloads), 1)
+        self.assertEqual([b["op"] for b in route.bodies], ["submit", "status"])
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.out = Path(self.tmp.name) / "out"
