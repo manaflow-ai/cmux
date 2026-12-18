@@ -107,6 +107,11 @@ public final class WebUpdater {
     /// `updates.webCas` is off): the archive only. Any miss, failure or tree that does not match
     /// the signed pointer falls back to the archive in the same check.
     @ObservationIgnored public var casFetch: CasFetch?
+    /// The app bundle's own web folders (pages, the agent pane, agent activity, the webviews app), read by
+    /// a cas/1 fetch after the kept trees: chunks match by content, not path, so the bundled web
+    /// serves every chunk the update did not change. Without them an install with no kept update
+    /// (each fresh install) reads every chunk by Range GET.
+    @ObservationIgnored public var bundledRoots: [URL] = []
     /// How the last new update's tree was fetched (`updates.web.status` `last_fetch`).
     public private(set) var lastFetch: FetchOutcome?
 
@@ -539,7 +544,7 @@ public final class WebUpdater {
         guard let casFetch, let cas = pointer.cas, let casBase = pointer.casBase(base: base) else { return .none }
         let casStore = store
         let held = [state.active, state.previous].compactMap { $0 }.filter { $0.key != pointer.key }
-        let have = await Self.existingTrees(held.map { casStore.tree(for: $0.key).root })
+        let have = await Self.existingTrees(held.map { casStore.tree(for: $0.key).root } + bundledRoots)
         let staging = casStore.casStaging()
         let out = staging.tree, chunks = staging.chunks
         let request = CasRequest(manifest: cas.manifest, pack: cas.pack, base: casBase, have: have, chunks: chunks, out: out,
