@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50201149210",
+  "recorded_at": "2026-12-18T01:45:28Z",
+  "reason": "cmux-tui cc989c907d7b changes the image's cmux-tui (pinned 4c2898dd355e)",
+  "dry_run": false,
+  "cmux_tui": "cc989c907d7b20db33fab196337911e29ee55fec",
+  "fixes": [
+    {
+      "sha": "519715d0d940752051b792cf9effa0285e354980",
+      "mergedAt": "2026-12-17T16:56:33-08:00",
+      "subject": "fix(ci): refresh sender token dependency locks (#86351)"
+    },
+    {
+      "sha": "d683819d3ca316bd63fa836be6d0c9856d2be22d",
+      "mergedAt": "2026-12-17T16:56:15-08:00",
+      "subject": "perf(next): speed up Cmd+V image and file paste across Terminal, Agent Pane, and Home (#86346)"
+    },
+    {
+      "sha": "c8cc939762de4a655e352b6acfbcaa423879555f",
+      "mergedAt": "2026-12-18T00:38:26Z",
+      "subject": "Show remote sidebar placement in agent help (#76906)"
+    },
+    {
+      "sha": "972b4fe110c70f9b3c9c9a0e54a3740f2d4834c8",
+      "mergedAt": "2026-12-17T16:36:32-08:00",
+      "subject": "fix(cli): prove named prompt senders automatically (#86347)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T01:45:28Z",
+    "snapshot_id": "sh-8bf0eb242f824848af7238630d8c664d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50201149210): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "22bf9f2af90b547e259467c83de5807231c1aa7f",
+    "image": "cloud-native-auto-cc989c90-50201149210-1",
+    "revision": "ci-50201149210-1",
+    "at": "2026-12-18T01:45:28Z"
+  },
+  "rolled_back": false
+}
