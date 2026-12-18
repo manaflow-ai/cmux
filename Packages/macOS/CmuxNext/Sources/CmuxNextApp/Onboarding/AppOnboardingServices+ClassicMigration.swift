@@ -57,7 +57,7 @@ extension AppOnboardingServices {
     @discardableResult
     private func runLaunchMigration(firstWorkspace: String?, asks: Bool) async -> Bool {
         guard classicMigrationRunsAtLaunch else { owner.setup.classicSettled(); return false }
-        var restoringToast: CmuxToastHandle?
+        var restoringToast: CmuxToastHandle? = ClassicImportStrings.restoringToast(in: services.windows.active?.window)
         let notice: String
         var done = false
         do {
