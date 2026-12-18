@@ -31,6 +31,13 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
       }
       return;
     }
+    const idle = (
+      globalThis as { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }
+    ).requestIdleCallback;
+    if (typeof idle === "function") {
+      idle(done, { timeout: 32 });
+      return;
+    }
     if (typeof MessageChannel === "undefined") {
       setTimeout(done, 0);
       return;
@@ -43,13 +50,7 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
     channel.port2.postMessage(0);
   };
   const afterPaint = (done: () => void) => {
-    requestAnimationFrame(() => {
-      // WebKit may run a posted-message task before the paint that follows the rAF which
-      // scheduled it. Give that engine one more display callback so transcript layout cannot
-      // feed back into the same ResizeObserver delivery.
-      if (webKit) requestAnimationFrame(() => afterPaintTask(done));
-      else afterPaintTask(done);
-    });
+    requestAnimationFrame(() => afterPaintTask(done));
   };
   const flush = () => {
     scheduled = false;
