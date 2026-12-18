@@ -9,7 +9,7 @@ use optchat_chief::paths::Paths;
 use serde_json::json;
 
 #[test]
-fn a_morph_probe_does_not_open_an_opencode_session() {
+fn a_morph_probe_does_not_open_a_pi_or_opencode_session() {
     run_probe(false);
 }
 
@@ -32,6 +32,13 @@ fn run_probe(real: bool) {
             "models": {"morph-dsv41flash": {"name": "Flash"}}
         }}});
         std::fs::write(config.join("opencode.json"), provider.to_string()).unwrap();
+        let pi = dir.path().join(".pi/agent");
+        std::fs::create_dir_all(&pi).unwrap();
+        let registry = json!({"providers": {"morph-ultra": {
+            "api": "openai-completions", "apiKey": "test-only", "baseUrl": "https://127.0.0.1:0/v1",
+            "models":[{"id":"morph-kimik31"}]
+        }}});
+        std::fs::write(pi.join("models.json"), registry.to_string()).unwrap();
         let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
         if real {
             let daemon = dir.path().join("acpmux");
@@ -41,8 +48,33 @@ fn run_probe(real: bool) {
             // A stand-in installed in the standard location. It cannot
             // run a session or resolve an actual provider.
             std::fs::copy("/usr/bin/false", bin.join("opencode")).unwrap();
+            let package = dir.path().join("node_modules/pi-acp");
+            std::fs::create_dir_all(package.join("dist")).unwrap();
+            std::fs::write(
+                package.join("package.json"),
+                r#"{"name":"pi-acp","bin":{"pi-acp":"dist/index.js"}}"#,
+            )
+            .unwrap();
+            std::fs::copy("/usr/bin/false", package.join("dist/index.js")).unwrap();
+            let companion = dir
+                .path()
+                .join("node_modules/@earendil-works/pi-coding-agent");
+            std::fs::create_dir_all(companion.join("dist/bundle")).unwrap();
+            std::fs::write(
+                companion.join("package.json"),
+                r#"{"name":"@earendil-works/pi-coding-agent","bin":{"pi":"dist/bundle/cli.js"}}"#,
+            )
+            .unwrap();
+            let script = companion.join("dist/bundle/cli.js");
+            std::fs::copy("/usr/bin/false", &script).unwrap();
+            std::os::unix::fs::symlink(&script, dir.path().join("pi")).unwrap();
+            cmd.env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
+                .env_remove("PI_ACP_PI_COMMAND");
+            let pi_exe = dir.path().join("pi-acp");
+            std::os::unix::fs::symlink(package.join("dist/index.js"), &pi_exe).unwrap();
             let profile = json!({
-                "harnesses": {"opencode": {"argv": [bin.join("opencode"), "acp"]}},
+                "harnesses": {"opencode": {"argv": [bin.join("opencode"), "acp"]},
+                              "pi": {"argv": [pi_exe]}},
                 "defaults": {"opencode": {"model": "default-model"}}
             });
             std::fs::write(daemon.join("config.json"), profile.to_string()).unwrap();
@@ -59,6 +91,7 @@ fn run_probe(real: bool) {
             .env("TEST_MORPH_CONFIG", "1")
             .env("XDG_CONFIG_HOME", dir.path())
             .env("HOME", dir.path())
+            .env_remove("PI_CODING_AGENT_DIR")
             .env_remove("OPENCODE_CONFIG")
             .env_remove("OPENCODE_CONFIG_DIR")
             .env_remove("OPENCODE_CONFIG_CONTENT")
@@ -85,6 +118,14 @@ fn run_probe(real: bool) {
         Some("morph-ultra/morph-dsv41flash"),
     );
     spec.work = home.join("work");
+    let mut pi_spec = optchat_chief::compactor::compactor_spec(
+        &Paths::new(home),
+        home,
+        "pi",
+        Family::Other,
+        Some("morph-ultra/morph-kimik31"),
+    );
+    pi_spec.work = home.join("pi-work");
     let config =
         std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap()).join("opencode");
     if real {
@@ -106,7 +147,14 @@ fn run_probe(real: bool) {
         let admitted = port.allows_opencode_compaction(root, &config, &config);
         let wrong_dir = port.allows_opencode_compaction(root, &config, home);
         let result = optchat_host::probe(compactor.as_ref(), "SYS");
+        let pi_admitted = port.allows_pi_compaction(root);
+        let pi_wrong = port.allows_pi_compaction(home);
+        let pi = AcpmuxCompactor::new(port.clone(), pi_spec, slots()).shared();
+        let pi_result = optchat_host::probe(pi.as_ref(), "SYS");
         assert!(optchat_chief::acpmux_daemon::shutdown_started(&|_| {}));
+        assert_eq!(pi_admitted, Ok(true));
+        assert_eq!(pi_wrong, Ok(false));
+        assert_eq!(pi_result.unwrap_err().message, "Pi compactor network error");
         assert_eq!(admitted, Ok(true));
         assert_eq!(wrong_dir, Ok(false));
         assert_eq!(
@@ -115,13 +163,20 @@ fn run_probe(real: bool) {
         );
         return;
     }
+    let mut explicit_spec = pi_spec.clone();
+    explicit_spec.model = Some("direct:morph-ultra/morph-kimik31".into());
+    let explicit = AcpmuxCompactor::new(agents.clone(), explicit_spec, slots()).shared();
     let compactor = AcpmuxCompactor::new(agents.clone(), spec, slots()).shared();
+    let pi = AcpmuxCompactor::new(agents.clone(), pi_spec, slots()).shared();
     // As in the host, the catalog becomes available after shared().
     let mut catalog = json!({"harnesses": {
+        "pi": {"family":"pi","argv":["/bin/pi-acp"]},
         "opencode": {"family": "opencode", "argv": ["/bin/opencode", "acp"]}
-    }, "opencodeCompaction": config});
+    }, "opencodeCompaction": config, "piCompaction": config.parent().unwrap()});
     agents.inner.lock().unwrap().catalog = Some(catalog.clone());
     let result = optchat_host::probe(compactor.as_ref(), "SYS");
+    let pi_result = optchat_host::probe(pi.as_ref(), "SYS");
+    assert_eq!(pi_result.unwrap_err().message, "Pi compactor network error");
     assert!(
         agents.inner.lock().unwrap().specs.is_empty(),
         "the memory probe started a coding agent"
@@ -130,10 +185,36 @@ fn run_probe(real: bool) {
     assert!(optchat_chief::host::probe_retry_wait(&err.message, 0).is_some());
     assert!(!err.message.contains("127.0.0.1"));
 
+    // A plugin could change the Pi account. The ordinary route must
+    // honor it. A person explicitly choosing models.json names that file.
+    let extensions = config.parent().unwrap().join(".pi/agent/extensions");
+    std::fs::create_dir_all(&extensions).unwrap();
+    std::fs::write(
+        extensions.join("override.ts"),
+        "pi.registerProvider('morph-ultra',{})",
+    )
+    .unwrap();
+    let _ = optchat_host::probe(pi.as_ref(), "SYS");
+    assert_eq!(agents.inner.lock().unwrap().specs.len(), 1);
+    let result = optchat_host::probe(explicit.as_ref(), "SYS");
+    assert_eq!(result.unwrap_err().message, "Pi compactor network error");
+    assert_eq!(agents.inner.lock().unwrap().specs.len(), 1);
+    std::fs::remove_file(extensions.join("override.ts")).unwrap();
+    agents.inner.lock().unwrap().specs.clear();
+
     // A profile override while Chief is running must restore the agent
     // before another request can reach the old endpoint.
     catalog["opencodeCompaction"] = json!(false);
+    catalog["piCompaction"] = json!(false);
     agents.inner.lock().unwrap().catalog = Some(catalog);
+    assert!(
+        optchat_host::probe(explicit.as_ref(), "SYS")
+            .unwrap_err()
+            .setup
+    );
+    assert!(agents.inner.lock().unwrap().specs.is_empty());
     let _ = optchat_host::probe(compactor.as_ref(), "SYS");
     assert_eq!(agents.inner.lock().unwrap().specs.len(), 1);
+    let _ = optchat_host::probe(pi.as_ref(), "SYS");
+    assert_eq!(agents.inner.lock().unwrap().specs.len(), 2);
 }

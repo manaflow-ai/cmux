@@ -31,6 +31,7 @@ pub struct State {
     /// Failing nodes whose error repeats on every try (a request error):
     /// settle does not wait for them.
     pub stuck: BTreeSet<NodeId>,
+    pub turn_active: bool,
     /// Every stuck node built since the last one got stuck.
     pub recovered: bool,
     /// Failed tries of each node since its last success.
@@ -89,6 +90,7 @@ pub struct Shared {
     /// is woken on every fit).
     pub changed: Condvar,
     pub model: Arc<dyn CompactModel>,
+    pub compactor_jobs: Option<usize>,
     /// Builds a node the model declined (None: retry the same call).
     pub fallback: Option<Arc<dyn CompactModel>>,
     pub clock: Arc<dyn Clock>,
@@ -253,7 +255,13 @@ impl Shared {
 /// after every append, completion and failure, and once at open.
 pub fn drive(shared: &Arc<Shared>, st: &mut State) {
     if st.writable() {
-        let work = st.memory.pump(&st.store);
+        let work = match shared.compactor_jobs {
+            Some(jobs) => {
+                let limit = if st.turn_active { jobs.min(2) } else { jobs };
+                st.memory.pump_limited(&st.store, limit)
+            }
+            None => st.memory.pump(&st.store),
+        };
         // Free nodes first, in one transaction: the core already counts them
         // as built, and a model request built below reads them (as children
         // or as view lines).
@@ -330,6 +338,8 @@ fn job(shared: Arc<Shared>, request: CompactRequest) {
         }
         built.text
     });
+    // Never retain a large prompt through a provider cooldown.
+    drop(request);
     let mut st = shared.lock();
     if !st.writable() {
         return;
@@ -422,8 +432,10 @@ fn job(shared: Arc<Shared>, request: CompactRequest) {
         };
         st.reports.push(Report::NodeStuck { node, class });
     }
-    if stuck {
-        // Its wait is long: other nodes take its model-call slot meanwhile (67 stuck merges
+    if stuck && !(exhausted && shared.compactor_jobs.is_some()) {
+        // A route-wide cooldown keeps its bounded worker slots. Starting
+        // more workers on the same exhausted provider just repeats the 429.
+        // A node-specific failure is different: other nodes take its model-call slot meanwhile (67 stuck merges
         // held all 64 for days, and no new message was summarized).
         st.memory.park(node);
         drive(&shared, &mut st);

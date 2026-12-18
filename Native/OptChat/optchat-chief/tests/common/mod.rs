@@ -1156,6 +1156,10 @@ impl AgentPort for FakeAgents {
         Ok(())
     }
 
+    fn allows_pi_compaction(&self, home: &Path) -> Result<bool, String> {
+        Ok(self.harness_catalog()?["piCompaction"] == json!(home))
+    }
+
     fn allows_opencode_compaction(
         &self,
         _home: &Path,

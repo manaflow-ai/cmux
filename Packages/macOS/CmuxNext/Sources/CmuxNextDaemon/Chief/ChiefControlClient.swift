@@ -13,6 +13,9 @@ public struct ChiefEngineReport: Decodable, Sendable, Equatable {
         public var effort: String?
         /// `fast` (the harness's priority tier), else nil or `default`: the harness's own.
         public var speed: String?
+        /// Optional text-summary route. These fields do not change the conversation engine.
+        public var compactorHarness: String?
+        public var compactorModel: String?
         /// The reaction classifier (a416): its harness, model and instructions ("" in `engine`: the
         /// host's Claude route, the built-in prompt), and whether a tapback may wake the Chief. In
         /// `engine` the brain's resolution (engine.json over cmux.json); in `choice` this Chief's own.
@@ -34,6 +37,7 @@ public struct ChiefEngineReport: Decodable, Sendable, Equatable {
 
         enum CodingKeys: String, CodingKey {
             case harness, model, effort, speed
+            case compactorHarness = "compactor_harness", compactorModel = "compactor_model"
             case classifierHarness = "classifier_harness", classifierModel = "classifier_model"
             case classifierPrompt = "classifier_prompt", reactionsCanWake = "reactions_can_wake"
             case computer
@@ -45,6 +49,8 @@ public struct ChiefEngineReport: Decodable, Sendable, Equatable {
             model = try c.decodeIfPresent(String.self, forKey: .model)
             effort = try c.decodeIfPresent(String.self, forKey: .effort)
             speed = try c.decodeIfPresent(String.self, forKey: .speed)
+            compactorHarness = try c.decodeIfPresent(String.self, forKey: .compactorHarness)
+            compactorModel = try c.decodeIfPresent(String.self, forKey: .compactorModel)
             classifierHarness = try c.decodeIfPresent(String.self, forKey: .classifierHarness)
             classifierModel = try c.decodeIfPresent(String.self, forKey: .classifierModel)
             classifierPrompt = try c.decodeIfPresent(String.self, forKey: .classifierPrompt)
@@ -142,6 +148,21 @@ public struct ChiefEngineReport: Decodable, Sendable, Equatable {
         }
     }
 
+    /// A prepared summary route on the host that runs this Chief.
+    public struct Compactor: Decodable, Equatable, Sendable {
+        public var harness: String
+        public var model: String?
+        public var name: String
+        public var particle: Bool?
+
+        public init(harness: String, model: String? = nil, name: String, particle: Bool? = nil) {
+            self.particle = particle
+            self.harness = harness
+            self.model = model
+            self.name = name
+        }
+    }
+
     /// What a set may pick: acpmux's models for the engine's harness, the
     /// efforts the brain takes and the speeds the turns' harness runs (each
     /// empty from an older brain).
@@ -149,6 +170,7 @@ public struct ChiefEngineReport: Decodable, Sendable, Equatable {
         public var models: [Model] = []
         public var efforts: [String] = []
         public var speeds: [String] = []
+        public var compactors: [Compactor] = []
 
         public init(models: [Model] = [], efforts: [String] = [], speeds: [String] = []) {
             self.models = models
@@ -156,13 +178,14 @@ public struct ChiefEngineReport: Decodable, Sendable, Equatable {
             self.speeds = speeds
         }
 
-        enum CodingKeys: String, CodingKey { case models, efforts, speeds }
+        enum CodingKeys: String, CodingKey { case models, efforts, speeds, compactors }
 
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             models = try c.decodeIfPresent([Model].self, forKey: .models) ?? []
             efforts = try c.decodeIfPresent([String].self, forKey: .efforts) ?? []
             speeds = try c.decodeIfPresent([String].self, forKey: .speeds) ?? []
+            compactors = try c.decodeIfPresent([Compactor].self, forKey: .compactors) ?? []
         }
     }
 
@@ -280,6 +303,11 @@ public struct ChiefControlClient: Sendable {
         let empty: [String: String] = [:]
         return Set(ChiefControlRules.call("engine_set_keys", empty, fallback: Reply(keys: [])).keys)
     }()
+
+    /// Old FFI pins must not turn a picker write into a successful empty mutation.
+    public static var supportsCompactor: Bool {
+        engineSetKeys.isSuperset(of: ["compactor_harness", "compactor_model", "compactor_speed"])
+    }
 
     /// `params` of a `chief.engine.set` of `fields` (only ``engineSetKeys``; "default" clears one):
     /// Rust's `chief_brain.engine_set_params`.

@@ -465,8 +465,11 @@ impl Brain {
         self.landed_refused = false;
         // The person wrote: the loop guard's hold ends, and what it kept
         // from being told goes in this turn (budget_hold.rs).
+        // append_with drives the compactor synchronously. Reserve the
+        // interactive budget before even the opening batch is logged.
+        self.chat.set_turn_active(true);
         let held_news = self.end_budget_hold(side.as_deref(), &items);
-        let done = self.log_items(&items, move |next, done| {
+        let Some(done) = self.log_items(&items, move |next, done| {
             next.carry_answers.clear();
             let first = done.ids.first().copied().unwrap_or(first_id);
             let stamp = done.stamps.first().map(String::as_str).unwrap_or("");
@@ -479,7 +482,10 @@ impl Brain {
                 answers,
                 ..PendingTurn::default()
             });
-        })?;
+        }) else {
+            self.chat.set_turn_active(false);
+            return None;
+        };
         let first = done.ids.first().copied().unwrap_or(first_id);
         let key = self
             .state
@@ -732,14 +738,15 @@ impl Brain {
             common_view_prefix(&k.view_identity, &view_identity)
         });
         let sig = keep.then(|| {
-            keep_sig(
+            let base = keep_sig(
                 &engine,
                 &preset,
                 system_prompt.as_deref(),
                 view_prefix,
                 ttl,
                 &policy,
-            )
+            );
+            preview_signature(base, &input.frozen.previews, &input.view)
         });
         self.state.kept_turn = None;
         let stale = self
@@ -814,6 +821,7 @@ impl Brain {
             "new_from": first_new,
             "end": delta_end,
             "unbuilt": input.frozen.unbuilt.iter().map(|p| p.name()).collect::<Vec<_>>(),
+            "previews": input.frozen.previews.iter().map(|p| p.name()).collect::<Vec<_>>(),
             // The cuts this delta was built with (this request's own end is past it).
             "cuts": input.frozen.cuts.iter().filter(|c| **c < delta_end).collect::<Vec<_>>(),
             // The forced block starts this delta was built with.
@@ -1034,6 +1042,7 @@ impl Brain {
                 (self.log)(&format!("logging a message failed: {e}"));
                 self.fatal = Some(format!("the memory stopped writing: {e}"));
                 self.phase = Phase::Idle;
+                self.chat.set_turn_active(false);
                 None
             }
         }
@@ -2019,6 +2028,7 @@ impl Brain {
             self.set_typing(false);
         }
         self.phase = Phase::Idle;
+        self.chat.set_turn_active(false);
         if let Some(hook) = &self.after_turn {
             hook(key);
         }
@@ -2356,6 +2366,7 @@ impl Brain {
             self.set_typing(false);
         }
         self.phase = Phase::Idle;
+        self.chat.set_turn_active(false);
         if let Some(hook) = &self.after_turn {
             hook(key);
         }
@@ -2905,12 +2916,36 @@ fn common_view_prefix<'a>(previous: &[ViewPart], current: &'a [ViewPart]) -> &'a
     &current[..len]
 }
 
+// A preview uses editable log text, unlike a built node. Invalidate a
+// kept session on an Inspector edit or a placeholder-to-preview upgrade.
+// Normal built-only views retain the existing prefix reuse behavior.
+fn preview_signature(base: u64, previews: &[optchat_core::NodeId], view: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    if previews.is_empty() {
+        return base;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (base, previews, view).hash(&mut h);
+    h.finish()
+}
+
 #[cfg(test)]
 mod keep_sig_tests {
     use super::{common_view_prefix, keep_sig};
     use crate::engine::TurnEngine;
     use crate::prompt::CacheTtl;
     use optchat_core::NodeId;
+
+    #[test]
+    fn preview_upgrade_or_edit_retires_the_kept_session() {
+        let id = NodeId::new(0, 31);
+        let sig = |ids: &[NodeId], view| super::preview_signature(47, ids, view);
+        assert_eq!(sig(&[], "summary"), 47);
+        let first = sig(&[id], "correction");
+        assert_ne!(first, 47);
+        assert_ne!(first, sig(&[id], "updated"));
+        assert_eq!(first, sig(&[id], "correction"));
+    }
 
     fn part(n: u64) -> (NodeId, bool) {
         (NodeId::new(1, n), false)

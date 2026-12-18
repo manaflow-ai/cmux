@@ -391,6 +391,10 @@ pub trait AgentPort: Send + Sync {
 
     /// Only the local daemon can confirm that a text request using this
     /// global config would respect its current harness and account settings.
+    fn allows_pi_compaction(&self, _home: &Path) -> Result<bool, String> {
+        Ok(false)
+    }
+
     fn allows_opencode_compaction(
         &self,
         _home: &Path,
@@ -1928,6 +1932,13 @@ impl AgentPort for Acpmux {
     fn harness_catalog(&self) -> Result<Value, String> {
         self.client()?
             .request("_acpmux/harnesses", json!({}))
+            .map_err(|e| format!("harnesses: {e}"))
+    }
+
+    fn allows_pi_compaction(&self, home: &Path) -> Result<bool, String> {
+        self.client()?
+            .request("_acpmux/harnesses", json!({"piCompaction": {"home": home}}))
+            .map(|reply| reply["piCompaction"] == true)
             .map_err(|e| format!("harnesses: {e}"))
     }
 

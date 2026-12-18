@@ -1,5 +1,5 @@
 //! A memory node has no tools, files or agent history. For a plain Morph
-//! Ultra route, submit its two messages to the same OpenCode provider over
+//! Ultra route, submit its two messages to the same OpenCode or Pi provider over
 //! pooled HTTPS. Only CompactModel calls come here. Descriptions, judges,
 //! reviews and turns continue to use their own harnesses.
 
@@ -21,6 +21,23 @@ use super::{AcpmuxCompactor, Family, Usage, node_label, trace_context};
 use budget::Budget;
 pub(super) use budget::Budgets;
 use provider::Provider;
+
+/// Only expose recognized models configured on this Chief's host. Neither
+/// the provider config nor any credential becomes part of an engine report.
+pub(crate) fn configured_models(
+    harness: &str,
+) -> impl Iterator<Item = (&'static str, &'static str)> {
+    [
+        ("morph-ultra/morph-kimik31", "Kimi K3.1"),
+        ("morph-ultra/morph-dsv41flash", "DeepSeek V4.1 Flash"),
+        (
+            "morph-ultra/morph-dsv41flash-1017",
+            "DeepSeek V4.1 Flash 1017",
+        ),
+    ]
+    .into_iter()
+    .filter(move |(model, _)| Provider::configured(harness, model))
+}
 
 impl AcpmuxCompactor {
     pub(crate) fn direct_compactor_model(&self) -> Option<&str> {
@@ -63,7 +80,7 @@ impl Morph {
     ) -> Option<Self> {
         let spec = &owner.spec;
         if spec.family != Family::Other
-            || spec.harness != "opencode"
+            || !matches!(spec.harness.as_str(), "opencode" | "pi")
             || spec.fast
             || spec.effort.is_some()
             || owner.alternate.is_some()
@@ -71,7 +88,10 @@ impl Morph {
             return None;
         }
         let model = spec.model.as_deref()?;
-        let id = model.strip_prefix("morph-ultra/")?;
+        let id = model
+            .strip_prefix("direct:")
+            .unwrap_or(model)
+            .strip_prefix("morph-ultra/")?;
         let budget = owner
             .slots
             .budgets
@@ -119,6 +139,9 @@ impl Morph {
         // Recheck the daemon and resolve the key and endpoint together
         // after queueing. Never keep a revoked provider alive across nodes.
         let result = match (self.resolve)(owner, &self.model) {
+            Ok(None) if self.model.starts_with("direct:") => Err(ModelError::setup(
+                "OpenCode compactor cannot verify the selected Morph Ultra API profile. Check the global provider settings or choose Automatic.",
+            )),
             Ok(None) if followups.is_empty() => return None,
             Ok(None) => Err(ModelError::new(
                 "OpenCode compactor settings changed during retry",
@@ -133,6 +156,12 @@ impl Morph {
                 }
             },
         };
+        let result = result.map_err(|mut error| {
+            if owner.spec.harness == "pi" {
+                error.message = error.message.replace("OpenCode compactor", "Pi compactor");
+            }
+            error
+        });
         if result.is_ok() {
             started();
         }
@@ -297,7 +326,7 @@ fn messages(model: &str, request: &CompactRequest, followups: &[Followup]) -> Va
         user.push_str(&last.retry);
     }
     json!({
-        "model": model.trim_start_matches("morph-ultra/"),
+        "model": model.trim_start_matches("direct:").trim_start_matches("morph-ultra/"),
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},

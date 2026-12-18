@@ -1,6 +1,6 @@
-//! Resolve only a literal OpenCode OpenAI-compatible provider from the
+//! Resolve only a literal OpenCode or Pi OpenAI-compatible provider from the
 //! user's global config. A provider with its own resolution rules stays
-//! with OpenCode. Never combine an endpoint from one file with credentials
+//! with its harness. Never combine an endpoint from one file with credentials
 //! from another or read a project's configuration.
 
 use std::collections::BTreeMap;
@@ -21,10 +21,28 @@ pub(super) struct Provider {
 }
 
 impl Provider {
+    /// Menu discovery is local and returns no account details. Every actual
+    /// request still checks the effective acpmux profile and provider afresh.
+    pub(super) fn configured(harness: &str, model: &str) -> bool {
+        match harness {
+            "opencode" => {
+                directories().is_some_and(|(_, dir, _)| Self::read(&dir, model).is_some())
+            }
+            "pi" if std::env::var_os("PI_CODING_AGENT_DIR").is_none() => std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|home| home.is_absolute())
+                .is_some_and(|home| pi::read(&home.join(".pi/agent"), model).is_some()),
+            _ => false,
+        }
+    }
+
     pub(super) fn load(
         owner: &super::AcpmuxCompactor,
         model: &str,
     ) -> Result<Option<Self>, super::ModelError> {
+        if owner.spec.harness == "pi" {
+            return pi::load(owner, model);
+        }
         let Some((home, dir, data)) = directories() else {
             return Ok(None);
         };
@@ -39,7 +57,11 @@ impl Provider {
         {
             return Ok(None);
         }
-        Ok(Self::read(&dir, model))
+        let direct = model.strip_prefix("direct:");
+        if direct.is_none() && !plain_plugins(&dir, &home, &owner.spec.work).unwrap_or(false) {
+            return Ok(None);
+        }
+        Ok(Self::read(&dir, direct.unwrap_or(model)))
     }
 
     fn read(dir: &Path, model: &str) -> Option<Self> {
@@ -87,6 +109,11 @@ impl Provider {
             return None;
         }
         let options: Self = serde_json::from_value(provider["options"].clone()).ok()?;
+        options.checked()
+    }
+
+    fn checked(self) -> Option<Self> {
+        let options = self;
         let url = url::Url::parse(&options.base).ok()?;
         if !literal(&options.base)
             || url.scheme() != "https"
@@ -205,6 +232,31 @@ fn unmodified(cwd: &Path, home: &Path, managed: &Path, data: &Path) -> Option<bo
     .ok()
 }
 
+// An explicit API pick names opencode.json itself. A normal OpenCode
+// route must honor plugins, which can change authentication at runtime.
+fn plain_plugins(dir: &Path, home: &Path, work: &Path) -> Option<bool> {
+    let file = std::fs::read(dir.join("opencode.json")).ok()?;
+    let config: Value = serde_json::from_slice(&file).ok()?;
+    for name in ["plugin", "plugins"] {
+        if let Some(list) = config.get(name)
+            && !list.as_array()?.is_empty()
+        {
+            return Some(false);
+        }
+        let cwd = work.join("shared");
+        let roots = [dir.to_owned(), home.join(".opencode")]
+            .into_iter()
+            .chain(cwd.ancestors().map(|p| p.join(".opencode")));
+        for root in roots {
+            let path = root.join(name);
+            if path.try_exists().ok()? && std::fs::read_dir(path).ok()?.next().is_some() {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
+}
+
 fn literal(s: &str) -> bool {
     !s.is_empty() && !s.contains(['{', '}', '$']) && !s.chars().any(char::is_control)
 }
@@ -237,6 +289,26 @@ mod tests {
         assert!(Provider::read(dir.path(), "other/morph-dsv41flash").is_none());
         std::fs::write(dir.path().join("opencode.jsonc"), "{}").unwrap();
         assert!(Provider::read(dir.path(), MODEL).is_none());
+    }
+
+    #[test]
+    fn ordinary_routes_honor_project_plugins_without_a_config_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        std::fs::write(dir.join("opencode.json"), config().to_string()).unwrap();
+        let check = || plain_plugins(dir, dir, &dir.join("work"));
+        assert_eq!(check(), Some(true));
+        for path in [
+            "work/shared/.opencode/plugins/account.js",
+            "work/.opencode/plugin/token.ts",
+            ".opencode/plugins/account.js",
+        ] {
+            let file = dir.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "").unwrap();
+            assert_eq!(check(), Some(false));
+            std::fs::remove_file(file).unwrap();
+        }
     }
 
     #[test]
@@ -303,3 +375,5 @@ mod tests {
         }
     }
 }
+
+mod pi;

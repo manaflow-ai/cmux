@@ -269,6 +269,9 @@ impl AgentPort for PlacedPort {
     fn harness_catalog(&self) -> Result<Value, String> {
         self.home.harness_catalog()
     }
+    fn allows_pi_compaction(&self, home: &Path) -> Result<bool, String> {
+        self.home.allows_pi_compaction(home)
+    }
     fn allows_opencode_compaction(
         &self,
         home: &Path,

@@ -18,6 +18,7 @@ extension HomeChiefSettingsView {
         engineSourceID = UUID()
         engineWrite = nil
         shownEngine = nil
+        compactor.superview?.isHidden = true
         changeFailed = false
         // A named Chief's panel keeps its own files (cx-327wl), never the default's.
         let files = (source as? HomeChiefLocalEngine)?.files ?? (source as? HomeChiefRemoteEngine)?.files ?? (source as? HomeChiefHostedEngine)?.files
@@ -178,6 +179,7 @@ extension HomeChiefSettingsView {
         fill(speed, [("fast", HomeEngineStrings.speedFast)], current: snapshot.speed == "default" ? nil : snapshot.speed, standing: nil,
              head: HomeEngineStrings.speedStandard, headed: true)
         if let row = speed.superview, row.isHidden == shown.offersFast { row.isHidden = !shown.offersFast }
+        showCompactor(snapshot)
         reactionRows.show(snapshot)
         showComputer(snapshot.computer)
         stats.stringValue = snapshot.turns.first.map(HomeEngineStrings.lastTurn) ?? HomeEngineStrings.noTurn
@@ -257,7 +259,7 @@ extension HomeChiefSettingsView {
     }
 
     /// The pickers, in the card's order.
-    var pickers: [NSPopUpButton] { [harness, model, effort, speed, computerPicker] }
+    var pickers: [NSPopUpButton] { [harness, model, effort, speed, compactor, computerPicker] }
 
     /// The rows' items for `snapshot`. A brain that has not listed its models yet (it is starting) shows
     /// this Mac's catalog for its harness, so the rows name a model, not "Default".
@@ -266,6 +268,10 @@ extension HomeChiefSettingsView {
     }
 
     @objc func picked(_ sender: NSPopUpButton) {
+        if sender == compactor {
+            pickCompactor()
+            return
+        }
         let value = sender.selectedItem?.representedObject as? String
         if sender == harness, value == Self.connectModels {
             // Connect other models… picks nothing: the harness shown stays selected.

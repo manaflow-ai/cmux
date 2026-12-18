@@ -25,6 +25,9 @@ public nonisolated struct HomeChiefSnapshot: Sendable {
     /// What the turns run on (engine.json over the brain's defaults), which
     /// names each picker's "Default"; nil until the brain answers.
     var effective: ChiefEngineReport.Engine?
+    var compactorHarness: String?
+    var compactorModel: String?
+    var compactors: [ChiefEngineReport.Compactor] = []
     /// engine.json's reaction classifier fields (a416): this Chief's own values, nil: the person's
     /// (cmux.json `chief.reactionClassifier.*`, `chief.reactionsCanWake`). `reactionsCanWake` is
     /// "true" or "false".
@@ -53,7 +56,11 @@ public nonisolated struct HomeChiefSnapshot: Sendable {
         let request = HomeRules.ChiefSnapshotOfferingRequest(
             snapshot: current, report: .init(engine: report.engine, choice: report.choice, offered: offered))
         let wire: HomeChiefSnapshotWire? = try? HomeRules.call("chief_settings.snapshotOffering", request)
-        return wire?.snapshot(turns: turns) ?? self
+        var result = wire?.snapshot(turns: turns) ?? self
+        result.compactorHarness = report.choice.compactorHarness
+        result.compactorModel = report.choice.compactorModel
+        result.compactors = report.offered.compactors
+        return result
     }
 }
 

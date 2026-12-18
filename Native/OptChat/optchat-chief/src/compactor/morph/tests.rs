@@ -71,12 +71,21 @@ fn server(
     route: &'static str,
     responses: Vec<(&'static str, Value)>,
 ) -> (Arc<AcpmuxCompactor>, thread::JoinHandle<Vec<Value>>) {
+    server_for(home, "opencode", route, responses)
+}
+
+fn server_for(
+    home: &Path,
+    harness: &str,
+    route: &'static str,
+    responses: Vec<(&'static str, Value)>,
+) -> (Arc<AcpmuxCompactor>, thread::JoinHandle<Vec<Value>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let spec = crate::compactor::compactor_spec(
         &Paths::new(home),
         home,
-        "opencode",
+        harness,
         Family::Other,
         Some(route),
     );
@@ -428,4 +437,47 @@ fn incomplete_responses_do_not_release_the_cache_prefix_as_a_success() {
     assert_ne!(events[0]["usage_key"], events[1]["usage_key"]);
     assert_eq!(events[0]["usage"]["input"], 452);
     assert_eq!(events[1]["usage"]["input"], 452);
+}
+
+#[test]
+fn pi_ultra_uses_the_text_endpoint_without_opening_a_coding_session() {
+    use optchat_host::CompactModel;
+    for route in [
+        MODEL,
+        "morph-ultra/morph-dsv41flash-1017",
+        "morph-ultra/morph-kimik31",
+        "direct:morph-ultra/morph-kimik31",
+        "direct:morph-ultra/morph-dsv41flash",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (model, handle) = server_for(
+            dir.path(),
+            "pi",
+            route,
+            vec![("200 OK", response("user: choose beta"))],
+        );
+        let request = CompactRequest {
+            imported: false,
+            node: NodeId::new(0, 2),
+            system: "summarize".into(),
+            context: "<chat>original</chat>".into(),
+            step: "user: choose beta".into(),
+            cut: None,
+        };
+        let answer = model.call(&request, &[]).unwrap();
+        model.end(&request);
+        assert_eq!(answer.text, "user: choose beta");
+        let calls = handle.join().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0]["model"],
+            route
+                .trim_start_matches("direct:")
+                .trim_start_matches("morph-ultra/")
+        );
+        assert!(calls[0].get("tools").is_none());
+        let rows = traces(dir.path());
+        assert_eq!(rows[0]["harness"], "pi");
+        assert_eq!(rows[0]["transport"], "chat.completions");
+    }
 }

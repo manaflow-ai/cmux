@@ -93,13 +93,15 @@ extension HomeChiefSettingsView {
     /// The engine's card (Harness, Model, Effort, Speed) and the harness hint under it as its footnote.
     func addEngineCard() {
         for (button, label) in [(harness, HomeEngineStrings.harness), (model, HomeEngineStrings.model), (effort, HomeEngineStrings.effort),
-                                (speed, HomeEngineStrings.speed)] {
+                                (speed, HomeEngineStrings.speed), (compactor, HomeEngineStrings.memorySummaries)] {
             button.target = self
             button.action = #selector(picked(_:))
             button.setAccessibilityLabel(label)
             engineCard.add(HomeChiefQuietRowView.card(title: label, control: button))
         }
         speed.superview?.isHidden = true
+        compactor.setAccessibilityIdentifier("cmux.home.chief.memorySummaries")
+        compactor.superview?.isHidden = true
         // The hint is the card's footnote, under it, as a form's footer sits under its group.
         let labelInset = HomeChiefFormGroup.listHairlineInset
         harnessHint.font = Typography.caption

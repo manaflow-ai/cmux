@@ -1006,6 +1006,7 @@ fn start(
         crate::prompt::system_text(instructions.as_deref(), &crate::prompt::Tools::Mcp);
     let mut config = Config {
         agent: crate::prompt::AGENT.to_owned(),
+        compactor_jobs: Some(crate::compactor::compactor_sessions()),
         prompt: optchat_host::CompactPrompt::Custom(crate::prompt::compactor_system_text()),
         reporter: Arc::new(|r: &Report| log(format!("memory: {r}"))),
         db: Some(paths.memory_db.clone()),
@@ -1033,6 +1034,7 @@ fn start(
     // compactor runs without acpmux.
     let uses_acpmux = !(engine_choice.as_deref() == Some("native") && route == CompactRoute::Api);
     let mut families = BTreeMap::new();
+    let mut default_summary_harness = harness.clone();
     let mut profiles_by_name: BTreeMap<String, String> = BTreeMap::new();
     // The open-source brains (brain_home.rs): each one's state, and its home written for an
     // installed one; read from acpmux's answer below.
@@ -1092,6 +1094,10 @@ fn start(
         // The compactor's Claude route unless set otherwise: the turns'
         // engine harness when it is one, else the default route. Memory
         // compaction follows the turns' harness (compactor_follow.rs).
+        // The fallback must survive clearing a memory-only choice, even on
+        // restart with a brain that has no deny-all sessions of its own.
+        default_summary_harness =
+            compactor_harness_for(&answer, None, &harness, &engine_choice_file);
         compactor_harness = compactor_harness_for(
             &answer,
             compactor_set.as_deref(),
@@ -1125,7 +1131,7 @@ fn start(
                 followable,
                 families: families.clone(),
                 turn: harness.clone(),
-                claude: compactor_harness.clone(),
+                claude: default_summary_harness.clone(),
             };
             crate::compactor_follow::route(&engine_choice_file, &inputs).harness
         })
@@ -1191,7 +1197,7 @@ fn start(
             .collect(),
         families: families.clone(),
         turn: harness.clone(),
-        claude: compactor_harness.clone(),
+        claude: default_summary_harness.clone(),
     });
     let claude = family == Family::Claude;
     // A Claude Code harness reads the optchat MCP server from the session
@@ -2380,36 +2386,46 @@ fn start(
         brain_log.clone(),
     )
     .map_err(|e| format!("starting the persister: {e}"))?;
-    let brain = Brain::new(
-        chat.clone(),
-        brain_agents.clone(),
-        settings,
-        StateFile::new(&paths.state),
-        tx.clone(),
-        brain_log.clone(),
-    )
-    .on_turn_end(Arc::new(move |key: &str| persister.turn_ended(key)))
-    .with_trace(trace.clone())
-    .with_memory_editor(Some(memory_editor.clone()))
-    .with_settle_status(crate::settle_status::SettleStatus::new(
-        &paths.settle_status,
-    ))
-    // The app watches only the default Chief's state/ (cx-oqnw3 review): another
-    // Chief still hears a compactor fault as its message until the app watches its home.
-    .with_compactor_messages(membership.participant != crate::chief_profile::DEFAULT_CHIEF)
-    .with_compactor_route(match follower.clone() {
-        Some(f) => Some(Arc::new(move || f.route().harness) as crate::brain::CompactorHarness),
-        None => (route == CompactRoute::Acpmux).then(|| {
-            let h = compactor_harness.clone();
-            Arc::new(move || h.clone()) as crate::brain::CompactorHarness
-        }),
-    })
-    .with_workspaces(workspaces)
-    // Sign-ins that wait on the person go to the app's Feed (Needs you).
-    .with_feed(
-        crate::needs_you_feed::ControlSocketFeed::from_env(&|k: &str| env(k))
-            .map(|f| Arc::new(f) as Arc<dyn crate::needs_you_feed::FeedPort>),
-    );
+    let brain =
+        Brain::new(
+            chat.clone(),
+            brain_agents.clone(),
+            settings,
+            StateFile::new(&paths.state),
+            tx.clone(),
+            brain_log.clone(),
+        )
+        .on_turn_end(Arc::new(move |key: &str| persister.turn_ended(key)))
+        .with_trace(trace.clone())
+        .with_memory_editor(Some(memory_editor.clone()))
+        .with_settle_status(crate::settle_status::SettleStatus::new(
+            &paths.settle_status,
+        ))
+        // The app watches only the default Chief's state/ (cx-oqnw3 review): another
+        // Chief still hears a compactor fault as its message until the app watches its home.
+        .with_compactor_messages(membership.participant != crate::chief_profile::DEFAULT_CHIEF)
+        .with_compactor_options(
+            follower
+                .as_ref()
+                .map(|f| f.selectable_harnesses())
+                .unwrap_or_default(),
+        )
+        .with_compactor_route(match follower.clone() {
+            Some(f) => Some(Arc::new(move || f.route().harness) as crate::brain::CompactorHarness),
+            None => (route == CompactRoute::Acpmux).then(|| {
+                let h = compactor_harness.clone();
+                Arc::new(move || h.clone()) as crate::brain::CompactorHarness
+            }),
+        })
+        .with_auxiliary_route(follower.clone().map(|f| {
+            Arc::new(move || f.auxiliary_route().harness) as crate::brain::CompactorHarness
+        }))
+        .with_workspaces(workspaces)
+        // Sign-ins that wait on the person go to the app's Feed (Needs you).
+        .with_feed(
+            crate::needs_you_feed::ControlSocketFeed::from_env(&|k: &str| env(k))
+                .map(|f| Arc::new(f) as Arc<dyn crate::needs_you_feed::FeedPort>),
+        );
     // The rights table and the audit log (rights.rs, audit.rs);
     // OPTCHAT_RIGHTS=0 turns both off.
     let brain = if env("OPTCHAT_RIGHTS").as_deref() == Some("0") {
@@ -2494,7 +2510,7 @@ fn start(
             };
             let pick_route: Arc<dyn Fn() -> crate::compactor_follow::Route + Send + Sync> =
                 match follower.clone() {
-                    Some(f) => Arc::new(move || f.route()),
+                    Some(f) => Arc::new(move || f.auxiliary_route()),
                     None => Arc::new(move || static_route.clone()),
                 };
             let pick_route_and_model: Arc<
@@ -2999,6 +3015,9 @@ pub fn probe_notice(route: CompactRoute, error: &str) -> Option<String> {
         return None;
     }
     let remedy = match route {
+        CompactRoute::Acpmux if error.contains("Pi compactor") => {
+            "Check the selected Pi provider's model, endpoint and credentials."
+        }
         CompactRoute::Acpmux if error.contains("OpenCode compactor") => {
             "Check the selected OpenCode provider's model, endpoint and credentials."
         }

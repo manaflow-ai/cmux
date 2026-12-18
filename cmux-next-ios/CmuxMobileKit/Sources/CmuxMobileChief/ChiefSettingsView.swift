@@ -283,6 +283,9 @@ public struct ChiefSettingsView: View {
                     }
                     .accessibilityIdentifier("chief.settings.effort")
                 }
+                if !report.offered.compactors.isEmpty {
+                    summaryPicker(report)
+                }
             } else if session.engineProblem == nil {
                 // The spinner trails, as on Try Again: the text keeps the rows' x (no icons here).
                 HStack { Text("Asking Chief on the Mac…").foregroundStyle(.secondary); Spacer(); CmuxSpinner(role: .connecting) }
@@ -432,6 +435,40 @@ public struct ChiefSettingsView: View {
                 }
             }
         }
+    }
+
+    private func summaryPicker(_ current: ChiefEngineReport) -> some View {
+        let selection = current.summarySelection
+        let options = current.offered.compactors
+        let binding = Binding(get: { selection }, set: { next in
+            guard next != selection, !saving, let control = session.control else { return }
+            saving = true
+            Task {
+                defer { saving = false }
+                do {
+                    let answer = try await control.setCompactor(next)
+                    report = answer
+                    session.adopt(answer)
+                    engineError = nil
+                } catch {
+                    // The previous selection stays until the Mac accepts the change.
+                    engineError = Self.errorText(error, doing: .change)
+                }
+            }
+        })
+        return Picker(String(localized: "mobile.chief.memorySummaries", defaultValue: "Memory summaries", bundle: .module),
+                      selection: binding) {
+            Text(String(localized: "mobile.chief.memoryAutomatic", defaultValue: "Automatic", bundle: .module))
+                .tag(ChiefEngineReport.SummarySelection.automatic)
+            ForEach(options, id: \.selection) { row in
+                Text(verbatim: row.name).tag(row.selection)
+            }
+            if selection != .automatic, !options.contains(where: { $0.selection == selection }) {
+                Text(String(localized: "mobile.chief.savedUnavailable", defaultValue: "Saved model unavailable", bundle: .module))
+                    .tag(selection).disabled(true)
+            }
+        }
+        .accessibilityIdentifier("chief.settings.memorySummaries")
     }
 
     private func stop() async {
