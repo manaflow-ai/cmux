@@ -1,4 +1,5 @@
 import CmuxAgentQuestion
+import CmuxAgentBrands
 import CmuxMobileArtifacts
 import CmuxMobileTransport
 import struct CmuxMobileModel.AgentHarnessChoice
@@ -38,7 +39,12 @@ public struct AgentSessionSummary: Hashable, Sendable, Identifiable {
         case "codex": "Codex"
         case "opencode": "OpenCode"
         case "": "Agent"
-        default: harness.prefix(1).uppercased() + harness.dropFirst()
+        default:
+            if let brand = AgentBrandCatalog.brand(for: harness),
+               let name = AgentBrandCatalog.agents.first(where: { $0.brand == brand })?.name {
+                return name
+            }
+            return harness.prefix(1).uppercased() + harness.dropFirst()
         }
     }
 

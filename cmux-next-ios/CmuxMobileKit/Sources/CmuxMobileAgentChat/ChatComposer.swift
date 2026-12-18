@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxAgentBrands
 import CmuxMobileArtifacts
 import CmuxMobileDesign
 import struct CmuxMobileModel.AgentHarnessChoice
@@ -355,7 +356,7 @@ struct ChatComposer: View {
                             .padding(.trailing, ChatComposerMetrics.textInset)
                             .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cmuxPressFill)
                     .accessibilityIdentifier("agentChat.composer.collapsed")
                 } else {
                     if hasPicker, !pickerOwnRow {
@@ -467,7 +468,8 @@ struct ChatComposer: View {
             otherAgentsSection
         } label: {
             ChatPickerLabel(
-                model: store.currentModelName ?? store.currentModelID,
+                harness: store.newChatHarness ?? store.summary.harness,
+                model: currentModelDisplayName,
                 mode: store.currentModeID,
                 modeName: currentModeName,
                 firstMode: store.modes.first?.id,
@@ -482,7 +484,7 @@ struct ChatComposer: View {
         .disabled(store.newChatPickerLoading)
         .accessibilityLabel(store.newChatPickerLoading || store.currentModelName != nil || store.currentModelID != nil ? "Model" : "Mode")
         .accessibilityValue(store.newChatPickerLoading ? Text("Loading")
-            : Text([store.currentModelName ?? store.currentModelID, currentModeName, currentEffortName]
+            : Text([currentModelDisplayName, currentModeName, currentEffortName]
                 .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("agentChat.composer.model")
     }
@@ -493,14 +495,56 @@ struct ChatComposer: View {
         store.newChatHarness.map { AgentSessionSummary.displayName(harness: $0) } ?? store.summary.harnessDisplayName
     }
 
+    private var currentModelDisplayName: String? {
+        guard let model = store.currentModelID else { return nil }
+        return store.currentModelName.map(Self.friendlyModelName) ?? Self.friendlyModelName(model)
+    }
+
+    private func modelDisplayName(_ model: ACPModelInfo) -> String {
+        Self.friendlyModelName(model.name == model.id ? model.id : model.name)
+    }
+
+    private static func friendlyModelName(_ raw: String) -> String {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return "Model" }
+        let lower = value.lowercased()
+        if lower == "default" || lower == "default model" { return "Default" }
+        if lower.hasPrefix("claude-opus-") { return "Opus " + modelVersionSuffix(lower, prefix: "claude-opus-") }
+        if lower.hasPrefix("claude-sonnet-") { return "Sonnet " + modelVersionSuffix(lower, prefix: "claude-sonnet-") }
+        if lower.hasPrefix("claude-haiku-") { return "Haiku " + modelVersionSuffix(lower, prefix: "claude-haiku-") }
+        if lower.hasPrefix("gpt-") && !value.contains(where: { $0.isWhitespace }) {
+            let suffix = lower.dropFirst(4).split(separator: "-").map { token in
+                String(token.prefix(1)).uppercased() + String(token.dropFirst())
+            }.joined(separator: " ")
+            return "GPT-" + suffix
+        }
+        if lower.contains("codex") {
+            if lower.contains("gpt-6") { return "GPT-6" }
+            if lower.contains("gpt-5") { return "GPT-5" }
+            return "Codex"
+        }
+        if lower.contains("opus") { return value.replacingOccurrences(of: "Claude ", with: "") }
+        if lower.contains("sonnet") { return value.replacingOccurrences(of: "Claude ", with: "") }
+        if lower.contains("haiku") { return value.replacingOccurrences(of: "Claude ", with: "") }
+        if value.contains("/") || value.contains("\\") {
+            return value.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? value
+        }
+        return value
+    }
+
+    private static func modelVersionSuffix(_ value: String, prefix: String) -> String {
+        String(value.dropFirst(prefix.count)).replacingOccurrences(of: "-", with: ".")
+    }
+
     /// The harness as a submenu of its models, with the current model as the row's subtitle.
     /// With no list (only a current model reported) the submenu would be empty, so the row
     /// names the model alone.
     @ViewBuilder private var modelSubmenu: some View {
         if store.models.isEmpty {
             Button {} label: {
-                Text(harnessName)
-                if let name = store.currentModelName ?? store.currentModelID { Text(name) }
+                HarnessMenuLabel(harness: store.newChatHarness ?? store.summary.harness,
+                                 title: harnessName,
+                                 subtitle: currentModelDisplayName)
             }
             .disabled(true)
         } else {
@@ -508,14 +552,12 @@ struct ChatComposer: View {
                 // Checkable toggles (`checkButton`) rather than an inline picker: an inline picker
                 // inside a menu section drops the section's header.
                 ForEach(store.models) { model in
-                    checkButton(model.name, checked: model.id == store.currentModelID) { store.setModel(model.id) }
+                    checkButton(modelDisplayName(model), checked: model.id == store.currentModelID) { store.setModel(model.id) }
                 }
             } label: {
-                // Two texts, no icon: iOS draws the second as the row's subtitle (a Label with
-                // an icon drops it).
-                Text(harnessName)
-                // The model in force, named as the button names it (its id when the list lacks it).
-                if let name = store.currentModelName ?? store.currentModelID { Text(name) }
+                HarnessMenuLabel(harness: store.newChatHarness ?? store.summary.harness,
+                                 title: harnessName,
+                                 subtitle: currentModelDisplayName)
             }
             .menuOrder(.fixed)
             .accessibilityIdentifier("agentChat.composer.model.harness")
@@ -544,15 +586,17 @@ struct ChatComposer: View {
         if let reason = agent.unavailableReason {
             // The Mac's words for why its launcher can't run now (acpmux `unavailable`).
             Button {} label: {
-                Text(agent.name)
-                Text(reason)
+                HarnessMenuLabel(harness: agent.family.isEmpty ? agent.id : agent.family,
+                                 title: agent.name,
+                                 subtitle: reason)
             }
             .disabled(true)
             .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
         } else if models.isEmpty {
             Button { agentSwitch.pick(agent.id, nil) } label: {
-                Text(agent.name)
-                if agentSwitch.opensNewChat { Text("Opens a new chat") }
+                HarnessMenuLabel(harness: agent.family.isEmpty ? agent.id : agent.family,
+                                 title: agent.name,
+                                 subtitle: agentSwitch.opensNewChat ? "Opens a new chat" : nil)
             }
             .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
         } else {
@@ -561,13 +605,9 @@ struct ChatComposer: View {
                     Button(model.displayName) { agentSwitch.pick(agent.id, model.id) }
                 }
             } label: {
-                Text(agent.name)
-                // Where a pick goes: a new chat, or the model a chat of it starts on.
-                if agentSwitch.opensNewChat {
-                    Text("Opens a new chat")
-                } else if let start = agent.model(agent.offeredDefaultModel) {
-                    Text(start.displayName)
-                }
+                HarnessMenuLabel(harness: agent.family.isEmpty ? agent.id : agent.family,
+                                 title: agent.name,
+                                 subtitle: agentSwitch.opensNewChat ? "Opens a new chat" : agent.model(agent.offeredDefaultModel)?.displayName)
             }
             .menuOrder(.fixed)
             .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
@@ -1045,6 +1085,7 @@ enum ChatComposerMetrics {
 /// Only the name and disclosure indicator are essential. Give a changed mode
 /// priority over effort, and keep its warning even if the name has to truncate.
 private struct ChatPickerLabel: View {
+    let harness: String
     let model: String?
     let mode: String?
     let modeName: String?
@@ -1063,14 +1104,14 @@ private struct ChatPickerLabel: View {
             ViewThatFits(in: .horizontal) {
                 if let model, let detail = markedMode == nil ? effort : modeName {
                     HStack(spacing: 6) {
-                        Text(model)
+                        HarnessMenuLabel(harness: harness, title: model, subtitle: nil, iconSize: 17)
                         if let markedMode, ACPMode.isFullAccess(markedMode) { modeSymbol }
                         Text(detail).font(.subheadline).foregroundStyle(Color.primary.opacity(0.62))
                     }
                     .fixedSize()
                 }
                 HStack(spacing: 5) {
-                    Text(model ?? modeName ?? effort ?? "Model")
+                    HarnessMenuLabel(harness: harness, title: model ?? modeName ?? effort ?? "Model", subtitle: nil, iconSize: 17)
                         .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                         .multilineTextAlignment(.leading)
                         .truncationMode(.middle)
@@ -1101,6 +1142,33 @@ private struct ChatPickerLabel: View {
                 .dynamicTypeSize(...DynamicTypeSize.accessibility2)
                 .foregroundStyle(ACPMode.isFullAccess(markedMode) ? Color.orange : Color.primary.opacity(0.64))
                 .accessibilityHidden(true)
+        }
+    }
+}
+
+/// A menu row that keeps the harness mark beside the human-readable name. The raw harness id is
+/// intentionally absent from the row so ACP implementation names such as `codex-app-server` never
+/// become the thing a person has to decode.
+private struct HarnessMenuLabel: View {
+    let harness: String
+    let title: String
+    let subtitle: String?
+    var iconSize: CGFloat = 19
+
+    var body: some View {
+        HStack(spacing: 9) {
+            AgentBrandMark(agent: harness, size: iconSize, style: .brand)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                }
+            }
         }
     }
 }
