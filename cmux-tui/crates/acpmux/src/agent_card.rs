@@ -304,8 +304,8 @@ const CAPABILITIES: &[Capability] = &[
         id: "ask",
         server: Some(crate::acpmux_mcp_names::SERVER_NAME),
         places: &[],
-        line: "Ask the person a question with answer buttons (wrap_up's ask) instead of stopping.",
-        detail: "wrap_up with `ask` and up to two answers draws a card; the click arrives as the person's next message.",
+        line: "Optional UI box for a user-only decision (wrap_up's ask) when already genuinely blocked—do not invent questions or pause for routine work.",
+        detail: "Optional: wrap_up with `ask` and up to two answers draws a clickable non-blocking card when you are genuinely blocked on a user-only decision; a click arrives as the person's next message.",
     },
     Capability {
         id: "secrets",

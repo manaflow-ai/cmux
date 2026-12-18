@@ -36,17 +36,14 @@ pub(super) const SETTINGS_STEER: &str = " To get a GitHub connection or any sett
 /// asked for "your next-step box" reached for AskUserQuestion instead (2026-11-04), and the
 /// server's instructions carried a second copy until `cmux_exec` stopped being deferred.
 pub(super) const WRAP_UP: &str = "acpmux_wrap_up";
-pub(super) const WRAP_UP_STEER: &str = " When you end a turn that did work, end your answer \
-    with two or three plain sentences on what changed and where things stand, including what is \
-    not done or not verified. When a decision waits on the person at the end of a turn, call \
-    `cmux.acpmux_wrap_up({recap, ask, actions})` from cmux_exec as the last step, in place of a \
-    question in prose: it draws the question box under your answer and does not block, so end the \
-    turn right after and their click comes back as their next message (for a question that must \
-    wait for an answer before you continue, use your blocking question tool instead). recap is one \
-    line and is not shown; ask is one short question, actions one or two answers, your pick first. \
-    When the person corrected you this turn, or a command failed and a later one worked, call it \
-    with learned: at most three one-line facts about this project for its instructions file \
-    (\"Use pnpm, not npm.\"). Then end the turn.";
+pub(super) const WRAP_UP_STEER: &str = " Optional UI helper `cmux.acpmux_wrap_up({recap, ask, \
+    actions})`: use only when you are already genuinely blocked on a user-only decision at the \
+    end of a turn—do not invent questions, pause when you can proceed on your own, or ask \
+    permission for routine work. It draws a clickable question box under your answer and does \
+    not block (for a question that must wait for an answer before you continue, use your \
+    blocking question tool instead); recap is one line and is not shown, ask is one short \
+    question, and actions is one or two answers, your pick first. Optional `learned` records up \
+    to three one-line project facts after a user correction (\"Use pnpm, not npm.\").";
 
 /// acpmux's `offer_session` (`offer_mcp.rs`, folded under `sessions`): a new chat the agent
 /// suggests, drawn with Options, Do it here and Start (`offer/SuggestedTasks.tsx`). Code mode only
@@ -54,13 +51,11 @@ pub(super) const WRAP_UP_STEER: &str = " When you end a turn that did work, end 
 /// Leo, 2026-11-05, on Claude Desktop's suggested-session card: "I want to be able to, like,
 /// recommend Claude to be able to do that as well. in our cmux-next app. and have it be rendered."
 pub(super) const OFFER: &str = "sessions_offer_session";
-pub(super) const OFFER_STEER: &str = " When you notice work outside the task at hand that the \
-    person would likely want (a bug, a follow-up, a cleanup), do not do it inline and do not only \
-    mention it: call `cmux.sessions_offer_session({title, prompt, cwd?, worktree?})` from cmux_exec. It \
-    draws a card in this chat; the person starts it as a new chat (or has you do it here) with your \
-    prompt, which must carry the whole task and its context, since the new chat has none of this \
-    one's history. It returns at once: go on with your task. For a few follow-ups at the end of a \
-    turn, `cmux.sessions_suggest_tasks({tasks: [{title, prompt, cwd?}]})`.";
+pub(super) const OFFER_STEER: &str = " Optional UI helpers for suggesting separate follow-up work \
+    without pausing: `cmux.sessions_offer_session({title, prompt, cwd?, worktree?})` draws a \
+    non-blocking card to start a separate chat (include full task context, since the new chat \
+    has none of this one's history), and `cmux.sessions_suggest_tasks({tasks: [{title, prompt, \
+    cwd?}]})` draws a few optional follow-ups at turn end.";
 
 /// acpmux's `send` behind this server (acpmux `acpmux_mcp_send.rs`). Its own description says to
 /// use it instead of `acpmux send` in a shell, but code mode shows that description only after a

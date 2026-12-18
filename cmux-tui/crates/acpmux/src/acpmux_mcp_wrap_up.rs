@@ -17,11 +17,10 @@ pub(crate) mod ask_gate;
 
 pub(super) const NAME: &str = "wrap_up";
 /// What every chat with the tool is told: when to call it and how.
-pub(super) const STEER: &str = "Skip the recap for short answers or plain conversation. \
-After changes or multi-step work, end your answer with a brief recap of results and gaps. \
-Call wrap_up as your last step only when a \
-decision waits on the person (ask and actions) or after a correction or a failed then working \
-command (learned); its recap is one line and is not shown. Then end the turn.";
+pub(super) const STEER: &str = "Optional: use wrap_up as your last step only when you are \
+already genuinely blocked on a user-only decision (ask and actions)—do not invent questions, \
+pause when you can proceed on your own, or ask permission for routine work—or optionally \
+after a user correction (learned); its recap is one line and is not shown.";
 /// The most answers the box draws.
 const MAX_ACTIONS: usize = 2;
 /// The longest answer a button takes.
