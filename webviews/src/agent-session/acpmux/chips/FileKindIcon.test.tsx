@@ -4,8 +4,23 @@ import { FileKindIcon } from "./FileKindIcon";
 import { FileKindIconArmContext, type LanguageIconArm } from "./fileKindIconModel";
 
 describe("FileKindIcon", () => {
-  test("preserves the generic typed default arm when no override is set", () => {
-    const html = renderToStaticMarkup(<FileKindIcon path="/repo/crates/agent/src/agent_guidance.rs" />);
+  test("defaults to crisp 14px brand-colored language glyphs when no override is set", () => {
+    const html = renderToStaticMarkup(
+      <FileKindIcon path="/repo/crates/agent/src/agent_guidance.rs" className="cv-chip__icon" />,
+    );
+    expect(html).toContain("cv-file-kind--code");
+    expect(html).toContain("cv-file-lang--rust");
+    expect(html).toContain("cv-file-lang--lang-brand");
+    expect(html).toContain('width="14"');
+    expect(html).toContain('height="14"');
+  });
+
+  test("preserves the generic typed arm when explicitly selected", () => {
+    const html = renderToStaticMarkup(
+      <FileKindIconArmContext.Provider value="typed">
+        <FileKindIcon path="/repo/crates/agent/src/agent_guidance.rs" />
+      </FileKindIconArmContext.Provider>,
+    );
     expect(html).toContain("cv-file-kind--code");
     expect(html).not.toContain("cv-file-lang");
   });

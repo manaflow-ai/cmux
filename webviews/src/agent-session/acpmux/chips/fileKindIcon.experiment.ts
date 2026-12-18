@@ -35,5 +35,5 @@ export const fileKindIcon = defineExperiment({
       description: "Same 14px language silhouettes in subtle monochrome ink with zero color noise.",
     },
   },
-  defaultArm: "typed",
+  defaultArm: "lang-brand",
 });

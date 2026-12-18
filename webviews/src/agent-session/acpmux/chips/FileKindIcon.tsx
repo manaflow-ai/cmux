@@ -1,6 +1,6 @@
-// A file chip's icon by the file's kind or language (fileKindIcon.experiment.ts): defaults to
-// generic typed icons (page, braces, terminal) and supports 3 inline language-icon arms
-// (`lang-brand`, `lang-muted`, `lang-mono`) for side-by-side design comparison.
+// A file chip's icon by the file's language or kind (fileKindIcon.experiment.ts): defaults to
+// crisp brand-colored 14px inline language glyphs (`lang-brand`) with muted, monochrome, and
+// legacy generic arms available in the gallery.
 import { useContext } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { CodeBrackets, FileDoc, TerminalSquare } from "../conversation/icons";
