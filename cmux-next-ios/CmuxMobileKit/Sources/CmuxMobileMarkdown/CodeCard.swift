@@ -92,7 +92,7 @@ public struct CodeCard: View {
                         LinearGradient(colors: [.cmuxMobileCodeBackground.opacity(0), .cmuxMobileCodeBackground], startPoint: .top, endPoint: .bottom)
                             .frame(height: 48)
                         Button(moreLabel) { reveal() }
-                        .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).weight(.semibold))
+                        .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize).weight(.semibold))
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, minHeight: 40)
                         .background(Color.cmuxMobileCodeBackground)
@@ -102,7 +102,7 @@ public struct CodeCard: View {
             // Opened part way: the rest a tap at a time.
             if shownLines > 0, shownLines < lineCount {
                 Button(moreLabel) { reveal() }
-                    .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).weight(.semibold))
+                    .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize).weight(.semibold))
                     .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, minHeight: 40)
             }
@@ -119,7 +119,7 @@ public struct CodeCard: View {
             Image(systemName: language == "diff" ? "plus.forwardslash.minus" : (isShell ? "terminal" : "chevron.left.forwardslash.chevron.right"))
                 .font(.system(size: 13))
             Text(title ?? displayLanguage)
-                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).weight(.medium))
+                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize).weight(.medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer()

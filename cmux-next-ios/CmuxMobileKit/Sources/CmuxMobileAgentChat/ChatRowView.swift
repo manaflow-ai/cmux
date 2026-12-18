@@ -113,7 +113,7 @@ struct ChatRowView: View {
         switch row.kind {
         case .sessionStart(let date, let earlier):
             Text(ChatRow.sessionLine(date, earlier: earlier))
-                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
+                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize))
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 8)
@@ -161,7 +161,7 @@ struct ChatRowView: View {
                 if question.isPending, question.source.rejectOption != nil {
                     // A phone's answer can be refused (only the Mac may answer); a decline always goes through.
                     Button("Decline") { store.decline(question) }
-                        .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
+                        .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize))
                         .foregroundStyle(.secondary)
                         .padding(.top, 4)
                 }
@@ -184,7 +184,7 @@ struct ChatRowView: View {
             EditedFilesCard(changeSet: changes)
         case .stopped:
             Text("Stopped")
-                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
+                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize))
                 .foregroundStyle(.tertiary)
         case .subagentOf(let parent):
             SubagentOfPill(parent: parent)
@@ -192,7 +192,7 @@ struct ChatRowView: View {
             HStack(spacing: 8) {
                 SubagentStateGlyph(state: footer.glyph)
                 Text(footer.text)
-                    .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
+                    .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize))
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("chat.subagent.footer")
             }

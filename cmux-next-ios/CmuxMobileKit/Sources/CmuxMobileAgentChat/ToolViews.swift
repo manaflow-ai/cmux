@@ -73,15 +73,15 @@ struct ToolRowView: View {
             words {
                 Group {
                     if call.isRunning {
-                        WorkingLabel(verb, font: .system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
+                        WorkingLabel(verb, font: .system(size: CmuxMobileChatPresentation.standard.activityFontSize))
                     } else {
-                        Text(verb).font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body)).foregroundStyle(.secondary)
+                        Text(verb).font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize)).foregroundStyle(.secondary)
                     }
                 }
                 .layoutPriority(1)
                 if let object {
                     Text(object)
-                        .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).monospaced())
+                        .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize).monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(stacked ? 4 : 1)
                         // Commands cut at the tail (a token cut in the middle reads wrong);
@@ -203,9 +203,9 @@ struct ToolGroupView: View {
                     // The summary changes as calls arrive and finish: swap the
                     // label in place, never crossfade old and new text.
                     if calls.contains(where: \.isRunning) {
-                        WorkingLabel(MacToolRun.label(calls), font: .system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body)).transition(.identity)
+                        WorkingLabel(MacToolRun.label(calls), font: .system(size: CmuxMobileChatPresentation.standard.activityFontSize)).transition(.identity)
                     } else {
-                        Text(MacToolRun.label(calls)).font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body)).foregroundStyle(.secondary).transition(.identity)
+                        Text(MacToolRun.label(calls)).font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize)).foregroundStyle(.secondary).transition(.identity)
                     }
                     Spacer(minLength: 4)
                     if let duration = groupDuration {
@@ -296,12 +296,12 @@ struct ThoughtRow: View {
                 HStack(spacing: 8) {
                     Image(systemName: "brain").font(.system(size: 14)).foregroundStyle(.secondary).frame(width: 18)
                     if isLive {
-                        WorkingLabel("Thinking", font: .system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
+                        WorkingLabel("Thinking", font: .system(size: CmuxMobileChatPresentation.standard.activityFontSize))
                     } else {
                         // The Mac keeps the thought's first line on the folded row. This makes
                         // a long thought discoverable at a glance while retaining the same
                         // disclosure grammar as tool and message rows.
-                        Text(Self.previewLine(text)).font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body)).foregroundStyle(.secondary)
+                        Text(Self.previewLine(text)).font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize)).foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -325,7 +325,7 @@ struct ThoughtRow: View {
                 // the thought. While live, keep the newest lines (a line limit alone keeps the
                 // first three, which stop changing).
                 Text(isLive ? DisclosureChoice.liveTail(of: text) : (choice.chosen == true ? bodyText : DisclosureChoice.liveTail(of: bodyText)))
-                    .font(.system(size: CmuxMobileChatPresentation.standard.proseFontSize, relativeTo: .body))
+                    .font(.system(size: CmuxMobileChatPresentation.standard.proseFontSize))
                     .foregroundStyle(.secondary)
                     .lineLimit(choice.chosen == true ? nil : 3)
                     // Wrapped, the tail can be more than three lines: cut its start, never its newest words.
@@ -491,12 +491,12 @@ struct EditedFilesCard: View {
                     // Accessibility sizes stack the counts under the title instead of truncating both.
                     let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
                     layout {
-                        Text("\(changeSet.files.count) \(changeSet.files.count == 1 ? "file" : "files") changed").font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).weight(.semibold))
+                        Text("\(changeSet.files.count) \(changeSet.files.count == 1 ? "file" : "files") changed").font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize).weight(.semibold))
                         DiffCounts(additions: changeSet.additions, deletions: changeSet.deletions).fixedSize()
                     }
                     Spacer(minLength: 4)
                     if !typeSize.isAccessibilitySize {
-                        Text("Review").font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).weight(.semibold))
+                        Text("Review").font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize).weight(.semibold))
                     }
                     Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
                 }
@@ -521,7 +521,7 @@ struct EditedFilesCard: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 // The whole name at full size, wrapping when it must (every name
                                 // the same size); the smaller folder goes under it and truncates first.
-                                Text(file.fileName).font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).monospaced()).lineLimit(3)
+                                Text(file.fileName).font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize).monospaced()).lineLimit(3)
                                     .truncationMode(.middle)
                                 if !file.directory.isEmpty {
                                     Text(file.directory).font(.footnote).foregroundStyle(.tertiary)
@@ -533,7 +533,7 @@ struct EditedFilesCard: View {
                         } else {
                             // The folder gets only what the whole name leaves, or nothing (no sliver).
                             FolderNameLayout(folderFirst: false, spacing: 10) {
-                                Text(file.fileName).font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).monospaced()).lineLimit(1).truncationMode(.middle)
+                                Text(file.fileName).font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize).monospaced()).lineLimit(1).truncationMode(.middle)
                                 Text(file.directory).font(.footnote).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.head)
                                     .frame(minWidth: 0, alignment: .leading)
                                     .clipped()
@@ -575,7 +575,7 @@ struct WorkedLine: View {
             } label: {
                 HStack(spacing: 4) {
                     Text(line.label)
-                        .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
+                        .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize))
                         .foregroundStyle(.secondary)
                     if !line.empty {
                         Image(systemName: "chevron.right")
@@ -621,7 +621,7 @@ struct NoticeLine: View {
                     .frame(width: 18)
             }
             Text(notice.text)
-                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
+                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -677,7 +677,7 @@ struct BackgroundTaskLine: View {
                 .frame(width: 18)
             Shimmer(active: line.running && !reduceMotion && !still) {
                 Text(line.end.text)
-                    .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
+                    .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize))
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }

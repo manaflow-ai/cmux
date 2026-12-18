@@ -1290,7 +1290,7 @@ struct UserBubble: View {
             }
         } label: {
             Text(PromptFold.label(open: open))
-                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
+                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
                 .contentShape(.rect)
@@ -1365,13 +1365,13 @@ extension UserBubble {
         if let split = NextStepAsk.replyQuote(prompt) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(split.quote)
-                    .font(.system(size: CmuxMobileChatPresentation.standard.proseFontSize, relativeTo: .body)).lineSpacing(3).foregroundStyle(.secondary)
+                    .font(.system(size: CmuxMobileChatPresentation.standard.proseFontSize)).lineSpacing(3).foregroundStyle(.secondary)
                     .padding(.leading, 10)
                     .overlay(alignment: .leading) { Capsule().fill(.tertiary).frame(width: 2) }
-                Text(split.body).font(.system(size: CmuxMobileChatPresentation.standard.proseFontSize, relativeTo: .body)).lineSpacing(3)
+                Text(split.body).font(.system(size: CmuxMobileChatPresentation.standard.proseFontSize)).lineSpacing(3)
             }
         } else {
-            Text(prompt).font(.system(size: CmuxMobileChatPresentation.standard.proseFontSize, relativeTo: .body)).lineSpacing(3)
+            Text(prompt).font(.system(size: CmuxMobileChatPresentation.standard.proseFontSize)).lineSpacing(3)
         }
     }
 }

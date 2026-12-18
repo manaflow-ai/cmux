@@ -60,17 +60,17 @@ struct AgentIncomingCard: View {
                         AgentSenderIcon(harness: harness(for: message), identity: message.toneKey,
                                         assignedTone: message.tone, size: 16)
                         Text(incoming.unverified && incoming.senders.isEmpty ? "Unverified sender" : incoming.senders)
-                            .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
+                            .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize))
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Text(Self.firstLine(message.text))
-                            .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
+                            .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Spacer(minLength: 4)
                         Text(at, style: .time)
-                            .font(.system(size: 12, relativeTo: .body))
+                            .font(.system(size: 12))
                             .foregroundStyle(.tertiary)
                         Image(systemName: "chevron.right")
                             .font(.caption2.weight(.semibold))
@@ -127,20 +127,20 @@ struct AgentIncomingCard: View {
                     .foregroundStyle(Color(uiColor: .systemBlue))
                     .accessibilityHidden(true)
                 Text(name)
-                    .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).weight(.semibold))
+                    .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize).weight(.semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if let tag = incoming.tag { AgentIncomingChip(label: tag.label) }
                 if incoming.edited { AgentIncomingChip(label: "edited") }
                 Text(at, style: .time)
-                    .font(.system(size: 12, relativeTo: .body))
+                    .font(.system(size: 12))
                     .foregroundStyle(.tertiary)
             }
             if !attachments.isEmpty {
                 SentAttachments(attachments: attachments)
             }
             Text(Self.inlineMarkdown(message.text))
-                .font(.system(size: CmuxMobileChatPresentation.standard.proseFontSize, relativeTo: .body))
+                .font(.system(size: CmuxMobileChatPresentation.standard.proseFontSize))
                 .lineSpacing(3)
                 .foregroundStyle(.white)
                 .tint(.white)
@@ -237,7 +237,7 @@ struct AgentIncomingCard: View {
                     Text(incoming.senders)
                 }
             }
-                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).weight(.semibold))
+                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize).weight(.semibold))
                 .lineLimit(1)
                 .truncationMode(.middle)
             // acpmux could not verify who sent it (Leo, 2026-11-05: "why is it sending it as if it
@@ -246,7 +246,7 @@ struct AgentIncomingCard: View {
             if incoming.edited { AgentIncomingChip(label: "edited") }
             Spacer(minLength: 4)
             Text(at, style: .time)
-                .font(.system(size: 12, relativeTo: .body))
+                .font(.system(size: 12))
                 .foregroundStyle(.tertiary)
             if let open {
                 Image(systemName: "chevron.right")
@@ -268,11 +268,11 @@ struct AgentIncomingCard: View {
                 HStack(spacing: 6) {
                     AgentSenderIcon(harness: harness(for: message), identity: message.toneKey, assignedTone: message.tone, size: 14)
                     Text(message.sender)
-                        .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).weight(.semibold))
+                        .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize).weight(.semibold))
                         .lineLimit(1)
                     if !isOpen {
                         Text(Self.firstLine(message.text))
-                            .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body))
+                            .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }

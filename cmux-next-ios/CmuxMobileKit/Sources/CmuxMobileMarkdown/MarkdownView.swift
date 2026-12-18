@@ -103,7 +103,7 @@ public struct MarkdownBlockView: View {
             } else {
                 // No `.textSelection`: on iOS it took the long press and selected the whole
                 // paragraph. The enclosing row's context menu offers Select Text (CMUX-33).
-                InlineText(source: text, font: chatStyle ? .system(size: CmuxMobileChatPresentation.standard.proseFontSize, relativeTo: .body) : .body,
+                InlineText(source: text, font: chatStyle ? .system(size: CmuxMobileChatPresentation.standard.proseFontSize) : .body,
                            lineSpacing: chatStyle ? 3 : 5)
             }
         case .list(let list):
@@ -115,7 +115,7 @@ public struct MarkdownBlockView: View {
         case .quote(let text):
             HStack(spacing: 12) {
                 RoundedRectangle(cornerRadius: 1.5).fill(Color(uiColor: .separator)).frame(width: 3)
-                InlineText(source: text, font: chatStyle ? .system(size: CmuxMobileChatPresentation.standard.proseFontSize, relativeTo: .body) : .body,
+                InlineText(source: text, font: chatStyle ? .system(size: CmuxMobileChatPresentation.standard.proseFontSize) : .body,
                            lineSpacing: chatStyle ? 3 : 5).foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -145,7 +145,7 @@ struct MarkdownListView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     marker(item)
                         .frame(minWidth: 14, alignment: .trailing)
-                    InlineText(source: item.text, font: chatStyle ? .system(size: CmuxMobileChatPresentation.standard.proseFontSize, relativeTo: .body) : .body, lineSpacing: chatStyle ? 3 : 5)
+                    InlineText(source: item.text, font: chatStyle ? .system(size: CmuxMobileChatPresentation.standard.proseFontSize) : .body, lineSpacing: chatStyle ? 3 : 5)
                 }
                 .padding(.leading, CGFloat(item.depth) * 20 + 4)
             }
@@ -156,12 +156,12 @@ struct MarkdownListView: View {
     private func marker(_ item: MarkdownList.Item) -> some View {
         if let checked = item.checked {
             Image(systemName: checked ? "checkmark.square.fill" : "square")
-                .font(chatStyle ? .system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body) : .subheadline)
+                .font(chatStyle ? .system(size: CmuxMobileChatPresentation.standard.activityFontSize) : .subheadline)
                 .foregroundStyle(checked ? Color.cmuxMobileSuccess : .secondary)
         } else if let ordinal = item.ordinal {
-            Text("\(ordinal).").font(chatStyle ? .system(size: CmuxMobileChatPresentation.standard.proseFontSize, relativeTo: .body).monospacedDigit() : .body.monospacedDigit()).foregroundStyle(.secondary)
+            Text("\(ordinal).").font(chatStyle ? .system(size: CmuxMobileChatPresentation.standard.proseFontSize).monospacedDigit() : .body.monospacedDigit()).foregroundStyle(.secondary)
         } else {
-            Text(item.depth == 0 ? "•" : "◦").font(chatStyle ? .system(size: CmuxMobileChatPresentation.standard.proseFontSize, relativeTo: .body) : .body).foregroundStyle(.secondary)
+            Text(item.depth == 0 ? "•" : "◦").font(chatStyle ? .system(size: CmuxMobileChatPresentation.standard.proseFontSize) : .body).foregroundStyle(.secondary)
         }
     }
 }
@@ -204,7 +204,7 @@ struct MarkdownTableView: View {
         // and ran into the row separators. The layout reports the height at
         // the capped width instead.
         TableCellLayout(minWidth: 96 - 24, maxWidth: 260 - 24) {
-            InlineText(source: text, font: chatStyle ? (header ? .system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body).weight(.semibold) : .system(size: CmuxMobileChatPresentation.standard.activityFontSize, relativeTo: .body)) : (header ? .subheadline.weight(.semibold) : .subheadline), lineSpacing: chatStyle ? 3 : 5)
+            InlineText(source: text, font: chatStyle ? (header ? .system(size: CmuxMobileChatPresentation.standard.activityFontSize).weight(.semibold) : .system(size: CmuxMobileChatPresentation.standard.activityFontSize)) : (header ? .subheadline.weight(.semibold) : .subheadline), lineSpacing: chatStyle ? 3 : 5)
                 .frame(maxWidth: .infinity, alignment: alignment(column))
         }
             .padding(.horizontal, 12)

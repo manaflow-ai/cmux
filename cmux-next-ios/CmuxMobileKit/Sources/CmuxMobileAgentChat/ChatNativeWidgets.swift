@@ -285,7 +285,7 @@ struct ChatNativeWidgets {
         var drawn = Drawn()
         var y: CGFloat = 0
         let footnote = styles.font(.footnote)
-        let codeSize = styles.scaled(CmuxMobileChatPresentation.standard.codeFontSize, relativeTo: .body)
+        let codeSize = styles.scaled(CmuxMobileChatPresentation.standard.codeFontSize)
         let mono = UIFont.monospacedSystemFont(ofSize: codeSize, weight: .regular)
         for (index, edit) in files.enumerated() {
             if index > 0 { y += 8 }
@@ -415,7 +415,7 @@ struct ChatNativeWidgets {
     private func actions(_ turn: AgentTurn, isLast: Bool) -> Layout? {
         guard !styles.isAccessibilitySize else { return nil }
         var drawn = Drawn()
-        let glyphFont = fixed(styles.scaled(16, relativeTo: .body))
+        let glyphFont = fixed(styles.scaled(16))
         let target = max(44, glyphFont.pointSize * 2)
         var x: CGFloat = -14
         var names = ["doc.on.doc", "square.and.arrow.up"]
