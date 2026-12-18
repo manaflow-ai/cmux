@@ -181,6 +181,29 @@ await requireBrowserLane("composer-narrow-no-overlap.browser.test.ts", async () 
             });
       });
 
+  for (const [engineName] of engines)
+    test(`${engineName}: an open hat brings back its status after the same pane narrows and widens`, async () => {
+      const surface = { ...SURFACES["composer hat"]!, variant: "swarm-open" };
+      const page = await browsers.get(engineName)!.newPage({ viewport: { width: 760, height: surface.height } });
+      try {
+        await page.goto(stageURL(surface));
+        await ready(page);
+        await page.locator(".acpmux-crown__row").first().waitFor();
+        const title = page.locator(".acpmux-crown__bar .acpmux-crown__name");
+        await title.waitFor();
+        const summary = await title.innerText();
+        expect(summary).toContain("12 subagents working");
+        await page.setViewportSize({ width: 220, height: surface.height });
+        await title.waitFor({ state: "hidden", timeout: 3000 });
+        await page.setViewportSize({ width: 760, height: surface.height });
+        await title.waitFor({ state: "visible", timeout: 3000 });
+        expect(await title.innerText()).toBe(summary);
+        expect(await page.locator(".acpmux-crown__row").first().isVisible()).toBe(true);
+      } finally {
+        await page.close();
+      }
+    });
+
   test("the hat at 600 px gives nothing up; at 320 px and 1.5x it takes its steps in order", async () => {
     const browser = browsers.values().next().value!;
     const surface = SURFACES["composer hat"]!;
