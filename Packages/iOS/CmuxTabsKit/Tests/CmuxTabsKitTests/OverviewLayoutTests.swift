@@ -366,4 +366,84 @@ struct OverviewLayoutTests {
             }
         }
     }
+
+    // MARK: Card shapes (`TabsKitCardShape`)
+
+    /// Safari's shape is what the grid had before the shapes: nothing in it moves.
+    @Test func safarisShapeIsTheGridAsItWas() {
+        var g = proMax(count: 6)
+        let before = (0..<6).map { g.card($0) }
+        g.shape = .safari
+        g.chromeTop = 110
+        g.chromeBottom = 136
+        #expect((0..<6).map { g.card($0) } == before)
+        #expect(g.shownMinY == 0)
+        #expect(abs(g.cardPageAspect - 249.3 / 177) < 1e-9)
+        #expect(!g.pageSizedCards)
+    }
+
+    /// A card between the bars has the shape of what it shows, so the page reaches it at one
+    /// scale: the card's width over the page's is its height over the page's content.
+    @Test func aCardBetweenTheBarsHasItsContentsShape() {
+        var g = proMax(count: 6)
+        g.shape = .viewport
+        g.chromeTop = 110
+        g.chromeBottom = 136
+        #expect(g.shownMinY == 110)
+        #expect(abs(g.cardPageHeight - 710) < 1e-9)
+        #expect(abs(g.cardPageBottom - 820) < 1e-9)
+        let card = g.card(0)
+        #expect(abs(card.height / card.width - 710.0 / 440) < 1e-9)
+        #expect(abs(card.width / 440 - card.height / 710) < 1e-9)
+        // What a card's content is told it shows: down to the card's bottom edge, from the page's top.
+        #expect(abs(g.cardPageAspect - 820.0 / 440) < 1e-9)
+        #expect(g.pageSizedCards)
+        #expect(g.columns == 2)
+        // Two rows are whole above the bottom bar, as with Safari's card.
+        #expect(g.isFullyVisible(3, offset: 0))
+    }
+
+    /// The whole screen: the card is the page's shape and leaves nothing out.
+    @Test func aCardOfTheWholeScreenIsThePagesShape() {
+        for (shape, columns) in [(TabsKitCardShape.page, 2), (.pageThree, 3)] {
+            var g = proMax(count: 7)
+            g.shape = shape
+            g.chromeTop = 110
+            g.chromeBottom = 136
+            #expect(g.columns == columns)
+            #expect(g.shownMinY == 0)
+            #expect(abs(g.cardAspect - 956.0 / 440) < 1e-9)
+            #expect(abs(g.cardPageBottom - 956) < 1e-9)
+            // Every card is inside the margins and the columns do not overlap.
+            for i in 0..<7 {
+                let r = g.card(i)
+                #expect(r.minX >= 16 && r.maxX <= 440 - 16)
+                if i % columns > 0 { #expect(r.minX >= g.card(i - 1).maxX + 15) }
+            }
+        }
+    }
+
+    /// Bars measured wrong (larger than the page) still leave a card: never under a third of the page.
+    @Test func aCardBetweenTheBarsIsNeverEmpty() {
+        var g = proMax(count: 2)
+        g.shape = .viewport
+        g.chromeTop = 900
+        g.chromeBottom = 900
+        #expect(g.cardPageHeight >= 956.0 / 3 - 1e-9)
+        #expect(g.shownMinY <= 956.0 / 3 + 1e-9)
+        #expect(g.cardPageBottom <= 956)
+    }
+
+    /// In a regular width and height the card is the page's band: between the bars it leaves out
+    /// the bars' bands of that band too.
+    @Test func aRegularCardBetweenTheBarsKeepsItsBand() {
+        var g = OverviewLayout(size: CGSize(width: 951, height: 669), safeTop: 24, safeBottom: 20, count: 5,
+                               safeLeading: 320, wholePageCards: true)
+        g.shape = .viewport
+        g.chromeTop = 78
+        g.chromeBottom = 91
+        #expect(g.shownMinX == 320)
+        #expect(abs(g.cardPageHeight - 500) < 1e-9)
+        #expect(abs(g.cardAspect - 500.0 / 631) < 1e-9)
+    }
 }
