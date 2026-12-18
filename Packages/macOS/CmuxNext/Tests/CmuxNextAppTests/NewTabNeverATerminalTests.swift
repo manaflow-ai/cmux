@@ -45,6 +45,32 @@ struct NewTabNeverATerminalTests {
         }
     }
 
+    /// The other side of the same rule: New Terminal Tab (Ctrl-`, the menu bar, the palette) in an empty workspace (an old
+    /// workspace whose terminals did not survive the update) opens a terminal there. It was refused for want of a focused
+    /// pane, so the only way left was Cmd-T, which opens the New Tab page (a text box with a location bar).
+    /// No New Tab page host here, so the repair leaves the workspace empty (as for one whose first tab failed, or another
+    /// machine's) and New Terminal Tab is the only thing that can fill it.
+    @Test func newTerminalInAnEmptyWorkspaceOpensATerminal() async throws {
+        try await PasswordManagerRouteTests.withApp { services, connection in
+            let window = try #require(services.windows.active)
+            let created = try await connection.state.createWorkspace(name: "empty-new-terminal", ephemeral: false, terminal: false, focus: true)
+            try await PasswordManagerRouteTests.until { services.daemon.store.workspaces.contains { $0.resourceID == created.workspaceID } }
+            let workspace = try #require(services.daemon.store.workspaces.first { $0.resourceID == created.workspaceID })
+            services.windows.show(workspaceID: workspace.id, in: window.state)
+            try await PasswordManagerRouteTests.until({ window.workspaceContent?.workspace.id == workspace.id && window.focusedPane == nil },
+                                                      report: { "shown: \(window.workspaceContent?.workspace.id ?? "none")" })
+
+            #expect(services.registry.perform("newSurface", invocation: ActionInvocation(origin: .user)))
+            @MainActor func tabs() -> [TabModel] {
+                services.daemon.store.workspaces.first { $0.id == workspace.id }?.screens.flatMap { $0.panes }.flatMap { $0.tabs } ?? []
+            }
+            try await PasswordManagerRouteTests.until({ !tabs().isEmpty },
+                                                      report: { "New Terminal Tab opened nothing in the empty workspace (refused: no pane)" })
+            #expect(tabs().count == 1)
+            #expect(tabs().allSatisfy { $0.kind == .pty }, "tabs: \(tabs().map { "\($0.id) \($0.kind)" })")
+        }
+    }
+
     @Test func newTabOnATabGroupWithoutTabsOpensTheNewTabPage() async throws {
         try await PasswordManagerRouteTests.withApp { services, _ in
             try Self.hostsPages(services)

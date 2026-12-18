@@ -6,6 +6,7 @@ import { WorkflowSummaries } from "./WorkflowSummary";
 import { createWorkflowAdapter } from "./foldWorkflows";
 import { realWorkflowFixture } from "../realWorkflowFixture";
 import { WorkflowTasks } from "../session-info/WorkflowTasks";
+import type { Subagent } from "../subagents/subagentFold";
 
 const pane = globalThis as { __cmuxPaneStrings?: Record<string, Record<string, string>> };
 pane.__cmuxPaneStrings ??= (await import("../generated/strings.json")).default;
@@ -91,4 +92,47 @@ test("the replay renders in the transcript card, Session Info tasks and summary"
   expect(text(tasks)).toContain("Count 2/2 Report 1/1");
   expect(text(summary)).toContain("count-files-fixture");
   expect(text(summary)).toContain("3/3");
+});
+
+test("Antigravity run_workflow without phases/agents renders title, elapsed, output/error without 0/0 bar or 0 agents", () => {
+  const runningNode: Subagent = {
+    id: "call_wf_agy",
+    parent: null,
+    name: "audit_prs",
+    task: "Audit open PRs across packages",
+    kind: "workflow",
+    state: "running",
+    startedAt: NOW - 4_000,
+  };
+  const runningCard = renderToStaticMarkup(<WorkflowCard node={runningNode} />);
+  expect(text(runningCard)).toContain("audit_prs");
+  expect(text(runningCard)).toContain("Audit open PRs across packages");
+  expect(runningCard).not.toContain('role="progressbar"');
+
+  const doneNode: Subagent = {
+    ...runningNode,
+    state: "completed",
+    endedAt: NOW,
+    lastMessage: "All 12 PRs verified cleanly",
+  };
+  const doneCard = renderToStaticMarkup(<WorkflowCard node={doneNode} />);
+  expect(text(doneCard)).toContain("audit_prs");
+  expect(text(doneCard)).toContain("All 12 PRs verified cleanly");
+  expect(doneCard).not.toContain('role="progressbar"');
+
+  const [doneSummary] = createWorkflowAdapter()([doneNode], "agy-session");
+  const doneTasks = renderToStaticMarkup(<WorkflowTasks workflows={[doneSummary!]} />);
+  expect(text(doneTasks)).toContain("audit_prs");
+  expect(text(doneTasks)).toContain("All 12 PRs verified cleanly");
+  expect(text(doneTasks)).not.toContain("0 agents");
+  expect(text(doneTasks)).not.toContain("0 subagents");
+
+  const failedNode: Subagent = {
+    ...runningNode,
+    state: "failed",
+    endedAt: NOW,
+    error: "ZeroDivisionError: division by zero",
+  };
+  const failedCard = renderToStaticMarkup(<WorkflowCard node={failedNode} />);
+  expect(text(failedCard)).toContain("ZeroDivisionError: division by zero");
 });

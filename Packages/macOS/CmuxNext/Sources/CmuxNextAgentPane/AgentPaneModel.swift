@@ -275,7 +275,7 @@ public final class AgentPaneModel {
     @ObservationIgnored public var linkScheme: String?
     /// A `#turn-<turnId>` link's turn the page has not been handed yet; the
     /// next handshake carries it (`revealTurn`) and clears it.
-    @ObservationIgnored public var pendingRevealTurn: String?
+    @ObservationIgnored public var pendingRevealTurn: String? { didSet { if let opened = AgentPaneShownSubagent(reveal: pendingRevealTurn, session: sessionId) { shownSubagent = opened } } }
     /// The subagent this tab's page shows, with its chat (``AgentPaneShownSubagent``): every fresh page
     /// of the tab gets it (`subagentPane`), so a page built again while it shows (a crash, a reload)
     /// never comes back as the chat. ``pendingRevealTurn`` is one page's.

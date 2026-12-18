@@ -13,9 +13,11 @@ import {
   type RunReference,
 } from "../../../githubReferences";
 import { textLinks } from "../chips/paths";
+import { helperReferences, type HelperLinkIndex, type HelperReference } from "./helperLinks";
 
-/** One id in prose: a pull request or issue, a commit, or a nightly build or Actions run. */
+/** One id in prose: a child helper, a pull request or issue, a commit, or a nightly build or Actions run. */
 export type ProseId =
+  | ({ kind: "helper"; href: string } & HelperReference)
   | ({ kind: "reference" } & GithubReference)
   | ({ kind: "commit"; quiet: boolean } & CommitReference)
   | ({ kind: "run" } & RunReference);
@@ -27,6 +29,10 @@ export type ProseIdOptions = {
   quietCommits?: boolean;
   /** Whether a bare `#N` is kept (BareReferenceChip links it from the transcript's evidence). */
   bare?: boolean;
+  /** Whether GitHub references, commits, and runs are linked (default true). */
+  github?: boolean;
+  /** Known child helpers/subagents of this chat; matched ahead of bare GitHub commit SHAs. */
+  helpers?: HelperLinkIndex;
 };
 
 type IdKind = {
@@ -44,29 +50,50 @@ const ID_KINDS: readonly IdKind[] = [
   {
     // `owner/repo#N`, `hq#N`, `#N`: a pull request address, so the chip opens the pull request card
     // (an issue redirects there). Only `owner/repo#N` is whole in a URL's text; `?repo=cmux#3` is not.
-    find: (text, { repository }) =>
-      githubReferences(text, repository ?? NO_REPOSITORY, "pull", true).map((ref) => ({ ...ref, kind: "reference" })),
+    find: (text, { repository, github }) =>
+      github === false
+        ? []
+        : githubReferences(text, repository ?? NO_REPOSITORY, "pull", true).map((ref) => ({
+            ...ref,
+            kind: "reference",
+          })),
     inLinks: (id) => id.kind === "reference" && !id.bare && id.text.includes("/"),
   },
   {
+    // A child helper/subagent id (full UUID or unique >=7-char hex prefix) takes priority over
+    // bare GitHub commit SHA auto-linking so running helpers open inside cmux instead of GitHub.
+    find: (text, { helpers }) =>
+      helpers?.targets.length
+        ? helperReferences(text, helpers).map((ref) => ({ ...ref, kind: "helper", href: "" }))
+        : [],
+    inLinks: () => false,
+  },
+  {
     // `abc1234`, `owner/repo@abc1234`: the commit's GitHub page.
-    find: (text, { repository, quietCommits }, before) =>
-      (quietCommits
-        ? quietCommitReferences(
-            text,
-            before.filter((id) => id.kind === "reference"),
-            repository,
-          )
-        : commitReferences(text, repository)
-      ).map((commit) => ({ ...commit, kind: "commit", quiet: Boolean(quietCommits) })),
+    find: (text, { repository, quietCommits, github }, before) =>
+      github === false
+        ? []
+        : (quietCommits
+            ? quietCommitReferences(
+                text,
+                before.filter((id) => id.kind === "reference"),
+                repository,
+              )
+            : commitReferences(text, repository)
+          ).map((commit) => ({ ...commit, kind: "commit", quiet: Boolean(quietCommits) })),
     inLinks: () => false,
   },
   {
     // `build 4270949510401`, `nightly 4270949510401`, `run 42709495104`: the run's page. A run is
     // the repository's the nearest reference before it names (`cmux#1 failed in run N`), else the
     // chat's.
-    find: (text, { repository }, before) =>
-      runReferences(text, (at) => repositoryBefore(at, before) ?? repository).map((run) => ({ ...run, kind: "run" })),
+    find: (text, { repository, github }, before) =>
+      github === false
+        ? []
+        : runReferences(text, (at) => repositoryBefore(at, before) ?? repository).map((run) => ({
+            ...run,
+            kind: "run",
+          })),
     inLinks: () => false,
   },
 ];

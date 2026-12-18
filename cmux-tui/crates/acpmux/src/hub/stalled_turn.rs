@@ -76,6 +76,10 @@ pub(super) struct TurnActivity {
 /// How often a heard turn logs `turn_alive` (`log_alive`): well under the shortest stalled bound
 /// (10 min), so a daemon that restarts reads a count at most this old.
 pub(super) const ALIVE_EVERY: std::time::Duration = std::time::Duration::from_secs(120);
+/// Shorter `turn_alive` throttle when a live model update is dropped before reaching clients
+/// (for example, `plan` or checklist tool calls dropped by `todo_tools.rs`), so clients still
+/// see the model working without timing out into a false wait state.
+pub(super) const DROPPED_MODEL_ALIVE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 const RECHECK: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 /// How many periods a turn quiet inside a tool call that has not ended gets: a long command
@@ -265,8 +269,26 @@ impl Hub {
     /// 2026-11-30/12-01: 377 of 447 stalled ends came 4-10 s after an acpmux exe swap (04:48:20:
     /// 26 turns heard 04:46:02, ended "no sign of work for 15m"). With this the count it
     /// rebuilds is at most `ALIVE_EVERY` old.
+    /// Logs a throttled `turn_alive` when a live model update was dropped before reaching clients
+    /// (`tap.rs` / `todo_tools.rs`), using [`DROPPED_MODEL_ALIVE_EVERY`] so UI silence timers stay
+    /// accurate while avoiding per-update log spam.
+    pub(super) fn dropped_model_update_alive(&self, session: &Session) {
+        let now = self.clock_now() as i64;
+        self.log_alive_with_period(session, now, false, DROPPED_MODEL_ALIVE_EVERY);
+    }
+
     fn log_alive(&self, session: &Session, now: i64, first_answer: bool) {
-        let every = ALIVE_EVERY.as_nanos() as i64;
+        self.log_alive_with_period(session, now, first_answer, ALIVE_EVERY);
+    }
+
+    fn log_alive_with_period(
+        &self,
+        session: &Session,
+        now: i64,
+        first_answer: bool,
+        period: std::time::Duration,
+    ) {
+        let every = period.as_nanos() as i64;
         let last = session.alive_logged_at.load(Ordering::Relaxed);
         if !first_answer && last != 0 && now.saturating_sub(last) < every {
             return;

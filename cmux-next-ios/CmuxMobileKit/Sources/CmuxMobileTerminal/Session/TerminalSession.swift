@@ -9,8 +9,13 @@ public enum TerminalSessionEvent: Sendable, Equatable {
     case alternateScreen(Bool)
     /// The window title the program set (OSC 0/2), or the program name.
     case title(String)
-    /// The session ended.
+    /// The terminal's process exited (the Mac said so): the page's top toast says "Process
+    /// exited", the Mac's own status line. Nothing is written into the terminal: the phone shows
+    /// only what the Mac's terminal shows.
     case exited(code: Int32)
+    /// The Mac no longer has this terminal (its tab closed), or the stream ended with nothing to
+    /// ask the Mac about it by: said in the page's top toast, never into the terminal.
+    case closedOnMac
     /// The session's link to the Mac's terminal changed (see ``TerminalConnectionState``).
     case connection(TerminalConnectionState)
     /// Keys typed while the terminal was unreachable were dropped, not sent
@@ -44,6 +49,10 @@ public enum TerminalConnectionState: Sendable, Equatable {
     case offline(mac: String?)
     /// Attachment failed; diagnostic output is not a successful connection.
     case failed(message: String)
+    /// Someone disconnected this view on purpose (another device, the Mac's person; or another
+    /// view took its place). The terminal runs on; only the person attaches again (Retry, or a
+    /// key). `line` is what the page's top toast says ("Taken over by Tim's iPad").
+    case disconnected(line: String)
     /// Attached: the screen mirrors the Mac's terminal.
     case attached
 
@@ -82,6 +91,8 @@ public enum TerminalConnectionState: Sendable, Equatable {
             return "\(mac) is offline"
         case .failed(let message):
             return message
+        case .disconnected(let line):
+            return line
         case .attached:
             return nil
         }
@@ -97,6 +108,7 @@ public enum TerminalConnectionState: Sendable, Equatable {
         case .reattaching(let mac): return "Reconnecting to \(named(mac))…"
         case .offline: return label
         case .failed: return "Can't reach this terminal"
+        case .disconnected(let line): return line
         case .attached: return nil
         }
     }
@@ -106,7 +118,7 @@ public enum TerminalConnectionState: Sendable, Equatable {
     public var isReaching: Bool {
         switch self {
         case .connecting, .reattaching: true
-        case .offline, .failed, .attached: false
+        case .offline, .failed, .disconnected, .attached: false
         }
     }
 
@@ -115,7 +127,7 @@ public enum TerminalConnectionState: Sendable, Equatable {
     /// what is going on.
     public var keepsWarmFrame: Bool {
         switch self {
-        case .reattaching, .offline, .failed: true
+        case .reattaching, .offline, .failed, .disconnected: true
         case .connecting, .attached: false
         }
     }
@@ -125,6 +137,7 @@ public enum TerminalConnectionState: Sendable, Equatable {
     public var showsProgress: Bool {
         if case .offline = self { return false }
         if case .failed = self { return false }
+        if case .disconnected = self { return false }
         return true
     }
 
@@ -145,6 +158,8 @@ public enum TerminalConnectionState: Sendable, Equatable {
         // terminal never came (r13 review: a quick Send on a new tab was refused).
         case .connecting: return nil
         case .reattaching: return nil
+        // A send takes the view back (the session attaches again) and goes once it is attached.
+        case .disconnected: return nil
         }
     }
 
