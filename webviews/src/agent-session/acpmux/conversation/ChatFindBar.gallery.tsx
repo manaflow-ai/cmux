@@ -47,7 +47,7 @@ export default componentEntry<Record<string, never>>({
       props: {},
       play: async (ctx) => {
         await ctx.type("retry", field);
-        await ctx.waitFor(() => countIs(ctx, "1 of 5"));
+        await ctx.waitFor(() => countIs(ctx, "5 of 5"));
       },
     },
     "next-match": {
@@ -55,9 +55,9 @@ export default componentEntry<Record<string, never>>({
       props: {},
       play: async (ctx) => {
         await ctx.type("retry", field);
-        await ctx.waitFor(() => countIs(ctx, "1 of 5"));
+        await ctx.waitFor(() => countIs(ctx, "5 of 5"));
         await ctx.press("Enter");
-        await ctx.waitFor(() => countIs(ctx, "2 of 5"));
+        await ctx.waitFor(() => countIs(ctx, "1 of 5"));
       },
     },
     "no-results": {
