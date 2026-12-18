@@ -222,7 +222,7 @@ import {
 } from "./catalog";
 import { usePickerCatalog } from "./modelCatalogHost";
 import { workedProfiles } from "./modelCatalogData";
-import { isDefaultChoice } from "./defaultChoice";
+import { heldModelName, isDefaultChoice } from "./defaultChoice";
 import { applySwitch, browserSwitchClock, HarnessSwitch } from "./harnessSwitch";
 import { liveAsk } from "./liveAsk";
 import { NewChatPrewarm, type PrewarmTarget } from "./newChatPrewarm";
@@ -13003,13 +13003,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   // Pending Fork Conversation and its Cancel, in the dock and Quick Chat alike: Quick Chat's menu forks too (review of #36979).
   // A model switch names the model it switches to: the held pick's, as the model menu labels it.
-  const switchingModel = heldForkPick
-    ? (snapshot.catalog
-        .find((harness) => harness.id === heldForkPick.harness)
-        ?.models.find((model) => model.id === heldForkPick.model)?.name ??
-      heldForkPick.model ??
-      heldForkPick.name)
-    : undefined;
+  const switchingModel = heldForkPick?.model
+    ? heldModelName(
+        heldForkPick.model,
+        t,
+        snapshot.catalog
+          .find((harness) => harness.id === heldForkPick.harness)
+          ?.models.find((model) => model.id === heldForkPick.model)?.name,
+      )
+    : heldForkPick?.name;
   const forkPendingLine = snapshot.forkPending && (
     <ForkPendingLine
       since={snapshot.forkPending.since}

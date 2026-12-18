@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { LEVEL_KEYS, reasoningChoices } from "../src/agent-session/acpmux/composerPickerModel";
-import { modelIdName, ownModelName } from "../src/agent-session/acpmux/defaultChoice";
+import { heldModelName, modelIdName, ownModelName } from "../src/agent-session/acpmux/defaultChoice";
 
 // Cursor's ACP list (cursor-agent 2026.12.10, signed in, 2026-12-14) names each model by its bare
 // slug while its id carries the variant it runs: `claude-opus-5-5[context=300k,effort=medium,
@@ -50,4 +50,11 @@ test("Cursor's extra-high and boolean thinking levels map to standard localized 
     ["false", "effort.level.off"],
     ["true", "effort.level.thinking"],
   ]);
+});
+
+test("a pending model switch prefers a real profile label and leaves unrelated slugs alone", () => {
+  const id = "gpt-6.3-astra";
+  expect(heldModelName(id, t, id, "Astra (work)")).toBe("Astra (work)");
+  expect(heldModelName(id, t, id)).toBe("GPT-6.3-Astra");
+  expect(heldModelName("gpt-6.3-private", t)).toBe("gpt-6.3-private");
 });

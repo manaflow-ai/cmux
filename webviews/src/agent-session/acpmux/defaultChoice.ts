@@ -24,12 +24,16 @@ export function isDefaultChoice(choice: { id: string; name?: string }): boolean 
 /// The agent a Cloud v2 model id names first (cloudV2.ts `CLOUD_V2_AGENTS`), as a prefix to read past.
 const CLOUD_V2_AGENT = /^(?:claude|codex)\//i;
 
-/// A readable name for a Claude model id the catalog does not list: "claude-opus-5-5" is
+/// A readable name for an unlisted Claude or named GPT release: "claude-opus-5-5" is
 /// "Opus 5.5", "claude-haiku-4-5-20251001" is "Haiku 4.5", a `[1m]` suffix adds "1M context".
 /// A Cloud v2 chat's id names its agent first (`claude/claude-opus-5-5`, cloudV2.ts): the name is the model's.
 /// Any other id is returned as it is.
 export function modelIdName(id: string, t: Translate): string {
   if (CLOUD_V2_AGENT.test(id)) return modelIdName(id.replace(CLOUD_V2_AGENT, ""), t);
+  // Before Codex reports display_name, a profile can list only the release slug.
+  // Keep other suffixes (including custom deployments) opaque.
+  const gpt = /^gpt-(\d+(?:\.\d+)?)-(astra|luna|sol|terra)$/.exec(id);
+  if (gpt) return `GPT-${gpt[1]}-${gpt[2]![0]!.toUpperCase()}${gpt[2]!.slice(1)}`;
   const claude = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/i.exec(id.replace(VARIANT, ""));
   if (!claude) return id;
   const [, family, major, minor, wide] = claude;
@@ -42,6 +46,15 @@ export function modelIdName(id: string, t: Translate): string {
 export function ownModelName(id: string, name: string | undefined): string | undefined {
   if (!name || name === id || name === id.replace(VARIANT, "")) return undefined;
   return name;
+}
+
+/// The held chip and the switch progress line can precede the target session's own model list.
+export function heldModelName(id: string, t: Translate, ...names: (string | undefined)[]): string {
+  for (const name of names) {
+    const label = ownModelName(id, name);
+    if (label) return label;
+  }
+  return modelIdName(id, t);
 }
 
 /// A variant bracket an agent's model id ends with (Cursor's `[context=300k,effort=medium]`),
