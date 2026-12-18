@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50317077538",
+  "recorded_at": "2026-12-18T14:44:42Z",
+  "reason": "cmux-tui 78e74145cfb8 changes the image's cmux-tui (pinned 4a1cbe4528b4)",
+  "dry_run": false,
+  "cmux_tui": "78e74145cfb8b07a29812666bc0d42e768a20a15",
+  "fixes": [
+    {
+      "sha": "2d62f91d2b3cb18b064d495b5a96e026775c1f29",
+      "mergedAt": "2026-12-18T14:10:21Z",
+      "subject": "fix(chief): recover the original reply after a service restart (#86621)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T14:44:42Z",
+    "snapshot_id": "sh-2c3fdf21ea474569954b2bc2fb5093c5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50317077538): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e28f596ff0b256483ddfa56137bd756c8070296f",
+    "image": "cloud-native-auto-78e74145-50317077538-1",
+    "revision": "ci-50317077538-1",
+    "at": "2026-12-18T14:44:42Z"
+  },
+  "rolled_back": false
+}
