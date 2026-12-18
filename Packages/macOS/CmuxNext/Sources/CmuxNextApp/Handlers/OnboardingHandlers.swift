@@ -147,6 +147,20 @@ enum OnboardingHandlers {
 }
 
 enum ClassicImportStrings {
+    /// A persistent working notice shown while a launch restores Classic workspaces. The final
+    /// result replaces it when the run finishes.
+    static var restoring: String {
+        String(localized: "classicImport.toast.restoring",
+               defaultValue: "Restoring workspaces from classic cmux…", bundle: .module.inAppLanguage)
+    }
+
+    @MainActor static func restoringToast(in window: NSWindow?) -> CmuxToastHandle? {
+        guard let window = window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
+        return CmuxToastCenter.shared.show(
+            CmuxToast(id: "classicImport", message: restoring, duration: CmuxToast.untilClosed,
+                      working: true, cause: .person), in: window)
+    }
+
     /// The classic app that saves under `bundle` (a classic bundle id), as its Dock names it.
     static func appName(_ bundle: String) -> String { ClassicImportPreviewStrings.appName(bundle) }
     /// The first launch's toast when cmux-next already had workspaces, so classic's were only recorded.
