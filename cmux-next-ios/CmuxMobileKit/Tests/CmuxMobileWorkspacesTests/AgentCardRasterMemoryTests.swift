@@ -70,5 +70,29 @@ import UIKit
         rasterizer.setIdle(false)
         #expect(cards[5].0.raster?.key == cards[5].1)
     }
+
+    /// A card's picture holds the whole page, not only the band its grid card shows: the card
+    /// stands in for its page while it zooms open, and a picture of the band left the page's
+    /// lower part empty until the zoom landed (2026-12-15). The pictures kept stay within the
+    /// bound the band's pictures had (30 of about 1.6 MB): `limit` of them, each a page at a
+    /// column card's resolution on a 3x iPhone, are under 48 MB.
+    @Test func aCardsPictureHoldsTheWholePageWithinTheOldMemoryBound() throws {
+        let (feed, drawn) = Self.card(0)
+        let cardScale: CGFloat = 170 / Self.page.width
+        let asked = AgentTabCard.pictureKey(feed, colorScheme: .dark, page: Self.page, topInset: 70, bottomInset: 110,
+                                            displayScale: 3, cardScale: cardScale, textSize: .large)
+        #expect(asked.visibleHeight == Self.page.height, "the picture holds the whole page")
+        var key = drawn
+        key.scale = asked.scale
+        key.layoutScale = asked.layoutScale
+        try #require(key.isDrawable)
+        let rasterizer = AgentCardRasterizer()
+        #expect(rasterizer.drawNow(feed, key))
+        let image = try #require(feed.raster?.image.cgImage)
+        #expect(image.height >= Int(Self.page.height * asked.scale), "its pixels reach the page's bottom")
+        let bytes = image.bytesPerRow * image.height
+        print("card-pictures: one picture \(image.width)x\(image.height) \(bytes) bytes, \(rasterizer.limit) kept at most \(bytes * rasterizer.limit) bytes")
+        #expect(bytes * rasterizer.limit < 48 * 1024 * 1024)
+    }
 }
 #endif

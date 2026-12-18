@@ -17,7 +17,6 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cmux_json::JsonSet as _;
 use serde_json::{Map, Value, json};
 
 use super::{GlobalArgs, OutputMode, UsageError};
@@ -27,15 +26,19 @@ use open::{OpenRequest, parse_open};
 #[cfg(test)]
 use open::{is_web_url, open_is_interactive, parse_open_with};
 use options::Options;
-use page::{SCREENSHOT_TIMEOUT, parse_page, save_screenshot, takes_caller};
+#[cfg(test)]
+use page::takes_caller;
+use page::{SCREENSHOT_TIMEOUT, parse_page, save_screenshot};
 pub(super) use run::{
     action_run_params, insert_run_key, request_with_retry, request_with_retry_within,
     safe_to_resend,
 };
 
+pub(super) mod agent_claim;
 mod agent_open;
 mod batch;
 pub(super) mod call;
+mod caller;
 mod chat_memory;
 mod chat_perf;
 mod classic;
@@ -81,6 +84,8 @@ mod web_cas;
 mod web_pieces;
 pub(super) use helper::USAGE as HELPER_USAGE;
 pub(in crate::cli) use person_actions::waiting_run_timeout;
+pub(super) use caller::caller_from;
+use caller::{CALLER_METHODS, with_caller};
 pub(super) use try_cmd::cu_upgrade;
 pub(crate) use try_cmd::spawn_daemon_updates;
 pub(super) use web_cas::USAGE as WEB_CAS_USAGE;
@@ -1698,68 +1703,6 @@ const NO_DAEMON_STATE: [&str; 6] = [
     "feed.list",
     "agent.acpmux",
 ];
-
-/// Methods that place a tab or report the caller: beside its chat
-/// (`beside_caller`), else its session's workspace. `browser.open_link`,
-/// `file.open`: agent shims run them terminal-less; without a caller they
-/// opened in Home (user, 2026-11-18).
-const CALLER_METHODS: [&str; 6] = [
-    "action.run",
-    "browser.open_link",
-    "browser.open_split",
-    "file.open",
-    "snapshot.get",
-    "system.identify",
-];
-
-/// Caller from env: agent session (`CMUX_AGENT_SESSION`) and workspace
-/// (`CMUX_WORKSPACE_ID`), else the terminal (`CMUX_TUI_TERMINAL_ID`).
-pub(super) fn caller_from(env: impl Fn(&str) -> Option<String>) -> Option<Value> {
-    let set = |key: &str| env(key).filter(|value| !value.is_empty());
-    // A Chief turn (`CMUX_CALLER_HOME_CHAT=1`) has no session the app
-    // knows: name Home chat for its tabs.
-    let home_chat = set("CMUX_CALLER_HOME_CHAT").as_deref() == Some("1");
-    if let Some(session) = set("CMUX_AGENT_SESSION") {
-        let mut caller = json!({ "agent_session": session });
-        if home_chat {
-            caller.set("home_chat", json!(true));
-        } else if let Some(workspace) = set("CMUX_WORKSPACE_ID") {
-            caller.set("workspace", json!(workspace));
-        }
-        return Some(caller);
-    }
-    if home_chat {
-        return Some(json!({ "home_chat": true }));
-    }
-    set("CMUX_TUI_TERMINAL_ID").map(|terminal| json!({ "terminal_id": terminal }))
-}
-
-/// Adds a caller to [`CALLER_METHODS`] params lacking one (bool: added);
-/// `browser.open_split` gets only an agent one. `caller: null` means none
-/// (frontend_browser.rs).
-fn with_caller(method: &str, mut params: Value) -> (Value, bool) {
-    if let Some(object) = params.as_object_mut()
-        && object.get("caller").is_some_and(Value::is_null)
-    {
-        object.remove("caller");
-        return (params, false);
-    }
-    if !takes_caller(method) {
-        return (params, false);
-    }
-    let Some(caller) = caller_from(|key| std::env::var(key).ok()) else { return (params, false) };
-    if method == "browser.open_split" && caller.get("agent_session").is_none() {
-        return (params, false);
-    }
-    let mut added = false;
-    if let Some(object) = params.as_object_mut()
-        && !object.contains_key("caller")
-    {
-        object.insert("caller".into(), caller);
-        added = true;
-    }
-    (params, added)
-}
 
 /// Apps from before `caller` refuse it as an unknown param: resend without
 /// it. Newer daemons ignore unknown params; this is for older builds.

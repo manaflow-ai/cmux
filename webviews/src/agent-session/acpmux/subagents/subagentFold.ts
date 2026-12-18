@@ -396,6 +396,9 @@ export class SubagentFold {
       if (call) this.collabCalls.add(call);
       return true;
     }
+    // Antigravity `send_message` updates the target subagent (waking it) while still rendering its
+    // own message row in the transcript via MessageCard.
+    if (update?.name === "send_message" && (!call || !this.spawnCalls.has(call))) return false;
     return events.length > 0;
   }
 
@@ -1242,7 +1245,8 @@ export class SubagentFold {
     let changed = false;
     const input = update?.rawInput;
     if (input && typeof input === "object") {
-      if (input.isolation === "worktree" && !agent.isolated) {
+      const workspace = text(input.Workspace ?? input.workspace)?.toLowerCase();
+      if ((input.isolation === "worktree" || workspace === "branch" || workspace === "share") && !agent.isolated) {
         agent.isolated = true;
         changed = true;
       }
@@ -1251,10 +1255,10 @@ export class SubagentFold {
         agent.cwd = cwd;
         changed = true;
       }
-      // The model the call asked for (Claude's Agent `model`: alias or release); none or `inherit`
-      // runs on the chat's (SubagentForkChips.tsx).
-      const spawnModel = text(input.model);
-      if (spawnModel && spawnModel !== "inherit" && agent.spawnModel !== spawnModel) {
+      // The model the call asked for (Claude's Agent `model` or Antigravity `Model`: alias or
+      // release); none or `inherit` runs on the chat's (SubagentForkChips.tsx).
+      const spawnModel = text(input.model ?? input.Model);
+      if (spawnModel && spawnModel.toLowerCase() !== "inherit" && agent.spawnModel !== spawnModel) {
         agent.spawnModel = spawnModel;
         changed = true;
       }

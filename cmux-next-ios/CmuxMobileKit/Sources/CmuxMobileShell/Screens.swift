@@ -36,8 +36,9 @@ struct ScreenTitle: ToolbarContent {
 
 /// The first tab: the conversation with the main Chief, the tab's root (``ChiefHome``).
 struct ChiefScreen: View {
-    /// The tab's glyph. The tab bar draws its fill, the Mac's Chief panel's `bubble.left.fill`.
-    static let tabSymbol = "bubble.left"
+    /// The tab's glyph with no avatar of the person's own: the Mac's mark for Chief, Home's house
+    /// (the Mac sidebar's Chief row, `SidebarBuiltIn.home`). With one, ``ChiefTabMark`` draws it.
+    static let tabSymbol = "house"
     let shell: ShellModel
 
     var body: some View {

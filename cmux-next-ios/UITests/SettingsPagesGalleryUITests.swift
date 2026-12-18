@@ -11,7 +11,7 @@ final class SettingsPagesGalleryUITests: XCTestCase {
     static let pages: [(route: String, title: String)] = [
         ("account", "Account"), ("team", "Manaflow"), ("devices", "Devices"), ("terminal", "Terminal"),
         ("terminalSizing", "Terminal Size When Shared"), ("composer", "Composer"), ("browser", "Browser"),
-        ("accentColor", "Accent color"), ("notifications", "Notifications"), ("transport", "Connection"),
+        ("accentColor", "Accent color"), ("appIcon", "App Icon"), ("notifications", "Notifications"), ("transport", "Connection"),
         ("acknowledgements", "Acknowledgements"), ("devSwitches", "Switches"),
         ("general", "General"), ("appearance", "Appearance"), ("privacy", "Privacy & Security"), ("about", "About"),
         ("developer", "Developer"),

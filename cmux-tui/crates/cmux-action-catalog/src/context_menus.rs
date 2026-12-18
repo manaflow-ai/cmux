@@ -248,7 +248,7 @@ use Entry::{Action as A, Choices as C, Separator as S};
 pub const ESSENTIALS: &[(&str, Essentials)] = &[
     // The app shows one Chief action above Restore, based on sidebar visibility.
     ("sidebarBackground", Essentials {
-        top: &[Entry::Folder("group", Vec::new()), Entry::Folder("sort", Vec::new())],
+        top: &[A("newWorkspaceGroup"), Entry::Folder("group", Vec::new()), Entry::Folder("sort", Vec::new())],
         group: &[],
         close: &[],
         tail: &["workspace.restoreArchived"],
