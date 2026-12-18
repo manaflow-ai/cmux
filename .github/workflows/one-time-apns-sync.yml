@@ -172,22 +172,25 @@ jobs:
           const normalizeP8 = (raw) => {
             let value = String(raw ?? '').trim()
             if (value.startsWith('base64:')) value = value.slice('base64:'.length)
+            value = value.replace(/^data:[^,]+,/, '')
             value = value.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').replace(/\\r/g, '\r')
-            if (!value.includes('BEGIN PRIVATE KEY')) {
-              const compact = value.replace(/\s+/g, '')
-              if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(compact)) {
-                for (const encoding of ['base64', 'base64url']) {
-                  try {
-                    const decoded = Buffer.from(compact, encoding).toString('utf8')
-                    if (decoded.includes('BEGIN PRIVATE KEY')) {
-                      value = decoded
-                      break
-                    }
-                  } catch {}
-                }
-              }
+            if (value.includes('BEGIN PRIVATE KEY')) return `${value.trimEnd()}\n`
+
+            // Vercel can hold either a base64-encoded PEM or the raw DER bytes
+            // of the PKCS#8 key. Try both base64 alphabets, then let Node's
+            // crypto parser prove that a decoded binary value is a PKCS#8 key.
+            const compact = value.replace(/\s+/g, '')
+            if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(compact)) return value
+            for (const encoding of ['base64', 'base64url']) {
+              try {
+                const decoded = Buffer.from(compact, encoding)
+                const text = decoded.toString('utf8')
+                if (text.includes('BEGIN PRIVATE KEY')) return `${text.trimEnd()}\n`
+                const key = crypto.createPrivateKey({ key: decoded, format: 'der', type: 'pkcs8' })
+                return key.export({ format: 'pem', type: 'pkcs8' }).toString()
+              } catch {}
             }
-            return `${value.trimEnd()}\n`
+            return value
           }
           values.APNS_KEY_ID = values.APNS_KEY_ID.replace(/[^A-Za-z0-9_-]/g, '')
           values.APNS_TEAM_ID = values.APNS_TEAM_ID.replace(/[^A-Za-z0-9_-]/g, '')
