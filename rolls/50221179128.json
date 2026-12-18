@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50221179128",
+  "recorded_at": "2026-12-18T04:10:03Z",
+  "reason": "cmux-tui da9fe88f8a8f changes the image's cmux-tui (pinned 966650bd290e)",
+  "dry_run": false,
+  "cmux_tui": "da9fe88f8a8f4dee4d95e08578957f4c095ddcc0",
+  "fixes": [
+    {
+      "sha": "da9fe88f8a8f4dee4d95e08578957f4c095ddcc0",
+      "mergedAt": "2026-12-17T19:36:08-08:00",
+      "subject": "Chief: show the model the turns actually ran on (Settings said Opus while Sonnet ran) (#86089)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T04:10:03Z",
+    "snapshot_id": "sh-ba1fbbdc07524020a5e75a1137699126",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50221179128): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b61b0b83c2cc11c63546772a526271be5c9f8940",
+    "image": "cloud-native-auto-da9fe88f-50221179128-1",
+    "revision": "ci-50221179128-1",
+    "at": "2026-12-18T04:10:03Z"
+  },
+  "rolled_back": false
+}
