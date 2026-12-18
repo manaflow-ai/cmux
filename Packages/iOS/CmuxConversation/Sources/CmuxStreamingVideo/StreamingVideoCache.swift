@@ -62,9 +62,9 @@ public actor StreamingVideoCache {
     /// trip: over the relay, about 1 Mbit/s for an 8 Mbit/s video (Aziz's iPhone, 2026-12-17).
     /// Several at once fill the link instead.
     public nonisolated let readAheadChunks: Int
-    /// The chunk indexes each running ``ensure`` needs, its own and its read ahead: a fetch outside
-    /// all of them when a new read starts was for a place the player left (a seek) and is cancelled.
-    private var windows: [UUID: ClosedRange<Int64>] = [:]
+    /// The chunk each running ``ensure`` waits on; every other fetch is read ahead, which a miss
+    /// (``dropReadAhead()``) cancels.
+    private var waiting: [UUID: Int64] = [:]
     /// Which fetch an ``inflight`` entry is, so a cancelled one that ends late leaves a newer one.
     private var tokens: [Int64: UUID] = [:]
     private var handle: FileHandle?
@@ -127,17 +127,16 @@ public actor StreamingVideoCache {
         let size = Int64(chunkBytes)
         let last = (range.upperBound - 1) / size
         let id = UUID()
-        defer { windows[id] = nil }
+        defer { waiting[id] = nil }
         var index = range.lowerBound / size
-        var dropped = false
         var retries = 0
         while index <= last {
             try Task.checkCancellation()
-            // What this read needs from here: its chunk and the read ahead past it.
-            windows[id] = index...min(lastChunk, index + Int64(readAheadChunks))
-            if !dropped {
-                dropAbandonedFetches()
-                dropped = true
+            waiting[id] = index
+            if inflight[index] == nil, !held.contains(chunk(index)) {
+                // A miss: the player wants bytes the read ahead did not guess (a seek, or the movie's
+                // index at the file's end before its first frame). The guesses give it the link.
+                dropReadAhead()
             }
             startWindow(from: index)
             if !held.contains(chunk(index)) {
@@ -145,8 +144,8 @@ public actor StreamingVideoCache {
                 do {
                     try await task.value
                 } catch is CancellationError where !Task.isCancelled && retries < 3 {
-                    // Another read cancelled this fetch as abandoned between its check and this
-                    // read's window: fetch it again.
+                    // Another read's miss cancelled this fetch between its check and this read's
+                    // wait: fetch it again.
                     retries += 1
                     continue
                 }
@@ -193,10 +192,11 @@ public actor StreamingVideoCache {
         inflight[index] = nil
     }
 
-    /// Cancels the fetches no running read wants: the read ahead of a place the player left (a
-    /// seek), so the new place's chunks get the link to themselves.
-    private func dropAbandonedFetches() {
-        for (index, task) in inflight where !windows.values.contains(where: { $0.contains(index) }) {
+    /// Cancels every fetch no running read waits on: the read ahead, so the chunk a miss needs
+    /// gets the link to itself.
+    private func dropReadAhead() {
+        let wanted = Set(waiting.values)
+        for (index, task) in inflight where !wanted.contains(index) {
             task.cancel()
             inflight[index] = nil
             tokens[index] = nil

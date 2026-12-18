@@ -72,7 +72,7 @@ final class VideoStreamingUITests: XCTestCase {
     @MainActor
     func testChiefStreamWaitsOutALinkDrop() throws {
         // The link drops once 6 MB went (during the first seconds of buffering) and comes back after 5 s.
-        let app = launchChief(["-cmux-mobile-video-drop-at-bytes", "6000000", "-cmux-mobile-video-drop-seconds", "5"])
+        let app = launchChief(["-cmux-mobile-video-drop-at-bytes", "9000000", "-cmux-mobile-video-drop-seconds", "5"])
         defer { app.terminate() }
         let row = try videoRow(app, length: "0:40")
         tap(row)
@@ -90,9 +90,11 @@ final class VideoStreamingUITests: XCTestCase {
         XCTAssertFalse(value.contains("failed"), "the stream went on after the link came back: \(value)")
     }
 
+    /// The drops come 9 MB in: past the first frame's reads and the read ahead beside them (six
+    /// 1 MiB chunks and the movie's index), so the video plays before its Mac goes.
     @MainActor
     func testChiefStreamGoneForGoodSaysSo() throws {
-        let app = launchChief(["-cmux-mobile-video-drop-at-bytes", "3000000", "-cmux-mobile-video-drop-seconds", "0"])
+        let app = launchChief(["-cmux-mobile-video-drop-at-bytes", "9000000", "-cmux-mobile-video-drop-seconds", "0"])
         defer { app.terminate() }
         let row = try videoRow(app, length: "0:40")
         tap(row)

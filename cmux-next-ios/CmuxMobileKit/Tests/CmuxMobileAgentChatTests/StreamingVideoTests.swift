@@ -141,8 +141,8 @@ private func tempDirectory() -> URL {
         await cache.discard()
     }
 
-    /// A seek leaves the read ahead of the old place: those reads are cancelled, so the new place's
-    /// chunk has the link to itself and its first frame comes at once.
+    /// A miss (a seek, or the movie's index at the file's end before the first frame) leaves the read
+    /// ahead: those reads are cancelled, so the chunk the player waits on has the link to itself.
     @Test func aSeekCancelsTheOldReadAhead() async throws {
         let chunk = 64 * 1024
         let source = MemorySource(count: 64 * chunk)
