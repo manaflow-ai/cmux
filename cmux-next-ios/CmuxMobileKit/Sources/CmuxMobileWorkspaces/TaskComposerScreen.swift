@@ -2,6 +2,7 @@
 import CmuxAgentBrands
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxSpinner
 import PhotosUI
 import SwiftUI
@@ -42,17 +43,23 @@ struct TaskComposerScreen: View {
     /// What Start sent, shown while the screen closes (the composer's draft is cleared at once).
     @State private var sent: TaskDraft?
     @FocusState private var promptFocused: Bool
+    /// Where the task runs (`TaskComposerRoute`), kept by a reader behind the screen: the Mac's
+    /// folders follow its activity, and read here they ran this whole screen again with every
+    /// publish of agents at work, building Attach, Agents and the settings pills again, open or not.
+    @State private var route = MenuSnapshot<TaskComposerRoute>(same: TaskComposerRoute.same)
 
     private var draft: TaskDraft { sent ?? creator.taskDraft }
-    private var mac: MacDevice? { creator.taskMac(for: draft) }
-    private var folder: String? { mac.flatMap { creator.taskFolder(for: draft, on: $0.id) } }
+    /// The kept route (read live for the first run only, before the reader's first reading lands).
+    private var routeNow: TaskComposerRoute { route.model ?? TaskComposerRoute(creator, draft: draft) }
+    private var mac: MacDevice? { routeNow.mac }
+    private var folder: String? { routeNow.folder }
     private var catalog: AgentCatalog? {
         if case .loaded(let catalog) = phase { return catalog }
         return nil
     }
 
     private var blocker: TaskStartBlocker? {
-        if let blocker = creator.taskBlocker(draft) { return blocker }
+        if let blocker = routeNow.blocker { return blocker }
         // Start names its agents, so it waits for the Mac's list.
         guard let catalog else { return .noAgent }
         if draft.picks.isEmpty, TaskComposerPhase.defaultHarness(catalog) == nil { return .noAgent }
@@ -107,6 +114,11 @@ struct TaskComposerScreen: View {
                 .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                     if case .success(let urls) = result { Task { await addFiles(urls) } }
                 }
+        }
+        .background {
+            MenuSnapshotReader(snapshot: route, read: { [creator, sent] in
+                TaskComposerRoute(creator, draft: sent ?? creator.taskDraft)
+            })
         }
         .task(id: mac?.id) { await reload() }
         .task { await creator.taskDrafts.load() }
@@ -284,6 +296,9 @@ struct TaskComposerScreen: View {
     private var attachMenu: some View {
         let full = draft.images.count >= TaskDraft.imageLimit
         return Menu {
+            #if DEBUG
+            let _ = MenuBuildProbe.built("taskComposer.attach")
+            #endif
             // Classic's order: Paste, then the library (files aren't sent with a task's first message).
             Button("Paste", systemImage: "doc.on.clipboard") { pastePhotos() }
                 .disabled(full || !UIPasteboard.general.hasImages)
@@ -363,6 +378,9 @@ struct TaskComposerScreen: View {
     }
 
     @ViewBuilder private var agentsMenu: some View {
+        #if DEBUG
+        let _ = MenuBuildProbe.built("taskComposer.agents")
+        #endif
         switch phase {
         case .loading:
             Button("Loading agents…") {}
@@ -552,6 +570,9 @@ struct TaskComposerScreen: View {
     private func start() {
         guard blocker == nil, sent == nil, loadingPhotos == 0, loadingFiles == 0, let catalog else { return }
         var task = draft
+        // The folder shown: a default holds still while it is listed (`TaskComposerRoute.same`), and
+        // the task starts where the screen said it would.
+        if task.directory == nil, let folder { task.directory = folder }
         if task.picks.isEmpty, let harness = TaskComposerPhase.defaultHarness(catalog) {
             task.picks = [TaskAgentPick(harness: harness.id, name: harness.name, family: harness.family)]
         }
@@ -975,6 +996,43 @@ struct TaskImageThumb: View {
     @concurrent
     static func thumbnail(_ data: Data) async -> UIImage? {
         UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 168, height: 168))
+    }
+}
+/// Where a task runs, as New Task and Task Options show it: the Mac, the Macs that take tasks,
+/// the Mac's folders, the one the task starts in, and what keeps Start off. Read from the store,
+/// whose folders follow the Mac's activity, so every Mac publish reads it again; both screens read
+/// it through a `MenuSnapshot`, so a publish that changes none of it builds none of their menus.
+struct TaskComposerRoute: Equatable {
+    var mac: MacDevice?
+    var macs: [MacDevice]
+    var folders: [String]
+    var folder: String?
+    /// The draft named its folder (`folder` is the person's pick, not the default).
+    var chosen: Bool
+    var blocker: TaskStartBlocker?
+
+    /// `orTarget`: with no Mac set up for tasks, the Mac it would run on (Task Options names it).
+    @MainActor init(_ creator: WorkspaceCreator, draft: TaskDraft, orTarget: Bool = false) {
+        let mac = creator.taskMac(for: draft) ?? (orTarget ? creator.targetMac : nil)
+        self.mac = mac
+        macs = creator.taskMacs
+        folders = mac.map { creator.taskFolders(on: $0.id) } ?? []
+        folder = mac.flatMap { creator.taskFolder(for: draft, on: $0.id) }
+        chosen = draft.directory != nil && draft.directory == folder
+        blocker = creator.taskBlocker(draft)
+    }
+
+    /// The same for the screens: the Macs by id, name and state (not the time each was last seen,
+    /// which moves with its heartbeat), the folders as a set (their order follows activity), the
+    /// blocker exactly, and the folder the task starts in. A default folder (none picked) is the
+    /// Mac's most recent, so it moved from one folder to the next as agents worked: it stays the
+    /// one shown while it is still listed, and Start uses the one shown (`TaskComposerScreen.start`).
+    static func same(_ a: Self, _ b: Self) -> Bool {
+        func shown(_ mac: MacDevice?) -> [String] { mac.map { [$0.id, $0.name, $0.isOnline ? "on" : "off"] } ?? [] }
+        let folderHolds = a.folder == b.folder
+            || (!a.chosen && !b.chosen && a.folder.map(b.folders.contains) == true)
+        return shown(a.mac) == shown(b.mac) && a.macs.map(shown) == b.macs.map(shown)
+            && folderHolds && a.chosen == b.chosen && a.blocker == b.blocker && a.folders.sameMembers(as: b.folders)
     }
 }
 #endif

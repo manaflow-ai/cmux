@@ -21,8 +21,19 @@ extension WorkspaceTabsSource {
             hasUnread: store.showsUnread(workspace), hasLink: workspace.copyLinkText != nil)
     }
 
-    public func overviewMenu() -> [TabsKitMenuSection] {
-        guard let facts = gridMenuFacts else { return [] }
+    public func overviewMenu() -> [TabsKitMenuSection] { overviewMenu(gridMenuFacts) }
+
+    /// The grid's More lists the facts alone: its snapshot (`TabsDataSource.overviewMenuModel()`)
+    /// changes with them, not with each Mac publish of agents at work.
+    public func overviewMenuModel() -> TabsKitMenuModel? { TabsKitMenuModel(gridMenuFacts) }
+
+    public func overviewMenu(_ model: TabsKitMenuModel) -> [TabsKitMenuSection] {
+        overviewMenu(model.value(as: WorkspaceGridMenu.Facts?.self) ?? nil)
+    }
+
+    /// The grid's More from `facts` read before (its snapshot, `overviewMenuModel()`).
+    func overviewMenu(_ facts: WorkspaceGridMenu.Facts?) -> [TabsKitMenuSection] {
+        guard let facts else { return [] }
         return WorkspaceGridMenu(facts).sections.map { TabsKitMenuSection(title: $0.title, $0.rows.map(menuItem)) }
     }
 
