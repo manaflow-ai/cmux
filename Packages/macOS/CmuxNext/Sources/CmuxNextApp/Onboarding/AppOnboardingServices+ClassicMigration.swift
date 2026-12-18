@@ -48,7 +48,7 @@ extension AppOnboardingServices {
     /// Only the upgrade's own restore goes unasked; it counts as done once a run ends without classic still open.
     func migrateClassicAtLaunch(firstWorkspace: String?) async {
         let onboarding = FirstLaunchOnboarding(defaults: owner.firstLaunchDefaults)
-        let unasked = services.environment.classicUpgrade && onboarding.classicRestorePending
+        let unasked = classicMigrationRunsAtLaunch && (services.environment.classicUpgrade || onboarding.classicRestorePending)
         if await runLaunchMigration(firstWorkspace: firstWorkspace, asks: !unasked), unasked { onboarding.recordClassicRestored() }
         if services.environment.classicUpgrade { await services.settings?.applyClassicUpgradeDefaults(marker: owner.firstLaunchDefaults, log: services.daemon.logger) }
     }
