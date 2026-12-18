@@ -13133,6 +13133,18 @@
             "value": "الإعداد browser.agents.openSignedOut مفعّل: سيستخدم %@ ملفك الشخصي المسجّل الدخول؛ افتح علامة تبويب Agents باستخدام `cmux browser open <url>`"
           }
         },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut je uključen: %@ bi koristio vaš prijavljeni profil; otvorite Agents karticu pomoću `cmux browser open <url>`"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut er slået til: %@ ville bruge din loggede-ind profil; åbn en Agents-fane med `cmux browser open <url>`"
+          }
+        },
         "de": {
           "stringUnit": {
             "state": "translated",
@@ -13151,16 +13163,76 @@
             "value": "browser.agents.openSignedOut est activé : %@ utiliserait votre profil connecté ; ouvrez un onglet Agents avec `cmux browser open <url>`"
           }
         },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut è attivo: %@ userebbe il tuo profilo con accesso effettuato; apri una scheda Agents con `cmux browser open <url>`"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "browser.agents.openSignedOut がオンです: %@ はサインイン済みのプロファイルを使います。`cmux browser open <url>` で Agents のタブを開いてください"
           }
         },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut ត្រូវបានបើក៖ %@ នឹងប្រើប្រវត្តិរូបដែលអ្នកបានចូល; បើកផ្ទាំង Agents ដោយ `cmux browser open <url>`"
+          }
+        },
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "browser.agents.openSignedOut이 켜져 있습니다: %@은(는) 로그인된 프로필을 사용합니다. `cmux browser open <url>`로 Agents 탭을 여세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut er på: %@ ville brukt den innloggede profilen din; åpne en Agents-fane med `cmux browser open <url>`"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut jest włączone: %@ użyłoby Twojego zalogowanego profilu; otwórz kartę Agents poleceniem `cmux browser open <url>`"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut está ativado: %@ usaria seu perfil conectado; abra uma aba do Agents com `cmux browser open <url>`"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut включено: %@ использовал бы ваш профиль со входом; откройте вкладку Agents командой `cmux browser open <url>`"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut เปิดอยู่: %@ จะใช้โปรไฟล์ที่คุณลงชื่อเข้าใช้ไว้ เปิดแท็บ Agents ด้วย `cmux browser open <url>`"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut açık: %@ oturum açılmış profilinizi kullanırdı; `cmux browser open <url>` ile bir Agents sekmesi açın"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut увімкнено: %@ використав би ваш профіль із входом; відкрийте вкладку Agents командою `cmux browser open <url>`"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut đang bật: %@ sẽ dùng hồ sơ đã đăng nhập của bạn; mở một thẻ Agents bằng `cmux browser open <url>`"
           }
         },
         "zh-Hans": {
@@ -13193,6 +13265,18 @@
             "value": "الإعداد browser.agents.openSignedOut مفعّل ومتصفح cmux متوقف: يُفتح رابط الوكيل في ملف Agents الشخصي في متصفح cmux فقط؛ لم يُفتح شيء"
           }
         },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut je uključen, a cmux preglednik je isključen: link agenta otvara se samo u profilu Agents cmux preglednika; ništa nije otvoreno"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut er slået til, og cmux-browseren er slået fra: en agents link åbner kun i cmux-browserens Agents-profil; intet blev åbnet"
+          }
+        },
         "de": {
           "stringUnit": {
             "state": "translated",
@@ -13211,16 +13295,76 @@
             "value": "browser.agents.openSignedOut est activé et le navigateur cmux est désactivé : le lien d'un agent s'ouvre uniquement dans le profil Agents du navigateur cmux ; rien n'a été ouvert"
           }
         },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut è attivo e il browser cmux è disattivato: il link di un agente si apre solo nel profilo Agents del browser cmux; non è stato aperto nulla"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "browser.agents.openSignedOut がオンで、cmux ブラウザがオフです: エージェントのリンクは cmux ブラウザの Agents プロファイルでのみ開きます。何も開かれませんでした"
           }
         },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut ត្រូវបានបើក ហើយកម្មវិធីរុករក cmux ត្រូវបានបិទ៖ តំណរបស់ភ្នាក់ងារបើកតែក្នុងប្រវត្តិរូប Agents នៃកម្មវិធីរុករក cmux ប៉ុណ្ណោះ; គ្មានអ្វីត្រូវបានបើកទេ"
+          }
+        },
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "browser.agents.openSignedOut이 켜져 있고 cmux 브라우저가 꺼져 있습니다: 에이전트의 링크는 cmux 브라우저의 Agents 프로필에서만 열립니다. 아무것도 열리지 않았습니다"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut er på og cmux-nettleseren er av: en agents lenke åpnes bare i cmux-nettleserens Agents-profil; ingenting ble åpnet"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut jest włączone, a przeglądarka cmux jest wyłączona: link agenta otwiera się tylko w profilu Agents przeglądarki cmux; nic nie otwarto"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut está ativado e o navegador do cmux está desativado: o link de um agente abre apenas no perfil Agents do navegador do cmux; nada foi aberto"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut включено, а браузер cmux выключен: ссылка агента открывается только в профиле Agents браузера cmux; ничего не открыто"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut เปิดอยู่และเบราว์เซอร์ cmux ปิดอยู่: ลิงก์ของเอเจนต์เปิดได้เฉพาะในโปรไฟล์ Agents ของเบราว์เซอร์ cmux ไม่มีสิ่งใดถูกเปิด"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut açık ve cmux tarayıcısı kapalı: bir ajanın bağlantısı yalnızca cmux tarayıcısının Agents profilinde açılır; hiçbir şey açılmadı"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut увімкнено, а браузер cmux вимкнено: посилання агента відкривається лише в профілі Agents браузера cmux; нічого не відкрито"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut đang bật và trình duyệt cmux đang tắt: liên kết của tác tử chỉ mở trong hồ sơ Agents của trình duyệt cmux; không có gì được mở"
           }
         },
         "zh-Hans": {
@@ -13253,6 +13397,18 @@
             "value": "الإعداد browser.agents.openSignedOut مفعّل: تُفتح علامة تبويب الوكيل في ملف Agents الشخصي فقط؛ احذف profile"
           }
         },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut je uključen: kartica agenta otvara se samo u profilu Agents; izostavite profile"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut er slået til: en agents fane åbner kun i Agents-profilen; udelad profile"
+          }
+        },
         "de": {
           "stringUnit": {
             "state": "translated",
@@ -13271,16 +13427,76 @@
             "value": "browser.agents.openSignedOut est activé : l'onglet d'un agent s'ouvre uniquement dans le profil Agents ; omettez profile"
           }
         },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut è attivo: la scheda di un agente si apre solo nel profilo Agents; ometti profile"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "browser.agents.openSignedOut がオンです: エージェントのタブは Agents プロファイルでのみ開きます。profile を省略してください"
           }
         },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut ត្រូវបានបើក៖ ផ្ទាំងរបស់ភ្នាក់ងារបើកតែក្នុងប្រវត្តិរូប Agents ប៉ុណ្ណោះ; កុំបញ្ជាក់ profile"
+          }
+        },
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "browser.agents.openSignedOut이 켜져 있습니다: 에이전트의 탭은 Agents 프로필에서만 열립니다. profile을 생략하세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut er på: en agents fane åpnes bare i Agents-profilen; utelat profile"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut jest włączone: karta agenta otwiera się tylko w profilu Agents; pomiń profile"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut está ativado: a aba de um agente abre apenas no perfil Agents; omita profile"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut включено: вкладка агента открывается только в профиле Agents; не указывайте profile"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut เปิดอยู่: แท็บของเอเจนต์เปิดได้เฉพาะในโปรไฟล์ Agents ให้ละ profile"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut açık: bir ajanın sekmesi yalnızca Agents profilinde açılır; profile belirtmeyin"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut увімкнено: вкладка агента відкривається лише в профілі Agents; не вказуйте profile"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut đang bật: thẻ của tác tử chỉ mở trong hồ sơ Agents; bỏ profile"
           }
         },
         "zh-Hans": {
@@ -13313,6 +13529,18 @@
             "value": "الإعداد browser.agents.openSignedOut مفعّل: علامة التبويب %@ في ملفك الشخصي المسجّل الدخول؛ افتح علامة تبويب Agents باستخدام `cmux browser open <url>`"
           }
         },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut je uključen: kartica %@ je u vašem prijavljenom profilu; otvorite Agents karticu pomoću `cmux browser open <url>`"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut er slået til: fanen %@ er i din loggede-ind profil; åbn en Agents-fane med `cmux browser open <url>`"
+          }
+        },
         "de": {
           "stringUnit": {
             "state": "translated",
@@ -13331,16 +13559,76 @@
             "value": "browser.agents.openSignedOut est activé : l'onglet %@ est dans votre profil connecté ; ouvrez un onglet Agents avec `cmux browser open <url>`"
           }
         },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut è attivo: la scheda %@ è nel tuo profilo con accesso effettuato; apri una scheda Agents con `cmux browser open <url>`"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "translated",
             "value": "browser.agents.openSignedOut がオンです: タブ %@ はサインイン済みのプロファイルにあります。`cmux browser open <url>` で Agents のタブを開いてください"
           }
         },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut ត្រូវបានបើក៖ ផ្ទាំង %@ ស្ថិតក្នុងប្រវត្តិរូបដែលអ្នកបានចូល; បើកផ្ទាំង Agents ដោយ `cmux browser open <url>`"
+          }
+        },
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "browser.agents.openSignedOut이 켜져 있습니다: 탭 %@은(는) 로그인된 프로필에 있습니다. `cmux browser open <url>`로 Agents 탭을 여세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut er på: fanen %@ er i den innloggede profilen din; åpne en Agents-fane med `cmux browser open <url>`"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut jest włączone: karta %@ jest w Twoim zalogowanym profilu; otwórz kartę Agents poleceniem `cmux browser open <url>`"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut está ativado: a aba %@ está no seu perfil conectado; abra uma aba do Agents com `cmux browser open <url>`"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut включено: вкладка %@ находится в вашем профиле со входом; откройте вкладку Agents командой `cmux browser open <url>`"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut เปิดอยู่: แท็บ %@ อยู่ในโปรไฟล์ที่คุณลงชื่อเข้าใช้ไว้ เปิดแท็บ Agents ด้วย `cmux browser open <url>`"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut açık: %@ sekmesi oturum açılmış profilinizde; `cmux browser open <url>` ile bir Agents sekmesi açın"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut увімкнено: вкладка %@ у вашому профілі із входом; відкрийте вкладку Agents командою `cmux browser open <url>`"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut đang bật: thẻ %@ nằm trong hồ sơ đã đăng nhập của bạn; mở một thẻ Agents bằng `cmux browser open <url>`"
           }
         },
         "zh-Hans": {
