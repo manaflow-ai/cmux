@@ -8,10 +8,19 @@ import UIKit
 /// which providers those are, and agrees ("Agree and Send"). Chief's info page turns it
 /// off again (``ChiefSettingsView``); with it off, a send asks again.
 ///
+/// The question is asked once per installation of the app: one flag in this app's own
+/// UserDefaults, not per account, Mac, Chief or engine, and not in the Keychain. Signing out
+/// and in, another account, another Mac, a relaunch or an update never ask again; deleting
+/// the app removes the flag, so a reinstall asks again.
+///
 /// Mock content (Debug, the mock account) sends nothing to any AI provider, so it counts
 /// as agreed unless a launch sets the key explicitly
 /// (`-cmuxMobile.chief.aiSharingConsent NO`, as the App Review gate's reviewer path does).
 public enum ChiefAIConsent {
+    /// The install's one answer: YES after "Agree and Send", NO after the info page's switch
+    /// turned off, absent until asked. Not an account preference (`AppStore.isAccountPreference`),
+    /// so sign-out leaves it. A YES stored with a list of companies beside it
+    /// (`cmuxMobile.chief.aiSharingProviders`, from builds that asked again per engine) counts.
     public static let key = "cmuxMobile.chief.aiSharingConsent"
 
     /// The person's own answer in this process. It wins over what UserDefaults reads back:
@@ -20,17 +29,19 @@ public enum ChiefAIConsent {
     /// the draft never went (the App Review gate's reviewer path, run 45334322455).
     /// Written and read on the main thread only (the alert's action, Chief's info toggle, the send gate).
     nonisolated(unsafe) private static var answered: Bool?
+    /// Where the answer lives: the app's own UserDefaults. Tests swap in a suite of their own,
+    /// to run the real sign-out and account switch over it.
+    nonisolated(unsafe) static var defaults: UserDefaults = .standard
 
     public static var isGranted: Bool {
         if let answered { return answered }
-        let defaults = UserDefaults.standard
         guard defaults.object(forKey: key) != nil else { return DeveloperOptions.mockContentEnabled }
         return defaults.bool(forKey: key)
     }
 
     public static func set(_ granted: Bool) {
         answered = granted
-        UserDefaults.standard.set(granted, forKey: key)
+        defaults.set(granted, forKey: key)
     }
 
     /// Tests: forget this process's answer, so UserDefaults decides again.
