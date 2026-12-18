@@ -37,6 +37,8 @@ final class AgentHarnessSwitchUITests: XCTestCase {
     @MainActor func testForkRefusedShowsTheMacsWordsDark() throws { try fork(dark: true, refused: true) }
     @MainActor func testForkShowsWithoutScrollingLight() throws { try forkInView(dark: false) }
     @MainActor func testForkShowsWithoutScrollingDark() throws { try forkInView(dark: true) }
+    @MainActor func testEachAgentOnceByItsNameLight() throws { try eachAgentOnce(dark: false) }
+    @MainActor func testEachAgentOnceByItsNameDark() throws { try eachAgentOnce(dark: true) }
 
     // MARK: An empty tab
 
@@ -124,7 +126,8 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         pause(0.6)
         attach(app, "started-\(look)-2-menu")
         XCTAssertTrue(listed, "the picker lists Codex\n\(app.debugDescription)")
-        XCTAssertTrue(codex.label.contains("Opens a new chat"), "a pick opens a new chat: \(codex.label)")
+        XCTAssertEqual(codex.label, "Codex", "the agent's plain name; the section says a pick opens a new chat")
+        XCTAssertTrue(app.staticTexts["New Chat With"].firstMatch.exists, "the section names where a pick goes")
         let cursor = agentRow(app, "Cursor")
         XCTAssertTrue(cursor.exists && cursor.isEnabled, "T45: Cursor is offered")
         XCTAssertFalse(cursor.label.contains("Not available from here"), "no phone-side refusal: \(cursor.label)")
@@ -145,6 +148,50 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         XCTAssertTrue(waitFor(10) { self.chips(app).count == before.count + 1 }, "one more tab: \(chips(app))")
         XCTAssertTrue(chips(app).contains("t-claude"), "the Claude chat is still there")
         attach(app, "started-\(look)-4-new-codex-chat")
+    }
+
+    // MARK: One row per agent
+
+    /// Aziz, 2026-12-17: the list showed "Claude Code (claude-sr)", "Codex (codex-acp)", "chief" and
+    /// "unii" side by side, "a ton of things I've never heard of". A Mac with a second launcher of
+    /// Claude and of Codex and one of no known agent: Codex is listed once, as "Codex", and Claude
+    /// (the chat's own) not at all; the other launchers are under More Agents, by the Mac's names.
+    @MainActor
+    private func eachAgentOnce(dark: Bool) throws {
+        let look = dark ? "dark" : "light"
+        let app = launchTab(look, environment: ["CMUX_MOBILE_DEMO_MAC_CATALOG": try Self.catalogWithLaunchers()])
+        defer { app.terminate() }
+        openPicker(app)
+        let codex = agentRow(app, "Codex")
+        XCTAssertTrue(codex.waitForExistence(timeout: 5), "Codex is listed\n\(app.debugDescription)")
+        pause(0.6)
+        attach(app, "agents-\(look)-1-menu")
+        XCTAssertEqual(codex.label, "Codex", "by its plain name")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Codex'")).count, 1, "Codex once")
+        XCTAssertFalse(agentRow(app, "Claude Code (claude-sr)").exists, "a second Claude launcher is not in the list")
+        XCTAssertFalse(agentRow(app, "unii").exists, "an unknown launcher is not in the list")
+        let more = app.buttons.matching(NSPredicate(format: "label == 'More Agents'")).firstMatch
+        XCTAssertTrue(more.exists, "More Agents holds the rest\n\(app.debugDescription)")
+        more.tap()
+        XCTAssertTrue(agentRow(app, "unii").waitForExistence(timeout: 5), "unii under More Agents\n\(app.debugDescription)")
+        XCTAssertTrue(agentRow(app, "Codex (codex-acp)").exists, "the second Codex launcher under More Agents")
+        XCTAssertTrue(agentRow(app, "Claude Code (claude-sr)").exists, "the second Claude launcher under More Agents")
+        pause(0.6)
+        attach(app, "agents-\(look)-2-more")
+    }
+
+    /// The real Mac's catalog plus three launchers: `claude-sr` (Claude), `codex-acp` (Codex), `unii` (none known).
+    private static func catalogWithLaunchers() throws -> String {
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(MacCatalogFixture.json.utf8)) as? [String: Any])
+        var harnesses = try XCTUnwrap(root["harnesses"] as? [String: Any])
+        var entries = try XCTUnwrap(harnesses["harnesses"] as? [String: Any])
+        let startable: [String: Any] = ["startable": true]
+        entries["claude-sr"] = ["family": "claude", "remote": startable]
+        entries["codex-acp"] = ["family": "codex", "remote": startable]
+        entries["unii"] = ["family": "unii", "remote": startable]
+        harnesses["harnesses"] = entries
+        root["harnesses"] = harnesses
+        return String(decoding: try JSONSerialization.data(withJSONObject: root), as: UTF8.self)
     }
 
     // MARK: Fork Conversation…

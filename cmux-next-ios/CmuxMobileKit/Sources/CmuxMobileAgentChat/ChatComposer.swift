@@ -104,7 +104,10 @@ struct ChatComposer: View {
         ComposerSuggestionsLayout(spacing: 8) {
             if !slashMatches.isEmpty {
                 slashSuggestions
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    // Grows from the card's top edge and fades, never moving through the card: a
+                    // move from the bottom edge slid the list down behind the card, its rows showing
+                    // through the glass as it went (Aziz's recording, 2026-12-17).
+                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
             }
             card
         }
@@ -320,7 +323,7 @@ struct ChatComposer: View {
                 // At accessibility sizes the pill takes a row of its own over the controls: beside
                 // them it was cut to "Op…" and the context ring's "24%" was clipped (I35 audit).
                 if pillOwnRow {
-                    pickerMenu
+                    pickers
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 8)
                         .padding(.bottom, 4)
@@ -358,11 +361,10 @@ struct ChatComposer: View {
                         // The label is the chat's name, so tests find the capsule by this id.
                         .accessibilityIdentifier("agentChat.composer.collapsed")
                 } else {
-                    if hasPicker, !pillOwnRow { pickerMenu }
+                    // The context meter is in Session Info (Aziz, 2026-12-17): the row is what a
+                    // message goes with, and the controls that send it.
+                    if hasPicker, !pillOwnRow { pickers }
                     Spacer(minLength: 0)
-                    // Its own view: the reading changes with every usage update while the agent
-                    // runs, and read here it redrew the whole card (and rebuilt an open + menu).
-                    ChatComposerUsageRing(store: store)
                 }
                 // Voice mode instead of a dictation mic (the keyboard's own mic still
                 // dictates into the field): with no draft, the send circle is the voice
@@ -374,9 +376,6 @@ struct ChatComposer: View {
                 if shownPrimary == .empty || shownPrimary == .stop, voice.isAvailable {
                     voiceButton.composerSendTransition()
                 }
-                // A draft while the agent works: Send takes the trailing place, and Stop stays
-                // beside it, quieter, so stopping never means clearing the draft first.
-                if shownPrimary == .queue { stopBesideSend.composerSendTransition() }
                 if shownPrimary != .empty { primaryButton.composerSendTransition() }
             }
             // The row makes room for the send button on the same spring, so the context ring
@@ -459,19 +458,45 @@ struct ChatComposer: View {
             || store.effortOption?.options.isEmpty == false
     }
 
-    /// The pill on its own row: the field is open and the text is an accessibility size.
+    /// The pickers on their own row: the field is open and the text is an accessibility size.
     private var pillOwnRow: Bool { !collapsed && hasPicker && typeSize.isAccessibilitySize }
 
-    /// The one picker button after +: its menu holds three nested submenus, the harness with
-    /// its models ("Claude > Opus 5.5", as the Mac's model menu nests them), Mode and Effort, each
-    /// row naming its current value. The button names the model and, when they fit, the effort.
+    /// The model picker is there: a model or a mode to pick, or the Mac's list still loading.
+    private var hasModelPicker: Bool {
+        store.newChatPickerLoading || store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty
+    }
+
+    /// Model and effort, two pickers side by side, each its own chip with its own chevron (Aziz,
+    /// 2026-12-17: "make the model and effort buttons separate menu pickers, not consolidated into
+    /// one, and make sure they feel that way"). On their own row at accessibility sizes, the effort
+    /// chip goes under the model's when the two don't fit side by side.
+    @ViewBuilder private var pickers: some View {
+        if pillOwnRow {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { pickerChips }
+                VStack(alignment: .leading, spacing: 4) { pickerChips }
+            }
+        } else {
+            HStack(spacing: 6) { pickerChips }
+                // Ahead of the Spacer: at large text sizes the model's name truncates rather than
+                // the chips being squeezed to nothing.
+                .layoutPriority(1)
+        }
+    }
+
+    @ViewBuilder private var pickerChips: some View {
+        if hasModelPicker { pickerMenu }
+        if !store.newChatPickerLoading, let effort = store.effortOption, !effort.options.isEmpty { effortMenu(effort) }
+    }
+
+    /// The model picker: the harness's models ("Claude > Opus 5.5", as the Mac's model menu nests
+    /// them), Mode, Fork Conversation and the Mac's other agents. The chip names the model.
     private var pickerMenu: some View {
         Menu {
             // The model row is there whenever the agent offers models, even when the current one
             // is not among them (a default the account lacks, D4).
             if store.currentModelID != nil || !store.models.isEmpty { modelSubmenu }
             if !store.modes.isEmpty { modeSubmenu }
-            if let effort = store.effortOption, !effort.options.isEmpty { effortSubmenu(effort) }
             // Above the other agents: with the keyboard up the menu is short, and below a list of
             // three agents Fork Conversation… sat under the fold on an iPhone 16e (2026-12-05).
             // The agent list scrolls; the action a person reaches for does not.
@@ -483,44 +508,28 @@ struct ChatComposer: View {
             }
             otherAgentsSection
         } label: {
-            // Model and effort when they fit; at large text sizes the model alone.
-            ViewThatFits(in: .horizontal) {
-                pickerLabel(withEffort: true)
-                pickerLabel(withEffort: false)
-            }
-            // Loading: the pill's own shape, its words a placeholder bar until the Mac answers.
-            .redacted(reason: store.newChatPickerLoading ? .placeholder : [])
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(.primary)
-            .lineLimit(pillOwnRow ? 2 : 1)
-            // Plain words on the card, no capsule of its own: the draft is the card's one
-            // figure, and the picker reads as a setting of it (the Claude app's model name).
-            // The chevron says it opens; the press fill shows the 44 pt target.
-            .padding(.horizontal, 8)
-            .frame(minHeight: 44)
-            .contentShape(.capsule)
+            modelLabel
+                // Loading: the chip's own shape, its words a placeholder bar until the Mac answers.
+                .redacted(reason: store.newChatPickerLoading ? .placeholder : [])
+                .modifier(ComposerChip(lineLimit: pillOwnRow ? 2 : 1))
         }
         .padding(.vertical, -5)
-        // Ahead of the Spacer and the context ring: at large text sizes the button keeps its
-        // width (its name truncates) instead of being squeezed to nothing.
-        .layoutPriority(1)
-        // Source order (model, Mode, Effort), not the reversed order of a menu opened near the
+        // Source order (model, Mode, agents), not the reversed order of a menu opened near the
         // bottom of the screen.
         .menuOrder(.fixed)
         // Nothing to open until the Mac answered.
         .disabled(store.newChatPickerLoading)
         .accessibilityLabel(store.newChatPickerLoading || store.currentModelName != nil || store.currentModelID != nil ? "Model" : "Mode")
         .accessibilityValue(store.newChatPickerLoading ? Text("Loading")
-            : Text([store.currentModelName ?? store.currentModelID, currentModeName, currentEffortName]
+            : Text([store.currentModelName ?? store.currentModelID, currentModeName]
                 .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("agentChat.composer.model")
     }
 
-    /// The pill as the Mac's model chip draws it: the harness's mark, the model in full weight, and
-    /// the rest quieter. A mode other than the agent's first (Plan, Full access) is a small symbol,
-    /// not its name, and the effort a secondary word; a chevron says it opens a menu (issue 51331:
-    /// "Opus 5.5 Bypass permissions Medium" read as one long run of words).
-    private func pickerLabel(withEffort: Bool) -> some View {
+    /// The model chip as the Mac's model chip draws it: the harness's mark and the model. A mode
+    /// other than the agent's first (Plan, Full access) is a small symbol, not its name (issue
+    /// 51331: "Opus 5.5 Bypass permissions Medium" read as one long run of words).
+    private var modelLabel: some View {
         let hasModel = store.currentModelName != nil || store.currentModelID != nil
         return HStack(spacing: 6) {
             if let family = AgentSenderIcon.family(store.newChatHarness ?? store.summary.harness),
@@ -535,17 +544,38 @@ struct ChatComposer: View {
                     .foregroundStyle(ACPMode.isFullAccess(mode) ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                     .accessibilityHidden(true)
             }
-            if withEffort, hasModel, let effort = currentEffortName {
-                Text(effort)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Image(systemName: "chevron.down")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
+            ComposerChip.chevron
         }
-        .fixedSize(horizontal: withEffort, vertical: false)
+    }
+
+    /// The effort picker: its own chip, the agent's levels checkable in one list.
+    private func effortMenu(_ effort: ACPConfigOption) -> some View {
+        Menu {
+            // The agent may call it "Reasoning"; it is always Effort here.
+            Section("Effort") {
+                ForEach(effort.options, id: \.value) { option in
+                    checkButton(option.name ?? option.value, checked: option.value == effort.currentValue) {
+                        store.setConfig(effort.id, value: option.value)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "gauge.with.dots.needle.67percent")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(currentEffortName ?? "Effort")
+                ComposerChip.chevron
+            }
+            .modifier(ComposerChip(lineLimit: 1))
+        }
+        .padding(.vertical, -5)
+        .fixedSize(horizontal: true, vertical: false)
+        .menuOrder(.fixed)
+        .accessibilityLabel("Effort")
+        .accessibilityValue(Text(currentEffortName ?? ""))
+        .accessibilityIdentifier("agentChat.composer.effort")
     }
 
     /// The harness the chat runs ("Claude", "Codex"): the model submenu's title, as on the Mac. A
@@ -589,49 +619,62 @@ struct ChatComposer: View {
     /// in a started chat it opens a new chat on that agent, as the Mac's `chat.new {harness}`.
     @ViewBuilder private var otherAgentsSection: some View {
         if let agentSwitch {
-            let own = store.newChatHarness ?? store.summary.harness
-            let others = agentSwitch.agents.filter { $0.id != own }
+            let list = AgentPickerList(agents: agentSwitch.agents, own: store.newChatHarness ?? store.summary.harness)
+            // The section's title says where a pick goes, so the rows are the agents' names alone.
             let title = agentSwitch.opensNewChat ? "New Chat With" : "Other Agents"
-            if !others.isEmpty {
+            if !list.main.isEmpty || !list.more.isEmpty {
                 Section(title) {
-                    ForEach(others) { agent in otherAgentRow(agent, agentSwitch) }
+                    ForEach(list.main) { row in otherAgentRow(row, agentSwitch) }
+                    if !list.more.isEmpty {
+                        Menu {
+                            ForEach(list.more) { row in otherAgentRow(row, agentSwitch) }
+                        } label: {
+                            Label("More Agents", systemImage: "ellipsis.circle")
+                        }
+                        .menuOrder(.fixed)
+                        .accessibilityIdentifier("agentChat.composer.agent.more")
+                    }
                 }
             }
         }
     }
 
-    @ViewBuilder private func otherAgentRow(_ agent: AgentHarnessChoice, _ agentSwitch: ChatAgentSwitch) -> some View {
+    /// One agent: its mark and plain name. With models it opens them; one the Mac can't start now
+    /// is disabled, its row naming the Mac's reason.
+    @ViewBuilder private func otherAgentRow(_ row: AgentPickerList.Row, _ agentSwitch: ChatAgentSwitch) -> some View {
+        let agent = row.agent
         let models = AgentNewChatChoices.models(of: agent)
+        let mark = AgentPickerList.mark(agent.family.isEmpty ? agent.id : agent.family, dark: colorScheme == .dark)
         if let reason = agent.unavailableReason {
-            // The Mac's words for why its launcher can't run now (acpmux `unavailable`).
+            // The Mac's words for why its launcher can't run now (acpmux `unavailable`): two texts,
+            // no icon, so iOS draws the reason as the row's subtitle.
             Button {} label: {
-                Text(agent.name)
+                Text(row.title)
                 Text(reason)
             }
             .disabled(true)
             .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
         } else if models.isEmpty {
-            Button { agentSwitch.pick(agent.id, nil) } label: {
-                Text(agent.name)
-                if agentSwitch.opensNewChat { Text("Opens a new chat") }
-            }
-            .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
+            Button { agentSwitch.pick(agent.id, nil) } label: { agentLabel(row.title, mark) }
+                .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
         } else {
             Menu {
                 ForEach(models) { model in
                     Button(model.displayName) { agentSwitch.pick(agent.id, model.id) }
                 }
             } label: {
-                Text(agent.name)
-                // Where a pick goes: a new chat, or the model a chat of it starts on.
-                if agentSwitch.opensNewChat {
-                    Text("Opens a new chat")
-                } else if let start = agent.model(agent.offeredDefaultModel) {
-                    Text(start.displayName)
-                }
+                agentLabel(row.title, mark)
             }
             .menuOrder(.fixed)
             .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
+        }
+    }
+
+    @ViewBuilder private func agentLabel(_ title: String, _ mark: Image?) -> some View {
+        if let mark {
+            Label { Text(title) } icon: { mark }
+        } else {
+            Label(title, systemImage: "terminal")
         }
     }
 
@@ -649,22 +692,6 @@ struct ChatComposer: View {
         // The agent's order.
         .menuOrder(.fixed)
         .accessibilityIdentifier("agentChat.composer.mode")
-    }
-
-    /// The agent's thought-level option, always called Effort (an agent may name it "Reasoning").
-    private func effortSubmenu(_ effort: ACPConfigOption) -> some View {
-        Menu {
-            ForEach(effort.options, id: \.value) { option in
-                checkButton(option.name ?? option.value, checked: option.value == effort.currentValue) {
-                    store.setConfig(effort.id, value: option.value)
-                }
-            }
-        } label: {
-            Text("Effort")
-            if let name = currentEffortName { Text(name) }
-        }
-        .menuOrder(.fixed)
-        .accessibilityIdentifier("agentChat.composer.effort")
     }
 
     private var currentEffortName: String? {
@@ -690,7 +717,7 @@ struct ChatComposer: View {
     /// What the row's trailing controls are: the send button shown or not, and voice beside it.
     /// Changes of it animate the row (stop to queue is the same button, which animates its own fill).
     private var sendSlot: [Bool] {
-        [shownPrimary != .empty, (shownPrimary == .empty || shownPrimary == .stop) && voice.isAvailable, shownPrimary == .queue]
+        [shownPrimary != .empty, (shownPrimary == .empty || shownPrimary == .stop) && voice.isAvailable]
     }
 
     private var primaryState: PrimaryState {
@@ -751,6 +778,13 @@ struct ChatComposer: View {
                 .cmuxMobilePressBackground(idle ? Color.cmuxMobileFill : Color.cmuxMobileAccent, in: .circle)
                 // The circle as drawn, for the trace that judges a send's frames (DEBUG, under the trace only).
                 .chatSendTransitionMark(ChatSendTransitionMark.sendButton)
+                // A draft while the agent works: the arrow sends it into the turn, and the ring says
+                // it goes to a running turn (Aziz, 2026-12-17, kept over a Stop beside Send).
+                .overlay {
+                    if state == .queue {
+                        Circle().strokeBorder(.secondary, lineWidth: 2).padding(-4)
+                    }
+                }
                 // 32 pt drawn, 44 pt to touch.
                 .padding((glyph.target - glyph.circle) / 2)
                 .contentShape(.circle)
@@ -770,23 +804,6 @@ struct ChatComposer: View {
         .accessibilityIdentifier("agentChat.composer.send")
         .accessibilityValue(state == .waiting ? (store.uploads.isUploading ? Text("Waiting for attachments to upload")
                                                  : Text("An attachment didn't upload")) : Text(""))
-    }
-
-    /// Stop while a draft waits to go (the send button is Send then): the running turn's Stop on
-    /// the plain fill, so the filled arrow stays the row's one strong control.
-    private var stopBesideSend: some View {
-        Button { store.cancel() } label: {
-            Image(systemName: "stop.fill")
-                .font(.system(size: glyph.stop - 1, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: glyph.circle, height: glyph.circle)
-                .cmuxMobilePressBackground(Color.cmuxMobileFill, in: .circle)
-                .padding((glyph.target - glyph.circle) / 2)
-                .contentShape(.circle)
-        }
-        .buttonStyle(.cmuxPressFillInLabel)
-        .accessibilityLabel("Stop")
-        .accessibilityIdentifier("agentChat.composer.stop")
     }
 
     /// A hardware Return: what the send button would do with a draft (never Stop).
@@ -1097,6 +1114,31 @@ enum ChatComposerMetrics {
 /// (``ChatComposerMetrics``) at the default size, growing with Dynamic Type up to 1.4 times.
 /// Fixed, + and the send circle read as specks beside an accessibility size's draft, and the
 /// targets stay at least 44 pt.
+/// A picker chip on the composer's card (model, effort): its words on a faint capsule, so two
+/// side by side read as two controls, in a 44 pt target that the press fills.
+struct ComposerChip: ViewModifier {
+    let lineLimit: Int
+
+    static var chevron: some View {
+        Image(systemName: "chevron.down")
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(.tertiary)
+            .accessibilityHidden(true)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.primary)
+            .lineLimit(lineLimit)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.primary.opacity(0.06), in: .capsule)
+            .frame(minHeight: 44)
+            .contentShape(.capsule)
+    }
+}
+
 struct ComposerGlyphs {
     let circle: CGFloat
     let target: CGFloat
@@ -1355,17 +1397,6 @@ struct AttachmentThumb: View {
 }
 #endif
 
-/// The composer's context ring, reading the store's usage in its own body, so the usage updates
-/// that come while the agent runs redraw the ring alone, not the card around it.
-struct ChatComposerUsageRing: View {
-    let store: AgentChatStore
-
-    var body: some View {
-        // Nothing used yet (a new chat's first reading): no ring, as nothing is there to watch.
-        if let usage = store.contextUsage, usage.used > 0 { ContextUsageRing(usage: usage) }
-    }
-}
-
 /// What the + menu's rows do, in the composer. One instance for the composer's life (its
 /// `@State`), its closures set again on each redraw to the composer's current ones: every field of
 /// `ChatPlusMenu` is then the same value from one redraw to the next.
@@ -1404,10 +1435,16 @@ struct ChatPlusMenu: View, Equatable {
             // of the screen lists its rows from the bottom up): Photos, Camera, Files.
             Section {
                 Button("Photos", systemImage: "photo.on.rectangle") { actions.photos() }
-                // A device without a camera (a simulator) has no Camera row at all.
-                if CameraPicker.isAvailable {
-                    Button("Camera", systemImage: "camera") { actions.camera() }
+                // Always listed: a device without a camera (a simulator) shows it off, saying why.
+                Button { actions.camera() } label: {
+                    Label {
+                        Text("Camera")
+                        if !CameraPicker.isAvailable { Text("No camera on this device") }
+                    } icon: {
+                        Image(systemName: "camera")
+                    }
                 }
+                .disabled(!CameraPicker.isAvailable)
                 Button("Files", systemImage: "paperclip") { actions.files() }
             }
             Section {

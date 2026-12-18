@@ -1,5 +1,6 @@
 title: A calmer message box in iPhone agent chats
 category: improved
 platforms: ios
+docs: https://cmux.com/docs/ios
 
-The + button adds photos, files and commands, and the mode lives only in the model picker. Stop stays beside Send while you type during a turn, and the controls grow with your text size.
+Model and effort are now two separate pickers, and the agent list shows each agent once with its logo. Context usage moved to a cleaner Session Info screen.

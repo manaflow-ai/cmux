@@ -78,8 +78,9 @@ final class ComposerTourUITests: UIStateCaptureCase {
             Scene(group: g, id: "10-running-draft", args: args, env: Self.holdTurn, settle: 5) { app in
                 Self.running(app, draft: "Also check the relay")
             },
-            Scene(group: g, id: "11-context-nearly-full", args: args, env: ["CMUX_MOBILE_MOCK_CONTEXT_USED": "176000"], settle: 5) { app in
-                Self.open(app)
+            // Effort is its own picker beside the model's (the context meter moved to Session Info).
+            Scene(group: g, id: "11-effort", args: args, settle: 5) { app in
+                C.steps([{ Self.open(app) }, { C.tap(app.buttons["agentChat.composer.effort"].firstMatch, "effort") }])
             },
             Scene(group: g, id: "12-new-chat", args: Self.newChat + size, settle: 5) { app in Self.rest(app) },
             Scene(group: g, id: "13-new-chat-typed", args: Self.newChat + size, settle: 5) { app in Self.type(app, Self.short) },
@@ -102,10 +103,11 @@ final class ComposerTourUITests: UIStateCaptureCase {
         capture(scenes("Composer AX5", Self.ax5).filter { ["02-focused", "03-typed", "08-attachments", "10-running-draft"].contains($0.id) })
     }
 
-    /// The agent works and a draft waits: Send sends it, and Stop is still there beside it (before,
-    /// the draft took Stop's place, so stopping meant clearing the draft first).
+    /// The agent works and a draft waits: the one trailing button sends it into the turn, marked
+    /// with its ring, and no second Stop button sits beside it (Aziz, 2026-12-17: "I dislike this,
+    /// I prefer the previous way"). With the draft cleared, the button is Stop again.
     @MainActor
-    func testStopStaysBesideADraft() throws {
+    func testADraftTakesStopsPlace() throws {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         for (key, value) in Self.holdTurn { app.launchEnvironment[key] = value }
@@ -113,19 +115,20 @@ final class ComposerTourUITests: UIStateCaptureCase {
         app.launch()
         defer { app.terminate() }
         XCTAssertNil(Self.running(app, draft: "Also check the relay"), "a draft while the turn runs")
-        let stop = app.buttons["agentChat.composer.stop"].firstMatch
         let send = app.buttons["agentChat.composer.send"].firstMatch
-        XCTAssertTrue(stop.waitForExistence(timeout: 5), "Stop beside the draft\n\(app.debugDescription)")
+        XCTAssertTrue(send.waitForExistence(timeout: 5), "the trailing button\n\(app.debugDescription)")
         XCTAssertEqual(send.label, "Send", "the trailing button sends the draft")
-        XCTAssertLessThanOrEqual(stop.frame.maxX, send.frame.minX + 0.5, "Stop before Send, not over it")
-        stop.tap()
-        XCTAssertTrue(app.buttons["Stop"].firstMatch.waitForNonExistence(timeout: 10), "Stop ends the turn\n\(app.debugDescription)")
-        XCTAssertEqual(Self.field(app).value as? String, "Also check the relay", "the draft stays in the composer")
+        XCTAssertFalse(app.buttons["agentChat.composer.stop"].exists, "no Stop beside Send")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Stop'")).count, 0, "no Stop while a draft waits")
+        Self.field(app).typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Stop'")).firstMatch.waitForExistence(timeout: 5),
+                      "an empty draft gives Stop back\n\(app.debugDescription)")
     }
 
-    /// At each text size, with a draft: the + button, the picker, the context meter and Send sit in
-    /// the card side by side, inside the screen, none over another; and the + menu holds what a
-    /// message can carry and its commands, never the mode (that is the picker's).
+    /// At each text size, with a draft: the + button, the model and effort pickers (two controls,
+    /// Aziz 2026-12-17) and Send sit in the card, inside the screen, none over another; the context
+    /// meter is not in the composer (it is in Session Info); and the + menu holds what a message can
+    /// carry, Camera always among them, and its commands, never the mode (that is the picker's).
     @MainActor
     func testControlsStayInTheCard() throws {
         for size in [[], Self.xxl, Self.ax3, Self.ax5] {
@@ -139,9 +142,10 @@ final class ComposerTourUITests: UIStateCaptureCase {
             let window = app.windows.firstMatch.frame
             let plus = app.buttons["Add"].firstMatch.frame
             let picker = app.buttons["agentChat.composer.model"].firstMatch.frame
+            let effort = app.buttons["agentChat.composer.effort"].firstMatch.frame
             let send = app.buttons["agentChat.composer.send"].firstMatch.frame
             let fieldFrame = Self.field(app).frame
-            for (what, frame) in [("+", plus), ("picker", picker), ("send", send)] {
+            for (what, frame) in [("+", plus), ("picker", picker), ("effort", effort), ("send", send)] {
                 XCTAssertFalse(frame.isEmpty, "\(name): \(what) shows")
                 XCTAssertGreaterThanOrEqual(frame.minX, window.minX, "\(name): \(what) inside the screen's left edge")
                 XCTAssertLessThanOrEqual(frame.maxX, window.maxX, "\(name): \(what) inside the screen's right edge")
@@ -159,9 +163,22 @@ final class ComposerTourUITests: UIStateCaptureCase {
             if picker.midY > send.minY, picker.midY < send.maxY {
                 XCTAssertLessThanOrEqual(picker.maxX, send.minX + 0.5, "\(name): the picker before Send, not under it")
             }
+            // Effort is its own control: after the model on its row, or under it on a row of its own.
+            if effort.midY > picker.minY, effort.midY < picker.maxY {
+                XCTAssertLessThanOrEqual(picker.maxX, effort.minX + 0.5, "\(name): effort after the model, not over it")
+            } else {
+                XCTAssertGreaterThanOrEqual(effort.minY, picker.maxY - 10.5, "\(name): effort under the model, not over it")
+            }
+            if effort.midY > send.minY, effort.midY < send.maxY {
+                XCTAssertLessThanOrEqual(effort.maxX, send.minX + 0.5, "\(name): effort before Send, not under it")
+            }
+            XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Context used'")).firstMatch.exists,
+                           "\(name): no context meter in the composer (it is in Session Info)")
             XCTAssertTrue(C.tap(app.buttons["Add"].firstMatch, "+") == nil, "\(name): the + menu opens")
             XCTAssertTrue(app.buttons["Photos"].firstMatch.waitForExistence(timeout: 5), "\(name): Photos in the + menu")
             XCTAssertTrue(app.buttons["Files"].firstMatch.exists, "\(name): Files in the + menu")
+            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Camera'")).firstMatch.exists,
+                          "\(name): Camera in the + menu, even on a simulator (off there, saying why)")
             XCTAssertFalse(app.buttons["Permission Mode"].exists, "\(name): no mode in the + menu")
             XCTAssertFalse(app.switches["Plan Mode"].exists, "\(name): no Plan Mode switch in the + menu")
         }
