@@ -247,7 +247,7 @@ public final class AddressBarView: NSView {
         ])
         panel.onPick = { [weak self] row, disposition in self?.commitMarkedText(); self?.controller.send(.rowClick(row: row, disposition)) }
         panel.onHover = { [weak self] row, pointer in self?.controller.send(.rowHover(row: row, pointer: pointer)) }
-        panel.onPreviewFavicon = { [weak self] in self?.chip.previewFavicon = zsh }
+        panel.onPreviewFavicon = { [weak self] in self?.chip.previewFavicon = $0 }
         keptCard.onDrop = { [weak self] in
             self?.panel.dismiss()
             self?.updateChrome()
