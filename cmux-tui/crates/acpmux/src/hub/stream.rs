@@ -226,10 +226,12 @@ impl StreamState {
     ) -> String {
         let key = turn.unwrap_or("-");
         let id = id.filter(|s| !s.is_empty());
-        // One message is one segment, whatever turn it is read in or whatever tool / permission /
-        // subagent update interleaved mid-stream: a chunk carrying the exact same `messageId` as
-        // the previous assistant message reuses its stamped segment so one Markdown reply (e.g.
-        // an open inline code span or bold span) is never sliced mid-word into two paragraphs.
+        // One message is one segment, whatever turn it is read in: a prompt that ends a background
+        // turn mid-message, or a turn that starts under it, names the same reply, and a new segment
+        // drew its rest as a second bubble cut mid-sentence (Leo, 2026-11-22: "ok, well. this
+        // happened again. you need to help decide what goes on in this case and perfect it.").
+        // The same holds when an interleaved tool call / update lands mid-stream under the exact
+        // same `messageId` (Leo, 2026-12-18: "oh gosh the formatting messed up again!").
         // Chunks with no messageId still start again at a cut or a turn change: a turn the agent
         // started on its own has no prompt to end the last one's.
         if let Some(msg_id) = id
