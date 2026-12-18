@@ -269,6 +269,9 @@ impl AgentPort for PlacedPort {
     fn harness_catalog(&self) -> Result<Value, String> {
         self.home.harness_catalog()
     }
+    fn allows_opencode_compaction(&self, dir: &Path) -> Result<bool, String> {
+        self.home.allows_opencode_compaction(dir)
+    }
     fn harness_catalog_on(&self, peer: Option<&str>) -> Result<Value, String> {
         self.home.harness_catalog_on(peer)
     }

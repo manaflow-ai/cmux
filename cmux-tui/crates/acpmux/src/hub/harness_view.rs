@@ -122,6 +122,16 @@ impl Hub {
         // the catalog lacks every harness installed under the person's home. Not
         // the rest of startup: launcher checks can take seconds each.
         let _ = self.catalog_ready.subscribe().wait_for(|ready| *ready).await;
+        // Chief asks this immediately before a text-only summary. The answer
+        // depends on current policy and defaults, and never needs session data.
+        // Older daemons omit the flag, so clients keep using session/new.
+        if let Some(dir) = params.get("opencodeCompaction").and_then(Value::as_str) {
+            let cfg = self.config.read().await;
+            let allowed = !remote
+                && plain_opencode(&cfg, crate::lockdown::current().is_some())
+                && opencode_dir().as_deref() == Some(std::path::Path::new(dir));
+            return Ok(json!({"opencodeCompaction": allowed}));
+        }
         // A start's own read (`forStart`, cmux-tui's `ready_catalog`) resolves the harness it will
         // start as `session/new` does (`rediscover.rs`): the start refuses `harness_missing` from
         // this reply before `session/new` runs, so a Claude the bare startup PATH missed (the 3 s
@@ -172,6 +182,53 @@ fn folder_profile_row(fp: &FolderProfile) -> Value {
         row.set("family", json!(crate::config::derive_family(&fp.id, profile)));
     }
     row
+}
+
+/// A named wrapper, launcher override, profile file, preferred account or
+/// custom session settings must still be resolved by the agent. Chief
+/// explicitly supplies the model, so only the default model is immaterial.
+fn plain_opencode(cfg: &Config, locked: bool) -> bool {
+    const NAME: &str = "opencode";
+    let Some(profile) = cfg.harnesses.get(NAME) else { return false };
+    let [exe, subcommand] = profile.argv.as_slice() else { return false };
+    let mut defaults = cfg.defaults_for(NAME);
+    defaults.model = None;
+    !locked
+        && profile.kind == crate::config::HarnessKind::Acp
+        && std::path::Path::new(exe).file_name().is_some_and(|s| s == NAME)
+        && subcommand == "acp"
+        && profile.env.is_empty()
+        && profile.fallback.is_none()
+        && !cfg.profile_meta.contains_key(NAME)
+        && !cfg.unavailable.contains_key(NAME)
+        && cfg.family(NAME).as_deref() == Some(NAME)
+        && defaults.is_empty()
+}
+
+fn opencode_dir() -> Option<PathBuf> {
+    let var = |key: &str| {
+        crate::login_env::allowed_var(key)
+            .map(std::ffi::OsString::from)
+            .or_else(|| std::env::var_os(key))
+    };
+    if [
+        "OPENCODE_CONFIG",
+        "OPENCODE_CONFIG_DIR",
+        "OPENCODE_CONFIG_CONTENT",
+        "OPENCODE_PROJECT_CONFIG",
+        "OPENCODE_TEST_MANAGED_CONFIG_DIR",
+        "OPENCODE_DB",
+        "OPENCODE_AUTH_CONTENT",
+    ]
+    .iter()
+    .any(|key| var(key).is_some())
+    {
+        return None;
+    }
+    let root = var("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| var("HOME").map(|p| PathBuf::from(p).join(".config")))?;
+    root.is_absolute().then(|| root.join("opencode"))
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

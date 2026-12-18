@@ -21,21 +21,22 @@ pub(super) struct Provider {
 }
 
 impl Provider {
-    pub(super) fn load(model: &str) -> Option<Self> {
-        if [
-            "OPENCODE_CONFIG",
-            "OPENCODE_CONFIG_DIR",
-            "OPENCODE_CONFIG_CONTENT",
-        ]
-        .iter()
-        .any(|key| std::env::var_os(key).is_some())
+    pub(super) fn load(
+        owner: &super::AcpmuxCompactor,
+        model: &str,
+    ) -> Result<Option<Self>, super::ModelError> {
+        let Some(dir) = config_dir() else {
+            return Ok(None);
+        };
+        if owner.model().as_deref() != Some(model)
+            || !owner.port.allows_opencode_compaction(&dir).map_err(|_| {
+                super::ModelError::new("OpenCode compactor network error contacting acpmux")
+            })?
+            || !global_only(&owner.spec.work).unwrap_or(false)
         {
-            return None;
+            return Ok(None);
         }
-        let dir = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")))?;
-        Self::read(&dir.join("opencode"), model)
+        Ok(Self::read(&dir, model))
     }
 
     fn read(dir: &Path, model: &str) -> Option<Self> {
@@ -116,6 +117,88 @@ impl Provider {
     }
 }
 
+fn config_dir() -> Option<PathBuf> {
+    if [
+        "OPENCODE_CONFIG",
+        "OPENCODE_CONFIG_DIR",
+        "OPENCODE_CONFIG_CONTENT",
+        "OPENCODE_PROJECT_CONFIG",
+        "OPENCODE_TEST_MANAGED_CONFIG_DIR",
+        "OPENCODE_DB",
+        "OPENCODE_AUTH_CONTENT",
+    ]
+    .iter()
+    .any(|key| std::env::var_os(key).is_some())
+    {
+        return None;
+    }
+    let dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")))?;
+    dir.is_absolute().then(|| dir.join("opencode"))
+}
+
+// OpenCode merges project, organization and managed overrides after the
+// global file. Check for their presence only. Do not resolve a provider
+// from the work directory or transfer any of these settings to Chief.
+fn global_only(work: &Path) -> Option<bool> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    #[cfg(target_os = "macos")]
+    let managed = {
+        let prefs = Path::new("/Library/Managed Preferences");
+        let plist = "ai.opencode.managed.plist";
+        if prefs.join(plist).try_exists().ok()?
+            || prefs
+                .join(std::env::var_os("USER")?)
+                .join(plist)
+                .try_exists()
+                .ok()?
+        {
+            return Some(false);
+        }
+        Path::new("/Library/Application Support/opencode")
+    };
+    #[cfg(not(target_os = "macos"))]
+    let managed = Path::new("/etc/opencode");
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".local/share"));
+    unmodified(&work.join("shared"), &home, managed, &data.join("opencode"))
+}
+
+fn unmodified(cwd: &Path, home: &Path, managed: &Path, data: &Path) -> Option<bool> {
+    let has_config = |dir: &Path| -> Option<bool> {
+        Some(
+            dir.join("opencode.json").try_exists().ok()?
+                || dir.join("opencode.jsonc").try_exists().ok()?,
+        )
+    };
+    if has_config(managed)? || has_config(&home.join(".opencode"))? {
+        return Some(false);
+    }
+    for dir in cwd.ancestors() {
+        if has_config(dir)? || has_config(&dir.join(".opencode"))? {
+            return Some(false);
+        }
+    }
+    // A signed-in organization may supply its own remote provider map.
+    // Only ask whether one is active, without reading account credentials.
+    let db = data.join("opencode.db");
+    if !db.try_exists().ok()? {
+        return Some(true);
+    }
+    let conn =
+        rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .ok()?;
+    conn.busy_timeout(std::time::Duration::ZERO).ok()?;
+    conn.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM account_state WHERE active_org_id IS NOT NULL)",
+        [],
+        |row| row.get(0),
+    )
+    .ok()
+}
+
 fn literal(s: &str) -> bool {
     !s.is_empty() && !s.contains(['{', '}', '$']) && !s.chars().any(char::is_control)
 }
@@ -148,6 +231,33 @@ mod tests {
         assert!(Provider::read(dir.path(), "other/morph-dsv41flash").is_none());
         std::fs::write(dir.path().join("opencode.jsonc"), "{}").unwrap();
         assert!(Provider::read(dir.path(), MODEL).is_none());
+    }
+
+    #[test]
+    fn project_managed_or_organization_config_stays_with_opencode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let check = || unmodified(&dir.join("work/shared"), dir, &dir.join("managed"), dir);
+        assert_eq!(check(), Some(true));
+        for path in [
+            "work/opencode.json",
+            ".opencode/opencode.jsonc",
+            "managed/opencode.json",
+        ] {
+            let file = dir.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "{}").unwrap();
+            assert_eq!(check(), Some(false));
+            std::fs::remove_file(file).unwrap();
+        }
+        let db = rusqlite::Connection::open(dir.join("opencode.db")).unwrap();
+        assert_eq!(check(), None);
+        db.execute("CREATE TABLE account_state(active_org_id TEXT)", [])
+            .unwrap();
+        assert_eq!(check(), Some(true));
+        db.execute("INSERT INTO account_state VALUES ('org')", [])
+            .unwrap();
+        assert_eq!(check(), Some(false));
     }
 
     #[test]

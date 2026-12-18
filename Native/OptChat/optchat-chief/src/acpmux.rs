@@ -389,6 +389,12 @@ pub trait AgentPort: Send + Sync {
         Err("this acpmux port reports no harness catalog".into())
     }
 
+    /// Only the local daemon can confirm that a text request using this
+    /// global config would respect its current harness and account settings.
+    fn allows_opencode_compaction(&self, _dir: &std::path::Path) -> Result<bool, String> {
+        Ok(false)
+    }
+
     /// Read-only catalogs on the selected machine; no credential transfer.
     fn harness_catalog_on(&self, peer: Option<&str>) -> Result<Value, String> {
         if peer.is_some() {
@@ -1848,6 +1854,13 @@ impl AgentPort for Acpmux {
     fn harness_catalog(&self) -> Result<Value, String> {
         self.client()?
             .request("_acpmux/harnesses", json!({}))
+            .map_err(|e| format!("harnesses: {e}"))
+    }
+
+    fn allows_opencode_compaction(&self, dir: &std::path::Path) -> Result<bool, String> {
+        self.client()?
+            .request("_acpmux/harnesses", json!({"opencodeCompaction": dir}))
+            .map(|reply| reply["opencodeCompaction"] == true)
             .map_err(|e| format!("harnesses: {e}"))
     }
 

@@ -10,7 +10,6 @@ mod tests;
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -28,22 +27,15 @@ impl AcpmuxCompactor {
         self.morph.as_ref().map(|route| route.model.as_str())
     }
 
-    /// Resolve once per selected route, after harness admission. Unsupported
-    /// configurations keep the agent path; a failed HTTP request never
-    /// launches a second, more expensive request through the harness.
+    /// The model is known at startup, before acpmux necessarily connects.
+    /// Only decide whether a node can use HTTP when it is ready to send.
     pub(super) fn with_text_provider(mut self) -> Self {
-        if let Some(morph) = Morph::configured(&self, Provider::load) {
-            self.say(&format!(
-                "compactor: {} text nodes via chat completions",
-                morph.model
-            ));
-            self.morph = Some(morph);
-        }
+        self.morph = Morph::configured(&self, Provider::load);
         self
     }
 }
 
-type Resolve = dyn Fn(&str) -> Option<Provider> + Send + Sync;
+type Resolve = dyn Fn(&AcpmuxCompactor, &str) -> Result<Option<Provider>, ModelError> + Send + Sync;
 
 pub(super) struct Morph {
     model: String,
@@ -64,7 +56,10 @@ struct Stats {
 impl Morph {
     fn configured(
         owner: &AcpmuxCompactor,
-        load: impl Fn(&str) -> Option<Provider> + Send + Sync + 'static,
+        load: impl Fn(&AcpmuxCompactor, &str) -> Result<Option<Provider>, ModelError>
+        + Send
+        + Sync
+        + 'static,
     ) -> Option<Self> {
         let spec = &owner.spec;
         if spec.family != Family::Other
@@ -81,13 +76,6 @@ impl Morph {
             .slots
             .budgets
             .for_model(id, owner.slots.lock().max_active)?;
-        let catalog = owner.port.harness_catalog().ok()?;
-        let admitted = crate::harness_gate::admit(&catalog, &spec.harness).ok()?;
-        let profile = &catalog["harnesses"][&admitted.profile];
-        if !plain_opencode(profile) {
-            return None;
-        }
-        load(model)?;
         Some(Self {
             model: model.to_owned(),
             resolve: Box::new(load),
@@ -106,19 +94,43 @@ impl Morph {
         request: &CompactRequest,
         followups: &[Followup],
         started: &dyn Fn(),
-    ) -> Result<Reply, ModelError> {
+    ) -> Option<Result<Reply, ModelError>> {
+        // A size retry stays on its original transport. Only a fresh
+        // node may fall back to an agent, and only before sending.
+        if !followups.is_empty()
+            && !self
+                .nodes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains_key(&request.node)
+        {
+            return None;
+        }
         let opened = Instant::now();
         let bytes = request.system.len()
             + request.context.len()
             + request.step.len()
             + REFERENCES.len()
             + followups.last().map_or(0, |last| last.retry.len());
-        let mut permit = self.budget.acquire(bytes, request.imported);
+        let permit = self.budget.acquire(bytes, request.imported);
         let wait = opened.elapsed();
         let mut usage = None;
-        let body = messages(&self.model, request, followups);
-        let result = self.send(body, &mut permit, &mut usage);
-        drop(permit);
+        // Recheck the daemon and resolve the key and endpoint together
+        // after queueing. Never keep a revoked provider alive across nodes.
+        let result = match (self.resolve)(owner, &self.model) {
+            Ok(None) if followups.is_empty() => return None,
+            Ok(None) => Err(ModelError::new(
+                "OpenCode compactor settings changed during retry",
+            )),
+            Err(error) => Err(error),
+            Ok(Some(provider)) => match permit {
+                Err(delay) => Err(throttled(429, delay)),
+                Ok(mut permit) => {
+                    let body = messages(&self.model, request, followups);
+                    self.send(provider, body, &mut permit, &mut usage)
+                }
+            },
+        };
         if result.is_ok() {
             started();
         }
@@ -144,39 +156,42 @@ impl Morph {
             sum.output = sum.output.saturating_add(usage.output);
             sum.cache_read = sum.cache_read.saturating_add(usage.cache_read);
         }
-        result
+        Some(result)
     }
 
     fn send(
         &self,
+        provider: Provider,
         body: Value,
         permit: &mut budget::Permit<'_>,
         usage: &mut Option<Usage>,
     ) -> Result<Reply, ModelError> {
         // Neither error bodies nor transport errors (which can include
         // request URLs) belong in traces or the user's chat.
-        // Re-read the endpoint and key together after waiting. A long-lived
-        // host must not keep sending to a revoked provider or using an old key.
-        let provider = (self.resolve)(&self.model)
-            .ok_or_else(|| ModelError::setup("OpenCode compactor provider changed"))?;
         let response = match provider.request(&self.agent).send_json(body) {
             Ok(r) if r.status() == 200 => r,
             Ok(r) | Err(ureq::Error::Status(_, r)) => {
                 let status = r.status();
-                let mut error = ModelError::new(format!("compactor HTTP {status}"));
                 if matches!(status, 429 | 503 | 529) {
                     let delay = retry_after(&r).unwrap_or(optchat_host::RETRY);
                     permit.throttle(delay);
-                    error = error.with_retry_after(delay);
+                    return Err(throttled(status, delay));
                 }
-                return Err(error);
+                let suffix = match status {
+                    400 if oversized(r) => ": maximum context length",
+                    408 | 500..=599 => ": network error",
+                    _ => "",
+                };
+                return Err(ModelError::new(format!(
+                    "OpenCode compactor HTTP {status}{suffix}"
+                )));
             }
             Err(ureq::Error::Transport(_)) => {
-                return Err(ModelError::new("compactor connection failed"));
+                return Err(ModelError::new("OpenCode compactor network error"));
             }
         };
         let value: Value = serde_json::from_reader(response.into_reader().take(1024 * 1024))
-            .map_err(|_| ModelError::new("invalid compactor response"))?;
+            .map_err(|_| ModelError::new("invalid OpenCode compactor response"))?;
         *usage = counts(&value["usage"]);
         permit.received(*usage);
         reply(&value)
@@ -220,15 +235,36 @@ impl Morph {
     }
 }
 
-fn plain_opencode(profile: &Value) -> bool {
-    let Some([exe, subcommand]) = profile["argv"].as_array().map(Vec::as_slice) else {
+fn throttled(status: u16, delay: Duration) -> ModelError {
+    // The startup probe and host capacity classifier also consume the
+    // display string. Keep their wait in sync without disclosing a body.
+    let seconds = delay.as_secs() + u64::from(delay.subsec_nanos() != 0);
+    ModelError::new(format!(
+        "OpenCode compactor HTTP {status}, retry-after: {seconds}"
+    ))
+    .with_retry_after(delay)
+}
+
+/// Preserve the host's size fallback without copying provider text (which
+/// can echo the input, URL or credentials) into an error or a trace.
+fn oversized(response: ureq::Response) -> bool {
+    let Ok(value) = serde_json::from_reader::<_, Value>(response.into_reader().take(16 * 1024))
+    else {
         return false;
     };
-    exe.as_str()
-        .and_then(|p| Path::new(p).file_name())
-        .is_some_and(|s| s == "opencode")
-        && subcommand == "acp"
-        && profile["env"].is_null()
+    [
+        "/error/message",
+        "/error/code",
+        "/error/type",
+        "/detail",
+        "/message",
+        "/error",
+    ]
+    .iter()
+    .filter_map(|key| value.pointer(key)?.as_str())
+    .any(|s| {
+        s == "context_length_exceeded" || optchat_host::oversized_request(&format!("HTTP 400 {s}"))
+    })
 }
 
 // Keep resolvable references searchable without making every recent
@@ -286,19 +322,21 @@ fn reply(value: &Value) -> Result<Reply, ModelError> {
     let choice = &value["choices"][0];
     let message = &choice["message"];
     if !message["refusal"].is_null() || choice["finish_reason"] == "content_filter" {
-        return Err(ModelError::refusal("compactor refused the request"));
+        return Err(ModelError::refusal(
+            "OpenCode compactor refused the request",
+        ));
     }
     if choice["finish_reason"] != "stop"
         || message["role"] != "assistant"
         || !message["tool_calls"].is_null()
         || !message["function_call"].is_null()
     {
-        return Err(ModelError::new("incomplete compactor response"));
+        return Err(ModelError::new("incomplete OpenCode compactor response"));
     }
     let text = message["content"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| ModelError::new("empty compactor response"))?;
+        .ok_or_else(|| ModelError::new("empty OpenCode compactor response"))?;
     Ok(Reply::text(text))
 }

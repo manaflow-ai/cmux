@@ -1,15 +1,26 @@
 //! A Chief memory probe must not run a whole coding agent, even when
 //! its configured text endpoint is unavailable.
 mod common;
+mod exe;
 
 use common::{FakeAgents, default_script, slots};
-use optchat_chief::acpmux::Family;
+use optchat_chief::acpmux::{Acpmux, AgentEvent, AgentPort, Family};
 use optchat_chief::compactor::{AcpmuxCompactor, compactor_spec};
 use optchat_chief::paths::Paths;
 use serde_json::json;
 
 #[test]
 fn a_morph_probe_does_not_open_an_opencode_session() {
+    run_probe(false);
+}
+
+#[test]
+#[ignore = "needs the matching acpmux binary in ACPMUX_BIN"]
+fn startup_probe_uses_the_real_daemon_after_link() {
+    run_probe(true);
+}
+
+fn run_probe(real: bool) {
     // Run with an isolated user config without mutating the test process's
     // environment or reaching an external provider.
     if std::env::var_os("TEST_MORPH_CONFIG").is_none() {
@@ -22,13 +33,39 @@ fn a_morph_probe_does_not_open_an_opencode_session() {
             "models": {"morph-dsv41flash": {"name": "Flash"}}
         }}});
         std::fs::write(config.join("opencode.json"), provider.to_string()).unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        if real {
+            let daemon = dir.path().join("acpmux");
+            std::fs::create_dir(&daemon).unwrap();
+            let bin = dir.path().join("bin");
+            std::fs::create_dir(&bin).unwrap();
+            exe::write_executable(&bin.join("opencode"), "#!/bin/sh\nexit 1\n");
+            let profile = json!({
+                "harnesses": {"opencode": {"argv": [bin.join("opencode"), "acp"]}},
+                "defaults": {"opencode": {"model": "default-model"}}
+            });
+            std::fs::write(daemon.join("config.json"), profile.to_string()).unwrap();
+            cmd.env("ACPMUX_HOME", daemon)
+                .env_remove("ACPMUX_SOCKET")
+                .env_remove("OPTCHAT_ACPMUX_SUPERVISED")
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "startup_probe_uses_the_real_daemon_after_link",
+                ]);
+        }
+        let status = cmd
             .env("TEST_MORPH_CONFIG", "1")
             .env("XDG_CONFIG_HOME", dir.path())
             .env("HOME", dir.path())
             .env_remove("OPENCODE_CONFIG")
             .env_remove("OPENCODE_CONFIG_DIR")
             .env_remove("OPENCODE_CONFIG_CONTENT")
+            .env_remove("OPENCODE_PROJECT_CONFIG")
+            .env_remove("OPENCODE_TEST_MANAGED_CONFIG_DIR")
+            .env_remove("OPENCODE_DB")
+            .env_remove("OPENCODE_AUTH_CONTENT")
+            .env("XDG_DATA_HOME", dir.path())
             .arg("--nocapture")
             .status()
             .unwrap();
@@ -38,9 +75,6 @@ fn a_morph_probe_does_not_open_an_opencode_session() {
 
     let dir = tempfile::tempdir().unwrap();
     let agents = FakeAgents::new(default_script());
-    agents.inner.lock().unwrap().catalog = Some(json!({"harnesses": {
-        "opencode": {"family": "opencode", "argv": ["/bin/opencode", "acp"]}
-    }}));
     let home = dir.path();
     let mut spec = compactor_spec(
         &Paths::new(home),
@@ -50,11 +84,54 @@ fn a_morph_probe_does_not_open_an_opencode_session() {
         Some("morph-ultra/morph-dsv41flash"),
     );
     spec.work = home.join("work");
+    let config =
+        std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap()).join("opencode");
+    if real {
+        let socket =
+            std::path::PathBuf::from(std::env::var_os("ACPMUX_HOME").unwrap()).join("acpmux.sock");
+        let port = Acpmux::new(socket, None, vec![]);
+        let compactor = AcpmuxCompactor::new(port.clone(), spec, slots()).shared();
+        let (tx, rx) = std::sync::mpsc::channel();
+        port.spawn_link(
+            std::sync::Arc::new(move |event| {
+                if matches!(event, AgentEvent::Up(_)) {
+                    let _ = tx.send(());
+                }
+            }),
+            std::sync::Arc::new(|line| eprintln!("{line}")),
+        );
+        rx.recv_timeout(common::WAIT).unwrap();
+        let admitted = port.allows_opencode_compaction(&config);
+        let wrong_dir = port.allows_opencode_compaction(home);
+        let result = optchat_host::probe(compactor.as_ref(), "SYS");
+        assert!(optchat_chief::acpmux_daemon::shutdown_started(&|_| {}));
+        assert_eq!(admitted, Ok(true));
+        assert_eq!(wrong_dir, Ok(false));
+        assert_eq!(
+            result.unwrap_err().message,
+            "OpenCode compactor network error"
+        );
+        return;
+    }
     let compactor = AcpmuxCompactor::new(agents.clone(), spec, slots()).shared();
+    // As in the host, the catalog becomes available after shared().
+    let mut catalog = json!({"harnesses": {
+        "opencode": {"family": "opencode", "argv": ["/bin/opencode", "acp"]}
+    }, "opencodeCompaction": config});
+    agents.inner.lock().unwrap().catalog = Some(catalog.clone());
     let result = optchat_host::probe(compactor.as_ref(), "SYS");
     assert!(
         agents.inner.lock().unwrap().specs.is_empty(),
         "the memory probe started a coding agent"
     );
-    assert!(result.is_err(), "the endpoint is intentionally unreachable");
+    let err = result.expect_err("the endpoint is intentionally unreachable");
+    assert!(optchat_chief::host::probe_retry_wait(&err.message, 0).is_some());
+    assert!(!err.message.contains("127.0.0.1"));
+
+    // A profile override while Chief is running must restore the agent
+    // before another request can reach the old endpoint.
+    catalog["opencodeCompaction"] = json!(false);
+    agents.inner.lock().unwrap().catalog = Some(catalog);
+    let _ = optchat_host::probe(compactor.as_ref(), "SYS");
+    assert_eq!(agents.inner.lock().unwrap().specs.len(), 1);
 }

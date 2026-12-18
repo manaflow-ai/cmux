@@ -1105,16 +1105,20 @@ their existing routes.
 
 This requires an explicit model and a literal HTTPS OpenAI-compatible
 provider in the user's global `opencode/opencode.json` under the XDG config
-directory. Chief reads the endpoint and key together, forwards configured
-`X-` headers, and refuses redirects. Custom launchers, configuration
-overrides, model remapping, alternate harnesses and unsupported settings
-keep using OpenCode. An HTTP failure follows the normal memory retry policy
-without sending the request through a second transport.
+directory. After queueing, Chief asks the local acpmux daemon to check the
+active profile, defaults and lockdown rules. Older daemons, custom launchers,
+alternate harnesses, model remapping and configuration overrides keep using
+OpenCode. Chief checks for managed and project files and an active OpenCode
+organization before using the global file. It reads the endpoint and key
+together, forwards configured `X-` headers and refuses redirects. An HTTP
+failure follows the normal memory retry policy without sending the request
+through a second transport.
 
 Within a Chief, concurrent text calls share each model's input and output
 budget. A request reserves an estimate and then charges actual uncached
 input and output. When the provider throttles calls, workers share its
-retry delay and one request checks for recovery. The `node` trace records
+retry delay and one request checks for recovery. A long wait parks the
+node so other routes can use the worker. The `node` trace records
 `transport` as `chat.completions`, with token counts summed across size
 retries.
 

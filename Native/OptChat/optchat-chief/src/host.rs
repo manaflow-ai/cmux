@@ -1700,7 +1700,7 @@ fn start(
                 .with_warm(crate::compactor::WARM_SESSIONS)
                 .shared();
             let text = match main.direct_compactor_model() {
-                Some(id) => format!("{id} via OpenCode's configured chat completions endpoint"),
+                Some(id) => format!("{id} via OpenCode (direct text when allowed by acpmux)"),
                 None => format!(
                     "{} at effort {} in deny-all {compactor_harness} sessions through acpmux",
                     compactor_model
@@ -2999,6 +2999,9 @@ pub fn probe_notice(route: CompactRoute, error: &str) -> Option<String> {
         return None;
     }
     let remedy = match route {
+        CompactRoute::Acpmux if error.contains("OpenCode compactor") => {
+            "Check the selected OpenCode provider's model, endpoint and credentials."
+        }
         CompactRoute::Acpmux => {
             "Check that acpmux runs and that its Claude harness signs in, or set \
              OPTCHAT_ANTHROPIC_BASE_URL and OPTCHAT_ANTHROPIC_API_KEY for an endpoint \

@@ -133,7 +133,7 @@ impl Budgets {
 }
 
 impl Budget {
-    pub(super) fn acquire(&self, bytes: usize, imported: bool) -> Permit<'_> {
+    pub(super) fn acquire(&self, bytes: usize, imported: bool) -> Result<Permit<'_>, Duration> {
         let ask = Tokens::estimate(bytes);
         let mut st = self.window.lock().unwrap_or_else(|e| e.into_inner());
         let q = usize::from(imported);
@@ -144,17 +144,24 @@ impl Budget {
             } else {
                 MINUTE
             };
+            // Long pauses must release the host's worker and cache-prefix
+            // lock. Drain in ticket order so no abandoned ticket blocks recovery.
+            if wait > optchat_host::MAX_RETRY_WAIT {
+                st.queue.took(q);
+                self.changed.notify_all();
+                return Err(wait);
+            }
             if wait.is_zero() {
                 st.queue.took(q);
                 st.reserve(ask);
                 self.changed.notify_all();
-                return Permit {
+                return Ok(Permit {
                     budget: self,
                     ask,
                     charge: None,
                     pause: None,
                     recovery: st.resume.is_some(),
-                };
+                });
             }
             st = self
                 .changed
@@ -212,7 +219,7 @@ mod tests {
     #[test]
     fn reservations_settle_to_actual_uncached_usage_and_expire() {
         let budget = Budgets::default().for_model("morph-dsv41flash", 2).unwrap();
-        let mut permit = budget.acquire(6000, false);
+        let mut permit = budget.acquire(6000, false).unwrap();
         let ask = Tokens::estimate(6000);
         let wait = |now| budget.window.lock().unwrap().wait(now, LIMIT, 2, ask);
         // Two 3k estimates cannot both spend the same 5k.
@@ -225,7 +232,7 @@ mod tests {
         }));
         drop(permit);
         assert_eq!(wait(Instant::now()), Duration::ZERO);
-        let mut next = budget.acquire(6000, true);
+        let mut next = budget.acquire(6000, true).unwrap();
         next.received(Some(Usage {
             input: 10,
             output: 2100,
@@ -268,6 +275,20 @@ mod tests {
         st.complete(reset, ask, Some(ask), None, true);
         st.reserve(ask);
         assert_eq!(st.wait(reset, LIMIT, 4, ask), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_long_pause_releases_every_waiter_and_leaves_no_abandoned_ticket() {
+        let budget = Budgets::default().for_model("morph-dsv41flash", 1).unwrap();
+        let mut permit = budget.acquire(100, false).unwrap();
+        permit.throttle(Duration::from_secs(1800));
+        drop(permit);
+        for imported in [true, false, true] {
+            let wait = budget.acquire(100, imported).err().unwrap();
+            assert!(wait > optchat_host::MAX_RETRY_WAIT);
+        }
+        budget.window.lock().unwrap().resume = Some(Instant::now());
+        assert!(budget.acquire(100, false).is_ok());
     }
 
     #[test]

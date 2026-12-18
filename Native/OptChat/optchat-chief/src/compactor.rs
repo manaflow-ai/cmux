@@ -1765,8 +1765,10 @@ impl CompactModel for AcpmuxCompactor {
         followups: &[Followup],
         started: &dyn Fn(),
     ) -> Result<Reply, ModelError> {
-        if let Some(morph) = &self.morph {
-            return morph.call(self, request, followups, started);
+        if let Some(morph) = &self.morph
+            && let Some(result) = morph.call(self, request, followups, started)
+        {
+            return result;
         }
         let route = self.harness();
         let result = match self.call_inner(request, followups, started) {
@@ -1806,9 +1808,8 @@ impl CompactModel for AcpmuxCompactor {
     fn end(&self, request: &CompactRequest) {
         if let Some(morph) = &self.morph {
             morph.end(self, request);
-        } else {
-            self.end_node(request.node);
         }
+        self.end_node(request.node);
     }
 }
 

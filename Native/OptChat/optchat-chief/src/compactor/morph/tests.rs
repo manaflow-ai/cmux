@@ -1,5 +1,6 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
+use std::path::Path;
 use std::sync::{Arc, mpsc::Sender};
 use std::thread;
 
@@ -82,12 +83,12 @@ fn server(
     let mut owner = AcpmuxCompactor::new(Arc::new(Catalog), spec, Slots::new(4))
         .with_trace(Trace::open(&home.join("trace"), true).unwrap());
     owner.morph = Some(
-        Morph::configured(&owner, move |model| {
+        Morph::configured(&owner, move |_, model| {
             assert_eq!(model, route);
             let options = json!({
                 "baseURL": url, "apiKey": "test-credential", "headers": {"X-Purpose": "compaction"}
             });
-            Some(serde_json::from_value(options).unwrap())
+            Ok(Some(serde_json::from_value(options).unwrap()))
         })
         .unwrap(),
     );
@@ -236,7 +237,10 @@ fn rate_limit_is_returned_once_without_an_agent_retry_or_a_leaked_body() {
         )],
     );
     let error = probe(model.as_ref(), "system").unwrap_err();
-    assert_eq!(error.message, "compactor HTTP 429");
+    assert_eq!(
+        crate::host::probe_retry_wait(&error.message, 0),
+        Some(Duration::from_secs(17))
+    );
     assert_eq!(error.retry_after, Some(Duration::from_secs(17)));
     assert_eq!(handle.join().unwrap().len(), 1);
     let events = traces(dir.path());
@@ -269,13 +273,6 @@ fn never_store_reasoning_tool_calls_or_partial_summaries() {
 
 #[test]
 fn nonstandard_harness_or_explicit_effort_stays_on_the_agent() {
-    assert!(!plain_opencode(&json!({"argv": ["wrapper", "acp"]})));
-    assert!(!plain_opencode(
-        &json!({"argv": ["opencode", "acp", "--config", "alt"]})
-    ));
-    assert!(!plain_opencode(
-        &json!({"argv": ["opencode", "acp"], "env": {"OPENCODE_CONFIG": "alt"}})
-    ));
     let dir = tempfile::tempdir().unwrap();
     let spec = compactor_spec(
         &Paths::new(dir.path()),
@@ -286,37 +283,105 @@ fn nonstandard_harness_or_explicit_effort_stays_on_the_agent() {
     );
     let mut owner = AcpmuxCompactor::new(Arc::new(Catalog), spec, Slots::new(1));
     owner.spec.effort = Some("custom".into());
-    assert!(Morph::configured(&owner, |_| unreachable!()).is_none());
+    assert!(Morph::configured(&owner, |_, _| unreachable!()).is_none());
     owner.spec.effort = None;
     owner.spec.harness = "codex".into();
-    assert!(Morph::configured(&owner, |_| unreachable!()).is_none());
+    assert!(Morph::configured(&owner, |_, _| unreachable!()).is_none());
 }
 
 #[test]
-fn changing_the_provider_while_the_host_is_running_cannot_reuse_old_credentials() {
-    use std::sync::atomic::AtomicBool;
+fn a_size_retry_cannot_reuse_a_provider_after_configuration_changes() {
+    use optchat_host::CompactModel;
 
     let dir = tempfile::tempdir().unwrap();
-    let spec = compactor_spec(
-        &Paths::new(dir.path()),
+    let (mut model, handle) = server(dir.path(), MODEL, vec![("200 OK", response("long"))]);
+    let request = CompactRequest {
+        imported: false,
+        node: NodeId::new(0, 7),
+        system: "system".into(),
+        context: "<chat>\n</chat>".into(),
+        step: "step".into(),
+        cut: None,
+    };
+    let reply = model.call(&request, &[]).unwrap();
+    let morph = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
+    morph.resolve = Box::new(|_, _| Ok(None));
+    let retry = Followup {
+        reply,
+        retry: "shorter".into(),
+    };
+    let error = model.call(&request, &[retry]).unwrap_err();
+    assert!(error.message.contains("settings changed"));
+    model.end(&request);
+    assert_eq!(handle.join().unwrap().len(), 1);
+}
+
+#[test]
+fn long_limits_park_nodes_and_shared_waits_make_no_second_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let (model, handle) = server(
         dir.path(),
-        "opencode",
-        Family::Other,
-        Some(MODEL),
+        MODEL,
+        vec![("429 Too Many Requests\r\nRetry-After: 1800", json!({}))],
     );
-    let mut owner = AcpmuxCompactor::new(Arc::new(Catalog), spec, Slots::new(1));
-    let configured = AtomicBool::new(true);
-    owner.morph = Morph::configured(&owner, move |_| {
-        configured.swap(false, Ordering::SeqCst).then(|| {
-            serde_json::from_value(json!({
-                "baseURL": "https://127.0.0.1:0/v1", "apiKey": "old-credential"
-            }))
-            .unwrap()
-        })
-    });
-    let error = probe(&owner, "system").unwrap_err();
-    assert!(error.setup);
-    assert!(!error.message.contains("old-credential"));
+    for _ in 0..2 {
+        let error = probe(model.as_ref(), "system").unwrap_err();
+        assert!(
+            optchat_host::capacity_wait(&error.message).unwrap() > optchat_host::MAX_RETRY_WAIT
+        );
+        assert!(error.retry_after.unwrap() > optchat_host::MAX_RETRY_WAIT);
+    }
+    assert_eq!(handle.join().unwrap().len(), 1);
+}
+
+#[test]
+fn oversized_errors_keep_the_input_without_disclosing_provider_text() {
+    use crate::compactor::CompactRoute;
+    let dir = tempfile::tempdir().unwrap();
+    let (model, handle) = server(
+        dir.path(),
+        MODEL,
+        vec![
+            (
+                "400 Bad Request",
+                json!({"error": {"message": "maximum context length private"}}),
+            ),
+            (
+                "400 Bad Request",
+                json!({"error": {"code": "context_length_exceeded"}}),
+            ),
+            (
+                "400 Bad Request",
+                json!({"error": {"message": "private: bad model"}}),
+            ),
+            (
+                "502 Gateway Error",
+                json!({"error": {"message": "private"}}),
+            ),
+        ],
+    );
+    let request = CompactRequest {
+        imported: false,
+        node: NodeId::new(0, 7),
+        system: "system".into(),
+        context: "<chat>\n</chat>".into(),
+        step: "<input>\nuser: retain the identifier UNIT-36\n</input>".into(),
+        cut: None,
+    };
+    for _ in 0..2 {
+        let built = optchat_host::build_node(model.as_ref(), None, &request).unwrap();
+        assert!(built.stand_in && built.oversized.is_some());
+        assert!(built.text.contains("UNIT-36"));
+    }
+    let err = probe(model.as_ref(), "system").unwrap_err();
+    assert!(!optchat_host::oversized_request(&err.message));
+    let notice = crate::host::probe_notice(CompactRoute::Acpmux, &err.message).unwrap();
+    assert!(notice.contains("OpenCode provider"));
+    assert!(!notice.contains("Claude"));
+    let err = probe(model.as_ref(), "system").unwrap_err();
+    assert!(crate::host::probe_retry_wait(&err.message, 0).is_some());
+    assert_eq!(handle.join().unwrap().len(), 4);
+    assert!(!format!("{:?}", traces(dir.path())).contains("private"));
 }
 
 #[test]
