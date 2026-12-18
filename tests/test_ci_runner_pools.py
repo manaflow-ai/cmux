@@ -2466,9 +2466,30 @@ class LinuxSlowSpill(unittest.TestCase):
 
     def test_the_pool_comes_back_once_the_queue_clears(self) -> None:
         spilled, _ = self.step({}, self.snapshot((33, 28)))
-        back, lines = self.step(spilled, self.snapshot((1, 2)))
+        back, lines = self.step(spilled, self.snapshot((1, 1)))
         self.assertEqual(back["linux_16"], self.B16)
         self.assertTrue(any("takes its pools back" in line for line in lines), lines)
+
+    def test_linux_spills_past_tighter_three_minute_cutoff(self) -> None:
+        self.assertEqual(runner_pools.SLOW_SPILL_LINUX_MINUTES, 3.0)
+        value, lines = self.step({}, self.snapshot((5, 4)))
+        self.assertEqual(value["linux_16"], self.N16)
+        self.assertIn(self.B16, value[runner_pools.SLOW_KEY])
+        self.assertTrue(any("spilling to " + self.N16 in line for line in lines), lines)
+
+    def test_namespace_led_pool_spills_symmetrically_to_blacksmith(self) -> None:
+        n8, b8 = "nscloud-ubuntu-24.04-amd64-8x32", self.B8
+        pools = {"cmux-need-8c": {"why": "x", "members": [n8, b8]}}
+        self.assertEqual(runner_pools.spec_problems(pools), [])
+        self.assertTrue(runner_pools.spec_problems({"only_ns": {"why": "x", "members": [n8]}}))
+        snap = {"generated_at": runner_pools.iso(NOW - dt.timedelta(minutes=1)), "truncated": False, "label_started": {},
+                "pools": {n8: {"queued": 4, "running": 2, "reserved_queued": 0, "oldest_queued_minutes": 4},
+                          b8: {"queued": 0, "running": 2, "reserved_queued": 0, "oldest_queued_minutes": 0}}}
+        waits = runner_pools.slow_waits(snap, now=NOW)
+        spilled, lines = runner_pools.reconcile({}, pools, dead_now=(), served_now=(), now=NOW, waits=waits)
+        self.assertEqual(spilled["cmux-need-8c"], b8)
+        self.assertIn(n8, spilled[runner_pools.SLOW_KEY])
+        self.assertTrue(any("spilling to " + b8 in line for line in lines), lines)
 
 
 class SlowSpillReplay(unittest.TestCase):
