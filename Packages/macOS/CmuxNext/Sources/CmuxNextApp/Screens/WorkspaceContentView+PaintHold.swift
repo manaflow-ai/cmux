@@ -13,11 +13,11 @@ extension WorkspaceContentView: PaneFirstPaintGated {
         let scaleChanged = pendingRevealTarget.flatMap { target in explicitBackingScale.map { abs($0 - target.scale) > 0.01 } } ?? false
         let firstFrame = WorkspaceFirstFrame(of: self)
         let childNeedsRedraw = firstFrame.hasChildMismatchOrPendingReveal(targetSize: targetSize)
-        return firstFrame.awaits(resized: sizeChanged || scaleChanged || childNeedsRedraw, prerendered: !isHidden && isParkedOffScreen && !sizeChanged && !scaleChanged && !childNeedsRedraw)
+        return OwedNewTabPages.awaits(in: self, create: showsCreateInFlight()) || firstFrame.awaits(resized: sizeChanged || scaleChanged || childNeedsRedraw, prerendered: !isHidden && isParkedOffScreen && !sizeChanged && !scaleChanged && !childNeedsRedraw)
     }
 
     func whenFirstPainted(_ body: @escaping () -> Void) {
-        WorkspaceFirstFrame(of: self).whenReady { [weak self] in
+        OwedNewTabPages.whenReady(in: self, create: showsCreateInFlight(), WorkspaceFirstFrame(of: self).whenReady) { [weak self] in
             if let window = self?.window as? ShellWindow { window.afterLayoutPass(body) } else { body() }
         }
     }
