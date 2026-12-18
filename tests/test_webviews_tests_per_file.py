@@ -981,6 +981,20 @@ class PerFileRunner(unittest.TestCase):
         self.assertLess(recorded["test/a.test.ts"], 2)
         self.assertGreaterEqual(recorded["test/hang.test.ts"], 2)
 
+    def test_bounded_replay_pairs_only_independent_vite_seeds(self):
+        for second, width, peak in [("vite.config.ts", "3", 2), ("vite.config.ts", "1", 1),
+                                    ("vite.config.gallery-dev.ts", "3", 1),
+                                    ("vite.config.ts\n// cmux-web-test-alone", "3", 1)]:
+            files = ["test/a.test.ts", "test/b.test.ts"]
+            contents = {files[0]: "createServer( // vite.config.gallery-dev.ts",
+                        files[1]: 'spawn(vp, ["dev", "--port", port]); // ' + second}
+            result, _, calls = self.run_runner(files, contents=contents, extra_env={
+                "CMUX_WEB_TEST_DEV_JOBS": width, "CMUX_WEB_TEST_STOP_AT": str(int(time.time()) + 60)})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(calls, ["./" + f for f in files])
+            self.assertEqual(max(map(int, self.peak.read_text().split())), peak, second)
+            self.assertEqual(self.overlaps.read_text(), "")
+
     def test_dev_server_files_run_at_once_each_on_its_own_warm_vite_cache(self):
         # Every file that starts a dev server once ran one at a time after the rest (#19812): on
         # one node_modules/.vite two at once lost each other's optimized files, and editor-page
