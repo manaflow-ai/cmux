@@ -2537,6 +2537,18 @@ fn ended_turn_text(
 ) -> String {
     match (reply, error, refused) {
         _ if quiet => String::new(),
+        (reply, Some(error), None) if crate::fold::is_cancelled(Some(&error)) => {
+            // Keep the exact harness error in the trace. An unexpected
+            // cancellation may follow tool effects, so resuming is explicit.
+            let note =
+                "I was interrupted before I finished. Send “continue” to pick up where I left off.";
+            match reply
+                .filter(|text| !text.trim().is_empty() && !crate::membership::is_no_reply(text))
+            {
+                Some(partial) => format!("{partial}\n\n{note}"),
+                None => note.to_owned(),
+            }
+        }
         (None, Some(error), Some((asked, in_row))) => {
             crate::harness_gate::refused_reply(&error, asked, in_row)
         }
