@@ -25,7 +25,8 @@
 //!   launcher with the harness's resume arguments (`claude --resume <id>`,
 //!   `codex resume <id>`), in the old tab's pane unless `--pane`/`--split`
 //!   say otherwise, and closes the exited tab, which gives its name to the
-//!   new one.
+//!   new one. If Throng has no hooks, a direct launch with the exact
+//!   argument pair `--resume ID` supplies the session id.
 //!
 //! Output: `{name, state, reason, dialog, harness, launcher, args, cwd,
 //! placement, workspace_id, screen_id, pane_id, tab_id, terminal_id,
@@ -744,21 +745,42 @@ pub(in crate::cli) fn resume<D: Daemon + ?Sized>(
     let exited = exited_target(&snapshot, &target)?;
     let records =
         daemon.request(None, plan(&["agent", "list", "--terminal", &exited.terminal])?)?;
+    let argv: Vec<String> = daemon
+        .request(None, plan(&["terminal", &exited.terminal, "process", "show"])?)
+        .ok()
+        .and_then(|process| process.get("argv").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+        .iter()
+        .map(|word| word.as_str().map(str::to_owned))
+        .collect::<Option<_>>()
+        .unwrap_or_default();
+    let recorded = Launch::from_argv(&argv);
     // An agent that quit has no record left; the terminal keeps its last session id.
     let none = Value::Null;
     let kept = exited.session_id.clone().map(|id| (&none, id));
-    let (record, session_id) = session_record(&records).or(kept).ok_or_else(|| {
-        Failure::local(
-            "agent.no_session",
-            format!(
-                "no harness session id is on record for {}; the agent's hooks report it \
+    let explicit = || {
+        if options.cmd.is_some()
+            || options.harness.as_deref().is_some_and(|name| name != "throng")
+            || exited.harness.as_deref().is_some_and(|name| harness_name(name) != "throng")
+        {
+            return None;
+        }
+        let id = recorded.as_ref()?.throng_session_id()?;
+        Some((&none, id.to_owned()))
+    };
+    let (record, session_id) =
+        session_record(&records).or(kept).or_else(explicit).ok_or_else(|| {
+            Failure::local(
+                "agent.no_session",
+                format!(
+                    "no harness session id is on record for {}; the agent's hooks report it \
                  (cmux agent hook status)",
-                exited.terminal
-            ),
-            json!({"terminal_id": exited.terminal}),
-            1,
-        )
-    })?;
+                    exited.terminal
+                ),
+                json!({"terminal_id": exited.terminal}),
+                1,
+            )
+        })?;
     if !launch::valid_session_id(&session_id) {
         return Err(Failure::local(
             "agent.no_session",
@@ -767,15 +789,6 @@ pub(in crate::cli) fn resume<D: Daemon + ?Sized>(
             1,
         ));
     }
-    let argv: Vec<String> = daemon
-        .request(None, plan(&["terminal", &exited.terminal, "process", "show"])?)
-        .ok()
-        .and_then(|process| process.get("argv").and_then(Value::as_array).cloned())
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|word| word.as_str().map(str::to_owned))
-        .collect();
-    let recorded = Launch::from_argv(&argv);
     let harness = options
         .harness
         .clone()
