@@ -483,7 +483,9 @@ extension PaneController {
     /// submenu so the same left/right/up/down and new-location choices are available from a chat
     /// tab and from a terminal tab running an agent.
     private func appendForkDestinationRows(to menu: NSMenu, tab: TabModel?, id: String) {
-        guard let tab, services.agentTabs.existingView(tab.id) != nil || (tab.kind == .pty && tab.agent != nil) else { return }
+        guard let tab,
+              (services.agentTabs.existingView(tab.id) != nil && !services.agentTabs.isNewTabPage(tab.id))
+                || (tab.kind == .pty && tab.agent != nil) else { return }
         let target = ActionTargetRef(kind: .tab, id: id)
         menu.addItem(.separator())
         menu.addItem(AgentForkMenu.item { [weak self] destination in

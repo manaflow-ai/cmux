@@ -78,7 +78,9 @@ enum AgentHandlers {
         for (id, _) in forkActions {
             ActionTargetVisibility.hide(id, in: registry) { invocation in
                 guard let (pane, tabID) = context.tab(invocation), let tab = pane.tab(tabID) else { return true }
-                if context.services.agentTabs.existingView(tab.id) != nil { return false }
+                if context.services.agentTabs.existingView(tab.id) != nil {
+                    return context.services.agentTabs.isNewTabPage(tab.id)
+                }
                 return tab.kind != .pty || tab.agent == nil
             }
         }
