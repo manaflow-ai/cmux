@@ -71,7 +71,7 @@ public extension WindowDockFrame {
     func frameCreateDockWorkspace(at edge: DockEdge, cwd: String?) async -> String? { await frameCreateWorkspace(cwd: cwd) }
     func frameBeginDockCreation(at edge: DockEdge) -> Bool { true }
     func frameFinishDockCreation(at edge: DockEdge, workspace id: String?) {
-        if let id { frameDockWhenReported(id, at: edge, hidden: false) }
+        if let id { frameDockWhenReported(id, at: edge, hidden: false, isSidebarPanel: false) }
     }
     func frameDockWhenReported(_ id: String, at edge: DockEdge, hidden: Bool, isSidebarPanel: Bool) { frameDockWhenReported(id, at: edge) }
 }
