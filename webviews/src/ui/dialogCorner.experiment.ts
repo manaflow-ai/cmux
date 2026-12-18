@@ -7,7 +7,7 @@ import { defineExperiment } from "../experiments/experiment";
  * own padding (the Share dialog 24, so 32; others 16, so 24). The role file's sheet says 14. Under `native`
  * every glass web dialog (`.ui-dialog.ui-glass`) pads 16 on every side, so its corner is the native one,
  * 8 + 16 = 24, still concentric with its buttons (Lawrence 2026-11-15). Dialog.tsx puts the arm on the popup
- * as data-dialog-corner. Off by default: making 24 the default needs Leo's word. Compare in the gallery:
+ * as data-dialog-corner. Off by default: making 24 the default is a design proposal (design-propose) in its own PR. Compare in the gallery:
  * `ui.dialog`, variants `glass` and `glass-native-corner`.
  * @status experimental
  */

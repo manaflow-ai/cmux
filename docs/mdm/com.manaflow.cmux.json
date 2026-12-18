@@ -82,6 +82,12 @@
       "title" : "Chat Code Font",
       "type" : "string"
     },
+    "agentPane.display.code.harmonizedColor" : {
+      "default" : false,
+      "description" : "Tint inline code and prose hierarchy from the active theme's accent and terminal palette.",
+      "title" : "Harmonized Code Color",
+      "type" : "boolean"
+    },
     "agentPane.display.code.scale" : {
       "description" : "Code as a share of the chat's text size. Empty uses the Markdown viewer's.",
       "maximum" : 1.25,
@@ -5004,6 +5010,12 @@
       "default" : false,
       "description" : "Read every update in one feed: agents that finished or wait on you, approvals, pull requests, CI and notifications, newest first.",
       "title" : "Feed",
+      "type" : "boolean"
+    },
+    "experiments.fileLanguageIcons" : {
+      "default" : false,
+      "description" : "Show crisp brand-colored language icons on inline file links in chat.",
+      "title" : "File Language Icons",
       "type" : "boolean"
     },
     "experiments.findGlass" : {

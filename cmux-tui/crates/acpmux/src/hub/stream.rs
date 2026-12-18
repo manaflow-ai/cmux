@@ -39,6 +39,11 @@ pub(super) struct StreamState {
     /// The turn `reply_segments` counts in, and the `messageId` of the segment streaming now.
     pub(super) segment_turn: Option<String>,
     pub(super) segment_message: Option<String>,
+    /// Last named reply message (`(messageId, segment)`): preserved across `cuts_reply` so an
+    /// interleaved tool call, permission, or subagent update cannot split one assistant message
+    /// mid-word into two Markdown segments. Replaced when a different `messageId` or unnamed
+    /// reply starts.
+    pub(super) last_message_segment: Option<(String, String)>,
     /// This turn's agent thought or called a tool (`stream.rs`), and how much reply
     /// text it streamed (`after_agent_update`): what `unstored_turn_worked` reads.
     pub(super) agent_worked: bool,
@@ -220,12 +225,24 @@ impl StreamState {
         boot: &str,
     ) -> String {
         let key = turn.unwrap_or("-");
+        let id = id.filter(|s| !s.is_empty());
         // One message is one segment, whatever turn it is read in: a prompt that ends a background
         // turn mid-message, or a turn that starts under it, names the same reply, and a new segment
         // drew its rest as a second bubble cut mid-sentence (Leo, 2026-11-22: "ok, well. this
         // happened again. you need to help decide what goes on in this case and perfect it.").
-        // Chunks with no messageId still start again at a turn change: a turn the agent started on
-        // its own has no prompt to end the last one's.
+        // The same holds when an interleaved tool call / update lands mid-stream under the exact
+        // same `messageId` (Leo, 2026-12-18: "oh gosh the formatting messed up again!").
+        // Chunks with no messageId still start again at a cut or a turn change: a turn the agent
+        // started on its own has no prompt to end the last one's.
+        if let Some(msg_id) = id
+            && let Some((last_id, last_segment)) = &self.last_message_segment
+            && last_id == msg_id
+        {
+            let segment = last_segment.clone();
+            self.reply_segment = Some(segment.clone());
+            self.segment_message = Some(msg_id.to_owned());
+            return segment;
+        }
         if let Some(open) = &self.reply_segment
             && id == self.segment_message.as_deref()
             && (id.is_some() || self.segment_turn.as_deref() == Some(key))
@@ -247,6 +264,7 @@ impl StreamState {
         let segment = format!("{key}.{boot}.{number}");
         self.reply_segment = Some(segment.clone());
         self.segment_message = id.map(str::to_owned);
+        self.last_message_segment = id.map(|msg_id| (msg_id.to_owned(), segment.clone()));
         segment
     }
 }
@@ -273,12 +291,13 @@ impl Hub {
         params: Option<&Value>,
     ) -> Option<String> {
         let update = params.and_then(|p| p.get("update"))?;
-        // A subagent's update (`<chat>/<child>`) is never the chat's own: its tool call does not cut
-        // the chat's reply, and its text is not the chat's (`crate::subagents::is_child_session`).
-        if params
-            .and_then(|p| p.get("sessionId"))
-            .and_then(Value::as_str)
-            .is_some_and(|sid| crate::subagents::is_child_session(&session.id, sid))
+        // A subagent's update (`<chat>/<child>`, `_meta.acpmux.subagent`, or Antigravity's
+        // `<child_uuid>:<call_id>` tool call) is never the chat's own: its tool call does not cut
+        // the chat's reply, and its text is not the chat's.
+        let sid = params.and_then(|p| p.get("sessionId")).and_then(Value::as_str);
+        if params.is_some_and(crate::subagents::is_subagents)
+            || sid.is_some_and(|sid| crate::subagents::is_child_session(&session.id, sid))
+            || crate::subagents::antigravity::is_antigravity_child_tool_call(update, sid)
         {
             return None;
         }
