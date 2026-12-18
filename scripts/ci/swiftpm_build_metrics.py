@@ -81,16 +81,18 @@ def source_identity(root: Path) -> dict:
             paths[relative] = (mode, object_id if name not in dirty else None)
     for base, directories, files in os.walk(root / "Packages"):
         directories[:] = sorted(name for name in directories if name not in EXCLUDED)
+        # Compute the package prefix once per directory. Most files already
+        # have an index entry and need no Path allocation or filesystem probe.
+        prefix = Path(base).relative_to(root).as_posix() + "/"
         for name in files:
-            path = Path(base) / name
             if name not in EXCLUDED:
-                paths.setdefault(path.relative_to(root).as_posix(), ("working-file", None))
+                paths.setdefault(prefix + name, ("working-file", None))
     inputs = []
     for relative, (mode, object_id) in sorted(paths.items()):
-        path = root / relative
         if object_id:
             inputs.append([relative, mode, "git-object", object_id])
             continue
+        path = root / relative
         if path.is_symlink():
             content = os.fsencode(os.readlink(path))
         elif path.exists():
@@ -440,10 +442,22 @@ def run_build(role: str, directory: Path, command: list[str]) -> int:
     retry = {"detected": False, "cleared": [], "first_exit_code": None, "crashed": False}
     stale_module_retry = {"detected": False, "cleared": [], "first_exit_code": None, "crashed": False}
     attempts = 0
+    attempt_costs = []
     try:
         while True:
             attempts += 1
+            # Child CPU excludes the metadata probes above. Keep a failed
+            # attempt separate even when the stale-object retry succeeds.
+            started = time.monotonic()
+            before = observe(os.times, None)
             return_code, undefined, crashed, stale_explicit_module, log = run_command(capped, log, events)
+            after = observe(os.times, None)
+            attempt_costs.append({
+                "process_return_code": return_code,
+                "wall_seconds": round(time.monotonic() - started, 6),
+                "child_user_seconds": round(after.children_user - before.children_user, 6) if before and after else None,
+                "child_system_seconds": round(after.children_system - before.children_system, 6) if before and after else None,
+            })
             retry["crashed"] = retry["crashed"] or crashed
             stale_module_retry["crashed"] = stale_module_retry["crashed"] or crashed
             if attempts == 1 and return_code != 0 and stale_explicit_module and not crashed:
@@ -481,7 +495,7 @@ def run_build(role: str, directory: Path, command: list[str]) -> int:
     record.update({
         "status": "completed", "exit_code": exit_code, "process_return_code": return_code,
         "build_step_seconds": round(elapsed, 6), "compile_work": events,
-        "attempts": attempts, "stale_link_retry": retry,
+        "attempts": attempts, "attempt_costs": attempt_costs, "stale_link_retry": retry,
         "stale_explicit_module_retry": stale_module_retry,
         "scratch_after": observe(lambda: scratch_state(package), {}),
         "dependencies_after": observe(lambda: dependency_state(package), {}),

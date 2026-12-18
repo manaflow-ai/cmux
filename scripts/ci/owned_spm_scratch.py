@@ -218,7 +218,7 @@ def tree_bytes(root: Path) -> int:
     for base, _, files in os.walk(root):
         for name in files:
             with contextlib.suppress(OSError):
-                total += Path(base, name).lstat().st_size
+                total += os.lstat(os.path.join(base, name)).st_size
     return total
 
 
@@ -353,11 +353,18 @@ def scratch_cap(scratch: Path, total: int, room: int = 0) -> int:
 
 
 def prune(scratch: Path, max_bytes: int | None = None, sizes: dict[str, int] | None = None,
-          room: int = 0) -> list[str]:
+          room: int = 0, measure: Path | None = None) -> list[str]:
     """Drop the least recently used directories no job holds until the mini's scratch fits MAX_BYTES
     (default scratch_cap: the free space above glaeda's floor, less ROOM). SIZES, when given, gets every
-    directory's bytes by name (before any drop)."""
+    directory's bytes by name (before any drop), or only MEASURE's when there is headroom."""
     sweep_trash(scratch)
+    # In scratch_cap the current total cancels on both sides. When free disk
+    # covers the reserve and requested room, only the leased root's receipt
+    # needs a size. Explicit caps and pressure still measure the full LRU.
+    if max_bytes is None and (sizes is None or measure is not None) and free_bytes(scratch) >= disk_reserve_bytes() + room:
+        if sizes is not None and measure is not None:
+            sizes[measure.name] = tree_stats(measure)[0]
+        return []
     stats = {entry: tree_stats(entry) for entry in entries(scratch)}
     if sizes is not None:
         sizes.update({entry.name: size for entry, (size, _) in stats.items()})
@@ -557,7 +564,7 @@ def link(workspace: Path, store: Path, runner: str, fingerprint: str | None = No
         no_link_at(target_root)
         existed, kept = target_root.is_dir(), kept_build(target_root)
         os.utime(lock_path(target_root))  # its last use, for prune's order
-        prune(scratch, sizes=sizes)
+        prune(scratch, sizes=sizes if kept and verdict is not None else None, measure=target_root)
         hold(lock_path(target_root))
     if verdict is not None:
         state, reason = warm_start(scratch_existed, lock_existed, kept, existed)
@@ -941,7 +948,7 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
                 # unless a pending peer may still need the full growth allowance.
                 pending_root = any(entry != target and unbuilt_and_held(entry) for entry in entries(scratch))
                 room = estimate if pending_root else max(0, estimate - job_growth_bytes())
-                prune(scratch, sizes=sizes, room=room)
+                prune(scratch, room=room)
             pending = sum(1 for entry in entries(scratch) if entry != target and unbuilt_and_held(entry))
             if free_bytes(scratch) - root_admission_reserve_bytes(estimate) - pending * estimate < estimate:
                 break
@@ -960,7 +967,7 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
         no_link_at(target)
         existed, kept = target.is_dir() and not made, kept_build(target)
         os.utime(lock_path(target))
-        prune(scratch, sizes=sizes)
+        prune(scratch, sizes=sizes if kept and verdict is not None else None, measure=target)
         target.mkdir(exist_ok=True)
         hold(lock_path(target), fd=fd)
     finally:

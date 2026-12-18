@@ -204,6 +204,26 @@ class Scratch(unittest.TestCase):
         scratch.prune(self.scratch)
         self.assertEqual([path for path in self.scratch.glob(f"{scratch.TRASH}*") if path.is_dir()], [])
 
+    def test_link_with_headroom_measures_only_the_selected_plan(self):
+        self.built("other")
+        self.built("selected")
+        with unittest.mock.patch.object(scratch, "tree_bytes", wraps=scratch.tree_bytes) as walk:
+            verdict = self.verdict("selected")
+            self.assertEqual(verdict["state"], "warm")
+            self.assertGreater(verdict["bytes"], 0)
+            walk.assert_called_once_with(self.scratch / "selected")
+
+    def test_reserve_and_room_boundary_and_explicit_cap(self):
+        entry = make_entry(self.scratch, "a", 100, 1)
+        with unittest.mock.patch.object(scratch, "disk_reserve_bytes", return_value=30), \
+                unittest.mock.patch.object(scratch, "free_bytes", return_value=40):
+            with unittest.mock.patch.object(scratch, "tree_stats", side_effect=AssertionError("walked")):
+                self.assertEqual(scratch.prune(self.scratch, room=10), [])
+            self.assertEqual(scratch.prune(self.scratch, room=11), ["a"])
+            self.assertFalse(entry.exists())
+            make_entry(self.scratch, "b", 100, 2)
+            self.assertEqual(scratch.prune(self.scratch, max_bytes=99), ["b"])
+
     def test_a_size_is_measured_once_until_the_directory_is_used_again(self):
         entry = make_entry(self.scratch, "a", 100, 1)
         self.assertEqual(scratch.tree_stats(entry), (100, 1))
