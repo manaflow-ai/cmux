@@ -58,6 +58,9 @@ public struct TerminalDemoRoot: View {
                 }
             }
         }
+        // `-CmuxMobileTerminalDemoLight` also draws the key row's glass light, on a simulator
+        // whose own appearance stays dark (the knob look captures).
+        .preferredColorScheme(CommandLine.arguments.contains("-CmuxMobileTerminalDemoLight") ? .light : nil)
         .overlay(alignment: .topLeading) {
             // The driver's last step, for UI tests (`kbtui`).
             Text(model.demoNote)
