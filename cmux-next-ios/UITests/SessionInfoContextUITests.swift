@@ -46,7 +46,12 @@ final class SessionInfoContextUITests: XCTestCase {
         // A chat in a workspace tab opens the tab's drawer, whose row is `tabs.tabMenu.chat.sessionInfo`;
         // a chat pushed on its own opens its title menu, whose row is named Session Info.
         let item = app.buttons.matching(NSPredicate(format: "label == 'Session Info' OR identifier ENDSWITH 'chat.sessionInfo'")).firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 10), "the title menu has Session Info\n\(app.debugDescription)")
+        // At AX5 the menu's rows are tall and Session Info is under the fold: the menu scrolls.
+        _ = item.waitForExistence(timeout: 5)
+        for _ in 0..<5 where !item.isHittable {
+            app.collectionViews.allElementsBoundByIndex.last?.swipeUp()
+        }
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "the title menu has Session Info\n\(app.debugDescription)")
         item.tap()
         XCTAssertTrue(app.navigationBars["Session Info"].waitForExistence(timeout: 15), "Session Info opens\n\(app.debugDescription)")
 
