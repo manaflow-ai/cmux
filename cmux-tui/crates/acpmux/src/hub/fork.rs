@@ -17,6 +17,8 @@ use std::sync::atomic::Ordering;
 
 #[path = "fork_plan.rs"]
 mod fork_plan;
+#[path = "fork_route.rs"]
+mod fork_route;
 
 /// Why a chat with no turn cannot fork: its agent holds no conversation to copy yet.
 const NOTHING_TO_FORK: &str =
@@ -40,55 +42,8 @@ enum Made {
     Empty,
 }
 
-/// A fork onto another harness (`session/fork` with `_meta.acpmux.harness`): the person picked
-/// another harness's model in a started chat and sent a message (Leo 2026-11-11: "if i switch to
-/// a different model in a chat, it should just be able to seamlesly within the same pane do
-/// stuff"). The fork runs that harness, starts on `model`, shows the chat's history by reference
-/// as any fork does, and its first prompt carries the chat's transcript to the new agent
-/// (`rehydrate`): no agent can resume another harness's conversation.
-#[derive(Debug, Clone, Default)]
-pub struct Retarget {
-    /// A family or profile name, as `session/new` takes it; empty for the chat's own (a model
-    /// change only).
-    pub harness: String,
-    /// The model the fork runs, on that harness or the chat's own (`fork_model.rs`): as the
-    /// harness lists it, `HARNESS/MODEL` as `-m` spells it too, else the fork is refused.
-    pub model: Option<String>,
-    /// Target account route (`Some(Some(id))` for a route, `Some(None)` for the built-in CLI
-    /// login) when switching accounts across isolated homes on a started chat.
-    pub route: Option<Option<String>>,
-    /// A remote device (the Web, or a peer forwarding for it) asked: the new harness starts as a
-    /// chat that device starts would (`session/new`), remote-origin and in a reviewed asking
-    /// mode the server settles (`remote_guard.rs` `settle_web_session_mode`), never in this
-    /// Mac's start mode.
-    pub remote: bool,
-    /// The person picked it in this Mac's model menu (a person connection, not the Web): a
-    /// harness with no mode that asks as much as the chat runs at its own level, as a new chat
-    /// they start on it does. An agent's fork (`acpmux session fork`) is still refused
-    /// (`subsession_guard.rs` `hold_mode`).
-    pub person: bool,
-}
-
-/// The new harness a [`Retarget`] resolves to.
-struct Target {
-    /// The fork runs as a remote-origin chat ([`Retarget::remote`], or its parent was one).
-    remote: bool,
-    agent: String,
-    profile: crate::config::HarnessProfile,
-    family: String,
-    spawn_model: bool,
-    model: Option<String>,
-    /// The names its model may be prefixed with (`fork_model::listed_model`): the harness as
-    /// asked, its profile and its family.
-    heads: Vec<String>,
-    /// The switch named its model (`Retarget::model`): a harness that cannot run it fails the
-    /// switch, as an explicit model fails `session/new`, rather than running its own default.
-    explicit_model: bool,
-    /// [`Retarget::person`].
-    person: bool,
-    /// Explicit chat route binding to apply to the fork instead of copying the parent's.
-    route: Option<Option<String>>,
-}
+pub use fork_route::Retarget;
+use fork_route::Target;
 
 impl Hub {
     /// A fork's own turns: the turn results in its log after its `forked` record (the ones
@@ -260,29 +215,9 @@ impl Hub {
             .as_deref()
             .map(|model| self.rewrite_model(None, &r.agent, &r.profile, model, "session/fork"))
             .transpose()?;
-        let resolved_route = if let Some(requested) = retarget.route.as_ref() {
-            let (dir, state) = crate::routes::places(&cfg);
-            let fam = family.clone();
-            let prof = r.profile.clone();
-            let req = requested.clone();
-            let binding = tokio::task::spawn_blocking(move || {
-                crate::route_account::resolve_fork_route(
-                    dir.as_deref(),
-                    &state,
-                    &fam,
-                    &prof,
-                    req.as_deref(),
-                )
-            })
-            .await
-            .map_err(|e| RpcError::internal(e.to_string()))?
-            .map_err(|e| super::route_switch::route_error(&e))?;
-            Some(binding)
-        } else {
-            None
-        };
+        let resolved_route =
+            fork_route::resolve_route(&cfg, &family, &r.profile, retarget.route.as_ref()).await?;
         if r.agent == parent.harness && resolved_route.is_none() {
-            // The chat's own harness: a model change, or an ordinary fork.
             let own = match retarget.model.as_deref() {
                 Some(m) => Some(self.own_fork_model(
                     &cfg,
@@ -300,20 +235,9 @@ impl Hub {
             return Err(super::new_request::terminal_harness_refusal(&r.agent));
         }
         let explicit_model = retarget.model.is_some();
-        let same_harness_model = (r.agent == parent.harness)
-            .then(|| {
-                parent
-                    .models
-                    .as_ref()
-                    .and_then(|m| m.get("currentModelId"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-                    .or_else(|| parent.model_request.clone())
-            })
-            .flatten();
         let mut model = retarget
             .model
-            .or(same_harness_model)
+            .or_else(|| fork_route::inherited_model(r.agent == parent.harness, parent))
             .or_else(|| r.profile.model.clone())
             .map(|model| self.rewrite_model(None, &r.agent, &r.profile, &model, "session/fork"))
             .transpose()?;
@@ -417,11 +341,9 @@ impl Hub {
         let mut start = start;
         let retarget = retarget.or_else(|| {
             start.model.take().map(|model| Retarget {
-                harness: String::new(),
                 model: Some(model),
-                route: None,
                 remote: parent_meta.remote_origin,
-                person: false,
+                ..Retarget::default()
             })
         });
         // Onto another harness: its agent starts from the chat's transcript (`Made::Fresh`).
@@ -1568,16 +1490,17 @@ impl Hub {
             return Err(super::fork_cancel::cancelled_refusal());
         }
         let parent_family = parent_meta.family.as_deref().unwrap_or(&parent_meta.harness);
-        if let Some(route_override) = target.as_ref().and_then(|t| t.route.as_ref()) {
-            let (_, home) = crate::routes::places(&*self.config.read().await);
-            let binding = format!("chat:{}", new.id);
-            crate::routes::set_binding(&home, &binding, route_override.as_deref())
-                .map_err(|e| RpcError::internal(format!("binding fork route: {e}")))?;
-        } else if target.as_ref().is_none_or(|target| target.family == parent_family) {
-            let (_, home) = crate::routes::places(&*self.config.read().await);
-            crate::routes::copy_chat_binding(&home, &session.id, &new.id)
-                .map_err(|e| RpcError::internal(format!("copying chat route binding: {e}")))?;
-        }
+        let target_family = target.as_ref().map(|t| t.family.as_str());
+        let route_override = target.as_ref().and_then(|t| t.route.as_ref());
+        fork_route::bind_fork_route(
+            self,
+            &session.id,
+            &new.id,
+            parent_family,
+            target_family,
+            route_override,
+        )
+        .await?;
         if before.is_some() {
             // The route and transcript must both exist before the reservation is
             // acknowledged. In particular, a crash during route inheritance cannot

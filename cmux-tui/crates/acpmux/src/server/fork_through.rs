@@ -108,6 +108,19 @@ pub(super) fn asks_retarget(params: &Value) -> bool {
 
 /// The harness a `session/fork` forks onto (`_meta.acpmux.harness`, with `model`): a pick of
 /// another harness's model in a started chat, at its next send (`hub/fork.rs` `Retarget`).
+pub(super) fn retarget_for(
+    params: &Value,
+    origin: Origin,
+) -> Result<Option<crate::hub::Retarget>, RpcError> {
+    let out = retarget(params)?;
+    if out.as_ref().is_some_and(|r| r.route.is_some()) && origin.web_class() {
+        return Err(RpcError::invalid_params(
+            "routes are changed only from the local app or the unix socket, never from a remote WebSocket connection or a peer",
+        ));
+    }
+    Ok(out)
+}
+
 pub(super) fn retarget(params: &Value) -> Result<Option<crate::hub::Retarget>, RpcError> {
     let text = |key: &str| -> Result<Option<String>, RpcError> {
         match params.pointer(&format!("/_meta/acpmux/{key}")) {
