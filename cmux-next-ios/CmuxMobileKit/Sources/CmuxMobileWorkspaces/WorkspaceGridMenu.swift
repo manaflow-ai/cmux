@@ -7,6 +7,9 @@ import CmuxMobileModel
 enum WorkspaceActionCopy {
     static func pinTitle(pinned: Bool) -> String { pinned ? "Unpin Workspace" : "Pin Workspace" }
     static func pinSymbol(pinned: Bool) -> String { pinned ? "pin.slash" : "pin" }
+    /// The Mac's row menu words (`archiving-DESIGN.md` "Surfaces").
+    static func archiveTitle(archived: Bool) -> String { archived ? "Unarchive Workspace" : "Archive Workspace" }
+    static func archiveSymbol(archived: Bool) -> String { archived ? "tray.and.arrow.up" : "archivebox" }
     static let moveToGroupTitle = "Move Workspace to Group…"
     static let moveToGroupSymbol = "folder.badge.questionmark"
     static let moveToNewGroupTitle = "Move Workspace to New Group"
@@ -41,6 +44,7 @@ struct WorkspaceGridMenu: Equatable {
     enum Action: Hashable {
         case rename
         case setPinned(Bool)
+        case setArchived(Bool)
         /// Into the group with this id (one of `Facts.groupChoices`).
         case moveToGroup(String)
         case moveToNewGroup
@@ -83,6 +87,9 @@ struct WorkspaceGridMenu: Equatable {
         var isGrouped: Bool
         /// The Mac's groups it can move into (not its own), in the Mac's order.
         var groupChoices: [Group]
+        /// Archive / Unarchive: its Mac keeps the sidebar document.
+        var canArchive = false
+        var isArchived = false
 
         struct Group: Equatable {
             var id: String
@@ -96,6 +103,7 @@ struct WorkspaceGridMenu: Equatable {
     static let renameTitle = "Rename…"
     static let renameSpoken = "Rename Workspace"
     static func pinTitle(pinned: Bool) -> String { pinned ? "Unpin" : "Pin" }
+    static func archiveTitle(archived: Bool) -> String { archived ? "Unarchive" : "Archive" }
     static let moveToGroupTitle = "Move to Group…"
     static let moveToGroupSpoken = "Move Workspace to Group"
     static let removeFromGroupTitle = "Remove from Group"
@@ -113,6 +121,12 @@ struct WorkspaceGridMenu: Equatable {
             manage.append(Row(id: "workspace.pin", title: Self.pinTitle(pinned: facts.isPinned),
                               spoken: WorkspaceActionCopy.pinTitle(pinned: facts.isPinned),
                               systemImage: WorkspaceActionCopy.pinSymbol(pinned: facts.isPinned), action: .setPinned(!facts.isPinned)))
+        }
+        if facts.canArchive {
+            manage.append(Row(id: "workspace.archive", title: Self.archiveTitle(archived: facts.isArchived),
+                              spoken: WorkspaceActionCopy.archiveTitle(archived: facts.isArchived),
+                              systemImage: WorkspaceActionCopy.archiveSymbol(archived: facts.isArchived),
+                              action: .setArchived(!facts.isArchived)))
         }
         if facts.canGroup {
             // The row's Group folder, opened one level up: its groups, then a new one by itself.

@@ -96,12 +96,16 @@ public struct SidebarArrangement: Equatable, Sendable {
         public var color: String?
         public var isCollapsed: Bool
         public var room: String?
+        /// Archived on the Mac (`extra.archived`, its own or a parent group's): the Mac draws its
+        /// header and every row under it dimmed (plans/cmux-next/archiving-DESIGN.md rule 3).
+        public var isArchived: Bool
 
-        public init(name: String, color: String? = nil, isCollapsed: Bool = false, room: String? = nil) {
+        public init(name: String, color: String? = nil, isCollapsed: Bool = false, room: String? = nil, isArchived: Bool = false) {
             self.name = name
             self.color = color
             self.isCollapsed = isCollapsed
             self.room = room
+            self.isArchived = isArchived
         }
     }
 
@@ -110,10 +114,19 @@ public struct SidebarArrangement: Equatable, Sendable {
     public struct DocumentRow: Equatable, Sendable {
         public var value: String
         public var group: String?
+        /// Archived on the Mac: the item's own `extra.archived`, or a group above it archived. The
+        /// document lists it last among its siblings already; the Mac draws it dimmed.
+        public var isArchived: Bool
+        /// A group member pinned inside its group (`extra.pinned` on a member,
+        /// plans/cmux-next/pinning-DESIGN.md rule 3): it lists first in its group and draws the pin
+        /// mark, and it is not in the Pinned band.
+        public var isPinnedInGroup: Bool
 
-        public init(value: String, group: String? = nil) {
+        public init(value: String, group: String? = nil, isArchived: Bool = false, isPinnedInGroup: Bool = false) {
             self.value = value
             self.group = group
+            self.isArchived = isArchived
+            self.isPinnedInGroup = isPinnedInGroup
         }
     }
 
@@ -165,9 +178,29 @@ public struct SidebarArrangement: Equatable, Sendable {
         var items: [String: String] = [:]
         var pinned: [(order: String, pin: Pin)] = []
         // Machine sections: their top-level entries (workspaces and groups) and each group's members.
-        var tops: [String: [(order: String, value: String?, group: String?)]] = [:]
-        var members: [String: [(order: String, value: String)]] = [:]
+        var tops: [String: [(order: String, value: String?, group: String?, archived: Bool)]] = [:]
+        var members: [String: [(order: String, value: String, archived: Bool, pinned: Bool)]] = [:]
         var groups: [String: DocumentGroup] = [:]
+        // Each group item's parent and own archive mark, to resolve an archived ancestor below.
+        var groupParent: [String: String] = [:]
+        var groupArchivedOwn: Set<String> = []
+        for row in rows {
+            guard let id = row["id"] as? String, let body = row["body"] as? [String: Any],
+                  body["type"] as? String == "group" else { continue }
+            if let parent = row["parent"] as? String { groupParent[id] = parent }
+            if Self.marked(row, Self.archivedKey) { groupArchivedOwn.insert(id) }
+        }
+        // A group is archived when it or a group above it is (bounded: a cycle is not followed).
+        func groupArchived(_ id: String) -> Bool {
+            var at: String? = id
+            var steps = 0
+            while let current = at, steps < 64 {
+                if groupArchivedOwn.contains(current) { return true }
+                at = groupParent[current]
+                steps += 1
+            }
+            return false
+        }
         for row in rows {
             guard let id = row["id"] as? String, let section = row["section"] as? String,
                   section.hasPrefix(machineSectionPrefix), let body = row["body"] as? [String: Any] else { continue }
@@ -177,16 +210,19 @@ public struct SidebarArrangement: Equatable, Sendable {
             case "group":
                 groups[Self.groupID(item: id)] = DocumentGroup(
                     name: body["name"] as? String ?? "", color: body["color"] as? String,
-                    isCollapsed: body["collapsed"] as? Bool ?? false, room: body["profile"] as? String)
-                if row["parent"] == nil { tops[session, default: []].append((order, nil, id)) }
+                    isCollapsed: body["collapsed"] as? Bool ?? false, room: body["profile"] as? String,
+                    isArchived: groupArchived(id))
+                if row["parent"] == nil { tops[session, default: []].append((order, nil, id, false)) }
             case "workspace":
                 guard let ref = body["ref"] as? [String: Any], let refSession = ref["session_id"] as? String,
                       let workspace = ref["workspace_id"] as? String else { continue }
                 let value = refValue(registryID: refSession, resourceID: workspace)
+                let archived = Self.marked(row, Self.archivedKey)
                 if let parent = row["parent"] as? String {
-                    members[parent, default: []].append((order, value))
+                    members[parent, default: []].append((order, value, archived || groupArchived(parent),
+                                                         Self.marked(row, Self.pinnedInGroupKey)))
                 } else {
-                    tops[session, default: []].append((order, value, nil))
+                    tops[session, default: []].append((order, value, nil, archived))
                 }
             default: continue
             }
@@ -196,14 +232,15 @@ public struct SidebarArrangement: Equatable, Sendable {
             var out: [DocumentRow] = []
             for entry in entries.sorted(by: { $0.order.utf8.lexicographicallyPrecedes($1.order.utf8) }) {
                 if let value = entry.value {
-                    out.append(DocumentRow(value: value))
+                    out.append(DocumentRow(value: value, isArchived: entry.archived))
                 } else if let group = entry.group {
                     let id = Self.groupID(item: group)
                     let groupMembers = members[group] ?? []
                     // A group with no workspace keeps its place too: an empty row names it.
                     if groupMembers.isEmpty { out.append(DocumentRow(value: "", group: id)) }
                     for member in groupMembers.sorted(by: { $0.order.utf8.lexicographicallyPrecedes($1.order.utf8) }) {
-                        out.append(DocumentRow(value: member.value, group: id))
+                        out.append(DocumentRow(value: member.value, group: id, isArchived: member.archived,
+                                               isPinnedInGroup: member.pinned && !member.archived))
                     }
                 }
             }
@@ -222,6 +259,17 @@ public struct SidebarArrangement: Equatable, Sendable {
         // Order keys are fractional-index strings: byte order is the document's order.
         let ordered = pinned.sorted { ($0.order.utf8.lexicographicallyPrecedes($1.order.utf8)) }.map(\.pin)
         return (ordered, items, machineRows, groups)
+    }
+
+    /// The document item's `extra` key of an archived item (`sidebar_doc::model::ARCHIVED_KEY`).
+    static let archivedKey = "archived"
+    /// The document item's `extra` key of a member pinned inside its group
+    /// (`sidebar_doc::model::PINNED_IN_GROUP_KEY`).
+    static let pinnedInGroupKey = "pinned"
+
+    /// Whether a document item row carries `extra.<key> == true`.
+    static func marked(_ row: [String: Any], _ key: String) -> Bool {
+        (row["extra"] as? [String: Any])?[key] as? Bool == true
     }
 
     /// A group item's id is the Mac's group id, or it with `itm_g_` before it.
@@ -271,6 +319,7 @@ public struct SidebarArrangement: Equatable, Sendable {
                 out[i].color = look.color
                 out[i].isCollapsed = look.isCollapsed
                 out[i].room = look.room ?? out[i].room
+                out[i].isArchived = look.isArchived
             }
             if let place = rank[id] {
                 out[i].index = place
@@ -343,7 +392,28 @@ public struct SidebarArrangement: Equatable, Sendable {
         }
         arranged.applyArranged(to: &workspaces, registryID: registryID,
                                legacyPinned: documentItems == nil ? legacyPinned : [])
+        Self.applyMarks(to: &workspaces, registryID: registryID, document: registryID.flatMap { documentRows?[$0] })
         return sectionGroups
+    }
+
+    /// Sets each workspace's archive mark and pin inside its group from its Mac's document machine
+    /// section; both clear without a document (an older Mac has neither).
+    static func applyMarks(to workspaces: inout [Workspace], registryID: String?, document: [DocumentRow]?) {
+        var marks: [String: (archived: Bool, pinned: Bool)] = [:]
+        if let document {
+            marks.reserveCapacity(document.count)
+            for row in document where !row.value.isEmpty && marks[row.value] == nil {
+                marks[row.value] = (row.isArchived, row.isPinnedInGroup)
+            }
+        }
+        for i in workspaces.indices {
+            let ref = registryID.flatMap { id in workspaces[i].resourceID.map { refValue(registryID: id, resourceID: $0) } }
+            let mark = ref.flatMap { marks[$0] }
+            // A row of the Pinned band is pinned there, not in a group.
+            let inGroup = (mark?.pinned ?? false) && !workspaces[i].isPinned
+            if workspaces[i].isArchived != (mark?.archived ?? false) { workspaces[i].isArchived = mark?.archived ?? false }
+            if workspaces[i].isPinnedInGroup != inGroup { workspaces[i].isPinnedInGroup = inGroup }
+        }
     }
 
     private func applyArranged(to workspaces: inout [Workspace], registryID: String?, legacyPinned: Set<String>) {
@@ -579,6 +649,22 @@ public protocol WorkspaceArrangementBackend: AnyObject {
     /// Puts `workspace` right before or after `anchor` in the Mac's sidebar order (Move
     /// Workspace to Top / to Bottom, Sort Workspaces).
     func place(_ workspace: Workspace, next anchor: Workspace, after: Bool) async throws
+    /// Whether Pin on a member of a group pins it inside its group (a Mac with the sidebar
+    /// document, plans/cmux-next/pinning-DESIGN.md rule 3); else it goes to the Pinned band.
+    func pinsInGroup(on macID: String) -> Bool
+    /// Whether Archive / Unarchive Workspace can go to the workspace's Mac (its document places it).
+    func canArchive(_ workspace: Workspace) -> Bool
+    /// Archive Workspace (true) / Unarchive Workspace (false), as the Mac's row menu does
+    /// (plans/cmux-next/archiving-DESIGN.md).
+    func setArchived(_ workspace: Workspace, _ archived: Bool) async throws
+}
+
+extension WorkspaceArrangementBackend {
+    public func pinsInGroup(on macID: String) -> Bool { false }
+    public func canArchive(_ workspace: Workspace) -> Bool { false }
+    public func setArchived(_ workspace: Workspace, _ archived: Bool) async throws {
+        throw WorkspaceCreationError("This Mac can't archive workspaces.")
+    }
 }
 
 /// Workspace icons the phone offers: SF Symbols both the Mac and the phone draw
@@ -636,15 +722,44 @@ extension WorkspaceCreator {
     }
 
     /// Pin Workspace / Unpin Workspace: at once on the phone, undone if the Mac refuses.
+    /// A member of a group pins inside its group on a Mac with the document (it stays in its group,
+    /// first, with the pin mark), as the Mac's own Pin does; Unpin of such a member keeps it there.
     public func setPinned(_ workspace: Workspace, _ pinned: Bool) {
-        guard canArrange(workspace), workspace.isPinned != pinned, let arranger else { return }
+        guard canArrange(workspace), workspace.isPinnedAnywhere != pinned, let arranger else { return }
+        let inGroup = pinned ? workspace.group != nil && arranger.pinsInGroup(on: workspace.macID) : workspace.isPinnedInGroup
         let pinIndex = (store.workspaces.compactMap(\.pinIndex).max() ?? -1) + 1
         let old = store.updateWorkspace(workspace.id) {
-            $0.isPinned = pinned
-            $0.pinIndex = pinned ? pinIndex : nil
+            if inGroup {
+                $0.isPinnedInGroup = pinned
+            } else {
+                $0.isPinned = pinned
+                $0.pinIndex = pinned ? pinIndex : nil
+            }
+            // Pin unarchives first (archiving-DESIGN.md rule 5).
+            if pinned { $0.isArchived = false }
         }
         arrange(workspace, old: old, failure: pinned ? "Couldn't pin \(workspace.title)" : "Couldn't unpin \(workspace.title)") {
             try await arranger.setPinned(workspace, pinned)
+        }
+    }
+
+    /// Whether Archive / Unarchive Workspace shows for the workspace (its Mac keeps the document).
+    public func canArchive(_ workspace: Workspace) -> Bool {
+        guard canArrange(workspace), !workspace.isHome, let arranger else { return false }
+        return arranger.canArchive(workspace)
+    }
+
+    /// Archive Workspace / Unarchive Workspace: dimmed (or not) at once on the phone, undone if the
+    /// Mac refuses; the Mac's document then moves it to the end of its group, or back.
+    public func setArchived(_ workspace: Workspace, _ archived: Bool) {
+        guard canArchive(workspace), workspace.isArchived != archived, let arranger else { return }
+        let old = store.updateWorkspace(workspace.id) {
+            $0.isArchived = archived
+            // Archive unpins a member pinned in its group (archiving-DESIGN.md rule 5).
+            if archived { $0.isPinnedInGroup = false }
+        }
+        arrange(workspace, old: old, failure: archived ? "Couldn't archive \(workspace.title)" : "Couldn't unarchive \(workspace.title)") {
+            try await arranger.setArchived(workspace, archived)
         }
     }
 
@@ -912,6 +1027,9 @@ extension MockWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
     public func setIcon(_ workspace: Workspace, _ icon: String?) async throws { try await rename(workspace, to: workspace.title) }
     public func clearName(_ workspace: Workspace) async throws { try await rename(workspace, to: workspace.title) }
     public func place(_ workspace: Workspace, next anchor: Workspace, after: Bool) async throws { try await rename(workspace, to: workspace.title) }
+    public func pinsInGroup(on macID: String) -> Bool { true }
+    public func canArchive(_ workspace: Workspace) -> Bool { true }
+    public func setArchived(_ workspace: Workspace, _ archived: Bool) async throws { try await rename(workspace, to: workspace.title) }
     public func canClearNotifications(on macID: String) -> Bool { true }
     public func clearAllNotifications(on macID: String) async throws {}
 }

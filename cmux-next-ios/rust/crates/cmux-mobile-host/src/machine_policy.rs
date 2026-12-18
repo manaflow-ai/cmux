@@ -198,6 +198,10 @@ const PERSONAL_WORKSPACE_FIELDS: &[&str] = &["session_id", "workspace_key", "ind
 /// - `sidebar.pin` / `sidebar.unpin`: Pin / Unpin Workspace on a Mac with the
 ///   document, exactly one workspace item (`itm_w_<session>_ws_…`); they only move
 ///   it between Pinned and its own machine section, never a section or another kind.
+/// - `sidebar.apply`: Archive / Unarchive Workspace on a Mac with the document, as
+///   the Mac's own row menu sends it (`SidebarDocStore.setArchived`): exactly one
+///   op, `archive` or `unarchive`, of exactly one workspace item; never any other
+///   reducer op (cmux-next-ios/SECURITY.md "Workspace archive").
 /// - `sidebar_layout.update`: Unpin Workspace only, an `item.remove` of a
 ///   pinned item the Mac minted (`itm_` + 16 base32 characters); never a
 ///   built-in item, a section, a reset or an added item.
@@ -220,6 +224,7 @@ const ALLOWED_RESOURCE_OPERATIONS: &[(&str, &[&str])] = &[
     ("workspace.agent_start.get", &["machine", "session", "workspace"]),
     ("sidebar.pin", &["machine", "session", "items"]),
     ("sidebar.unpin", &["machine", "session", "items"]),
+    ("sidebar.apply", &["machine", "session", "ops"]),
     ("sidebar_layout.update", &["machine", "session", "op"]),
     ("workspace_group.create", &["machine", "session", "name", "color", "room"]),
     ("workspace_group.update", &["machine", "session", "workspace_group", "name", "color", "collapsed"]),
@@ -651,6 +656,9 @@ fn check_resource(object: &Map<String, Value>) -> Result<(), String> {
             return Err(format!("{operation} takes exactly one workspace item from a machine"));
         }
     }
+    if operation == "sidebar.apply" && archive_item(params).is_none() {
+        return Err("a machine may only archive or unarchive one workspace in the sidebar".into());
+    }
     if operation == "sidebar_layout.update" {
         let unpin = params.get("op").and_then(Value::as_object).is_some_and(|op| {
             op.len() == 2
@@ -755,6 +763,18 @@ fn group_params(operation: &str, params: &Map<String, Value>) -> Result<(), Stri
 /// characters of `a-z2-7`), not a built-in item (`itm_home`, `itm_account`).
 /// A sidebar document workspace item id: `itm_w_<session uuid>_ws_<hex>` (the Mac's
 /// `SidebarDocument` mints them from the workspace ref).
+/// The one workspace item of an Archive / Unarchive `sidebar.apply` (`{"ops": [{"op": "archive"
+/// | "unarchive", "items": [item]}]}`), or None for any other `ops`.
+fn archive_item(params: &Map<String, Value>) -> Option<&str> {
+    let [op] = params.get("ops")?.as_array()?.as_slice() else { return None };
+    let op = op.as_object()?;
+    if op.len() != 2 || !matches!(op.get("op")?.as_str()?, "archive" | "unarchive") {
+        return None;
+    }
+    let [item] = op.get("items")?.as_array()?.as_slice() else { return None };
+    item.as_str().filter(|id| document_workspace_item(id))
+}
+
 fn document_workspace_item(id: &str) -> bool {
     document_item_parts(id).is_some()
 }
@@ -793,8 +813,8 @@ pub enum Ownership {
     /// `workspace.place`: a live workspace of this session (its `resource_id`), and
     /// the group it joins, when it joins one, as for [`Ownership::OwnGroup`].
     PlaceWorkspace { workspace: String, group: Option<String> },
-    /// `sidebar.pin` / `sidebar.unpin`: the document item of a live workspace of
-    /// this session (`list-workspaces` `registry_id` and a `resource_id`).
+    /// `sidebar.pin` / `sidebar.unpin`, and Archive / Unarchive (`sidebar.apply`): the
+    /// document item of a live workspace of this session (`list-workspaces` `registry_id` and a `resource_id`).
     DocumentWorkspaceItem { session: String, workspace: String },
 }
 
@@ -821,8 +841,11 @@ pub fn ownership(line: &[u8]) -> Option<Ownership> {
         "workspace.place" => {
             Some(Ownership::PlaceWorkspace { workspace: text("workspace")?, group: text("group") })
         }
-        "sidebar.pin" | "sidebar.unpin" => {
-            let item = params?.get("items")?.as_array()?.first()?.as_str()?;
+        "sidebar.pin" | "sidebar.unpin" | "sidebar.apply" => {
+            let item = match params?.get("ops") {
+                Some(_) => archive_item(params?.as_object()?)?,
+                None => params?.get("items")?.as_array()?.first()?.as_str()?,
+            };
             let (session, workspace) = document_item_parts(item)?;
             Some(Ownership::DocumentWorkspaceItem {
                 session: session.into(),
