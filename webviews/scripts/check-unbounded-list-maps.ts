@@ -236,11 +236,11 @@ if (import.meta.main) {
         receipt,
         [
           process.version,
-          process.versions.bun,
+          process.versions.bun ?? "",
           process.platform,
           process.arch,
           ts.version,
-          readFileSync(import.meta.path, "utf8"),
+          readFileSync(fileURLToPath(import.meta.url), "utf8"),
           ...["scripts/clean-files.mjs", "package.json", "bun.lock"].map((file) => readFileSync(path.join(root, file), "utf8")),
         ],
         process.env.CMUX_WEB_RULE_SHADOW !== "false",
