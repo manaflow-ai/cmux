@@ -28,6 +28,9 @@ public struct FirstLaunchOnboarding {
     /// UserDefaults: set once the classic upgrade's restore ran to its end. Later classic saves (after a downgrade)
     /// are asked about again, as for anyone.
     public static let classicRestoredKey = "onboarding.v2.classicRestored"
+    /// The last NEXT version that evaluated the Classic-upgrade gate. This keeps
+    /// the import specific to the 1.x to 2.0 transition.
+    private static let lastLaunchVersionKey = "onboarding.v2.lastLaunchVersion"
 
     /// Whether `build` is a shipping channel that auto-opens cmux 2.0 onboarding on first launch.
     /// Any Debug compile (`isDebugBuild`), side instance (`*.side-*`), DEV/tagged build (`needsBuildSpace`, an extra
@@ -97,9 +100,25 @@ public struct FirstLaunchOnboarding {
 
     /// Whether this channel is an update from classic. Decided only before the walk ever ended here (a launch that
     /// finds classic's saved session in `classicSessions` records it, `--skip-onboarding` too), then remembered.
-    public func classicUpgrade(steps: OnboardingWindowPresenter.LaunchSteps, classicSessions: URL?) -> Bool {
-        if !isFinished, let classicSessions, Self.classicSessionExists(in: classicSessions) { recordClassicUpgrade() }
+    public func classicUpgrade(steps: OnboardingWindowPresenter.LaunchSteps, classicSessions: URL?, currentVersion: String? = nil) -> Bool {
+        let previousVersion = defaults.string(forKey: Self.lastLaunchVersionKey)
+        let preTwoTransition = previousVersion.map(Self.isBeforeTwo) ?? true
+        if !isFinished, preTwoTransition, let classicSessions, Self.classicSessionExists(in: classicSessions) {
+            recordClassicUpgrade()
+        }
+        if let currentVersion, !currentVersion.isEmpty {
+            defaults.set(currentVersion, forKey: Self.lastLaunchVersionKey)
+        }
         return isClassicUpgrade
+    }
+
+    private static func isBeforeTwo(_ version: String) -> Bool {
+        let core = version.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: true)[0]
+        let parts = core.split(separator: ".", omittingEmptySubsequences: false).compactMap { Int($0) }
+        guard parts.count >= 2 else { return true }
+        if parts[0] < 2 { return true }
+        if parts[0] > 2 || parts[1] > 0 { return false }
+        return parts.count < 3 || (parts[2] == 0 && version.contains("-"))
     }
 
     /// Whether the classic upgrade's own restore is still to run: it brings classic's work over without asking.
