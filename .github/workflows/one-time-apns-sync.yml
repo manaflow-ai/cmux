@@ -76,10 +76,35 @@ jobs:
           curl --fail-with-body --silent --show-error --retry 2 \
             -H "Authorization: Bearer $VERCEL_TOKEN" \
             "https://api.vercel.com/v10/projects/$project_id/env?teamId=$VERCEL_ORG_ID&decrypt=true" > "$env_json"
-          node - "$env_json" "$RUNNER_TEMP" <<'NODE'
+          # Vercel's env API may list sensitive variables without returning their
+          # decrypted values. Use the pinned CLI as a protected-file fallback.
+          vercel_env_file="$RUNNER_TEMP/vercel-production.env"
+          vercel_pull_log="$RUNNER_TEMP/vercel-env-pull.log"
+          npx --yes vercel@69.5.0 env pull "$vercel_env_file" \
+            --environment production \
+            --project "$project_id" \
+            --scope "$VERCEL_ORG_ID" \
+            --token "$VERCEL_TOKEN" \
+            --yes >"$vercel_pull_log" 2>&1
+          chmod 600 "$vercel_env_file"
+          node - "$env_json" "$vercel_env_file" "$RUNNER_TEMP" <<'NODE'
           const fs = require('fs')
           const path = require('path')
-          const envs = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')).envs ?? []
+          const apiEnvs = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')).envs ?? []
+          const dotenv = fs.readFileSync(process.argv[3], 'utf8')
+          const pulled = {}
+          for (const line of dotenv.split(/\r?\n/)) {
+            const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/)
+            if (!match) continue
+            let value = match[2]
+            if (value.startsWith('"') && value.endsWith('"')) {
+              try { value = JSON.parse(value) } catch { value = value.slice(1, -1) }
+            } else if (value.startsWith("'") && value.endsWith("'")) {
+              value = value.slice(1, -1)
+            }
+            pulled[match[1]] = value
+          }
+          const envs = apiEnvs.map((e) => ({ ...e, value: pulled[e.key] ?? e.value }))
           const metadata = envs
             .filter((e) => typeof e.key === 'string' && e.key.toUpperCase().includes('APNS'))
             .map((e) => ({ key: e.key, target: e.target ?? [], type: e.type ?? '', hasValue: typeof e.value === 'string' && e.value.length > 0 }))
