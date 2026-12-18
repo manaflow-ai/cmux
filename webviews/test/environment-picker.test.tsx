@@ -2249,3 +2249,15 @@ test("three pickers: the picked machine's dot on Where stays quiet through a lin
     jest.useRealTimers();
   }
 });
+
+test("probe repro: with Cloud picked, pressing This Mac in Where makes the chat this Mac's (start-matrix-gui tm_sf_pick_folder)", async () => {
+  const modes: string[] = [];
+  const onMode = (mode: string) => modes.push(mode);
+  await mount(true, { ...shipped, runMode: { mode: "cloud", onMode } });
+  await openPicker();
+  const names = rows().map(rowText);
+  const thisMac = rows().find((row) => rowText(row).startsWith(t("composer.thisMac")));
+  expect(thisMac, names.join(" | ")).toBeTruthy();
+  await act(async () => thisMac!.click());
+  expect(modes).toEqual(["persistent"]);
+});
