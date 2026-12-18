@@ -1,0 +1,43 @@
+{
+  "id": "menus-hold-still",
+  "title": "Menus hold still while the Mac's agents work: the workspace grid's More, Panes, Screens and tab group menus, New Task's Attach and Agents and Task Options' Folder menu, the agent chat's bar menus and model pill, the tab grid's New and More, the Feed and Agent Chats filters are not rebuilt by activity, status or streamed tokens they do not show (MenuSnapshot)",
+  "source": [
+    "regression:menus-hold-still",
+    "aziz:2026-12-18"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/OpenRecentMenuStableTests",
+    "CmuxMobileWorkspacesTests/WorkspacePagesMenusStillTests",
+    "CmuxMobileWorkspacesTests/TabsGridMenusStillTests",
+    "CmuxMobileWorkspacesTests/AgentChatsFilterMenuStillTests",
+    "CmuxMobileWorkspacesTests/TaskComposerMenusStillTests",
+    "CmuxMobileWorkspacesTests/MenuSnapshotTests",
+    "CmuxMobileAgentChatTests/ChatMenusStillTests",
+    "CmuxMobileLiveTests/FeedFilterMenuStillTests"
+  ],
+  "ui": [
+    "WorkspaceMenuOpenRecentUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MenuSnapshot.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MenuBuildProbe.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabOverview.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsKitMenuRows.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsDataSource.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsKitMenuModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/PanesScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/ScreensPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/TabGroupPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChatsScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/MockAgentsWorkingTicker.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+WorkspaceMenu.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/TaskComposerScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/TaskComposerSheets.swift",
+    "cmux-next-ios/UITests/WorkspaceMenuOpenRecentUITests.swift"
+  ]
+}

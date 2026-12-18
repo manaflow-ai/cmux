@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileSupport
 import SwiftUI
 import UIKit
 
@@ -199,6 +200,10 @@ struct TabOverview<Source: TabsDataSource>: View {
     /// and its selection.
     @Binding var selecting: Bool
     @State private var selection = TabSelection()
+    /// What the grid's menus do ((+) New, Select Tabs' Close and More, More's Close All Tabs): kept
+    /// for the grid's life and set again on each run, so those menus are their own views with no
+    /// closure field, equal from one run of the grid to the next (`OverviewNewTabMenu`).
+    @State private var menuActions = MenuActions<OverviewMenuAction>()
     /// Which cards are in the tree (`CardResidency`).
     @State private var residency = CardResidency()
     /// The grid is on screen (opening, shown or closing).
@@ -214,7 +219,8 @@ struct TabOverview<Source: TabsDataSource>: View {
 
     var body: some View {
         let tabs = source.tabs
-        ZStack(alignment: .topLeading) {
+        bindMenuActions()
+        return ZStack(alignment: .topLeading) {
             LinearGradient(colors: [theme.colors.overviewTop, theme.colors.overviewBottom], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
             ScrollView(.vertical) {
@@ -548,35 +554,18 @@ struct TabOverview<Source: TabsDataSource>: View {
         let keys = selection.keys(in: source.tabs.map(\.id))
         let links = source.links(for: keys)
         return ZStack(alignment: .topLeading) {
+            // Each menu its own view of plain values: this runs again with every change of the
+            // grid's tabs (a title, a page's progress), and a menu built inline was built again
+            // with it, open or not, dropping the finger's row.
             HStack(spacing: 0) {
-                Menu {
-                    Button(selection.closeTitle, role: .destructive) {
-                        endSelecting()
-                        for k in keys { Task { _ = await onClose(k) } }
-                    }
-                } label: {
-                    Text("Close").font(.system(size: 17)).padding(.horizontal, 12).frame(height: d).contentShape(.rect)
-                }
-                .disabled(selection.isEmpty)
-                Menu {
-                    if source.supportsPinning {
-                        Button(selection.pinTitle, systemImage: "pin") {
-                            source.setPinned(keys, true)
-                            endSelecting()
-                        }
-                    }
-                    if !links.isEmpty {
-                        Button(selection.copyTitle, systemImage: "link") {
-                            UIPasteboard.general.string = links.map(\.absoluteString).joined(separator: "\n")
-                            endSelecting()
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: theme.metrics.toolbarGlyph, weight: .medium))
-                        .frame(width: d, height: d).contentShape(.rect)
-                }
-                .disabled(selection.isEmpty)
-                .accessibilityLabel("More")
+                OverviewSelectCloseMenu(closeTitle: selection.closeTitle, keys: keys, side: d, actions: menuActions)
+                    .equatable()
+                OverviewSelectMoreMenu(
+                    pinTitle: source.supportsPinning ? selection.pinTitle : nil,
+                    copyTitle: links.isEmpty ? nil : selection.copyTitle,
+                    keys: keys, links: links, side: d, actions: menuActions
+                )
+                .equatable()
             }
             .foregroundStyle(theme.colors.label)
             .padding(.horizontal, 6)
@@ -610,21 +599,12 @@ struct TabOverview<Source: TabsDataSource>: View {
         let d = theme.metrics.overviewTopControl
         let y = layout.safeTop + 4 + d / 2
         return ZStack(alignment: .topLeading) {
-            Menu {
-                // The host's menu when it makes one (a workspace's: New Tab, Select Tabs, its own
-                // actions, Close All Tabs), else the kit's Close All Tabs.
-                OverviewHostMenu(source: source, onCloseAll: onCloseAll)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: theme.metrics.toolbarGlyph, weight: .medium))
-                    .foregroundStyle(theme.colors.label)
-                    .frame(width: d, height: d)
-                    .contentShape(.circle)
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
-            .position(x: layout.size.width - 20 - d / 2, y: y)
-            .accessibilityLabel("More")
-            .accessibilityIdentifier("tabs.overview.more")
+            OverviewMoreMenu(source: source, side: d, actions: menuActions)
+                .equatable()
+                .glassEffect(.regular.interactive(), in: .circle)
+                .position(x: layout.size.width - 20 - d / 2, y: y)
+                .accessibilityLabel("More")
+                .accessibilityIdentifier("tabs.overview.more")
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
     }
@@ -690,33 +670,41 @@ struct TabOverview<Source: TabsDataSource>: View {
     }
 
     /// (+): one kind makes it at once; several make it a menu ("New", with a hint naming them).
-    @ViewBuilder private var newTabButton: some View {
-        let options = source.newTabOptions
-        Group {
-            if options.count > 1 {
-                Menu {
-                    ForEach(options) { option in
-                        Button(option.title, systemImage: option.systemImage) { onNewTab(option) }
-                    }
-                } label: {
-                    plusGlyph
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-            } else {
-                // With no option, (+) stays and a tap says why (`TabsDataSource.newTabUnavailable`).
-                Button { if let first = options.first { onNewTab(first) } else { source.newTabUnavailable() } } label: { plusGlyph }
-                    .buttonStyle(.plain)
-            }
-        }
-        .accessibilityLabel(options.count > 1 ? "New" : "New Tab")
-        .accessibilityHint(options.count > 1 ? "Shows " + options.map(\.title).joined(separator: " and ") : "")
+    private var newTabButton: some View {
+        OverviewNewTabMenu(options: source.newTabOptions, side: theme.metrics.overviewTopControl, actions: menuActions)
+            .equatable()
     }
 
-    private var plusGlyph: some View {
-        Image(systemName: "plus").font(.system(size: 22, weight: .regular))
-            .foregroundStyle(theme.colors.label)
-            .frame(width: theme.metrics.overviewTopControl, height: theme.metrics.overviewTopControl).contentShape(.circle)
+    /// The grid's menus' rows run through `menuActions`, set here to this run's grid.
+    private func bindMenuActions() {
+        let source = source
+        let onClose = onClose
+        let onNewTab = onNewTab
+        let onCloseAll = onCloseAll
+        let selecting = $selecting
+        let selection = $selection
+        // `endSelecting()`, on the bindings this closure keeps.
+        // (`.onChange(of: selecting)` tells the source.)
+        let endSelecting = {
+            selecting.wrappedValue = false
+            selection.wrappedValue = TabSelection()
+        }
+        menuActions.run = { action in
+            switch action {
+            case let .newTab(option): onNewTab(option)
+            case .newTabUnavailable: source.newTabUnavailable()
+            case let .close(keys):
+                endSelecting()
+                for k in keys { Task { _ = await onClose(k) } }
+            case let .pin(keys):
+                source.setPinned(keys, true)
+                endSelecting()
+            case let .copy(links):
+                UIPasteboard.general.string = links.map(\.absoluteString).joined(separator: "\n")
+                endSelecting()
+            case .closeAll: onCloseAll()
+            }
+        }
     }
 }
 

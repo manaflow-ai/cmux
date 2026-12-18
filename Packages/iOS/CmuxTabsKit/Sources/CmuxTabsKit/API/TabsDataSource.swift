@@ -153,6 +153,15 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// a row with `children` opens as a submenu. Read when the menu's rows are, so keep it cheap.
     /// Default: none.
     func overviewMenu() -> [TabsKitMenuSection]
+    /// What the grid's More lists, as a value that changes only when its rows would (a
+    /// workspace's facts), read live; nil: the rows are read live (`overviewMenu()`). With one, the
+    /// rows come from `overviewMenu(_:)` with the last value, so a change the menu does not show (an
+    /// agent at work on the workspace) builds none of its rows, open or not (`MenuSnapshot`).
+    /// Default: nil.
+    func overviewMenuModel() -> TabsKitMenuModel?
+    /// The grid's More's rows for `model` (`overviewMenuModel()`), read from it alone: nothing
+    /// observable. Default: `overviewMenu()`.
+    func overviewMenu(_ model: TabsKitMenuModel) -> [TabsKitMenuSection]
     /// Pinned tabs (Safari's pinned area above the grid): list them first in
     /// `tabs`. With `supportsPinning` the card menu offers Pin / Unpin Tab
     /// and Select Tabs offers Pin N Tabs.
@@ -239,6 +248,8 @@ extension TabsDataSource {
     public func letGoWarmAhead() {}
     public func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public func overviewMenu() -> [TabsKitMenuSection] { [] }
+    public func overviewMenuModel() -> TabsKitMenuModel? { nil }
+    public func overviewMenu(_ model: TabsKitMenuModel) -> [TabsKitMenuSection] { overviewMenu() }
     public var supportsReordering: Bool { false }
     public var pinnedTabIDs: Set<TabsKitTab.ID> { [] }
     public var supportsPinning: Bool { false }
