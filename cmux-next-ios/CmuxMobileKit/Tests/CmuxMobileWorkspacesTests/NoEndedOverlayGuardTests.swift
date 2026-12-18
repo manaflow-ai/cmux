@@ -20,7 +20,7 @@ import Testing
     ]
 
     static func sourcesRoot() throws -> URL {
-        var root = URL(fileURLWithPath: #filePath)
+        var root = URL(fileURLWithPath: CheckoutPath.of(#filePath))
         while !FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/CmuxMobileTerminal").path) {
             let parent = root.deletingLastPathComponent()
             try #require(parent.path != root.path, "no Sources/CmuxMobileTerminal above \(#filePath)")

@@ -16,7 +16,7 @@ import Testing
     /// conformance, generic or not) has its `body(content:phase:)` somewhere in the sources, in any
     /// file, and every such `body` is `nonisolated`.
     @Test func everyCustomTransitionBodyIsNonisolated() throws {
-        let sources = URL(fileURLWithPath: #filePath)
+        let sources = URL(fileURLWithPath: CheckoutPath.of(#filePath))
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources")
         let texts = try Self.swiftFiles(under: sources)

@@ -17,7 +17,7 @@ import Testing
 
     /// `Sources/` of this package, from this file's path.
     static var sources: URL {
-        URL(fileURLWithPath: #filePath)
+        URL(fileURLWithPath: CheckoutPath.of(#filePath))
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources")
     }

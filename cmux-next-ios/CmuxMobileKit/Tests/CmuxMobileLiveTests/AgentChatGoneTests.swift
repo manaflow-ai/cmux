@@ -334,7 +334,7 @@ import Testing
     /// there and no other, and the stand-in's refusals are the ones written there.
     /// macOS only: the file is read from the checkout.
     @Test func theStandInMacSaysOnlyWhatTheRealOneDoes() async throws {
-        var root = URL(fileURLWithPath: #filePath)
+        var root = URL(fileURLWithPath: CheckoutPath.of(#filePath))
         for _ in 0..<5 { root.deleteLastPathComponent() }
         let text = try String(contentsOf: root.appendingPathComponent("cmux-tui/crates/acpmux/tests/fixtures/phone-chat-presence.json"), encoding: .utf8)
         func parsed(_ json: String) throws -> NSDictionary {

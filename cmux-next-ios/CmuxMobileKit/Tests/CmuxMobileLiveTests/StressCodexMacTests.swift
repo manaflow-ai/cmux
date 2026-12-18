@@ -182,7 +182,7 @@ import Testing
     static let stressNames = ["StressCodex", "StressMock", "MockCodex", "HarnessName", "codex-mock", "Codex (mock)", "stress.mockAgents"]
 
     @Test func noGUICodeNamesTheStressPathOrBranchesOnAMockHarness() throws {
-        let kit = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let kit = URL(fileURLWithPath: CheckoutPath.of(#filePath)).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let roots = [kit.appendingPathComponent("Sources"), kit.deletingLastPathComponent().appendingPathComponent("App")]
         var files = 0
         var problems: [String] = []

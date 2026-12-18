@@ -45,7 +45,7 @@ import Testing
 
     /// The Mac host's vectors: the push key and box key statements are the same bytes, and their signatures verify.
     @Test func matchesTheMacHostsKeyStatements() throws {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let url = URL(fileURLWithPath: CheckoutPath.of(#filePath)).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json")
         let v = try JSONDecoder().decode([String: JSONValue].self, from: try Data(contentsOf: url))
         func s(_ k: String) throws -> String { try #require(v[k]?.stringValue) }

@@ -338,11 +338,27 @@ jobs:
     outputs:
       built: ${{ steps.upload.outcome == 'success' }}
     steps:
+      # scripts/ci and the repo fixtures the pool's tests read (scripts/ci/ios-sim-repo-fixtures.txt, the same list:
+      # tests/test_ios_sim_repo_fixtures.py checks it), packed beside the fleet's build.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
         with:
           filter: blob:none
-          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
+          sparse-checkout: |
+            scripts/ci
+            .github/actions/ci-infra-lay
+            cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json
+            cmux-next-ios/verify/agent-cli-hybrid
+            cmux-next-ios/CmuxMobileKit/Sources
+            cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift
+            cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift
+            cmux-next-ios/contract/telemetry/connection_window.json
+            cmux-next-ios/contract/telemetry/link_event.json
+            schemas/deeplinks/agent-link.json
+            schemas/notice-timing/notice-timing.json
+            cmux-tui/spec/full-access-modes.json
+            cmux-tui/crates/acpmux/tests/fixtures/phone-chat-presence.json
+          sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -366,6 +382,7 @@ jobs:
             { echo "### iOS simulator test build on the build fleet: none"; echo "exit $status after $seconds s; kit-tests builds it on its Mac"; } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          bash scripts/ci/ios-sim-pool.sh pack-fixtures "$out" || echo "::warning title=repo fixtures::not packed; tests that read repo files fail on the pool"
           du -sh "$out"/*
           echo "build fleet: simulator test build in $seconds s"
           { echo "### iOS simulator test build on the build fleet: $seconds s"; echo "submit to products, queue included"; } >> "$GITHUB_STEP_SUMMARY"
@@ -651,6 +668,7 @@ jobs:
           tar -C "$derived/Build" -czf "$out/ios-sim-build.tar.gz" Products
           plat="$(xcode-select -p)/Platforms/iPhoneSimulator.platform/Developer"
           tar -C "$plat" -czf "$out/ios-sim-xctest-platform.tar.gz" Library/Frameworks Library/PrivateFrameworks Library/Xcode/Agents usr/lib
+          bash ../../scripts/ci/ios-sim-pool.sh pack-fixtures "$out" || echo "::warning title=repo fixtures::not packed; tests that read repo files fail on the pool"
           du -sh "$out"/*
           echo "build-for-testing and pack: $(( $(date +%s) - start )) s"
 

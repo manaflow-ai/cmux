@@ -8,7 +8,7 @@ import Testing
 /// Slack's does. These fail if either old entry point comes back or the button leaves the list.
 @Suite struct WorkspaceComposeButtonTests {
     static var sources: URL {
-        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        URL(fileURLWithPath: CheckoutPath.of(#filePath)).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources")
     }
 

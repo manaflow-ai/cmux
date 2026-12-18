@@ -29,7 +29,7 @@ import Testing
     }
 
     private func catalog() throws -> Catalog {
-        var url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        var url = URL(fileURLWithPath: CheckoutPath.of(#filePath)).deletingLastPathComponent()
         let path = "contract/telemetry/workspace_list_fetch.json"
         while url.pathComponents.count > 1, !FileManager.default.fileExists(atPath: url.appending(path: path).path) {
             url.deleteLastPathComponent()

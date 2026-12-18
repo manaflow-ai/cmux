@@ -9,7 +9,7 @@ import Testing
 /// labeled spinner comes back.
 @Suite struct AgentPickerErrorSymbolTests {
     static var workspaces: URL {
-        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        URL(fileURLWithPath: CheckoutPath.of(#filePath)).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/CmuxMobileWorkspaces")
     }
 

@@ -5247,6 +5247,8 @@ inputs = [
   "scripts/ci/fleet_ios_build.py",
   # The pool phone runs it at this commit (ios-sim-pool.sh submit).
   "scripts/ci/ios-sim-linux-test.sh",
+  "scripts/ci/ios_sim_logic_xctestrun.py",
+  "scripts/ci/ios-sim-repo-fixtures.txt",
   ".github/actions/setup-cmux-tui-rust/**",
   ".github/actions/runner-cargo-home/**",
   "cmux-tui/rust-toolchain.toml",

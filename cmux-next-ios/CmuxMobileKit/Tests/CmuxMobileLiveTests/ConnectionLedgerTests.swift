@@ -671,7 +671,7 @@ struct LedgerRig {
 
 /// A window is exactly the catalog's record: no other key, no free text, every code in its vocabulary.
 @Suite struct ConnectionWindowRecordTests {
-    static let catalog: URL = URL(fileURLWithPath: #filePath)
+    static let catalog: URL = URL(fileURLWithPath: CheckoutPath.of(#filePath))
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appending(path: "contract/telemetry/connection_window.json")
 

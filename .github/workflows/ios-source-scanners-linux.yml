@@ -107,6 +107,11 @@ jobs:
           set -euo pipefail
           dir=cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests
           sources=""
+          # NoRawTimeoutCopyTests.swift resolves repo paths through the target-local helper. Include it in
+          # the throwaway target when this checkout has that helper, while keeping older trees compatible.
+          if [ -f "$dir/CheckoutPath.swift" ]; then
+            sources='"CheckoutPath.swift", '
+          fi
           for name in $SCANNERS; do
             if [ -f "$dir/$name" ]; then
               sources="$sources\"$name\", "

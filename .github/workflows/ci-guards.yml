@@ -3370,6 +3370,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'app-host-cache' }}
         run: python3 tests/test_ios_selected_test_execution.py
 
+      - name: Validate iOS simulator repository fixture coverage
+        if: ${{ !cancelled() && matrix.group == 'app-host-cache' }}
+        run: python3 tests/test_ios_sim_repo_fixtures.py
+
       - name: Validate GhosttyKit checksum verification
         if: ${{ !cancelled() && matrix.group == 'release-tooling' }}
         run: ./tests/test_ci_ghosttykit_checksum_verification.sh

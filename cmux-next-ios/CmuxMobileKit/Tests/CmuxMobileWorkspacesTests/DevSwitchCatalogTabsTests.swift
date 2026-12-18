@@ -34,7 +34,7 @@ import Testing
     /// test runs DEBUG, so it also reads the source: one unconditional declaration, no `#else`.
     @Test func quickSlideStartsOnTheDockInEveryBuild() throws {
         #expect(CmuxMobilePreferences.defaultQuickSlide == TabsKitQuickSlide.dock.rawValue)
-        let file = URL(fileURLWithPath: #filePath)
+        let file = URL(fileURLWithPath: CheckoutPath.of(#filePath))
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/CmuxMobileDesign/CmuxMobilePreferences.swift")
         let source = try String(contentsOf: file, encoding: .utf8)
