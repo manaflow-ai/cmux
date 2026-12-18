@@ -48,5 +48,5 @@ test("a streamed task request appears as one link only when complete", () => {
     expect(html).not.toMatch(/[\uE200-\uE202]|genui|list_automations|chatgpt\.com/);
   }
   expect(stream(marker)).toContain(destination);
-  expect(draw(marker.slice(0, -1))).toContain("list_automations");
+  expect(draw(marker.slice(0, -1)).replaceAll("<wbr/>", "")).toContain("list_automations");
 });
