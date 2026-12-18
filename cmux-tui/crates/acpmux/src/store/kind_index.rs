@@ -180,9 +180,7 @@ pub(crate) fn names_subagent(line: &[u8]) -> bool {
             kind,
             b"tool_call" | b"tool_call_update" | b"tool_call.replay" | b"tool_call_update.replay"
         )
-    }) && (super::SPAWN_AGENT.in_line(line)
-        || super::SUBAGENT_OBJECT.in_line(line)
-        || super::SUBAGENTS_ARRAY.in_line(line))
+    }) && super::line_names_subagent(line)
 }
 
 /// The folder of a chat's copies, beside its `events`.
