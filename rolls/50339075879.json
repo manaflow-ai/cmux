@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50339075879",
+  "recorded_at": "2026-12-18T16:41:34Z",
+  "reason": "cmux-tui 6547b0fa2101 changes the image's cmux-tui (pinned c61b41cb729b)",
+  "dry_run": false,
+  "cmux_tui": "6547b0fa210180869d9d935d96be4b5ae2b3cb9d",
+  "fixes": [
+    {
+      "sha": "c83165811af847c9b82e43002dcdf2ae363ffc85",
+      "mergedAt": "2026-12-18T16:05:00+00:00",
+      "subject": "Keep Cargo host dependency overrides across compatible patch bumps (#86653)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T16:41:34Z",
+    "snapshot_id": "sh-2f38aee7a7a64853ac89668bd0e53245",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50339075879): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b6a69a30df3cd2c9e3487eeeb67e5ce3b4ca8edf",
+    "image": "cloud-native-auto-6547b0fa-50339075879-1",
+    "revision": "ci-50339075879-1",
+    "at": "2026-12-18T16:41:34Z"
+  },
+  "rolled_back": false
+}
