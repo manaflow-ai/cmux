@@ -1,0 +1,386 @@
+cloud-move-journey-production	Set up job	﻿2026-12-17T17:45:36.0302210Z Current runner version: '2.338.2'
+cloud-move-journey-production	Set up job	2026-12-17T17:45:36.0305580Z Runner name: 'cmux24-glaeda-hq-app-probe'
+cloud-move-journey-production	Set up job	2026-12-17T17:45:36.0305930Z Runner group name: 'Default'
+cloud-move-journey-production	Set up job	2026-12-17T17:45:36.0306360Z Machine name: 'cmux24'
+cloud-move-journey-production	Set up job	2026-12-17T17:45:36.0307860Z ##[group]GITHUB_TOKEN Permissions
+cloud-move-journey-production	Set up job	2026-12-17T17:45:36.0308520Z Actions: read
+cloud-move-journey-production	Set up job	2026-12-17T17:45:36.0308760Z Contents: read
+cloud-move-journey-production	Set up job	2026-12-17T17:45:36.0309050Z Metadata: read
+cloud-move-journey-production	Set up job	2026-12-17T17:45:36.0309270Z ##[endgroup]
+cloud-move-journey-production	Set up job	2026-12-17T17:45:36.0310000Z Secret source: Actions
+cloud-move-journey-production	Set up job	2026-12-17T17:45:36.0310420Z Cache mode: write
+cloud-move-journey-production	Set up job	2026-12-17T17:45:36.0310740Z Prepare workflow directory
+cloud-move-journey-production	Set up job	2026-12-17T17:45:36.0706100Z Prepare all required actions
+cloud-move-journey-production	Set up job	2026-12-17T17:45:36.0735950Z Getting action download info
+cloud-move-journey-production	Set up job	2026-12-17T17:45:37.2859360Z Download action repository 'actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd' (SHA:de0fac2e4500dabe0009e67214ff5f5447ce83dd)
+cloud-move-journey-production	Set up job	2026-12-17T17:45:39.3050360Z Complete job name: cloud-move-journey-production
+cloud-move-journey-production	Set up runner	﻿2026-12-17T17:45:39.3236590Z A job started hook has been configured by the self-hosted runner administrator
+cloud-move-journey-production	Set up runner	2026-12-17T17:45:39.3312800Z ##[group]Run '/Users/cmuxci-gui-01/actions-runner-hq-app-probe/glaeda-hooks/job-started.sh'
+cloud-move-journey-production	Set up runner	2026-12-17T17:45:39.3320260Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+cloud-move-journey-production	Set up runner	2026-12-17T17:45:39.3320470Z ##[endgroup]
+cloud-move-journey-production	Set up runner	2026-12-17T17:45:39.6540380Z cmux-runner-hook: preemptive disk guard (under 60 GiB): a nightly job short of disk (wants 60 GiB free): removed 0 idle runners' work dir(s), skipped 0 busy runner(s), freed 0.0 GiB; removed 3 old _diag file(s); total freed 0.0 GiB
+cloud-move-journey-production	Set up runner	2026-12-17T17:45:39.6544490Z cmux-runner-hook: under the 50 GiB pre-job target (30 GiB floor + 20): glaeda-disk not installed; skipped; waited 0 s, freed 0.0 GiB, target not reached; admitted above the floor
+cloud-move-journey-production	Set up runner	2026-12-17T17:45:39.7034030Z cmux-runner-hook: admitted: schedule on manaflow-ai/cmuxterm-hq; dedicated runner: admitted by its own admission; zig from the toolchain volume first on PATH; job cache: not answering, upstream
+cloud-move-journey-production	Set up runner	2026-12-17T17:45:39.7043960Z cmux-runner-hook: job scratch: none for this job: [Errno 13] Permission denied: '/Users/Shared/cmux-build-fleet/job-scratch/cmux24-glaeda-hq-app-probe'
+cloud-move-journey-production	Set up runner	2026-12-17T17:45:39.7046050Z cmux-runner-hook: derived data slot: /Users/Shared/cmux-build-fleet/dd/main; CMUX_DERIVED_DATA_SLOT=/Users/Shared/cmux-build-fleet/dd/main via GITHUB_ENV+RUNNER_TEMP
+cloud-move-journey-production	Set up runner	2026-12-17T17:45:39.7054250Z cmux-runner-hook: git shim: checkout checks the fleet Git proxy
+cloud-move-journey-production	Set up runner	2026-12-17T17:45:39.8551780Z cmux-runner-hook: emptied the workspace /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq an earlier job left sparse as a partial clone (checkout clones it fresh)
+cloud-move-journey-production	Set up runner	2026-12-17T17:45:39.8818240Z cmux-runner-hook: job telemetry sampling
+cloud-move-journey-production	Set up runner	2026-12-17T17:45:39.8820270Z cmux-runner-hook: glaeda-disk not installed; skipped
+cloud-move-journey-production	Scheduled app runner gate	﻿2026-12-17T17:45:39.9110730Z ##[group]Run case "$RUNNER_NAME" in
+cloud-move-journey-production	Scheduled app runner gate	2026-12-17T17:45:39.9110970Z ^[[36;1mcase "$RUNNER_NAME" in^[[0m
+cloud-move-journey-production	Scheduled app runner gate	2026-12-17T17:45:39.9111280Z ^[[36;1m  cmux24-glaeda-hq-fleet-route|cmux24-glaeda-hq-fleet-route-[0-9]|cmux24-glaeda-hq-fleet-route-[0-9][0-9]) echo "owner-only app runner: $RUNNER_NAME" ;;^[[0m
+cloud-move-journey-production	Scheduled app runner gate	2026-12-17T17:45:39.9111700Z ^[[36;1m  cmux8s-mac-mini-glaeda-hq-app-probe) echo "owner-only app runner (cmuxci-gui-03): $RUNNER_NAME" ;;^[[0m
+cloud-move-journey-production	Scheduled app runner gate	2026-12-17T17:45:39.9112030Z ^[[36;1m  cmux24-glaeda-hq-app-probe) echo "owner-only app runner (cmuxci-gui-01): $RUNNER_NAME" ;;^[[0m
+cloud-move-journey-production	Scheduled app runner gate	2026-12-17T17:45:39.9112390Z ^[[36;1m  *-cv2-*) [ "$(/bin/launchctl managername 2>/dev/null)" = Aqua ] || { echo "::error::$RUNNER_NAME: a cv2 grant with no Aqua session"; exit 1; } ;;^[[0m
+cloud-move-journey-production	Scheduled app runner gate	2026-12-17T17:45:39.9112730Z ^[[36;1m  *) echo "::error::$RUNNER_NAME is not the isolated app-probe runner"; exit 1 ;;^[[0m
+cloud-move-journey-production	Scheduled app runner gate	2026-12-17T17:45:39.9112910Z ^[[36;1mesac^[[0m
+cloud-move-journey-production	Scheduled app runner gate	2026-12-17T17:45:39.9120460Z shell: /bin/bash -e {0}
+cloud-move-journey-production	Scheduled app runner gate	2026-12-17T17:45:39.9120590Z env:
+cloud-move-journey-production	Scheduled app runner gate	2026-12-17T17:45:39.9120710Z   HQ_CI_CLAUDE: on
+cloud-move-journey-production	Scheduled app runner gate	2026-12-17T17:45:39.9120830Z   CLOUD_CAPTURE_SIGN_IN: oidc
+cloud-move-journey-production	Scheduled app runner gate	2026-12-17T17:45:39.9121080Z   PYTHONPATH: /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/tools/fleet-reconcilers/app_spend
+cloud-move-journey-production	Scheduled app runner gate	2026-12-17T17:45:39.9121600Z   CMUX_DERIVED_DATA_SLOT: /Users/Shared/cmux-build-fleet/dd/main
+cloud-move-journey-production	Scheduled app runner gate	2026-12-17T17:45:39.9121780Z ##[endgroup]
+cloud-move-journey-production	Scheduled app runner gate	2026-12-17T17:45:39.9238230Z owner-only app runner (cmuxci-gui-01): cmux24-glaeda-hq-app-probe
+cloud-move-journey-production	Started	﻿2026-12-17T17:45:39.9258620Z ##[group]Run echo "at=$(date -u +%s)" >> "$GITHUB_OUTPUT"
+cloud-move-journey-production	Started	2026-12-17T17:45:39.9258820Z ^[[36;1mecho "at=$(date -u +%s)" >> "$GITHUB_OUTPUT"^[[0m
+cloud-move-journey-production	Started	2026-12-17T17:45:39.9266590Z shell: /bin/bash -e {0}
+cloud-move-journey-production	Started	2026-12-17T17:45:39.9266710Z env:
+cloud-move-journey-production	Started	2026-12-17T17:45:39.9266800Z   HQ_CI_CLAUDE: on
+cloud-move-journey-production	Started	2026-12-17T17:45:39.9266920Z   CLOUD_CAPTURE_SIGN_IN: oidc
+cloud-move-journey-production	Started	2026-12-17T17:45:39.9267160Z   PYTHONPATH: /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/tools/fleet-reconcilers/app_spend
+cloud-move-journey-production	Started	2026-12-17T17:45:39.9267460Z   CMUX_DERIVED_DATA_SLOT: /Users/Shared/cmux-build-fleet/dd/main
+cloud-move-journey-production	Started	2026-12-17T17:45:39.9267630Z ##[endgroup]
+cloud-move-journey-production	Checkout	﻿2026-12-17T17:45:39.9437480Z ##[group]Run actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9437710Z with:
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9437830Z   fetch-depth: 1
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9437950Z   persist-credentials: false
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9438210Z   sparse-checkout: /tools/fleet-reconcilers/
+cloud-move-journey-production	Checkout	/build-fleet/pr_capture/
+cloud-move-journey-production	Checkout	/build-fleet/archive_safety.py
+cloud-move-journey-production	Checkout	
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9438450Z   sparse-checkout-cone-mode: false
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9438600Z   repository: manaflow-ai/cmuxterm-hq
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9439850Z   token: ***
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9440000Z   ssh-strict: true
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9440100Z   ssh-user: git
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9440210Z   clean: true
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9440320Z   fetch-tags: false
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9440420Z   show-progress: true
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9440540Z   lfs: false
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9440630Z   submodules: false
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9440760Z   set-safe-directory: true
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9440880Z env:
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9440980Z   HQ_CI_CLAUDE: on
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9441090Z   CLOUD_CAPTURE_SIGN_IN: oidc
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9441360Z   PYTHONPATH: /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/tools/fleet-reconcilers/app_spend
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9441660Z   CMUX_DERIVED_DATA_SLOT: /Users/Shared/cmux-build-fleet/dd/main
+cloud-move-journey-production	Checkout	2026-12-17T17:45:39.9441840Z ##[endgroup]
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.0140990Z Syncing repository: manaflow-ai/cmuxterm-hq
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.0141590Z ##[group]Getting Git version info
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.0141850Z Working directory is '/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq'
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.0147320Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git version
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.2977310Z git version 2.54.0 (Apple Git-157)
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.2991080Z ##[endgroup]
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.3006840Z Temporarily overriding HOME='/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/1fcda200-b4ad-4773-84b9-1a4b0cdbcff1' before making global git config changes
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.3007450Z Adding repository directory to the temporary git global config as a safe directory
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.3009550Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --global --add safe.directory /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.3223920Z Deleting the contents of '/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq'
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.3225890Z ##[group]Initializing the repository
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.3228300Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git init /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.3448670Z Initialized empty Git repository in /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/.git/
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.3453640Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git remote add origin https://github.com/manaflow-ai/cmuxterm-hq
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.3611720Z ##[endgroup]
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.3612010Z ##[group]Disabling automatic garbage collection
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.3613360Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local gc.auto 0
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.3747010Z ##[endgroup]
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.3747290Z ##[group]Setting up auth
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.3747480Z Removing SSH command configuration
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.3749330Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --name-only --get-regexp core\.sshCommand
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.3876500Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.4645200Z Removing HTTP extra header
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.4646890Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.4779700Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.5315740Z Removing includeIf entries pointing to credentials config files
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.5317890Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.5455180Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.6017650Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --file /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/git-credentials-8d916067-b7c3-4a0f-a2ef-5b2e0c49b92f.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.6191720Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local includeIf.gitdir:/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/.git.path /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/git-credentials-8d916067-b7c3-4a0f-a2ef-5b2e0c49b92f.config
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.6367030Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local includeIf.gitdir:/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/.git/worktrees/*.path /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/git-credentials-8d916067-b7c3-4a0f-a2ef-5b2e0c49b92f.config
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.6731850Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-8d916067-b7c3-4a0f-a2ef-5b2e0c49b92f.config
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.7033460Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-8d916067-b7c3-4a0f-a2ef-5b2e0c49b92f.config
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.7326470Z ##[endgroup]
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.7326710Z ##[group]Fetching the repository
+cloud-move-journey-production	Checkout	2026-12-17T17:45:40.7329700Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --filter=blob:none --depth=1 origin +a8b2211a664874023c4d9f99ed437167c395bea2:refs/remotes/origin/main
+cloud-move-journey-production	Checkout	2026-12-17T17:45:44.4483340Z From https://github.com/manaflow-ai/cmuxterm-hq
+cloud-move-journey-production	Checkout	2026-12-17T17:45:44.4484320Z  * [new ref]         a8b2211a664874023c4d9f99ed437167c395bea2 -> origin/main
+cloud-move-journey-production	Checkout	2026-12-17T17:45:44.4657380Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git branch --list --remote origin/main
+cloud-move-journey-production	Checkout	2026-12-17T17:45:44.5086310Z   origin/main
+cloud-move-journey-production	Checkout	2026-12-17T17:45:44.5091040Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git rev-parse refs/remotes/origin/main
+cloud-move-journey-production	Checkout	2026-12-17T17:45:44.5509950Z a8b2211a664874023c4d9f99ed437167c395bea2
+cloud-move-journey-production	Checkout	2026-12-17T17:45:44.5512690Z ##[endgroup]
+cloud-move-journey-production	Checkout	2026-12-17T17:45:44.5512940Z ##[group]Determining the checkout info
+cloud-move-journey-production	Checkout	2026-12-17T17:45:44.5514110Z ##[endgroup]
+cloud-move-journey-production	Checkout	2026-12-17T17:45:44.5514410Z ##[group]Setting up sparse checkout
+cloud-move-journey-production	Checkout	2026-12-17T17:45:44.5515910Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config core.sparseCheckout true
+cloud-move-journey-production	Checkout	2026-12-17T17:45:44.5920960Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git rev-parse --git-path info/sparse-checkout
+cloud-move-journey-production	Checkout	2026-12-17T17:45:44.6220560Z .git/info/sparse-checkout
+cloud-move-journey-production	Checkout	2026-12-17T17:45:44.6224830Z ##[endgroup]
+cloud-move-journey-production	Checkout	2026-12-17T17:45:44.6225000Z ##[group]Checking out the ref
+cloud-move-journey-production	Checkout	2026-12-17T17:45:44.6227090Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git checkout --progress --force -B main refs/remotes/origin/main
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7341400Z branch 'main' set up to track 'origin/main'.
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7367010Z Updating files:   0% (1/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7367200Z Updating files:   1% (21/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7367450Z Updating files:   2% (42/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7367770Z Updating files:   3% (63/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7367990Z Updating files:   4% (84/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7368170Z Updating files:   5% (105/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7368320Z Updating files:   6% (126/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7368500Z Updating files:   7% (146/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7368650Z Updating files:   8% (167/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7368830Z Updating files:   9% (188/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7368990Z Updating files:  10% (209/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7369140Z Updating files:  11% (230/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7369300Z Updating files:  12% (251/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7369460Z Updating files:  13% (271/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7369600Z Updating files:  14% (292/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7369760Z Updating files:  15% (313/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7369900Z Updating files:  16% (334/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7370050Z Updating files:  17% (355/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7370200Z Updating files:  18% (376/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7370330Z Updating files:  19% (396/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7370480Z Updating files:  20% (417/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7370640Z Updating files:  21% (438/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7370770Z Updating files:  22% (459/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7370920Z Updating files:  23% (480/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7371060Z Updating files:  24% (501/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7371310Z Updating files:  25% (521/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7371480Z Updating files:  26% (542/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7371620Z Updating files:  27% (563/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7371830Z Updating files:  28% (584/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7371960Z Updating files:  29% (605/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7372230Z Updating files:  30% (626/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7372420Z Updating files:  31% (647/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7372570Z Updating files:  32% (667/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7372720Z Updating files:  33% (688/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7372870Z Updating files:  34% (709/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7373010Z Updating files:  35% (730/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7373150Z Updating files:  36% (751/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7373350Z Updating files:  37% (772/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7373520Z Updating files:  38% (792/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7373750Z Updating files:  39% (813/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7373880Z Updating files:  40% (834/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7374090Z Updating files:  41% (855/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7374510Z Updating files:  42% (876/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7374660Z Updating files:  43% (897/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7374810Z Updating files:  44% (917/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7374940Z Updating files:  45% (938/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7375090Z Updating files:  46% (959/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7375230Z Updating files:  47% (980/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7375380Z Updating files:  48% (1001/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7375540Z Updating files:  49% (1022/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7375690Z Updating files:  50% (1042/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7375850Z Updating files:  51% (1063/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7376000Z Updating files:  52% (1084/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7376140Z Updating files:  53% (1105/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7376330Z Updating files:  54% (1126/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7377010Z Updating files:  55% (1147/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7377120Z Updating files:  56% (1168/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7377570Z Updating files:  57% (1188/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7377730Z Updating files:  58% (1209/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7377950Z Updating files:  59% (1230/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7378070Z Updating files:  60% (1251/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7378180Z Updating files:  61% (1272/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7378550Z Updating files:  62% (1293/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7378710Z Updating files:  63% (1313/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7378830Z Updating files:  64% (1334/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7378950Z Updating files:  65% (1355/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7379060Z Updating files:  66% (1376/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7379170Z Updating files:  67% (1397/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7379830Z Updating files:  68% (1418/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7379940Z Updating files:  69% (1438/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7380040Z Updating files:  70% (1459/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7380490Z Updating files:  71% (1480/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7380600Z Updating files:  72% (1501/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7380710Z Updating files:  73% (1522/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7380830Z Updating files:  74% (1543/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7380950Z Updating files:  75% (1563/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7381270Z Updating files:  76% (1584/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7381380Z Updating files:  77% (1605/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7381480Z Updating files:  78% (1626/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7381590Z Updating files:  79% (1647/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7381710Z Updating files:  80% (1668/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7382110Z Updating files:  81% (1689/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7382560Z Updating files:  82% (1709/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7382850Z Updating files:  83% (1730/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7383010Z Updating files:  84% (1751/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7383120Z Updating files:  84% (1757/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7383220Z Updating files:  85% (1772/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7383390Z Updating files:  86% (1793/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7383510Z Updating files:  87% (1814/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7383610Z Updating files:  88% (1834/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7383810Z Updating files:  89% (1855/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7383910Z Updating files:  90% (1876/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7384020Z Updating files:  91% (1897/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7384350Z Updating files:  92% (1918/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7384450Z Updating files:  93% (1939/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7384570Z Updating files:  94% (1959/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7384970Z Updating files:  95% (1980/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7385170Z Updating files:  96% (2001/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7385310Z Updating files:  97% (2022/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7385410Z Updating files:  98% (2043/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7385540Z Updating files:  99% (2064/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7385970Z Updating files: 100% (2084/2084)
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7386090Z Updating files: 100% (2084/2084), done.
+cloud-move-journey-production	Checkout	2026-12-17T17:46:12.7386210Z Reset branch 'main'
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.4020600Z ##[endgroup]
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.4509300Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git log -1 --format=%H
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.4999770Z a8b2211a664874023c4d9f99ed437167c395bea2
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.5006300Z ##[group]Removing auth
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.5006520Z Removing SSH command configuration
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.5008910Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --name-only --get-regexp core\.sshCommand
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.5474060Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.6655350Z Removing HTTP extra header
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.6655920Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.7109460Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.8228120Z Removing includeIf entries pointing to credentials config files
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.8229530Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.8728310Z includeif.gitdir:/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/.git.path
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.8729100Z includeif.gitdir:/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/.git/worktrees/*.path
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.8729500Z includeif.gitdir:/github/workspace/.git.path
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.8729730Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.8733460Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --get-all includeif.gitdir:/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/.git.path
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.9268800Z /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/git-credentials-8d916067-b7c3-4a0f-a2ef-5b2e0c49b92f.config
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.9275330Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --unset includeif.gitdir:/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/.git.path /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/git-credentials-8d916067-b7c3-4a0f-a2ef-5b2e0c49b92f.config
+cloud-move-journey-production	Checkout	2026-12-17T17:46:13.9813640Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --get-all includeif.gitdir:/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/.git/worktrees/*.path
+cloud-move-journey-production	Checkout	2026-12-17T17:46:14.0046320Z /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/git-credentials-8d916067-b7c3-4a0f-a2ef-5b2e0c49b92f.config
+cloud-move-journey-production	Checkout	2026-12-17T17:46:14.0054340Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --unset includeif.gitdir:/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/.git/worktrees/*.path /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/git-credentials-8d916067-b7c3-4a0f-a2ef-5b2e0c49b92f.config
+cloud-move-journey-production	Checkout	2026-12-17T17:46:14.0303290Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+cloud-move-journey-production	Checkout	2026-12-17T17:46:14.0558760Z /github/runner_temp/git-credentials-8d916067-b7c3-4a0f-a2ef-5b2e0c49b92f.config
+cloud-move-journey-production	Checkout	2026-12-17T17:46:14.0576250Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --unset includeif.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-8d916067-b7c3-4a0f-a2ef-5b2e0c49b92f.config
+cloud-move-journey-production	Checkout	2026-12-17T17:46:14.0832370Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+cloud-move-journey-production	Checkout	2026-12-17T17:46:14.1023660Z /github/runner_temp/git-credentials-8d916067-b7c3-4a0f-a2ef-5b2e0c49b92f.config
+cloud-move-journey-production	Checkout	2026-12-17T17:46:14.1030740Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-8d916067-b7c3-4a0f-a2ef-5b2e0c49b92f.config
+cloud-move-journey-production	Checkout	2026-12-17T17:46:14.1233240Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+cloud-move-journey-production	Checkout	2026-12-17T17:46:14.2097370Z Removing credentials config '/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/git-credentials-8d916067-b7c3-4a0f-a2ef-5b2e0c49b92f.config'
+cloud-move-journey-production	Checkout	2026-12-17T17:46:14.2105370Z ##[endgroup]
+cloud-move-journey-production	Checked out	﻿2026-12-17T17:46:14.2188340Z ##[group]Run echo "at=$(date -u +%s)" >> "$GITHUB_OUTPUT"
+cloud-move-journey-production	Checked out	2026-12-17T17:46:14.2188620Z ^[[36;1mecho "at=$(date -u +%s)" >> "$GITHUB_OUTPUT"^[[0m
+cloud-move-journey-production	Checked out	2026-12-17T17:46:14.2304980Z shell: /bin/bash -e {0}
+cloud-move-journey-production	Checked out	2026-12-17T17:46:14.2305390Z env:
+cloud-move-journey-production	Checked out	2026-12-17T17:46:14.2305870Z   HQ_CI_CLAUDE: on
+cloud-move-journey-production	Checked out	2026-12-17T17:46:14.2306000Z   CLOUD_CAPTURE_SIGN_IN: oidc
+cloud-move-journey-production	Checked out	2026-12-17T17:46:14.2306320Z   PYTHONPATH: /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/tools/fleet-reconcilers/app_spend
+cloud-move-journey-production	Checked out	2026-12-17T17:46:14.2306690Z   CMUX_DERIVED_DATA_SLOT: /Users/Shared/cmux-build-fleet/dd/main
+cloud-move-journey-production	Checked out	2026-12-17T17:46:14.2306890Z ##[endgroup]
+cloud-move-journey-production	Job keychain	﻿2026-12-17T17:46:14.2522570Z ##[group]Run python3 -I tools/fleet-reconcilers/job_keychain.py setup --dir "$RUNNER_TEMP/job-keychain"
+cloud-move-journey-production	Job keychain	2026-12-17T17:46:14.2523030Z ^[[36;1mpython3 -I tools/fleet-reconcilers/job_keychain.py setup --dir "$RUNNER_TEMP/job-keychain"^[[0m
+cloud-move-journey-production	Job keychain	2026-12-17T17:46:14.2534540Z shell: /bin/bash -e {0}
+cloud-move-journey-production	Job keychain	2026-12-17T17:46:14.2534680Z env:
+cloud-move-journey-production	Job keychain	2026-12-17T17:46:14.2534800Z   HQ_CI_CLAUDE: on
+cloud-move-journey-production	Job keychain	2026-12-17T17:46:14.2534900Z   CLOUD_CAPTURE_SIGN_IN: oidc
+cloud-move-journey-production	Job keychain	2026-12-17T17:46:14.2535190Z   PYTHONPATH: /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/tools/fleet-reconcilers/app_spend
+cloud-move-journey-production	Job keychain	2026-12-17T17:46:14.2535880Z   CMUX_DERIVED_DATA_SLOT: /Users/Shared/cmux-build-fleet/dd/main
+cloud-move-journey-production	Job keychain	2026-12-17T17:46:14.2536080Z ##[endgroup]
+cloud-move-journey-production	Job keychain	2026-12-17T17:46:14.6051670Z job keychain: unlocked in the GUI session (gui/5101) too
+cloud-move-journey-production	Job keychain	2026-12-17T17:46:14.6052190Z job keychain: this job's own keychain is unlocked, the default and the whole search list (was 1 keychain(s)); teardown puts them back
+cloud-move-journey-production	Read the machine-making probe jobs in progress	﻿2026-12-17T17:46:14.6126600Z ##[group]Run python3 -I tools/fleet-reconcilers/cloud_chat_app_probe.py busy --out "$RUNNER_TEMP/busy.json"
+cloud-move-journey-production	Read the machine-making probe jobs in progress	2026-12-17T17:46:14.6127080Z ^[[36;1mpython3 -I tools/fleet-reconcilers/cloud_chat_app_probe.py busy --out "$RUNNER_TEMP/busy.json"^[[0m
+cloud-move-journey-production	Read the machine-making probe jobs in progress	2026-12-17T17:46:14.6137020Z shell: /bin/bash -e {0}
+cloud-move-journey-production	Read the machine-making probe jobs in progress	2026-12-17T17:46:14.6137210Z env:
+cloud-move-journey-production	Read the machine-making probe jobs in progress	2026-12-17T17:46:14.6137370Z   HQ_CI_CLAUDE: on
+cloud-move-journey-production	Read the machine-making probe jobs in progress	2026-12-17T17:46:14.6137490Z   CLOUD_CAPTURE_SIGN_IN: oidc
+cloud-move-journey-production	Read the machine-making probe jobs in progress	2026-12-17T17:46:14.6138640Z   PYTHONPATH: /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/tools/fleet-reconcilers/app_spend
+cloud-move-journey-production	Read the machine-making probe jobs in progress	2026-12-17T17:46:14.6139060Z   CMUX_DERIVED_DATA_SLOT: /Users/Shared/cmux-build-fleet/dd/main
+cloud-move-journey-production	Read the machine-making probe jobs in progress	2026-12-17T17:46:14.6140750Z   GH_TOKEN: ***
+cloud-move-journey-production	Read the machine-making probe jobs in progress	2026-12-17T17:46:14.6140880Z ##[endgroup]
+cloud-move-journey-production	Read the machine-making probe jobs in progress	2026-12-17T17:46:18.7313230Z {"busy": ["synthetic-probes.yml:vault-no-bypass-production"], "read_at": "2026-12-17T17:46:18Z"}
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	﻿2026-12-17T17:46:18.7563770Z ##[group]Run mkdir -p "$RUNNER_TEMP/result"
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:46:18.7564190Z ^[[36;1mmkdir -p "$RUNNER_TEMP/result"^[[0m
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:46:18.7564720Z ^[[36;1mpython3 -I tools/fleet-reconcilers/cloud_journeys_probe.py run --real-leg stub \^[[0m
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:46:18.7565410Z ^[[36;1m  --work "$RUNNER_TEMP/cloud-move-journey" --out-dir "$RUNNER_TEMP/result" \^[[0m
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:46:18.7566210Z ^[[36;1m  --mark "$RUNNER_TEMP/cloud-move-journey.mark.json" --busy-file "$RUNNER_TEMP/busy.json" | tee -a "$GITHUB_STEP_SUMMARY"^[[0m
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:46:18.7669540Z shell: /bin/bash -e {0}
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:46:18.7669740Z env:
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:46:18.7669830Z   HQ_CI_CLAUDE: on
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:46:18.7669940Z   CLOUD_CAPTURE_SIGN_IN: oidc
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:46:18.7670340Z   PYTHONPATH: /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/tools/fleet-reconcilers/app_spend
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:46:18.7670680Z   CMUX_DERIVED_DATA_SLOT: /Users/Shared/cmux-build-fleet/dd/main
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:46:18.7671120Z   CLOUD_PROBE_PRODUCTION_STACK_EMAIL: ***
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:46:18.7671340Z   CLOUD_PROBE_PRODUCTION_STACK_PASSWORD: ***
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:46:18.7671530Z   CLOUD_PROBE_GATEWAY_UPSTREAM: http://sr2-gateway.tail137216.ts.net:4016
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:46:18.7672000Z ##[endgroup]
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:55:01.0952790Z mesh census: {"team": "team_d9753ae7bf17ea2f6eaf", "tenants": {"65c2d30e-bc49-48aa-953c-fc5ac6b9993c": "no mesh experiment", "b5ed66ae-feec-4e59-b584-67011c71ae8f": [{"devices": 0, "mesh": "mesh_9fdzzp723a7ens7e3a7dsgx8m0", "newest": null, "older_than_1h": 0, "oldest": null, "reap_failed": 0, "reaped": 0}], "bf6cc118-568b-4982-8ee5-10a35bbf82cc": [{"devices": 0, "mesh": "mesh_pxpcvmyd8h1vsrttv4ecdf0qw8", "newest": null, "older_than_1h": 0, "oldest": null, "reap_failed": 0, "reaped": 0}], "e277cf22-5177-4734-a3ed-2e3807e3b73d": "no mesh experiment", "ecfa9eb6-ed6b-4c74-97f0-a8b1f6264042": "no mesh experiment"}}
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:55:03.7761800Z install census: {"installs": 120, "live": 20, "live_by_kind": {"cli": 3, "mac": 7, "vm": 10}, "revoke_failed": 0, "revoked": 100, "revoked_now": 3, "stale": 3}
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:58:22.2865620Z cloud-chat-attach-production: skip (not run: sign-in: cmux cloud list-machines did not answer signed in within 180 s (exit 1: machine list loaded=None; cloud.timeout: cloud list-machines ran past 90 s))
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:58:22.2866750Z cloud-session-move-to-cloud-production: skip (not run: sign-in: cmux cloud list-machines did not answer signed in within 180 s (exit 1: machine list loaded=None; cloud.timeout: cloud list-machines ran past 90 s))
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:58:22.2867750Z cloud-session-move-to-local-production: skip (not run: sign-in: cmux cloud list-machines did not answer signed in within 180 s (exit 1: machine list loaded=None; cloud.timeout: cloud list-machines ran past 90 s))
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:58:22.2868530Z cloud-chat-replies-production: fail (sign-in: cmux cloud list-machines did not answer signed in within 180 s (exit 1: machine list loaded=None; cloud.timeout: cloud list-machines ran past 90 s))
+cloud-move-journey-production	Probe the move-to-cloud journey (team gateway)	2026-12-17T17:58:22.2869310Z cloud-session-roundtrip-production: skip (not run: sign-in: cmux cloud list-machines did not answer signed in within 180 s (exit 1: machine list loaded=None; cloud.timeout: cloud list-machines ran past 90 s))
+cloud-move-journey-production	Delete the journey run's machine	﻿2026-12-17T17:58:22.3031470Z ##[group]Run set -o pipefail  # cleanup's exit (1: a machine of the run may be left), not tee's
+cloud-move-journey-production	Delete the journey run's machine	2026-12-17T17:58:22.3031770Z ^[[36;1mset -o pipefail  # cleanup's exit (1: a machine of the run may be left), not tee's^[[0m
+cloud-move-journey-production	Delete the journey run's machine	2026-12-17T17:58:22.3032120Z ^[[36;1mif [ -f "$RUNNER_TEMP/cloud-move-journey.mark.json" ]; then^[[0m
+cloud-move-journey-production	Delete the journey run's machine	2026-12-17T17:58:22.3032410Z ^[[36;1m  python3 -I tools/fleet-reconcilers/cloud_chat_app_probe.py cleanup --work "$RUNNER_TEMP/cloud-move-journey" \^[[0m
+cloud-move-journey-production	Delete the journey run's machine	2026-12-17T17:58:22.3032770Z ^[[36;1m    --mark "$RUNNER_TEMP/cloud-move-journey.mark.json" | tee -a "$GITHUB_STEP_SUMMARY"^[[0m
+cloud-move-journey-production	Delete the journey run's machine	2026-12-17T17:58:22.3032980Z ^[[36;1mfi^[[0m
+cloud-move-journey-production	Delete the journey run's machine	2026-12-17T17:58:22.3091800Z shell: /bin/bash -e {0}
+cloud-move-journey-production	Delete the journey run's machine	2026-12-17T17:58:22.3091920Z env:
+cloud-move-journey-production	Delete the journey run's machine	2026-12-17T17:58:22.3092010Z   HQ_CI_CLAUDE: on
+cloud-move-journey-production	Delete the journey run's machine	2026-12-17T17:58:22.3092120Z   CLOUD_CAPTURE_SIGN_IN: oidc
+cloud-move-journey-production	Delete the journey run's machine	2026-12-17T17:58:22.3092420Z   PYTHONPATH: /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/tools/fleet-reconcilers/app_spend
+cloud-move-journey-production	Delete the journey run's machine	2026-12-17T17:58:22.3092710Z   CMUX_DERIVED_DATA_SLOT: /Users/Shared/cmux-build-fleet/dd/main
+cloud-move-journey-production	Delete the journey run's machine	2026-12-17T17:58:22.3093370Z   CLOUD_PROBE_PRODUCTION_STACK_EMAIL: ***
+cloud-move-journey-production	Delete the journey run's machine	2026-12-17T17:58:22.3093580Z   CLOUD_PROBE_PRODUCTION_STACK_PASSWORD: ***
+cloud-move-journey-production	Delete the journey run's machine	2026-12-17T17:58:22.3096110Z ##[endgroup]
+cloud-move-journey-production	Delete the journey run's machine	2026-12-17T17:58:22.5856890Z cleanup: the run deleted its machine itself
+cloud-move-journey-production	Hand the result to the record job (a job output, no artifact storage)	﻿2026-12-17T17:58:22.5941210Z ##[group]Run python3 -I tools/fleet-reconcilers/result_handoff.py pack --base "$RUNNER_TEMP/result" "$RUNNER_TEMP/result/app-chat-production-move-to-cloud.json" "$RUNNER_TEMP/result/app-chat-production.json" "$RUNNER_TEMP/result/app-chat-production-round-trip.json" "$RUNNER_TEMP/result/"*.driver-error.json >> "$GITHUB_OUTPUT"
+cloud-move-journey-production	Hand the result to the record job (a job output, no artifact storage)	2026-12-17T17:58:22.5942690Z ^[[36;1mpython3 -I tools/fleet-reconcilers/result_handoff.py pack --base "$RUNNER_TEMP/result" "$RUNNER_TEMP/result/app-chat-production-move-to-cloud.json" "$RUNNER_TEMP/result/app-chat-production.json" "$RUNNER_TEMP/result/app-chat-production-round-trip.json" "$RUNNER_TEMP/result/"*.driver-error.json >> "$GITHUB_OUTPUT"^[[0m
+cloud-move-journey-production	Hand the result to the record job (a job output, no artifact storage)	2026-12-17T17:58:22.5959240Z shell: /bin/bash -e {0}
+cloud-move-journey-production	Hand the result to the record job (a job output, no artifact storage)	2026-12-17T17:58:22.5959430Z env:
+cloud-move-journey-production	Hand the result to the record job (a job output, no artifact storage)	2026-12-17T17:58:22.5959520Z   HQ_CI_CLAUDE: on
+cloud-move-journey-production	Hand the result to the record job (a job output, no artifact storage)	2026-12-17T17:58:22.5959640Z   CLOUD_CAPTURE_SIGN_IN: oidc
+cloud-move-journey-production	Hand the result to the record job (a job output, no artifact storage)	2026-12-17T17:58:22.5960150Z   PYTHONPATH: /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/tools/fleet-reconcilers/app_spend
+cloud-move-journey-production	Hand the result to the record job (a job output, no artifact storage)	2026-12-17T17:58:22.5960680Z   CMUX_DERIVED_DATA_SLOT: /Users/Shared/cmux-build-fleet/dd/main
+cloud-move-journey-production	Hand the result to the record job (a job output, no artifact storage)	2026-12-17T17:58:22.5960850Z ##[endgroup]
+cloud-move-journey-production	Hand the result to the record job (a job output, no artifact storage)	2026-12-17T17:58:22.6763830Z result_handoff: packed 3 file(s): app-chat-production-move-to-cloud.json, app-chat-production-round-trip.json, app-chat-production.json
+cloud-move-journey-production	Remove the job keychain	﻿2026-12-17T17:58:22.6812520Z ##[group]Run python3 -I tools/fleet-reconcilers/job_keychain.py teardown --dir "$RUNNER_TEMP/job-keychain"
+cloud-move-journey-production	Remove the job keychain	2026-12-17T17:58:22.6812890Z ^[[36;1mpython3 -I tools/fleet-reconcilers/job_keychain.py teardown --dir "$RUNNER_TEMP/job-keychain"^[[0m
+cloud-move-journey-production	Remove the job keychain	2026-12-17T17:58:22.6820680Z shell: /bin/bash -e {0}
+cloud-move-journey-production	Remove the job keychain	2026-12-17T17:58:22.6820800Z env:
+cloud-move-journey-production	Remove the job keychain	2026-12-17T17:58:22.6820900Z   HQ_CI_CLAUDE: on
+cloud-move-journey-production	Remove the job keychain	2026-12-17T17:58:22.6821090Z   CLOUD_CAPTURE_SIGN_IN: oidc
+cloud-move-journey-production	Remove the job keychain	2026-12-17T17:58:22.6821340Z   PYTHONPATH: /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq/tools/fleet-reconcilers/app_spend
+cloud-move-journey-production	Remove the job keychain	2026-12-17T17:58:22.6821660Z   CMUX_DERIVED_DATA_SLOT: /Users/Shared/cmux-build-fleet/dd/main
+cloud-move-journey-production	Remove the job keychain	2026-12-17T17:58:22.6821830Z ##[endgroup]
+cloud-move-journey-production	Remove the job keychain	2026-12-17T17:58:22.8124240Z job keychain: the search list and default are back; this job's keychain is deleted
+cloud-move-journey-production	Post Checkout	﻿2026-12-17T17:58:22.8261470Z Post job cleanup.
+cloud-move-journey-production	Post Checkout	2026-12-17T17:58:22.9801150Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git version
+cloud-move-journey-production	Post Checkout	2026-12-17T17:58:23.0158730Z git version 2.54.0 (Apple Git-157)
+cloud-move-journey-production	Post Checkout	2026-12-17T17:58:23.0173660Z Temporarily overriding HOME='/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/6664c48f-e2e6-41c6-9b32-488c68ccd804' before making global git config changes
+cloud-move-journey-production	Post Checkout	2026-12-17T17:58:23.0174160Z Adding repository directory to the temporary git global config as a safe directory
+cloud-move-journey-production	Post Checkout	2026-12-17T17:58:23.0175400Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --global --add safe.directory /Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/cmuxterm-hq/cmuxterm-hq
+cloud-move-journey-production	Post Checkout	2026-12-17T17:58:23.0311350Z Removing SSH command configuration
+cloud-move-journey-production	Post Checkout	2026-12-17T17:58:23.0313790Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --name-only --get-regexp core\.sshCommand
+cloud-move-journey-production	Post Checkout	2026-12-17T17:58:23.0455070Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+cloud-move-journey-production	Post Checkout	2026-12-17T17:58:23.1452730Z Removing HTTP extra header
+cloud-move-journey-production	Post Checkout	2026-12-17T17:58:23.1455700Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+cloud-move-journey-production	Post Checkout	2026-12-17T17:58:23.1642920Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+cloud-move-journey-production	Post Checkout	2026-12-17T17:58:23.2381130Z Removing includeIf entries pointing to credentials config files
+cloud-move-journey-production	Post Checkout	2026-12-17T17:58:23.2383640Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+cloud-move-journey-production	Post Checkout	2026-12-17T17:58:23.2520320Z [command]/Users/cmuxci-gui-01/actions-runner-hq-app-probe/_work/_temp/glaeda-checkout-git-shim/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+cloud-move-journey-production	Complete runner	﻿2026-12-17T17:58:23.3134050Z A job completed hook has been configured by the self-hosted runner administrator
+cloud-move-journey-production	Complete runner	2026-12-17T17:58:23.3147340Z ##[group]Run '/Users/cmuxci-gui-01/actions-runner-hq-app-probe/glaeda-hooks/job-completed.sh'
+cloud-move-journey-production	Complete runner	2026-12-17T17:58:23.3152320Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+cloud-move-journey-production	Complete runner	2026-12-17T17:58:23.3152460Z ##[endgroup]
+cloud-move-journey-production	Complete runner	2026-12-17T17:58:24.3029400Z cmux-runner-hook: job telemetry recorded
+cloud-move-journey-production	Complete runner	2026-12-17T17:58:24.3032500Z cmux-runner-hook: no host lock holder to release
+cloud-move-journey-production	Complete runner	2026-12-17T17:58:24.3939550Z cmux-runner-hook: not healing the ledger file /Users/Shared/cmux-build-fleet/host.lock (LEDGER_SELF_HEAL): another account's fleet tool is running (pid 858)
+cloud-move-journey-production	Complete runner	2026-12-17T17:58:27.7674530Z cmux-runner-hook: ended 4 leftover process(es) from ~/actions-runner-hq-app-probe/_work: cmux
+cloud-move-journey-production	Complete runner	2026-12-17T17:58:28.0185910Z cmux-runner-hook: trimmed 17 leftover item(s) from ~/actions-runner-hq-app-probe/_work/_temp
+cloud-move-journey-production	Complete runner	2026-12-17T17:58:28.0595020Z cmux-runner-hook: glaeda-disk not installed; skipped
+cloud-move-journey-production	Complete job	﻿2026-12-17T17:58:28.1013960Z Evaluate and set job outputs
+cloud-move-journey-production	Complete job	2026-12-17T17:58:28.1016180Z Set output 'started'
+cloud-move-journey-production	Complete job	2026-12-17T17:58:28.1016800Z Set output 'checked_out'
+cloud-move-journey-production	Complete job	2026-12-17T17:58:28.1023980Z Set output 'result'
+cloud-move-journey-production	Complete job	2026-12-17T17:58:28.1024390Z Cleaning up orphan processes
