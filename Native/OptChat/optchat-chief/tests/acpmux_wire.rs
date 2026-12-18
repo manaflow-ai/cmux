@@ -67,7 +67,7 @@ fn turn_events(prompt_id: &str) -> Vec<Value> {
 }
 
 fn serve(listener: UnixListener, requests: Arc<Mutex<Vec<Value>>>, fail_presets: bool) {
-    serve_with(listener, requests, fail_presets, &[]);
+    serve_with(listener, requests, fail_presets, &[], false);
 }
 
 /// The first of `set`'s keys (in acpmux's order: sorted) that a daemon
@@ -88,6 +88,7 @@ fn serve_with(
     requests: Arc<Mutex<Vec<Value>>>,
     fail_presets: bool,
     unknown: &'static [&'static str],
+    refuse_effort: bool,
 ) {
     std::thread::spawn(move || {
         for conn in listener.incoming().flatten() {
@@ -118,7 +119,19 @@ fn serve_with(
                         "_acpmux/sessions" => send(reply(
                             json!({"sessions": [{"sessionId": "old", "name": "x", "status": "idle"}]}),
                         )),
-                        "session/new" => send(reply(json!({"sessionId": "s-1"}))),
+                        "session/new" => {
+                            if refuse_effort
+                                && req["params"]["_meta"]["acpmux"].get("effort").is_some()
+                            {
+                                // acpmux's wrapper for a harness that takes no
+                                // effort (cursor, opencode models declare none).
+                                send(
+                                    json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": "effort \"medium\" for opencode: Invalid params"}}),
+                                );
+                            } else {
+                                send(reply(json!({"sessionId": "s-1"})));
+                            }
+                        }
                         // A selected peer's response names its provenance; old
                         // daemons answered with the local catalog and no marker.
                         method @ ("_acpmux/harnesses" | "_acpmux/harness/health") => {
@@ -422,6 +435,90 @@ fn a_required_preset_is_installed_and_named_in_session_new() {
     assert!(new["params"]["_meta"]["acpmux"].get("effort").is_none());
 }
 
+// The port's turn preset belongs to the harness family it was installed for:
+// a session on another family (an ACP harness, opencode) must not inherit
+// Claude Code's args and system prompt. acpmux refuses both there ("only
+// Claude Code harnesses take preset args"), so an engine swapped to opencode
+// failed every turn at session/new.
+#[test]
+fn another_harness_family_never_inherits_the_turn_preset() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+    );
+    let claude_turn = Preset {
+        name: "optchat-chief-1a2b3c4d".into(),
+        harness: "claude".into(),
+        env: Default::default(),
+        args: vec!["--tools".into(), String::new()],
+        system_prompt: Some("the Chief's system text".into()),
+    };
+    let acpmux = Acpmux::new(socket, Some(claude_turn), Vec::new());
+    connect(&acpmux);
+    let mut spec = compactor_session(dir.path());
+    spec.name = "optchat-1a2b3c4d-0".into();
+    spec.harness = "opencode".into();
+    spec.preset = None;
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    let requests = requests.lock().unwrap();
+    let new = requests
+        .iter()
+        .find(|r| r["method"] == "session/new")
+        .unwrap();
+    assert!(
+        new["params"]["_meta"]["acpmux"].get("preset").is_none(),
+        "an opencode session starts without Claude's preset: {new}"
+    );
+}
+
+// A harness whose models declare no effort refuses it at session/new
+// (cursor and opencode: `effort "medium" for opencode: Invalid params`). The
+// session runs on the harness's own level, and later sessions send none.
+#[test]
+fn a_harness_that_refuses_effort_starts_on_its_own_level() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &[],
+        true,
+    );
+    let acpmux = Acpmux::new(socket, None, Vec::new());
+    connect(&acpmux);
+    let mut spec = compactor_session(dir.path());
+    spec.name = "optchat-1a2b3c4d-0".into();
+    spec.harness = "opencode".into();
+    spec.preset = None;
+    spec.effort = Some("medium".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    {
+        let requests = requests.lock().unwrap();
+        let sent: Vec<&Value> = requests
+            .iter()
+            .filter(|r| r["method"] == "session/new")
+            .collect();
+        assert_eq!(sent.len(), 2, "one refused attempt, then one retry");
+        assert!(sent[0]["params"]["_meta"]["acpmux"].get("effort").is_some());
+        assert!(sent[1]["params"]["_meta"]["acpmux"].get("effort").is_none());
+    }
+    // The harness is remembered: the next session sends no effort at all.
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    let requests = requests.lock().unwrap();
+    let sent: Vec<&Value> = requests
+        .iter()
+        .filter(|r| r["method"] == "session/new")
+        .collect();
+    assert_eq!(sent.len(), 3);
+    assert!(sent[2]["params"]["_meta"]["acpmux"].get("effort").is_none());
+}
+
 // The compactor's cached layout needs preset args: a daemon that refuses the
 // key still gets the preset (without args), and the port says args are off,
 // so the compactor keeps the old layout.
@@ -436,6 +533,7 @@ fn preset_args_are_sent_and_feature_detected() {
             requests.clone(),
             false,
             if old { &["args"] } else { &[] },
+            false,
         );
         let acpmux = Acpmux::new(socket, None, vec![compactor_preset()]);
         connect(&acpmux);
@@ -481,6 +579,7 @@ fn a_preset_system_prompt_is_installed_replaced_and_feature_detected() {
             requests.clone(),
             false,
             unknown,
+            false,
         );
         let preset = Preset {
             system_prompt: Some("seed".into()),
