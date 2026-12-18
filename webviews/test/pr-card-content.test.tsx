@@ -340,6 +340,21 @@ test("cached pull request details remain visible while a refresh is running", as
   expect(body.getAttribute("aria-busy")).toBe("true");
 });
 
+test("a settled refresh keeps cached details from replaying the load fade", async () => {
+  const cached = pullRequest();
+  const answer = { pullRequest: cached, reading: true };
+  const { body, act } = await card(answer);
+  const { resetPullRequestStore } = await import("../src/agent-session/acpmux/chips/pullRequestStore");
+
+  answer.reading = false;
+  resetPullRequestStore();
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 450)));
+
+  expect(body.dataset.cardState).toBe("ready");
+  expect(body.querySelector("[data-placeholder]")).toBeNull();
+  expect(body.hasAttribute("data-load-fade")).toBe(false);
+});
+
 test("no answer yet: the card says it is reading and keeps asking the app, not GitHub", async () => {
   const { body, calls } = await card({ pullRequest: null, reading: true });
   // The placeholders hold the rows, so "reading…" is for screen readers: no line shows and then
