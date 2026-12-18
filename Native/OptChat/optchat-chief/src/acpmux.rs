@@ -1519,7 +1519,7 @@ pub fn new_session_watching(
     if spec.fast
         && let Err(e) = client.request(
             "session/set_config_option",
-            json!({"sessionId": id, "configId": FAST_MODE_OPTION, "value": "on"}),
+            json!({"sessionId": id, "configId": FAST_MODE_OPTION, "value": models::fast_value(&result)}),
         )
     {
         let _ = client.request("_acpmux/kill", json!({"sessionId": id, "purge": true}));

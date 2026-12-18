@@ -68,3 +68,17 @@ const PICKER_FIELDS: &[&str] = &[
     "releaseDate",
     "description",
 ];
+
+/// The app-server bridge offers "priority", recent codex-acp "fast",
+/// and older versions "on". Never opt into a different tier such as
+/// "ultrafast". Old daemons omit the option metadata altogether.
+pub(super) fn fast_value(session: &Value) -> &'static str {
+    let options = session["configOptions"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["id"] == super::FAST_MODE_OPTION))
+        .and_then(|row| row["options"].as_array());
+    ["priority", "fast", "on"]
+        .into_iter()
+        .find(|value| options.is_some_and(|rows| rows.iter().any(|row| row["value"] == *value)))
+        .unwrap_or("on")
+}

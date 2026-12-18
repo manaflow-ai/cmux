@@ -35,7 +35,7 @@ pub(crate) use morph::configured_models;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -326,6 +326,9 @@ struct SlotState {
     max_active: usize,
     /// Warm sessions, each holding its slot, waiting for a node.
     warm: Vec<Warm>,
+    /// The first user of each warm name range reaps abandoned sessions.
+    /// All models and tiers on that range must finish that sweep before use.
+    sweeps: HashMap<(String, usize), Arc<std::sync::Once>>,
     /// Warm sessions being started (their slots held).
     warming: usize,
     /// Nodes blocked in `acquire`.
@@ -714,7 +717,7 @@ pub struct AcpmuxCompactor {
     /// until when it is (`with_alternate_harness`).
     alternate: Option<String>,
     exhausted_until: Mutex<Option<Instant>>,
-    reaped: AtomicBool,
+    sweep: Arc<std::sync::Once>,
     /// Probe sessions this host started: each gets its own name (cx-oqnw3).
     probes: std::sync::atomic::AtomicU64,
     /// This compactor, when shared (`shared`): a warm session then starts on
@@ -740,6 +743,12 @@ impl AcpmuxCompactor {
         slots: Arc<Slots>,
     ) -> AcpmuxCompactor {
         let model = Mutex::new(sanitize_model_for_family(spec.family, spec.model.clone()));
+        let sweep = slots
+            .lock()
+            .sweeps
+            .entry((spec.name.clone(), spec.slot_offset))
+            .or_insert_with(|| Arc::new(std::sync::Once::new()))
+            .clone();
         AcpmuxCompactor {
             port,
             spec,
@@ -762,7 +771,7 @@ impl AcpmuxCompactor {
             alternate: None,
             exhausted_until: Mutex::new(None),
             warm: 0,
-            reaped: AtomicBool::new(false),
+            sweep,
             probes: std::sync::atomic::AtomicU64::new(0),
             me: std::sync::Weak::new(),
             log: None,
@@ -1392,19 +1401,23 @@ impl AcpmuxCompactor {
         }
     }
 
-    /// Once per host: ends the warm sessions a stopped host left (by name).
+    /// A borrowed warm session is no longer in the idle pool. A second
+    /// sweep after a model switch would mistake it for a previous host's
+    /// orphan. Never hold the slots mutex while talking to the daemon.
     fn reap_warm(&self) {
-        if self.warm == 0 || self.reaped.swap(true, Ordering::SeqCst) {
+        if self.warm == 0 {
             return;
         }
-        let slots = self.slots.lock().free.len();
-        for k in 0..slots {
-            if let Ok(Some(old)) = self.port.find(&self.warm_name(k))
-                && !self.slots.holds_warm(&old)
-            {
-                let _ = self.port.end_session(&old);
+        self.sweep.call_once(|| {
+            let slots = self.slots.lock().free.len();
+            for k in 0..slots {
+                if let Ok(Some(old)) = self.port.find(&self.warm_name(k))
+                    && !self.slots.holds_warm(&old)
+                {
+                    let _ = self.port.end_session(&old);
+                }
             }
-        }
+        });
     }
 
     /// Ends a warm session no node will prompt; its slot stays the caller's.
@@ -2658,7 +2671,7 @@ pub fn compact_route(choice: Option<&str>, config: &Config) -> Result<CompactRou
 #[cfg(test)]
 mod over_budget_tests {
     use super::*;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
 
     /// 2026-12-07: 16 compactor sessions on a machine at load 66-370; 90 of
     /// 244 nodes timed out with no prompt. Over budget, two work; when the

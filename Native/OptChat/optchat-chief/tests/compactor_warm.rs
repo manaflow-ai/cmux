@@ -118,6 +118,7 @@ fn switching_speed_never_sweeps_an_in_flight_session_on_the_same_slots() {
         // find() simulates persisted sessions by returning the name as id.
         inner.taken.insert(name.clone());
         inner.ended.clear();
+        inner.finds.clear();
     }
     let fast = node(2);
     second.call(&fast, &[]).unwrap();
@@ -127,7 +128,7 @@ fn switching_speed_never_sweeps_an_in_flight_session_on_the_same_slots() {
             !inner.ended.contains(&name),
             "lost the session that a node just borrowed"
         );
-        assert_eq!(inner.finds.iter().filter(|n| **n == name).count(), 1);
+        assert!(!inner.finds.contains(&name));
         assert!(inner.specs.last().unwrap().fast);
     }
     first.end(&running);
