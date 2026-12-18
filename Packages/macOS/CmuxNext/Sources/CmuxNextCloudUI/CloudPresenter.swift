@@ -36,7 +36,7 @@ public struct CloudPresenter {
     }
 
     /// One short line: the body itself, else its first non-empty line with "…".
-    public static func summary(_ body: String, limit: Int = 120) -> String {
+    public nonisolated static func summary(_ body: String, limit: Int = 120) -> String {
         let lines = body.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         guard let first = lines.first else { return body }
         if lines.count == 1, first.count <= limit { return first }

@@ -18394,7 +18394,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The classic machine is paused, and a snapshot of it becomes a new cmux Cloud machine. Published URLs, custom domains and API keys don’t move. The classic machine is kept."
+            "value": "A snapshot of the paused classic machine becomes a new Cloud machine. URLs, domains, and API keys stay behind. The classic machine is kept."
           }
         },
         "ar": {
