@@ -464,6 +464,8 @@ fn pi_ultra_uses_the_text_endpoint_without_opening_a_coding_session() {
     for route in [
         MODEL,
         "morph-ultra/morph-dsv41flash-1017",
+        "morph-ultra/morph-dsv41flash-1214",
+        "direct:morph-ultra/morph-dsv41flash-1214",
         "morph-ultra/morph-kimik31",
         "direct:morph-ultra/morph-kimik31",
         "direct:morph-ultra/morph-dsv41flash",

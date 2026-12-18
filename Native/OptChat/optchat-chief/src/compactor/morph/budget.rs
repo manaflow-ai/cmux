@@ -297,6 +297,8 @@ mod tests {
         let flash = budgets.for_model("morph-dsv41flash", 16).unwrap();
         let dated = budgets.for_model("morph-dsv41flash-1017", 16).unwrap();
         assert!(Arc::ptr_eq(&flash, &dated));
+        let december = budgets.for_model("morph-dsv41flash-1214", 16).unwrap();
+        assert!(Arc::ptr_eq(&flash, &december));
         assert_eq!(flash.width, 4);
         assert_eq!(budgets.for_model("morph-kimik31", 16).unwrap().width, 2);
         assert_eq!(
