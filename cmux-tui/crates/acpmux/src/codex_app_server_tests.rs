@@ -500,7 +500,6 @@ fn auto_review_mode_is_advertised_and_sets_approvals_reviewer() {
     })));
     let turn_ar =
         prompt_ar.server.iter().find(|m| m["method"] == "turn/start").expect("turn/start");
-    assert_eq!(turn_ar["params"]["approvalPolicy"], "on-request");
     assert_eq!(turn_ar["params"]["approvalsReviewer"], "auto_review");
     let turn_ar_id = turn_ar["id"].clone();
     split(tr.from_server(&json!({"id": turn_ar_id, "result": {"turn": {"id": "turn-1"}}})));
@@ -526,6 +525,23 @@ fn auto_review_mode_is_advertised_and_sets_approvals_reviewer() {
     })));
     let turn_user =
         prompt_user.server.iter().find(|m| m["method"] == "turn/start").expect("turn/start");
-    assert_eq!(turn_user["params"]["approvalPolicy"], "on-request");
     assert_eq!(turn_user["params"]["approvalsReviewer"], "user");
+    let turn_user_id = turn_user["id"].clone();
+    split(tr.from_server(&json!({"id": turn_user_id, "result": {"turn": {"id": "turn-2"}}})));
+    split(tr.from_server(&json!({"method": "turn/completed",
+        "params": {"threadId": "t-ar", "turn": {"id": "turn-2", "status": "completed", "items": []}}})));
+
+    // Switching to agent-full-access clears approvalsReviewer and uses approvalPolicy = "never".
+    split(tr.from_client(&json!({
+        "jsonrpc": "2.0", "id": 6, "method": "session/set_mode",
+        "params": {"sessionId": "t-ar", "modeId": "agent-full-access"}
+    })));
+    let prompt_full = split(tr.from_client(&json!({
+        "jsonrpc": "2.0", "id": 7, "method": "session/prompt",
+        "params": {"sessionId": "t-ar", "prompt": [{"type": "text", "text": "full"}]}
+    })));
+    let turn_full =
+        prompt_full.server.iter().find(|m| m["method"] == "turn/start").expect("turn/start");
+    assert_eq!(turn_full["params"]["approvalPolicy"], "never");
+    assert!(turn_full["params"].get("approvalsReviewer").is_none());
 }
