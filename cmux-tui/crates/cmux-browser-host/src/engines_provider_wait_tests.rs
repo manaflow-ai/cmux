@@ -80,13 +80,16 @@ fn auto_is_the_apps_engine_while_the_app_is_connected() {
     assert_eq!(engines.auto_engine(false), "headless");
 
     let host = Host::new(engines.clone(), "/tmp");
-    let opened = host
-        .dispatch(&caller(), "browser.repl.open", &json!({"session": "agent-chat"}))
-        .unwrap();
+    let opened =
+        host.dispatch(&caller(), "browser.repl.open", &json!({"session": "agent-chat"})).unwrap();
     assert_eq!(opened["engine"], "cef", "{opened}");
     // Reopening with auto attaches to the same session on the same engine.
     let again = host
-        .dispatch(&caller(), "browser.repl.open", &json!({"session": "agent-chat", "engine": "auto"}))
+        .dispatch(
+            &caller(),
+            "browser.repl.open",
+            &json!({"session": "agent-chat", "engine": "auto"}),
+        )
         .unwrap();
     assert_eq!(again, json!({"session": "agent-chat", "engine": "cef", "created": false}));
     drop(app);
@@ -101,7 +104,8 @@ fn an_eval_that_opens_its_session_takes_the_apps_engine() {
     host.dispatch(&caller(), "browser.repl.eval", &json!({"session": "agent-chat", "code": "1"}))
         .unwrap();
     let list = host.dispatch(&caller(), "browser.repl.list", &json!({})).unwrap();
-    let row = list.as_array().into_iter().flatten().find(|row| row["session"] == "agent-chat").cloned();
+    let row =
+        list.as_array().into_iter().flatten().find(|row| row["session"] == "agent-chat").cloned();
     assert_eq!(row.as_ref().map(|row| row["engine"].clone()), Some(json!("cef")), "{list}");
     drop(app);
 }

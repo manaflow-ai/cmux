@@ -87,7 +87,8 @@ fn the_own_app_host_wins_over_a_pin_no_app_dials() {
 #[test]
 fn an_agent_chat_repl_call_gets_its_own_session() {
     use serde_json::json;
-    let chat = |name: &str| (name == "CMUX_AGENT_SESSION_ID").then(|| "01a281b9-8899-76a0".to_owned());
+    let chat =
+        |name: &str| (name == "CMUX_AGENT_SESSION_ID").then(|| "01a281b9-8899-76a0".to_owned());
     let eval = with_caller_identity("browser.repl.eval", json!({"code": "1"}), chat);
     assert_eq!(eval["session"], "agent-01a281b9-8899-76a0");
     let close = with_caller_identity("browser.repl.close", json!({}), chat);
@@ -99,7 +100,8 @@ fn an_agent_chat_repl_call_gets_its_own_session() {
     let outside = with_caller_identity("browser.repl.eval", json!({"code": "1"}), |_| None);
     assert!(outside.get("session").is_none(), "{outside}");
     // acpmux's id when cmux's is absent; unsafe characters dropped, 64 at most.
-    let acpmux = |name: &str| (name == "ACPMUX_SESSION_ID").then(|| format!("a/b {}", "x".repeat(80)));
+    let acpmux =
+        |name: &str| (name == "ACPMUX_SESSION_ID").then(|| format!("a/b {}", "x".repeat(80)));
     let long = with_caller_identity("browser.repl.open", json!({}), acpmux);
     let session = long["session"].as_str().unwrap();
     assert!(session.starts_with("agent-abxx") && session.len() == 64, "{session}");
