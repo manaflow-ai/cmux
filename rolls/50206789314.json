@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50206789314",
+  "recorded_at": "2026-12-18T02:18:24Z",
+  "reason": "cmux-tui adc18167cf31 changes the image's cmux-tui (pinned 22bf9f2af90b)",
+  "dry_run": false,
+  "cmux_tui": "adc18167cf31420b487b157d8f058774693e2e00",
+  "fixes": [
+    {
+      "sha": "adc18167cf31420b487b157d8f058774693e2e00",
+      "mergedAt": "2026-12-18T01:50:07Z",
+      "subject": "Add exact-head remote land action (#86343)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T02:18:24Z",
+    "snapshot_id": "sh-e4e0e8055e5945c6940fa47468f14d31",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50206789314): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "176f6e613f730ccaf466a228fa08ad1fc451b216",
+    "image": "cloud-native-auto-adc18167-50206789314-1",
+    "revision": "ci-50206789314-1",
+    "at": "2026-12-18T02:18:24Z"
+  },
+  "rolled_back": false
+}
