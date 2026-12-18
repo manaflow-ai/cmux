@@ -1779,7 +1779,7 @@ jobs:
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: .same-tree/web-rule-files
-          key: web-rule-files-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: web-rule-files-v1-${{ runner.os }}-${{ runner.arch }}-latest
           restore-keys: web-rule-files-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Check webviews (Oxlint, Oxfmt, source rules)
@@ -1843,7 +1843,7 @@ jobs:
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: .same-tree/web-rule-files
-          key: web-rule-files-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: web-rule-files-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.same-tree/web-rule-files/*.keys') }}
 
       - name: Cache Playwright's apt packages
         id: playwright-apt
