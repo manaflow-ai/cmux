@@ -64,12 +64,12 @@ extension AppOnboardingServices {
         do {
             let accept: @MainActor (ClassicImportPreview) async -> ClassicImportAnswer = { _ in .accepted }
             let seam = owner.classicMigrationConfirmation ?? (asks ? nil : accept)
-            let outcome = try await owner.setup.classicMigration(seam: seam, offer: { $0.setupOffer }, dialog: { self.services.daemon.logger.notice("first run: classic import asks by its dialog (card shows=\(self.owner.setup.shows, privacy: .public))"); return await self.confirmClassicImport($0) },
+            let outcome = try await owner.setup.classicMigration(seam: seam, offer: { $0.setupOffer },
                                                                  imported: { !$0.opened.isEmpty }) {
-                try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0) { [weak self] fraction in
+                try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0, progress: { [weak self] fraction in
                     guard fraction < 1, restoringToast == nil, let self else { return }
                     restoringToast = ClassicImportStrings.restoringToast(in: self.services.windows.active?.window)
-                }
+                })
             }
             restoringToast?.dismiss()
             let ended = outcome.failures.isEmpty && outcome.decision?.reason != "classic_running"

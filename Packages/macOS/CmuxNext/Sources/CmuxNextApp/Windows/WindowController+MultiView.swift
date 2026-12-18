@@ -308,7 +308,7 @@ extension WindowController: WindowDockFrame {
         if plan.needsFill { registry.track(DockSidebarSeed.fill(plan, workspace: id, daemon: daemon, engine: engine)) }
         return id
     }
-    func frameDockWhenReported(_ id: String, at edge: DockEdge) { frameDockWhenReported(id, at: edge, hidden: false) }
+    func frameDockWhenReported(_ id: String, at edge: DockEdge) { frameDockWhenReported(id, at: edge, hidden: false, isSidebarPanel: false) }
     func frameDockWhenReported(_ id: String, at edge: DockEdge, hidden: Bool, isSidebarPanel: Bool) { dockState.dockWhenReported(id, at: edge, hidden: hidden, isSidebarPanel: isSidebarPanel); frameDidChange() }
     func frameClaim(_ id: String) { services.windows.claim(workspaceID: id, in: state, select: false) }
     func frameSaveRecord() { services.windows.recordSaver.stateDidChange(state) }
