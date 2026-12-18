@@ -138,6 +138,9 @@ import QuartzCore
             } else {
                 pane.layoutSubtreeIfNeeded()
             }
+            // Force the Chromium child window to follow the vacated/claimed top-bar frame immediately
+            // in the same transaction instead of waiting for a later coalesced pagesNeedUpdate tick.
+            pane.page?.chromiumWindowMoved()
         }
     }
 
