@@ -4,7 +4,7 @@ extension BrowserURLResolver {
     // Keep even incomplete app addresses out of search, suggestions and prediction.
     // The existing Mac Screen and Stashed Tabs pages retain their own browser routes.
     // Keep the New Tab field's newTabIntent.ts in sync. Only link.open parses IDs.
-    private static let localLink = try? NSRegularExpression(
+    private nonisolated static let localLink = try? NSRegularExpression(
         pattern: #"\b(?:cmux:(?!//(?:mac-screen|stashed)(?:[/?#]|$))|cmux-(?:nightly|dev(?:-[a-z0-9.-]+)?):|https://(?:www\.)?cmux\.com(?::[0-9]*)?/deeplink/artifact(?:[/?#]|$))"#,
         options: .caseInsensitive
     )
