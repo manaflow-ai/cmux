@@ -345,6 +345,12 @@ class LiveRefStepsTest(unittest.TestCase):
         # The step and ci-guards.yml's preflight run one command, so neither drifts from cmux-infra's main guard.
         self.assertIn(self.CHECK, (ROOT / ".github/workflows/ci-guards.yml").read_text(encoding="utf-8"))
 
+    def test_checked_in_scripts_skip_the_remote_overlay_detector(self) -> None:
+        step = ci_steps.load().steps["live-ref-steps"]
+        exact_remote_anchor = r"grep -Eq '^[[:space:]]*-[[:space:]]*[*&]ci-infra-scripts[[:space:]]*$' .github/workflows/nightly.yml"
+        self.assertIn(exact_remote_anchor, step.run)
+        self.assertIn("ci-stable live-ref check is not applicable", step.run)
+
     def test_an_unrelated_change_does_not_route_it(self) -> None:
         t = ci_steps.load()
         self.assertNotIn("live-ref-steps", ci_steps.route(t, ["docs/x.md"], pr_scope=True, tier="pr").get("linux", []))
