@@ -226,6 +226,15 @@ fn mid_turn_a_steer_left_unread_while_a_tool_runs_waits_for_the_tool_and_never_k
 
 #[test]
 fn mid_turn_a_steer_left_unread_in_a_long_think_interrupts_and_the_next_turn_takes_it() {
+    long_think_withdrawal(false);
+}
+
+#[test]
+fn a_confirmed_claude_withdrawal_clears_the_saved_delivery_marker_before_cancel() {
+    long_think_withdrawal(true);
+}
+
+fn long_think_withdrawal(withdraws: bool) {
     // A turn that thinks with no tool call running: the unread message
     // stops it at once.
     let mut h = Harness::new(Box::new({
@@ -241,6 +250,7 @@ fn mid_turn_a_steer_left_unread_in_a_long_think_interrupts_and_the_next_turn_tak
         let mut inner = h.agents.inner.lock().unwrap();
         inner.steering = true;
         inner.steer_at_end = true;
+        inner.withdraws = withdraws;
     }
     h.brain.set_steer_deadline(Some(Duration::from_millis(20)));
     running(&mut h, "fix the sidebar");
@@ -250,8 +260,24 @@ fn mid_turn_a_steer_left_unread_in_a_long_think_interrupts_and_the_next_turn_tak
         assert!(std::time::Instant::now() < deadline, "no steer");
         tick(&mut h);
     }
-    pass(&mut h, Duration::from_millis(100));
+    if withdraws {
+        let saved = || {
+            optchat_chief::state::StateFile::new(&h.dir.path().join("host.json"))
+                .attach(h.chat.clone())
+                .load()
+                .turn
+                .unwrap()
+                .pending_steer
+        };
+        assert!(!saved().is_empty());
+    }
     until_cancels(&mut h, 1);
+    if withdraws {
+        let saved = optchat_chief::state::StateFile::new(&h.dir.path().join("host.json"))
+            .attach(h.chat.clone())
+            .load();
+        assert!(saved.turn.unwrap().pending_steer.is_empty());
+    }
     h.agents.hold(false);
     until_prompts(&mut h, 2);
     assert!(

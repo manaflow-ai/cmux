@@ -212,3 +212,41 @@ async fn antigravity_stale_handoff_cannot_overwrite_a_later_turns_stop() {
     old.publish(json!({"stopReason":"end_turn"}));
     assert_eq!(*session.steer_end.borrow(), Some(("next".to_owned(), stopped)));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn external_codex_refusal_after_stop_does_not_start_a_fallback_turn() {
+    let (hub, session) = codex_session("@agentclientprotocol/codex-acp", "2.4.0").await;
+    let mut events = hub.subscribe();
+    let send = |text: &'static str, steer: bool| {
+        let (hub, session) = (hub.clone(), session.clone());
+        tokio::spawn(async move {
+            hub.prompt(&session, vec![json!({"type":"text","text": text})], "test", steer).await
+        })
+    };
+    let running = send("external codex", false);
+    let correction = tokio::time::timeout(WAIT, async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.record.msg["params"]["update"]["content"]["text"] == "turn: external codex" {
+                break;
+            }
+        }
+        let correction = send("reject after stop", true);
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.record.msg["params"]["update"]["content"]["text"] == "waiting for stop" {
+                return correction;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    hub.cancel(&session).await.unwrap();
+    let corrected = tokio::time::timeout(WAIT, correction).await.unwrap().unwrap();
+    let original = tokio::time::timeout(WAIT, running).await.unwrap().unwrap().unwrap();
+    assert_eq!(original["stopReason"], "cancelled");
+    let records = hub.events(&session.id, 0, 100_000).unwrap();
+    assert_eq!(records.iter().filter(|r| r.kind == "turn_started").count(), 1);
+    assert!(records.iter().any(|r| r.kind == "steer_withdrawn"));
+    assert!(corrected.is_err() || corrected.unwrap()["stopReason"] == "cancelled");
+}
