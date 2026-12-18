@@ -2548,6 +2548,18 @@ fn ended_turn_text(
 ) -> String {
     match (reply, error, refused) {
         _ if quiet => String::new(),
+        (reply, Some(error), None) if crate::fold::is_cancelled(Some(&error)) => {
+            // Keep the exact harness error in the trace. An unexpected
+            // cancellation may follow tool effects, so resuming is explicit.
+            let note =
+                "I was interrupted before I finished. Send “continue” to pick up where I left off.";
+            match reply
+                .filter(|text| !text.trim().is_empty() && !crate::membership::is_no_reply(text))
+            {
+                Some(partial) => format!("{partial}\n\n{note}"),
+                None => note.to_owned(),
+            }
+        }
         (None, Some(error), Some((asked, in_row))) => {
             crate::harness_gate::refused_reply(&error, asked, in_row)
         }
@@ -2597,6 +2609,31 @@ mod ended_turn_text_tests {
             let text = ended_turn_text(reply, Some("cancelled".into()), true, None, "turn failed");
             assert_eq!(text, "");
             assert!(!text.contains("turn stopped"));
+        }
+    }
+
+    #[test]
+    fn unexpected_cancellation_preserves_partial_output_and_respects_stop() {
+        let error = crate::fold::stop_error("cancelled");
+        for reply in [
+            None,
+            Some("Checked two files.".into()),
+            Some("NO_REPLY".into()),
+        ] {
+            let text = ended_turn_text(
+                reply.clone(),
+                error.clone(),
+                false,
+                None,
+                "turn failed on codex-acp",
+            );
+            assert!(text.contains("interrupted") && text.contains("continue"));
+            assert_eq!(
+                text.contains("Checked two files."),
+                reply.as_deref() == Some("Checked two files.")
+            );
+            assert!(!text.contains("NO_REPLY") && !text.contains("codex-acp"));
+            assert!(ended_turn_text(reply, error.clone(), true, None, "turn failed").is_empty());
         }
     }
 

@@ -877,3 +877,31 @@ fn lost_receipt_after_a_turn_end_has_a_bounded_wait() {
     assert!(h.brain.awaiting_replies().is_empty());
     assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
 }
+
+#[test]
+fn an_unexpected_codex_cancellation_explains_how_to_resume_without_replaying() {
+    let mut h = codex_harness();
+    h.agents.inner.lock().unwrap().answer = Some(serde_json::json!({"stopReason":"cancelled"}));
+    h.connect();
+    h.say("user_local", "check the sidebar");
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    let posted = h
+        .owner
+        .lock()
+        .unwrap()
+        .sends()
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(posted.contains("interrupted"), "{posted}");
+    assert!(posted.contains("continue"), "{posted}");
+    assert!(
+        !posted.contains("turn failed on") && !posted.contains("stopped early"),
+        "{posted}"
+    );
+    h.say("user_local", "continue");
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 2);
+}
