@@ -11,6 +11,9 @@
 //!
 //! Also the steer itself (`Hub::steer_turn`): a prompt sent into a running turn.
 
+#[path = "antigravity_steer.rs"]
+pub(in crate::hub) mod antigravity_steer;
+
 use super::*;
 
 /// The ACP agents (by `initialize`'s `agentInfo.name`) that steer a running turn when another
@@ -51,141 +54,10 @@ pub(super) fn init_supports_steering(init: &Value) -> bool {
         || steers_unadvertised(init.get("agentInfo"))
 }
 
-const NO_HANDOFF_SEQ: u64 = u64::MAX;
-
-enum HandoffOutcome {
-    Normal,
-    WaitForNewer,
-    PublishFinal(Value),
-    PublishFallback(Value),
-}
-
-/// One turn's prompt-to-steer handoffs on an agent that answers the earlier prompt at once
-/// ([`answers_earlier_prompt_early`]): the turn, the next prompt's number, the prompts not
-/// answered yet, and the earlier prompt's `end_turn` kept for a turn that fails after it.
-#[derive(Default)]
-struct HandoffSteer {
-    turn_id: String,
-    next_gen: u64,
-    live: std::collections::BTreeSet<u64>,
-    fallback: Option<Value>,
-}
-
-/// Each chat's handoffs, by its acpmux session id, kept beside the chat's `Session` (only agy
-/// chats ever hold one) and let go once no prompt of the turn waits and nothing is kept.
-static HANDOFFS: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<String, HandoffSteer>>,
-> = std::sync::LazyLock::new(Default::default);
-
-fn handoffs() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, HandoffSteer>> {
-    HANDOFFS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// Lets go of chat `id`'s handoffs once no prompt waits and nothing is kept.
-fn release_idle(all: &mut std::collections::HashMap<String, HandoffSteer>, id: &str) {
-    if all.get(id).is_some_and(|h| h.live.is_empty() && h.fallback.is_none()) {
-        all.remove(id);
-    }
-}
-
-struct HandoffSlot<'a> {
-    session: &'a Session,
-    turn_id: &'a str,
-    seq: std::sync::atomic::AtomicU64,
-}
-
-impl<'a> HandoffSlot<'a> {
-    fn new(session: &'a Session, turn_id: &'a str) -> Self {
-        Self { session, turn_id, seq: std::sync::atomic::AtomicU64::new(NO_HANDOFF_SEQ) }
-    }
-
-    fn enter(&self, steer: bool) {
-        let mut all = handoffs();
-        let g = if !steer {
-            let h = all.entry(self.session.id.clone()).or_default();
-            h.turn_id.clear();
-            h.turn_id.push_str(self.turn_id);
-            h.next_gen = 1;
-            h.live.clear();
-            h.live.insert(0);
-            h.fallback = None;
-            0
-        } else if let Some(h) = all.get_mut(&self.session.id)
-            && h.turn_id == self.turn_id
-        {
-            let g = h.next_gen;
-            h.next_gen = g.saturating_add(1);
-            h.live.insert(g);
-            g
-        } else {
-            return;
-        };
-        self.seq.store(g, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    fn finish(&self, answer: &Result<Value, RpcError>) -> HandoffOutcome {
-        let g = self.seq.swap(NO_HANDOFF_SEQ, std::sync::atomic::Ordering::SeqCst);
-        if g == NO_HANDOFF_SEQ {
-            return HandoffOutcome::Normal;
-        }
-        let mut all = handoffs();
-        let Some(h) = all.get_mut(&self.session.id).filter(|h| h.turn_id == self.turn_id) else {
-            return HandoffOutcome::Normal;
-        };
-        h.live.remove(&g);
-        let has_newer = h.live.iter().any(|&other| other > g);
-        let outcome = if has_newer
-            && let Ok(value) = answer
-            && value.get("stopReason").and_then(Value::as_str) == Some("end_turn")
-        {
-            h.fallback = Some(value.clone());
-            HandoffOutcome::WaitForNewer
-        } else if !has_newer && h.live.is_empty() {
-            if let Ok(value) = answer
-                && ends_turn(value)
-                && h.fallback.take().is_some()
-            {
-                HandoffOutcome::PublishFinal(value.clone())
-            } else if answer.is_err()
-                && let Some(fallback) = h.fallback.take()
-            {
-                HandoffOutcome::PublishFallback(fallback)
-            } else {
-                HandoffOutcome::Normal
-            }
-        } else {
-            HandoffOutcome::Normal
-        };
-        release_idle(&mut all, &self.session.id);
-        outcome
-    }
-}
-
-impl Drop for HandoffSlot<'_> {
-    fn drop(&mut self) {
-        let g = self.seq.swap(NO_HANDOFF_SEQ, std::sync::atomic::Ordering::SeqCst);
-        if g == NO_HANDOFF_SEQ {
-            return;
-        }
-        let fallback = {
-            let mut all = handoffs();
-            let Some(h) = all.get_mut(&self.session.id).filter(|h| h.turn_id == self.turn_id)
-            else {
-                return;
-            };
-            h.live.remove(&g);
-            let fallback = if h.live.is_empty() { h.fallback.take() } else { None };
-            release_idle(&mut all, &self.session.id);
-            fallback
-        };
-        if let Some(fallback) = fallback {
-            self.session.steer_end.send_replace(Some((self.turn_id.to_owned(), fallback)));
-        }
-    }
-}
+use antigravity_steer::{HandoffOutcome, HandoffSlot, PendingAnswer, spawn_detached_handoff};
 
 /// Whether an agent's answer to a steer says that the turn ended.
-fn ends_turn(answer: &Value) -> bool {
+pub(super) fn ends_turn(answer: &Value) -> bool {
     answer.get("stopReason").and_then(Value::as_str).is_some_and(|reason| reason != "steered")
 }
 
@@ -239,8 +111,44 @@ pub(super) fn is_stopped_steer_refused(result: &Result<Value, RpcError>) -> bool
 /// (`full_access_bound.rs` `family_gate`). A `bound` steer goes only into turn `turn_id`: checked
 /// while it holds the input handoff, which no other prompt is written past, so no later turn's
 /// prompt can come between the check and its write (the turn cap's notice, `turn_cap.rs`).
+struct SteerWithdraw<'a> {
+    scope: &'a cmux_scope::Scope,
+    session: Arc<Session>,
+    rx: antigravity_steer::WithdrawRx,
+    ack: &'a std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn agent_prompt_hook<F: FnOnce()>(
+    session: &Session,
+    child: &ChildAgent,
+    params: Value,
+    turn_id: &str,
+    steer: bool,
+    bound: bool,
+    fence: Option<&crate::agent::Fence>,
+    confirm_written: bool,
+    held: Option<&(dyn Fn() -> bool + Send + Sync)>,
+    on_sent: F,
+) -> Result<Value, RpcError> {
+    agent_prompt_hook_inner(
+        session,
+        child,
+        params,
+        turn_id,
+        steer,
+        bound,
+        fence,
+        confirm_written,
+        held,
+        None,
+        on_sent,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn agent_prompt_hook_inner<F: FnOnce()>(
     session: &Session,
     child: &ChildAgent,
     mut params: Value,
@@ -250,6 +158,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     fence: Option<&crate::agent::Fence>,
     confirm_written: bool,
     held: Option<&(dyn Fn() -> bool + Send + Sync)>,
+    mut withdraw: Option<SteerWithdraw<'_>>,
     on_sent: F,
 ) -> Result<Value, RpcError> {
     let mut ended = session.steer_end.subscribe();
@@ -291,6 +200,11 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     // handoff so a delayed Stop cannot overtake it (or be overtaken by it) at the child writer.
     // The guard is released by `on_sent`, once `write_fenced` has handed the frame to the child;
     // it is also dropped if the request is cut before it is written.
+    enum EitherAnswer {
+        Done(Value),
+        Pending(PendingAnswer),
+    }
+    let has_withdraw = withdraw.is_some();
     let request = async {
         let input_handoff = session.input_handoff.clone().lock_owned().await;
         // The turn can settle while this prompt waits behind a Stop's handoff.
@@ -298,7 +212,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
             && settles(&turn)
         {
             published.store(true, std::sync::atomic::Ordering::SeqCst);
-            return settled(answer);
+            return settled(answer).map(EitherAnswer::Done);
         }
         if bound && session.turn().is_none_or(|t| t.turn_id != turn_id) {
             return Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN));
@@ -348,67 +262,134 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
             on_sent();
             drop(input_handoff);
         };
-        if confirm_written {
+        if handoff_steer && steer && has_withdraw && fence.is_none() && !confirm_written {
+            return match child
+                .start_request_with_hook(method::SESSION_PROMPT, params, callback)
+                .await
+            {
+                Ok(pending) => Ok(EitherAnswer::Pending(pending)),
+                Err(e) => Err(e),
+            };
+        }
+        let res = if confirm_written {
             child.request_with_confirmed_hook(method::SESSION_PROMPT, params, fence, callback).await
         } else {
             child.request_with_hook(method::SESSION_PROMPT, params, fence, callback).await
+        };
+        res.map(EitherAnswer::Done)
+    };
+    let answer = {
+        tokio::pin!(request);
+        let started = loop {
+            tokio::select! {
+                res = &mut request => break res,
+                changed = ended.changed() => {
+                    if changed.is_err() {
+                        break request.await;
+                    }
+                    let by_steer = ended.borrow_and_update().clone();
+                    if let Some((turn, answer)) = by_steer
+                        && settles(&turn)
+                    {
+                        return settled(answer);
+                    }
+                }
+            }
+        };
+        match started {
+            Ok(EitherAnswer::Done(v)) => Ok(v),
+            Err(e) => Err(e),
+            Ok(EitherAnswer::Pending(mut pending)) => loop {
+                tokio::select! {
+                    answer = &mut pending => break answer,
+                    Ok(ack_tx) = async {
+                        match withdraw.as_mut() {
+                            Some(w) => (&mut w.rx).await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        if let Some(w) = withdraw.take() {
+                            spawn_detached_handoff(
+                                w.scope,
+                                w.session.clone(),
+                                turn_id.to_owned(),
+                                pending,
+                                handoff_slot.into_owned(w.session, turn_id.to_owned()),
+                            );
+                            *w.ack.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                Some(ack_tx);
+                        }
+                        return Err(RpcError::internal(crate::claude_stdio::STEER_WITHDRAWN));
+                    }
+                    changed = ended.changed() => {
+                        if changed.is_err() {
+                            break pending.await;
+                        }
+                        let by_steer = ended.borrow_and_update().clone();
+                        if let Some((turn, answer)) = by_steer
+                            && settles(&turn)
+                        {
+                            return settled(answer);
+                        }
+                    }
+                }
+            },
         }
     };
-    tokio::pin!(request);
-    loop {
-        tokio::select! {
-            answer = &mut request => {
-                match handoff_slot.finish(&answer) {
-                    HandoffOutcome::WaitForNewer => {
-                        // Antigravity (`agy acp`) answered this earlier prompt immediately to hand
-                        // the running turn to a newer mid-turn steer. Wait until that steer ends
-                        // the turn (or a Stop settles it) instead of closing the turn early.
-                        loop {
-                            if let Some((turn, final_answer)) = ended.borrow_and_update().clone()
-                                && settles(&turn)
-                            {
-                                return settled(final_answer);
-                            }
-                            if ended.changed().await.is_err() {
-                                return answer;
-                            }
-                        }
-                    }
-                    HandoffOutcome::PublishFinal(value) => {
-                        if !published.load(std::sync::atomic::Ordering::SeqCst) {
-                            session.steer_end.send_replace(Some((turn_id.to_owned(), value)));
-                        }
-                        return answer;
-                    }
-                    HandoffOutcome::PublishFallback(fallback) => {
-                        if !published.load(std::sync::atomic::Ordering::SeqCst) {
-                            session.steer_end.send_replace(Some((turn_id.to_owned(), fallback)));
-                        }
-                        return answer;
-                    }
-                    HandoffOutcome::Normal => {
-                        if steer
-                            && !published.load(std::sync::atomic::Ordering::SeqCst)
-                            && let Ok(value) = &answer
-                            && ends_turn(value)
-                        {
-                            session.steer_end.send_replace(Some((turn_id.to_owned(), value.clone())));
-                        }
-                        return answer;
-                    }
-                }
-            }
-            changed = ended.changed() => {
-                if changed.is_err() {
-                    return request.await;
-                }
-                let by_steer = ended.borrow_and_update().clone();
-                if let Some((turn, answer)) = by_steer
+    match handoff_slot.finish(&answer) {
+        HandoffOutcome::WaitForNewer => {
+            // Antigravity (`agy acp`) answered this earlier prompt immediately to hand
+            // the running turn to a newer mid-turn steer. Wait until that steer ends
+            // the turn (or a Stop settles it, or this unread steer is withdrawn) instead
+            // of closing the turn early.
+            loop {
+                if let Some((turn, final_answer)) = ended.borrow_and_update().clone()
                     && settles(&turn)
                 {
-                    return settled(answer);
+                    return settled(final_answer);
+                }
+                tokio::select! {
+                    changed = ended.changed() => {
+                        if changed.is_err() {
+                            return answer;
+                        }
+                    }
+                    Ok(ack_tx) = async {
+                        match withdraw.as_mut() {
+                            Some(w) => (&mut w.rx).await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        if let Some(w) = withdraw.take() {
+                            *w.ack.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                Some(ack_tx);
+                        }
+                        return Err(RpcError::internal(crate::claude_stdio::STEER_WITHDRAWN));
+                    }
                 }
             }
+        }
+        HandoffOutcome::PublishFinal(value) => {
+            if !published.load(std::sync::atomic::Ordering::SeqCst) {
+                session.steer_end.send_replace(Some((turn_id.to_owned(), value)));
+            }
+            answer
+        }
+        HandoffOutcome::PublishFallback(fallback) => {
+            if !published.load(std::sync::atomic::Ordering::SeqCst) {
+                session.steer_end.send_replace(Some((turn_id.to_owned(), fallback)));
+            }
+            answer
+        }
+        HandoffOutcome::Normal => {
+            if steer
+                && !published.load(std::sync::atomic::Ordering::SeqCst)
+                && let Ok(value) = &answer
+                && ends_turn(value)
+            {
+                session.steer_end.send_replace(Some((turn_id.to_owned(), value.clone())));
+            }
+            answer
         }
     }
 }
@@ -652,9 +633,33 @@ impl Hub {
                 false
             }
         };
+        // Register Antigravity steers so `queue_edit` `withdraw` can delete their unread
+        // `CORTEX_STEP_STATUS_QUEUED` step and detach the open handoff request.
+        let withdraw_ack = std::sync::Mutex::new(None);
+        let agy_steer =
+            (child.translator.is_none() && Self::may_stop_main_only(session)).then(|| {
+                antigravity_steer::register(
+                    &session.id,
+                    &prompt_id,
+                    prompt_text(&wire_blocks),
+                    text.clone(),
+                )
+            });
+        let (_agy_steer_guard, withdraw_target) = match agy_steer {
+            Some((guard, rx)) => (
+                Some(guard),
+                Some(SteerWithdraw {
+                    scope: &self.scope,
+                    session: session.clone(),
+                    rx,
+                    ack: &withdraw_ack,
+                }),
+            ),
+            None => (None, None),
+        };
         // Told once the steer is handed to the agent: a held or refused one never is.
         let written = tokio::sync::Notify::new();
-        let answer = agent_prompt_hook(
+        let answer = agent_prompt_hook_inner(
             session,
             &child,
             params,
@@ -664,6 +669,7 @@ impl Hub {
             fence.as_ref(),
             inbox_notice,
             Some(&held as &(dyn Fn() -> bool + Send + Sync)),
+            withdraw_target,
             || {
                 written.notify_one();
                 if inbox_notice {
@@ -808,6 +814,11 @@ impl Hub {
             Err(e) if e.message.starts_with(crate::claude_stdio::STEER_WITHDRAWN) => {
                 let msg = json!({"promptId": prompt_id, "turnId": turn_id});
                 self.append(session, "mux", "steer_withdrawn", msg);
+                if let Some(ack) =
+                    withdraw_ack.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+                {
+                    let _ = ack.send(());
+                }
                 json!({"stopReason": "withdrawn"})
             }
             r => r?,
@@ -845,6 +856,9 @@ impl Hub {
         prompt_id: &str,
     ) -> bool {
         let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) else { return false };
+        if child.translator.is_none() && Self::may_stop_main_only(session) {
+            return self.withdraw_antigravity_steer(session, child, &sid, prompt_id).await;
+        }
         let params = json!({"sessionId": sid, "promptId": prompt_id});
         let answer = child.request(method::MUX_STEER_WITHDRAW, params).await;
         matches!(&answer, Ok(v) if v["withdrawn"] == true)

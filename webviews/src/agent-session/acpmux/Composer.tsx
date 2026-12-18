@@ -404,6 +404,9 @@ type Props = {
   ): Promise<readonly boolean[]>;
   /// Edits a queued prompt (`_acpmux/queue_edit`): text, place, or send now.
   onQueueChange?(promptId: string, edit: QueueEdit): Promise<boolean>;
+  /// Retracts the newest unread mid-turn steer back into the composer on empty-composer ↑.
+  /// Returns false synchronously when no unread steer waits so ↑ falls through to prompt history.
+  onRetractSteer?(): Promise<unknown> | false;
   /** Null while the transcript's queued row is outside the mounted window. */
   queueTranscriptTarget?: HTMLElement | null;
   /// Text of an edit whose prompt started meanwhile; goes back in the prompt.
@@ -796,6 +799,7 @@ function ComposerFrame({
   onQueueCancelEdit,
   onQueuePullAll,
   onQueueChange,
+  onRetractSteer,
   queueTranscriptTarget,
   onQueueLost,
   onQueueSideChat,
@@ -1047,6 +1051,7 @@ function ComposerFrame({
   // Focus leaving the queue returns to the prompt. Stable for the composer's life: ComposerFrame renders on every key and the queue is memoised, so a new function redrew and re-laid out its rows each key.
   const leaveQueue = useCallback(() => field.current?.focus(), []);
   const queueHandle = useRef<ComposerQueueHandle | null>(null);
+  const retractingSteer = useRef(false);
   // The editor stays mounted while a turn streams. Stable callbacks keep the memoized Milkdown field from reconciling on every snapshot; refs are refreshed below after render.
   const promptBeforeInput = useRef<NonNullable<MarkdownFieldProps["onBeforeInput"]>>(() => false);
   const promptChange = useRef<MarkdownFieldProps["onChange"]>(() => {});
@@ -3226,6 +3231,31 @@ function ComposerFrame({
             return;
           }
         }
+      }
+    }
+    // ↑ on an empty composer with no queued prompts retracts the newest unread steer back into the composer for editing.
+    if (
+      event.key === "ArrowUp" &&
+      !event.repeat &&
+      plain &&
+      !open &&
+      !shell &&
+      onRetractSteer &&
+      !text.trim() &&
+      attachments.length === 0
+    ) {
+      if (retractingSteer.current) {
+        event.preventDefault();
+        return;
+      }
+      const pending = onRetractSteer();
+      if (pending !== false) {
+        retractingSteer.current = true;
+        event.preventDefault();
+        void pending.finally(() => {
+          retractingSteer.current = false;
+        });
+        return;
       }
     }
     // ↑/↓ on an empty (or recalled) prompt step through the chat's prompts. In a multi-line recalled prompt they move the caret first, recalling from its first (↑) or last (↓) line.

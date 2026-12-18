@@ -257,13 +257,26 @@ test("a steer read before it was drawn has no Send now or X", async () => {
 // Leo, 2026-10-24: "where's the, like, X button? All I see is the send now". His Claude chats run
 // a Claude Code profile under its own family name (claude-sr2). Only acpmux's Claude Code adapter
 // takes a steer back, and `backgroundsWork` marks a chat that runs it; other agents steer too.
-test("the X is offered in every Claude Code chat, whatever its family is named, and nowhere else", () => {
+test("the X is offered in Claude Code and Antigravity/Gemini chats that take steers back, and nowhere else", () => {
   const sr2 = { harness: "claude-sr2", family: "claude-sr2", steering: true, backgroundsWork: true };
   const claude = { harness: "claude", family: "claude", steering: true, backgroundsWork: true };
+  const antigravity = { harness: "antigravity", family: "antigravity", steering: true, backgroundsWork: false };
+  const antigravityCustom = {
+    harness: "gemini-custom",
+    family: "custom",
+    steering: true,
+    backgroundsWork: false,
+    agentInfo: { name: "Antigravity ACP Server" },
+  };
   const codex = { harness: "codex", family: "codex", steering: true, backgroundsWork: false };
+  const opencode = { harness: "opencode", family: "opencode", steering: true, backgroundsWork: false };
   expect(takesSteersBack(sr2, true)).toBe(true);
   expect(takesSteersBack(claude, true)).toBe(true);
+  expect(takesSteersBack(antigravity, true)).toBe(true);
+  expect(takesSteersBack(antigravityCustom, true)).toBe(true);
+  expect(takesSteersBack(antigravity, false)).toBe(false);
   expect(takesSteersBack(codex, true)).toBe(false);
+  expect(takesSteersBack(opencode, true)).toBe(false);
   expect(takesSteersBack(claude, false)).toBe(false);
 });
 

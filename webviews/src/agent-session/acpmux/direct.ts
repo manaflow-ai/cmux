@@ -13491,6 +13491,15 @@ export class AcpmuxDirectClient {
     });
   }
 
+  /// The person's newest waiting unread steer row (even when only one steer waits), for
+  /// empty-composer ↑ retraction back into the composer.
+  newestWaitingOwnSteerRow(): AcpmuxRow | undefined {
+    const rowId = this.newestOwnSteer();
+    if (!rowId) return undefined;
+    const row = this.rows.get(rowId);
+    return row && row.kind === "user" && row.steer === "waiting" && row.steerPromptId ? row : undefined;
+  }
+
   /// A failed row's Retry text, unconsumed so Retry can be held (CMUX-682).
   failedPromptText(rowId: string): string | undefined {
     return this.failedPrompts.get(rowId)?.input;

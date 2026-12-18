@@ -19,6 +19,8 @@ import { chatOnThisMac, chatPlace } from "../chatMachine";
 import { thisMacName, type ConnectKind, type OffloadKind } from "../environments";
 import { sayActionRefusal } from "../actionRefusal";
 import { isTrustRefusal, type AcpmuxDirectClient } from "../direct";
+import { linkUp } from "../model";
+import { sentNowState, takeBackSteer, takesSteersBack } from "../conversation/pendingSteerModel";
 import { postNative } from "../native";
 import { knownRefusalText } from "../transportErrors";
 import { INSTALL_COMMANDS } from "../harnesses/harnessRows";
@@ -1107,6 +1109,25 @@ export function drawPaneComposer({
             {...(onCloudStartQueue ? { onCloudStartQueue } : {})}
             snapshot={composerDrawn}
             queueReturns={queueReturns}
+            onRetractSteer={
+              takesSteersBack(snapshot.summary, linkUp(snapshot.connection))
+                ? () => {
+                    const row = directClient.current?.newestWaitingOwnSteerRow();
+                    const promptId = row?.steerPromptId;
+                    if (!row || !promptId || sentNowState.ids.has(promptId) || sentNowState.sending.has(promptId)) {
+                      return false;
+                    }
+                    return takeBackSteer(row, {
+                      withdraw: (id) => editQueued(id, { op: "withdraw" }),
+                      attachments: (rowId) => directClient.current?.promptAttachments(rowId) ?? Promise.resolve([]),
+                      draft: (rowId, text) =>
+                        directClient.current?.resendPrompt(rowId, text) ??
+                        Promise.reject(new Error(translate("error.notOpen"))),
+                      restore: (text, attachments) => composerHandle.current?.restore(text, attachments),
+                    });
+                  }
+                : undefined
+            }
             queueTranscriptTarget={queueTranscriptTarget}
             guestHarnesses={guestsHere ? composerSnapshot.catalog : undefined}
             headerCwd={snapshot.summary?.cwd ?? ""}

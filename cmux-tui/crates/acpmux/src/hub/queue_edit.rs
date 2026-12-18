@@ -708,6 +708,9 @@ impl Hub {
         else {
             return Ok(false);
         };
+        if child.translator.is_none() && Self::may_stop_main_only(session) {
+            return Ok(self.withdraw_antigravity_steer(session, &child, &sid, prompt_id).await);
+        }
         // No timeout: the drop is already on its way, so only the agent's answer (or its end)
         // says whether the steer was taken back.
         let params = json!({"sessionId": sid, "promptId": prompt_id});

@@ -29,6 +29,9 @@ REFUSE_MAIN_ONLY = os.environ.get("FAKE_AGY_REFUSE_MAIN_ONLY") == "1"
 IGNORE_SESSION_CANCEL = os.environ.get("FAKE_AGY_IGNORE_SESSION_CANCEL") == "1"
 MAIN_ONLY_DELAY_MS = int(os.environ.get("FAKE_AGY_MAIN_ONLY_DELAY_MS", "0"))
 SESSION_CANCEL_DELAY_MS = int(os.environ.get("FAKE_AGY_SESSION_CANCEL_DELAY_MS", "0"))
+STEER_ALREADY_READ = os.environ.get("FAKE_AGY_STEER_ALREADY_READ") == "1"
+CHUNKED_STEPS = os.environ.get("FAKE_AGY_CHUNKED_STEPS") == "1"
+STEPS = []
 
 
 def record(line):
@@ -67,6 +70,44 @@ class LanguageServer(BaseHTTPRequestHandler):
                 out = b'{"code":"failed_precondition","message":"executor is already canceling"}'
             else:
                 code, out = 200, b"{}"
+        elif self.path.endswith("/GetCascadeTrajectorySteps"):
+            with LOCK:
+                payload = json.dumps({"steps": list(STEPS)}).encode()
+            if CHUNKED_STEPS:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                mid = max(1, len(payload) // 2)
+                for part in (payload[:mid], payload[mid:]):
+                    if part:
+                        self.wfile.write(f"{len(part):x}\r\n".encode() + part + b"\r\n")
+                self.wfile.write(b"0\r\n\r\n")
+                return
+            code, out = 200, payload
+        elif self.path.endswith("/DeleteQueuedUserInputStep"):
+            req = json.loads(body or "{}")
+            idx = req.get("stepIndex")
+            with LOCK:
+                if (
+                    isinstance(idx, int)
+                    and 0 <= idx < len(STEPS)
+                    and STEPS[idx].get("type") == "CORTEX_STEP_TYPE_USER_INPUT"
+                    and STEPS[idx].get("status") == "CORTEX_STEP_STATUS_QUEUED"
+                ):
+                    removed = STEPS.pop(idx)
+                    ui = removed.get("userInput") or {}
+                    text = ui.get("userResponse", "")
+                    if text in seen:
+                        seen.remove(text)
+                    deleted_text = text
+                    code, out = 200, b"{}"
+                else:
+                    deleted_text = None
+                    code = 412
+                    out = b'{"code":"failed_precondition","message":"step is not queued"}'
+            if deleted_text is not None:
+                record("delete_queued " + deleted_text)
         else:
             code, out = 404, b"{}"
         self.send_response(code)
@@ -106,7 +147,25 @@ for line in sys.stdin:
     elif method == "session/prompt":
         blocks = msg.get("params", {}).get("prompt", [])
         text = " ".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text").strip()
-        seen.append(text)
+        with LOCK:
+            seen.append(text)
+            if STEER_MODE and pending:
+                status = "CORTEX_STEP_STATUS_DONE" if STEER_ALREADY_READ else "CORTEX_STEP_STATUS_QUEUED"
+                STEPS.append({
+                    "type": "CORTEX_STEP_TYPE_USER_INPUT",
+                    "status": status,
+                    "userInput": {
+                        "userResponse": text,
+                        "items": [{"text": text}],
+                        "isQueuedMessage": True,
+                    },
+                })
+            else:
+                STEPS.append({
+                    "type": "CORTEX_STEP_TYPE_USER_INPUT",
+                    "status": "CORTEX_STEP_STATUS_DONE",
+                    "userInput": {"userResponse": text, "items": [{"text": text}]},
+                })
         if STEER_MODE and pending:
             # Mirror real `agy acp` mid-turn steering: immediately resolve the earlier open
             # prompt with `end_turn` and keep the running turn open under the newest prompt.
@@ -115,12 +174,14 @@ for line in sys.stdin:
             record("steer " + text)
         pending.append(mid)
         if STEER_MODE and "FINISH" in text:
-            reply = "done:" + ",".join(seen)
+            with LOCK:
+                reply = "done:" + ",".join(seen)
+                seen.clear()
+                STEPS.clear()
             update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}}
             send({"jsonrpc": "2.0", "method": "session/update",
                   "params": {"sessionId": "agy-1", "update": update}})
             send({"jsonrpc": "2.0", "id": pending.pop(), "result": {"stopReason": "end_turn"}})
-            seen.clear()
         else:
             update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "working"}}
             send({"jsonrpc": "2.0", "method": "session/update",

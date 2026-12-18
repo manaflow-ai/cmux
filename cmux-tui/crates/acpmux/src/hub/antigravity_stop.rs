@@ -109,7 +109,7 @@ impl Hub {
 impl Hub {
     /// Candidate log folders (`<store>/log`) for an Antigravity session, ordered with any
     /// isolated-`HOME` store from the session's spawn profile before the default store.
-    async fn agy_log_dirs(&self, session: &Session) -> Vec<std::path::PathBuf> {
+    pub(in crate::hub) async fn agy_log_dirs(&self, session: &Session) -> Vec<std::path::PathBuf> {
         let homes = self.antigravity_homes_for(session).await;
         log_dirs_from_homes(homes)
     }
@@ -160,7 +160,7 @@ async fn cancel_one(
 
 /// The HTTP port in the newest `acp-server-<time>-<pid>.log` across candidate `log_dirs`,
 /// returning the first folder that holds a matching log with an HTTP port.
-fn http_port_in_dirs(log_dirs: &[std::path::PathBuf], pid: u32) -> Option<u16> {
+pub(in crate::hub) fn http_port_in_dirs(log_dirs: &[std::path::PathBuf], pid: u32) -> Option<u16> {
     log_dirs.iter().find_map(|dir| http_port(dir, pid))
 }
 
@@ -223,7 +223,7 @@ async fn post(port: u16, body: &str) -> std::io::Result<CancelReply> {
 }
 
 /// Splits an HTTP message into `(headers, body)` at the first `\r\n\r\n` or `\n\n`.
-fn split_headers_body(raw: &[u8]) -> Option<(&[u8], &[u8])> {
+pub(in crate::hub) fn split_headers_body(raw: &[u8]) -> Option<(&[u8], &[u8])> {
     if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
         return Some((raw.get(..pos)?, raw.get(pos.saturating_add(4)..)?));
     }
@@ -260,7 +260,7 @@ fn response_complete(raw: &[u8]) -> bool {
 }
 
 /// Extracts the HTTP status code from the first line when it begins with `HTTP/`.
-fn status_code(head: &[u8]) -> Option<String> {
+pub(in crate::hub) fn status_code(head: &[u8]) -> Option<String> {
     let line = head.split(|&b| b == b'\n').next()?;
     let mut words = line.split(|&b| b == b' ');
     if words.next().is_some_and(|v| v.starts_with(b"HTTP/")) {
