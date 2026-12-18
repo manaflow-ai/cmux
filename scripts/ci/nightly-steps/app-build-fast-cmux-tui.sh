@@ -51,8 +51,11 @@ rm -f "$preread"
 if [[ -f crates/cmux-launch-preread/Cargo.toml ]]; then
   cargo build -p cmux-launch-preread --bin cmux-launch-preread --release --locked --target aarch64-apple-darwin ${profile_argv[@]+"${profile_argv[@]}"}
 fi
-cargo build -p acpmux --bin acpmux --release --locked --target aarch64-apple-darwin ${profile_argv[@]+"${profile_argv[@]}"} \
-  $(../scripts/ci/acpmux-build-features.sh crates/acpmux/Cargo.toml aarch64-apple-darwin)
+# Build acpmux-standalone so the shipped binary stays stamped while reusing the unstamped libacpmux
+# already compiled for cmux-tui above.
+cargo build -p acpmux-standalone --bin acpmux-standalone --release --locked --target aarch64-apple-darwin ${profile_argv[@]+"${profile_argv[@]}"} \
+  $(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml aarch64-apple-darwin)
+cp "$target_dir/aarch64-apple-darwin/release/acpmux-standalone" "$target_dir/aarch64-apple-darwin/release/acpmux"
 # The agent screen-detection plugin (its own Cargo workspace), which
 # install-cmux-tui-client.sh installs beside cmux-tui as
 # bin/cmux-agent-screen-detection, the name the daemon runs by default.
