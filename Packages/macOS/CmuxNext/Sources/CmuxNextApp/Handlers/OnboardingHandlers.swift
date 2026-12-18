@@ -217,10 +217,11 @@ enum ClassicImportStrings {
 /// A centered, non-interactive progress overlay shown while the one-time Classic restore is running.
 /// It deliberately lives above the app window so a slow import never looks like a blank or hung launch.
 @MainActor
-final class ClassicRestoreProgressHandle {
+final class ClassicRestoreProgressHandle: NSObject {
     private let panel: NSPanel
     private let label: NSTextField
     private let progress: NSProgressIndicator
+    private let dismissButton: NSButton
     private weak var host: NSWindow?
 
     init(host: NSWindow) {
@@ -229,11 +230,13 @@ final class ClassicRestoreProgressHandle {
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         label = NSTextField(labelWithString: ClassicImportStrings.restoring)
         progress = NSProgressIndicator()
+        dismissButton = NSButton(title: String(localized: "common.dismiss", defaultValue: "Dismiss", bundle: .module.inAppLanguage), target: nil, action: nil)
+        super.init()
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.level = .floating
-        panel.ignoresMouseEvents = true
+        panel.ignoresMouseEvents = false
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.fullScreenAuxiliary, .transient, .ignoresCycle]
@@ -258,16 +261,25 @@ final class ClassicRestoreProgressHandle {
         progress.controlSize = .regular
         progress.translatesAutoresizingMaskIntoConstraints = false
 
+        dismissButton.bezelStyle = .rounded
+        dismissButton.controlSize = .small
+        dismissButton.target = self
+        dismissButton.action = #selector(dismissFromUser)
+        dismissButton.translatesAutoresizingMaskIntoConstraints = false
+
         card.addSubview(label)
         card.addSubview(progress)
+        card.addSubview(dismissButton)
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 22),
             label.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -22),
             label.topAnchor.constraint(equalTo: card.topAnchor, constant: 22),
             progress.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 22),
-            progress.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -22),
+            progress.trailingAnchor.constraint(equalTo: dismissButton.leadingAnchor, constant: -12),
             progress.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 16),
-            progress.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -22)
+            progress.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -22),
+            dismissButton.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -22),
+            dismissButton.centerYAnchor.constraint(equalTo: progress.centerYAnchor)
         ])
     }
 
@@ -275,8 +287,7 @@ final class ClassicRestoreProgressHandle {
         guard let host else { return }
         if panel.parent != host { host.addChildWindow(panel, ordered: .above) }
         let frame = host.frame
-        panel.setFrameOrigin(NSPoint(x: frame.midX - panel.frame.width / 2,
-                                     y: frame.midY - panel.frame.height / 2))
+        panel.setFrameOrigin(NSPoint(x: frame.minX + 24, y: frame.minY + 24))
         panel.orderFrontRegardless()
     }
 
@@ -290,4 +301,6 @@ final class ClassicRestoreProgressHandle {
         panel.orderOut(nil)
         host?.removeChildWindow(panel)
     }
+
+    @objc private func dismissFromUser() { dismiss() }
 }
