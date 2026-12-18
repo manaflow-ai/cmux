@@ -157,7 +157,7 @@ enum ClassicImportStrings {
         guard let window = window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
         return CmuxToastCenter.shared.show(
             CmuxToast(id: "classicImport", message: restoring, duration: CmuxToast.untilClosed,
-                      working: true, cause: .person), in: window)
+                      working: true, cause: .background), in: window)
     }
 
     /// The classic app that saves under `bundle` (a classic bundle id), as its Dock names it.
