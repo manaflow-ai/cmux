@@ -296,9 +296,9 @@ extension AppOnboardingServices {
         }
         guard let made else { return }
         if let controller = services.windows.controller(for: target) {
-            controller.frameDockWhenReported(made, at: .right, hidden: true)
+            controller.frameDockWhenReported(made, at: .right, hidden: true, isSidebarPanel: true)
         } else if let state = services.windows.states[target] {
-            state.docks.dock(made, at: .right, hidden: true)
+            state.docks.dock(made, at: .right, hidden: true, isSidebarPanel: true)
             services.windows.recordSaver.stateDidChange(state)
         }
         try await client.record(.workspace(key: saved.key, stage: .done, nextWorkspace: made, resumes: resumes))
