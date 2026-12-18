@@ -392,6 +392,7 @@ import {
 import {
   OpenBackgroundTasks,
   requestBackgroundFocus,
+  syncBackgroundFocus,
   useBackgroundFocus,
   type BackgroundTaskTarget,
 } from "./backgroundTasks/openBackgroundTasks";
@@ -832,6 +833,13 @@ import { supportsBtwGuest } from "./btwCapability";
 import { OfferDefaultsContext, offerDefaults } from "./offer/offerChoice";
 import { queueingOn, setQueueing } from "./queueing";
 import { NO_MENTIONS, StartedMentionsContext, type StartedMentions } from "./started/startedSessionCardModel";
+import {
+  buildHelperLinks,
+  descendantSessions,
+  findSessionByConversationId,
+  helperLinksKey,
+  type HelperLinkIndex,
+} from "./conversation/helperLinks";
 import { type SessionHover, SessionHoverContext } from "./started/sessionHoverCardModel";
 import { SessionHoverStore, withSessionIds } from "./started/sessionHover";
 import { pageChatStore, setPageChats } from "./chips/cmuxLinkResolve";
@@ -2038,6 +2046,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const agent = revealedSubagent(value);
     if (agent === undefined) return void revealTurnWhenShown(value);
     if (isBackgroundPane(agent)) {
+      syncBackgroundFocus();
       setOwnBackgroundPane(true);
       return;
     }
@@ -3420,6 +3429,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           canLoadNewer: snapshot.canLoadNewer,
           clockOffsetMs: snapshot.clockOffsetMs,
           turnStartedAtMs: snapshot.turnStartedAtMs,
+          turnModelHeardAtMs: snapshot.turnModelHeardAtMs,
           summary: { family: snapshot.summary?.family },
           waitingSteers: snapshot.waitingSteers,
           heldFromAt: snapshot.heldFromAt,
@@ -3444,6 +3454,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       snapshot.canLoadNewer,
       snapshot.clockOffsetMs,
       snapshot.turnStartedAtMs,
+      snapshot.turnModelHeardAtMs,
       snapshot.summary?.family,
       snapshot.waitingSteers,
       supersededReplyIds,
@@ -6706,6 +6717,26 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     }),
     [chatAgents, showSubagent],
   );
+  // Child helpers/subagents and child subsessions this chat can link inline (full UUID, short
+  // prefix, or `conversation://<id>`), taking priority over bare GitHub commit SHA auto-linking.
+  const helperChildSessions = useMemo(
+    () => descendantSessions(snapshot.sessions, shownSessionId),
+    [snapshot.sessions, shownSessionId],
+  );
+  const chatHelpersKey = helperLinksKey(chatAgents, helperChildSessions, chatMark);
+  const chatHelperLinks = useMemo<HelperLinkIndex>(
+    () =>
+      buildHelperLinks({
+        agents: chatAgents,
+        childSessions: helperChildSessions,
+        openSubagent: showSubagent,
+        openSession: openOfferChat,
+        fallbackHarness: chatMark,
+        resolveListedSession: (id) => findSessionByConversationId(subsessions.store.senderEntries().values(), id),
+      }),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on helper identity/labels, not progress ticks
+    [chatHelpersKey, showSubagent, subsessions],
+  );
   const freshWaiting = useMemo(
     () => (chatAgents.some(running) ? waitingSubagents(askedToolCalls, snapshot.subagentViews) : new Set<string>()),
     [chatAgents, askedToolCalls, snapshot.subagentViews],
@@ -8391,6 +8422,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const pendingWake = useRef<ComposerWake | undefined>(undefined);
   /// Where the shown transcript rests now (VirtualTranscript `anchorNow`).
   const transcriptAnchor = useRef<(() => ScrollAnchor | null | undefined) | undefined>(undefined);
+  /// Viewport anchor for Find in Chat: `null` at latest (most recent match), else the visible rows.
+  const readFindAnchor = useCallback(() => {
+    const anchor = transcriptAnchor.current?.();
+    if (anchor === null) return null;
+    return {
+      rowId: anchor?.rowId ?? null,
+      visibleRowIds: transcriptOnScreen.current?.() ?? transcriptInView.current?.() ?? null,
+    };
+  }, []);
   /// Transcript's Toggle Terminal and Chat placement (VirtualTranscript `placeNow`).
   const placeTranscript = useRef<((rowId: string | null) => boolean) | null>(null);
   /// Prompts sent from this pane (every `chat.send`): each puts the transcript at its latest message.
@@ -11776,6 +11816,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                       <SubsessionNamesProvider
                                                         subsessions={subsessions}
                                                         started={subsessionNames}
+                                                        helpers={chatHelperLinks}
                                                       >
                                                         <StartedMentionsContext.Provider value={startedMentions}>
                                                           <FailedSendsContext.Provider value={failedSends}>
@@ -11791,6 +11832,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                 shown={childRows ? undefined : transcriptRows}
                                                                 openFold={openFold}
                                                                 showHeld={showHeldRuns}
+                                                                readAnchor={childRows ? undefined : readFindAnchor}
                                                                 findRef={findRef}
                                                               >
                                                                 {(find) => (
@@ -13010,12 +13052,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       heldForkPick.model ??
       heldForkPick.name)
     : undefined;
-  const forkPendingLine = snapshot.forkPending && (
-    <ForkPendingLine
-      since={snapshot.forkPending.since}
-      {...(snapshot.forkPending.switching ? { switching: switchingModel ? { model: switchingModel } : {} } : {})}
-      onCancel={() => directClient.current?.cancelFork()}
-    />
+  // Drawn out of flow in an always-present slot (HostLineSlot), as hostLine is, so starting,
+  // ticking or ending a fork never shifts the transcript or composer (Leo, 2026-12-18).
+  const forkPendingLine = (
+    <HostLineSlot>
+      {snapshot.forkPending && (
+        <ForkPendingLine
+          since={snapshot.forkPending.since}
+          {...(snapshot.forkPending.switching ? { switching: switchingModel ? { model: switchingModel } : {} } : {})}
+          onCancel={() => directClient.current?.cancelFork()}
+        />
+      )}
+    </HostLineSlot>
   );
   // The floating chat's compact bar shows working vs waiting on the user, and the reply's last line.
   let lastReply: (typeof snapshot.rows)[number] | undefined;
