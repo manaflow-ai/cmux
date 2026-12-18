@@ -72,6 +72,18 @@ enum AgentHandlers {
                 return .done
             })
         }
+        // The tab context menu is shared by terminals, agent chats and browser tabs. Keep the
+        // fork rows on the shared catalog so both terminal and chat tabs get the same destinations,
+        // while leaving ordinary tabs' menus unchanged.
+        for (id, _) in forkActions {
+            ActionTargetVisibility.hide(id, in: registry) { invocation in
+                guard let (pane, tabID) = context.tab(invocation), let tab = pane.tab(tabID) else { return true }
+                if context.services.agentTabs.existingView(tab.id) != nil {
+                    return context.services.agentTabs.isNewTabPage(tab.id)
+                }
+                return tab.kind != .pty || tab.agent == nil
+            }
+        }
         registry.bind("agentActivity.open", run: { _ in context.services.agentActivityPage.open() })
         context.services.pages.register(context.services.macScreenTabs)
         MacScreenActions(pages: context.services.macScreenPages, selectedTab: { context.scope().tab?.id.rawValue },
@@ -456,6 +468,14 @@ enum AgentHandlers {
         .route(agent: status?.agent, session: status?.harnessSessionID)
     }
 
+    /// Resolves a terminal's current agent from the daemon roster as well as the tab mirror.
+    /// A forked terminal can receive its hook report before the tab's cached `agent` field is
+    /// patched, especially when the fork itself was created in a fresh split. The roster is keyed
+    /// by the terminal resource and therefore keeps nested forks discoverable too.
+    static func terminalFork(_ tab: TabModel, daemon: DaemonStore) -> TerminalAgentFork {
+        terminalFork(daemon.agents.status(for: tab) ?? tab.agent)
+    }
+
     private static func fork(_ destination: AgentForkDestination, offerDestinations: Bool, invocation: ActionInvocation, context: AppActionContext) throws {
         guard let (pane, id) = context.scope(invocation).tab, let tab = pane.tab(id) else {
             throw ActionFailure(message: MiscHandlerStrings.noForkTarget)
@@ -469,7 +489,7 @@ enum AgentHandlers {
         }
         guard tab.kind == .pty else { throw ActionFailure(message: MiscHandlerStrings.noForkTarget) }
         // The terminal's agent forks by its own CLI, or through acpmux when its CLI has none (Muse).
-        let route = terminalFork(tab.agent)
+        let route = terminalFork(tab, daemon: pane.daemon.store)
         let environment: AcpmuxEnvironment?
         switch route {
         case .noSession: throw ActionFailure(message: MiscHandlerStrings.noAgentSession)
