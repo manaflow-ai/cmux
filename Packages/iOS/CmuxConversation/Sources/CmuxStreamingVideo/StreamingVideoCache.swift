@@ -88,8 +88,9 @@ public actor StreamingVideoCache {
                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.source = source
         self.chunkBytes = max(16 * 1024, chunkBytes)
-        self.readAheadChunks = Int(min(StreamingVideoPolicy.maximumParallelReads - 1,
-                                       max(0, readAheadBytes) / Int64(self.chunkBytes)))
+        let aheadChunks: Int64 = max(0, readAheadBytes) / Int64(self.chunkBytes)
+        let mostAhead: Int64 = Int64(StreamingVideoPolicy.maximumParallelReads - 1)
+        self.readAheadChunks = Int(min(mostAhead, aheadChunks))
         let folder = directory ?? StreamingVideoCache.defaultDirectory
         self.fileURL = folder.appendingPathComponent(StreamingVideoCache.fileName(for: source.cacheKey))
         self.retryWindow = retryWindow
