@@ -384,6 +384,7 @@ extension SidebarListViewComponents {
         let removeRuns = splice?.removeRuns(in: old) ?? SidebarRowTransition.runTops(of: old, missingFrom: layout)
         let cards = flyingCardFrames
         for (key, view) in rowViews where !keep.contains(key) {
+            if keepsHeldPress(view) { continue } // a held tile drag's press lives in this row: it stays, faded
             if key == hoveredKey {
                 hoveredKey = nil
                 view.clearHoverImmediately()
@@ -676,7 +677,7 @@ extension SidebarListViewComponents {
     private func pruneOffscreenNow(realize: NSRect) {
         let keepRect = realize.insetBy(dx: 0, dy: -SidebarStyle.pruneMargin)
         // Only realized rows can be pruned: visit those, not every row.
-        for (key, view) in rowViews where leaves(key, keepRect) {
+        for (key, view) in rowViews where leaves(key, keepRect) && !ownsHeldPress(view) {
             recycle(view)
             rowViews[key] = nil
         }
