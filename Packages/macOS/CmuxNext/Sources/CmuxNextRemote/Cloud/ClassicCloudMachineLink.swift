@@ -1,5 +1,5 @@
 import CmuxNextCloud
-import Foundation
+public import Foundation
 
 /// The route and completed WireGuard config returned by classic's attach and
 /// enroll calls. The VM id is kept outside this value so callers cannot
