@@ -14,14 +14,6 @@
    "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
   },
   {
-   "step": ".github/workflows/auto-journey.yml::journey::auto-journey",
-   "reason": "named outside this workflow (.github/runners.json, .github/warm-sources.json), read by name"
-  },
-  {
-   "step": ".github/workflows/auto-journey.yml::nightly-journal-recovery::auto-journal-nightly-recovery",
-   "reason": "named outside this workflow (.github/workflows/ci-guards.yml, scripts/cmux-next/auto-journal-nightly-recovery.test.ts), read by name"
-  },
-  {
    "step": ".github/workflows/auto-resume-nightly-notarization.yml::poll::cmux-${{ needs.preflight.outputs.channel }}-notarization-poll-${{ needs.preflight.outputs.short_sha }}",
    "reason": "downloaded by a later job in this workflow, which needs it"
   },
@@ -66,14 +58,6 @@
    "reason": "named outside this workflow (.github/post-merge-batch.json, .github/post-merge-checks.json), read by name"
   },
   {
-   "step": ".github/workflows/chief-evals.yml::evals::chief-evals",
-   "reason": "named outside this workflow (.github/github-token-budget.json, .github/post-merge-checks.json), read by name"
-  },
-  {
-   "step": ".github/workflows/ci-queue-janitor.yml::sweep::macos-pool-load",
-   "reason": "named outside this workflow (scripts/ci/e2e_runner_pool.py, scripts/ci/next_macos_cascade.py), read by name"
-  },
-  {
    "step": ".github/workflows/ci-web.yml::web-typecheck::fixit-compile-${{ github.job }}-${{ github.run_attempt }}",
    "reason": "named outside this workflow (.github/nightly-step-coverage.json, .github/workflows/cmux-next-fast-gates.yml), read by name"
   },
@@ -94,10 +78,6 @@
    "reason": "downloaded by a later job in this workflow, which needs it"
   },
   {
-   "step": ".github/workflows/cloud-chat-proof.yml::flow::flow-${{ inputs.flow }}",
-   "reason": "named outside this workflow (.github/AGENTS.md, .github/CLAUDE.md), read by name"
-  },
-  {
    "step": ".github/workflows/cloud-chat-proof.yml::proof-staging::github-main-path",
    "reason": "named outside this workflow (scripts/cmux-next/classic-ids-baseline.tsv, scripts/cmux-next/cloud-flows.ts), read by name"
   },
@@ -110,48 +90,12 @@
    "reason": "named outside this workflow (scripts/cmux-next/classic-ids-baseline.tsv, scripts/cmux-next/cloud-chief-check.ts), read by name"
   },
   {
-   "step": ".github/workflows/cloud-chief-start.yml::check::cloud-chief-start-${{ github.run_id }}-${{ github.run_attempt }}",
-   "reason": "named outside this workflow (.github/warm-sources.json, .github/workflows/tailnet-stable-node-move.yml), read by name"
-  },
-  {
-   "step": ".github/workflows/cloud-chief-turn-proof.yml::proof::cloud-chief-turn-proof-${{ github.run_id }}",
-   "reason": "named outside this workflow (.github/warm-sources.json, scripts/cmux-next/cloud-chief-turn-proof.test.ts), read by name"
-  },
-  {
-   "step": ".github/workflows/cloud-claude-matrix.yml::matrix::cloud-claude-matrix",
-   "reason": "named outside this workflow (.github/workflows/cloud-composer-journey.yml, .github/workflows/cloud-harness-matrix.yml), read by name"
-  },
-  {
-   "step": ".github/workflows/cloud-composer-journey.yml::journey::cloud-composer-journey-${{ env.BACKEND }}",
-   "reason": "named outside this workflow (.github/runners.json, .github/warm-sources.json), read by name"
-  },
-  {
    "step": ".github/workflows/cloud-devbox-image-rebake.yml::rebake::devbox-rebake-${{ github.run_id }}",
    "reason": "named outside this workflow (web/scripts/devbox-image-common.ts, web/scripts/devbox-rebake.ts), read by name"
   },
   {
-   "step": ".github/workflows/cloud-fork-placement.yml::measure::cloud-fork-placement-${{ github.run_id }}-${{ github.run_attempt }}",
-   "reason": "named outside this workflow (.github/warm-sources.json, scripts/cmux-next/cloud-fork-placement.test.ts), read by name"
-  },
-  {
-   "step": ".github/workflows/cloud-harness-matrix.yml::matrix::cloud-harness-matrix",
-   "reason": "named outside this workflow (.github/cloud-harness-matrix/request, .github/post-merge-checks.json), read by name"
-  },
-  {
    "step": ".github/workflows/cloud-journey-pr.yml::journey::cloud-journey-pr-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}",
    "reason": "named outside this workflow (.github/actions/zig-global-cache/action.yml, .github/github-token-budget.json), read by name"
-  },
-  {
-   "step": ".github/workflows/cloud-journey-prod.yml::journey::cloud-journey-prod-${{ matrix.agent }}-${{ matrix.model }}",
-   "reason": "named outside this workflow (.github/actions/zig-global-cache/action.yml, .github/warm-sources.json), read by name"
-  },
-  {
-   "step": ".github/workflows/cloud-journey-teammate.yml::walk::cloud-journey-teammate-${{ github.run_id }}-${{ github.run_attempt }}",
-   "reason": "named outside this workflow (.github/post-merge-checks.json, .github/workflows/ci-guards.yml), read by name"
-  },
-  {
-   "step": ".github/workflows/cloud-mvp-nightly-readback.yml::readback-fleet::cloud-mvp-nightly-readback",
-   "reason": "named outside this workflow (.github/post-merge-checks.json, .github/runners.json), read by name"
   },
   {
    "step": ".github/workflows/cloud-probes.yml::probes::cloud-machine-count-probe-${{ github.run_id }}",
@@ -160,14 +104,6 @@
   {
    "step": ".github/workflows/cloud-probes.yml::probes::cloud-surge-proof-${{ github.run_id }}",
    "reason": "named outside this workflow (.github/cloud-surge-proof/request, scripts/ci/detect_ci_change_areas.py), read by name"
-  },
-  {
-   "step": ".github/workflows/cloud-resume-matrix.yml::machine::resume-matrix-${{ matrix.pause }}-${{ matrix.shard }}",
-   "reason": "downloaded by a later job in this workflow, which needs it"
-  },
-  {
-   "step": ".github/workflows/cloud-resume-matrix.yml::machine-day::resume-matrix-${{ matrix.pause }}-${{ matrix.shard }}",
-   "reason": "downloaded by a later job in this workflow, which needs it"
   },
   {
    "step": ".github/workflows/cloud-staging-test-sweep.yml::sweep::cloud-staging-test-sweep-${{ github.run_id }}",
@@ -188,10 +124,6 @@
   {
    "step": ".github/workflows/cloud-vm-image-roll.yml::promote::cloud-vm-image-roll-${{ github.run_id }}",
    "reason": "named outside this workflow (.github/post-merge-checks.json, .github/workflows/cloud-vm-image-bake.yml), read by name"
-  },
-  {
-   "step": ".github/workflows/cloud-wake-echo.yml::wake-echo::wake-echo",
-   "reason": "named outside this workflow (scripts/ci/cancel_superseded_pr_runs.py, scripts/ci/pr-trigger-paths.json), read by name"
   },
   {
    "step": ".github/workflows/cmux-duress.yml::duress::duress-scenarios",
@@ -260,14 +192,6 @@
   {
    "step": ".github/workflows/cmux-next-perf-budgets.yml::measure::perf-cron-part-${{ github.run_id }}",
    "reason": "named outside this workflow (scripts/cmux-next/tests/test_perf_cron.py), read by name"
-  },
-  {
-   "step": ".github/workflows/cmux-next-perf-budgets.yml::linux::perf-cron-linux-${{ github.run_id }}-${{ matrix.part }}",
-   "reason": "named outside this workflow (scripts/cmux-next/perf-cron.py, scripts/cmux-next/tests/test_perf_cron.py), read by name"
-  },
-  {
-   "step": ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml::linux::fixit-compile-${{ github.job }}-${{ github.run_attempt }}",
-   "reason": "named outside this workflow (.github/nightly-step-coverage.json, .github/workflows/ci-web.yml), read by name"
   },
   {
    "step": ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml::linux::web-test-junit-shard1-attempt${{ github.run_attempt }}",
@@ -598,19 +522,11 @@
    "reason": "downloaded by a later job in this workflow, which needs it"
   },
   {
-   "step": ".github/workflows/nightly.yml::build-sign-notarize-nightly::cmux-nightly-variant-${{ matrix.variant }}#2",
-   "reason": "downloaded by a later job in this workflow, which needs it"
-  },
-  {
    "step": ".github/workflows/nightly.yml::build-sign-notarize-nightly::cmux-nightly-fast-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}#2",
    "reason": "downloaded by a later job in this workflow, which needs it"
   },
   {
    "step": ".github/workflows/nightly.yml::build-sign-notarize-nightly::cmux-notary-test-receipt-${{ needs.decide.outputs.import_variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}#2",
-   "reason": "downloaded by a later job in this workflow, which needs it"
-  },
-  {
-   "step": ".github/workflows/nightly.yml::verify-final-dmg-nightly::cmux-nightly-tested-${{ matrix.variant }}#2",
    "reason": "downloaded by a later job in this workflow, which needs it"
   },
   {
@@ -658,10 +574,6 @@
    "reason": "downloaded by a later job in this workflow, which needs it"
   },
   {
-   "step": ".github/workflows/nightly.yml::nightly-next-one::cmux-nightly-prepared-app-shadow-${{ github.run_id }}#2",
-   "reason": "downloaded by a later job in this workflow, which needs it"
-  },
-  {
    "step": ".github/workflows/nightly.yml::nightly-next-one::nightly-next-github-${{ github.run_id }}-${{ github.run_attempt }}#2",
    "reason": "downloaded by a later job in this workflow, which needs it"
   },
@@ -683,14 +595,6 @@
   },
   {
    "step": ".github/workflows/nightly.yml::nightly-next-variant-from-r2::cmux-nightly-variant-arm64#2",
-   "reason": "downloaded by a later job in this workflow, which needs it"
-  },
-  {
-   "step": ".github/workflows/nightly.yml::nightly-next-hedge-verdict::nightly-next-hedge-rows",
-   "reason": "downloaded by a later job in this workflow, which needs it"
-  },
-  {
-   "step": ".github/workflows/nightly.yml::build-live-code-variant::live-code-${{ needs.nightly-next-one.outputs.build }}#2",
    "reason": "downloaded by a later job in this workflow, which needs it"
   },
   {
@@ -812,6 +716,122 @@
   {
    "step": ".github/workflows/zero-to-going.yml::measure::zero-to-going",
    "reason": "named outside this workflow (scripts/cmux-next/cloud-journey-first-text.test.ts, scripts/cmux-next/zero-to-going.ts), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-chat-proof.yml::proof-prod::cloud-workspace-matrix-prod",
+   "reason": "downloaded by later proof-prod jobs in this workflow, which consume the production workspace matrix"
+  },
+  {
+   "step": ".github/workflows/cloud-vm-image-qcow2.yml::qcow2::cloud-vm-image-qcow2-${{ needs.gate.outputs.revision }}",
+   "reason": "consumed by the downstream qcow2 image verification and publication handoff"
+  },
+  {
+   "step": ".github/workflows/cmux-next-ios-pagedlist-stress.yml::stress::pagedlist-stress-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "consumed by the downstream paged-list stress readback and replay handoff"
+  },
+  {
+   "step": ".github/workflows/cmux-next-perf-budgets.yml::linux::${{ inputs.linux_matrix != '' && format('perf-cron-linux-detached-{0}-{1}', inputs.linux_sha, matrix.part) || format('perf-cron-linux-{0}-{1}', github.run_id, matrix.part) }}",
+   "reason": "consumed by downstream Linux perf-budget aggregation and replay, including detached runs"
+  },
+  {
+   "step": ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml::linux::fixit-compile-${{ github.job }}-${{ strategy.job-index }}-${{ github.run_attempt }}",
+   "reason": "consumed by the downstream Linux batch fixit compile handoff"
+  },
+  {
+   "step": ".github/workflows/cmux-next-tip-compile.yml::compile::tip-compile-result",
+   "reason": "consumed by downstream tip-compile reporting and replay"
+  },
+  {
+   "step": ".github/workflows/cmux-next.yml::fast-tier-cargo::cmux-next-fast-tier-cargo-replay-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}",
+   "reason": "consumed by the fast-tier cargo replay and land-gate handoff"
+  },
+  {
+   "step": ".github/workflows/first-run-decisions-check.yml::walk::first-run-decisions-report-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "consumed by downstream first-run decision verification and publication"
+  },
+  {
+   "step": ".github/workflows/fixit-handoff.yml::find::fixit-handoff-patch",
+   "reason": "consumed by the downstream fixit handoff job"
+  },
+  {
+   "step": ".github/workflows/forum-two-owner-run.yml::run::forum-two-owner-run-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "consumed by downstream forum two-owner readback"
+  },
+  {
+   "step": ".github/workflows/ios-beta-testflight.yml::archive::cnx-ios-internal-archive-failed-${{ github.run_id }}",
+   "reason": "consumed by later TestFlight archive failure readback and diagnosis"
+  },
+  {
+   "step": ".github/workflows/ios-beta-testflight.yml::notes::cnx-ios-internal-notes-failed-${{ github.run_id }}",
+   "reason": "consumed by later TestFlight notes failure readback and diagnosis"
+  },
+  {
+   "step": ".github/workflows/ios-beta-testflight.yml::upload::cmux-beta-testflight-${{ github.run_id }}",
+   "reason": "consumed by the downstream internal TestFlight upload and verification handoff"
+  },
+  {
+   "step": ".github/workflows/ios-cmux-testflight.yml::archive::cnx-ios-internal-archive-failed-${{ github.run_id }}",
+   "reason": "consumed by later TestFlight archive failure readback and diagnosis"
+  },
+  {
+   "step": ".github/workflows/ios-cmux-testflight.yml::notes::cnx-ios-internal-notes-failed-${{ github.run_id }}",
+   "reason": "consumed by later TestFlight notes failure readback and diagnosis"
+  },
+  {
+   "step": ".github/workflows/ios-cmux-testflight.yml::upload::cmux-store-testflight-${{ github.run_id }}",
+   "reason": "consumed by the downstream App Store TestFlight upload and verification handoff"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::attest-nightly-remote-daemon::cmux-nightly-remote-daemon-provenance#2",
+   "reason": "consumed by later nightly attestation and publication jobs"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-live-code-variant::live-code-${{ env.BUILD }}#2",
+   "reason": "consumed by later nightly live-code validation and publication jobs"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-sign-notarize-nightly::cmux-nightly-variant-${{ matrix.variant }}${{ needs.decide.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}#2",
+   "reason": "consumed by later nightly signing, verification and publication jobs"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::find-nightly-next-recovery::nightly-next-recovery-staged#2",
+   "reason": "consumed by the nightly-next recovery and publication handoff"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::nightly-next-build::cmux-nightly-prebuilt-app-${{ github.run_id }}#2",
+   "reason": "consumed by later nightly-next signing and verification jobs"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::nightly-next-hedge-verdict::nightly-next-hedge-rows#2",
+   "reason": "consumed by the nightly-next hedge verdict readback"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::nightly-next-one::macos-matrix-dmg-${{ github.run_attempt }}#2",
+   "reason": "consumed by later nightly-next DMG verification and publication jobs"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::nightly-next-prebuild::cmux-nightly-prebuilt-app-${{ github.run_id }}#2",
+   "reason": "consumed by later nightly-next signing and verification jobs"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::resolve-nightly-cmux-tui-client::nightly-signing-inputs-${{ github.sha }}#2",
+   "reason": "consumed by later nightly signing and notarization jobs"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::verify-final-dmg-nightly::cmux-nightly-tested-${{ matrix.variant }}${{ needs.decide.outputs.rc_prepare && format('-{0}-{1}-{2}', github.sha, needs.build-sign-notarize-nightly.outputs[matrix.variant], github.run_attempt) || '' }}#2",
+   "reason": "consumed by later nightly publication and recovery jobs"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::verify-final-dmg-nightly::macos-matrix-dmg-${{ github.run_attempt }}#2",
+   "reason": "consumed by later nightly DMG publication and recovery jobs"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::verify-recovered-nightly-next::macos-matrix-dmg-recovered-${{ github.run_attempt }}#2",
+   "reason": "consumed by later nightly-next recovered-DMG publication jobs"
+  },
+  {
+   "step": ".github/workflows/webviews-base-verdict.yml::replay::webviews-base-verdict-shard${{ matrix.shard }}",
+   "reason": "downloaded by the publish job in this workflow, which aggregates each shard verdict"
   }
  ]
 }
