@@ -183,6 +183,23 @@ jobs:
           // encodings in memory and keep the secret out of logs and artifacts.
           const normalizeP8 = (raw) => {
             let value = String(raw ?? '').trim()
+            // Secret managers sometimes export the value as a JSON envelope
+            // or a JSON-quoted scalar. Unwrap those representations without
+            // logging or persisting the source value.
+            for (let depth = 0; depth < 3; depth += 1) {
+              let unwrapped = null
+              try {
+                const parsed = JSON.parse(value)
+                if (typeof parsed === 'string') unwrapped = parsed
+                else if (parsed && typeof parsed === 'object') {
+                  for (const key of ['value', 'key', 'privateKey', 'private_key', 'pem', 'secret']) {
+                    if (typeof parsed[key] === 'string') { unwrapped = parsed[key]; break }
+                  }
+                }
+              } catch {}
+              if (typeof unwrapped !== 'string' || unwrapped === value) break
+              value = unwrapped.trim()
+            }
             value = value.replace(/^base64(?:url)?[:=]/i, '').trim()
             value = value.replace(/\\r?\\n/g, '\n').replace(/\\r/g, '\n')
             const canonical = (candidate) => {
