@@ -36,57 +36,6 @@ fn spans(parts: &[(&str, Style)]) -> Vec<(String, Style)> {
     parts.iter().map(|(s, st)| (s.to_string(), *st)).collect()
 }
 
-#[allow(dead_code)]
-pub(super) fn draw_permission(
-    f: &mut ratatui::Frame,
-    area: Rect,
-    title: &str,
-    options: &[(String, String, String)],
-    app: &mut App,
-) {
-    let c = app.chrome;
-    let hover = app.hover;
-    let rows: Vec<DialogRow> = options
-        .iter()
-        .enumerate()
-        .map(|(i, (_, name, kind))| {
-            let color =
-                if kind.starts_with("allow") { c.prompt_button_accent_fg } else { c.error_fg };
-            DialogRow {
-                spans: vec![
-                    (format!("{}  ", i + 1), Style::default().fg(c.warn_fg)),
-                    (name.clone(), Style::default().fg(color)),
-                ],
-                selectable: true,
-                note: Some(format!("({kind})")),
-            }
-        })
-        .collect();
-    let spec = DialogSpec {
-        title: "Permission",
-        header: vec![spans(&[(&truncate(title, 100), Style::default())]), vec![]],
-        rows,
-        selected: None,
-        reveal: false,
-        hint: "y allow · n reject · digit or click picks",
-        buttons: vec![
-            ("[ Reject n ]", false, ButtonAction::PermissionDeny),
-            ("[ Allow y ]", true, ButtonAction::PermissionAllow),
-        ],
-        close_button: false,
-        min_width: 40,
-        max_width: 96,
-    };
-    let mut state = std::mem::take(&mut app.dialog);
-    let mut btns = Vec::new();
-    dialog::draw(f.buffer_mut(), area, &c, hover, spec, &mut state, &mut btns);
-    app.perm_rows =
-        state.row_rects.iter().map(|(r, i)| (*r, ButtonAction::PermissionOption(*i))).collect();
-    app.dialog_rect = state.rect;
-    app.buttons.extend(btns);
-    app.dialog = state;
-}
-
 /// The pending permission as a card docked above the composer: the tool
 /// title, then the options as chips. Digits, y and n still answer it.
 pub(super) fn draw_permission_card(
