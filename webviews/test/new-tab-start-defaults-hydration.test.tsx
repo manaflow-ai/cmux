@@ -93,7 +93,7 @@ afterAll(async () => {
 
 type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
 
-test("cold New Tab ComposerPickers hydrates Ask for approval + High synchronously before daemon RPCs arrive, with zero change when RPCs resolve", async () => {
+test("cold New Tab ComposerPickers hydrates Ask + High synchronously before daemon RPCs arrive, with zero change when RPCs resolve", async () => {
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
@@ -163,16 +163,16 @@ test("cold New Tab ComposerPickers hydrates Ask for approval + High synchronousl
 
   // Frame 0 (before _acpmux/start_mode or _acpmux/harnesses has answered): exact settings are already painted.
   const accessBefore = host.querySelector(".acpmux-access-trigger")?.textContent?.trim();
-  const iconBefore = host.querySelector(".acpmux-access-trigger svg")?.getAttribute("data-mode-icon");
+  const shieldBefore = host.querySelector(".acpmux-access-trigger svg")?.getAttribute("data-shield");
   const effortBefore = host.querySelector(".acpmux-model-detail")?.textContent?.trim();
-  expect(accessBefore).toBe("Ask for approval");
-  expect(iconBefore).toBe("hand");
+  expect(accessBefore).toBe("Ask");
+  expect(shieldBefore).toBe("check");
   expect(effortBefore).toBe("High");
 
   // bootChromeCache has already recorded the rendered chips for the next cold boot.
   const cached = readBootChromeCache(dom.window as unknown as Window);
-  expect(cached.accessChips?.["codex\u0000/Users/dev/Projects"]?.label).toBe("Ask for approval");
-  expect(cached.accessChips?.["codex\u0000/Users/dev/Projects"]?.icon).toBe("hand");
+  expect(cached.accessChips?.["codex\u0000/Users/dev/Projects"]?.label).toBe("Ask");
+  expect(cached.accessChips?.["codex\u0000/Users/dev/Projects"]?.icon).toBe("shield-check");
   expect(cached.effortChips?.codex).toEqual({ id: "high", label: "High" });
 
   // Now simulate async `_acpmux/start_mode` + `_acpmux/harnesses` resolving later with the same settings:
@@ -200,12 +200,12 @@ test("cold New Tab ComposerPickers hydrates Ask for approval + High synchronousl
   } as unknown as Snapshot;
 
   await act(async () => {
-    resolveStartMode({ modeId: "agent", name: "Agent" });
+    resolveStartMode({ modeId: "ask", name: "Ask" });
     await Promise.resolve();
     root!.render(renderPickers(hydratedSnapshot));
   });
 
   expect(host.querySelector(".acpmux-access-trigger")?.textContent?.trim()).toBe(accessBefore);
-  expect(host.querySelector(".acpmux-access-trigger svg")?.getAttribute("data-mode-icon")).toBe(iconBefore);
+  expect(host.querySelector(".acpmux-access-trigger svg")?.getAttribute("data-shield")).toBe(shieldBefore);
   expect(host.querySelector(".acpmux-model-detail")?.textContent?.trim()).toBe(effortBefore);
 });

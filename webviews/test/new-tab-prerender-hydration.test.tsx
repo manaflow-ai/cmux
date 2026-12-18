@@ -800,8 +800,8 @@ describe("synchronous frame-0 permissions & reasoning effort hydration (zero lay
     expect(handle).toBeDefined();
 
     const accessTrigger = doc.querySelector("#nt-boot .acpmux-access-trigger");
-    expect(accessTrigger?.textContent).toBe("Ask for approval");
-    expect(accessTrigger?.querySelector('svg[data-mode-icon="hand"]')).not.toBeNull();
+    expect(accessTrigger?.textContent).toBe("Ask");
+    expect(accessTrigger?.querySelector('svg[data-shield="check"]')).not.toBeNull();
 
     const modelDetail = doc.querySelector("#nt-boot .acpmux-model .acpmux-model-detail");
     expect(modelDetail?.textContent).toBe("Extra High");

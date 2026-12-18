@@ -73,13 +73,14 @@ const CLAUDE_MODES: FamilyMenuDef = {
 
 const CODEX_MODES: FamilyMenuDef = {
   rows: {
+    ask: { label: "Ask", icon: "shield-check" },
     agent: { label: "Ask for approval", icon: "hand" },
     "auto-review": { label: "Approve for me", icon: "terminal-shield" },
     "agent-full-access": { label: "Full access", icon: "shield-alert" },
     "full-access": { label: "Full access", icon: "shield-alert" },
   },
   highest: "agent-full-access",
-  asking: "agent",
+  asking: "ask",
 };
 
 const EFFORT_DISPLAY_LABELS: Record<string, string> = {
