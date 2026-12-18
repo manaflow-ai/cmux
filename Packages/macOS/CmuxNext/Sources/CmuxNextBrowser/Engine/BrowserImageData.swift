@@ -10,7 +10,8 @@ public import Foundation
 /// - `http://` / `https://`: loads via `CmuxEgress.named` (or an injected test session), respecting ``limit``.
 /// - `blob:`, SVGs (which `NSImage(data:)` cannot decode directly), and cookie-gated `http(s)` images:
 ///   reads or canvas-rasterizes the image in the live ``BrowserTab`` page.
-public enum BrowserImageData {
+public struct BrowserImageData {
+    public init() {}
     public nonisolated static let limit = 64 << 20
 
     /// Loads raw bytes for `url` without touching a browser page.
