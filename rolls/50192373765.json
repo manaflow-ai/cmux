@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50192373765",
+  "recorded_at": "2026-12-18T00:49:40Z",
+  "reason": "image inputs changed in f75716bd1c0e8069f24be7e2a628a66890de99e9..c74ba92899b8b44ec616af05f62ae2792b5d4da6; cmux-tui ac62ec871dc0, the commit the Cloud machine channel serves (pinned c95a0e6383df)",
+  "dry_run": false,
+  "cmux_tui": "ac62ec871dc05e7757b52a58fbb2261dc9a465c2",
+  "fixes": [
+    {
+      "sha": "c74ba92899b8b44ec616af05f62ae2792b5d4da6",
+      "mergedAt": "2026-12-17T16:26:45-08:00",
+      "subject": "docs: remove rules that need Leo's, Lawrence's or Austin's permission (#86081)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T00:49:40Z",
+    "snapshot_id": "sh-30a83a309d514500a68bd954a920c136",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50192373765): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "918f772e84c4a7cc469091519930fdbeedd066dc",
+    "image": "cloud-native-auto-ac62ec87-50192373765-1",
+    "revision": "ci-50192373765-1",
+    "at": "2026-12-18T00:49:40Z"
+  },
+  "rolled_back": false
+}
