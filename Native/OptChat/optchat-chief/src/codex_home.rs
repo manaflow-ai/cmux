@@ -215,6 +215,18 @@ pub fn prepare_turn_codex_home(paths: &Paths, user_home: &Path) -> Result<(), St
     let mut config: toml::Table = codex_turn_config(user.as_deref())?
         .parse()
         .map_err(|e| format!("the codex turn's config: {e}"))?;
+    // session_dir::write has already appended the person's profile and
+    // instructions to AGENTS.md. Codex defaults to 32 KiB, which cuts
+    // off that tail. Size only this Chief's private turn home, in bytes.
+    let instructions = paths.session.join("AGENTS.md");
+    let bytes = match std::fs::metadata(&instructions) {
+        Ok(file) => file.len(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+        Err(e) => return Err(format!("reading {}: {e}", instructions.display())),
+    };
+    let limit = i64::try_from(bytes.max(64 * 1024))
+        .map_err(|_| format!("{} is too large", instructions.display()))?;
+    config.insert("project_doc_max_bytes".into(), limit.into());
     // The MCP servers of the Chief's tool packs that are on (toolpacks.rs).
     let servers = crate::toolpacks::codex_servers(&crate::toolpacks::load(&paths.home), &paths.bin);
     if !servers.is_empty() {
