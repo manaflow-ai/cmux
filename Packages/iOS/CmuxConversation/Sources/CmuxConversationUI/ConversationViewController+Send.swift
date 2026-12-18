@@ -72,6 +72,7 @@ extension ConversationViewController: ConversationComposerViewDelegate {
         composer.clearAfterSend()
         photoDrawer?.clearSelection()
         pickedAssets = [:]
+        assetsLoadingAfterClose = []
         guard let rowID = store.send(text: text, images: images, replyToID: replyTo, mentions: mentions, textRuns: textRuns, linkPreview: linkPreview, effect: effect, files: files) else {
             pendingFlight = nil
             pendingFlightRowIDs = []
