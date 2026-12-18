@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50195823077",
+  "recorded_at": "2026-12-18T01:05:40Z",
+  "reason": "cmux-tui af1f32ba4b3c changes the image's cmux-tui (pinned ac62ec871dc0)",
+  "dry_run": false,
+  "cmux_tui": "af1f32ba4b3cea7b3691bed734fa8b6b954e1409",
+  "fixes": [
+    {
+      "sha": "3cfa42d0f55bd2b72c979e5a148ab705e2ee3044",
+      "mergedAt": "2026-12-18T00:15:09Z",
+      "subject": "fix(agent-chat): each thought is its own row, not one block beside the answer (#86064) (#86112)"
+    },
+    {
+      "sha": "c6061ec5965f735bb8ac3eaefe797ff05606f40f",
+      "mergedAt": "2026-12-17T16:13:07-08:00",
+      "subject": "Classic -> 2.0 update: Claude tabs at their prompt resume like Classic, in the folder their conversation is filed under (#86120)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T01:05:40Z",
+    "snapshot_id": "sh-2525b556da6c421d8d4d69bb06663828",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50195823077): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "cc989c907d7b20db33fab196337911e29ee55fec",
+    "image": "cloud-native-auto-af1f32ba-50195823077-1",
+    "revision": "ci-50195823077-1",
+    "at": "2026-12-18T01:05:40Z"
+  },
+  "rolled_back": false
+}
