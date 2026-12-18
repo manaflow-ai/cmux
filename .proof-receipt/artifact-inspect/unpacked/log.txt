@@ -1,0 +1,89 @@
+[git ls-remote cmux] remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502
+git ls-remote cmux: the connection dropped (try 1 of 3); trying again
+[git ls-remote cmux] remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502
+git ls-remote cmux: the connection dropped (try 2 of 3); trying again
+[git ls-remote cmux] remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502
+git ls-remote cmux through the controller failed (git ls-remote cmux exited 128: remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502); trying from GitHub
+[git fetch cmux] remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502
+git fetch cmux: the connection dropped (try 1 of 3); trying again
+[git fetch cmux] error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502
+fatal: expected 'acknowledgments'
+git fetch cmux: the connection dropped (try 2 of 3); trying again
+[git fetch cmux] remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502
+git fetch cmux through the controller failed (git fetch cmux exited 128: remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502); trying from GitHub
+[git fetch (the web tree's blobs)] error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502
+fatal: expected 'packfile'
+git fetch (the web tree's blobs): the connection dropped (try 1 of 3); trying again
+[git fetch (the web tree's blobs)] remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502
+git fetch (the web tree's blobs): the connection dropped (try 2 of 3); trying again
+[git fetch (the web tree's blobs)] remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502
+git fetch (the web tree's blobs) through the controller failed (git fetch (the web tree's blobs) exited 128: remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502); trying from GitHub
+[git fetch (the web tree's blobs)] remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502
+git fetch (the web tree's blobs): the connection dropped (try 1 of 3); trying again
+[git fetch (the web tree's blobs)] error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502
+fatal: expected 'packfile'
+git fetch (the web tree's blobs): the connection dropped (try 2 of 3); trying again
+[git fetch (the web tree's blobs)] remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502
+git fetch (the web tree's blobs) through the controller failed (git fetch (the web tree's blobs) exited 128: remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502); trying from GitHub
+[git fetch (the web tree's blobs)] remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502
+git fetch (the web tree's blobs): the connection dropped (try 1 of 3); trying again
+[git fetch (the web tree's blobs)] remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502
+git fetch (the web tree's blobs): the connection dropped (try 2 of 3); trying again
+[git fetch (the web tree's blobs)] remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502
+git fetch (the web tree's blobs) through the controller failed (git fetch (the web tree's blobs) exited 128: remote: git proxy: GitHub: EOF
+fatal: unable to access 'http://100.89.225.106:18765/v1/git/manaflow-ai/cmux.git/': The requested URL returned error: 502); trying from GitHub
+[git fetch (the web tree's blobs)] error: RPC failed; curl 28 Operation too slow. Less than 1 bytes/sec transferred the last 30 seconds
+fatal: expected 'packfile'
+git fetch (the web tree's blobs) through the controller failed (git fetch (the web tree's blobs) exited 128: error: RPC failed; curl 28 Operation too slow. Less than 1 bytes/sec transferred the last 30 seconds
+fatal: expected 'packfile'); trying from GitHub
+git fetch (the web tree's blobs): skipping through the controller (it stalled earlier in this run)
+git fetch (the web tree's blobs): skipping through the controller (it stalled earlier in this run)
+git fetch (the web tree's blobs): skipping through the controller (it stalled earlier in this run)
+git fetch (the web tree's blobs): skipping through the controller (it stalled earlier in this run)
+git fetch (the web tree's blobs): skipping through the controller (it stalled earlier in this run)
+git fetch (the web tree's blobs): skipping through the controller (it stalled earlier in this run)
+git fetch (the web tree's blobs): skipping through the controller (it stalled earlier in this run)
+git fetch (the web tree's blobs): skipping through the controller (it stalled earlier in this run)
+git fetch (the web tree's blobs): skipping through the controller (it stalled earlier in this run)
+git fetch (the web tree's blobs): skipping through the controller (it stalled earlier in this run)
+git fetch (the web tree's blobs): skipping through the controller (it stalled earlier in this run)
+git fetch (the web tree's blobs): skipping through the controller (it stalled earlier in this run)
+git fetch (the web tree's blobs): skipping through the controller (it stalled earlier in this run)
+prefetched the web tree's 72240 missing blobs in 19 requests, 696s
+hot-verify: the window did not change within 30 s after the web reload; shooting it as it is
+hot-verify: look plan 1.9, side 19.8, before 3.1, video 12.0, apply 89.9, after 4.2, steps 121.5, stop 6.3, total 258.9 (exit 0)
+
+[compile the frame reader] /src/build-fleet/pr_capture/frames.swift:21:39: warning: 'duration' was deprecated in macOS 13.0: Use load(.duration) instead [#DeprecatedDeclaration]
+19 | let asset = AVURLAsset(url: URL(fileURLWithPath: arguments[1]))
+20 | let folder = URL(fileURLWithPath: arguments[2], isDirectory: true)
+21 | let duration = CMTimeGetSeconds(asset.duration)
+   |                                       `- warning: 'duration' was deprecated in macOS 13.0: Use load(.duration) instead [#DeprecatedDeclaration]
+22 | guard duration.isFinite, duration > 0 else { fail("frames: \(arguments[1]) has no duration") }
+23 | 
+
+/Library/Application Support/cmux-build-worker/work/steps/d04e027a78e2bf104141c1b8/src/build-fleet/pr_capture/frames.swift:37:31: warning: 'copyCGImage(at:actualTime:)' was deprecated in macOS 15.0: Use generateCGImageAsynchronouslyForTime:completionHandler: instead [#DeprecatedDeclaration]
+35 |     let image: CGImage
+36 |     do {
+37 |         image = try generator.copyCGImage(at: CMTime(seconds: second, preferredTimescale: 600), actualTime: nil)
+   |                               `- warning: 'copyCGImage(at:actualTime:)' was deprecated in macOS 15.0: Use generateCGImageAsynchronouslyForTime:completionHandler: instead [#DeprecatedDeclaration]
+38 |     } catch {
+39 |         // Only the last second may have no frame to give; a frame missing anywhere else would leave text unread.
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+captures-identical: the after frames are the same as before: the change shows nothing new

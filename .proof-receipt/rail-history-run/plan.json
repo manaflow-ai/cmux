@@ -1,0 +1,25 @@
+{
+  "source": "pr",
+  "head": "a2de3e3d7d276d1f7f7776f35e22c8f0eacf6880",
+  "marker_sha": "a2de3e3d7d276d1f7f7776f35e22c8f0eacf6880",
+  "base": "51fe85de34981aa804d90ce093d6a678051bc0e0",
+  "fork": "d3afa994b36dd154b14206ab83673f904d8bb030",
+  "layers": [
+    "web"
+  ],
+  "needs_build": false,
+  "build": {},
+  "notes": [
+    "the app's commit 51fe85de3498 is 33 commits ahead of the change's fork d3afa994b36d (1 of them in webviews/): a look shows the change's own web bundle over the app, without the web merged after the fork, so a difference there may be that gap and not the change"
+  ],
+  "changed": [
+    "webviews/src/agent-session/acpmux/list/railJumps.test.tsx",
+    "webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx",
+    "webviews/src/agent-session/acpmux/threadMinimap/railRows.test.ts",
+    "webviews/src/agent-session/acpmux/threadMinimap/railRows.ts",
+    "webviews/src/agent-session/acpmux/threadMinimap/threadMinimap.css"
+  ],
+  "flow": null,
+  "flow_steps": [],
+  "fleet_app": false
+}

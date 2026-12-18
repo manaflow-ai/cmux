@@ -1,0 +1,170 @@
+{
+  "schema": 1,
+  "marker": "<!-- cmux-hot-verify sha=a2de3e3d7d276d1f7f7776f35e22c8f0eacf6880 app=51fe85d layers=web source=pr -->",
+  "plan": {
+    "source": "pr",
+    "head": "a2de3e3d7d276d1f7f7776f35e22c8f0eacf6880",
+    "marker_sha": "a2de3e3d7d276d1f7f7776f35e22c8f0eacf6880",
+    "base": "51fe85de34981aa804d90ce093d6a678051bc0e0",
+    "fork": "d3afa994b36dd154b14206ab83673f904d8bb030",
+    "layers": [
+      "web"
+    ],
+    "needs_build": false,
+    "build": {},
+    "notes": [
+      "the app's commit 51fe85de3498 is 33 commits ahead of the change's fork d3afa994b36d (1 of them in webviews/): a look shows the change's own web bundle over the app, without the web merged after the fork, so a difference there may be that gap and not the change"
+    ],
+    "changed": [
+      "webviews/src/agent-session/acpmux/list/railJumps.test.tsx",
+      "webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx",
+      "webviews/src/agent-session/acpmux/threadMinimap/railRows.test.ts",
+      "webviews/src/agent-session/acpmux/threadMinimap/railRows.ts",
+      "webviews/src/agent-session/acpmux/threadMinimap/threadMinimap.css"
+    ],
+    "flow": null,
+    "flow_steps": [],
+    "fleet_app": false,
+    "pr": 84564
+  },
+  "app": {
+    "commit": "51fe85d",
+    "version": "2.0.0-nightly.5016379737201 5016379737201",
+    "engine": "webkit"
+  },
+  "steps": [
+    {
+      "index": 0,
+      "kind": "shot",
+      "name": "home",
+      "how": "cua-driver",
+      "shot": "steps/home.png",
+      "ok": true,
+      "ms": 103023
+    },
+    {
+      "index": 1,
+      "kind": "chat",
+      "name": "seed rail turn one",
+      "ok": true,
+      "ms": 1700,
+      "answer": "{\"chat\": \"01a28650-79ca-7412-a4f1-6e787e7eb4a0\", \"expect\": \"RAILONE\", \"seen\": true, \"reply\": \"echo: Reply with exactly one word: RAILONE\", \"state\": {\"action\": \"chat.state\", \"result\": {\"chat\": \"01a28650-79ca-7412-a4f1-6e787e7eb4a0\", \"cwd\": \"/Users/Shared/cmux-build-fleet/cache/hot-verify/slot/overmac-01/side-lease/om14d595e63724/hv-fleet/capture/home\", \"harness\": \"fake\", \"held_messages\": [], \"mode\": \"normal\", \"model\": \"m1\", \"name\": \"fake\", \"pending_permissions\": 0, \"queued\": 0, \"running\": false, \"status\": \"ready\"}, \"schema_version\": 1}}"
+    },
+    {
+      "index": 2,
+      "kind": "chat",
+      "name": "seed rail turn two",
+      "ok": true,
+      "ms": 994,
+      "answer": "{\"chat\": \"01a28650-7f22-7781-8b8a-5a966d1ef58e\", \"expect\": \"RAILTWO\", \"seen\": true, \"reply\": \"echo: Reply with exactly one word: RAILTWO\", \"state\": {\"action\": \"chat.state\", \"result\": {\"chat\": \"01a28650-7f22-7781-8b8a-5a966d1ef58e\", \"cwd\": \"/Users/Shared/cmux-build-fleet/cache/hot-verify/slot/overmac-01/side-lease/om14d595e63724/hv-fleet/capture/home\", \"harness\": \"fake\", \"held_messages\": [], \"mode\": \"normal\", \"model\": \"m1\", \"name\": \"fake-1\", \"pending_permissions\": 0, \"queued\": 0, \"running\": false, \"status\": \"ready\"}, \"schema_version\": 1}}"
+    },
+    {
+      "index": 3,
+      "kind": "chat",
+      "name": "seed rail turn three",
+      "ok": true,
+      "ms": 651,
+      "answer": "{\"chat\": \"01a28650-82fe-7187-8344-335037c4aec4\", \"expect\": \"RAILTHREE\", \"seen\": true, \"reply\": \"echo: Reply with exactly one word: RAILTHREE\", \"state\": {\"action\": \"chat.state\", \"result\": {\"chat\": \"01a28650-82fe-7187-8344-335037c4aec4\", \"cwd\": \"/Users/Shared/cmux-build-fleet/cache/hot-verify/slot/overmac-01/side-lease/om14d595e63724/hv-fleet/capture/home\", \"harness\": \"fake\", \"held_messages\": [], \"mode\": \"normal\", \"model\": \"m1\", \"name\": \"fake-2\", \"pending_permissions\": 0, \"queued\": 0, \"running\": false, \"status\": \"ready\"}, \"schema_version\": 1}}"
+    },
+    {
+      "index": 4,
+      "kind": "chat",
+      "name": "seed rail turn four",
+      "ok": true,
+      "ms": 743,
+      "answer": "{\"chat\": \"01a28650-858b-70b3-a850-4bfc96d49841\", \"expect\": \"RAILFOUR\", \"seen\": true, \"reply\": \"echo: Reply with exactly one word: RAILFOUR\", \"state\": {\"action\": \"chat.state\", \"result\": {\"chat\": \"01a28650-858b-70b3-a850-4bfc96d49841\", \"cwd\": \"/Users/Shared/cmux-build-fleet/cache/hot-verify/slot/overmac-01/side-lease/om14d595e63724/hv-fleet/capture/home\", \"harness\": \"fake\", \"held_messages\": [], \"mode\": \"normal\", \"model\": \"m1\", \"name\": \"fake-3\", \"pending_permissions\": 0, \"queued\": 0, \"running\": false, \"status\": \"ready\"}, \"schema_version\": 1}}"
+    },
+    {
+      "index": 5,
+      "kind": "chat",
+      "name": "seed rail turn five",
+      "ok": true,
+      "ms": 987,
+      "answer": "{\"chat\": \"01a28650-887f-7026-9841-619597daa9c2\", \"expect\": \"RAILFIVE\", \"seen\": true, \"reply\": \"echo: Reply with exactly one word: RAILFIVE\", \"state\": {\"action\": \"chat.state\", \"result\": {\"chat\": \"01a28650-887f-7026-9841-619597daa9c2\", \"cwd\": \"/Users/Shared/cmux-build-fleet/cache/hot-verify/slot/overmac-01/side-lease/om14d595e63724/hv-fleet/capture/home\", \"harness\": \"fake\", \"held_messages\": [], \"mode\": \"normal\", \"model\": \"m1\", \"name\": \"fake-4\", \"pending_permissions\": 0, \"queued\": 0, \"running\": false, \"status\": \"ready\"}, \"schema_version\": 1}}"
+    },
+    {
+      "index": 6,
+      "kind": "chat",
+      "name": "show staged rail transcript",
+      "ok": true,
+      "ms": 1472,
+      "answer": "{\"chat\": \"01a28650-8c5d-7070-8310-895612a12fae\", \"expect\": \"RAILSIX\", \"seen\": true, \"reply\": \"echo: Reply with exactly one word: RAILSIX\", \"state\": {\"action\": \"chat.state\", \"result\": {\"chat\": \"01a28650-8c5d-7070-8310-895612a12fae\", \"cwd\": \"/Users/Shared/cmux-build-fleet/cache/hot-verify/slot/overmac-01/side-lease/om14d595e63724/hv-fleet/capture/home\", \"harness\": \"fake\", \"held_messages\": [], \"mode\": \"normal\", \"model\": \"m1\", \"name\": \"fake-5\", \"pending_permissions\": 0, \"queued\": 0, \"running\": false, \"status\": \"ready\"}, \"schema_version\": 1}, \"shown\": true}"
+    },
+    {
+      "index": 7,
+      "kind": "wait",
+      "name": "2",
+      "ok": true,
+      "ms": 2000
+    },
+    {
+      "index": 8,
+      "kind": "hover",
+      "name": "hover session rail",
+      "ok": true,
+      "ms": 4387,
+      "answer": "{\"window\": 683, \"at\": [24, 360], \"desktop\": [434, 453]}"
+    },
+    {
+      "index": 9,
+      "kind": "shot",
+      "name": "rail-history",
+      "how": "cua-driver",
+      "shot": "steps/rail-history.png",
+      "ok": true,
+      "ms": 2253
+    }
+  ],
+  "errors": [],
+  "phases": {
+    "plan": 1.884,
+    "side": 19.846,
+    "before": 3.125,
+    "video": 12.027,
+    "apply": 89.875,
+    "after": 4.153,
+    "steps": 121.467,
+    "stop": 6.281,
+    "total": 258.865
+  },
+  "edit_to_visible_s": 92.116,
+  "push_to_first_shot_s": 21339.312,
+  "flow": {
+    "name": null,
+    "matched_paths": [],
+    "steps_source": "--state",
+    "gif": false,
+    "errors": []
+  },
+  "route": {
+    "id": null,
+    "matched_paths": [],
+    "arrived": false,
+    "note": "the steps (--state) name their own screens",
+    "passes": []
+  },
+  "preparation": {
+    "settings": "trusts the fresh home",
+    "engine": "webkit",
+    "path": [
+      "/opt/homebrew/bin"
+    ],
+    "harness_routes": "the account home is the lease home",
+    "fake_harness": {
+      "id": "fake",
+      "family": null,
+      "profile": "/Users/Shared/cmux-build-fleet/cache/hot-verify/slot/overmac-01/side-lease/om14d595e63724/hv-fleet/capture/home/.config/cmux/harnesses/fake.toml"
+    },
+    "keychain": "skipped: the kit has no cmux RigKeychain"
+  },
+  "applied": {
+    "web": {
+      "how": "dev server",
+      "port": 60831
+    }
+  },
+  "video": {
+    "by": "cua-driver",
+    "window": true
+  }
+}

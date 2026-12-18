@@ -1,0 +1,15 @@
+{
+  "fakeHarness": true,
+  "steps": [
+    {"shot": "home"},
+    {"chat": {"prompt": "Reply with exactly one word: RAILONE", "expect": "RAILONE", "harness": "fake", "timeout": 120}, "name": "seed rail turn one", "record": true},
+    {"chat": {"prompt": "Reply with exactly one word: RAILTWO", "expect": "RAILTWO", "harness": "fake", "timeout": 120}, "name": "seed rail turn two", "record": true},
+    {"chat": {"prompt": "Reply with exactly one word: RAILTHREE", "expect": "RAILTHREE", "harness": "fake", "timeout": 120}, "name": "seed rail turn three", "record": true},
+    {"chat": {"prompt": "Reply with exactly one word: RAILFOUR", "expect": "RAILFOUR", "harness": "fake", "timeout": 120}, "name": "seed rail turn four", "record": true},
+    {"chat": {"prompt": "Reply with exactly one word: RAILFIVE", "expect": "RAILFIVE", "harness": "fake", "timeout": 120}, "name": "seed rail turn five", "record": true},
+    {"chat": {"prompt": "Reply with exactly one word: RAILSIX", "expect": "RAILSIX", "harness": "fake", "show": true, "timeout": 120}, "name": "show staged rail transcript", "record": true},
+    {"wait": 2},
+    {"hover": {"x": 24, "y": 360, "settle": 0.8}, "name": "hover session rail"},
+    {"shot": "rail-history"}
+  ]
+}

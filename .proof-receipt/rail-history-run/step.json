@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "pr": 84564,
+  "head": "a2de3e3d7d276d1f7f7776f35e22c8f0eacf6880",
+  "worker": "cmux17",
+  "engine_commit": "7bcb28916630152f7a62b2aeced88b6404626eb1",
+  "nightly": {
+    "build": "5016379737201",
+    "commit": "51fe85d",
+    "short_version": ""
+  },
+  "served": {
+    "descriptor": "bf-33c8f9d5226ab6a5",
+    "verdict": "swap",
+    "base": {
+      "kind": "nightly",
+      "build": "5014864641101",
+      "commit": "5ddc0865a27cbb266fcd5c97e60f5f48a64009db"
+    },
+    "swapped": [
+      "web"
+    ],
+    "served_by": "build-for",
+    "signed_release": false,
+    "release_artifact": false,
+    "note": "swap-served bundle, not a signed release build",
+    "base_moved_to": "5016379737201"
+  },
+  "needs_build": false,
+  "nothing": false,
+  "exit": 0,
+  "error": "captures-identical: the after frames are the same as before: the change shows nothing new",
+  "phases": {
+    "lock": 0.0,
+    "lock_clone": 0.0,
+    "engine_validate": 0.23,
+    "engine_fetch": 86.19,
+    "engine_prefetch": 0.21,
+    "engine_export": 0.38,
+    "engine_support": 0.11,
+    "engine": 87.12,
+    "lock_nightly": 0.0,
+    "nightly": 0.67,
+    "app_copy": 1.42,
+    "plan": 2.53,
+    "look_prep": 0.01,
+    "look_prep_web": 702.71,
+    "stop": 1.61,
+    "look": 260.76,
+    "text": 11.61,
+    "motion": 0.0,
+    "total": 1142.06
+  },
+  "look_failure": {
+    "class": "captures-identical",
+    "why": "the after frames are the same as before: the change shows nothing new"
+  }
+}
