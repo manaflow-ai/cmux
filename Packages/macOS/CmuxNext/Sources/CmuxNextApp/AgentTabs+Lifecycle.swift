@@ -382,7 +382,7 @@ extension AgentTabStore {
             if newTabPages[scoped] != nil, recycle?(view) == true {
                 standaloneViews.add(view)
             } else {
-                retirer.retire(view, keeping: newTabPages[scoped] == nil && !view.model.remoteChat && !view.model.neverPooled ? view.model.sessionId : nil)
+                retirer.retire(view, keeping: newTabPages[scoped] == nil && !view.model.remoteChat && !view.model.neverPooled && view.model.shownSubagent == nil ? view.model.sessionId : nil)
             }
         }
         notices[scoped] = nil
