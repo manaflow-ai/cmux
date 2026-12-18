@@ -163,8 +163,8 @@ extension NewTabPage {
         if let machineID = request.cloudTerminalMachineID,
            let machine = services.machines.daemon(machine: machineID), machine !== pane.daemon,
            request.kind == .terminal {
-            let typing = request.run ? command(request.text) : (request.text.isEmpty ? nil : request.text)
-            if let failure = services.remoteTerminals.openTerminal(on: machine, in: pane, home: pane.daemon, cwd: cwd, typing: typing) {
+            let typing: String? = request.run ? command(request.text) : (request.text.isEmpty ? nil : request.text)
+            if let failure = services.remoteTerminals.openTerminal(on: machine, in: pane.pane, home: pane.daemon, cwd: cwd, typing: typing) {
                 services.registry.refuse(failure: failure)
             }
             if !keep { closingPage(key, in: pane)() }
