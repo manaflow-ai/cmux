@@ -71,10 +71,12 @@ fn machine_agent_uses_hardened_ssh_argv() {
 }
 
 #[test]
-fn local_connector_accepts_only_the_current_cmux_protocol() {
-    fn verify(version: u32) -> anyhow::Result<()> {
-        let path = std::env::temp_dir()
-            .join(format!("cmux-machine-agent-probe-{}-{version}.sock", std::process::id()));
+fn local_connector_accepts_any_session_protocol_in_the_window() {
+    fn verify(version: u32, min: Option<u32>) -> anyhow::Result<()> {
+        let path = std::env::temp_dir().join(format!(
+            "cmux-machine-agent-probe-{}-{version}-{min:?}.sock",
+            std::process::id()
+        ));
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path).unwrap();
         let server = thread::spawn(move || {
@@ -82,7 +84,8 @@ fn local_connector_accepts_only_the_current_cmux_protocol() {
             let mut request = String::new();
             BufReader::new(stream.try_clone().unwrap()).read_line(&mut request).unwrap();
             assert_eq!(request, "{\"id\":1,\"cmd\":\"identify\"}\n");
-            writeln!(stream, "{{\"id\":1,\"ok\":true,\"data\":{{\"protocol\":{version}}}}}")
+            let min = min.map_or(String::new(), |min| format!(",\"min_protocol\":{min}"));
+            writeln!(stream, "{{\"id\":1,\"ok\":true,\"data\":{{\"protocol\":{version}{min}}}}}")
                 .unwrap();
         });
         let result = SocketSessionConnector::new(path.clone(), false).verify_protocol();
@@ -91,6 +94,12 @@ fn local_connector_accepts_only_the_current_cmux_protocol() {
         result
     }
 
-    verify(PROTOCOL_VERSION).unwrap();
-    assert!(verify(PROTOCOL_VERSION - 1).is_err());
+    // Before: only `protocol == PROTOCOL_VERSION` passed, so the N+1 rows below were refused.
+    verify(PROTOCOL_VERSION, None).unwrap();
+    verify(PROTOCOL_VERSION, Some(PROTOCOL_VERSION)).unwrap();
+    verify(PROTOCOL_VERSION + 1, Some(PROTOCOL_VERSION)).unwrap();
+    verify(PROTOCOL_VERSION + 1, None).unwrap();
+    // Refused: a session past the window on either side.
+    assert!(verify(PROTOCOL_VERSION + 1, Some(PROTOCOL_VERSION + 1)).is_err());
+    assert!(verify(OLDEST_SESSION_PROTOCOL as u32 - 1, None).is_err());
 }
