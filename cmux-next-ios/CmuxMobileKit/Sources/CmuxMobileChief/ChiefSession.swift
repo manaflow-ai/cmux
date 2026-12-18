@@ -456,8 +456,16 @@ public final class ChiefSession {
         }
         if turn != failedTurnToRetry { failedTurnToRetry = turn }
         // The button under the failed reply, on whichever store the conversation draws now.
-        let action = turn.map { ConversationMessageAction(messageID: $0.id, title: Self.tryAgainTitle) }
-        store.setMessageAction(action, perform: action == nil ? nil : { [weak self] in self?.retryFailedTurn() })
+        guard let turn else {
+            store.setMessageAction(nil, perform: nil)
+            return
+        }
+        let action = ConversationMessageAction(messageID: turn.id, title: Self.tryAgainTitle)
+        let perform: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            self.retryFailedTurn()
+        }
+        store.setMessageAction(action, perform: perform)
     }
 
     /// The failed reply's button.
