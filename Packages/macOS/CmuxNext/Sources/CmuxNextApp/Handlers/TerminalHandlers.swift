@@ -163,13 +163,16 @@ enum TerminalHandlers {
 /// comment dialog takes a comment on the selected text, and Add to Chat saves it on the chat's
 /// session host as a terminal comment and sends it to the workspace's agent chat (the one design
 /// mode sends to) with `keep: true`, so it stays as a thread whose reply shows in a card over the
-/// terminal (``TerminalCommentThreads``). Without diff-comments-threads-v1 the row stays the placeholder
-/// (``TerminalToChatPlaceholders``): out of the menus and refused with its reason.
+/// terminal (``TerminalCommentThreads``). With comment threads off, the existing selection-to-draft
+/// action stays available. Settings are read at invocation time, including changes after launch.
 extension TerminalHandlers {
     static func bindComments(into registry: ActionRegistry, context ctx: AppActionContext) {
-        let id: ActionID = "terminal.sendSelectionToChat"
+        let commentsEnabled: @MainActor @Sendable () -> Bool = {
+            ctx.services.settings?.snapshot.commentThreads == true
+        }
         let threads = TerminalCommentThreads(terminal: { ctx.services.cache.existingTerminal($0)?.session }, refuse: { ctx.refuse($0) })
-        registry.bindEffect(id, effect: { invocation in
+        TerminalCommentAction.decorateSelection(in: registry, enabled: commentsEnabled,
+                                                targetReason: { commentTarget($0, ctx).refusal }) { invocation in
             guard invocation.isPersonsOwnRun else { return .refused(TerminalCommentStrings.gesture) }
             let (found, reason) = commentTarget(invocation, ctx)
             guard let target = found else { return .refused(reason ?? TerminalToChatPlaceholders.reason) }
@@ -184,9 +187,7 @@ extension TerminalHandlers {
                     threads.send(commented.comment, quote: quote, rows: rows, to: target, anchor: anchor, failed: { ctx.refuse($0) })
                 }
             return .done
-        })
-        ActionTargetVisibility.gate(id, in: registry, reason: { commentTarget($0, ctx).refusal })
-        ActionTargetTitles.set(id, in: registry) { _ in TerminalCommentStrings.menuTitle }
+        }
     }
 
     /// The terminal `invocation` names, the workspace chat it sends to and that chat's session host
