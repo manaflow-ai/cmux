@@ -22,6 +22,8 @@ pull request until someone ran --write by hand (Leo, 2026-10-21: "don't commit g
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
 import re
 import subprocess
@@ -189,8 +191,50 @@ def main(argv: list[str]) -> int:
     print(f"{len(files)} changed path(s) select {len(chosen)} shell guard(s)")
     if args.list:
         return 0
-    status = 0
-    for guard, _ in chosen:
+    names = [guard for guard, _ in chosen]
+    hint = retry_hint(files, names)
+    if hint is not None:
+        try:
+            previous = hint.read_text().splitlines()
+        except (OSError, UnicodeError):
+            previous = []
+        # A hint can only prioritize selected guards. It can never supply a pass.
+        retry = [name for name in names if name in previous]
+        if retry:
+            print(f"Base retry: checking {len(retry)} previous failures first", flush=True)
+            if run_guards(retry, closures):
+                print(f"Base still red. Omitted {len(names) - len(retry)} second checks.", flush=True)
+                return 1
+            # Preserve the original ordering, even for guards that just recovered.
+            print("Previous failures cleared. Verifying the complete selection.", flush=True)
+
+    failed = run_guards(names, closures)
+    if failed and hint is not None:
+        try:
+            with hint.open("x") as output:
+                output.writelines(name + "\n" for name in failed)
+        except OSError:
+            pass  # Without a hint the workflow repeats the complete selection.
+    return int(bool(failed))
+
+
+def retry_hint(files: list[str], names: list[str]) -> Path | None:
+    """Only the base Linux workflow's second ci/run in the same runner job can use this hint."""
+    env = os.environ
+    if (env.get("NEW_RED_ONLY_BASE_TIER") != "1" or env.get("GITHUB_EVENT_NAME") != "push"
+            or env.get("GITHUB_WORKFLOW") != "cmux-next base linux" or not env.get("RUNNER_TEMP")):
+        return None
+    identity = [env.get(k) for k in ("GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT",
+                                    "GITHUB_JOB", "GITHUB_SHA")]
+    if not all(identity):
+        return None
+    key = hashlib.sha256(json.dumps([identity, files, names]).encode()).hexdigest()
+    return Path(env["RUNNER_TEMP"]) / f"shell-guard-failures-{key}"
+
+
+def run_guards(names: list[str], closures: dict[str, set[str]]) -> list[str]:
+    failed = []
+    for guard in names:
         print(f"::group::{guard}", flush=True)
         code = 0
         for sub in needed_submodules(guard, ROOT, closures.get(guard)):
@@ -205,8 +249,8 @@ def main(argv: list[str]) -> int:
         print("::endgroup::", flush=True)
         if code:
             print(f"FAILED {guard} (exit {code})", flush=True)
-            status = 1
-    return status
+            failed.append(guard)
+    return failed
 
 
 if __name__ == "__main__":

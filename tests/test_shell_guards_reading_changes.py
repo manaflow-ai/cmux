@@ -37,6 +37,50 @@ def tree(files: dict[str, str]) -> Path:
 WORKFLOW = "jobs:\n  g:\n    steps:\n      - run: bash tests/test_a.sh\n      - run: ./tests/test_b.sh\n"
 
 
+class BaseRetryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.enterContext(mock.patch.dict(step.os.environ, {
+            "NEW_RED_ONLY_BASE_TIER": "1", "GITHUB_EVENT_NAME": "push",
+            "GITHUB_WORKFLOW": "cmux-next base linux", "RUNNER_TEMP": tmp.name,
+            "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_RUN_ID": "42",
+            "GITHUB_RUN_ATTEMPT": "1", "GITHUB_JOB": "linux", "GITHUB_SHA": "a" * 40,
+        }))
+        self.files = ["docs/x.md"]
+        self.names = ["tests/test_a.sh", "tests/test_b.sh", "tests/test_c.sh"]
+        self.enterContext(mock.patch.object(step, "changed_paths", return_value=self.files))
+        self.enterContext(mock.patch.object(step, "reads", return_value={n: set(self.files) for n in self.names}))
+        self.enterContext(mock.patch.object(step, "needed_submodules", return_value=[]))
+        self.run_guard = self.enterContext(mock.patch.object(step, "run_bounded"))
+
+    def check_pass(self, exits, expected):
+        self.run_guard.reset_mock()
+        self.run_guard.side_effect = [subprocess.CompletedProcess([], c) for c in exits]
+        self.assertEqual(step.main([]), int(any(exits)))
+        self.assertEqual([call.args[0][1] for call in self.run_guard.call_args_list], expected)
+
+    def test_persistent_red_rechecks_all_previous_failures(self):
+        self.check_pass([0, 1, 2], self.names)
+        self.check_pass([1, 0], self.names[1:])
+
+    def test_recovery_requires_full_ordered_run_even_with_a_new_failure(self):
+        self.check_pass([0, 1, 0], self.names)
+        self.check_pass([0, 0, 0, 1], self.names[1:2] + self.names)
+        self.check_pass([0, 0, 0, 0], self.names[1:2] + self.names)
+
+    def test_scope_and_invalid_hints(self):
+        self.check_pass([0, 1, 0], self.names)
+        for key, value in (("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_RUN_ATTEMPT", "2"),
+                           ("NEW_RED_ONLY_BASE_TIER", ""), ("GITHUB_SHA", "b" * 40)):
+            with mock.patch.dict(step.os.environ, {key: value}):
+                self.check_pass([0, 0, 0], self.names)
+        step.retry_hint(self.files, self.names).write_text("tests/outside.sh\\n")
+        self.check_pass([0, 0, 0], self.names)
+        self.files.append("other")
+        self.check_pass([0, 0, 0], self.names)
+
+
 class SelectTests(unittest.TestCase):
     def test_execution_reuses_selection_read_graph(self) -> None:
         root = tree({".github/workflows/ci-guards.yml": WORKFLOW,
