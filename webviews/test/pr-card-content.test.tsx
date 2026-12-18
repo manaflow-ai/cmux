@@ -331,6 +331,15 @@ test("known title and state render without detail skeletons while a hover read i
   expect(body.getAttribute("aria-busy")).toBe("true");
 });
 
+test("cached pull request details remain visible while a refresh is running", async () => {
+  const cached = pullRequest();
+  const { body } = await card({ pullRequest: cached, reading: true });
+  expect(body.dataset.cardState).toBe("ready");
+  expect(body.querySelector(".acpmux-pr-card__title")?.textContent).toBe(cached.title);
+  expect(body.querySelector("[data-placeholder]")).toBeNull();
+  expect(body.getAttribute("aria-busy")).toBe("true");
+});
+
 test("no answer yet: the card says it is reading and keeps asking the app, not GitHub", async () => {
   const { body, calls } = await card({ pullRequest: null, reading: true });
   // The placeholders hold the rows, so "reading…" is for screen readers: no line shows and then

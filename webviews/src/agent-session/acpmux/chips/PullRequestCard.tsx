@@ -92,7 +92,7 @@ export function PullRequestCardBody({
   const issue = item?.kind === "issue" || read?.kind === "issue";
   const badges = issue ? ISSUE_BADGES : BADGES;
   const readOnly = useTranscriptReadOnly();
-  const waiting = !read && !readOnly && (answer === undefined || answer.reading || answer.cacheOnly === true);
+  const waiting = !readOnly && (answer === undefined || answer.reading || answer.cacheOnly === true);
   const title = read?.title || known.title;
   const state = read?.state || known.state;
   const headerKnown = Boolean(title || state);
