@@ -31,6 +31,14 @@ extension AgentPaneView {
     /// Whether the page took another screen's context and has not drawn it since.
     public var owesNewTabFrame: Bool { model.newTabOwedFrame.owed }
 
+    /// Whether this page stands as `page`'s screen now: it painted, it draws that screen (the same folder and
+    /// choices), and it owes no frame of it. Such a page shows in the frame its pane takes it; any other one that
+    /// takes `page` draws first, and its pane waits for that frame. So a New Tab key takes a page that stands
+    /// before one that does not (CmuxNextApp's `NewTabPage.open`; the spare pool's queue).
+    public func standsAs(_ page: AgentPaneNewTab) -> Bool {
+        model.hasPainted && !owesNewTabFrame && model.newTab?.drawsSameScreen(as: page) == true
+    }
+
     /// Whether this painted page goes into `pane` by the move's cover (``coverMove(in:size:limit:mark:)``): a parked
     /// one, and one that owes its frame and comes from another place (a page view taken from a tab that no pane
     /// shows). Never the page that lies in `pane` already, never one that has not painted: its loading state and the

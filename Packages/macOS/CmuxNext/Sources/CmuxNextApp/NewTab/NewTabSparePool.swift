@@ -226,14 +226,14 @@ final class NewTabSparePool {
     /// A spare parked in another window is adopted all the same (a reparent).
     /// The caller adopts it at once; the next spare follows as `refill` says.
     /// `refit` is true when the spare waited at another size than `size`, the one it shows at
-    /// (nil: not known yet, Cmd-N): its adoption resizes it. `serving`: only the oldest spare it holds for is taken (a chat's open: a connected one).
-    func take(for window: NSWindow?, size: NSSize?, refill: AgentPaneSpareRefill = .now, still: AgentPaneSpareRefiller.Still? = nil, serving: ((AgentPaneView) -> Bool)? = nil) -> (view: AgentPaneView, crossWindow: Bool, refit: Bool)? {
+    /// (nil: not known yet, Cmd-N): its adoption resizes it. `serving`: only the oldest spare it holds for is taken (a chat's open: a connected one). `drawing`: the page that the open's tab shows; a spare that stands as its screen goes first (`AgentPaneView.standsAs`).
+    func take(for window: NSWindow?, size: NSSize?, drawing page: AgentPaneNewTab? = nil, refill: AgentPaneSpareRefill = .now, still: AgentPaneSpareRefiller.Still? = nil, serving: ((AgentPaneView) -> Bool)? = nil) -> (view: AgentPaneView, crossWindow: Bool, refit: Bool)? {
         if refill != .idle { usedThisSession = true } // idle work (Cmd-N's reservation) served no open: a launch keeps one page
         observeWindows()
         if target == nil, let window { retarget(window) }
         let fits: (AgentPaneView) -> Bool = { view in size.map { abs(view.frame.width - $0.width) <= 1 && abs(view.frame.height - $0.height) <= 1 } ?? false }
         if slot.count == 0 { parked.settleReturned() } // no page ready: a closed one that waits for its turn at rest is made the spare now
-        guard let view = (serving.map { serves in slot.take(serving: serves, preferring: fits) } ?? slot.take(preferring: fits)) as AgentPaneView? else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
+        guard let view = (serving.map { serves in slot.take(serving: serves, preferring: fits) } ?? slot.take(first: { spare in page.map { spare.standsAs($0) } ?? false }, preferring: fits)) as AgentPaneView? else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
         parked.acted() // no layout: a page a split prefetch left at a split's size is sized by its pane (`refit`)
         // Hand the parked page out now; its replacement comes once this open settled (`still`), the quiet-input warm
         // as the backstop. The next spare already has its own cover: the key's turn captures nothing.
@@ -289,7 +289,7 @@ final class NewTabSparePool {
     }
 
     func record(_ opening: Opening) {
-        openings.append(opening)
+        openings.append(opening); PagePictureJournal.note(opening.journalLine) // which page the open took, for a film of the key read beside the journal
         if openings.count > Self.maximumOpenings { openings.removeFirst(openings.count - Self.maximumOpenings) }
     }
 
