@@ -21,6 +21,7 @@ printf '%s\n' "$*" >>"$CMUX_TEST_LOG.cli"
 cat >>"$CMUX_TEST_LOG.stdin"
 # Where the CLI's stdout goes: the CLI reads a terminal there as a person at it.
 [ -z "${CMUX_TEST_STDOUT_MARK:-}" ] || printf '%s\n' "$CMUX_TEST_STDOUT_MARK"
+[ -z "${CMUX_TEST_CLI_REFUSES:-}" ] || { echo "agent_signed_out: refused" >&2; exit 4; }
 [ -z "${CMUX_TEST_CLI_FAILS:-}" ]
 SH
 cat >"$TMP/system-open" <<'SH'
@@ -110,6 +111,16 @@ expect_absent "$TMP/gh-device.system"
 # The app cannot be reached: the system open gets the URL.
 CMUX_TEST_CLI_FAILS=1 run unreachable cmux-open-url "https://example.com/x"
 expect_file "$TMP/unreachable.system" "https://example.com/x"
+
+# An agent's link refused under browser.agents.openSignedOut (exit 4): no system-browser
+# fallback, where the person is signed in; the refusal is printed and the shim fails.
+set +e
+err=$(CMUX_TEST_CLI_REFUSES=1 run agent-refused cmux-open-url "https://mail.google.com/x" 2>&1 >/dev/null)
+rc=$?
+set -e
+[[ $rc -eq 4 ]] || { echo "FAIL: agent refusal exit $rc, want 4" >&2; fail=1; }
+[[ "$err" == *agent_signed_out* ]] || { echo "FAIL: agent refusal not printed: [$err]" >&2; fail=1; }
+expect_absent "$TMP/agent-refused.system"
 
 # xdg-open: a URL to cmux, a file to the system open.
 run xdg-url xdg-open "https://example.com/y"
