@@ -43,8 +43,32 @@ final class TopBarGlassMatchUITests: XCTestCase {
         XCTAssertTrue(tabs.wait(for: \.isHittable, toEqual: true, timeout: 30), "\(name): Tabs\n\(app.debugDescription)")
         let chip = app.descendants(matching: .any)["tabs.strip.chip.t-zsh"].firstMatch
         XCTAssertTrue(chip.wait(for: \.isSelected, toEqual: true, timeout: 15), "\(name): the terminal's chip\n\(app.debugDescription)")
-        // The theme comes from the mock Mac a moment after the page shows; let the bar settle on it.
-        Thread.sleep(forTimeInterval: 2.5)
+        let scale = XCUIScreen.main.scale
+        // A 26 pt square at a button's center (inside its 44 pt circle), and the chip less its rim.
+        func center(_ frame: CGRect) -> CGRect { CGRect(x: frame.midX - 13, y: frame.midY - 13, width: 26, height: 26) }
+        func median(_ pixels: RowPixels, _ rect: CGRect) -> Double {
+            var samples: [Double] = []
+            let x0 = Int((rect.minX * scale).rounded()), x1 = Int((rect.maxX * scale).rounded())
+            let y0 = Int((rect.minY * scale).rounded()), y1 = Int((rect.maxY * scale).rounded())
+            for y in stride(from: y0, to: y1, by: 2) { for x in stride(from: x0, to: x1, by: 2) { samples.append(pixels.luma(x, y)) } }
+            samples.sort()
+            return samples.isEmpty ? 0 : samples[samples.count / 2]
+        }
+        func reads(_ value: Double, dark: Bool) -> Bool { dark ? value < 110 : value > 150 }
+        /// Screenshots until `done` holds of one, or `timeout` passes; the last one either way.
+        func settle(timeout: TimeInterval, _ done: (RowPixels) -> Bool) -> XCUIScreenshot {
+            let end = Date().addingTimeInterval(timeout)
+            var shot = XCUIScreen.main.screenshot()
+            while !done(RowPixels(shot.image)), Date() < end {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+                shot = XCUIScreen.main.screenshot()
+            }
+            return shot
+        }
+        // The theme comes from the mock Mac after the page shows: wait for the strip to take it (the
+        // bar's appearance changes in the same update).
+        let chipRect = chip.frame.insetBy(dx: 6, dy: 6)
+        let screen = settle(timeout: 15) { reads(median($0, chipRect), dark: theme == "dark") }
         let stripBack = app.buttons["workspace.back"].firstMatch
         let back = stripBack.exists ? stripBack : app.navigationBars.buttons.element(boundBy: 0)
         XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 10), "\(name): Back\n\(app.debugDescription)")
@@ -54,23 +78,10 @@ final class TopBarGlassMatchUITests: XCTestCase {
         if stripBack.exists {
             XCTAssertFalse(app.navigationBars.buttons["BackButton"].exists, "\(name): the bar's Back beside the strip's")
         }
-
-        let screen = XCUIScreen.main.screenshot()
         let pixels = RowPixels(screen.image)
-        let scale = CGFloat(pixels.width) / app.frame.width
-        func median(_ rect: CGRect) -> Double {
-            var samples: [Double] = []
-            let x0 = Int((rect.minX * scale).rounded()), x1 = Int((rect.maxX * scale).rounded())
-            let y0 = Int((rect.minY * scale).rounded()), y1 = Int((rect.maxY * scale).rounded())
-            for y in stride(from: y0, to: y1, by: 2) { for x in stride(from: x0, to: x1, by: 2) { samples.append(pixels.luma(x, y)) } }
-            samples.sort()
-            return samples.isEmpty ? 0 : samples[samples.count / 2]
-        }
-        // A 26 pt square at each button's center (inside its 44 pt circle), and the chip less its rim.
-        func center(_ frame: CGRect) -> CGRect { CGRect(x: frame.midX - 13, y: frame.midY - 13, width: 26, height: 26) }
-        let backGlass = median(center(back.frame))
-        let tabsGlass = median(center(tabs.frame))
-        let chipGlass = median(chip.frame.insetBy(dx: 6, dy: 6))
+        let backGlass = median(pixels, center(back.frame))
+        let tabsGlass = median(pixels, center(tabs.frame))
+        let chipGlass = median(pixels, chipRect)
         let reading = "\(stripBack.exists ? "strip" : "bar") back \(Int(backGlass)) tabs \(Int(tabsGlass)) chip \(Int(chipGlass)) (back \(back.frame), tabs \(tabs.frame), chip \(chip.frame))"
         let shot = XCTAttachment(screenshot: screen)
         shot.name = "top-bar-\(name) \(reading)"
@@ -81,12 +92,13 @@ final class TopBarGlassMatchUITests: XCTestCase {
         // The same glass over the same page: within a small luma step of the chip's.
         XCTAssertLessThan(abs(backGlass - chipGlass), 40, "\(name): Back's glass is not the title's: \(reading)")
         XCTAssertLessThan(abs(tabsGlass - chipGlass), 40, "\(name): Tabs' glass is not the title's: \(reading)")
-        // The strip's pair (iOS 26) sits where the bar's does: 16 pt in from each edge, 44 pt circles
-        // centered 84 pt down, so nothing moves when a page of the other appearance swaps one for the other.
-        XCTAssertEqual(back.frame.midX, 38, accuracy: 2, "\(name): Back's place: \(reading)")
-        XCTAssertEqual(back.frame.midY, 84, accuracy: 2, "\(name): Back's place: \(reading)")
-        XCTAssertEqual(tabs.frame.midX, app.frame.width - 38, accuracy: 2, "\(name): Tabs' place: \(reading)")
-        XCTAssertEqual(tabs.frame.midY, 84, accuracy: 2, "\(name): Tabs' place: \(reading)")
+        // The strip's pair (iOS 26) sits where the bar's does: 44 pt circles 16 pt in from each edge,
+        // centered 4 pt above the strip's middle, so nothing moves when a page of the other appearance
+        // swaps one pair for the other.
+        XCTAssertEqual(back.frame.midX, 16 + 22, accuracy: 2, "\(name): Back's place: \(reading)")
+        XCTAssertEqual(tabs.frame.midX, app.frame.width - 16 - 22, accuracy: 2, "\(name): Tabs' place: \(reading)")
+        XCTAssertEqual(back.frame.midY, chip.frame.midY - 4, accuracy: 2, "\(name): Back's place: \(reading)")
+        XCTAssertEqual(tabs.frame.midY, chip.frame.midY - 4, accuracy: 2, "\(name): Tabs' place: \(reading)")
         // And all three read the page under them: dark over a dark theme, light over a light one.
         for (label, value) in [("back", backGlass), ("tabs", tabsGlass), ("chip", chipGlass)] {
             if theme == "dark" {
@@ -106,26 +118,17 @@ final class TopBarGlassMatchUITests: XCTestCase {
             add(frame)
         }
         XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 15), "\(name): Back did not reach Workspaces")
-        Thread.sleep(forTimeInterval: 1)
-        let list = XCUIScreen.main.screenshot()
-        let listPixels = RowPixels(list.image)
         let items = app.navigationBars.buttons.allElementsBoundByIndex.filter { $0.isHittable && $0.frame.width <= 60 }
         XCTAssertFalse(items.isEmpty, "\(name): the list's bar has no buttons\n\(app.debugDescription)")
+        let frames = items.map(\.frame)
+        let list = settle(timeout: 5) { pixels in frames.allSatisfy { reads(median(pixels, center($0)), dark: system == .dark) } }
+        let listPixels = RowPixels(list.image)
         var listReading: [String] = []
         for item in items {
-            let rect = center(item.frame)
-            var samples: [Double] = []
-            for y in stride(from: Int(rect.minY * scale), to: Int(rect.maxY * scale), by: 2) {
-                for x in stride(from: Int(rect.minX * scale), to: Int(rect.maxX * scale), by: 2) { samples.append(listPixels.luma(x, y)) }
-            }
-            samples.sort()
-            let value = samples.isEmpty ? 0 : samples[samples.count / 2]
+            let value = median(listPixels, center(item.frame))
             listReading.append("\(item.identifier.isEmpty ? item.label : item.identifier) \(Int(value))")
-            if system == .dark {
-                XCTAssertLessThan(value, 110, "\(name): the list's \(item.label) kept the page's light glass: \(listReading)")
-            } else {
-                XCTAssertGreaterThan(value, 150, "\(name): the list's \(item.label) kept the page's dark glass: \(listReading)")
-            }
+            XCTAssertTrue(reads(value, dark: system == .dark),
+                          "\(name): the list's \(item.label) kept the page's glass, not the window's: \(listReading)")
         }
         let listShot = XCTAttachment(screenshot: list)
         listShot.name = "top-bar-\(name)-list \(listReading.joined(separator: ", "))"

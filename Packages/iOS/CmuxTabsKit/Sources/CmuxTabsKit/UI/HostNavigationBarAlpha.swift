@@ -28,14 +28,20 @@ public struct HostBarAlphaReading {
 /// and sets the shown bar's alpha to 1, so Back and Tabs sat over the open drawer, on its close
 /// button (Aziz, 2026-12-15). While this page is in a window and no push or pop runs, the probe
 /// watches the bar's alpha and puts any other write back to its own value.
-struct HostNavigationBarAlpha: UIViewRepresentable {
+///
+/// The bar also takes the page's light or dark (`scheme`, the strip's): the strip between Back and
+/// Tabs reads it from the page's top color, so a dark terminal theme in light mode drew a dark
+/// capsule between pale Back and Tabs. The page gives the bar back as its pop or push starts, so
+/// the next page's items morph in their own appearance.
+struct HostNavigationBarAlpha: UIViewControllerRepresentable {
     var alpha: CGFloat
     /// The system buttons flank the strip. Give their glass the same page appearance.
     var scheme: ColorScheme?
 
-    func makeUIView(context: Context) -> Probe { Probe() }
+    func makeUIViewController(context: Context) -> Holder { Holder() }
 
-    func updateUIView(_ probe: Probe, context: Context) {
+    func updateUIViewController(_ holder: Holder, context: Context) {
+        let probe = holder.probe
         probe.target = alpha
         probe.scheme = scheme
         probe.updateAppearance()
@@ -47,15 +53,38 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
         context.animate { bar.alpha = alpha }
     }
 
-    static func dismantleUIView(_ probe: Probe, coordinator: ()) {
-        probe.restore()
+    static func dismantleUIViewController(_ holder: Holder, coordinator: ()) {
+        holder.probe.restore()
+    }
+
+    /// The probe's controller: a child of the page's, so it hears the page leave as a pop or a push
+    /// over it starts, not when the page's view leaves the window once it has ended.
+    final class Holder: UIViewController {
+        let probe = Probe()
+
+        override func loadView() { view = probe }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            probe.leaving = false
+            probe.updateAppearance()
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            probe.leave(transitionCoordinator)
+        }
     }
 
     final class Probe: UIView {
         var target: CGFloat = 1
         var scheme: ColorScheme?
+        /// A pop or a push over the page runs: the bar is the next page's.
+        var leaving = false
         private weak var bar: UINavigationBar?
-        private var previousStyle: UIUserInterfaceStyle?
+        /// The probe whose page's appearance the bar has now (a page that replaces another in place
+        /// joins the window before the old one leaves it).
+        private static weak var styleOwner: Probe?
         /// The bar's alpha, watched while this page is in a window.
         private var watch: NSKeyValueObservation?
 
@@ -133,20 +162,33 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
 
         // Scope the override to this column. The grid and the next page inherit their own appearance.
         func updateAppearance() {
-            guard window != nil, let bar = navigationBar else { return }
+            guard window != nil, !leaving, let bar = navigationBar else { return }
             guard let scheme else {
                 restoreAppearance()
                 return
             }
-            if previousStyle == nil { previousStyle = bar.overrideUserInterfaceStyle }
+            Self.styleOwner = self
             let style: UIUserInterfaceStyle = scheme == .dark ? .dark : .light
             if bar.overrideUserInterfaceStyle != style { bar.overrideUserInterfaceStyle = style }
         }
 
+        /// The page is leaving: the bar follows the window again as the transition starts; a
+        /// cancelled back swipe gives it this page's appearance again.
+        func leave(_ transition: UIViewControllerTransitionCoordinator?) {
+            leaving = true
+            restoreAppearance()
+            transition?.animate(alongsideTransition: nil) { [weak self] context in
+                guard let self, context.isCancelled else { return }
+                self.leaving = false
+                self.updateAppearance()
+            }
+        }
+
+        /// Only the page that set the bar's appearance clears it.
         private func restoreAppearance() {
-            guard let previousStyle else { return }
-            bar?.overrideUserInterfaceStyle = previousStyle
-            self.previousStyle = nil
+            guard Self.styleOwner === self else { return }
+            Self.styleOwner = nil
+            if bar?.overrideUserInterfaceStyle != .unspecified { bar?.overrideUserInterfaceStyle = .unspecified }
         }
 
         /// The page left: the bar is the next page's (or the list's) again, fully shown.

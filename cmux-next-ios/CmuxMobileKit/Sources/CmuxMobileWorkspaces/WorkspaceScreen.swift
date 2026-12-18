@@ -127,10 +127,11 @@ public struct WorkspaceScreen: View {
     // On iOS 26 the navigation bar keeps the window's glass whatever appearance it is given (on
     // iPhone its symbols too): a dark terminal theme in light mode drew pale Back and Tabs beside
     // the strip's dark capsule. Put both controls beside the strip when the page needs different
-    // glass, on iPhone as on iPad. iOS 27's bar takes the page's appearance (`HostNavigationBarAlpha`).
+    // glass, on iPhone as in the iPad split (whose placement the strip's pair was measured for).
+    // iOS 27's bar takes the page's appearance (`HostNavigationBarAlpha`).
     private var stripOwnsButtons: Bool {
         if #available(iOS 27.0, *) { return false }
-        guard hostBar, horizontalTabs, !showsGrid,
+        guard hostBar, UIDevice.current.userInterfaceIdiom != .pad || splitDetail != nil, horizontalTabs, !showsGrid,
               let id = source.activeTabID,
               let tab = source.tabs.first(where: { $0.id == id }),
               let scheme = tab.toolbarColorScheme(in: appearance) else { return false }
