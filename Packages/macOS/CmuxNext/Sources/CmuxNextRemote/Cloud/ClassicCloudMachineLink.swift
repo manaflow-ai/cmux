@@ -100,8 +100,8 @@ public actor ClassicCloudMachineLink {
 
     private func startNow(generation attempt: Int) async throws -> String {
         guard let route else { throw ClassicCloudMachineLinkError.notConfigured }
-        if let socket, client?.isRunning == true, FileManager.default.fileExists(atPath: socket) { return socket }
-        guard FileManager.default.isExecutableFile(atPath: binary.path) else {
+        if let socket, client?.isRunning == true, FileManager.checked.fileExists(atPath: socket) { return socket }
+        guard FileManager.checked.isExecutableFile(atPath: binary.path) else {
             throw ClassicCloudMachineLinkError.missingBinary(binary.path)
         }
         try paths.prepare()
@@ -236,5 +236,5 @@ public actor ClassicCloudMachineLink {
 }
 
 private func unlink(_ path: String) {
-    try? FileManager.default.removeItem(atPath: path)
+    try? FileManager.checked.removeItem(atPath: path)
 }
