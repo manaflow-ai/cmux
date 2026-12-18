@@ -87,6 +87,12 @@ public struct ClassicImportProgress: Sendable {
     public let fraction: Double
     public let handled: Int
     public let total: Int
+
+    public init(fraction: Double, handled: Int, total: Int) {
+        self.fraction = fraction
+        self.handled = handled
+        self.total = total
+    }
 }
 
 /// One run's state, which each workspace it makes writes.

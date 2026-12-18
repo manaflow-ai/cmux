@@ -139,14 +139,13 @@ await requireBrowserLane("chat-find.test.ts", async () => {
 
       const first = await state(page);
       const total = Number(/of (\d+)/.exec(first.count)?.[1] ?? 0);
-      expect(first.count).toMatch(/^1 of \d+$/);
       expect(total).toBeGreaterThan(0);
+      expect(first.count).toBe(`${total} of ${total}`);
       expect(first.active).toEqual([expect.stringMatching(new RegExp(`^${query}$`, "i"))]);
 
-      // Enter steps forward; Shift-Enter steps back, wrapping past the first match.
+      // Enter wraps forward from the most recent match to 1; Shift-Enter steps back to the most recent match.
       await page.keyboard.press("Enter");
-      expect((await state(page)).count).toBe(`${Math.min(2, total)} of ${total}`);
-      await page.keyboard.press("Shift+Enter");
+      expect((await state(page)).count).toBe(`1 of ${total}`);
       await page.keyboard.press("Shift+Enter");
       await settleInView(page);
       const last = await state(page);
@@ -172,7 +171,7 @@ await requireBrowserLane("chat-find.test.ts", async () => {
       await page.waitForSelector(".acpmux-find .find-pill__field");
       await page.fill(".acpmux-find .find-pill__field", query);
       await page.evaluate(() => window.cmuxAcpmuxBridge?.command?.("findNext"));
-      expect((await state(page)).count).toBe(`${Math.min(2, total)} of ${total}`);
+      expect((await state(page)).count).toBe(`1 of ${total}`);
       await page.evaluate(() => window.cmuxAcpmuxBridge?.command?.("hideFind"));
       expect((await state(page)).open).toBe(false);
       await page.close();
