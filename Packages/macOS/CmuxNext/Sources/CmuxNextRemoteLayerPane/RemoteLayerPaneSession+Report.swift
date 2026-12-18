@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 
 extension RemoteLayerPaneSession {
     /// State for `remoteLayer.state` (tests, the report). Never an `error` key: a reply with one is a refusal
