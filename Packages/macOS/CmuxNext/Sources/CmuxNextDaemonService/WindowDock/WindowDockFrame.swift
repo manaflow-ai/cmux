@@ -56,7 +56,7 @@ public protocol WindowDockFrame: AnyObject {
     /// Docks workspace `id` at `edge` once the daemon reports it (a workspace made for an empty edge).
     func frameDockWhenReported(_ id: String, at edge: DockEdge)
     /// Docks workspace `id` at `edge` once the daemon reports it, optionally starting hidden (classic dock import).
-    func frameDockWhenReported(_ id: String, at edge: DockEdge, hidden: Bool)
+    func frameDockWhenReported(_ id: String, at edge: DockEdge, hidden: Bool, isSidebarPanel: Bool)
     /// Lists workspace `id` in this window without selecting it.
     func frameClaim(_ id: String)
     /// Places the changed frame now and saves the window record on settle.
@@ -73,5 +73,5 @@ public extension WindowDockFrame {
     func frameFinishDockCreation(at edge: DockEdge, workspace id: String?) {
         if let id { frameDockWhenReported(id, at: edge, hidden: false) }
     }
-    func frameDockWhenReported(_ id: String, at edge: DockEdge, hidden: Bool) { frameDockWhenReported(id, at: edge) }
+    func frameDockWhenReported(_ id: String, at edge: DockEdge, hidden: Bool, isSidebarPanel: Bool) { frameDockWhenReported(id, at: edge) }
 }
