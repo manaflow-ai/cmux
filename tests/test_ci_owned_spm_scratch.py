@@ -1364,7 +1364,7 @@ class SeedRoot(unittest.TestCase):
 
         lease = block("Keep Swift package builds on this owned Mac")
         self.assertIn("id: spm-root", lease)
-        self.assertIn("contains(runner.name, '-glaeda')", lease)
+        self.assertIn("if: (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))", lease)
         self.assertIn("continue-on-error: true", lease)
         self.assertIn('owned_spm_scratch.py lease "$GITHUB_WORKSPACE"', lease)
         self.assertNotIn("CMUX_FAST_TIER_OWNED_SEED", lease)
