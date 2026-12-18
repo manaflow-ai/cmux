@@ -27,12 +27,16 @@ import ObjectiveC
 /// still hides a page whose cmux window is minimized, hidden or on another
 /// Space. A covered cmux window is still on the active Space, so its pages
 /// stay drawn, as Chromium's own windows' pages do. A page window that is not embedded, or not a child window yet
-/// (a detached page, a page before it shows), keeps Chromium's answer.
+/// (a detached page, a page before it shows), keeps Chromium's answer. While such a window is not on screen as a
+/// window (every in-tree page's, a hidden page's, a page's being created), AppKit's "on the active Space" is asked
+/// once for all of them and kept (``ChromiumOffScreenPageSpace``): each read of AppKit's own is a wait for the window
+/// server. A no is never kept: it is the answer of the window that asked.
 nonisolated enum ChromiumPageWindowVisibility {
     static let occlusionSelector = #selector(getter: NSWindow.occlusionState)
     static let activeSpaceSelector = #selector(getter: NSWindow.isOnActiveSpace)
 
     static let parentSelector = #selector(getter: NSWindow.parent)
+    static let visibleSelector = #selector(getter: NSWindow.isVisible)
 
     private typealias StateQuery = @convention(c) (AnyObject, Selector) -> UInt
     private typealias Query = @convention(c) (AnyObject, Selector) -> Bool
@@ -49,11 +53,16 @@ nonisolated enum ChromiumPageWindowVisibility {
     /// answer the parent window's state while the window is an embedded child
     /// window, and the superclass's otherwise. Returns false (and changes
     /// nothing) when the fork's embedded getter is missing. Safe to call again.
+    ///
+    /// With `offScreen`, a page window that is not on screen as a window (``isOffScreenPage(_:)``) reads the
+    /// superclass's yes from there, asked once for all of them; a no is asked by each window for itself. Without it
+    /// every read asks the superclass.
     @discardableResult
-    static func followParentWindow(_ pageClass: AnyClass) -> Bool {
+    static func followParentWindow(_ pageClass: AnyClass, offScreen: ChromiumOffScreenPageSpace? = nil) -> Bool {
         let occlusionSel = occlusionSelector
         let spaceSel = activeSpaceSelector
         let parentSel = parentSelector
+        let visibleSel = visibleSelector
         let embeddedSel = ChromiumPageWindowOcclusion.embeddedSelector
         guard let superclass = class_getSuperclass(pageClass),
               let inheritedOcclusion = class_getInstanceMethod(superclass, occlusionSel),
@@ -79,7 +88,18 @@ nonisolated enum ChromiumPageWindowVisibility {
             return state(parent, occlusionSel)
         }
         let space: @convention(block) (AnyObject) -> Bool = { window in
-            guard let parent = embeddingParent(window) else { return ownSpace(window, spaceSel) }
+            guard let parent = embeddingParent(window) else {
+                // Embedded with no parent window, or not embedded and not visible: not on screen as a window. AppKit's
+                // yes is kept for all such windows; with none kept this window asks, and a no is its own alone.
+                guard let offScreen, Thread.isMainThread,
+                      isEmbedded(window, embeddedSel) || implementation(of: visibleSel, in: window, as: Query.self)?(window, visibleSel) == false
+                else { return ownSpace(window, spaceSel) }
+                if MainActor.assumeIsolated({ offScreen.keepsYes }) { return true } // main-proof: guarded by Thread.isMainThread above
+                let asked = ownSpace(window, spaceSel)
+                let asker = window as? NSWindow
+                MainActor.assumeIsolated { offScreen.heard(asked, by: asker) } // main-proof: guarded by Thread.isMainThread above
+                return asked
+            }
             if Thread.isMainThread, let parentWindow = parent as? NSWindow {
                 return MainActor.assumeIsolated { // main-proof: guarded by Thread.isMainThread above
                     ChromiumParentVisibilityCache.isOnActiveSpace(of: parentWindow)
@@ -101,12 +121,32 @@ nonisolated enum ChromiumPageWindowVisibility {
         return unsafeBitCast(method_getImplementation(method), to: Query.self)(window, sel)
     }
 
+    /// Whether `window` is one of Chromium's page windows, whatever its state (its class answers the fork's getter).
+    static func isPage(_ window: NSWindow) -> Bool {
+        class_getInstanceMethod(object_getClass(window), ChromiumPageWindowOcclusion.embeddedSelector) != nil
+    }
+
+    /// Whether `window` is a page window that is not on screen as a window: marked embedded with no parent window
+    /// (an in-tree page's window, which is never ordered in; a hidden page's), or not embedded and not visible (a
+    /// page being created). Such a window reads the kept yes (``ChromiumOffScreenPageSpace``).
+    @MainActor static func isOffScreenPage(_ window: NSWindow) -> Bool {
+        let sel = ChromiumPageWindowOcclusion.embeddedSelector
+        guard let method = class_getInstanceMethod(object_getClass(window), sel) else { return false }
+        let embedded = unsafeBitCast(method_getImplementation(method), to: Query.self)(window, sel)
+        return embedded ? window.parent == nil : !window.isVisible
+    }
+
     /// Posts an occlusion change for each embedded page window of `parent`, whose own occlusion changed: the page
-    /// windows answer from it (``followParentWindow(_:)``), and Chromium reads a window's state only on that
+    /// windows answer from it (``followParentWindow(_:offScreen:)``), and Chromium reads a window's state only on that
     /// window's own notification. Reads `parent`'s `occlusionState` and `isOnActiveSpace` once before notifying its
     /// embedded children so the fan-out issues O(1) WindowServer queries. Nothing for a page window's own flip.
-    /// ``ChromiumWindowGuard``, which watches every window's occlusion, reports each flip here.
-    @MainActor static func parentOcclusionChanged(_ parent: NSWindow, post: ((NSWindow) -> Void)? = nil) {
+    /// ``ChromiumWindowGuard``, which watches every window's occlusion, reports each flip here. `offScreen` hears of
+    /// each one too: the flip of one of the app's own windows drops the yes it keeps for the page windows that are
+    /// not on screen (``ChromiumOffScreenPageSpace/occlusionChanged(of:)``).
+    @MainActor static func parentOcclusionChanged(
+        _ parent: NSWindow, offScreen: ChromiumOffScreenPageSpace? = nil, post: ((NSWindow) -> Void)? = nil
+    ) {
+        offScreen?.occlusionChanged(of: parent)
         guard !isEmbeddedPage(parent) else { return }
         let children = (parent.childWindows ?? []).filter { isEmbeddedPage($0) }
         guard !children.isEmpty else {
