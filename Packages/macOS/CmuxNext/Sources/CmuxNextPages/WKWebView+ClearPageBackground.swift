@@ -1,4 +1,5 @@
 import CmuxNextCompat
+import CmuxNextWakeups
 public import WebKit
 
 extension WKWebView {
