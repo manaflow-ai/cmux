@@ -70,11 +70,16 @@ export function markSentNow(promptId: string): void {
     publishSentNow({ ...sentNowState, ids: new Set(sentNowState.ids).add(promptId) });
 }
 
-/// Whether the chat's X takes a waiting steer back (`_acpmux/steer_withdraw`): only acpmux's Claude
-/// Code adapter does. acpmux's `backgroundsWork` marks a chat that runs it, whatever its family is
-/// named (Leo's claude-sr2); `steering` alone does not, as other ACP agents steer too.
-export function takesSteersBack(summary: { backgroundsWork?: boolean } | undefined, connected: boolean): boolean {
-  return connected && summary?.backgroundsWork === true;
+/// Whether the chat's X takes a waiting steer back (`_acpmux/queue_edit` `withdraw`): acpmux's
+/// `steerWithdraw` marks any chat whose unread steers can be withdrawn (Claude Code's adapter via
+/// `cancel_async_message`, and steering ACP agents such as Antigravity and OpenCode whose steers
+/// acpmux holds during an active step). Falls back to `backgroundsWork` for older daemons that
+/// predate `steerWithdraw`; `steering` alone does not, as other ACP agents may not support withdraw.
+export function takesSteersBack(
+  summary: { backgroundsWork?: boolean; steerWithdraw?: boolean } | undefined,
+  connected: boolean,
+): boolean {
+  return connected && (summary?.steerWithdraw === true || summary?.backgroundsWork === true);
 }
 
 /// Takes back steer `row` while the agent has not read it: acpmux drops it (`withdraw`), and its

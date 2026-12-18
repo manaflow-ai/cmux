@@ -33,6 +33,7 @@ await requireBrowserLane("queued-user-footer.test.ts", async () => {
   });
   const event = (kind: string, msg: unknown, dir = "mux") =>
     socket?.send(JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/event", params: record(kind, msg, dir) }));
+  let summaryOverride: Record<string, unknown> = {};
   const summary = () => ({
     sessionId: SESSION,
     cwd: "/home/dev/cmux",
@@ -46,6 +47,7 @@ await requireBrowserLane("queued-user-footer.test.ts", async () => {
     queue: [],
     turn: { turnId: "turn-1", promptId: "p-turn", startedAt: start },
     updatedAt: start,
+    ...summaryOverride,
   });
   const opening = (text = TEXT, withAttachment = false) => {
     seq = 0;
@@ -151,11 +153,12 @@ await requireBrowserLane("queued-user-footer.test.ts", async () => {
       const actions = [...document.querySelectorAll(".cv-user__actions")].at(-1);
       return actions && getComputedStyle(actions).opacity === "1";
     });
-  const open = async (text = TEXT, withAttachment = false) => {
+  const open = async (text = TEXT, withAttachment = false, override: Record<string, unknown> = {}) => {
     calls.length = 0;
     accept = true;
     hold = false;
     resolveEdit = undefined;
+    summaryOverride = override;
     history = opening(text, withAttachment);
     const context = await browser.newContext({
       viewport: { width: 880, height: 650 },
@@ -503,6 +506,31 @@ await requireBrowserLane("queued-user-footer.test.ts", async () => {
       await row.locator(".cv-user__send-now").click();
       await row.locator(".cv-user__pending").waitFor({ state: "detached" });
       expect(calls.filter((call) => call.method === "_acpmux/queue_edit")).toHaveLength(2);
+    } finally {
+      await page.context().close();
+    }
+  });
+  test("Antigravity waiting steer offers X cancel-and-edit and restores draft into composer", async () => {
+    const page = await open(TEXT, false, {
+      harness: "antigravity",
+      family: "antigravity",
+      backgroundsWork: false,
+      steering: true,
+      steerWithdraw: true,
+    });
+    try {
+      const row = footer(page);
+      expect(await row.locator(".cv-user__take-back").count()).toBe(1);
+      expect(await row.locator(".cv-user__send-now").count()).toBe(1);
+      await row.locator(".cv-user__take-back").click();
+      await page.waitForFunction((text) => {
+        const field = document.querySelector<HTMLElement>(".acpmux-md-field");
+        return field?.textContent?.includes(text) === true;
+      }, TEXT);
+      await row.waitFor({ state: "detached" });
+      expect(calls.filter((call) => call.method === "_acpmux/queue_edit")).toEqual([
+        { method: "_acpmux/queue_edit", params: { sessionId: SESSION, promptId: PROMPT, op: "withdraw" } },
+      ]);
     } finally {
       await page.context().close();
     }

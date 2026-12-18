@@ -51,6 +51,10 @@ pub struct TurnActivity {
     /// (`tap.rs` `harness_error`). A capacity wait before the turn is over (`capacity_wait.rs`).
     #[serde(skip)]
     pub answered: bool,
+    /// Whether the model is actively streaming thought chunks (`agent_thought_chunk`), cleared
+    /// once assistant text or a tool call begins (`steer_hold.rs`).
+    #[serde(skip)]
+    pub thinking: bool,
 }
 
 /// A tool call in flight: what [`TurnActivity::wchan`] reports.
@@ -245,12 +249,50 @@ impl Hub {
     pub(super) fn note_activity(&self, session: &Session, update: &Value) {
         let kind = update.get("sessionUpdate").and_then(Value::as_str);
         let retry = update.pointer("/_meta/acpmux/modelRetry").is_some();
+        if matches!(kind, Some("agent_thought_chunk" | "agent_message_chunk")) {
+            let track_hold = super::steer_end::has_held_steers()
+                || (session.steering.load(std::sync::atomic::Ordering::Relaxed)
+                    && !session.backgrounds_work.load(std::sync::atomic::Ordering::Relaxed));
+            if !track_hold {
+                return;
+            }
+            let flush = {
+                let mut turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(turn) = turn.as_mut() else {
+                    return;
+                };
+                if kind == Some("agent_thought_chunk") {
+                    turn.doing.thinking = true;
+                    false
+                } else {
+                    turn.doing.thinking = false;
+                    !turn.doing.tool_in_flight()
+                }
+            };
+            if flush && super::steer_end::has_held_steers() {
+                super::steer_end::flush_held_steers(
+                    &session.id,
+                    super::steer_end::FlushReason::Flush,
+                );
+            }
+            return;
+        }
         if !matches!(kind, Some("tool_call" | "tool_call_update")) && !retry {
             return;
         }
-        let mut turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(turn) = turn.as_mut() {
-            turn.doing.note(update, crate::store::now_ms());
+        let yielded = {
+            let mut turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(turn) = turn.as_mut() {
+                let was_in_flight = turn.doing.tool_in_flight();
+                turn.doing.thinking = false;
+                turn.doing.note(update, crate::store::now_ms());
+                was_in_flight && !turn.doing.tool_in_flight()
+            } else {
+                false
+            }
+        };
+        if yielded && super::steer_end::has_held_steers() {
+            super::steer_end::flush_held_steers(&session.id, super::steer_end::FlushReason::Flush);
         }
     }
 }

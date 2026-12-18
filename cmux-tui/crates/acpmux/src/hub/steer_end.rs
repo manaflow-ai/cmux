@@ -13,6 +13,13 @@
 
 use super::*;
 
+#[path = "steer_hold.rs"]
+mod hold;
+pub(super) use hold::{
+    FlushReason, flush_held_steers, flush_held_steers_for_turn, has_held_steers,
+    release_held_steers_through, supports_steer_withdraw, withdraw_held_steer,
+};
+
 /// The ACP agents (by `initialize`'s `agentInfo.name`) that steer a running turn when another
 /// `session/prompt` arrives but do not say so with `_meta.steering.supported`. One list for every
 /// harness, so a mid-turn message reaches the running turn wherever the agent can take it (Leo,
@@ -56,6 +63,7 @@ const NO_HANDOFF_SEQ: u64 = u64::MAX;
 enum HandoffOutcome {
     Normal,
     WaitForNewer,
+    UseFinal(Value),
     PublishFinal(Value),
     PublishFallback(Value),
 }
@@ -69,6 +77,7 @@ struct HandoffSteer {
     next_gen: u64,
     live: std::collections::BTreeSet<u64>,
     fallback: Option<Value>,
+    final_answer: Option<Value>,
 }
 
 /// Each chat's handoffs, by its acpmux session id, kept beside the chat's `Session` (only agy
@@ -109,6 +118,7 @@ impl<'a> HandoffSlot<'a> {
             h.live.clear();
             h.live.insert(0);
             h.fallback = None;
+            h.final_answer = None;
             0
         } else if let Some(h) = all.get_mut(&self.session.id)
             && h.turn_id == self.turn_id
@@ -134,19 +144,31 @@ impl<'a> HandoffSlot<'a> {
         };
         h.live.remove(&g);
         let has_newer = h.live.iter().any(|&other| other > g);
-        let outcome = if has_newer
+        let outcome = if let Ok(value) = answer
+            && value.get("stopReason").and_then(Value::as_str) == Some("end_turn")
+            && let Some(final_val) = h.final_answer.clone()
+        {
+            HandoffOutcome::UseFinal(final_val)
+        } else if has_newer
             && let Ok(value) = answer
             && value.get("stopReason").and_then(Value::as_str) == Some("end_turn")
         {
             h.fallback = Some(value.clone());
             HandoffOutcome::WaitForNewer
-        } else if !has_newer && h.live.is_empty() {
+        } else if !has_newer {
             if let Ok(value) = answer
                 && ends_turn(value)
-                && h.fallback.take().is_some()
             {
-                HandoffOutcome::PublishFinal(value.clone())
-            } else if answer.is_err()
+                if !h.live.is_empty() {
+                    h.final_answer = Some(value.clone());
+                }
+                if h.fallback.take().is_some() {
+                    HandoffOutcome::PublishFinal(value.clone())
+                } else {
+                    HandoffOutcome::Normal
+                }
+            } else if h.live.is_empty()
+                && answer.is_err()
                 && let Some(fallback) = h.fallback.take()
             {
                 HandoffOutcome::PublishFallback(fallback)
@@ -178,7 +200,14 @@ impl Drop for HandoffSlot<'_> {
             release_idle(&mut all, &self.session.id);
             fallback
         };
-        if let Some(fallback) = fallback {
+        if let Some(fallback) = fallback
+            && !self
+                .session
+                .steer_end
+                .borrow()
+                .as_ref()
+                .is_some_and(|(turn, _)| turn == self.turn_id)
+        {
             self.session.steer_end.send_replace(Some((self.turn_id.to_owned(), fallback)));
         }
     }
@@ -373,6 +402,9 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
                                 return answer;
                             }
                         }
+                    }
+                    HandoffOutcome::UseFinal(final_answer) => {
+                        return settled(final_answer);
                     }
                     HandoffOutcome::PublishFinal(value) => {
                         if !published.load(std::sync::atomic::Ordering::SeqCst) {
@@ -652,38 +684,100 @@ impl Hub {
                 false
             }
         };
-        // Told once the steer is handed to the agent: a held or refused one never is.
-        let written = tokio::sync::Notify::new();
-        let answer = agent_prompt_hook(
-            session,
-            &child,
-            params,
-            turn_id,
-            true,
-            bound || inbox_notice,
-            fence.as_ref(),
-            inbox_notice,
-            Some(&held as &(dyn Fn() -> bool + Send + Sync)),
-            || {
-                written.notify_one();
-                if inbox_notice {
-                    self.inbox_prompt_written(session, &prompt_id);
+        // For steering ACP agents without native `_acpmux/steer_withdraw` (Antigravity, OpenCode),
+        // hold a person's mid-turn steer in acpmux while the current step is busy so X cancel-and-edit
+        // can remove it before it ever reaches the agent and Send now can flush it immediately.
+        let mut withdraw_done: Option<tokio::sync::oneshot::Sender<()>> = None;
+        let held_answer: Option<Result<Value, RpcError>> =
+            if hold::should_hold(session, &child, turn_id, step_now, persons_words) {
+                let (rx, mut guard) = hold::park(&session.id, turn_id, &prompt_id);
+                if session.cancels.load(std::sync::atomic::Ordering::SeqCst) != cancels {
+                    drop(guard);
+                    Some(Ok(json!({"stopReason": "cancelled"})))
+                } else if !hold::turn_step_busy(session, turn_id) {
+                    drop(guard);
+                    None
+                } else {
+                    let mut ended = session.steer_end.subscribe();
+                    let action = tokio::select! {
+                        biased;
+                        res = rx => {
+                            guard.disarm();
+                            res.unwrap_or(hold::HeldAction::Flush)
+                        }
+                        ans = async {
+                            loop {
+                                if let Some((t, ans)) = ended.borrow_and_update().clone()
+                                    && t == turn_id
+                                {
+                                    break ans;
+                                }
+                                if ended.changed().await.is_err() {
+                                    break Value::Null;
+                                }
+                            }
+                        } => {
+                            drop(guard);
+                            if ans.get("stopReason").and_then(Value::as_str) == Some("cancelled") {
+                                hold::HeldAction::Stopped
+                            } else {
+                                hold::HeldAction::TurnEnded
+                            }
+                        }
+                    };
+                    match action {
+                        hold::HeldAction::Withdraw(done) => {
+                            withdraw_done = Some(done);
+                            Some(Err(RpcError::invalid_params(
+                                crate::claude_stdio::STEER_WITHDRAWN,
+                            )))
+                        }
+                        hold::HeldAction::SendNow | hold::HeldAction::Flush => None,
+                        hold::HeldAction::Stopped => Some(Ok(json!({"stopReason": "cancelled"}))),
+                        hold::HeldAction::TurnEnded => {
+                            Some(Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN)))
+                        }
+                    }
                 }
-            },
-        );
-        // The person's message does not wait behind a long foreground call: once it is written,
-        // the call goes to the background until the agent reads the message
-        // (`auto_background.rs`). Sent now, it waits for none: a foreground subagent the step's
-        // stop would end goes to the background at once.
-        let answer = if clicked {
-            self.answer_moving_work_now(session, &child, &written, answer).await
-        } else if super::auto_background::persons_message(
-            opts.provenance.as_ref(),
-            opts.agent.as_deref(),
-        ) {
-            self.answer_moving_work(session, &child, &written, answer).await
+            } else {
+                None
+            };
+        let answer = if let Some(held_answer) = held_answer {
+            held_answer
         } else {
-            answer.await
+            // Told once the steer is handed to the agent: a held or refused one never is.
+            let written = tokio::sync::Notify::new();
+            let answer = agent_prompt_hook(
+                session,
+                &child,
+                params,
+                turn_id,
+                true,
+                bound || inbox_notice,
+                fence.as_ref(),
+                inbox_notice,
+                Some(&held as &(dyn Fn() -> bool + Send + Sync)),
+                || {
+                    written.notify_one();
+                    if inbox_notice {
+                        self.inbox_prompt_written(session, &prompt_id);
+                    }
+                },
+            );
+            // The person's message does not wait behind a long foreground call: once it is written,
+            // the call goes to the background until the agent reads the message
+            // (`auto_background.rs`). Sent now, it waits for none: a foreground subagent the step's
+            // stop would end goes to the background at once.
+            if clicked {
+                self.answer_moving_work_now(session, &child, &written, answer).await
+            } else if super::auto_background::persons_message(
+                opts.provenance.as_ref(),
+                opts.agent.as_deref(),
+            ) {
+                self.answer_moving_work(session, &child, &written, answer).await
+            } else {
+                answer.await
+            }
         };
         // A Stop ended the turn before its agent answered another agent's message. Never
         // written (it waited behind the Stop), it comes back and starts the next turn (module
@@ -808,6 +902,9 @@ impl Hub {
             Err(e) if e.message.starts_with(crate::claude_stdio::STEER_WITHDRAWN) => {
                 let msg = json!({"promptId": prompt_id, "turnId": turn_id});
                 self.append(session, "mux", "steer_withdrawn", msg);
+                if let Some(done) = withdraw_done {
+                    let _ = done.send(());
+                }
                 json!({"stopReason": "withdrawn"})
             }
             r => r?,

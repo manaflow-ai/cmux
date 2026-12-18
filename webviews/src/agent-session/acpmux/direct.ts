@@ -12674,6 +12674,7 @@ export class AcpmuxDirectClient {
           },
           steering: summary.steering === true,
           backgroundsWork: summary.backgroundsWork === true,
+          ...(summary.steerWithdraw === true ? { steerWithdraw: true } : {}),
           queuePaused: summary.queuePaused === true,
           ...(text(summary.watching) ? { watching: text(summary.watching) } : {}),
           // Resumed by terminalMoveRow.ts.

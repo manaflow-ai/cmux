@@ -156,7 +156,7 @@ export interface TurnActionsDeps {
   asker: string | undefined;
   /// Only the fields the memo's deps array names.
   snapshot: Pick<AcpmuxSnapshot, "sessionId" | "commands"> & {
-    summary?: Pick<Summary, "hostKind" | "cwd" | "harness" | "model" | "backgroundsWork">;
+    summary?: Pick<Summary, "hostKind" | "cwd" | "harness" | "model" | "backgroundsWork" | "steerWithdraw">;
   };
   subagentRelayChat: string | undefined;
   retryModels: RetryModel[];
@@ -653,8 +653,12 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
             void callNative("chat.retryWith", { rowId, prompt, model }).catch(() => undefined),
         },
       }),
-    // The X beside an unread steer returns it to the composer for editing. Only Claude Code's adapter takes one back (acpmux `_acpmux/steer_withdraw`), under any family.
-    ...(takesSteersBack({ backgroundsWork: snapshot.summary?.backgroundsWork }, connected) && {
+    // The X beside an unread steer returns it to the composer for editing (acpmux `_acpmux/queue_edit` `withdraw`),
+    // for Claude Code and steering ACP agents whose steers acpmux holds during an active step (Antigravity, OpenCode).
+    ...(takesSteersBack(
+      { backgroundsWork: snapshot.summary?.backgroundsWork, steerWithdraw: snapshot.summary?.steerWithdraw },
+      connected,
+    ) && {
       unsteer: (row: AcpmuxRow) =>
         takeBackSteer(row, {
           withdraw: (promptId) => editQueued(promptId, { op: "withdraw" }),

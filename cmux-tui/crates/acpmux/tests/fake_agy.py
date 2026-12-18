@@ -89,8 +89,41 @@ if os.environ.get("FAKE_AGY_NO_LOG") != "1":
                 % server.server_port)
 
 STEER_MODE = os.environ.get("FAKE_AGY_STEER") == "1"
+TOOL_DONE_FILE = os.environ.get("FAKE_AGY_TOOL_DONE_FILE", "")
+FINISH_FILE = os.environ.get("FAKE_AGY_FINISH_FILE", "")
 pending = []
 seen = []
+
+def watch_triggers():
+    tool_done_sent = False
+    while True:
+        time.sleep(0.01)
+        if TOOL_DONE_FILE and not tool_done_sent and os.path.exists(TOOL_DONE_FILE):
+            tool_done_sent = True
+            update = {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "tool-1",
+                "name": "run_command",
+                "status": "completed",
+            }
+            send({"jsonrpc": "2.0", "method": "session/update",
+                  "params": {"sessionId": "agy-1", "update": update}})
+        if FINISH_FILE and os.path.exists(FINISH_FILE):
+            with LOCK:
+                to_finish = list(pending)
+                pending.clear()
+                reply = "done:" + ",".join(seen)
+                seen.clear()
+            if to_finish:
+                update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}}
+                send({"jsonrpc": "2.0", "method": "session/update",
+                      "params": {"sessionId": "agy-1", "update": update}})
+                for req_id in to_finish:
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+            break
+
+if TOOL_DONE_FILE or FINISH_FILE:
+    threading.Thread(target=watch_triggers, daemon=True).start()
 for line in sys.stdin:
     try:
         msg = json.loads(line)
@@ -121,6 +154,22 @@ for line in sys.stdin:
                   "params": {"sessionId": "agy-1", "update": update}})
             send({"jsonrpc": "2.0", "id": pending.pop(), "result": {"stopReason": "end_turn"}})
             seen.clear()
+        elif "TOOL_STEP" in text:
+            update = {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "tool-1",
+                "name": "run_command",
+                "status": "in_progress",
+            }
+            send({"jsonrpc": "2.0", "method": "session/update",
+                  "params": {"sessionId": "agy-1", "update": update}})
+        elif "THINK_STEP" in text:
+            update = {
+                "sessionUpdate": "agent_thought_chunk",
+                "content": {"type": "text", "text": "thinking..."},
+            }
+            send({"jsonrpc": "2.0", "method": "session/update",
+                  "params": {"sessionId": "agy-1", "update": update}})
         else:
             update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "working"}}
             send({"jsonrpc": "2.0", "method": "session/update",

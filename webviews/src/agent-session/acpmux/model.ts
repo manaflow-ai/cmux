@@ -1527,6 +1527,10 @@ export type AcpmuxSnapshot = {
     /// acpmux's Ctrl-B (`_acpmux/process/background`) moves running work: Claude Code chats,
     /// whatever the harness name (`backgroundsWork`).
     backgroundsWork?: boolean;
+    /// Unread mid-turn steers can be cancelled back into the composer (`_acpmux/queue_edit`
+    /// `withdraw`): Claude Code via its adapter, and steering ACP agents (Antigravity, OpenCode)
+    /// whose steers acpmux holds during an active step (`steerWithdraw`).
+    steerWithdraw?: boolean;
     /// A turn failed: queued prompts wait until the user resumes (acpmux `queuePaused`).
     queuePaused?: boolean;
     /// The account's rate limit holds every turn until this time (Unix ms): what is sent meanwhile

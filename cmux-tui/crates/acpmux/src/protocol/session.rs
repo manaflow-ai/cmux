@@ -318,6 +318,13 @@ pub struct SessionSummary {
     /// harness is Claude Code (claude-stdio), whatever the harness's name.
     /// Clients offer Ctrl-B from this, not from `harness`.
     pub backgrounds_work: bool,
+    /// Whether an unread mid-turn steer can be withdrawn back into the composer via
+    /// `_acpmux/queue_edit` `withdraw` (Claude Code via `cancel_async_message`, and steering
+    /// ACP agents like Antigravity and OpenCode whose steers acpmux holds during an active step).
+    /// Additive for older clients and peers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(default)]
+    pub steer_withdraw: bool,
     pub turn: Option<TurnSummary>,
     pub queue: Vec<QueuedPromptSummary>,
     pub pending_permissions: u64,

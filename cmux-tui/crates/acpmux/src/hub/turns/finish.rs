@@ -73,6 +73,21 @@ impl Hub {
                 n.record(control, self.recorded_device(control, device.as_deref()))
             })
         };
+        if super::steer_end::has_held_steers() {
+            let cancelled = matches!(
+                &result,
+                Ok(v) if v.get("stopReason").and_then(Value::as_str) == Some("cancelled")
+            ) || was_stopping;
+            super::steer_end::flush_held_steers_for_turn(
+                &session.id,
+                turn_id,
+                if cancelled {
+                    super::steer_end::FlushReason::Stopped
+                } else {
+                    super::steer_end::FlushReason::TurnEnded
+                },
+            );
+        }
         session.queue_moved.notify_waiters();
         // Debug builds only: `ACPMUX_TEST_FINISH_HOLD_MS` holds a turn's end once its turn is
         // taken, as a slow end does (`tests/durable_agents.rs`). Bounded; release builds have no

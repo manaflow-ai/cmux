@@ -651,6 +651,9 @@ impl Hub {
         };
         mine?;
         self.check_steer(session, control, device)?;
+        if super::steer_end::release_held_steers_through(&session.id, prompt_id) {
+            return Ok(Some("now"));
+        }
         let child = session.child.lock().await.clone();
         let (Some(child), Some(sid)) = (child, session.read_meta(|m| m.agent_session_id.clone()))
         else {
@@ -703,6 +706,9 @@ impl Hub {
         mine?;
         // Who may steer may take one back; taking it back raises no turn's control.
         self.web_control_check(session, control, device)?;
+        if super::steer_end::withdraw_held_steer(&session.id, prompt_id).await {
+            return Ok(true);
+        }
         let child = session.child.lock().await.clone();
         let (Some(child), Some(sid)) = (child, session.read_meta(|m| m.agent_session_id.clone()))
         else {

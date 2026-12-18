@@ -377,3 +377,284 @@ async fn antigravity_stop_after_steer_handoff_settles_both_prompts() {
     assert_eq!(base_res["stopReason"], "cancelled");
     assert_eq!(steer_res["stopReason"], "cancelled");
 }
+
+/// Starts a prompt that opens an in-flight tool call (`TOOL_STEP`) or thinking chunk (`THINK_STEP`)
+/// on the stand-in agy and waits until acpmux has observed that active step.
+async fn running_step(
+    hub: &Arc<Hub>,
+    session: &Arc<Session>,
+    prompt: &str,
+    expected_update: &str,
+) -> tokio::task::JoinHandle<Result<Value, RpcError>> {
+    let mut events = hub.subscribe();
+    let prompt = prompt.to_owned();
+    let task = {
+        let (hub, session) = (hub.clone(), session.clone());
+        tokio::spawn(async move {
+            hub.prompt(&session, vec![json!({"type": "text", "text": prompt})], "test", false).await
+        })
+    };
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.record.msg["params"]["update"]["sessionUpdate"] == expected_update {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the active step reached acpmux");
+    task
+}
+
+/// Waits until `prompt_id` appears in `session.steer_now.waiting`.
+async fn wait_steer_waiting(session: &Session, prompt_id: &str) {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if session
+                .steer_now
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .waiting
+                .contains_key(prompt_id)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("steer registered as waiting");
+}
+
+/// Antigravity advertises `steerWithdraw: true` on its session summary without claiming
+/// Claude-only `backgroundsWork`, so the webview renders the X cancel-and-edit control.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn antigravity_advertises_steer_withdraw_without_backgrounds_work() {
+    let (hub, s, _dir) = chat_with_steer(true, true).await;
+    let base_task = running(&hub, &s).await;
+    let summary = hub.session_summary(&s);
+    assert_eq!(summary["steering"], true, "Antigravity must advertise steering: {summary}");
+    assert_eq!(
+        summary["backgroundsWork"], false,
+        "Antigravity must not claim Claude-only backgroundsWork: {summary}",
+    );
+    assert_eq!(
+        summary["steerWithdraw"], true,
+        "Antigravity must advertise steerWithdraw: {summary}",
+    );
+    hub.cancel(&s).await.unwrap();
+    let _ = tokio::time::timeout(WAIT, base_task).await.unwrap();
+}
+
+/// Clicking X (cancel & edit -> `_acpmux/queue_edit { op: "withdraw" }`) on an Antigravity steer
+/// sent while a tool call is running genuinely drops it before `session/prompt` ever reaches
+/// `agy`, records `steer_withdrawn`, and does not send it when the tool and turn finish.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn antigravity_held_steer_withdraws_during_tool_call_and_never_reaches_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let tool_done = dir.path().join("tool_done");
+    let finish = dir.path().join("finish");
+    let tool_done_s = tool_done.display().to_string();
+    let finish_s = finish.display().to_string();
+    let (hub, s, rec_dir) = chat_with_env(
+        true,
+        &[
+            ("FAKE_AGY_STEER", "1"),
+            ("FAKE_AGY_TOOL_DONE_FILE", &tool_done_s),
+            ("FAKE_AGY_FINISH_FILE", &finish_s),
+        ],
+    )
+    .await;
+    let base_task = running_step(&hub, &s, "TOOL_STEP", "tool_call").await;
+
+    let prompt_id = "agy-withdraw-1";
+    let steer_task = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move {
+            hub.prompt_with(
+                &s,
+                vec![json!({"type": "text", "text": "cancel-me-steer"})],
+                "test",
+                true,
+                PromptOptions { prompt_id: Some(prompt_id.to_owned()), ..PromptOptions::default() },
+            )
+            .await
+        })
+    };
+    wait_steer_waiting(&s, prompt_id).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert!(
+        !cancels(&rec_dir).iter().any(|l| l.contains("cancel-me-steer")),
+        "held steer must not reach agy while tool call is in flight: {:?}",
+        cancels(&rec_dir),
+    );
+
+    // Withdraw via `_acpmux/queue_edit` (the X cancel-and-edit button).
+    let res = hub
+        .queue_edit(
+            &s,
+            &json!({"promptId": prompt_id, "op": "withdraw"}),
+            Control::Local,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(res["ok"], true, "withdraw must succeed for held Antigravity steer: {res}");
+
+    let steer_res =
+        tokio::time::timeout(WAIT, steer_task).await.expect("steer settled").unwrap().unwrap();
+    assert_eq!(steer_res["stopReason"], "withdrawn");
+
+    // `steer_withdrawn` must already be in the session log.
+    let events = hub.events(&s.id, 0, 100_000).unwrap();
+    assert!(
+        events.iter().any(|e| e.kind == "steer_withdrawn" && e.msg["promptId"] == prompt_id),
+        "steer_withdrawn event must be recorded",
+    );
+
+    // Complete tool and finish turn 1: the withdrawn steer must NEVER have reached agy.
+    std::fs::write(&tool_done, "1").unwrap();
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    std::fs::write(&finish, "1").unwrap();
+    let base_res =
+        tokio::time::timeout(WAIT, base_task).await.expect("base finished").unwrap().unwrap();
+    assert_eq!(base_res["stopReason"], "end_turn");
+    assert!(
+        !cancels(&rec_dir).iter().any(|l| l.contains("cancel-me-steer")),
+        "withdrawn steer must never be sent to agy: {:?}",
+        cancels(&rec_dir),
+    );
+}
+
+/// Clicking Send now (`_acpmux/queue_edit { op: "send_now" }`) on a held Antigravity steer
+/// immediately flushes it into `agy acp` during the running tool call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn antigravity_held_steer_send_now_flushes_immediately_during_tool_call() {
+    let (hub, s, rec_dir) = chat_with_steer(true, true).await;
+    let base_task = running_step(&hub, &s, "TOOL_STEP", "tool_call").await;
+
+    let prompt_id = "agy-send-now-1";
+    let steer_task = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move {
+            hub.prompt_with(
+                &s,
+                vec![json!({"type": "text", "text": "hurry-now FINISH"})],
+                "test",
+                true,
+                PromptOptions { prompt_id: Some(prompt_id.to_owned()), ..PromptOptions::default() },
+            )
+            .await
+        })
+    };
+    wait_steer_waiting(&s, prompt_id).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert!(
+        !cancels(&rec_dir).iter().any(|l| l.contains("hurry-now")),
+        "steer should stay held until Send now or tool completion",
+    );
+
+    let res = hub
+        .queue_edit(
+            &s,
+            &json!({"promptId": prompt_id, "op": "send_now"}),
+            Control::Local,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(res["ok"], true, "{res}");
+    assert_eq!(res["sent"], "now", "{res}");
+
+    let steer_res =
+        tokio::time::timeout(WAIT, steer_task).await.expect("steer finished").unwrap().unwrap();
+    let base_res =
+        tokio::time::timeout(WAIT, base_task).await.expect("base finished").unwrap().unwrap();
+    assert_eq!(steer_res["stopReason"], "end_turn");
+    assert_eq!(base_res["stopReason"], "end_turn");
+    assert_eq!(cancels(&rec_dir), ["steer hurry-now FINISH"]);
+}
+
+/// When the running tool call completes without withdrawal, a held Antigravity steer flushes
+/// automatically into `agy acp` and completes cleanly.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn antigravity_held_steer_flushes_automatically_when_tool_call_completes() {
+    let dir = tempfile::tempdir().unwrap();
+    let tool_done = dir.path().join("tool_done");
+    let tool_done_s = tool_done.display().to_string();
+    let (hub, s, rec_dir) =
+        chat_with_env(true, &[("FAKE_AGY_STEER", "1"), ("FAKE_AGY_TOOL_DONE_FILE", &tool_done_s)])
+            .await;
+    let base_task = running_step(&hub, &s, "TOOL_STEP", "tool_call").await;
+
+    let prompt_id = "agy-auto-flush-1";
+    let steer_task = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move {
+            hub.prompt_with(
+                &s,
+                vec![json!({"type": "text", "text": "after-tool FINISH"})],
+                "test",
+                true,
+                PromptOptions { prompt_id: Some(prompt_id.to_owned()), ..PromptOptions::default() },
+            )
+            .await
+        })
+    };
+    wait_steer_waiting(&s, prompt_id).await;
+    std::fs::write(&tool_done, "1").unwrap();
+
+    let steer_res =
+        tokio::time::timeout(WAIT, steer_task).await.expect("steer flushed").unwrap().unwrap();
+    let base_res =
+        tokio::time::timeout(WAIT, base_task).await.expect("base settled").unwrap().unwrap();
+    assert_eq!(steer_res["stopReason"], "end_turn");
+    assert_eq!(base_res["stopReason"], "end_turn");
+    assert_eq!(cancels(&rec_dir), ["steer after-tool FINISH"]);
+}
+
+/// A steer sent while Antigravity is actively thinking (`agent_thought_chunk`) is also held
+/// until the step yields, so clicking X cancels it cleanly before it reaches `agy`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn antigravity_held_steer_withdraws_during_thinking_step() {
+    let (hub, s, rec_dir) = chat_with_steer(true, true).await;
+    let base_task = running_step(&hub, &s, "THINK_STEP", "agent_thought_chunk").await;
+
+    let prompt_id = "agy-think-withdraw-1";
+    let steer_task = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move {
+            hub.prompt_with(
+                &s,
+                vec![json!({"type": "text", "text": "cancel-while-thinking"})],
+                "test",
+                true,
+                PromptOptions { prompt_id: Some(prompt_id.to_owned()), ..PromptOptions::default() },
+            )
+            .await
+        })
+    };
+    wait_steer_waiting(&s, prompt_id).await;
+
+    let res = hub
+        .queue_edit(
+            &s,
+            &json!({"promptId": prompt_id, "op": "withdraw"}),
+            Control::Local,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(res["ok"], true, "withdraw must succeed during thinking step: {res}");
+    let steer_res =
+        tokio::time::timeout(WAIT, steer_task).await.expect("steer withdrawn").unwrap().unwrap();
+    assert_eq!(steer_res["stopReason"], "withdrawn");
+    assert!(!cancels(&rec_dir).iter().any(|l| l.contains("cancel-while-thinking")));
+
+    hub.cancel(&s).await.unwrap();
+    let _ = tokio::time::timeout(WAIT, base_task).await.unwrap();
+}

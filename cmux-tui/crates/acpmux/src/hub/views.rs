@@ -948,6 +948,8 @@ impl Hub {
             steering: session.steering.load(Ordering::SeqCst),
             // Ctrl-B moves its work: by the kind its harness started as (`processes.rs`).
             backgrounds_work: session.backgrounds_work.load(Ordering::SeqCst),
+            // Unread mid-turn steers can be cancelled back into the composer (`steer_hold.rs`).
+            steer_withdraw: super::steer_end::supports_steer_withdraw(session),
             turn: turn.map(|t| {
                 let now = crate::store::now_ms();
                 TurnSummary {

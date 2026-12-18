@@ -642,7 +642,9 @@ impl Hub {
         session: &Arc<Session>,
         prompt: &str,
     ) {
-        if self.remove_queued(session, prompt) {
+        if self.remove_queued(session, prompt)
+            || super::steer_end::withdraw_held_steer(&session.id, prompt).await
+        {
             return;
         }
         if let Err(e) = self.cancel_prompt(session, prompt).await {
@@ -685,6 +687,14 @@ impl Hub {
             }
             // First: a prompt about to be written sees it (`turns.rs`).
             session.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            // Release any steers buffered in acpmux for this session so they settle cancelled
+            // without ever reaching the agent (`steer_hold.rs`).
+            if super::steer_end::has_held_steers() {
+                super::steer_end::flush_held_steers(
+                    &session.id,
+                    super::steer_end::FlushReason::Stopped,
+                );
+            }
             // Asked for: the newest stop is this one, not one acpmux made (`cut_cause.rs`).
             super::cut_cause::clear(session);
             // A start that waits to be tried again ends its wait (`start_retry.rs`).

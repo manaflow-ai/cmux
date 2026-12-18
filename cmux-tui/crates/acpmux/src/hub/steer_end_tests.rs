@@ -29,3 +29,18 @@ fn agents_that_steer_without_saying_so_are_known_by_name() {
     assert!(answers_earlier_prompt_early(Some(&json!({"name": "Antigravity ACP Server"}))));
     assert!(!answers_earlier_prompt_early(Some(&json!({"name": "OpenCode"}))));
 }
+
+#[test]
+fn supports_steer_withdraw_covers_claude_antigravity_and_opencode() {
+    let info = |name: &str| json!({"name": name, "version": "1"});
+    assert!(hold::supports_steer_withdraw_for(true, true, Some(&info("claude-stdio"))));
+    assert!(hold::supports_steer_withdraw_for(true, false, Some(&info("Antigravity ACP Server"))));
+    assert!(hold::supports_steer_withdraw_for(true, false, Some(&info("OpenCode"))));
+    assert!(!hold::supports_steer_withdraw_for(true, false, Some(&info("codex-acp"))));
+    assert!(!hold::supports_steer_withdraw_for(false, false, Some(&info("gemini-cli"))));
+    assert!(!hold::supports_steer_withdraw_for(
+        false,
+        false,
+        Some(&info("Antigravity ACP Server"))
+    ));
+}
