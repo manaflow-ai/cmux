@@ -77,7 +77,15 @@ public struct StreamingVideoPolicy {
     /// How far past the bytes the player asks for a stream fetches at the same time. 6 MiB is about
     /// six seconds of an 8 Mbit/s phone recording: enough reads in flight to fill a relayed link
     /// whose round trip is a few hundred milliseconds, and little to throw away after a seek.
-    public static let readAheadBytes: Int64 = 6 << 20
+    public static var readAheadBytes: Int64 {
+        #if DEBUG
+        // The streaming runs compare with and without it (`cmux-mobile-video-read-ahead-bytes`, 0: none).
+        if let set = UserDefaults.standard.object(forKey: "cmux-mobile-video-read-ahead-bytes") as? NSNumber {
+            return max(0, set.int64Value)
+        }
+        #endif
+        return 6 << 20
+    }
     /// The most reads one stream has in flight at once.
     public static let maximumParallelReads = 6
 }

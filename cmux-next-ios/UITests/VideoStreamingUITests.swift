@@ -41,6 +41,14 @@ final class VideoStreamingUITests: XCTestCase {
     @MainActor func testChiefLargeVideoStreamsOverASlowRoundTrip() throws {
         try chiefLarge(name: "chief-large-relay", extra: ["-cmux-mobile-video-rtt-ms", "1000"], mode: "stream")
     }
+    /// The same two links with no read ahead (one read at a time), the before of the read ahead.
+    @MainActor func testChiefLargeVideoStreamsOneReadAtATime() throws {
+        try chiefLarge(name: "chief-large-serial", extra: ["-cmux-mobile-video-read-ahead-bytes", "0"], mode: "stream")
+    }
+    @MainActor func testChiefLargeVideoStreamsOverASlowRoundTripOneReadAtATime() throws {
+        try chiefLarge(name: "chief-large-relay-serial",
+                       extra: ["-cmux-mobile-video-rtt-ms", "1000", "-cmux-mobile-video-read-ahead-bytes", "0"], mode: "stream")
+    }
     @MainActor func testChiefLargeVideoBeforeReadsWhole() throws { try chiefLarge(name: "chief-large-whole", extra: Self.wholeThreshold, mode: "whole") }
 
     @MainActor

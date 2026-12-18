@@ -237,7 +237,7 @@ public actor StreamingVideoCache {
     /// Where the first top-level box past `head` starts when `head` holds no `moov` (the index) and
     /// a box runs past its end (the media, `mdat`): the index follows it. Nil when the index is in
     /// `head` already (a file made for streaming) or the boxes don't parse.
-    static func indexOffset(after head: Data, fileSize: Int64) -> Int64? {
+    public static func indexOffset(after head: Data, fileSize: Int64) -> Int64? {
         func word(_ at: Int, _ count: Int) -> UInt64 {
             head[head.startIndex + at..<head.startIndex + at + count].reduce(0) { $0 << 8 | UInt64($1) }
         }
