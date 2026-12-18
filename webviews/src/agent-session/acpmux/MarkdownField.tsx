@@ -99,7 +99,13 @@ import { liftListItem, splitListItem } from "@milkdown/kit/prose/schema-list";
 import { EditorState, Plugin, Selection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
 import { Fragment, type Node as ProseNode, type NodeType, type ResolvedPos, Slice } from "@milkdown/kit/prose/model";
 import type { EditorView } from "@milkdown/kit/prose/view";
-import { ResizableTableView, tableDragOutPlugin, tableKeyDown, tableTextSelectPlugin } from "../../pages/markdown/tables";
+import {
+  ResizableTableView,
+  tableClipboard,
+  tableDragOutPlugin,
+  tableKeyDown,
+  tableTextSelectPlugin,
+} from "../../pages/markdown/tables";
 import * as proseView from "@milkdown/kit/prose/view";
 import type { RemarkParser } from "@milkdown/kit/transformer";
 import { $prose } from "@milkdown/kit/utils";
@@ -1894,6 +1900,10 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
             // A copy's plain text is the lines as shown, not Milkdown's markdown (blank line as `<br />`); a view prop, so it runs before the clipboard plugin's.
             clipboardTextSerializer: copiedText,
             handleKeyDown: (view, event) => tableKeyDown(view, event, view.state.schema),
+            handleDOMEvents: {
+              copy: (view, event) => tableClipboard(view, event, (cell) => cell.textContent, false),
+              cut: (view, event) => tableClipboard(view, event, (cell) => cell.textContent, false),
+            },
             scrollMargin: FADE_BAND_PX,
           }));
         })
