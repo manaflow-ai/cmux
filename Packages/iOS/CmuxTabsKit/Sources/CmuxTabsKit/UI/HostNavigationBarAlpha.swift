@@ -30,7 +30,7 @@ public struct HostBarAlphaReading {
 /// watches the bar's alpha and puts any other write back to its own value.
 struct HostNavigationBarAlpha: UIViewRepresentable {
     var alpha: CGFloat
-    /// The system buttons flank the strip on iPad. Give their glass the same page appearance.
+    /// The system buttons flank the strip. Give their glass the same page appearance.
     var scheme: ColorScheme?
 
     func makeUIView(context: Context) -> Probe { Probe() }
