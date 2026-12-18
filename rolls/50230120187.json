@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50230120187",
+  "recorded_at": "2026-12-18T05:20:16Z",
+  "reason": "cmux-tui d1fed61cbd53 changes the image's cmux-tui (pinned 193876160cb8)",
+  "dry_run": false,
+  "cmux_tui": "d1fed61cbd5341238103b4739cd9b9ef59b19153",
+  "fixes": [
+    {
+      "sha": "b9fee5b7d88dabbcc967ddacf60a8ce4d58e0fd1",
+      "mergedAt": "2026-12-18T04:48:30Z",
+      "subject": "fix(notices): add reviewed license texts for iroh 1.7.0, objc2 0.6.5/0.3.2, netwatch/portmapper 0.20.3, jni 0.22.5, wasmtime 48.0.12 (#86425)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T05:20:16Z",
+    "snapshot_id": "sh-ab198cedf376417fadd52082cf78bfe9",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50230120187): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "14ce86ab221791b08b144fc6486949d8f29b004c",
+    "image": "cloud-native-auto-d1fed61c-50230120187-1",
+    "revision": "ci-50230120187-1",
+    "at": "2026-12-18T05:20:16Z"
+  },
+  "rolled_back": false
+}
