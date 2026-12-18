@@ -188,6 +188,21 @@ import Testing
         #expect(catalog.resolve(AgentChatStart(harness: "codex", model: "gpt-6-astra"))?.model == "gpt-6-astra")
     }
 
+    /// The Mac's last started folder and its mode per agent come with its last picks; a relative folder
+    /// is dropped.
+    @Test func theMacsLastFolderAndModesAreRead() throws {
+        let reply = try json(#"""
+        {"harnesses": {"claude": {"argv": ["claude"], "family": "claude"}},
+         "lastPicks": {"folders": [], "startedFolder": "/Users/p/web",
+                       "modes": [{"harness": "claude", "mode": "bypassPermissions"}, {"harness": "codex"}]}}
+        """#)
+        let picks = try #require(AgentCatalog(harnesses: reply).lastPicks)
+        #expect(picks.startedFolder == "/Users/p/web")
+        #expect(picks.modes == ["claude": "bypassPermissions"])
+        let relative = try json(#"{"harnesses": {}, "lastPicks": {"folders": [], "startedFolder": "web"}}"#)
+        #expect(AgentCatalog(harnesses: relative).lastPicks == nil)
+    }
+
     /// cmux#74125: an agent picked on the phone starts on the model last picked on it on the Mac, also
     /// after another agent was picked there since (the Mac's `lastPicks.harnesses`).
     @Test func aNamedAgentStartsOnTheModelLastPickedOnIt() throws {
@@ -277,6 +292,8 @@ import Testing
         #expect(params["_meta"]?["acpmux"]?["policy"] == nil)
         #expect(params["policy"] == nil)
         #expect(params["cwd"]?.stringValue == "/Users/aziz/p")
+        // The person's chat, so it takes the Mac's warm agent instead of a cold start.
+        #expect(params["_meta"]?["acpmux"]?["openedForPerson"] == .bool(true))
     }
 }
 

@@ -394,6 +394,9 @@ fn a_phones_app_tab_start_names_the_phone_to_acpmux() {
     assert_eq!(new[0]["_lane"], json!(PHONE), "the start ran on the daemon's own link: {new:?}");
     let meta = &new[0]["params"]["_meta"]["acpmux"];
     assert!(meta.get("policy").is_none(), "the Mac's start names no policy: {meta}");
+    // The person's chat, as the Mac pane's: acpmux gives it the warm agent the Mac keeps for its
+    // next chat instead of a cold start (`not_person`).
+    assert_eq!(meta["openedForPerson"], json!(true), "{meta}");
     for frame in named(&frames, "acp.trust.get").iter().chain(&named(&frames, "_acpmux/harnesses"))
     {
         assert_eq!(frame["_lane"], json!(PHONE), "{frame}");
@@ -468,6 +471,13 @@ fn a_connection_never_marked_a_phones_lane_names_no_phone() {
         assert!(lanes(&frames).is_empty(), "{frames:?}");
         let new = named(&frames, "session/new");
         assert!(new[0].get("_lane").is_none(), "{new:?}");
+        // A script's or an agent's start on this Mac is not the person's chat.
+        if !remote {
+            assert!(
+                new[0]["params"]["_meta"]["acpmux"].get("openedForPerson").is_none(),
+                "{new:?}"
+            );
+        }
     }
 }
 

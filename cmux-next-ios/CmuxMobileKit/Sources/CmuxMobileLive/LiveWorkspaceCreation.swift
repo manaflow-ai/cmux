@@ -38,6 +38,9 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// Every whole catalog this Mac answered (``agentCatalog(on:)``: New Task, the agent chooser, a
     /// new chat's picker): the coordinator keeps the last one, so a new chat's picker shows it at once.
     var catalogRead: (@MainActor (_ macID: String, _ catalog: AgentCatalog) -> Void)?
+    /// What each Mac's New Tab picked last, from its newest catalog read (acpmux `lastPicks`): New
+    /// Agent Chat's plain tap opens in its last started folder (``options(on:)``).
+    var lastPicks: [String: AgentLastPicks] = [:]
     /// Creates whose answers were lost with the link, by creation key: the workspace key the Mac
     /// may hold with no tab (LiveKeyedCreation.swift `settleLater`). A Retry claims its entry.
     var unsettledCreations: [String: String] = [:]
@@ -100,7 +103,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         // agent entry ("", the Mac's default agent) is New Agent Chat in a folder.
         WorkspaceCreationOptions(directories: true, agents: canStartAgents ? [""] : [], browser: true,
                                  cloneFromGit: false, tapUsesLastDirectory: false,
-                                 agentsInAnyFolder: canStartAgents && supportsAppTabStart(on: macID))
+                                 agentsInAnyFolder: canStartAgents && supportsAppTabStart(on: macID),
+                                 lastChatFolder: lastPicks[macID]?.startedFolder)
     }
 
     /// The Mac's New Agent Chat over Home: a new workspace whose only tab is the
@@ -537,6 +541,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         }
         let models = await modelsReply
         let catalog = AgentCatalog(harnesses: harnesses, models: models)
+        lastPicks[macID] = catalog.lastPicks
         if models != nil { catalogRead?(macID, catalog) }
         return catalog
     }
@@ -816,10 +821,13 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// agent, and no policy, so the Mac's start level (the person's default permission mode)
     /// decides. The phone forces no asking policy of its own (T45, Aziz: "Everything
     /// should be allowed by default"); the mode the person picked follows (``applyStartSettings``).
+    /// `openedForPerson`: the person's chat, as the Mac pane's, so it takes the warm agent the Mac
+    /// keeps for its next chat (the phone's link proves no person to acpmux; without it the chat
+    /// was a script's and always started cold).
     nonisolated static func sessionNewParams(cwd: String, harness: String) -> JSONValue {
         .object([
             "cwd": .string(cwd), "mcpServers": .array([]),
-            "_meta": .object(["acpmux": .object(["harness": .string(harness)])]),
+            "_meta": .object(["acpmux": .object(["harness": .string(harness), "openedForPerson": .bool(true)])]),
         ])
     }
 

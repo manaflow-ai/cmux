@@ -8,7 +8,8 @@ import Foundation
 /// picker values are fetched from the Mac beforehand").
 ///
 /// `picks` are the person's choices made before the first message. Every value in force is the
-/// pick when there is one, else what the Mac says a new chat of the harness starts on.
+/// pick when there is one, else what the Mac picked last for a new chat (acpmux `lastPicks`), else
+/// what the Mac says a new chat of the harness starts on.
 public struct AgentNewChatChoices: Hashable, Sendable {
     /// The harness the tab's chat starts on: the tab's own, else the Mac's default (acpmux
     /// `defaultHarness`, which the daemon's start of a tab that names none runs).
@@ -18,22 +19,34 @@ public struct AgentNewChatChoices: Hashable, Sendable {
     /// (`ComposerPickers.tsx`), and a pick of another's model switches the chat's agent
     /// (``switched(to:)``). One the Mac can't run now shows with the Mac's reason.
     public var harnesses: [AgentHarnessChoice]
+    /// What the Mac's New Tab picked last (acpmux `lastPicks`) and the chat's folder: a new chat shows,
+    /// and starts on, the Mac's last model and mode for its agent until the person picks another, as
+    /// the Mac's composer opens on them.
+    public var lastPicks: AgentLastPicks?
+    public var folder: String?
 
-    public init(harness: AgentHarnessChoice, harnesses: [AgentHarnessChoice] = []) {
+    public init(harness: AgentHarnessChoice, harnesses: [AgentHarnessChoice] = [], lastPicks: AgentLastPicks? = nil,
+                folder: String? = nil) {
         self.harness = harness
         self.harnesses = harnesses
+        self.lastPicks = lastPicks
+        self.folder = folder
     }
 
-    /// The choices for a tab whose record names `harness` (nil or empty: the Mac's default), or nil
+    /// The choices for a tab whose record names `harness` (nil or empty: the agent the Mac picked
+    /// last in `folder`, as its New Agent Chat starts, ``AgentCatalog/resolve(_:folder:)``), or nil
     /// when the Mac does not list that harness.
-    public init?(catalog: AgentCatalog, harness id: String?) {
+    public init?(catalog: AgentCatalog, harness id: String?, folder: String? = nil) {
         harnesses = catalog.harnesses
+        lastPicks = catalog.lastPicks
+        self.folder = folder
         if let id, !id.isEmpty {
             guard let named = catalog.harness(id) else { return nil }
             self.harness = named
             return
         }
-        guard let mac = catalog.harnesses.first(where: \.isDefault) ?? catalog.defaultChoice else { return nil }
+        guard let mac = catalog.resolve(.macDefault, folder: folder)?.harness
+            ?? catalog.harnesses.first(where: \.isDefault) ?? catalog.defaultChoice else { return nil }
         self.harness = mac
     }
 
@@ -42,7 +55,18 @@ public struct AgentNewChatChoices: Hashable, Sendable {
     /// phone can't start it (its row shows the Mac's reason and picks nothing).
     public func switched(to id: String) -> AgentNewChatChoices? {
         guard let next = harnesses.first(where: { $0.id == id }), next.canStart else { return nil }
-        return AgentNewChatChoices(harness: next, harnesses: harnesses)
+        return AgentNewChatChoices(harness: next, harnesses: harnesses, lastPicks: lastPicks, folder: folder)
+    }
+
+    /// The model the Mac picked last on the chat's agent, when that agent still lists it.
+    var lastModel: String? {
+        lastPicks?.model(harness: harness.id, folder: folder)
+            .flatMap { id in harness.models.isEmpty || harness.models.contains { $0.id == id || $0.aliases.contains(id) } ? id : nil }
+    }
+
+    /// The mode the Mac's next new chat on the chat's agent starts in, when the agent reports it.
+    var lastMode: String? {
+        lastPicks?.modes[harness.id].flatMap { id in modes.contains { $0.id == id } ? id : nil }
     }
 
     /// The agents other than the chat's, as the picker lists them below its own.
@@ -70,7 +94,7 @@ public struct AgentNewChatChoices: Hashable, Sendable {
     /// The model in force: the person's pick, else the one a new chat starts on (acpmux
     /// `start.model`, by its release id when it names an alias); nil when the Mac named none.
     public func model(_ picks: AgentChatStart) -> String? {
-        picks.model ?? harness.offeredDefaultModel
+        picks.model ?? lastModel ?? harness.offeredDefaultModel
     }
 
     /// The effort levels the model in force takes, named as the harness's chats name them.
@@ -92,10 +116,11 @@ public struct AgentNewChatChoices: Hashable, Sendable {
     /// The modes the Mac reports for the harness's chats (acpmux `reported.modes`), in its order.
     public var modes: [AgentSettingChoice] { harness.reportedModes }
 
-    /// The mode in force: the person's pick; nil until one, as the Mac decides it when the chat
-    /// starts (its start level, the person's default permission mode, which acpmux tells no phone).
+    /// The mode in force: the person's pick, else the mode the Mac's next new chat on this agent starts
+    /// in (``lastMode``); nil when neither, as the Mac decides it when the chat starts (its start
+    /// level, the person's default permission mode).
     public func mode(_ picks: AgentChatStart) -> String? {
-        picks.mode
+        picks.mode ?? lastMode
     }
 
     /// What the first message starts the chat with: nothing of the phone's when nothing was picked
@@ -104,7 +129,13 @@ public struct AgentNewChatChoices: Hashable, Sendable {
     /// not one the Mac would pair with another model.
     public func start(_ picks: AgentChatStart) -> AgentChatStart {
         let picked = picks.model != nil || picks.effort != nil || picks.mode != nil || !picks.options.isEmpty
-        guard picked else { return picks }
+        // Nothing picked here: what the composer shows, the Mac's last agent, model and mode for a
+        // new chat (the daemon's start of a tab that names none runs its default agent, not the Mac's
+        // last pick); with no last picks, the Mac's own start.
+        guard picked else {
+            guard lastPicks != nil else { return picks }
+            return AgentChatStart(harness: harness.id, model: lastModel, mode: lastMode)
+        }
         var start = picks
         start.harness = picks.harness ?? harness.id
         if picks.model != nil || picks.effort != nil { start.effort = effort(picks) }

@@ -276,6 +276,35 @@ import Testing
         try await waitUntil { mac.sink.sent.contains { if case .prompt(_, _, _, "p1", _) = $0 { true } else { false } } }
     }
 
+    /// A new chat opens on the Mac's last New Tab picks (acpmux `lastPicks`): its agent, that agent's
+    /// model and its permission mode show before any message, and the first message starts with them.
+    @Test func aNewChatOpensOnTheMacsLastAgentModelAndMode() async throws {
+        var catalog = try Self.macCatalog()
+        catalog.lastPicks = AgentLastPicks(global: .init(harness: "codex", model: "gpt-6.2-sol"),
+                                           modes: ["codex": "agent-full-access", "claude": "bypassPermissions"])
+        let mac = Mac(catalog: catalog, harness: "codex")
+        let (source, store) = chat(mac, harness: nil)
+        try await waitUntil { store.newChatHarness != nil && !store.modes.isEmpty }
+        #expect(store.newChatHarness == "codex")
+        #expect(store.currentModelID == "gpt-6.2-sol")
+        #expect(store.currentModeID == "agent-full-access")
+        source.send(prompt("hi", "p1"))
+        try await waitUntil { mac.starts.count == 1 }
+        #expect(mac.starts.first == AgentChatStart(harness: "codex", model: "gpt-6.2-sol", mode: "agent-full-access"))
+    }
+
+    /// A last pick the agent no longer offers (a model it dropped, a mode it does not report) is not shown.
+    @Test func aLastPickTheAgentNoLongerOffersIsNotShown() async throws {
+        var catalog = try Self.macCatalog()
+        catalog.lastPicks = AgentLastPicks(global: .init(harness: "claude", model: "claude-retired-1"),
+                                           modes: ["claude": "no-such-mode"])
+        let mac = Mac(catalog: catalog, harness: "claude")
+        let (_, store) = chat(mac, harness: nil)
+        try await waitUntil { store.newChatHarness != nil && !store.modes.isEmpty }
+        #expect(store.currentModelID == "claude-opus-5-5")
+        #expect(store.currentModeID != "no-such-mode")
+    }
+
     @Test func nothingPickedStartsTheMacsOwnWay() async throws {
         let mac = Mac(catalog: try Self.macCatalog(), harness: "claude")
         let (source, store) = chat(mac, harness: "claude")

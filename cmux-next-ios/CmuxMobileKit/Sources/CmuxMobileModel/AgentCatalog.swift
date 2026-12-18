@@ -270,12 +270,41 @@ public struct AgentLastPicks: Hashable, Sendable, Codable {
     /// The model last picked on each harness, keyed by harness (cmux#74125): an agent picked here
     /// starts on it even after another agent was picked on the Mac since.
     public var harnesses: [String: String]
+    /// The folder of the chat the Mac last picked and started (its `newTab.startedProject`): a phone's
+    /// New Agent Chat opens there, as the Mac's New Tab does.
+    public var startedFolder: String?
+    /// The permission mode the Mac's next new chat on each harness starts in (its This Mac
+    /// `newChatModes`), keyed by harness: a phone's new chat shows and starts in it too.
+    public var modes: [String: String]
 
-    public init(lastAgent: String? = nil, global: Pick? = nil, folders: [String: Pick] = [:], harnesses: [String: String] = [:]) {
+    public init(lastAgent: String? = nil, global: Pick? = nil, folders: [String: Pick] = [:], harnesses: [String: String] = [:],
+                startedFolder: String? = nil, modes: [String: String] = [:]) {
         self.lastAgent = lastAgent
         self.global = global
         self.folders = folders
         self.harnesses = harnesses
+        self.startedFolder = startedFolder
+        self.modes = modes
+    }
+
+    private enum CodingKeys: String, CodingKey { case lastAgent, global, folders, harnesses, startedFolder, modes }
+
+    /// A catalog this phone kept from before `startedFolder` and `modes` (``AgentCatalogCache``) still reads.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        lastAgent = try c.decodeIfPresent(String.self, forKey: .lastAgent)
+        global = try c.decodeIfPresent(Pick.self, forKey: .global)
+        folders = try c.decodeIfPresent([String: Pick].self, forKey: .folders) ?? [:]
+        harnesses = try c.decodeIfPresent([String: String].self, forKey: .harnesses) ?? [:]
+        startedFolder = try c.decodeIfPresent(String.self, forKey: .startedFolder)
+        modes = try c.decodeIfPresent([String: String].self, forKey: .modes) ?? [:]
+    }
+
+    /// The model the Mac last picked on `harness`: in `folder`, else anywhere, else the model last
+    /// picked on it (cmux#74125); nil for none or its default.
+    public func model(harness: String, folder: String?) -> String? {
+        let picked = picks(in: folder).first { $0.harness == harness }?.model ?? harnesses[harness]
+        return picked.flatMap { $0 == "default" ? nil : $0 }
     }
 
     /// The pick in `folder`, then the pick anywhere, then the agent picked last.
