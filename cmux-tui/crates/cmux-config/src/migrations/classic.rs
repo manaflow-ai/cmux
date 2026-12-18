@@ -67,12 +67,6 @@ const PLACEMENT: &[(&str, To)] = &[
     ("end", To::Text("bottom")),
 ];
 const EQUALIZE: &[(&str, To)] = &[("true", To::Text("even")), ("false", To::Text("halve"))];
-const MINIMAL: &[(&str, To)] = &[
-    ("true", To::Text("minimal")),
-    ("false", To::Text("standard")),
-    ("minimal", To::Text("minimal")),
-    ("standard", To::Text("standard")),
-];
 const HISTORY: &[(&str, To)] =
     &[("true", To::Text("everything")), ("false", To::Text("workspaces"))];
 const DISCARD: &[(&str, To)] = &[("false", To::Text("off"))];
@@ -122,7 +116,6 @@ const RENAMES: &[Rename] = &[
     ),
     mapped(&["app", "newWorkspacePlacement"], &["workspaces", "newPlacement"], PLACEMENT),
     mapped(&["app", "equalizeSplitsOnCreate"], &["layout", "splitSizing"], EQUALIZE),
-    mapped(&["app", "minimalMode"], &["window", "titlebar"], MINIMAL),
     mapped(
         &["app", "focusHistoryIncludesPanesAndTabs"],
         &["navigation", "history", "scope"],
@@ -399,7 +392,6 @@ const PREFERENCES: &[Preference] = &[
         &["workspaces", "newPlacement"],
         Read::Text("newWorkspacePlacement", Map::Table(PLACEMENT)),
     ),
-    pref(&["window", "titlebar"], Read::Text("workspacePresentationMode", Map::Table(MINIMAL))),
     pref(
         &["navigation", "history", "scope"],
         Read::Bool("focusHistoryIncludesPanesAndTabs", Map::Table(HISTORY)),
