@@ -1,0 +1,61 @@
+{
+  "title": "Session Info context section default expanded",
+  "tunables": {
+    "agent.inspector": true
+  },
+  "steps": [
+    {
+      "title": "Enable Labs",
+      "cmux": [
+        "settings",
+        "set",
+        "labs.previewFeatures",
+        "true"
+      ]
+    },
+    {
+      "title": "Wait for Labs",
+      "wait": 1
+    },
+    {
+      "title": "Enable Session Info",
+      "cmux": [
+        "settings",
+        "set",
+        "agent.sessionInfo",
+        "true"
+      ]
+    },
+    {
+      "title": "Wait for Session Info",
+      "wait": 1
+    },
+    {
+      "title": "Open and focus a fresh chat",
+      "cmux": [
+        "agent",
+        "new-chat",
+        "--cwd",
+        "/tmp",
+        "--focus"
+      ]
+    },
+    {
+      "title": "Wait for chat",
+      "wait": 4
+    },
+    {
+      "title": "Open Session Info with focused action",
+      "action": "agentPane.toggleSessionInfo"
+    },
+    {
+      "title": "Wait for panel",
+      "wait": 2
+    },
+    {
+      "title": "Capture expanded context section",
+      "shot": "context-expanded"
+    }
+  ],
+  "compare": true
+}
