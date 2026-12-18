@@ -631,32 +631,6 @@ impl Hub {
         );
     }
 
-    /// Arms `handoffs` as daemon-owned notify tasks before ending `session`'s harness via
-    /// [`Self::hibernate_held`]. Returns `Ok(true)` when hibernated, `Ok(false)` when hibernation
-    /// aborted after arming (cancelling the armed tasks quietly), and `Err(())` when starting a
-    /// handoff failed (rolling back any earlier armed tasks and leaving the harness untouched).
-    pub(super) async fn hibernate_with_handoffs(
-        &self,
-        session: &Arc<Session>,
-        handoffs: Vec<super::wait_handoff::Handoff>,
-        link_lost: bool,
-        seen: Option<u64>,
-        firing_retry: Option<u64>,
-    ) -> Result<bool, ()> {
-        let armed = match self.start_handoffs(session, handoffs).await {
-            Ok(armed) => armed,
-            Err(started) => {
-                self.cancel_handoffs(session, &started).await;
-                return Err(());
-            }
-        };
-        if !self.hibernate_held(session, link_lost, seen, firing_retry).await {
-            self.cancel_handoffs(session, &armed).await;
-            return Ok(false);
-        }
-        Ok(true)
-    }
-
     /// Ends `session`'s harness as a hibernation, under the `turn_lock`, `harness_use` and
     /// `spawn_lock` leases the caller holds (the idle pass, `pause.rs`): marked first, so typing or
     /// a click while it ends wakes it again (its start waits for the spawn lock the caller holds),
