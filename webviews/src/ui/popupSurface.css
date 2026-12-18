@@ -207,7 +207,7 @@
   background: var(--glass-tint);
 }
 /* ONE DIALOG CORNER (experiment dialog-corner, ui/dialogCorner.experiment.ts; off by default, the default
-   needs Leo's word; RFD 0207 "Dialog corner"). The native dialog card pads 16 (Metrics.dialogPadding at
+   is a design-propose PR; RFD 0207 "Dialog corner"). The native dialog card pads 16 (Metrics.dialogPadding at
    Default) round its buttons, so it rounds 8 + 16 = 24 (CmuxDialogMetrics.card). Under `native` every glass
    web dialog pads the same 16, a dialog's own padding included (the Share dialog's 24), so its corner, the
    button corner plus that padding (above), is the native 24, still concentric. A look's

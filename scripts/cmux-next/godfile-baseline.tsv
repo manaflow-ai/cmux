@@ -8,6 +8,11 @@ rust-file	cmux-tui/bindings/rust/src/resource/model.rs	1611	52
 rust-file	cmux-tui/bindings/rust/src/resource/typed_stream.rs	1465	77
 rust-file	cmux-tui/bindings/rust/src/resource/wire.rs	794	63
 rust-file	cmux-tui/bindings/rust/tests/mock_server.rs	2863	55
+rust-file	cmux-tui/crates/acpmux/src/agent.rs	1934	43
+rust-file	cmux-tui/crates/acpmux/src/hub/hosts.rs	1643	34
+rust-file	cmux-tui/crates/acpmux/src/hub/mod.rs	1749	6
+rust-file	cmux-tui/crates/acpmux/src/hub/turns.rs	1642	9
+rust-file	cmux-tui/crates/acpmux/src/server/requests.rs	4299	49
 rust-file	cmux-tui/crates/acpmux/src/hub/hosts/journal.rs	1022	31
 rust-file	cmux-tui/crates/acpmux/src/hub/hosts_tests.rs	1616	59
 rust-file	cmux-tui/crates/acpmux/src/store.rs	2367	204
@@ -100,3 +105,8 @@ swift-type	CmuxNextOnboarding/ImmersiveOnboardingController	2354	0
 swift-type	CmuxNextTerminal/TerminalSurfaceView	1032	0
 rust-file	cmux-tui/crates/cmux-tui-hooks/src/lib.rs	3941	139
 rust-file	cmux-tui/crates/acpmux/src/placement.rs	1360	57
+rust-file	cmux-tui/crates/acpmux-client/src/lib.rs	2370	74
+rust-file	cmux-tui/crates/acpmux/src/cli/output.rs	1806	64
+rust-file	cmux-tui/crates/acpmux/src/cli/run/standard.rs	2152	32
+rust-file	cmux-tui/crates/cmux-tui/src/cli/agents/chat.rs	1506	64
+rust-file	cmux-tui/crates/cmux-tui/src/cli/agents/chat_control.rs	1015	27

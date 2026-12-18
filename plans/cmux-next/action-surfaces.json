@@ -11632,6 +11632,53 @@
       "args" : [
         {
           "kind" : "string",
+          "name" : "app",
+          "required" : false
+        },
+        {
+          "kind" : "int",
+          "max" : 4294967295,
+          "min" : 1,
+          "name" : "window",
+          "required" : false
+        },
+        {
+          "kind" : "string",
+          "name" : "device",
+          "required" : false
+        }
+      ],
+      "cli" : "offered",
+      "cli_name" : "app-pane open",
+      "context_menu" : "undeclared",
+      "context_menus" : [
+
+      ],
+      "default_aliases" : [
+
+      ],
+      "default_chord" : null,
+      "default_shortcut" : null,
+      "id" : "appPane.open",
+      "main_menu" : null,
+      "mcp" : "offered",
+      "palette" : "offered",
+      "palette_section" : {
+        "id" : "category.tab",
+        "order" : 104,
+        "title" : "Tabs",
+        "title_key" : "category.tab",
+        "title_table" : "Localizable"
+      },
+      "palette_suggested" : null,
+      "title" : "Open App in Pane…",
+      "title_key" : "action.appPane.open",
+      "title_table" : "ActionCatalog"
+    },
+    {
+      "args" : [
+        {
+          "kind" : "string",
           "name" : "device",
           "required" : false
         },
@@ -58704,19 +58751,6 @@
     "sidebarBackground" : {
       "entries" : [
         {
-          "enabled_when" : "can_perform",
-          "id" : "workspace.restoreArchived",
-          "kind" : "action",
-          "order" : 0,
-          "visible_when" : {
-            "debug_only" : false,
-            "feature" : null,
-            "requires" : [
-
-            ]
-          }
-        },
-        {
           "children" : [
             {
               "enabled_when" : "can_perform",
@@ -58777,14 +58811,10 @@
           ],
           "folder" : "group",
           "kind" : "folder",
-          "order" : 1,
+          "order" : 0,
           "title" : "Group",
           "title_key" : "menu.folder.group",
           "title_table" : "Localizable"
-        },
-        {
-          "kind" : "separator",
-          "order" : 2
         },
         {
           "children" : [
@@ -58830,10 +58860,27 @@
           ],
           "folder" : "sort",
           "kind" : "folder",
-          "order" : 3,
+          "order" : 1,
           "title" : "Sort",
           "title_key" : "menu.folder.sort",
           "title_table" : "Localizable"
+        },
+        {
+          "kind" : "separator",
+          "order" : 2
+        },
+        {
+          "enabled_when" : "can_perform",
+          "id" : "sidebar.home.add",
+          "kind" : "action",
+          "order" : 3,
+          "visible_when" : {
+            "debug_only" : false,
+            "feature" : null,
+            "requires" : [
+
+            ]
+          }
         },
         {
           "kind" : "separator",
@@ -58841,52 +58888,9 @@
         },
         {
           "enabled_when" : "can_perform",
-          "id" : "sidebar.home.add",
+          "id" : "workspace.restoreArchived",
           "kind" : "action",
           "order" : 5,
-          "visible_when" : {
-            "debug_only" : false,
-            "feature" : null,
-            "requires" : [
-
-            ]
-          }
-        },
-        {
-          "kind" : "separator",
-          "order" : 6
-        },
-        {
-          "enabled_when" : "can_perform",
-          "id" : "sidebar.edit",
-          "kind" : "action",
-          "order" : 7,
-          "visible_when" : {
-            "debug_only" : false,
-            "feature" : null,
-            "requires" : [
-
-            ]
-          }
-        },
-        {
-          "enabled_when" : "can_perform",
-          "id" : "sidebar.compactList.toggle",
-          "kind" : "action",
-          "order" : 8,
-          "visible_when" : {
-            "debug_only" : false,
-            "feature" : null,
-            "requires" : [
-
-            ]
-          }
-        },
-        {
-          "enabled_when" : "can_perform",
-          "id" : "sidebar.customize",
-          "kind" : "action",
-          "order" : 9,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,

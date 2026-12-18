@@ -1,3 +1,5 @@
+@testable import CmuxNextApp
+import CmuxNextSettings
 import CmuxNextTestSupport
 @testable import CmuxNextUpdater
 import CmuxUpdater
@@ -41,6 +43,22 @@ import CmuxNextWakeupsTestSupport
         #expect(UpdateIndicatorPhase(held, version: "1.0.1") == .ready(version: "1.0.1"))
     }
 
+    @Test func stagedAndActiveInstallsShareSparklePhaseButReportDifferentStates() {
+        let updater = UpdateActionResultTests.updater(nil)
+        let staged = UpdateState.installing(.init(isAutoUpdate: true, retryTerminatingApplication: {}, dismiss: {}))
+        let active = UpdateState.installing(.init(retryTerminatingApplication: {}, dismiss: {}))
+        for (state, expected) in [(staged, "ready"), (active, "installing")] {
+            updater.debugIndicatorPhase = UpdateIndicatorPhase(state, version: "1.0.1")
+            // The fixture has no Sparkle controller. Supply the raw phase that controller would return.
+            var status = updater.status
+            status.phase = UpdatePhase(state)
+            let json = AppControl.json(status, log: [])
+            #expect(json["phase"] == JSONValue.string("installing"))
+            #expect(json["install_state"]?.stringValue == expected)
+            #expect(updater.statusAnswer()["state"] == .string(expected))
+        }
+    }
+
     @Test func anInstallThatNeverRelaunchesSaysSo() {
         let status = UpdateInstallStatus(elapsed: UpdateInstallStatus.giveUpAfter + .seconds(1))
         #expect(status.stage == .stalled)
@@ -81,14 +99,33 @@ import CmuxNextWakeupsTestSupport
         #expect(updater.installTick > ticks, "the installing card's tick never ran")
         #expect(updater.cardPresentation?.detail?.contains("30") == true, "after 30 s: \(String(describing: updater.cardPresentation?.detail))")
         #expect(abandoned == 0)
+        #expect(updater.status.installState == .installing)
 
-        wall.now += 200
+        wall.now += 150
+        // Even a delayed watchdog tick must not leave status reporting a relaunch in progress.
+        #expect(updater.status.installState == .stalled)
         try await clock.waitForSleeper()
-        clock.advance(by: .seconds(200))
+        clock.advance(by: .seconds(150))
         for _ in 0..<500 where abandoned == 0 { try await Task.sleep(for: .milliseconds(5)) }
         #expect(abandoned == 1, "the hidden windows never came back")
         #expect(updater.cardPresentation?.dismissible == true)
         #expect(updater.cardPresentation?.actions.contains(.details) == true)
+        #expect(AppControl.json(updater.status, log: [])["install_state"] == "stalled")
+        let fields = updater.statusAnswer()
+        #expect(fields["state"] == .string("stalled"))
+        #expect(fields["relaunch"] == .string("stalled"))
+        #expect(fields["line"] == .string(UpdaterStrings.installStalled))
+        updater.dismissCard()
+        #expect(updater.card == nil)
+        #expect(updater.status.installState == .stalled)
+
+        // A later error owns the status, and the next install gets a fresh deadline.
+        updater.debugIndicatorPhase = .note(.checkFailed)
+        #expect(updater.status.installState == nil)
+        #expect(updater.statusAnswer()["state"] == .string(UpdateNote.checkFailed.text))
+        updater.debugIndicatorPhase = .installing
+        #expect(updater.status.installState == .installing)
+        #expect(updater.statusAnswer()["relaunch"] == .string("installing"))
     }
 
     /// A wall clock the test moves (``UpdaterService`` reads dates through `now`).

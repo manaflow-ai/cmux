@@ -685,6 +685,12 @@ async function main() {
       `Invalid EXPECTED_UNIVERSAL_ARCHIVE_SHA256: ${expectedUniversalArchiveSha256}`);
   }
 
+  // A completed universal producer is a required dependency, not a cache hint.
+  const requireUniversalHandoff = mode === 'restore' && !compiled && compiledInThisRun;
+  if (requireUniversalHandoff) {
+    assert(expectedUniversalArchiveSha256, 'Universal release handoff requires the producer archive digest');
+  }
+
   const secret = env.CHECKPOINT_KEY || '';
   const r2Endpoint = env.PRESIGN_R2_ENDPOINT || env.R2_ENDPOINT || '';
   const r2Bucket = env.R2_BUCKET || 'cmux-binaries';
@@ -710,8 +716,8 @@ async function main() {
   }
 
   if (!secret) {
-    if (mode === 'restore' && resumeFrom === 'sign') {
-      console.error('::error::Pre-sign checkpoint cannot resume_from=sign: CHECKPOINT_KEY is unset.');
+    if (mode === 'restore' && (resumeFrom === 'sign' || requireUniversalHandoff)) {
+      console.error('::error::Required pre-sign checkpoint cannot be restored: CHECKPOINT_KEY is unset.');
       process.exit(1);
     }
     console.log(`No key for ${stageName} checkpoint. Proceeding with normal release build.`);
@@ -1002,8 +1008,8 @@ async function main() {
 
     if (!fetched) {
       const msg = `No ${stageName} checkpoint found for ${env.GITHUB_SHA.slice(0, 12)}/${variant} (digest ${variantInputDigest.slice(0, 16)})`;
-      if (resumeFrom === 'sign') {
-        console.error(`::error::${msg}; refusing to compile because resume_from=sign.`);
+      if (resumeFrom === 'sign' || requireUniversalHandoff) {
+        console.error(`::error::${msg}; refusing to compile independently of the required checkpoint.`);
         process.exit(1);
       }
       console.log(`${msg}; compiling normally.`);
@@ -1112,7 +1118,7 @@ async function main() {
     });
   } catch (err) {
     const detail = err && err.message ? err.message : String(err);
-    if (resumeFrom === 'sign') {
+    if (resumeFrom === 'sign' || requireUniversalHandoff) {
       console.error(`::error::Pre-sign checkpoint verification failed (${variant}): ${detail}`);
       process.exit(1);
     }

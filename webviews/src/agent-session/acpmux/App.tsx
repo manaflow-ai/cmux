@@ -184,6 +184,7 @@ import {
 import { holdNewTabAttachments } from "./newtab/remoteAttachmentDraft";
 import { startNewTabTransition } from "./newtab/startTransition";
 import { useNewTabViewShown } from "./newtab/viewShown";
+import { shouldShowNewTab } from "./newTabVisibility";
 import { PendingPaneDraw } from "./paneSnapshotLane";
 import {
   chatFolders,
@@ -288,7 +289,7 @@ import { SecretCard } from "./SecretCard";
 import { ToolCards } from "./toolCards/ToolCards";
 import { type UploadCancelled, type UploadProgressReport, uploadToMachine } from "./cloudUploads";
 import { droppedPaths } from "./composer/intakeFiles";
-import { pushedDropPaths, uploadDropped } from "./composer/dropPush";
+import { pushedDropPaths, pushedPastePaths, uploadDropped } from "./composer/dropPush";
 import { useToolCards } from "./toolCards/toolCardStore";
 import { useComputerUsePreview, useComputerUsePreviewRoom } from "./computerUse/computerUsePreview";
 import {
@@ -2757,7 +2758,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (kind: DroppedKind, files: File[], gestureAt?: number) =>
       kind === "drop"
         ? pushedDropPaths(files, () => droppedPaths(kind, files, callNative, gestureAt))
-        : droppedPaths(kind, files, callNative, gestureAt),
+        : kind === "paste"
+          ? pushedPastePaths(files, () => droppedPaths(kind, files, callNative, gestureAt))
+          : droppedPaths(kind, files, callNative, gestureAt),
     [],
   );
   const searchFiles = useCallback<FileSearchSource>(
@@ -10682,18 +10685,24 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const renameFromTitle = quick ? undefined : held("title.rename", () => runHeaderAction(HEADER_ACTIONS.rename));
   // Before the handshake the New Tab frame shows (cx-0rpl.10), unless the host failed: then the
   // chat view's error card with Retry shows.
-  const showNewTab =
-    newTab !== undefined &&
+  const showNewTab = shouldShowNewTab({
+    hasNewTab: newTab !== undefined,
     // The tab's Sandboxed result shows in the chat view (SandboxRunView), as does a draft a Sandboxed
     // refusal moved from the New Tab page to the composer (going back would remount the page without it).
     // An unreadable host leaves the page and its draft alone: Sandboxed isn't offered until a read
     // answers, and the chat view offers Check again.
-    sandboxView === undefined &&
-    !sandboxDraftMoved &&
-    cloudLeftPage !== newTabGeneration &&
-    (newTabStartPage === newTabGeneration ||
-      ((sessionSelection?.state === "pending" || !snapshot.sessionId) && snapshot.rows.length === 0)) &&
-    (handshaken || hostError === undefined);
+    hasSandboxView: sandboxView !== undefined,
+    sandboxDraftMoved,
+    cloudLeftPage,
+    newTabGeneration,
+    newTabStartPage,
+    sessionSelectionState: sessionSelection?.state,
+    sessionId: snapshot.sessionId,
+    rowCount: snapshot.rows.length,
+    deferredSwitch: switchView.intent?.shown === false,
+    handshaken,
+    hostError,
+  });
   useNewTabViewShown(showNewTab);
   // If `#nt-boot` was shown at parse time but this page ended up rendering a chat, host error,
   // history view, or classic template instead of minimal `NewTabScreen`, dismiss `#nt-boot` so it
@@ -10784,7 +10793,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   });
   /// The classic page has no Where menu: New Cloud Chat leaves it for the chat composer (as a Cloud
   /// send does, `cloudLeftPage`), which then picks Cloud.
-  const newTabWithoutCloud = showNewTab && !newTab.history && shownTemplate(newTab) === "classic";
+  const newTabWithoutCloud =
+    showNewTab && newTab !== undefined && !newTab.history && shownTemplate(newTab) === "classic";
   useEffect(() => {
     if (!cloudPickPending) return;
     if (newTabWithoutCloud && sandboxOffered && !onOtherMachine) return setCloudLeftPage(newTabGeneration);
@@ -13130,7 +13140,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     />
   );
   const postOnboardingAgentsNode =
-    postOnboardingAgentsOpen && showNewTab && !newTab.history && !newTab.startsRemote ? (
+    postOnboardingAgentsOpen && showNewTab && newTab !== undefined && !newTab.history && !newTab.startsRemote ? (
       <PostOnboardingAgents
         catalog={pickerCatalog}
         acpmux={snapshot.catalog}
@@ -13415,7 +13425,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     toolCommands,
     holdsForComputerUseSetup,
     // Each pair as the render narrowed it (PaneBody.tsx `NewTabShown`, `CloudStartShown`).
-    ...(showNewTab ? { showNewTab, newTab } : { showNewTab, newTab }),
+    ...(showNewTab && newTab !== undefined
+      ? { showNewTab: true as const, newTab }
+      : { showNewTab: false as const, newTab }),
     ...(cloudStartShown ? { cloudStartShown, cloudStart } : { cloudStartShown, cloudStart }),
   });
   return (

@@ -16,8 +16,8 @@ import Foundation
 /// their groups, colors and pins. A ledger in cmux-next's own folder records
 /// each workspace before, while and after it is made, so a run cut off midway
 /// resumes without duplicates and a later launch makes nothing again. After a
-/// downgrade to classic and a new upgrade, only workspaces classic made in
-/// between come over. Classic's files are read and backed up, never changed.
+/// downgrade, only workspaces classic made since come over. The launch never
+/// asks: classic's save comes over by itself. Classic's files are read and backed up, never changed.
 extension AppOnboardingServices {
     /// This app's bundle id: the daemon keeps the ledger under
     /// `Application Support/cmux-next/<bundle id>/classic-migration`.
@@ -38,14 +38,14 @@ extension AppOnboardingServices {
         }
     }
 
-    /// The launch's run: after restore, once per classic save. Never throws: a failure is logged, and when classic left a session
+    /// The launch's run: after restore, once per classic save, without asking (``FirstRunSetup/classicMigration(seam:offer:imported:_:)``). Never throws: a failure is logged, and when classic left a session
     /// it is said in a toast with Import Again (before, only the log knew). `firstWorkspace`: the workspace launch landed on for an
     /// empty tree: a New Tab page workspace, closed when the migration brought workspaces into its window, or Home, which stays.
     func migrateClassicAtLaunch(firstWorkspace: String?) async {
         guard classicMigrationRunsAtLaunch else { return owner.setup.classicSettled() }
         let notice: String
         do {
-            let outcome = try await owner.setup.classicMigration(seam: owner.classicMigrationConfirmation, offer: { $0.setupOffer }, dialog: { self.services.daemon.logger.notice("first run: classic import asks by its dialog (card shows=\(self.owner.setup.shows, privacy: .public))"); return await self.confirmClassicImport($0) },
+            let outcome = try await owner.setup.classicMigration(seam: owner.classicMigrationConfirmation, offer: { $0.setupOffer },
                                                                  imported: { !$0.opened.isEmpty }) { try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0) }
             guard owner.setup.classicAnswer != .declined, let said = outcome.opened.isEmpty ? outcome.notice : owner.classicImportNotice else { return }
             notice = said
@@ -72,8 +72,8 @@ extension AppOnboardingServices {
         return try await run.value
     }
 
-    /// The one confirmation path for launch and manual migration: the same prompt for both. After the launch's
-    /// Not Now, its toast offers Import….
+    /// The confirmation for a manual migration (Settings › Import, the palette, the toast's Import…); the launch's
+    /// run does not ask.
     func confirmClassicImport(_ preview: ClassicImportPreview) async -> ClassicImportAnswer {
         if let confirmation = owner.classicMigrationConfirmation { return await confirmation(preview) }
         return await ClassicImportConfirmation(preview: preview, services: services).ask()
@@ -151,7 +151,7 @@ extension AppOnboardingServices {
     private func restoreClassicWorkspaces(_ reply: ClassicImportReply, client: ClassicImportClient,
                                           mode: ClassicImportMode, firstContact: Bool, firstWorkspace: String?, refuseWhileClassicRunning: Bool = false, parksBackgroundTerminals: Bool? = nil,
                                           observed: String?, progress: (@MainActor (Double) -> Void)?) async throws -> ClassicMigrationOutcome {
-        var outcome = ClassicMigrationOutcome(decision: reply.decision)
+        var outcome = ClassicMigrationOutcome(decision: reply.decision, summary: ClassicImportSummary(besideOwn: firstWorkspace == nil)) // no first workspace: the person's own stay above
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         if reply.decision?.reason == "classic_running" || (refuseWhileClassicRunning && reply.classicRunning) {
             if firstContact { try await client.record(.seen) }

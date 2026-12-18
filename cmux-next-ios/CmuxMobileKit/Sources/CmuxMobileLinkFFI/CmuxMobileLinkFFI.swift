@@ -7221,7 +7221,10 @@ public struct RepairLine: Equatable, Hashable {
     public var on: Bool
     /**
      * What turned it on: `resent` (segments sent again), `lost` or `gap` (datagrams missing on
-     * the way in); `clean` when it turned off.
+     * the way in); `clean` when it turned off. After it, in the same words the Mac's host
+     * logs: the resends taken back, and the delay window, bytes on the wire and segments
+     * waiting of the connection that waits most (`sending taken_back=0 window=4800 ...`).
+     * They ride in this field so the record keeps its shape.
      */
     public var why: String
     public var resent: UInt64
@@ -7243,7 +7246,10 @@ public struct RepairLine: Equatable, Hashable {
          */turned: Bool, on: Bool, 
         /**
          * What turned it on: `resent` (segments sent again), `lost` or `gap` (datagrams missing on
-         * the way in); `clean` when it turned off.
+         * the way in); `clean` when it turned off. After it, in the same words the Mac's host
+         * logs: the resends taken back, and the delay window, bytes on the wire and segments
+         * waiting of the connection that waits most (`sending taken_back=0 window=4800 ...`).
+         * They ride in this field so the record keeps its shape.
          */why: String, resent: UInt64, lost: UInt64, gaps: UInt64, 
         /**
          * The tunnel's counters now.

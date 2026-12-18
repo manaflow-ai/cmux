@@ -758,7 +758,7 @@ public final class UpdaterService {
             // included), not Sparkle's `SUAutomaticallyUpdate`: cmux NEXT stages through its own driver
             // and leaves that shared key untouched so the classic NIGHTLY app keeps its migration.
             automaticDownloads: reason == nil && downloadsFoundUpdates,
-            phase: UpdatePhase(state),
+            phase: UpdatePhase(state), installState: UpdateInstallStatus.State(indicatorPhase, install: installStatus),
             detectedVersion: controller?.model.detectedUpdateVersion,
             probing: isProbing,
             lastProbe: lastProbe,
