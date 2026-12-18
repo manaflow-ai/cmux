@@ -65,13 +65,13 @@ enum ControlHelperPolicy {
                      data: ["method": .string(method), "needs": .string(needed.rawValue), "has": .string(has.rawValue)])
     }
 
-    /// The actions `request` would run: `action.run`'s and `palette.run`'s one, each op of an `action.batch`.
+    /// The actions `request` would run: `action.run`'s one, each op of an `action.batch`.
     static func actions(in request: ControlRequest) -> [String] {
         func name(_ params: [String: JSONValue]) -> String? {
             (params["action"] ?? params["id"] ?? params["cli_name"])?.stringValue
         }
         switch request.method {
-        case "action.run", "palette.run", "action.describe": return name(request.params).map { [$0] } ?? []
+        case "action.run", "action.describe": return name(request.params).map { [$0] } ?? []
         case "action.batch":
             guard case .array(let ops)? = request.params["ops"] else { return [] }
             return ops.compactMap { op in
@@ -86,13 +86,16 @@ enum ControlHelperPolicy {
     /// password, a key, a token), a consent (a permission, an approval, an allow), pairing another machine, a sign-in
     /// hand-off, installing an app, or choosing which build runs. Broad on purpose: a helper loses a harmless action
     /// before it gains a credential.
-    static let personOnlyActionWords = ["secret", "cookie", "password", "passkey", "apikey", "api-key", "token", "credential", "keychain",
-                                        "permission", "approval", "allow", "pair", "handoff", "hand-off", "signin", "sign-in",
-                                        "app.install", "app install", "switchappchannel", "installearlierbuild", "transferlocal"]
+    ///
+    /// An action has an id (`updates.installEarlierBuild`) and a command name (`settings install-earlier-nightly`),
+    /// and the router takes either: each word here is matched with letters and digits alone, so it must be in both.
+    static let personOnlyActionWords = ["secret", "cookie", "password", "passkey", "apikey", "token", "credential", "keychain",
+                                        "permission", "approval", "allow", "pair", "handoff", "signin", "appinstall",
+                                        "appchannel", "updatechannel", "installearlier", "rollback", "deviceadd", "transferlocal"]
 
     static func isPersonOnlyAction(_ action: String) -> Bool {
-        let lowered = action.lowercased()
-        return personOnlyActionWords.contains { lowered.contains($0) }
+        let plain = String(action.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
+        return personOnlyActionWords.contains { plain.contains($0) }
     }
 
     /// Every method the app registers on the control socket, with its class. `debug.*` is ``Class/never`` by
@@ -171,7 +174,8 @@ enum ControlHelperPolicy {
         "notifications.request": .control,
         "notifications.status": .control,
         "palette.query": .control,
-        "palette.run": .control,
+        // A palette row runs any action, named by its row and not by the action: a helper runs actions by name.
+        "palette.run": .never,
         "palette.scopes": .control,
         // macOS privacy permissions are asked for in cmux's name: the person starts that.
         "permissions.request": .never,

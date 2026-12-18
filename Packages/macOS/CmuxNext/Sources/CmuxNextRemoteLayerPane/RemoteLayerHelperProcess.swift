@@ -196,7 +196,10 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             // SECURITY: the socket, then the daemon, hold this pid to the level of the code the kernel runs in it, before it runs.
             let allowed = standing(RemoteLayerCode.process(pid), launched: true)
             running.set(allowed.helper, for: pid)
-            if allowed.helper != nil, allowed.helper == expected.helper { _ = await handOver(allowed, pid: pid) }
+            if allowed.helper != expected.helper, let id = expected.id {
+                // The process is not what its file said: the level the daemon was told for the file is taken back.
+                _ = await running.handover?.facts(id, expected.name, nil, 0)
+            } else if allowed.helper != nil { _ = await handOver(allowed, pid: pid) }
             Darwin.kill(pid, SIGCONT)
             return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, app: RemoteLayerHelperLook.app(containing: path),
                                            standing: allowed, facts: allowed.helper == expected.helper ? facts : nil)

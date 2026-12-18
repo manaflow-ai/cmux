@@ -57,6 +57,7 @@ public struct RemoteLayerControlMethods {
                 // Trust only narrows: its open tabs stop showing it now (each start checks the list again).
                 let stopped = await panes.restartTabs(showing: removed.path)
                 await panes.revokeAtDaemon(removed)
+                await panes.rereadAccess()
                 return try answer(["removed": RemoteLayerHelperApprovals.json(removed), "stopped_tabs": stopped])
             },
             // Reads, or sets, what an added helper may use of cmux itself. Lowering asks nothing; raising asks the

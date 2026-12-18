@@ -98,14 +98,18 @@ import Testing
         // The same of an action a run names, alone or in a batch.
         for action in ["agentPane.deliverSecrets", "agentPane.permission.allowOnce", "browser.importCookies", "password.importCSV",
                        "server.pairAnotherMachine", "cloud.secret.remove", "cloudAPIKeyRevoke", "palette.switchAppChannel",
-                       "updates.installEarlierBuild", "app.install", "palette.cloud.handoff", "computerUse.approval.set"] {
+                       "updates.installEarlierBuild", "app.install", "palette.cloud.handoff", "computerUse.approval.set",
+                       // By the command name too, which the router takes as it takes the id.
+                       "settings switch-update-channel", "settings install-earlier-nightly", "settings rollback-update",
+                       "updates.rollback", "device.add", "device add", "app install"] {
             let run = ControlRequest(method: "action.run", params: ["action": .string(action)])
             #expect(ControlHelperPolicy.refusal(run, access: .control)?.code == "person_only", "\(action)")
             let batch = ControlRequest(method: "action.batch", params: ["ops": .array([.object(["action": .string("newTab")]), .object(["action": .string(action)])])])
             #expect(ControlHelperPolicy.refusal(batch, access: .control)?.code == "person_only", "\(action) in a batch")
-            let palette = ControlRequest(method: "palette.run", params: ["id": .string(action)])
-            #expect(ControlHelperPolicy.refusal(palette, access: .control)?.code == "person_only", "\(action) from the palette")
         }
+        // A palette row names its action by scope and item, so a helper runs no palette row at all.
+        let row = ControlRequest(method: "palette.run", params: ["scope": "root", "item": "row-1"])
+        #expect(ControlHelperPolicy.refusal(row, access: .control)?.code == "person_only")
         #expect(ControlHelperPolicy.refusal(ControlRequest(method: "action.run", params: ["action": "newTab"]), access: .control) == nil)
     }
 

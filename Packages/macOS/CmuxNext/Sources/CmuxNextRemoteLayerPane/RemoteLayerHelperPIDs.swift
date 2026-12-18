@@ -69,7 +69,9 @@ public nonisolated final class RemoteLayerHelperPIDs: Sendable {
     }
 
     func remove(_ pid: pid_t) {
-        _ = state.withLock { $0.running.removeValue(forKey: pid) }
+        // Its event streams, and those of what it started, end with it.
+        let ended = state.withLock { $0.running.removeValue(forKey: pid)?.helper != nil ? $0.onChange : nil }
+        ended?(pid)
     }
 
     private func record(_ pid: pid_t, method: String, refusal: String?) {

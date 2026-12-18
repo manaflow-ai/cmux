@@ -140,9 +140,9 @@ extension RemoteLayerPanes {
         }
         guard let changed = await approvals.setAccess(entry.id, to: wanted) else { return ["error": "no added helper \(query)", "code": "not_found"] }
         // With no pane of it running, or no level left, the daemon is told now; a running pane tells it its level.
-        let shown = tabs(showing: changed.path)
-        if wanted == nil || shown.isEmpty { await revokeAtDaemon(changed) }
-        for key in shown { sessions[key]?.refreshAccess() }
+        let shown = sessions.values.contains { $0.access.standing.id == changed.id }
+        if wanted == nil || !shown { await revokeAtDaemon(changed) }
+        await rereadAccess()
         return ["helper": RemoteLayerHelperApprovals.json(changed), "changed": true]
     }
 
