@@ -2590,6 +2590,31 @@ mod ended_turn_text_tests {
     }
 
     #[test]
+    fn unexpected_cancellation_preserves_partial_output_and_respects_stop() {
+        let error = crate::fold::stop_error("cancelled");
+        for reply in [
+            None,
+            Some("Checked two files.".into()),
+            Some("NO_REPLY".into()),
+        ] {
+            let text = ended_turn_text(
+                reply.clone(),
+                error.clone(),
+                false,
+                None,
+                "turn failed on codex-acp",
+            );
+            assert!(text.contains("interrupted") && text.contains("continue"));
+            assert_eq!(
+                text.contains("Checked two files."),
+                reply.as_deref() == Some("Checked two files.")
+            );
+            assert!(!text.contains("NO_REPLY") && !text.contains("codex-acp"));
+            assert!(ended_turn_text(reply, error.clone(), true, None, "turn failed").is_empty());
+        }
+    }
+
+    #[test]
     fn failures_and_replies_still_post() {
         assert_eq!(
             ended_turn_text(Some("hi".into()), None, false, None, "turn failed"),
