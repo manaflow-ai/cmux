@@ -1,0 +1,263 @@
+{
+ "kind": "cmux-proof-record",
+ "version": 1,
+ "suite": "ios-flows",
+ "repo": "manaflow-ai/cmux",
+ "pr": 79091,
+ "head_sha": "4551f712636ecc870eced63772b52bd3b25965d2",
+ "base_ref": "feat-cmux-next",
+ "base_sha": "ab8145e4efd6910a025777e2d5d7d766307f7af6",
+ "merged_base": false,
+ "selection": {
+  "flows": [
+   "smoke-launch-sign-in",
+   "terminal-first-attach",
+   "workspace-row-selection-clears",
+   "compile-app-and-tests",
+   "terminal-composer-bar",
+   "terminal-keybar-customize",
+   "chat-mac-look",
+   "tab-overview-every-tab",
+   "app-review-demo-walk",
+   "chat-content-pinned-to-composer",
+   "chief-composer-keyboard-relayout",
+   "chief-conversation-window-bounded",
+   "chief-drag-under-header-scrolls",
+   "chief-field-glass-over-messages",
+   "chief-field-rim-steady",
+   "chief-older-page-lands-near-top",
+   "chief-scroll-indicator-reached-so-far",
+   "chief-scroll-indicator-whole-conversation",
+   "chief-status-bar-tap-stops-at-loaded-top",
+   "chief-top-taps-read-one-page",
+   "composer-pull-follows-finger",
+   "composer-tall-glass-rim",
+   "scroll-indicator-runs-to-composer"
+  ],
+  "kit": [
+   "CmuxMobileTerminalTests/KeyBarLayoutTests",
+   "CmuxMobileChiefTests/ReviewDemoChiefTests",
+   "CmuxMobileChiefTests/ChiefAIConsentTests",
+   "CmuxMobileModelTests/ReviewDemoContentTests",
+   "CmuxMobileChiefTests/ChiefComposerRelayoutTests",
+   "CmuxMobileChiefTests/ChiefQuestionBarRoomTests",
+   "CmuxMobileChiefTests/ChiefComposerFieldSurfaceTests",
+   "CmuxMobileChiefTests/ComposerGlassScrollEdgeTests",
+   "CmuxMobileChiefTests/NewMessageScrollEdgeTests",
+   "CmuxMobileTerminalTests/TerminalComposerScrollEdgeTests",
+   "CmuxMobileAgentChatTests/ChatScrollIndicatorEdgesTests",
+   "CmuxMobileAgentChatTests/ScrollIndicatorEdgesMathTests"
+  ],
+  "ui": [
+   "AppReviewGateUITests",
+   "WorkspaceRowNoHighlightUITests",
+   "TerminalPasteKeyUITests",
+   "KeyBarCustomizeUITests",
+   "ChatMacLookUITests",
+   "ReviewerWalkUITests",
+   "ReviewDemoUITests",
+   "ChatBottomPinUITests",
+   "ComposerGrowKeepsTranscriptUITests",
+   "ChiefComposerCaretUITests",
+   "ChiefConversationBoundUITests",
+   "ChiefDragUnderHeaderUITests",
+   "ChiefComposerGlassUITests",
+   "ChiefComposerRimUITests",
+   "ChiefOlderPageLandsNearTheTopUITests",
+   "ChiefScrollKnobUITests",
+   "ChiefBenchTopTapUITests",
+   "ChiefTopTapStormUITests",
+   "ComposerPullDownFramesUITests",
+   "ComposerTallRimUITests",
+   "NewMessageScrollEdgeUITests",
+   "ComposerScrollIndicatorUITests"
+  ],
+  "swift": [
+   {
+    "package": "Packages/iOS/CmuxMobileSupport",
+    "filter": "ChatBottomPinTests"
+   },
+   {
+    "package": "Packages/iOS/CmuxConversation",
+    "filter": "ConversationWindowBoundTests"
+   },
+   {
+    "package": "Packages/iOS/CmuxConversation",
+    "filter": "ConversationHistoryNewerTests"
+   },
+   {
+    "package": "Packages/iOS/CmuxConversation",
+    "filter": "ConversationComposerBackingTests"
+   },
+   {
+    "package": "Packages/iOS/CmuxConversation",
+    "filter": "ConversationOlderFromDeviceTests"
+   },
+   {
+    "package": "Packages/iOS/CmuxConversation",
+    "filter": "ConversationHistoryPrefetchTests"
+   },
+   {
+    "package": "Packages/iOS/CmuxConversation",
+    "filter": "ConversationScrollKnobTests"
+   },
+   {
+    "package": "Packages/iOS/CmuxConversation",
+    "filter": "ConversationHistoryPersistedFormatTests"
+   },
+   {
+    "package": "Packages/iOS/CmuxConversation",
+    "filter": "ConversationScrollToTopTests"
+   },
+   {
+    "package": "Packages/iOS/CmuxConversation",
+    "filter": "ConversationPageLandingTests"
+   }
+  ],
+  "scripts": [
+   "cargo check --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-link",
+   "python3 cmux-next-ios/scripts/app_review_gate.py lint --source-root . --lane appstore"
+  ],
+  "compile": true
+ },
+ "runs": [
+  {
+   "name": "sim 1/2: test only=CmuxMobileTerminalTests/KeyBarLayoutTests,CmuxMobileChiefTests/ChiefAIConsentTests,CmuxMobileChiefTests/ChiefComposerRelayoutTests,CmuxMobileChiefTests/ChiefComposerFieldSurfaceTests,CmuxMobileChiefTests/NewMessageScrollEdgeTests,CmuxMobileAgentChatTests/ChatScrollIndicatorEdgesTests ui=AppReviewGateUITests,TerminalPasteKeyUITests,ChatMacLookUITests,ReviewDemoUITests,ComposerGrowKeepsTranscriptUITests,ChiefConversationBoundUITests,ChiefComposerGlassUITests,ChiefOlderPageLandsNearTheTopUITests,ChiefBenchTopTapUITests,ComposerPullDownFramesUITests,NewMessageScrollEdgeUITests",
+   "mode": "test",
+   "args": [
+    "test",
+    "only=CmuxMobileTerminalTests/KeyBarLayoutTests,CmuxMobileChiefTests/ChiefAIConsentTests,CmuxMobileChiefTests/ChiefComposerRelayoutTests,CmuxMobileChiefTests/ChiefComposerFieldSurfaceTests,CmuxMobileChiefTests/NewMessageScrollEdgeTests,CmuxMobileAgentChatTests/ChatScrollIndicatorEdgesTests",
+    "ui=AppReviewGateUITests,TerminalPasteKeyUITests,ChatMacLookUITests,ReviewDemoUITests,ComposerGrowKeepsTranscriptUITests,ChiefConversationBoundUITests,ChiefComposerGlassUITests,ChiefOlderPageLandsNearTheTopUITests,ChiefBenchTopTapUITests,ComposerPullDownFramesUITests,NewMessageScrollEdgeUITests",
+    "video",
+    "slim"
+   ],
+   "step": "1ea3a422dee8702333064e03",
+   "result": "fail",
+   "exit": 1,
+   "seconds": 2653
+  },
+  {
+   "name": "sim 2/2: test only=CmuxMobileChiefTests/ReviewDemoChiefTests,CmuxMobileModelTests/ReviewDemoContentTests,CmuxMobileChiefTests/ChiefQuestionBarRoomTests,CmuxMobileChiefTests/ComposerGlassScrollEdgeTests,CmuxMobileTerminalTests/TerminalComposerScrollEdgeTests,CmuxMobileAgentChatTests/ScrollIndicatorEdgesMathTests ui=WorkspaceRowNoHighlightUITests,KeyBarCustomizeUITests,ReviewerWalkUITests,ChatBottomPinUITests,ChiefComposerCaretUITests,ChiefDragUnderHeaderUITests,ChiefComposerRimUITests,ChiefScrollKnobUITests,ChiefTopTapStormUITests,ComposerTallRimUITests,ComposerScrollIndicatorUITests",
+   "mode": "test",
+   "args": [
+    "test",
+    "only=CmuxMobileChiefTests/ReviewDemoChiefTests,CmuxMobileModelTests/ReviewDemoContentTests,CmuxMobileChiefTests/ChiefQuestionBarRoomTests,CmuxMobileChiefTests/ComposerGlassScrollEdgeTests,CmuxMobileTerminalTests/TerminalComposerScrollEdgeTests,CmuxMobileAgentChatTests/ScrollIndicatorEdgesMathTests",
+    "ui=WorkspaceRowNoHighlightUITests,KeyBarCustomizeUITests,ReviewerWalkUITests,ChatBottomPinUITests,ChiefComposerCaretUITests,ChiefDragUnderHeaderUITests,ChiefComposerRimUITests,ChiefScrollKnobUITests,ChiefTopTapStormUITests,ComposerTallRimUITests,ComposerScrollIndicatorUITests",
+    "video",
+    "slim"
+   ],
+   "step": null,
+   "result": "error",
+   "exit": 69,
+   "seconds": 302,
+   "reason": "cmux-ci: no fleet worker takes CI steps right now (still none after 300 s)"
+  },
+  {
+   "name": "script: cargo check --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-link",
+   "mode": "script",
+   "args": [
+    "cargo check --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-link"
+   ],
+   "result": "fail",
+   "exit": 77,
+   "seconds": 3
+  },
+  {
+   "name": "script: python3 cmux-next-ios/scripts/app_review_gate.py lint --source-root . --lane appstore",
+   "mode": "script",
+   "args": [
+    "python3 cmux-next-ios/scripts/app_review_gate.py lint --source-root . --lane appstore"
+   ],
+   "result": "pass",
+   "exit": 0,
+   "seconds": 6
+  },
+  {
+   "name": "swift Packages/iOS/CmuxMobileSupport ChatBottomPinTests",
+   "result": "skipped",
+   "mode": "delegated",
+   "note": "delegated: pr pipeline / mac runs it on this head"
+  },
+  {
+   "name": "swift Packages/iOS/CmuxConversation ConversationWindowBoundTests",
+   "result": "skipped",
+   "mode": "delegated",
+   "note": "delegated: pr pipeline / mac runs it on this head"
+  },
+  {
+   "name": "swift Packages/iOS/CmuxConversation ConversationHistoryNewerTests",
+   "result": "skipped",
+   "mode": "delegated",
+   "note": "delegated: pr pipeline / mac runs it on this head"
+  },
+  {
+   "name": "swift Packages/iOS/CmuxConversation ConversationComposerBackingTests",
+   "result": "skipped",
+   "mode": "delegated",
+   "note": "delegated: pr pipeline / mac runs it on this head"
+  },
+  {
+   "name": "swift Packages/iOS/CmuxConversation ConversationOlderFromDeviceTests",
+   "result": "skipped",
+   "mode": "delegated",
+   "note": "delegated: pr pipeline / mac runs it on this head"
+  },
+  {
+   "name": "swift Packages/iOS/CmuxConversation ConversationHistoryPrefetchTests",
+   "result": "skipped",
+   "mode": "delegated",
+   "note": "delegated: pr pipeline / mac runs it on this head"
+  },
+  {
+   "name": "swift Packages/iOS/CmuxConversation ConversationScrollKnobTests",
+   "result": "skipped",
+   "mode": "delegated",
+   "note": "delegated: pr pipeline / mac runs it on this head"
+  },
+  {
+   "name": "swift Packages/iOS/CmuxConversation ConversationHistoryPersistedFormatTests",
+   "result": "skipped",
+   "mode": "delegated",
+   "note": "delegated: pr pipeline / mac runs it on this head"
+  },
+  {
+   "name": "swift Packages/iOS/CmuxConversation ConversationScrollToTopTests",
+   "result": "skipped",
+   "mode": "delegated",
+   "note": "delegated: pr pipeline / mac runs it on this head"
+  },
+  {
+   "name": "swift Packages/iOS/CmuxConversation ConversationPageLandingTests",
+   "result": "skipped",
+   "mode": "delegated",
+   "note": "delegated: pr pipeline / mac runs it on this head"
+  }
+ ],
+ "captures": [],
+ "baseline": null,
+ "video": null,
+ "unread": [
+  {
+   "what": "step 1ea3a422dee8702333064e03 (sim 1/2: test only=CmuxMobileTerminalTests/KeyBarLayoutTests,CmuxMobileChiefTests/ChiefAIConsentTests,CmuxMobileChiefTests/ChiefComposerRelayoutTests,CmuxMobileChiefTests/ChiefComposerFieldSurfaceTests,CmuxMobileChiefTests/NewMessageScrollEdgeTests,CmuxMobileAgentChatTests/ChatScrollIndicatorEdgesTests ui=AppReviewGateUITests,TerminalPasteKeyUITests,ChatMacLookUITests,ReviewDemoUITests,ComposerGrowKeepsTranscriptUITests,ChiefConversationBoundUITests,ChiefComposerGlassUITests,ChiefOlderPageLandsNearTheTopUITests,ChiefBenchTopTapUITests,ComposerPullDownFramesUITests,NewMessageScrollEdgeUITests)",
+   "why": "cmux-ci artifact exited 69: may or may not have reached it; check a job with `cmux-ci status ID` and the queue at http://100.89.225.106:18765/status before you submit or cancel again. (controller unavailable, no verdict (infra))",
+   "rerun": "python3 scripts/ci/ios_verify.py --pr 79091 --repo manaflow-ai/cmux --no-merge-base --from-step 1ea3a422dee8702333064e03"
+  }
+ ],
+ "visual": {
+  "screens": 0,
+  "baselined": false,
+  "baseline_source": "none",
+  "changed": [],
+  "unjustified": [],
+  "video": false,
+  "diffed": false
+ },
+ "verdict": "fail",
+ "timing": {
+  "pushed_at": "2026-12-17T05:20:35Z",
+  "proof_at": "2026-12-17T21:19:42Z",
+  "push_to_proof_s": 57547,
+  "verify_s": 2899
+ },
+ "tool": "scripts/ci/ios_verify.py@4551f712636e"
+}
