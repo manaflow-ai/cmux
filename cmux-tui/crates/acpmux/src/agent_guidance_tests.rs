@@ -11,7 +11,7 @@ fn families_get_their_own_guidance() {
     // Claude Code: the rules a cut skill listing would hide, then the skill for the rest.
     let claude = first_turn_text(Family::Claude, &on, &[]).unwrap();
     assert!(claude.contains("cmux:cmux-chat") && claude.contains("first reads"), "{claude}");
-    for rule in ["background", "HOST/NAME", "recap", "acpmux_wrap_up", "cmux:cmux-ui-preview"] {
+    for rule in ["background", "HOST/NAME", "acpmux_wrap_up", "cmux:cmux-ui-preview"] {
         assert!(claude.contains(rule), "{rule} missing: {claude}");
     }
     assert!(claude.len() < AGENT_GUIDANCE.len(), "stays under Codex's: {} bytes", claude.len());
@@ -20,15 +20,14 @@ fn families_get_their_own_guidance() {
         "cmux.subsessions_start_session",
         "cmux.sessions_offer_session",
         "cmux.sessions_suggest_tasks",
-        "recap",
+        "acpmux_wrap_up",
         "inline code",
     ] {
         assert!(codex.contains(tool), "{tool} missing: {codex}");
     }
-    // A quick lookup may run a command even when the answer is just a branch name.
+    // Built-in chat guidance does not force a closing recap.
     for text in [&claude, &codex] {
-        assert!(text.contains("Skip the recap for short answers"), "{text}");
-        assert!(text.contains("After changes or multi-step work"), "{text}");
+        assert!(!text.contains("recap"), "{text}");
     }
     // cmux shows no agent to-do list, so no guidance asks for one.
     for text in [&claude, &codex] {
