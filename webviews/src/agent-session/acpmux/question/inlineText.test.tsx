@@ -101,6 +101,17 @@ test("the question card draws marks in the prompt, the labels and the descriptio
 
 test("nested and escaped marks inside bold", () => {
   expect(html("**bold *italic* inside**")).toBe("<strong>bold <em>italic</em> inside</strong>");
+  expect(html("**Why it feels huge even if the false-positive *rate* is small:**")).toBe(
+    "<strong>Why it feels huge even if the false-positive <em>rate</em> is small:</strong>",
+  );
+  expect(html("***both***")).toBe("<em><strong>both</strong></em>");
+  expect(html("**bold *italic***")).toBe("<strong>bold <em>italic</em></strong>");
+  expect(html("***italic* bold**")).toBe("<strong><em>italic</em> bold</strong>");
+  expect(html("*italic **bold** italic*")).toBe("<em>italic <strong>bold</strong> italic</em>");
+  expect(html("**bold `a*b` and `c**d` end**")).toBe(
+    '<strong>bold <code class="acpmux-question-code">a*b</code> and <code class="acpmux-question-code">c**d</code> end</strong>',
+  );
+  expect(html("_use snake_case here_")).toBe("<em>use snake_case here</em>");
   expect(html("**cost \\* estimate**")).toBe("<strong>cost * estimate</strong>");
 });
 

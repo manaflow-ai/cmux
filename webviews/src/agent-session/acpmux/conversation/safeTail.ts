@@ -15,6 +15,7 @@
 // into math. A table without edge pipes is not held: its header is a prose line until the next one.
 
 import { fenceStep } from "./fenceRule";
+import { closeStreamingEmphasis } from "./inlineParser";
 
 /// Complete dollar candidates and explicit math on one line. This mask deliberately includes
 /// candidates the renderer rejects (such as `$x$word`): rejected math must remain literal while
@@ -55,26 +56,6 @@ function openDisplay(lines: string[]): { open: number; closesLast: boolean } {
 const MARKER_LINE = /^\s*(?:[-*+]|\d{1,9}[.)]?|#{1,6})\s*$|^\s*[-*_][-*_\s]*$/;
 /// A thematic break (Markdown.tsx), whose stars are not a bold or italic run.
 const RULE_LINE = /^\s*([-*_])(\s*\1){2,}\s*$/gm;
-/// Complete emphasis on a line, as Markdown.tsx's INLINE_RE matches it, and an opener with no
-/// closer yet. An opener is closed for now only after a space, `(` or a quote, stricter than
-/// INLINE_RE's "not after a word": `src/*.ts` and `/_next` open nothing that will close.
-const ITALIC = {
-  "*": { whole: /(?<![\w*])\*[^*\s][^*]*\*(?![\w*])/g, open: /(?<=^|[\s(["'])\*(?=[^*\s])[^*]*$/ },
-  _: { whole: /(?<![\w_])_[^_\s][^_]*_(?![\w_])/g, open: /(?<=^|[\s(["'])_(?=[^_\s])[^_]*$/ },
-} as const;
-
-/// `line` with an italic run still open closed for now (`*maybe` -> `*maybe*`), so `2*3`,
-/// `snake_case` and `file_name` never are.
-function closedItalic(line: string): string {
-  const masked = line
-    .replace(/`[^`]*`|\\.|\*\*/g, (match) => " ".repeat(match.length))
-    .replace(/\[[^\]]*\]\([^)]*\)/g, (match) => " ".repeat(match.length));
-  for (const [marker, { whole, open }] of Object.entries(ITALIC)) {
-    const rest = masked.replace(whole, (match) => " ".repeat(match.length));
-    if (open.test(rest)) return `${line}${marker}`;
-  }
-  return line;
-}
 
 /// `line` up to an inline equation that has not closed yet.
 function closedMath(line: string): string {
@@ -118,19 +99,14 @@ export function safeTail(tail: string): string {
   lines[lines.length - 1] = last;
   let text = lines.join("\n");
   if (fence > 0) return text;
+  const paragraphStart = text.lastIndexOf("\n\n") + 1;
   const paragraph = (value: string) => value.slice(value.lastIndexOf("\n\n") + 1).replace(RULE_LINE, "");
   const odd = (pattern: RegExp, value: string) => (value.match(pattern)?.length ?? 0) % 2 === 1;
-  if (odd(/\*\*/g, paragraph(text))) {
-    const stripped = text.replace(/\*{1,2}\s*$/, "");
-    text = odd(/\*\*/g, paragraph(stripped)) ? `${stripped}**` : stripped;
-  }
-  if (odd(/`/g, paragraph(text).replace(/\*\*/g, ""))) {
+  // Close an open inline code span before emphasis so `*`/`**`/`_` inside code never pair with
+  // surrounding prose delimiters.
+  if (odd(/(?<!\\)`/g, paragraph(text))) {
     const stripped = text.replace(/`\s*$/, "");
-    text = odd(/`/g, paragraph(stripped)) ? `${stripped}\`` : stripped;
+    text = odd(/(?<!\\)`/g, paragraph(stripped)) ? `${stripped}\`` : stripped;
   }
-  // A lone `*` or `_` at the very end opens bold, italic or a word (`2*3`, `snake_case`): its next
-  // character tells which.
-  text = text.replace(/(?<![*_\\])[*_]$/, "");
-  const end = text.lastIndexOf("\n") + 1;
-  return text.slice(0, end) + closedItalic(text.slice(end));
+  return closeStreamingEmphasis(text, paragraphStart, RULE_LINE);
 }

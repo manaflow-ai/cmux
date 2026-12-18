@@ -17,7 +17,8 @@ import { animateScroll } from "../threadMinimap/scrollMotion";
 import { SessionRefCode } from "./SessionRef";
 import { agentRef } from "./sessionRefs";
 import { JUMP_CURVE, jumpDuration } from "../threadMinimap/model";
-import { capDataUrls, linkKind, INLINE_RE } from "./markdownModel";
+import { capDataUrls, linkKind } from "./markdownModel";
+import { parseInline, type InlineNode } from "./inlineParser";
 import { ArxivMark, GitHubMark, Globe } from "./icons";
 import { FileKindIcon } from "../chips/FileKindIcon";
 import { NeedsYouMark } from "../needsYou/NeedsYouMark";
@@ -149,164 +150,200 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
   const text = capDataUrls(kept ? kept.text : source, refs);
   const withCodes = kept ? { ...outer, codes: kept.codes } : outer;
   const opts = refs.length ? { ...withCodes, dataRefs: refs } : withCodes;
+  return renderInlineNodes(parseInline(text), opts, "");
+}
+
+function renderInlineNodes(nodes: readonly InlineNode[], opts: InlineOptions, prefix: string): ReactNode[] {
   const out: ReactNode[] = [];
-  let last = 0;
   let k = 0;
-  for (const m of text.matchAll(INLINE_RE)) {
-    if (m.index! > last) out.push(...proseText(text.slice(last, m.index), `t${k++}`, opts));
-    const t = m[0];
-    const inner = m[1] ? keptCode(t.slice(1, -1), opts) : "";
-    const named = m[1] ? opts.started?.mentions.find((mention) => mention.text === inner) : undefined;
-    // An annotation marker the agent put in code still reads as "Annotation N" (annotations/AnnotationRef.tsx).
-    const directive = m[1] && !opts.insideLink ? DIRECTIVE_EXACT_RE.exec(inner) : null;
-    if (directive) out.push(<AnnotationRef key={k++} index={Number(directive[1])} id={directive[2] || undefined} />);
-    else if (named)
-      out.push(<StartedSessionChip key={k++} mention={named} text={named.text} onOpen={opts.started!.open} />);
-    else if (m[1]) {
-      const path = codePath(inner);
-      const code = (
-        <code key={k++} className="cv-code">
-          <CodeBroken text={inner} />
-        </code>
-      );
-      // An agent link or a `HOST/NAME` (sessionRefs.ts): a link to the session when it is the
-      // reader's (Leo, 2026-11-03: "these links aren't clickable"); a name stays code until then.
-      const ref = path ? undefined : agentRef(inner);
-      // A provider's file id in code is still one nobody here can open (chips/paths.ts).
-      const foreign = path || ref ? undefined : foreignFileId(inner);
-      const relative = path || ref || foreign ? undefined : relativeCodePath(inner);
-      out.push(
-        // Inside a link's label a code span stays code: the link's chip is the only chip.
-        opts.insideLink ? (
-          code
-        ) : foreign ? (
-          <ForeignFileRef key={k++} id={foreign} />
-        ) : ref ? (
-          <SessionRefCode key={k++} text={inner} agentRef={ref} fallback={code} />
-        ) : path ? (
-          <PathChip key={k++} path={path} line={lineOf(inner)} written={inner} label={lineLabel(path, inner)} />
-        ) : relative ? (
-          // A path from the session's folder (`outputs/lab/a.html`): its chip when the host finds it.
-          <SiblingFileChip key={k++} name={relative} folders={SESSION_FOLDER} fallback={code} />
-        ) : isBareFileName(inner) ? (
-          // A file name with no folder: its chip when it is in a folder the reply names.
-          <SiblingFileChip key={k++} name={inner} fallback={code} />
-        ) : (
-          code
-        ),
-      );
-    } else if (m[2]) out.push(<strong key={k++}>{renderInline(t.slice(2, -2), opts)}</strong>);
-    else if (m[3]) out.push(<del key={k++}>{renderInline(t.slice(2, -2), opts)}</del>);
-    else if (m[4]) out.push(<em key={k++}>{renderInline(t.slice(1, -1), opts)}</em>);
-    else if (m[5]?.startsWith("!")) out.push(<InlineImage key={k++} source={t} opts={opts} />);
-    else if (m[5]) {
-      const lm = t.match(/^\[([^\]]+)\]\((.+)\)$/)!;
-      const href = safeHref(lm[2]);
-      // A local path is a path chip; a link the pane will not open draws as its text; a web
-      // link is a chip with its site's mark (chips/LinkChips.tsx).
-      const path = linkPath(lm[2]);
-      const labelOpts = {
-        ...opts,
-        githubRepository: undefined,
-        linkGithubReferences: false,
-        started: undefined,
-        claims: undefined,
-      };
-      // A link to a session (`cmux://session/<id>`) the open chat started opens that chat.
-      const linked = /^[a-z][\w+.-]*:\/\/session\/([\w-]+)$/i.exec(lm[2])?.[1];
-      const named = linked ? opts.started?.mentions.find((mention) => mention.sessionId === linked) : undefined;
-      const app = href ? undefined : appHref(lm[2]);
-      // An agent pointing at an open ask (`cmux://needs-you/<permissionId>`, needsYou/links.ts):
-      // a chip that opens the header's Needs you list on it, so the ask is never restated. With the
-      // list off (not installed from the App Store) it draws as its text, like a link the pane will not open.
-      const ask = href ? undefined : needsYouTarget(lm[2]);
-      if (ask && needsYouListOff()) out.push(<Fragment key={k++}>{linkLabel(lm[1], labelOpts)}</Fragment>);
-      else if (ask)
-        out.push(
-          <button key={k++} type="button" className="cv-link is-needs-you" onClick={() => openNeedsYou(ask)}>
-            <NeedsYouMark size={12} />
-            {linkLabel(lm[1], labelOpts)}
-          </button>,
-        );
-      else if (named)
-        out.push(<StartedSessionChip key={k++} mention={named} text={lm[1]} onOpen={opts.started!.open} />);
-      else if (path)
-        out.push(
-          <PathChip
-            key={k++}
-            path={path}
-            line={lineOf(lm[2])}
-            label={repeatsPath(lm[1], lm[2], path) ? lineLabel(path, lm[2]) : linkLabel(lm[1], labelOpts)}
-          />,
-        );
-      else if (app) {
-        // A cmux app link: a plain anchor, so the click takes the host's link path (opened in the app).
-        // One that names a chat or a place the page knows draws as its chip, with the author's label
-        // (chips/CmuxLinkChip.tsx), as a bare link does (review of #38166).
-        const label = linkLabel(lm[1], labelOpts);
-        const anchor = (
-          <a className="cv-link is-app" href={app}>
-            {label}
-          </a>
-        );
-        out.push(
-          cmuxLinkTarget(app) ? (
-            <CmuxLinkChip key={k++} href={app} label={label} fallback={anchor} />
-          ) : (
-            <Fragment key={k++}>{anchor}</Fragment>
-          ),
-        );
+  for (const node of nodes) {
+    const key = prefix ? `${prefix}.${k++}` : `${k++}`;
+    switch (node.type) {
+      case "text":
+        out.push(...proseText(node.text, `t${key}`, opts));
+        break;
+      case "code": {
+        const inner = keptCode(node.raw, opts);
+        const named = opts.started?.mentions.find((mention) => mention.text === inner);
+        // An annotation marker the agent put in code still reads as "Annotation N" (annotations/AnnotationRef.tsx).
+        const directive = !opts.insideLink ? DIRECTIVE_EXACT_RE.exec(inner) : null;
+        if (directive)
+          out.push(<AnnotationRef key={key} index={Number(directive[1])} id={directive[2] || undefined} />);
+        else if (named)
+          out.push(<StartedSessionChip key={key} mention={named} text={named.text} onOpen={opts.started!.open} />);
+        else {
+          const path = codePath(inner);
+          const code = (
+            <code key={key} className="cv-code">
+              <CodeBroken text={inner} />
+            </code>
+          );
+          // An agent link or a `HOST/NAME` (sessionRefs.ts): a link to the session when it is the
+          // reader's (Leo, 2026-11-03: "these links aren't clickable"); a name stays code until then.
+          const ref = path ? undefined : agentRef(inner);
+          // A provider's file id in code is still one nobody here can open (chips/paths.ts).
+          const foreign = path || ref ? undefined : foreignFileId(inner);
+          const relative = path || ref || foreign ? undefined : relativeCodePath(inner);
+          out.push(
+            // Inside a link's label a code span stays code: the link's chip is the only chip.
+            opts.insideLink ? (
+              code
+            ) : foreign ? (
+              <ForeignFileRef key={key} id={foreign} />
+            ) : ref ? (
+              <SessionRefCode key={key} text={inner} agentRef={ref} fallback={code} />
+            ) : path ? (
+              <PathChip key={key} path={path} line={lineOf(inner)} written={inner} label={lineLabel(path, inner)} />
+            ) : relative ? (
+              // A path from the session's folder (`outputs/lab/a.html`): its chip when the host finds it.
+              <SiblingFileChip key={key} name={relative} folders={SESSION_FOLDER} fallback={code} />
+            ) : isBareFileName(inner) ? (
+              // A file name with no folder: its chip when it is in a folder the reply names.
+              <SiblingFileChip key={key} name={inner} fallback={code} />
+            ) : (
+              code
+            ),
+          );
+        }
+        break;
       }
-      // A template (`${variant}.png`) names no file: its text.
-      else if (!href && isTemplatePath(lm[2])) out.push(<Fragment key={k++}>{linkLabel(lm[1], labelOpts)}</Fragment>);
-      else if (linkKind(lm[2]) === "file")
-        out.push(
-          <span key={k++} className="cv-link is-file">
-            {(opts.linkIcon ?? linkIcon)(lm[2])}
-            {linkLabel(lm[1], labelOpts)}
-          </span>,
-        );
-      else if (!href) out.push(<Fragment key={k++}>{linkLabel(lm[1], labelOpts)}</Fragment>);
-      else {
-        // A label that is the address itself draws as a bare address does (`owner/repo#12`).
-        const label = lm[1].trim() === lm[2] ? (githubRefLabel(href) ?? lm[1].trim()) : linkLabel(lm[1], labelOpts);
-        const chip = (
-          <UrlChip href={href} icon={linkKind(href) === "web" ? undefined : (opts.linkIcon ?? linkIcon)(href)}>
-            {label}
-          </UrlChip>
-        );
-        // cmux.com's agent link: the chat it names, with the author's label, once the page knows it.
-        out.push(
-          href.includes("/deeplink/") && cmuxLinkTarget(href) ? (
-            <CmuxLinkChip key={k++} href={href} label={label} fallback={chip} />
-          ) : (
-            <Fragment key={k++}>{chip}</Fragment>
-          ),
-        );
+      case "strong":
+        out.push(<strong key={key}>{renderInlineNodes(node.children, opts, key)}</strong>);
+        break;
+      case "del":
+        out.push(<del key={key}>{renderInlineNodes(node.children, opts, key)}</del>);
+        break;
+      case "em":
+        out.push(<em key={key}>{renderInlineNodes(node.children, opts, key)}</em>);
+        break;
+      case "image":
+        out.push(<InlineImage key={key} source={node.raw} opts={opts} />);
+        break;
+      case "link": {
+        const href = safeHref(node.href);
+        // A local path is a path chip; a link the pane will not open draws as its text; a web
+        // link is a chip with its site's mark (chips/LinkChips.tsx).
+        const path = linkPath(node.href);
+        const labelOpts = {
+          ...opts,
+          githubRepository: undefined,
+          linkGithubReferences: false,
+          started: undefined,
+          claims: undefined,
+        };
+        // A link to a session (`cmux://session/<id>`) the open chat started opens that chat.
+        const linked = /^[a-z][\w+.-]*:\/\/session\/([\w-]+)$/i.exec(node.href)?.[1];
+        const named = linked ? opts.started?.mentions.find((mention) => mention.sessionId === linked) : undefined;
+        const app = href ? undefined : appHref(node.href);
+        // An agent pointing at an open ask (`cmux://needs-you/<permissionId>`, needsYou/links.ts):
+        // a chip that opens the header's Needs you list on it, so the ask is never restated. With the
+        // list off (not installed from the App Store) it draws as its text, like a link the pane will not open.
+        const ask = href ? undefined : needsYouTarget(node.href);
+        if (ask && needsYouListOff()) out.push(<Fragment key={key}>{linkLabel(node.label, labelOpts)}</Fragment>);
+        else if (ask)
+          out.push(
+            <button key={key} type="button" className="cv-link is-needs-you" onClick={() => openNeedsYou(ask)}>
+              <NeedsYouMark size={12} />
+              {linkLabel(node.label, labelOpts)}
+            </button>,
+          );
+        else if (named)
+          out.push(<StartedSessionChip key={key} mention={named} text={node.label} onOpen={opts.started!.open} />);
+        else if (path)
+          out.push(
+            <PathChip
+              key={key}
+              path={path}
+              line={lineOf(node.href)}
+              label={
+                repeatsPath(node.label, node.href, path) ? lineLabel(path, node.href) : linkLabel(node.label, labelOpts)
+              }
+            />,
+          );
+        else if (app) {
+          // A cmux app link: a plain anchor, so the click takes the host's link path (opened in the app).
+          // One that names a chat or a place the page knows draws as its chip, with the author's label
+          // (chips/CmuxLinkChip.tsx), as a bare link does (review of #38166).
+          const label = linkLabel(node.label, labelOpts);
+          const anchor = (
+            <a className="cv-link is-app" href={app}>
+              {label}
+            </a>
+          );
+          out.push(
+            cmuxLinkTarget(app) ? (
+              <CmuxLinkChip key={key} href={app} label={label} fallback={anchor} />
+            ) : (
+              <Fragment key={key}>{anchor}</Fragment>
+            ),
+          );
+        }
+        // A template (`${variant}.png`) names no file: its text.
+        else if (!href && isTemplatePath(node.href))
+          out.push(<Fragment key={key}>{linkLabel(node.label, labelOpts)}</Fragment>);
+        else if (linkKind(node.href) === "file")
+          out.push(
+            <span key={key} className="cv-link is-file">
+              {(opts.linkIcon ?? linkIcon)(node.href)}
+              {linkLabel(node.label, labelOpts)}
+            </span>,
+          );
+        else if (!href) out.push(<Fragment key={key}>{linkLabel(node.label, labelOpts)}</Fragment>);
+        else {
+          // A label that is the address itself draws as a bare address does (`owner/repo#12`).
+          const label =
+            node.label.trim() === node.href
+              ? (githubRefLabel(href) ?? node.label.trim())
+              : linkLabel(node.label, labelOpts);
+          const chip = (
+            <UrlChip href={href} icon={linkKind(href) === "web" ? undefined : (opts.linkIcon ?? linkIcon)(href)}>
+              {label}
+            </UrlChip>
+          );
+          // cmux.com's agent link: the chat it names, with the author's label, once the page knows it.
+          out.push(
+            href.includes("/deeplink/") && cmuxLinkTarget(href) ? (
+              <CmuxLinkChip key={key} href={href} label={label} fallback={chip} />
+            ) : (
+              <Fragment key={key}>{chip}</Fragment>
+            ),
+          );
+        }
+        break;
       }
-    } else if (m[6]) out.push(<br key={k++} />);
-    else if (m[7]) out.push(<MathInline key={k++} tex={t.slice(2, -2).trim()} display />);
-    else if (m[8])
-      out.push(<MathInline key={k++} tex={t.startsWith("\\(") ? t.slice(2, -2).trim() : t.slice(1, -1)} />);
-    else if (m[9]) out.push(t.slice(1));
-    else if (m[10]) {
-      const id = t.slice(2, -1);
-      const number = opts.notes?.numbers.get(id);
-      if (!number || !opts.notes) out.push(t);
-      else {
-        const anchor = opts.notes.anchor(id);
-        out.push(
-          <sup key={k++} className="cv-fnref">
-            <button type="button" aria-describedby={anchor} onClick={() => scrollNote(document.getElementById(anchor))}>
-              {number}
-            </button>
-          </sup>,
-        );
+      case "br":
+        out.push(<br key={key} />);
+        break;
+      case "displayMath":
+        out.push(<MathInline key={key} tex={node.tex} display />);
+        break;
+      case "inlineMath":
+        out.push(<MathInline key={key} tex={node.tex} />);
+        break;
+      case "escape":
+        out.push(node.char);
+        break;
+      case "footnote": {
+        const number = opts.notes?.numbers.get(node.id);
+        if (!number || !opts.notes) out.push(node.raw);
+        else {
+          const anchor = opts.notes.anchor(node.id);
+          out.push(
+            <sup key={key} className="cv-fnref">
+              <button
+                type="button"
+                aria-describedby={anchor}
+                onClick={() => scrollNote(document.getElementById(anchor))}
+              >
+                {number}
+              </button>
+            </sup>,
+          );
+        }
+        break;
       }
     }
-    last = m.index! + t.length;
   }
-  if (last < text.length) out.push(...proseText(text.slice(last), `t${k++}`, opts));
   return out;
 }
 
