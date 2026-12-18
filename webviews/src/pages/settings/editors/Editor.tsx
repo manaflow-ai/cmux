@@ -31,6 +31,8 @@ import { CloudGitHubAuthModeEditor, CloudGitHubLoginEditor } from "../components
 import { CLOUD_GITHUB_AUTH_MODE_KEY, CLOUD_USE_MY_GITHUB_LOGIN_KEY } from "../components/cloudGitHubSync";
 import { WebKitSitesEditor, WEBKIT_SITES_KEY } from "./WebKitSitesEditor";
 import { InterfaceThemeEditor, ThemeFileButtonEditor, TransparencyThumbsEditor } from "./Phase1Editors";
+import { SegmentedChoiceEditor } from "./SegmentedChoiceEditor";
+import { isSegmentedChoiceKey } from "./segmentedChoiceKeys";
 import type { EditorProps } from "./types";
 import { ACCENT_KEY, LIQUID_GLASS_KEY, MODE_KEY } from "./editorFaceKind";
 
@@ -50,8 +52,8 @@ export function Editor(props: EditorProps): ReactNode {
       if (row.key === MODE_KEY) return <InterfaceThemeEditor {...props} />;
       if (row.key === DEFAULT_MACHINE_SIZE_KEY) return <DefaultMachineSizeEditor {...props} />;
       if (row.key === CLOUD_GITHUB_AUTH_MODE_KEY) return <CloudGitHubAuthModeEditor {...props} />;
-      // Every choice is a menu (Lucas 2026-11-12, after segments read as "containers inside
-      // containers" in the cards): one control shape for every row, as Aside's settings draw it.
+      if (isSegmentedChoiceKey(row.key)) return <SegmentedChoiceEditor {...props} />;
+      // Every other choice stays a menu: one control shape for long or open-ended choice lists.
       return <MenuEditor {...props} />;
     case "choice_or_number":
       return <ChoiceOrNumberEditor {...props} />;
