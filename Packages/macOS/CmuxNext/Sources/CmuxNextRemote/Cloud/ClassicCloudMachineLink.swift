@@ -49,8 +49,11 @@ public actor ClassicCloudMachineLink {
     private var startup: Task<String, any Error>?
     private var startupGeneration: Int?
 
-    public init(machineID: String, binary: URL, paths: CloudPaths,
-                environment: [String: String] = ProcessInfo.processInfo.environment) {
+    public init(machineID: String, binary: URL, paths: CloudPaths) {
+        self.init(machineID: machineID, binary: binary, paths: paths, environment: ProcessInfo.processInfo.environment)
+    }
+
+    init(machineID: String, binary: URL, paths: CloudPaths, environment: [String: String]) {
         self.machineID = machineID
         self.binary = binary
         self.paths = paths
