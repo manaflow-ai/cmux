@@ -1,10 +1,11 @@
 // "Annotation N" in a reply: the agent's `:cmux-annotation{index="N" id="ID"}` for an annotation the
 // person sent (annotationModel.ts). Hovering it shows the selected text and the comment; a click goes
 // to the text when the transcript still draws it, else opens the card.
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { useT } from "../i18n";
 import { markAnnotationAnswered, sentAnnotation, useSentAnnotationsVersion } from "./annotationModel";
+import { ReplyNumbers } from "./ReplyAnnotations";
 import { AnnotationList } from "./AnnotationChip";
 import { useKeptHover } from "./useKeptHover";
 import { revealAnnotation } from "./annotationActions";
@@ -19,14 +20,16 @@ export function AnnotationRef({ index, id }: { index: number; id?: string }) {
   useEffect(() => {
     if (annotation) markAnnotationAnswered(index, id);
   }, [annotation, id, index]);
-  const label = t("annotation.label", { number: index });
+  const numbers = useContext(ReplyNumbers);
+  const number = id ? (numbers?.get(id) ?? index) : index;
+  const label = t("annotation.label", { number });
   return (
     <>
       <Button
         bare
         ref={setAnchor}
         className="cv-annotation-ref"
-        aria-label={annotation ? t("annotation.refLabel", { number: index, text: annotation.text }) : label}
+        aria-label={annotation ? t("annotation.refLabel", { number, text: annotation.text }) : label}
         onPointerEnter={annotation ? show : undefined}
         onPointerLeave={annotation ? hideSoon : undefined}
         onClick={() => {
@@ -41,7 +44,7 @@ export function AnnotationRef({ index, id }: { index: number; id?: string }) {
           anchor={anchor}
           cardRef={card}
           annotations={[annotation]}
-          start={index}
+          start={number}
           below
           editable={false}
           onEnter={show}
