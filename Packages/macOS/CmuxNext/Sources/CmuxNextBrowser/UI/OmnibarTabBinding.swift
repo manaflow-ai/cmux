@@ -82,6 +82,8 @@ public final class OmnibarTabBinding {
             tab.delegate?.browserTab(tab, didRequest: .openURL(url, Self.newTabDisposition(disposition)))
         case .didOpenInBackground(let url):
             tab.delegate?.browserTab(tab, didRequest: .openURL(url, .backgroundTab))
+        case .didEndEditing(.cmuxLink(let text, let background)):
+            addressBar.suggestionEngine.openCmuxLink(text, background)
         case .didEndEditing(.switchToTab(let key)):
             addressBar.suggestionEngine.revealTab(key)
         case .didEndEditing(.keyword(let extensionID, let text, let disposition)):

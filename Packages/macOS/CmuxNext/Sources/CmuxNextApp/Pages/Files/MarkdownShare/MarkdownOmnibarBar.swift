@@ -115,6 +115,10 @@ final class MarkdownOmnibarBar: NSView {
             toolbar.addressBar.showPageURL(); actions.returnFocus()
             actions.open(url, disposition)
         case .didOpenInBackground(let url): actions.open(url, .newBackgroundTab)
+        case .didEndEditing(.cmuxLink(let text, let background)):
+            toolbar.addressBar.showPageURL()
+            actions.returnFocus()
+            toolbar.addressBar.suggestionEngine.openCmuxLink(text, background)
         case .didEndEditing(.cancel), .didEndEditing(.keyword), .didEndEditing(.switchToTab):
             toolbar.addressBar.showPageURL()
             actions.returnFocus()

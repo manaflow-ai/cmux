@@ -14,7 +14,7 @@ import {
   type OmnibarRow,
 } from "../omnibar";
 import { activityTime, listed, normalizedSessionEntry, sessionMark, type AcpmuxSessionEntry } from "../sessionList";
-import { classifyNewTabInput, TERMINAL_PREFIX, type NewTabIntent } from "../newTabIntent";
+import { classifyNewTabInput, containsCmuxLink, isCmuxLink, TERMINAL_PREFIX, type NewTabIntent } from "../newTabIntent";
 import { resumeReference } from "../resumeCommand";
 import { commandLikeness, isMultiline } from "./commandIntent";
 import { type Translate, translate } from "../i18n";
@@ -163,6 +163,7 @@ export function screenRows(
     order?: SuggestionOrder;
   } & ScreenAgentSources,
 ): ScreenRow[] {
+  if (isCmuxLink(text)) return [{ type: "open", url: text.trim(), text: text.trim() }];
   return withProfileRows(navigationRows(text, context), text, context);
 }
 
@@ -296,7 +297,9 @@ function typedRows(
     ),
   ].slice(0, MAX_ACTION_ROWS);
   const search: ScreenRow[] =
-    intent.kind === "url" && intent.url.startsWith("file:") ? [] : [{ type: "search", text: query }];
+    containsCmuxLink(query) || (intent.kind === "url" && intent.url.startsWith("file:"))
+      ? []
+      : [{ type: "search", text: query }];
   const open: ScreenRow[] = intent.kind === "url" ? [{ type: "open", url: intent.url, text: query }] : [];
   const completed = completions(query, context.omnibar);
   const found = suggestions([...open, ...completed, ...matches(query, context.omnibar)], context.omnibar);
@@ -481,6 +484,7 @@ export function inlineCompletion(text: string, rows: readonly ScreenRow[]): stri
 /// Whether Return on `text` with no row is an address (never a prompt). A `/name` naming one of
 /// the agent's `commands` is a prompt (newTabIntent.ts `commands`).
 export function isAddress(text: string, home?: string, commands?: ReadonlySet<string>): boolean {
+  if (isCmuxLink(text)) return true;
   return classifyNewTabInput(text, { ...(home ? { home } : {}), ...(commands ? { commands } : {}) }).kind === "url";
 }
 

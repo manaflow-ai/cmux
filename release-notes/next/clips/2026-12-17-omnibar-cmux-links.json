@@ -1,0 +1,16 @@
+{
+  "caption": "Paste a tab link in the address bar to jump back to its workspace.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "Destination workspace", "rpc": {"method": "action.run", "params": {"action": "newBrowserWorkspace", "focus": true}}, "wait": 4},
+    {"title": "Example Domain", "rpc": {"method": "debug.omnibar_type", "params": {"text": "https://example.com/", "commit": true}}, "wait": 4},
+    {"title": "Copy Tab Link", "rpc": {"method": "action.run", "params": {"action": "palette.copySurfaceLink", "focus": true}}, "wait": 0.7},
+    {"title": "Another workspace", "rpc": {"method": "action.run", "params": {"action": "newBrowserWorkspace", "focus": true}}, "wait": 4},
+    {"title": "Focus the address bar", "rpc": {"method": "debug.key", "params": {"key": "l", "modifiers": ["command"]}}, "wait": 0.7, "clip": true},
+    {"title": "Preview the tab", "rpc": {"method": "debug.key", "params": {"key": "v", "modifiers": ["command"]}}, "wait": 2, "clip": true},
+    {"title": "Return to Example Domain", "rpc": {"method": "debug.key", "params": {"key": "return"}}, "wait": 2, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0, 0, 1, 0.55]
+}

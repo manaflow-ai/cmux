@@ -38,6 +38,18 @@ import Testing
         }
     }
 
+    @Test func localLinksNavigateBeforeChatOrSearch() {
+        let link = "cmux-nightly://tab/tab_0123456789abcdef0123456789abcdef"
+        #expect(NewTabSubmit.routesAppLink("  \(link) ", kind: .agent, search: false))
+        #expect(NewTabSubmit.routesAppLink(link, kind: .browser, search: false))
+        #expect(NewTabSubmit.routesAppLink("cmux://tab/%", kind: .agent, search: false))
+        #expect(NewTabSubmit.routesAppLink("explain \(link)", kind: .agent, search: true))
+        #expect(!NewTabSubmit.routesAppLink("explain \(link)", kind: .agent, search: false))
+        #expect(!NewTabSubmit.routesAppLink(link, kind: .terminal, search: false))
+        #expect(!NewTabSubmit.routesAppLink("!echo \(link)", kind: .browser, search: true))
+        #expect(!NewTabSubmit.routesAppLink("\(link)?x=cmux-vnc://pair", kind: .browser, search: false))
+    }
+
     @Test func goLinksOpenOverHTTP() {
         #expect(NewTabIntent.classify("go/gday", home: nil) == .url("http://go/gday"))
         #expect(NewTabIntent.classify("go", home: nil) == .prompt("go"))

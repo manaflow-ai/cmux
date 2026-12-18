@@ -101,7 +101,7 @@ struct DeepLinkNavigator {
 
     /// The tab the pane shows: its controller's selection when a window
     /// shows it, else the daemon's default tab.
-    private func selectedTab(of pane: PaneModel) -> String? {
+    func selectedTab(of pane: PaneModel) -> String? {
         if let selected = services.paneController(for: pane)?.stripModel.selectedID { return selected.rawValue }
         guard !pane.tabs.isEmpty else { return nil }
         return pane.tabs[min(max(pane.defaultTabIndex, 0), pane.tabs.count - 1)].id

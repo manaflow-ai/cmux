@@ -134,8 +134,7 @@ final class SuggestionRowView: NSView {
     /// "weird stuff in omnibar").
     static func shownDetail(_ suggestion: BrowserSuggestion) -> String {
         switch suggestion.kind {
-        case .search: return suggestion.isWhatYouTyped ? suggestion.detail : ""
-        case .navigate: return ""
+        case .search, .navigate: return suggestion.isWhatYouTyped ? suggestion.detail : ""
         case .history, .bookmark, .switchToTab:
             // A page with no title shows its address as the title, the host first: no second host after it.
             let host = BrowserURLDisplay.restingText(for: suggestion.url)

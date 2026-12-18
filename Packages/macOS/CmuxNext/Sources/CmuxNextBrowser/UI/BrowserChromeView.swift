@@ -392,7 +392,7 @@ public final class BrowserChromeView: NSView {
         if let onOmnibarEvent { return onOmnibarEvent(event) }
         switch event {
         case .didEndEditing(.commit), .didEndEditing(.open), .didEndEditing(.cancel), .didEndEditing(.keyword): returnFocusToPage()
-        case .didBeginEditing, .didEndEditing(.blur), .didEndEditing(.switchToTab), .didOpenInBackground, .didEnterKeywordInBackground: break
+        case .didBeginEditing, .didEndEditing(.blur), .didEndEditing(.switchToTab), .didEndEditing(.cmuxLink), .didOpenInBackground, .didEnterKeywordInBackground: break
         }
     }
 

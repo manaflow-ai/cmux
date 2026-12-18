@@ -477,6 +477,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextMallocZone",
                 "CmuxNextMobile",
                 "CmuxNextMobileHost",
+                "CmuxNextNewTab",
                 "CmuxNextNotifications",
                 "CmuxNextNowPlaying",
                 "CmuxNextOnboarding",
@@ -2916,6 +2917,17 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextWakeups",
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
+        .target(
+            name: "CmuxNextNewTab",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
+                "CmuxNextAgentPane",
+                "CmuxNextBrowser",
+                "CmuxNextDaemonService",
+                "CmuxNextMacScreen",
             ],
             swiftSettings: uiSwiftSettings
         ),
