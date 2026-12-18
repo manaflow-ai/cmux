@@ -35,7 +35,7 @@ final class ClassicCloudMachineSession {
         self.deviceName = deviceName
         daemon = DaemonService(machineID: vm.id, echoesPlacementShift: true, mainWork: mainWork)
         emptyWorkspaces = EmptyWorkspaceRepair(daemon: daemon)
-        link = ClassicCloudMachineLink(machineID: vm.id, binary: binary, paths: paths)
+        link = ClassicCloudMachineLink.make(machineID: vm.id, binary: binary, pathsRoot: paths.root)
     }
 
     func update(_ vm: CloudClassicVMs.VM) { name = vm.name }
