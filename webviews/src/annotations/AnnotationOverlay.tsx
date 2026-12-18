@@ -32,6 +32,13 @@ const EDITOR_MAX_LINES = 4;
 const EDITOR_FOOTER = 36;
 /** The comment's files: a 28 px row of chips, 8 under it (36), between the text and the buttons. */
 const EDITOR_FILES = 36;
+/** What was refused, under the chips: wrapped words, 16 px a line, at most 4 lines, 8 under (the editor's
+ *  inner width fits about 40 caption characters a line). */
+const EDITOR_NOTE_LINE = 16;
+const EDITOR_NOTE_CHARS = 40;
+const EDITOR_NOTE_MAX_LINES = 4;
+const noteHeight = (note: string) =>
+  Math.min(EDITOR_NOTE_MAX_LINES, Math.max(1, Math.ceil(note.length / EDITOR_NOTE_CHARS))) * EDITOR_NOTE_LINE + 8;
 const GAP = 8;
 /** The toolbar's height and ring with room to spare: less room than this above the words puts it under them. */
 const TOOLBAR_ROOM = 36;
@@ -48,7 +55,14 @@ export type OverlayAnnotation = {
   attachments?: readonly OverlayAttachment[];
 };
 /** A file on a comment: an image's bytes for its thumbnail. */
-export type OverlayAttachment = { id: string; name: string; kind: string; mimeType: string; data?: string };
+export type OverlayAttachment = {
+  id: string;
+  name: string;
+  kind: string;
+  mimeType: string;
+  data?: string;
+  poster?: string;
+};
 /** The annotation whose editor is open: `create` just made it (Escape deletes it), `edit` reopened it. */
 export type OverlayEditing = { id: string; mode: "create" | "edit" };
 export type OverlayDraft<A extends OverlayAnnotation> = {
@@ -795,7 +809,8 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
       mounted.current = false;
     };
   }, []);
-  const filesRow = files.length > 0 || reading > 0 || note !== undefined ? EDITOR_FILES : 0;
+  const chipsRow = files.length > 0 || reading > 0 ? EDITOR_FILES : 0;
+  const filesRow = chipsRow + (note ? noteHeight(note) : 0);
   const footer = (mode === "edit" ? EDITOR_FOOTER : 0) + filesRow;
   const height = EDITOR_COLLAPSED + (Math.min(lines, EDITOR_MAX_LINES) - 1) * EDITOR_LINE + footer;
   // Files picked, pasted or dropped on the editor go on this comment, never the composer's prompt.
@@ -1097,6 +1112,8 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
           files={files}
           reading={reading}
           note={note}
+          noteHeight={note ? noteHeight(note) : 0}
+          chips={chipsRow > 0}
           remove={(id) => store.detach?.(annotation.id, id)}
           removeLabel={labels.removeAttachment}
         />
@@ -1171,27 +1188,47 @@ const AttachmentRow = memo(function AttachmentRow({
   files,
   reading,
   note,
+  noteHeight,
+  chips,
   remove,
   removeLabel,
 }: {
   files: readonly OverlayAttachment[];
   reading: number;
   note?: string;
+  noteHeight: number;
+  chips: boolean;
   remove: (id: string) => void;
   removeLabel?: (name: string) => string;
 }) {
   const removeRef = useRef(remove);
   removeRef.current = remove;
   return (
-    <div className="cv-annotation-editor__files">
-      {files.slice(0, MAX_ANNOTATION_ATTACHMENTS).map((file) => (
-        <AttachmentChip key={file.id} file={file} removeLabel={removeLabel} remove={() => removeRef.current(file.id)} />
-      ))}
-      {Array.from({ length: Math.min(reading, MAX_ANNOTATION_ATTACHMENTS) }, (_, index) => (
-        <span key={`reading-${index}`} className="cv-annotation-editor__file" data-reading="" aria-busy="true" />
-      ))}
-      {note ? <span className="cv-annotation-editor__file-note">{note}</span> : null}
-    </div>
+    <>
+      {chips ? (
+        <div className="cv-annotation-editor__files">
+          {files.slice(0, MAX_ANNOTATION_ATTACHMENTS).map((file) => (
+            <AttachmentChip
+              key={file.id}
+              file={file}
+              removeLabel={removeLabel}
+              remove={() => removeRef.current(file.id)}
+            />
+          ))}
+          {Array.from({ length: Math.min(reading, MAX_ANNOTATION_ATTACHMENTS) }, (_, index) => (
+            <span key={`reading-${index}`} className="cv-annotation-editor__file" data-reading="" aria-busy="true" />
+          ))}
+        </div>
+      ) : null}
+      {note ? (
+        // Wrapped, never clipped at the editor's edge; the whole text is its tooltip past the line cap.
+        <Tooltip label={note}>
+          <div className="cv-annotation-editor__file-note" style={{ height: noteHeight }}>
+            {note}
+          </div>
+        </Tooltip>
+      ) : null}
+    </>
   );
 });
 
@@ -1206,8 +1243,13 @@ function AttachmentChip({
 }) {
   // The thumbnail's URL is made once per file, not per draw.
   const thumb = useMemo(
-    () => (file.kind === "image" && file.data ? `data:${file.mimeType};base64,${file.data}` : undefined),
-    [file.kind, file.mimeType, file.data],
+    () =>
+      file.kind === "image" && file.data
+        ? `data:${file.mimeType};base64,${file.data}`
+        : file.kind === "link"
+          ? file.poster
+          : undefined,
+    [file.kind, file.mimeType, file.data, file.poster],
   );
   return (
     <span className="cv-annotation-editor__file">
