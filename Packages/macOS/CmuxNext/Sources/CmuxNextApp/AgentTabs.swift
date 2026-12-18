@@ -613,6 +613,7 @@ final class AgentTabStore {
         )
         let revealTurn = pendingTurns.removeValue(forKey: tabKey)
         model.pendingRevealTurn = revealTurn ?? seed?.revealTurn
+        if let opened = AgentPaneShownSubagent(reveal: model.pendingRevealTurn, session: model.sessionId) { model.shownSubagent = opened }
         model.pendingWake = wakeStates.removeValue(forKey: tabKey)
         relaunchWake.hand(tabKey.relaunchKeyCandidates, to: model)
         model.onCloudRepositoryLocal = cloudRepositoryLocal

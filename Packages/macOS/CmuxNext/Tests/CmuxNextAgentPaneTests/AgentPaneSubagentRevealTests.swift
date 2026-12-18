@@ -87,7 +87,7 @@ struct AgentPaneSubagentRevealTests {
         #expect(script.contains("__cmuxPendingRevealTurn"))
         #expect(script.contains("subagent:agent-early"))
         #expect(script.contains(session))
-        #expect(script.contains(", 2)"))
+        #expect(script.contains(", 2, \"\(session)\")"))
     }
 
     /// On the shared page host, `AgentPageEvent.revealTurn` carries tone and session for subagent
@@ -119,5 +119,61 @@ struct AgentPaneSubagentRevealTests {
 
         model.shownSubagent = nil
         #expect(!AgentPanePageHost.currentEvents(view).contains { $0.kind == "revealTurn" })
+
+        // Cold open before handshake completes: pendingRevealTurn still replays on startHostEvents.
+        model.pendingRevealTurn = "subagent:cmux:background-tasks"
+        let pendingReplayed = try #require(AgentPanePageHost.currentEvents(view).first { $0.kind == "revealTurn" })
+        #expect(pendingReplayed.value["turn"] == .string("subagent:cmux:background-tasks"))
+        #expect(pendingReplayed.value["session"] == .string(session))
+    }
+
+    /// A live `revealTurn` must thaw a frozen page before delivering and, if the page-host event stream
+    /// has overflowed under load, fall back to direct script evaluation plus `pendingRevealTurn` so
+    /// neither the live page nor a reconnect handshake drops back onto the parent chat.
+    @Test func revealTurnThawsFrozenPageAndFallsBackOnPageEventOverflow() async throws {
+        let session = "s-overflow-\(UUID().uuidString.prefix(8))"
+        let model = AgentPaneModel(host: MockHost(), sessionId: session)
+        let file = try #require(AgentPageTestRoot.page)
+        let view = try #require(AgentPaneView(model: model, source: .bundled(file), pageHost: true, chromium: nil))
+        defer { view.close() }
+        var thawed = 0
+        model.transport.beforePageWork = { thawed += 1 }
+        var scripts: [String] = []
+        view.evaluateScript = { scripts.append($0) }
+
+        _ = await model.respond(to: AgentPaneRequest(body: ["method": "ready", "params": [:]]))
+        #expect(model.hasHandshake)
+
+        // Saturate the unsubscribed event buffer so publish() overflows.
+        let events = try #require(view.pageEvents)
+        for _ in 0...AgentPageProvider.maximumBufferedEvents {
+            _ = events.publish(.command("noop"))
+        }
+
+        view.revealTurn("subagent:cmux:background-tasks")
+        #expect(thawed == 1)
+        #expect(model.shownSubagent == AgentPaneShownSubagent(subagent: "cmux:background-tasks", session: session))
+        #expect(model.pendingRevealTurn == "subagent:cmux:background-tasks")
+        let fallback = try #require(scripts.last)
+        #expect(fallback.contains("subagent:cmux:background-tasks"))
+        #expect(fallback.contains(session))
+    }
+
+    /// Releasing a Background tasks or subagent pane under load when `pane.wakeState` returns nil
+    /// or empty must still preserve `subagentPane` from `model.shownSubagent`.
+    @Test func wakeStatePreservingSubagentRetainsShownSubagentWhenWakeIsNilOrEmpty() {
+        let session = "s-hib-\(UUID().uuidString.prefix(8))"
+        let model = AgentPaneModel(host: MockHost(), sessionId: session)
+        model.shownSubagent = AgentPaneShownSubagent(subagent: "cmux:background-tasks", session: session)
+
+        let fromNil = AgentPaneWakeState.preservingSubagent(nil, from: model)
+        #expect(fromNil?.subagentPane == "cmux:background-tasks")
+
+        let fromPlace = AgentPaneWakeState.preservingSubagent(AgentPaneWakeState(atLatest: true), from: model)
+        #expect(fromPlace?.subagentPane == "cmux:background-tasks")
+        #expect(fromPlace?.atLatest == true)
+
+        model.shownSubagent = nil
+        #expect(AgentPaneWakeState.preservingSubagent(nil, from: model) == nil)
     }
 }
