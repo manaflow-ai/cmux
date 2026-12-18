@@ -1,40 +1,43 @@
 /* Gallery-only comparison layout for inline file-type language icon variants. */
 .fki-stage {
+  --fki-wall-bg: #0d1322; /* colour-allow: gallery wallpaper backdrop */
+  --fki-wall-grad: radial-gradient(circle at 16% 20%, rgba(234, 100, 54, 0.34), transparent 44%),
+    radial-gradient(circle at 82% 24%, rgba(75, 150, 232, 0.38), transparent 46%),
+    radial-gradient(circle at 52% 86%, rgba(168, 85, 247, 0.3), transparent 50%),
+    linear-gradient(135deg, #101728 0%, #1b243b 48%, #14192b 100%); /* colour-allow: gallery wallpaper backdrop */
+  --fki-card-frost: rgba(18, 22, 34, 0.64); /* colour-allow: gallery frosted preview card */
+  --fki-card-rim: rgba(255, 255, 255, 0.14); /* colour-allow: gallery frosted preview rim */
+  --fki-card-shadow: 0 10px 30px rgba(0, 0, 0, 0.24); /* colour-allow: gallery frosted preview shadow */
   position: relative;
-  padding: 20px;
+  padding: var(--ds-space-fixed-4);
   color: var(--cv-text);
   font-size: var(--text-body, 14px);
   line-height: 1.5;
   overflow: hidden;
 }
 
-.fki-stage.is-glass {
-  padding: 24px;
-  border-radius: 14px;
-  background: #0d1322;
+:root[data-theme="light"] .fki-stage {
+  --fki-wall-bg: #dce7f5; /* colour-allow: light gallery wallpaper backdrop */
+  --fki-wall-grad: radial-gradient(circle at 18% 22%, rgba(244, 152, 114, 0.42), transparent 46%),
+    radial-gradient(circle at 80% 20%, rgba(112, 178, 248, 0.46), transparent 48%),
+    radial-gradient(circle at 54% 84%, rgba(186, 154, 248, 0.38), transparent 52%),
+    linear-gradient(135deg, #eef4fc 0%, #dce6f7 50%, #e7e1f7 100%); /* colour-allow: light gallery wallpaper backdrop */
+  --fki-card-frost: rgba(255, 255, 255, 0.68); /* colour-allow: light gallery frosted preview card */
+  --fki-card-rim: rgba(255, 255, 255, 0.72); /* colour-allow: light gallery frosted preview rim */
+  --fki-card-shadow: 0 10px 28px rgba(15, 23, 42, 0.1); /* colour-allow: light gallery frosted preview shadow */
+}
+
+.fki-stage.is-wallpaper {
+  padding: var(--ds-space-fixed-6);
+  border-radius: 12px;
+  background: var(--fki-wall-bg);
 }
 
 .fki-wallpaper {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background:
-    radial-gradient(circle at 16% 20%, rgba(234, 100, 54, 0.34), transparent 44%),
-    radial-gradient(circle at 82% 24%, rgba(75, 150, 232, 0.38), transparent 46%),
-    radial-gradient(circle at 52% 86%, rgba(168, 85, 247, 0.3), transparent 50%),
-    linear-gradient(135deg, #101728 0%, #1b243b 48%, #14192b 100%);
-}
-
-:root[data-theme="light"] .fki-stage.is-glass {
-  background: #dce7f5;
-}
-
-:root[data-theme="light"] .fki-wallpaper {
-  background:
-    radial-gradient(circle at 18% 22%, rgba(244, 152, 114, 0.42), transparent 46%),
-    radial-gradient(circle at 80% 20%, rgba(112, 178, 248, 0.46), transparent 48%),
-    radial-gradient(circle at 54% 84%, rgba(186, 154, 248, 0.38), transparent 52%),
-    linear-gradient(135deg, #eef4fc 0%, #dce6f7 50%, #e7e1f7 100%);
+  background: var(--fki-wall-grad);
 }
 
 .fki-sheet {
@@ -45,7 +48,7 @@
 .fki-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
+  gap: var(--ds-space-fixed-4);
   align-items: stretch;
 }
 
@@ -62,32 +65,26 @@
 .fki-card {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 16px 18px;
+  gap: var(--ds-space-fixed-3);
+  padding: var(--ds-space-fixed-4);
   border-radius: 12px;
   background: color-mix(in srgb, var(--cv-text) 3.5%, transparent);
   border: 1px solid color-mix(in srgb, var(--cv-text) 10%, transparent);
 }
 
-.fki-sheet.is-glass .fki-card {
-  background: rgba(18, 22, 34, 0.64);
+.fki-sheet.is-wallpaper .fki-card {
+  background: var(--fki-card-frost);
   backdrop-filter: blur(22px) saturate(145%);
   -webkit-backdrop-filter: blur(22px) saturate(145%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.24);
-}
-
-:root[data-theme="light"] .fki-sheet.is-glass .fki-card {
-  background: rgba(255, 255, 255, 0.68);
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.1);
+  border: 1px solid var(--fki-card-rim);
+  box-shadow: var(--fki-card-shadow);
 }
 
 .fki-card__header {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding-bottom: 10px;
+  gap: var(--ds-space-fixed-1);
+  padding-bottom: var(--ds-space-fixed-3);
   border-bottom: 1px solid color-mix(in srgb, var(--cv-text) 9%, transparent);
 }
 
@@ -117,7 +114,7 @@
 .fki-card__prose {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--ds-space-fixed-3);
   font-size: 14px;
   line-height: 1.55;
   color: var(--cv-text);
@@ -129,11 +126,11 @@
 
 .fki-specimen {
   margin-top: auto;
-  padding-top: 12px;
+  padding-top: var(--ds-space-fixed-3);
   border-top: 1px solid color-mix(in srgb, var(--cv-text) 9%, transparent);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
 }
 
 .fki-specimen__label {
@@ -147,7 +144,7 @@
 .fki-specimen__grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 12px;
+  gap: var(--ds-space-fixed-2) var(--ds-space-fixed-3);
   font-size: 13px;
   line-height: 1.45;
 }

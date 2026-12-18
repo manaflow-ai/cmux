@@ -99,9 +99,9 @@ export function FileKindIconsPreview({ mode = "side-by-side" }: { mode?: FileKin
   const shown = single ? VARIANTS.filter((item) => item.arm === mode) : VARIANTS;
 
   return (
-    <div className={`fki-stage${glass ? " is-glass" : ""}${single ? " is-single" : ""}`}>
+    <div className={`fki-stage${glass ? " is-wallpaper" : ""}${single ? " is-single" : ""}`}>
       {glass ? <div className="fki-wallpaper" aria-hidden="true" /> : null}
-      <div className={`fki-sheet${glass ? " is-glass" : ""}`}>
+      <div className={`fki-sheet${glass ? " is-wallpaper" : ""}`}>
         <div className={`fki-grid${single ? " is-single" : ""}`}>
           {shown.map((spec) => (
             <VariantCard key={spec.arm} spec={spec} />
