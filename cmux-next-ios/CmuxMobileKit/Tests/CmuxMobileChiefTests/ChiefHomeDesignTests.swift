@@ -35,9 +35,10 @@ import SwiftUI
         var reads = 0
         let rows = await cold.refreshedSummaryOptions(clock: ImmediateClock()) {
             reads += 1
-            return reads == 1 ? cold : ready
+            // The daemon waits ten seconds before retrying a transient failure.
+            return reads <= 3 ? cold : ready
         }
-        #expect(reads == 2)
+        #expect(reads == 4)
         #expect(rows == ready.offered.compactors)
         var changed = ready
         changed.choice.compactorModel = "direct:morph-ultra/morph-kimik31"
@@ -54,7 +55,7 @@ import SwiftUI
             return cold
         }
         #expect(empty == nil)
-        #expect(reads == 3)
+        #expect(reads == 4)
     }
 
     @Test func memoryChoiceAndResetLeaveTheTurnModelAlone() throws {
