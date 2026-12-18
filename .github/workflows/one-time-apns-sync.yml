@@ -93,10 +93,18 @@ jobs:
           const apiEnvs = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')).envs ?? []
           const dotenv = fs.readFileSync(process.argv[3], 'utf8')
           const pulled = {}
-          for (const line of dotenv.split(/\r?\n/)) {
+          const lines = dotenv.split(/\r?\n/)
+          for (let index = 0; index < lines.length; index += 1) {
+            let line = lines[index]
             const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/)
             if (!match) continue
             let value = match[2]
+            if (value.startsWith('"') && !value.endsWith('"')) {
+              while (++index < lines.length) {
+                value += `\n${lines[index]}`
+                if (lines[index].endsWith('"')) break
+              }
+            }
             if (value.startsWith('"') && value.endsWith('"')) {
               try { value = JSON.parse(value) } catch { value = value.slice(1, -1) }
             } else if (value.startsWith("'") && value.endsWith("'")) {
