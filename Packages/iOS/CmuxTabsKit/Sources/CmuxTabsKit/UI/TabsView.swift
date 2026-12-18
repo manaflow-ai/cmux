@@ -310,10 +310,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     takeOverviewRequest(request)
                 }
                 .background {
-                    // A host bar's Back and Tabs fade with the kit's top row, on its animation.
+                    // A host bar's Back and Tabs fade with the kit's top row, on its animation, and take
+                    // the strip's light or dark over the page (on iPhone too: a dark terminal theme in
+                    // light mode drew pale Back and Tabs beside the strip's dark capsule).
                     if theme.metrics.hostBar, theme.metrics.barEdge == .top {
                         HostNavigationBarAlpha(alpha: chrome.editing ? 0 : chrome.drawerChrome,
-                                               scheme: UIDevice.current.userInterfaceIdiom == .pad && !overviewVisible ? bandScheme : nil)
+                                               scheme: overviewVisible ? nil : bandScheme)
                     }
                 }
 
