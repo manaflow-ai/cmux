@@ -29,46 +29,18 @@
         "ja": {"stringUnit": {"state": "translated", "value": "診断情報を共有"}}
       }
     },
-    "onboarding.diagnostics.switch.detail": {
+    "onboarding.diagnostics.note": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Usage, performance, crash and connection reports"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Nutzungs-, Leistungs-, Absturz- und Verbindungsberichte"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Rapports d’utilisation, de performance, de plantage et de connexion"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تقارير الاستخدام والأداء والأعطال والاتصال"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Informes de uso, rendimiento, fallos y conexión"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "使用情況、效能、當機與連線報告"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "使用情况、性能、崩溃和连接报告"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "사용, 성능, 충돌 및 연결 보고서"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "使用状況、パフォーマンス、クラッシュ、接続のレポート"}}
-      }
-    },
-    "onboarding.diagnostics.footer": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Your IP address may be used to estimate your approximate location. You can change this anytime in Settings."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Deine IP-Adresse kann genutzt werden, um deinen ungefähren Standort zu schätzen. Du kannst das jederzeit in den Einstellungen ändern."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Votre adresse IP peut servir à estimer votre position approximative. Vous pouvez modifier ce choix à tout moment dans les Réglages."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "قد يُستخدم عنوان IP الخاص بك لتقدير موقعك التقريبي. يمكنك تغيير ذلك في أي وقت من الإعدادات."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Tu dirección IP puede usarse para estimar tu ubicación aproximada. Puedes cambiarlo en cualquier momento en Ajustes."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的 IP 位址可能會用於推估你的大概位置。你可以隨時在「設定」中更改。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的 IP 地址可能会用于估算你的大致位置。你可以随时在“设置”中更改。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "IP 주소가 대략적인 위치를 추정하는 데 사용될 수 있습니다. 언제든지 설정에서 변경할 수 있습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "IP アドレスがおおよその位置の推定に使われる場合があります。この設定はいつでも「設定」で変更できます。"}}
-      }
-    },
-    "onboarding.diagnostics.policy": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Privacy Policy"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Datenschutzrichtlinie"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Politique de confidentialité"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "سياسة الخصوصية"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Política de privacidad"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "隱私權政策"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "隐私政策"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "개인정보 처리방침"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "プライバシーポリシー"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Crash, performance, usage and connection reports, with approximate location from your IP address. Change this anytime in Settings. [Privacy Policy](https://cmux.com/privacy-policy)"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Absturz-, Leistungs-, Nutzungs- und Verbindungsberichte, mit ungefährem Standort anhand deiner IP-Adresse. Du kannst das jederzeit in den Einstellungen ändern. [Datenschutzrichtlinie](https://cmux.com/privacy-policy)"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Rapports de plantage, de performances, d’utilisation et de connexion, avec une position approximative déduite de votre adresse IP. Modifiable à tout moment dans les Réglages. [Politique de confidentialité](https://cmux.com/privacy-policy)"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تقارير الأعطال والأداء والاستخدام والاتصال، مع موقع تقريبي مستنتج من عنوان IP الخاص بك. يمكنك تغيير ذلك في أي وقت من الإعدادات. [سياسة الخصوصية](https://cmux.com/privacy-policy)"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Informes de fallos, rendimiento, uso y conexión, con una ubicación aproximada a partir de tu dirección IP. Puedes cambiarlo en cualquier momento en Ajustes. [Política de privacidad](https://cmux.com/privacy-policy)"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "當機、效能、使用情形與連線報告，並含依 IP 位址推估的大概位置。你可以隨時在「設定」中更改。[隱私權政策](https://cmux.com/privacy-policy)"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "崩溃、性能、使用情况和连接报告，并包含根据 IP 地址估算的大致位置。你可以随时在“设置”中更改。[隐私政策](https://cmux.com/privacy-policy)"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "충돌, 성능, 사용 및 연결 보고서와 IP 주소로 추정한 대략적인 위치가 포함됩니다. 언제든지 설정에서 변경할 수 있습니다. [개인정보 처리방침](https://cmux.com/privacy-policy)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "クラッシュ、パフォーマンス、使用状況、接続のレポートと、IP アドレスから推定したおおよその位置。この設定はいつでも「設定」で変更できます。[プライバシーポリシー](https://cmux.com/privacy-policy)"}}
       }
     }
   },

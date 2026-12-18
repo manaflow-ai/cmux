@@ -103,13 +103,13 @@ final class OnboardingDiagnosticsUITests: XCTestCase {
     private func assertDisclosure(_ app: XCUIApplication) {
         let row = diagnosticsSwitch(app)
         XCTAssertEqual(row.value as? String, "0", "the switch starts off: nothing is shared until the person turns it on")
-        for part in ["Share diagnostics", "Usage, performance, crash and connection reports"] {
-            XCTAssertTrue(row.label.contains(part), "the switch says what it sends: \(part) (\(row.label))")
+        XCTAssertTrue(row.label.contains("Share diagnostics"), "the switch says what it controls (\(row.label))")
+        let note = app.staticTexts["setup.diagnostics.note"]
+        XCTAssertTrue(note.exists, app.debugDescription)
+        for part in ["Crash, performance, usage and connection reports", "approximate location", "IP address", "anytime in Settings"] {
+            XCTAssertTrue(note.label.contains(part), "the footnote names \(part) (\(note.label))")
         }
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'approximate location'")).firstMatch.exists,
-                      "the page names the IP-derived approximate location")
-        XCTAssertTrue(app.descendants(matching: .any)["setup.diagnostics.policy"].firstMatch.exists, "the privacy policy link")
-        XCTAssertTrue(app.staticTexts["setup.diagnostics.settings"].exists, "Settings can change it")
+        XCTAssertTrue(app.links["Privacy Policy"].firstMatch.exists, "the privacy policy link, inline in the footnote")
         XCTAssertTrue(app.buttons["setup.diagnostics.continue"].isHittable, "declining is one tap: Continue with the switch off")
     }
 

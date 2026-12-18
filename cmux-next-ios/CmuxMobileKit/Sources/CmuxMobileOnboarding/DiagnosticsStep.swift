@@ -9,8 +9,8 @@ private let theme = CmuxMobileTheme.standard
 /// stored choice (``DiagnosticsSharingMode/offersOnboardingChoice(isTeam:defaults:)``).
 ///
 /// Shaped like the analytics page popular apps put in onboarding (Brave's "Make Brave Better") and like the
-/// permissions page before it: a header that answers the switch, one switch in a grouped row, off, what it sends
-/// under it, one footer line, then the page's usual Continue. Declining is doing nothing: Continue with the switch off. Nothing is sent before the person turns the
+/// permissions page before it: a header that answers the switch, one switch in a grouped row, off, a one-line
+/// footnote under it with the policy link inline (iOS Settings' group footer), then the page's usual Continue. Declining is doing nothing: Continue with the switch off. Nothing is sent before the person turns the
 /// switch on and taps Continue: the build's default is off (``TelemetryPreference/appStoreDefaultOn``), and Continue
 /// stores the switch through ``TelemetryPreference/setUserChoice(_:defaults:)``, the writer Settings' switch uses, so
 /// the uplink and Sentry follow it at once and setup never asks again. Leaving another way (Back) stores nothing.
@@ -24,24 +24,17 @@ struct DiagnosticsStep: View {
     var body: some View {
         SetupPage(titleText: Text(String(localized: "onboarding.diagnostics.page.title", defaultValue: "Help improve cmux", bundle: .module)),
                   header: { DiagnosticsArt(sharing: shares) }) {
-            VStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
                 switchRow
-                VStack(spacing: 6) {
-                    Text(String(localized: "onboarding.diagnostics.footer", defaultValue: "Your IP address may be used to estimate your approximate location. You can change this anytime in Settings.", bundle: .module))
-                        .accessibilityIdentifier("setup.diagnostics.settings")
-                    if let url = URL(string: "https://cmux.com/privacy-policy") {
-                        Link(String(localized: "onboarding.diagnostics.policy", defaultValue: "Privacy Policy", bundle: .module), destination: url)
-                            .fontWeight(.semibold)
-                            .accessibilityIdentifier("setup.diagnostics.policy")
-                    }
-                }
-                .font(theme.type.meta)
-                .foregroundStyle(theme.colors.label2)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 16)
-                .frame(maxWidth: 420)
+                Text(note)
+                    .font(theme.type.meta)
+                    .foregroundStyle(theme.colors.label2)
+                    .tint(theme.colors.label.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16)
+                    .accessibilityIdentifier("setup.diagnostics.note")
             }
+            .frame(maxWidth: 520)
         } actions: {
             PrimaryCapsule("Continue") {
                 guard !answered else { return }
@@ -54,20 +47,23 @@ struct DiagnosticsStep: View {
         }
     }
 
+    /// The footnote under the switch, as iOS Settings writes one: what is sent, the approximate location, where to
+    /// change it, and the policy as an inline link.
+    private var note: AttributedString {
+        let markdown = String(localized: "onboarding.diagnostics.note",
+                              defaultValue: "Crash, performance, usage and connection reports, with approximate location from your IP address. Change this anytime in Settings. [Privacy Policy](https://cmux.com/privacy-policy)",
+                              bundle: .module)
+        return (try? AttributedString(markdown: markdown)) ?? AttributedString(markdown)
+    }
+
     /// The switch, as iOS Settings draws one (HIG Toggles: a switch in a list row that says what it controls).
     private var switchRow: some View {
         Toggle(isOn: Binding(get: { shares }, set: { on in
             theme.haptics.selection()
             shares = on
         })) {
-            VStack(alignment: .leading, spacing: 3) {
-                UnbrokenText(String(localized: "onboarding.diagnostics.switch", defaultValue: "Share diagnostics", bundle: .module))
-                    .foregroundStyle(theme.colors.label)
-                Text(String(localized: "onboarding.diagnostics.switch.detail", defaultValue: "Usage, performance, crash and connection reports", bundle: .module))
-                    .font(theme.type.rowSubtitle)
-                    .foregroundStyle(theme.colors.label2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            UnbrokenText(String(localized: "onboarding.diagnostics.switch", defaultValue: "Share diagnostics", bundle: .module))
+                .foregroundStyle(theme.colors.label)
         }
         .toggleStyle(.cmuxMobileSwitch)
         .padding(.horizontal, 16)
