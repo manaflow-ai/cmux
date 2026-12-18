@@ -112,9 +112,22 @@ def unshipped(root: Path, module, files: list[str]) -> set[str]:
     return {f for f in files if TEST_ONLY.match(f) and not imported_by_build(root, module, f)}
 
 
+def bundle_changes(root: Path, module, files: list[str], base: str, head: str) -> list[str]:
+    """Only gen-feature-tips reads highlights. Older key scripts keep the path-only gate."""
+    if not hasattr(module, "tip_inputs") or not hasattr(module, "HIGHLIGHT_GLOB"):
+        return files
+    highlight = module.pathspec_matcher([module.HIGHLIGHT_GLOB])
+    if not any(map(highlight, files)):
+        return files
+    tips = module.tip_inputs(root, base, head)
+    if tips is None:
+        return files
+    return [path for path in files if not highlight(path) or path in tips]
+
+
 def cmd_web_touched(root: Path, base: str, head: str) -> int:
     module = key_module(root)
-    files = changed_files(root, base, head)
+    files = bundle_changes(root, module, changed_files(root, base, head), base, head)
     skip = unshipped(root, module, files)
     if skip:
         print(f"{len(skip)} changed webviews test or bench file(s) no web bundle reads, e.g. {sorted(skip)[0]}",
@@ -185,6 +198,10 @@ def router_web(root: Path, files: list[str], add=sparse_add) -> tuple[bool | Non
     """(web-touched's answer for FILES at ROOT's checkout, why); (None, why) when it cannot be read here. ADD checks
     paths out of a sparse checkout (tests pass a fake)."""
     module = key_module(root)
+    # pr_router.changed_files compares the merge commit with its first parent.
+    files = bundle_changes(root, module, files, "HEAD^1", "HEAD")
+    if not files:
+        return False, "only highlights without feature tips changed"
     static = module.pathspec_matcher([p for p in module.INPUTS if p != module.CATALOG_GLOB])
     hit = [f for f in files if static(f) and not TEST_ONLY.match(f)]
     if hit:

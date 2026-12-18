@@ -113,6 +113,25 @@ class TestOnlyChanges(unittest.TestCase):
                               check=True, capture_output=True, text=True,
                               env=git_fixture_env.write_env()).stdout.strip()
 
+    def test_highlights_without_feature_tips_do_not_start_preflight(self) -> None:
+        from types import SimpleNamespace
+        from unittest import mock
+
+        note = "release-notes/next/highlights/chief-daemon-handoff.md"
+        source = "webviews/src/App.tsx"
+        key = SimpleNamespace(HIGHLIGHT_GLOB="notes", tip_inputs=mock.Mock(return_value=[]),
+                              pathspec_matcher=lambda specs: lambda path: path == note)
+        with mock.patch.object(cp, "key_module", return_value=key):
+            self.assertFalse(cp.router_web(ROOT, [note])[0])
+        key.tip_inputs.assert_called_once_with(ROOT, "HEAD^1", "HEAD")
+        files = [note, source]
+        self.assertEqual(cp.bundle_changes(ROOT, key, files, "base", "head"), [source])
+        key.tip_inputs.assert_called_with(ROOT, "base", "head")
+        for tips in ([note], None):
+            key.tip_inputs.return_value = tips
+            self.assertEqual(cp.bundle_changes(ROOT, key, files, "base", "head"), files)
+        self.assertEqual(cp.bundle_changes(ROOT, object(), files, "base", "head"), files)
+
     def test_the_measured_test_only_heads_build_nothing(self) -> None:
         from unittest import mock
 
