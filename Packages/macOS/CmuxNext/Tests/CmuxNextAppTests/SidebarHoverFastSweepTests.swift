@@ -32,7 +32,7 @@ struct SidebarHoverFastSweepTests {
         let clock: ManualClock
     }
 
-    private static func makeRig(count: Int, onTimelineRead: @escaping (WorkspaceID, Int) -> [SidebarTimelineEntry]) -> Rig {
+    private static func makeRig(count: Int, onTimelineRead: @escaping SidebarTimelineSource) -> Rig {
         _ = NSApplication.shared
         let now = Date()
         let workspaces = (0..<count).map { i in
@@ -105,17 +105,20 @@ struct SidebarHoverFastSweepTests {
     }
 
     @Test func sweepingDownWithRightwardDriftSwitchesImmediatelyWithZeroTimelineReads() async throws {
-        var timelineReads: [(WorkspaceID, Int)] = []
+        @MainActor final class ReadLog {
+            var entries: [(WorkspaceID, Int)] = []
+        }
+        let reads = ReadLog()
         let now = Date()
         let rig = Self.makeRig(count: 10) { id, limit in
-            timelineReads.append((id, limit))
+            reads.entries.append((id, limit))
             return [SidebarTimelineEntry(kind: .prompt, date: now.addingTimeInterval(-30), text: "Run checks", agent: "Claude Code")]
         }
         defer { Self.tearDown(rig) }
 
         try await Self.openFirstCard(rig)
         let panel = try #require(rig.coordinator.panel)
-        #expect(timelineReads.isEmpty, "opening a collapsed card eagerly read timelines: \(timelineReads)")
+        #expect(reads.entries.isEmpty, "opening a collapsed card eagerly read timelines: \(reads.entries)")
 
         // Sweep down rows 1..<10 with steady rightward drift (+2pt right per row, ~30pt down per row).
         for (idx, row) in rig.rows.dropFirst().enumerated() {
@@ -130,13 +133,13 @@ struct SidebarHoverFastSweepTests {
             #expect(rig.coordinator.panel === panel, "retarget replaced the existing hover panel")
             #expect(panel.ignoresMouseEvents, "off-card sweep flipped panel.ignoresMouseEvents to false")
         }
-        #expect(timelineReads.isEmpty, "sweeping 10 collapsed rows triggered \(timelineReads.count) timeline reads")
+        #expect(reads.entries.isEmpty, "sweeping 10 collapsed rows triggered \(reads.entries.count) timeline reads")
 
         // Expanding details lazily loads the full timeline for the currently shown workspace.
         let body = try #require(panel.body as? WorkspaceHoverCardView)
         body.expandDetails()
-        #expect(timelineReads.count == 1, "expanding details did not lazily read the timeline once: \(timelineReads)")
-        #expect(timelineReads.first?.1 == WorkspaceHoverCardController.timelineReadLimit)
+        #expect(reads.entries.count == 1, "expanding details did not lazily read the timeline once: \(reads.entries)")
+        #expect(reads.entries.first?.1 == WorkspaceHoverCardController.timelineReadLimit)
     }
 
     @Test func staleThumbnailRefreshIsCancelledOnRetarget() async throws {
