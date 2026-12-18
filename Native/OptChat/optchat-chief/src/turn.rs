@@ -938,7 +938,7 @@ pub fn run_with_drafts(
     let (tx, rx) = channel();
     interrupt.wake_with(Some(tx.clone()));
     let blocks = reused.map_or_else(|| start.blocks.clone(), |r| r.blocks.clone());
-    let started = agents.start_prompt(&session, blocks, &start.prompt_id, tx);
+    let started = agents.start_turn_prompt(&session, blocks, &start.prompt_id, tx);
     // Before the old session's end, which overlaps the model's first byte.
     let start_ms = Some(began.elapsed().as_millis() as u64);
     retire.end();

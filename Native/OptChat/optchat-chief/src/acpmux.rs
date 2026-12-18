@@ -288,6 +288,17 @@ pub trait AgentPort: Send + Sync {
         prompt_id: &str,
         signals: Sender<TurnSignal>,
     ) -> Result<(), String>;
+    /// The Chief's own turn can follow its prompt through a daemon restart.
+    /// Subagents and summaries have separate recovery paths.
+    fn start_turn_prompt(
+        &self,
+        session: &str,
+        blocks: Vec<Value>,
+        prompt_id: &str,
+        signals: Sender<TurnSignal>,
+    ) -> Result<(), String> {
+        self.start_prompt(session, blocks, prompt_id, signals)
+    }
     /// The session's recorded events after `after`, oldest first.
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String>;
     /// The daemon this port talks to (its socket), recorded with each
