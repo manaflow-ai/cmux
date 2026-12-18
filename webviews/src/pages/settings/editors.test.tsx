@@ -6,6 +6,8 @@ import { DENSITY_ROWS } from "./density";
 import { rowsByKey, type SchemaRow } from "./schema";
 import type { LooksRun } from "./ops";
 import { installDom } from "./testDom";
+import { queryTerms, rowMatches } from "./search";
+import { locale, setLocale, t } from "./strings";
 import { labsGateOf } from "./labsGates";
 import type { Rendered } from "./testing";
 
@@ -370,6 +372,17 @@ describe("editors", () => {
     expect(select().value).toBe("");
     expect(select().selectedOptions[0]?.textContent).toBe("Never Discard");
     expect(row().querySelector("input.number")).toBeNull();
+  });
+
+  test("search finds the unselected Composer label in the current language", () => {
+    const row = rowsByKey.get("tabs.newTabTemplate")!;
+    const previous = locale();
+    try {
+      setLocale("fr");
+      expect(rowMatches(row, "terminal", queryTerms(t("newTab.template.composer")))).toBe(true);
+    } finally {
+      setLocale(previous);
+    }
   });
 
   test("Work style thumbnails save Terminal or restore Composer", async () => {
