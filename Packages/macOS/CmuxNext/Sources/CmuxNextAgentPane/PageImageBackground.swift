@@ -84,6 +84,20 @@ enum PageImageBackground {
         return context.makeImage() ?? page
     }
 
+    /// Composites a hover-card `shot` over `under` (for translucent/wallpaper panes) or flattens it over `ground`.
+    /// Returns nil when a translucent pane's capture holds no visible painted pixels, avoiding bare wallpaper thumbnails.
+    @MainActor
+    static func card(_ shot: CGImage, ground: ThemeRGB, under: Task<CGImage?, Never>?) async -> CGImage? {
+        if let under {
+            let visible = await Task.detached(priority: .userInitiated) { hasVisibleContent(shot) }.value
+            guard visible else { return nil }
+            if let background = await under.value {
+                return await Task.detached(priority: .userInitiated) { laid(shot, over: background) }.value
+            }
+        }
+        return flattened(shot, over: ground)
+    }
+
     /// Whether `page` itself holds visible painted pixels (non-transparent UI over a clear page, or non-flat
     /// luminance detail on an opaque page). Checked before laying a page capture over the window's wallpaper,
     /// so an unpainted/clear Chromium capture never turns into a bare wallpaper thumbnail that fools blank detection.

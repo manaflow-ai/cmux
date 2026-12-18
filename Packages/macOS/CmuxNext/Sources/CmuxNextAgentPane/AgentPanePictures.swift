@@ -119,11 +119,11 @@ public final class AgentPanePictures {
         if chat.model.newTab != nil {
             return chat.model.hasPainted || chat.model.hasBootPainted
         }
-        return chat.model.hasPainted && !chat.model.awaitingChatPaint
+        return chat.model.hasPainted && !chat.model.bootPaint.awaitingChatPaint
     }
 
     private static func stamp(of chat: AgentPaneView) -> CaptureStamp {
-        CaptureStamp(isNewTab: chat.model.newTab != nil, paintRevision: chat.model.contentPaintRevision)
+        CaptureStamp(isNewTab: chat.model.newTab != nil, paintRevision: chat.model.bootPaint.contentPaintRevision)
     }
 
     /// `key`'s painted, on-screen chat or New Tab view, due for capture and not already in flight; marks it in flight.

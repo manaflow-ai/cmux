@@ -119,11 +119,11 @@ struct AgentPaneLastPageTests {
         view.holdsPageAway = false
 
         // Promoting in-place to a chat bumps contentPaintRevision and holds capture until the chat paints.
-        let before = model.contentPaintRevision
+        let before = model.bootPaint.contentPaintRevision
         model.leaveNewTab()
-        #expect(model.contentPaintRevision > before)
+        #expect(model.bootPaint.contentPaintRevision > before)
         #expect(!AgentPanePictures.isCapturable(view), "promoted chat must wait for its own paint")
-        model.awaitingChatPaint = false
+        model.bootPaint.awaitingChatPaint = false
         #expect(AgentPanePictures.isCapturable(view))
     }
 }

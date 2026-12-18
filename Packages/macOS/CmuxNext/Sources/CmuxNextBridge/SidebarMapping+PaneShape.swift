@@ -9,14 +9,28 @@ extension SidebarMapping {
     /// no miniature. Ratios are rounded to hundredths: a divider drag does not re-map the row each point.
     @MainActor
     public static func paneShape(_ workspace: WorkspaceModel) -> SidebarPaneShape? {
+        SidebarPaneShapeBuilder.build(workspace)
+    }
+
+    /// The miniature's kind for a pane's front tab: its agent, its page or its terminal.
+    @MainActor
+    static func kind(_ tab: TabModel) -> SidebarWorkspaceKind {
+        if tab.kind == .conversation || tab.agentBrand != nil { return .harness }
+        return tab.kind == .browser ? .browser : .terminal
+    }
+}
+
+/// Builds ``SidebarPaneShape`` from a workspace's active screen, matching ``DockStripGeometry`` proportions.
+enum SidebarPaneShapeBuilder {
+    @MainActor
+    static func build(_ workspace: WorkspaceModel) -> SidebarPaneShape? {
         guard let screen = workspace.screens.first(where: \.isActive) ?? workspace.screens.first,
               screen.zoomedPane == nil else { return nil }
         let focused = screen.panes.max(by: { $0.focusedAt < $1.focusedAt })?.handle
-        func roundShare(_ value: Double) -> Double { (value * 100).rounded() / 100 }
         func pane(_ handle: PaneID) -> SidebarPaneShape {
             let model = screen.pane(handle)
             let tab = model.flatMap { $0.tabs.indices.contains($0.defaultTabIndex) ? $0.tabs[$0.defaultTabIndex] : $0.tabs.first }
-            return .pane(.init(kind: tab.map(kind), tab: tab.map { TabID($0.id) }, focused: handle == focused))
+            return .pane(.init(kind: tab.map(SidebarMapping.kind), tab: tab.map { TabID($0.id) }, focused: handle == focused))
         }
         func shape(_ node: LayoutNode) -> SidebarPaneShape? {
             switch node {
@@ -31,14 +45,6 @@ extension SidebarMapping {
             case .unknown: nil
             }
         }
-        func verticalRows(_ rows: [(height: Double, shape: SidebarPaneShape)]) -> SidebarPaneShape? {
-            guard let first = rows.first else { return nil }
-            let rest = Array(rows.dropFirst())
-            guard let lower = verticalRows(rest) else { return first.shape }
-            let total = first.height + rest.reduce(0) { $0 + $1.height }
-            let ratio = total > 0 ? first.height / total : 0.5
-            return .split(axis: .vertical, ratio: roundShare(ratio), first.shape, lower)
-        }
         func columnShape(_ column: ColumnSnapshot) -> SidebarPaneShape? {
             if column.rows.count > 1 {
                 let mapped = column.rows.compactMap { row in
@@ -50,7 +56,7 @@ extension SidebarMapping {
         }
         let made: SidebarPaneShape?
         if screen.columns.count > 1 {
-            made = Self.columnsShape(screen.columns, shapeOf: columnShape, round: roundShare)
+            made = columnsShape(screen.columns, shapeOf: columnShape)
         } else if let only = screen.columns.first {
             made = columnShape(only)
         } else {
@@ -60,16 +66,21 @@ extension SidebarMapping {
         return made
     }
 
-    /// Maps a multi-column screen into ``SidebarPaneShape`` preserving ``DockStripGeometry`` proportions:
-    /// a docked side column's width is a share of the whole viewport, whereas scrolling strip columns share
-    /// the remaining horizontal viewport (`1 - leftShare - rightShare`), and top/bottom dock bands wrap the
-    /// horizontal row vertically at their band shares.
-    private static func columnsShape(_ columns: [ColumnSnapshot], shapeOf: (ColumnSnapshot) -> SidebarPaneShape?,
-                                     round: (Double) -> Double) -> SidebarPaneShape? {
-        var left: (column: ColumnSnapshot, shape: SidebarPaneShape)?
-        var right: (column: ColumnSnapshot, shape: SidebarPaneShape)?
-        var top: (column: ColumnSnapshot, shape: SidebarPaneShape)?
-        var bottom: (column: ColumnSnapshot, shape: SidebarPaneShape)?
+    private static func roundShare(_ value: Double) -> Double { (value * 100).rounded() / 100 }
+
+    private static func verticalRows(_ rows: [(height: Double, shape: SidebarPaneShape)]) -> SidebarPaneShape? {
+        guard let first = rows.first else { return nil }
+        let rest = Array(rows.dropFirst())
+        guard let lower = verticalRows(rest) else { return first.shape }
+        let total = first.height + rest.reduce(0) { $0 + $1.height }
+        return .split(axis: .vertical, ratio: roundShare(total > 0 ? first.height / total : 0.5), first.shape, lower)
+    }
+
+    /// Maps multi-column screens preserving ``DockStripGeometry`` proportions: docked side columns take a share
+    /// of the whole viewport while scrolling strip columns share the remaining strip (`1 - leftShare - rightShare`),
+    /// and top/bottom dock bands wrap the horizontal row vertically.
+    private static func columnsShape(_ columns: [ColumnSnapshot], shapeOf: (ColumnSnapshot) -> SidebarPaneShape?) -> SidebarPaneShape? {
+        var left, right, top, bottom: (column: ColumnSnapshot, shape: SidebarPaneShape)?
         var scrolling: [(column: ColumnSnapshot, shape: SidebarPaneShape)] = []
         var allMapped: [(column: ColumnSnapshot, shape: SidebarPaneShape)] = []
         for column in columns {
@@ -83,46 +94,28 @@ extension SidebarMapping {
             default: scrolling.append((column, built))
             }
         }
-        // S2 (DockStripGeometry): if every column would be a dock, show them all in the strip.
-        if scrolling.isEmpty {
-            (left, right, top, bottom, scrolling) = (nil, nil, nil, nil, allMapped)
-        }
+        if scrolling.isEmpty { (left, right, top, bottom, scrolling) = (nil, nil, nil, nil, allMapped) }
         let maxSide = (left != nil && right != nil) ? Double(DockStripGeometry.maxShareBoth) : Double(DockStripGeometry.maxShare)
         let leftShare = left.map { min(max(0.05, $0.column.width), maxSide) } ?? 0
         let rightShare = right.map { min(max(0.05, $0.column.width), maxSide) } ?? 0
         let stripShare = max(0, 1.0 - leftShare - rightShare)
         let scrollingTotal = scrolling.reduce(0.0) { $0 + max(0.05, $1.column.width) }
         var row: [SidebarPaneShape.Column] = []
-        if let left {
-            row.append(.init(width: round(leftShare), shape: left.shape))
-        }
+        if let left { row.append(.init(width: roundShare(leftShare), shape: left.shape)) }
         for entry in scrolling {
-            let weight = max(0.05, entry.column.width)
-            let share = scrollingTotal > 0 ? stripShare * (weight / scrollingTotal) : 0
-            row.append(.init(width: round(share), shape: entry.shape))
+            let share = scrollingTotal > 0 ? stripShare * (max(0.05, entry.column.width) / scrollingTotal) : 0
+            row.append(.init(width: roundShare(share), shape: entry.shape))
         }
-        if let right {
-            row.append(.init(width: round(rightShare), shape: right.shape))
-        }
+        if let right { row.append(.init(width: roundShare(rightShare), shape: right.shape)) }
         guard var middle: SidebarPaneShape = row.count > 1 ? .row(row) : row.first?.shape else { return nil }
         let maxBand = (top != nil && bottom != nil) ? Double(DockStripGeometry.maxBandShareBoth) : Double(DockStripGeometry.maxBandShare)
         let topShare = top.map { min(max(0.05, $0.column.width), maxBand) } ?? 0
         let bottomShare = bottom.map { min(max(0.05, $0.column.width), maxBand) } ?? 0
         if let bottom {
             let remaining = max(0.05, 1.0 - topShare)
-            let middleRatio = max(0.05, remaining - bottomShare) / remaining
-            middle = .split(axis: .vertical, ratio: round(middleRatio), middle, bottom.shape)
+            middle = .split(axis: .vertical, ratio: roundShare(max(0.05, remaining - bottomShare) / remaining), middle, bottom.shape)
         }
-        if let top {
-            middle = .split(axis: .vertical, ratio: round(topShare), top.shape, middle)
-        }
+        if let top { middle = .split(axis: .vertical, ratio: roundShare(topShare), top.shape, middle) }
         return middle
-    }
-
-    /// The miniature's kind for a pane's front tab: its agent, its page or its terminal.
-    @MainActor
-    static func kind(_ tab: TabModel) -> SidebarWorkspaceKind {
-        if tab.kind == .conversation || tab.agentBrand != nil { return .harness }
-        return tab.kind == .browser ? .browser : .terminal
     }
 }
