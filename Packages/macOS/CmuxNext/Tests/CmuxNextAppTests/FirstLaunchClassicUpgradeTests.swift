@@ -1,4 +1,5 @@
 import CmuxNextCompat
+import CmuxNextControl
 @testable import CmuxNextApp
 @testable import CmuxNextOnboarding
 import Foundation
