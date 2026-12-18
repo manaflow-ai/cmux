@@ -37,8 +37,14 @@ import { WithFacts } from "../chips/FactsHoverCard";
 /// A running chat or one waiting on the user (acpmux's own sessions): it leads the list, showing its state in place of the age.
 export type ActiveChat = {
   id: string;
+  /** Machine identity participates in row deduplication; opening it still uses the host's session API. */
+  peer?: string;
   title: string;
   harness?: string;
+  /** Machine on which this live chat runs. */
+  location?: string;
+  /** Direct reporting sessions and the leader itself waiting for the person. */
+  needsInput?: number;
   /// The icon the chat set (acpmux `icon`), drawn over its harness mark.
   icon?: HarnessIconSpec;
   state: "input" | "running" | "failed" | "error" | "unread" | "idle";
@@ -53,6 +59,9 @@ const FILTER_STATES: Record<Exclude<ChatStatusFilter, "all">, ReadonlySet<Active
 };
 
 const ROW_HEIGHT = 30;
+
+/** Match a live row on its machine, never on a session id that another machine can reuse. */
+const liveIdentity = (chat: ActiveChat) => JSON.stringify([chat.peer ?? "", chat.id]);
 
 /// One list row: a project header (Projects only) or a chat.
 type ListEntry = { kind: "project"; project: ChatProject; open: boolean } | { kind: "chat"; row: AllChatsRow };
@@ -303,6 +312,8 @@ const LiveChatRow = memo(function LiveChatRow({
   harness,
   icon,
   state,
+  location,
+  needsInput,
   label,
   pill,
   labelIsState,
@@ -313,6 +324,10 @@ const LiveChatRow = memo(function LiveChatRow({
   harness: string | undefined;
   icon?: HarnessIconSpec | undefined;
   state: ActiveChat["state"];
+  /// The machine the chat runs on (a leader's row).
+  location?: string | undefined;
+  /// A leader and its direct reports waiting for the person.
+  needsInput?: number | undefined;
   label: string;
   /// Status Pills in All Chats is on: the row ends with its state's pill (ChatStatusPill).
   pill: boolean;
@@ -330,13 +345,24 @@ const LiveChatRow = memo(function LiveChatRow({
           className="nt-all-row"
           data-focus-ring="row"
           data-state={state}
+          data-needs-input={needsInput ? true : undefined}
           {...pressToOpen(() => onOpen(id))}
         >
           <span className="nt-all-glyph">
             <AgentMark harness={harness} icon={icon} />
           </span>
           <span className="nt-all-title">{title}</span>
-          {pillShown && labelIsState ? null : <span className="nt-all-state">{label}</span>}
+          {location && (
+            <span className="nt-all-project" title={location}>
+              {location}
+            </span>
+          )}
+          {pillShown && labelIsState ? null : (
+            <span className="nt-all-state">
+              {label}
+              {needsInput ? ` · ${nt("card.input")} (${needsInput})` : ""}
+            </span>
+          )}
           {pillShown && <ChatStatusPill state={state} />}
         </button>
       </ContextMenu>
@@ -413,18 +439,23 @@ export function AllChatsList({
         );
   // Leaders show under All with no search; a filter or search is about chats.
   const leadsShown = filter === "all" && !searched ? leads : [];
+  // A leader listed above is not listed again among the live chats; filters still show every match.
+  const leadKeys = new Set(leadsShown.map(liveIdentity));
+  const activeListed = activeShown.filter((chat) => !leadKeys.has(liveIdentity(chat)));
   // Row callbacks keep their identity and read this render's values.
   const latest = useRef({ openFeedback, onOpenActive, onBring, selection: NO_KEYS as string[] });
   const openActive = useCallback((id: string) => latest.current.onOpenActive?.(id), []);
   const pills = useChatListStatusPills();
   const liveRow = (chat: ActiveChat, lead: boolean) => (
     <LiveChatRow
-      key={chat.id}
+      key={liveIdentity(chat)}
       id={chat.id}
       title={chat.title}
       harness={chat.harness}
       icon={chat.icon}
       state={chat.state}
+      location={chat.location}
+      needsInput={chat.needsInput}
       label={chat.label}
       pill={pills}
       labelIsState={!lead}
@@ -669,9 +700,9 @@ export function AllChatsList({
           {leadsShown.map((chat) => liveRow(chat, true))}
         </ul>
       )}
-      {activeShown.length > 0 && (
+      {activeListed.length > 0 && (
         <ul className="nt-all-active" aria-label={t("sidebar.active")}>
-          {activeShown.map((chat) => liveRow(chat, false))}
+          {activeListed.map((chat) => liveRow(chat, false))}
         </ul>
       )}
       {!indexed ? (
