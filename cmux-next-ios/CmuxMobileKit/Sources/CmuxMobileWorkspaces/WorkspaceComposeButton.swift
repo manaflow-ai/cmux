@@ -429,6 +429,9 @@ struct WorkspaceComposeButton: View, Equatable {
             .accessibilityIdentifier("workspaces.openRecent")
             .id(ComposeSection.recent)
         if expanded == .recent {
+            #if DEBUG
+            let _ = WorkspaceComposeProbe.recentsShown.append(recents)
+            #endif
             VStack(spacing: 0) {
                 ForEach(recents, id: \.self) { directory in
                     ComposeChildButton(symbol: "folder", title: Self.folderName(directory), detail: directory) {
@@ -947,6 +950,8 @@ public enum WorkspaceComposeDemo: Sendable {
     static var optionsAppeared = 0
     /// The options went past the panel's tallest and scrolled.
     static var scrolled = false
+    /// Each order Open Recent's folders were laid out in while it was open (`ComposeMenuStableTests`).
+    static var recentsShown: [[String]] = []
 }
 #endif
 
