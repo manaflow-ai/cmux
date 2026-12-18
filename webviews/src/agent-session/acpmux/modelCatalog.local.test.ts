@@ -631,7 +631,7 @@ test("a profile's current default follows its menu and an explicit choice takes 
   const start = {
     model: sol,
     effort: "high",
-    newTab: { model: astra, modelSource: "harness", effort: "ultra" },
+    newTab: { model: astra, modelSource: "harness" as const, effort: "ultra" },
   };
   const acpmux = mergeModelCatalog(
     { harnesses: { codex: { family: "codex", start }, grok: { family: "grok" } } },
