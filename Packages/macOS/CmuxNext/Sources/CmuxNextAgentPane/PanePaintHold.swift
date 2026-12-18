@@ -203,7 +203,9 @@ public final class PanePaintHold {
     /// ``PaneFirstPaintGated/standInUntilPainted()``); `view` itself when it holds no such page (a pane's incoming tab).
     /// A chat that drew before and waits to draw at a new size has no picture at that size (Leo 2026-10-20: "we
     /// shouldn't be having these wild layout shifts"): false.
+    /// A pane in `view` with no view for its selected tab yet has no picture either (``UnshownPanes``): false.
     static func standsIn(_ view: NSView) -> Bool {
+        guard UnshownPanes(in: view).panes.isEmpty else { return false }
         var pages: [any PaneFirstPaintGated] = [], resized = false
         let clips = !view.bounds.isEmpty
         func visit(_ parent: NSView) {
@@ -222,6 +224,20 @@ public final class PanePaintHold {
 
     /// The view this hold keeps on screen, while it holds.
     public var kept: NSView? { holding ? outgoing : nil }
+    /// Whether this hold keeps `view` unseen now: it is the incoming view of the hold under way.
+    public func keepsUnseen(_ view: NSView) -> Bool { holding && incoming === view }
+
+    /// `content` was made inside the incoming view while this hold keeps that view unseen (the first view of a pane in
+    /// a workspace the window holds): it draws out of sight like the hold's own incoming content
+    /// (``PanePaintHoldUnseen``), and comes back in the transaction that ends the hold. Nothing when no hold runs.
+    public func drawUnseen(_ content: any PanePaintHoldUnseen) {
+        guard holding, content.drawUnseenForPaintHold() else { return }
+        let back = unseen
+        unseen = { [weak content] in
+            back?()
+            content?.endDrawingUnseen()
+        }
+    }
     /// Retires any visible `eligible` subview in `host` other than `content` and `kept` (prevents dead text overlap).
     public func retireOrphans(in host: NSView, keeping content: NSView?, eligible: (NSView) -> Bool, retire: (NSView) -> Void) {
         for subview in host.subviews where !subview.isHidden && eligible(subview) && subview !== content && subview !== kept { retire(subview) }
@@ -404,78 +420,4 @@ public final class PanePaintHold {
 extension AgentPaneView: WorkspacePageRedrawing {
     public var hasDrawnFrame: Bool { model.hasPainted || (model.newTab != nil && model.hasBootPainted) }
     public func whenRedrawn(_ body: @escaping () -> Void) { redraw.when(self, body) }
-}
-
-/// The pages that drew before in `root`'s shown part: not in a hidden tab or pane, not in a column
-/// scrolled out of the viewport.
-@MainActor
-public struct DrawnPages {
-    public let pages: [any WorkspacePageRedrawing]
-
-    public init(in root: NSView) {
-        var found: [any WorkspacePageRedrawing] = []
-        let clips = !root.bounds.isEmpty
-        func visit(_ view: NSView) {
-            for child in view.subviews where !child.isHidden {
-                if let pending = (child as? any RevealPendingHosting)?.pendingRevealView,
-                   let page = pending as? any WorkspacePageRedrawing, page.hasDrawnFrame || page.needsRevealRedraw { found.append(page) }
-                guard let page = child as? any WorkspacePageRedrawing else { visit(child); continue }
-                if page.hasDrawnFrame || page.needsRevealRedraw, !clips || child.convert(child.bounds, to: root).intersects(root.bounds) { found.append(page) }
-            }
-        }
-        visit(root)
-        pages = found
-    }
-
-    /// Runs `body` once every page drew at the size it shows at after the next layout (now with none).
-    /// Ask before the layout that resizes them: a page notes its new size as it lays out.
-    public func whenRedrawn(_ body: @escaping () -> Void) {
-        var left = pages.count
-        guard left > 0 else { return body() }
-        for page in pages {
-            page.whenRedrawn {
-                left -= 1
-                if left == 0 { body() }
-            }
-        }
-    }
-
-    /// The layout ``whenRedrawn(_:)`` was asked before is done.
-    public func layoutDone() {
-        for page in pages { page.revealLayoutDone() }
-    }
-}
-
-extension NSView {
-    /// Neither it nor an ancestor is fully transparent. A view a hold keeps unseen (``PanePaintHold``, on it or on
-    /// its whole workspace) shows in one frame when the hold ends, so nothing it starts then is seen half done.
-    public var isOpaqueUpToItsWindow: Bool {
-        sequence(first: self, next: \.superview).allSatisfy { $0.alphaValue > 0 }
-    }
-}
-
-extension AgentPaneView {
-    /// Its page drew no frame yet (``PaneFirstPaintGated/neverPainted``); a redraw at a new size is not this.
-    public var neverPainted: Bool { !model.hasPainted && !(model.newTab != nil && model.hasBootPainted) }
-    /// A hold's short limit passed before it painted: its pane draws its picture under it (``drawsLastPage``), true when
-    /// one shows. False for a chat with none (a brand-new one): the hold keeps what it showed for it.
-    public func standInUntilPainted() -> Bool {
-        model.hasPainted || (model.newTab != nil && model.hasBootPainted) || drawsLastPage?() == true
-    }
-}
-
-/// A container whose ``PanePaintHold`` may keep a view it swapped out on screen until the incoming view paints (the
-/// window's content area).
-@MainActor
-public protocol PaintHoldHosting: AnyObject {
-    var paintHold: PanePaintHold { get }
-}
-
-extension NSView {
-    /// Defers `body` while a container's hold keeps this view on screen: it runs when the hold ends, in that frame.
-    /// False when no hold keeps it (run it now).
-    public func deferredPastPaintHold(_ body: @escaping () -> Void) -> Bool {
-        let holds = sequence(first: self, next: { $0.superview }).dropFirst().lazy.compactMap { ($0 as? PaintHoldHosting)?.paintHold }
-        return holds.contains { $0.afterHold(of: self, body) }
-    }
 }

@@ -16,7 +16,7 @@ import Observation
 import os
 
 /// One layout leaf: the pane's tab strip (`tabs.barPosition`, R109) and selected tab's content.
-final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, AgentRenderHome, PaneTabRowFieldPane {
+final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, AgentRenderHome, PaneTabRowFieldPane, PaneFirstShowPending {
     let stripView: TabStripView
     private let stripScope = ThemeScope(level: .workspace)
     let paneScope = ThemeScope(level: .workspace)
@@ -54,8 +54,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     let paintHold = PanePaintHold(owner: "pane.paint-hold", journal: { InputJournal.shared.append(window: nil, .content(tab: "-", event: $0)) }), stripHold = PaneStripHold(owner: "pane.strip-hold")
     var holdKeepsStrip = false, browserPageStays: ((BrowserChromeView) -> Bool)? // asked before a paint hold keeps a browser's view; true: its tab's page is still on screen under it (its hide is owed, `OwedPageHides`)
     var launchImageView: NSView?
-    var launchImageSizes: [CGSize] = []
-    var launchImageInvokesResizeCallback = true
+    var launchImageSizes: [CGSize] = [], launchImageInvokesResizeCallback = true
     var onLaunchImageCleared: (() -> Void)?
     var launchImageMayClear: (() -> Bool)?
     let launchImageDeadline = DemandTimer(owner: "pane.launch-image")
@@ -355,6 +354,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         applyCornerRadius()
         updateBand()
         reportHeaderIfChanged()
+        if view != nil, !firstShown.isEmpty { let waiters = firstShown; firstShown = []; waiters.forEach { $0() } } // its first view: the window's hold counted this pane
         return previous
     }
 
@@ -382,13 +382,15 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
                 if !(keepsClosed && keepsClosedPage?(shown, true) == true) { shown.removeFromSuperview() }
             }
         }
-        applyCornerRadius()
-        updateBand()
+        applyCornerRadius(); updateBand()
         reportHeaderIfChanged()
     }
 
     /// `content` is installed in this pane (another pane may have taken it).
     var hostsContent: Bool { content?.superview === contentHost }
+    /// A selected tab and nothing in the content area yet, not even a saved frame shown ahead (`PaneFirstShowPending`): its view is made on a later frame, and the window keeps the workspace it showed until then. `firstShown`: who asked; answered at the end of the show that gives it a view.
+    var awaitsFirstShow: Bool { content == nil && stripView.model.selectedID != nil && !contentHost.subviews.contains { !$0.isHidden } }
+    var firstShown: [() -> Void] = []; func whenFirstShown(_ body: @escaping () -> Void) { if awaitsFirstShow { firstShown.append(body) } else { body() } }
 
     func setChromeEmphasis(_ emphasis: ChromeEmphasis, animated: Bool) { stripScope.setEmphasis(emphasis, animated: animated) }
 
@@ -398,8 +400,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         // Cmd-N and Cloud panes built outside the window move in here: refresh Chromium visibility after show (earlier refresh read it parked).
         if let view = windowEntry.entered(contentHost), view === content { show(view); refreshChromiumVisibility() }
         // The pins need both views in one window (v4 note 1).
-        updateBand()
-        reparentRootedThemeScope()
+        updateBand(); reparentRootedThemeScope()
         stripView.reparentRootedThemeScope(); if window != nil { themeDidChange() }
     }
 
@@ -409,8 +410,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     func takeBack(_ view: NSView) { if view === content, !hostsContent, view.window == nil || view.window?.identifier == AgentRenderPanel.windowIdentifier { show(view) } }
 
     override func viewDidMoveToSuperview() {
-        super.viewDidMoveToSuperview()
-        reparentRootedThemeScope()
+        super.viewDidMoveToSuperview(); reparentRootedThemeScope()
         stripView.reparentRootedThemeScope(); if superview != nil { themeDidChange() }
     }
 
