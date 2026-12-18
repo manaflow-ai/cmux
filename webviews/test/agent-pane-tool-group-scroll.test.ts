@@ -195,6 +195,21 @@ await requireBrowserLane("agent-pane-tool-group-scroll.test.ts", async () => {
     await box.evaluate((node) => {
       node.scrollTop = node.scrollHeight;
     });
+    // Wait for stepWindow's rAF scroll batch to mount the bottom rows before reading the baseline.
+    await page.waitForFunction(
+      () => {
+        const node = document.querySelector<HTMLElement>(".cv-run-scroll");
+        if (!node || node.scrollTop <= 100) return false;
+        const boxRect = node.getBoundingClientRect();
+        const visibleSteps = [...node.querySelectorAll<HTMLElement>(".cv-step")].filter((step) => {
+          const rect = step.getBoundingClientRect();
+          return rect.bottom > boxRect.top + 4 && rect.top < boxRect.bottom - 4;
+        });
+        return visibleSteps.length >= 7;
+      },
+      undefined,
+      { timeout: 10_000 },
+    );
     const readBox = () =>
       page.evaluate(() => {
         const node = document.querySelector<HTMLElement>(".cv-run-scroll")!;
