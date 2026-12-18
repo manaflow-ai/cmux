@@ -39,8 +39,6 @@ pub enum ButtonAction {
     ConfirmNo,
     CreateFromForm,
     PermissionOption(usize),
-    PermissionAllow,
-    PermissionDeny,
     /// The composer's send glyph.
     Send,
     /// "Show more" under a sidebar group.
@@ -99,8 +97,6 @@ impl App {
                 self.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
             }
             ButtonAction::PermissionOption(i) => self.answer_permission(PermChoice::Index(*i)),
-            ButtonAction::PermissionAllow => self.answer_permission(PermChoice::Allow),
-            ButtonAction::PermissionDeny => self.answer_permission(PermChoice::Deny),
         }
     }
 }
