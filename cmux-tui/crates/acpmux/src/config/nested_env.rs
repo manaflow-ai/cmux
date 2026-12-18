@@ -136,8 +136,7 @@ pub fn daemon_start_scrub(
     args: &[std::ffi::OsString],
     env: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Vec<std::ffi::OsString> {
-    let is = |i: usize, word: &str| args.get(i).is_some_and(|a| a.as_os_str() == word);
-    if !(is(0, "daemon") && is(1, "run")) {
+    if !crate::daemon_priority::is_daemon_run(args) {
         return Vec::new();
     }
     env.into_iter()
