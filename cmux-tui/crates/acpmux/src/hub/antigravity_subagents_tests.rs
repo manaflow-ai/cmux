@@ -358,3 +358,193 @@ fn reconcile_antigravity_subagents_keeps_child_live_across_parent_turn_end_and_s
         "expected settled subagent_state_update: {records:?}"
     );
 }
+
+/// Reproduces real `agy acp` sessions where `invoke_subagent` `completed` omits `rawOutput` and
+/// `content`, multiple subagents launch in parallel, child tool calls stream under the parent
+/// `sessionId` with `<child_uuid>:call_*`, and `manage_subagents` (`kill`) targets one child by
+/// `conversationId`.
+#[tokio::test]
+async fn resolves_omitted_conversation_ids_routes_child_calls_emits_brief_and_handles_kill()
+-> Result<(), Box<dyn std::error::Error>> {
+    let home = tempfile::tempdir()?;
+    let brain = home.path().join("brain");
+    let child_a = "0212018e-7492-4995-b3ac-af130de144c4";
+    let child_b = "6264fa6d-fc46-4112-a782-75ea382e5fe5";
+    let prompt_a = "Audit why Claude sessions stay on Mac minis.";
+    let prompt_b = "Read latency.jsonl and rank Claude hooks by cost.";
+
+    for (cid, line0) in [
+        (
+            PARENT_CID,
+            concat!(
+                r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":["#,
+                r#"{"name":"invoke_subagent","args":{"Role":""Fleet Placement Auditor""}},"#,
+                r#"{"name":"invoke_subagent","args":{"Role":""Hooks Auditor""}}"#,
+                r#"]}"#,
+                "
+",
+                r#"{"step_index":2,"type":"GENERIC","status":"DONE","content":"Created the following subagent:
+{"conversationId":"0212018e-7492-4995-b3ac-af130de144c4"}"}"#,
+                "
+",
+                r#"{"step_index":3,"type":"GENERIC","status":"DONE","content":"Created the following subagent:
+{"conversationId":"6264fa6d-fc46-4112-a782-75ea382e5fe5"}"}"#,
+                "
+"
+            )
+            .to_owned(),
+        ),
+        (
+            child_a,
+            format!(
+                "{}
+",
+                json!({
+                    "step_index": 0,
+                    "type": "SYSTEM_MESSAGE",
+                    "status": "DONE",
+                    "created_at": "2026-12-18T02:15:29Z",
+                    "content": format!("<SYSTEM_MESSAGE>
+[Message] timestamp=2026-12-18T02:15:28Z sender={PARENT_CID} priority=MESSAGE_PRIORITY_HIGH content={prompt_a}
+</SYSTEM_MESSAGE>")
+                })
+            ),
+        ),
+        (
+            child_b,
+            format!(
+                "{}
+",
+                json!({
+                    "step_index": 0,
+                    "type": "SYSTEM_MESSAGE",
+                    "status": "DONE",
+                    "created_at": "2026-12-18T02:15:29Z",
+                    "content": format!("<SYSTEM_MESSAGE>
+[Message] timestamp=2026-12-18T02:15:28Z sender={PARENT_CID} priority=MESSAGE_PRIORITY_HIGH content={prompt_b}
+</SYSTEM_MESSAGE>")
+                })
+            ),
+        ),
+    ] {
+        let dir = brain.join(cid).join(".system_generated/logs");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("transcript.jsonl"), line0)?;
+    }
+
+    let hub = agy_hub(home.path())?;
+    let session = hub.resolve("chat-agy")?;
+
+    // Spawn both subagents via `invoke_subagent` with NO `rawOutput`/`content` on completion.
+    for (call_id, role, prompt) in
+        [("call_a", "Fleet Placement Auditor", prompt_a), ("call_b", "Hooks Auditor", prompt_b)]
+    {
+        let mut start = json!({
+            "sessionId": PARENT_CID,
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": call_id,
+                "name": "invoke_subagent",
+                "status": "in_progress",
+                "rawInput": {"Role": role, "TypeName": "research", "Prompt": prompt}
+            }
+        });
+        let brief = {
+            let mut tree = session.subagents.lock().unwrap();
+            tree.set_own(Some(PARENT_CID));
+            let brief = tree.take_antigravity_brief(&start["update"]);
+            tree.annotate_live(&mut start, true);
+            brief
+        };
+        let (brief_call, brief_text) = brief.ok_or("expected initial subagent brief")?;
+        assert_eq!(brief_call, call_id);
+        assert_eq!(brief_text, prompt);
+        hub.emit_antigravity_brief(&session, &brief_call, &brief_text);
+
+        let mut done = json!({
+            "sessionId": PARENT_CID,
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": call_id,
+                "name": "invoke_subagent",
+                "status": "completed",
+                "rawInput": {"Role": role, "TypeName": "research", "Prompt": prompt}
+            }
+        });
+        {
+            let mut tree = session.subagents.lock().unwrap();
+            hub.resolve_antigravity_before_annotate(&mut tree, Some(PARENT_CID), &done["update"]);
+            tree.annotate_live(&mut done, true);
+        }
+        assert_eq!(
+            done.pointer("/_meta/acpmux/subagents/0/background"),
+            Some(&json!(true)),
+            "resolved invoke_subagent must be marked background: {done}"
+        );
+    }
+
+    // Both children are bound to their exact respective conversationIds, never swapped.
+    {
+        let tree = session.subagents.lock().unwrap();
+        assert_eq!(
+            tree.antigravity_conversation_for(None, Some("call_a")),
+            Some(child_a.to_owned())
+        );
+        assert_eq!(
+            tree.antigravity_conversation_for(None, Some("call_b")),
+            Some(child_b.to_owned())
+        );
+    }
+
+    // Child B's streamed tool call routes directly to `call_b` (not parent).
+    let mut child_tool = json!({
+        "sessionId": PARENT_CID,
+        "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": format!("{child_b}:call_read_latency"),
+            "name": "read_file",
+            "kind": "read",
+            "status": "pending",
+            "title": "Read latency.jsonl"
+        }
+    });
+    let owner = {
+        let mut tree = session.subagents.lock().unwrap();
+        tree.annotate_live(&mut child_tool, true)
+    };
+    assert_eq!(owner.as_deref(), Some("call_b"));
+    assert_eq!(child_tool.pointer("/_meta/acpmux/subagent"), Some(&json!("call_b")));
+
+    // `manage_subagents(kill)` for Child A immediately transitions `call_a` to `cancelled`.
+    let mut kill = json!({
+        "sessionId": PARENT_CID,
+        "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_kill_a",
+            "name": "manage_subagents",
+            "status": "completed",
+            "args": {"Action": "kill", "ConversationIds": [child_a]}
+        }
+    });
+    {
+        let mut tree = session.subagents.lock().unwrap();
+        hub.resolve_antigravity_before_annotate(&mut tree, Some(PARENT_CID), &kill["update"]);
+        tree.annotate_live(&mut kill, true);
+    }
+    assert_eq!(kill.pointer("/_meta/acpmux/subagents/0/id"), Some(&json!("call_a")));
+    assert_eq!(kill.pointer("/_meta/acpmux/subagents/0/state"), Some(&json!("cancelled")));
+
+    // Brief `user_message_chunk` records are stored with `_meta.acpmux.subagent` set.
+    let mut events = Vec::new();
+    hub.store.scan("chat-agy", 0, &mut |e| {
+        events.push(e);
+        true
+    })?;
+    assert!(
+        events.iter().any(|e| e.kind == "user_message_chunk"
+            && e.msg.pointer("/params/_meta/acpmux/subagent") == Some(&json!("call_a"))
+            && e.msg.pointer("/params/update/content/text") == Some(&json!(prompt_a))),
+        "expected subagent-scoped brief for call_a: {events:?}"
+    );
+    Ok(())
+}
