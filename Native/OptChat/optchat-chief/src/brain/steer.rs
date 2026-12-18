@@ -2,10 +2,10 @@
 //! (parity item 7): the brain steers them into the running session
 //! (`AgentPort::steer`, a steered `session/prompt` with `steerOnly`); Claude
 //! Code reads them at its next tool boundary, and the turn's one reply
-//! answers them too. Every queued message goes at once, in order. They are
-//! logged as `user` where they arrived: once acpmux says Claude Code read
-//! them, and at once on a harness that answers a steer only at the turn's
-//! end (codex-acp). A message too big to go in whole (over the view's
+//! answers them too. Messages keep their arrival order. They are
+//! logged as `user` where they arrived: when Claude Code or Codex acknowledges
+//! them, or at once on a harness that only answers at the end of the turn.
+//! A message too big to go in whole (over the view's
 //! budget, or over 20 images: the reference's Memory.whole) is not steered;
 //! it waits for the next turn, which builds its node first.
 //!
@@ -45,6 +45,8 @@ pub(super) struct Steering {
     pub(super) items: Vec<Queued>,
     /// Logged when sent (a harness that answers at the turn's end).
     pub(super) logged: bool,
+    /// A Codex injection must be acknowledged before a later message can pass it.
+    pub(super) codex: bool,
 }
 
 /// Whether `items` hold a person's message (a report never interrupts).
@@ -72,7 +74,25 @@ impl Brain {
         let Some(turn) = self.state.turn.as_ref() else {
             return false;
         };
+        if self.stop_wanted || self.owner_stopped {
+            return false;
+        }
         let (key, session) = (turn.key.clone(), turn.session_id.clone());
+        let side = self.turn_side();
+        // A scheduled wake may still be starting its first prompt. Give a person their
+        // own turn and budget, even if the harness is capable of taking live input.
+        if self.wake_run.is_some()
+            && self
+                .queue
+                .iter()
+                .any(|q| q.is_owner_message() && q.conversation == side)
+        {
+            self.interrupt_for_person("a person took over from a scheduled wake");
+            return false;
+        }
+        if self.steering.iter().any(|s| s.codex && s.key == key) {
+            return false;
+        }
         // Unread steers of this turn are being taken back; the turn is cut
         // when they are, and the next turn takes the queue.
         if self.withdrawing.as_deref() == Some(key.as_str()) {
@@ -83,7 +103,6 @@ impl Brain {
         let Some(session) = session else {
             return false;
         };
-        let side = self.turn_side();
         let (mut bytes, mut images) = (0usize, 0usize);
         let take = self
             .queue
@@ -117,12 +136,14 @@ impl Brain {
         self.steer_seq += 1;
         let id = self.steer_seq;
         let prompt_id = format!("optchat-steer:{key}:{id}");
-        // Only Claude Code says when it read a message; elsewhere the
-        // answer comes at the turn's end, so the message is logged now.
-        let at_end = self
+        // Both Codex bridges can reject an injection after its write succeeded.
+        // Only the acknowledgement makes this part of the running turn.
+        let family = self
             .turn_engine
             .as_ref()
-            .is_none_or(|e| self.family_of(&e.harness) != Family::Claude);
+            .map(|e| self.family_of(&e.harness));
+        let codex = family == Some(Family::Codex);
+        let at_end = !matches!(family, Some(Family::Claude | Family::Codex));
         // Their people join the turn before their words reach it, so the
         // rights hook holds the turn's next call to them too.
         self.add_turn_people(&items);
@@ -130,7 +151,8 @@ impl Brain {
         let logged = at_end && started.is_ok() && self.log_delivered(&items);
         // Claude Code says when it read the message: one it has not read by
         // the deadline interrupts the turn (`on_steer_deadline`).
-        if started.is_ok()
+        if family == Some(Family::Claude)
+            && started.is_ok()
             && !logged
             && has_person(&items)
             && self.steer_due.is_none()
@@ -143,6 +165,7 @@ impl Brain {
             key,
             items,
             logged,
+            codex,
         });
         let wait = match started {
             Ok(wait) => wait,
@@ -158,7 +181,7 @@ impl Brain {
                 let _ = tx.send(Input::Steered { id, result: wait() });
             });
         if let Err(e) = spawned {
-            (self.log)(&format!("waiting for a steer failed: {e}"));
+            self.steered(id, Err(format!("waiting for a steer failed: {e}")));
         }
         true
     }
@@ -181,6 +204,9 @@ impl Brain {
                     // Read: a later message may move the next long call too.
                     self.backgrounded = None;
                     self.log_delivered(&steer.items);
+                    if steer.codex {
+                        self.try_steer();
+                    }
                 } else {
                     // The turn read them and ended before this arrived.
                     self.log_items(&steer.items, |_, _| {});
@@ -191,7 +217,12 @@ impl Brain {
                 // The messages go back to the head of the queue. A person's
                 // stops the turn now, and the next turn takes it; a report
                 // waits for this turn's end.
-                let person = current && has_person(&steer.items);
+                let person = current
+                    && (has_person(&steer.items)
+                        || (steer.codex
+                            && self.queue.iter().any(|q| {
+                                q.is_owner_message() && q.conversation == self.turn_side()
+                            })));
                 (self.log)(&format!(
                     "turn {}: the message could not reach the running turn ({e}); {}",
                     steer.key,
@@ -216,6 +247,19 @@ impl Brain {
             }
         }
         self.maybe_start_turn();
+    }
+
+    /// The owner stopped the turn explicitly. Include pending Codex input in the
+    /// stopped conversation, so a late refusal cannot restart the stopped work.
+    pub(super) fn stop_codex_input(&mut self) {
+        let Some(turn) = &self.state.turn else { return };
+        let (stopped, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.steering)
+            .into_iter()
+            .partition(|s| s.codex && s.key == turn.key);
+        self.steering = rest;
+        for steer in stopped {
+            self.log_delivered(&steer.items);
+        }
     }
 
     /// The steer deadline passed: a person's message Claude Code has not

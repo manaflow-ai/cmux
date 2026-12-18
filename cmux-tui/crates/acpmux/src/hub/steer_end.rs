@@ -1,7 +1,7 @@
 //! The answer of a turn that took steers (E19, 2026-10-09).
 //!
-//! codex-acp folds a steered `session/prompt` into the running turn and, at
-//! the turn's end, answers only the last prompt it got: the turn's own
+//! Some adapters fold a steered `session/prompt` into the running turn and, at
+//! the turn's end, answer only the last prompt it got: the turn's own
 //! prompt and the earlier steers never get an answer, so their callers (the
 //! Chief's turn) waited forever. A steer whose answer ends the turn (any
 //! stop reason but Claude Code's `steered`, which it gives when it read the
@@ -44,10 +44,48 @@ fn answers_earlier_prompt_early(info: Option<&Value>) -> bool {
     info.and_then(|i| i.get("name")).and_then(Value::as_str) == Some("Antigravity ACP Server")
 }
 
+/// The external adapter advertises _session/steering. A second session/prompt can cancel
+/// the first. Before 2.4.0 even the extension can independently start an untracked turn
+/// when the prompt is still starting or already over (codex-acp docs/steering.md).
+/// The embedded cmux-codex-acp adapter has its own turn-id-bound prompt protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SteerWire {
+    Prompt,
+    Codex,
+    Queue,
+}
+
+pub(super) fn steer_wire(info: Option<&Value>) -> SteerWire {
+    let Some(info) = info.filter(|i| {
+        i.get("name").and_then(Value::as_str) == Some("@agentclientprotocol/codex-acp")
+    }) else {
+        return SteerWire::Prompt;
+    };
+    let version = info.get("version").and_then(Value::as_str).unwrap_or_default();
+    let mut parts = version.split('.').map(|part| part.parse::<u32>().ok());
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(Some(major)), Some(Some(minor)), Some(Some(_)), None) if (major, minor) >= (2, 4) => {
+            SteerWire::Codex
+        }
+        _ => SteerWire::Queue,
+    }
+}
+
+fn codex_steer_result(answer: Value) -> Result<Value, RpcError> {
+    match answer.get("outcome").and_then(Value::as_str) {
+        Some("injected") => Ok(json!({"stopReason": "steered"})),
+        Some("promptRequired" | "failed") => {
+            Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN))
+        }
+        _ => Err(RpcError::internal("codex-acp returned an unexpected steering outcome")),
+    }
+}
+
 /// Whether an ACP `initialize` result's agent steers mid-turn: it says so with
 /// `_meta.steering.supported`, or is one of [`STEERS_UNADVERTISED`].
 pub(super) fn init_supports_steering(init: &Value) -> bool {
-    init.pointer("/_meta/steering/supported").and_then(Value::as_bool).unwrap_or(false)
+    (steer_wire(init.get("agentInfo")) != SteerWire::Queue
+        && init.pointer("/_meta/steering/supported").and_then(Value::as_bool).unwrap_or(false))
         || steers_unadvertised(init.get("agentInfo"))
 }
 
@@ -252,6 +290,17 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     held: Option<&(dyn Fn() -> bool + Send + Sync)>,
     on_sent: F,
 ) -> Result<Value, RpcError> {
+    let codex_steer = if steer {
+        match session.read_meta(|m| steer_wire(m.agent_info.as_ref())) {
+            SteerWire::Queue => {
+                return Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN));
+            }
+            SteerWire::Codex => true,
+            SteerWire::Prompt => false,
+        }
+    } else {
+        false
+    };
     let mut ended = session.steer_end.subscribe();
     let handoff_steer = child.translator.is_none()
         && session.read_meta(|m| answers_earlier_prompt_early(m.agent_info.as_ref()));
@@ -300,7 +349,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
             published.store(true, std::sync::atomic::Ordering::SeqCst);
             return settled(answer);
         }
-        if bound && session.turn().is_none_or(|t| t.turn_id != turn_id) {
+        if (bound || codex_steer) && session.turn().is_none_or(|t| t.turn_id != turn_id) {
             return Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN));
         }
         // A steer that may not go in now (an inbox notice behind a waiting prompt or past the
@@ -348,11 +397,32 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
             on_sent();
             drop(input_handoff);
         };
-        if confirm_written {
-            child.request_with_confirmed_hook(method::SESSION_PROMPT, params, fence, callback).await
+        let method = if codex_steer {
+            crate::no_panic::JsonExt::set(
+                &mut params,
+                "_meta",
+                json!({"steering": {"idleBehavior": "promptRequired"}}),
+            );
+            "_session/steering"
         } else {
-            child.request_with_hook(method::SESSION_PROMPT, params, fence, callback).await
+            method::SESSION_PROMPT
+        };
+        let send = async {
+            if confirm_written {
+                child.request_with_confirmed_hook(method, params, fence, callback).await
+            } else {
+                child.request_with_hook(method, params, fence, callback).await
+            }
+        };
+        if !codex_steer {
+            return send.await;
         }
+        // This extension acknowledges injection, never the duration of the turn. A
+        // broken adapter must not leave the queue waiting forever for its receipt.
+        tokio::time::timeout(std::time::Duration::from_secs(15), send)
+            .await
+            .map_err(|_| RpcError::internal("codex-acp did not acknowledge steering"))?
+            .and_then(codex_steer_result)
     };
     tokio::pin!(request);
     loop {
@@ -406,6 +476,13 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
                 if let Some((turn, answer)) = by_steer
                     && settles(&turn)
                 {
+                    // The original prompt can finish before the extension answers
+                    // promptRequired. Its completion is not a receipt for this input.
+                    if codex_steer && delivery_started.load(std::sync::atomic::Ordering::SeqCst)
+                        && !forced(&answer)
+                    {
+                        continue;
+                    }
                     return settled(answer);
                 }
             }
@@ -771,7 +848,12 @@ impl Hub {
                     // messages go in with the next notice (`inbox.rs` `notice_done`): unmarked,
                     // the chat showed them twice, and the log said they went in twice.
                     let waits = prompt_held.load(std::sync::atomic::Ordering::SeqCst);
-                    if bound || waits || inbox_notice {
+                    if bound
+                        || waits
+                        || inbox_notice
+                        || session
+                            .read_meta(|m| steer_wire(m.agent_info.as_ref()) == SteerWire::Codex)
+                    {
                         let msg = json!({"promptId": prompt_id, "turnId": turn_id});
                         self.append(session, "mux", "steer_withdrawn", msg);
                     }

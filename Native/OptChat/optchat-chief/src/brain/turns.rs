@@ -86,6 +86,11 @@ impl Brain {
         if self.phase != Phase::Idle || !self.queue.iter().any(Queued::wakes) || !self.ready() {
             return;
         }
+        // A late refusal belongs ahead of any newer messages. The Codex extension
+        // answers separately from the original prompt, including at a turn boundary.
+        if self.steering.iter().any(|s| s.codex) {
+            return;
+        }
         // An adopted turn session still runs (an update relaunch): it ends
         // first, then its resume runs.
         if self.orphan_wait.is_some() {
@@ -1656,7 +1661,10 @@ impl Brain {
         let done_conversation = conversation.clone();
         // A turn stopped for a newer message posts nothing: the next turn,
         // which starts now with that message, answers both.
-        let superseded = outcome.cancelled && self.stop_wanted;
+        // A wake can finish normally before its cancel arrives. Its draft is
+        // still superseded, but an unrelated harness failure remains visible.
+        let superseded = self.stop_wanted
+            && (outcome.cancelled || (self.wake_run.is_some() && outcome.error.is_none()));
         self.trace_end(key, &outcome, superseded);
         // A failure names the harness that ran the turn, and the one it
         // stood in for when acpmux moved the session onto a fallback.

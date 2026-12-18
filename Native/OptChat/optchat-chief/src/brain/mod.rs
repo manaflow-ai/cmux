@@ -2710,9 +2710,9 @@ impl Brain {
         };
         let wakes = item.wakes();
         let owner = item.is_owner_message();
-        // A person's message for the running wake run lifts its cost limit
-        // (memory.rs): the person is answered whatever the run cost.
-        if owner && same {
+        // A native wake that a person joins lifts its cost limit. On acpmux
+        // the person starts a fresh turn with their own budget instead.
+        if owner && same && !matches!(self.settings.engine, Engine::Acpmux) {
             self.lift_wake_budget();
         }
         self.queue.push_back(item);
