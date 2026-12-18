@@ -1,0 +1,157 @@
+/* Gallery-only comparison layout for inline file-type language icon variants. */
+.fki-stage {
+  position: relative;
+  padding: 20px;
+  color: var(--cv-text);
+  font-size: var(--text-body, 14px);
+  line-height: 1.5;
+  overflow: hidden;
+}
+
+.fki-stage.is-glass {
+  padding: 24px;
+  border-radius: 14px;
+  background: #0d1322;
+}
+
+.fki-wallpaper {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 16% 20%, rgba(234, 100, 54, 0.34), transparent 44%),
+    radial-gradient(circle at 82% 24%, rgba(75, 150, 232, 0.38), transparent 46%),
+    radial-gradient(circle at 52% 86%, rgba(168, 85, 247, 0.3), transparent 50%),
+    linear-gradient(135deg, #101728 0%, #1b243b 48%, #14192b 100%);
+}
+
+:root[data-theme="light"] .fki-stage.is-glass {
+  background: #dce7f5;
+}
+
+:root[data-theme="light"] .fki-wallpaper {
+  background:
+    radial-gradient(circle at 18% 22%, rgba(244, 152, 114, 0.42), transparent 46%),
+    radial-gradient(circle at 80% 20%, rgba(112, 178, 248, 0.46), transparent 48%),
+    radial-gradient(circle at 54% 84%, rgba(186, 154, 248, 0.38), transparent 52%),
+    linear-gradient(135deg, #eef4fc 0%, #dce6f7 50%, #e7e1f7 100%);
+}
+
+.fki-sheet {
+  position: relative;
+  z-index: 1;
+}
+
+.fki-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.fki-grid.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 820px) {
+  .fki-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.fki-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--cv-text) 3.5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--cv-text) 10%, transparent);
+}
+
+.fki-sheet.is-glass .fki-card {
+  background: rgba(18, 22, 34, 0.64);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.24);
+}
+
+:root[data-theme="light"] .fki-sheet.is-glass .fki-card {
+  background: rgba(255, 255, 255, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.1);
+}
+
+.fki-card__header {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--cv-text) 9%, transparent);
+}
+
+.fki-card__eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--agent-link);
+}
+
+.fki-card__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--cv-text);
+}
+
+.fki-card__subtitle {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--cv-text-dim, var(--cv-text-muted));
+}
+
+.fki-card__prose {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--cv-text);
+}
+
+.fki-card__prose p {
+  margin: 0;
+}
+
+.fki-specimen {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--cv-text) 9%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fki-specimen__label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--cv-text-dim, var(--cv-text-muted));
+}
+
+.fki-specimen__grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.fki-specimen__item {
+  white-space: nowrap;
+}
