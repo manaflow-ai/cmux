@@ -18,7 +18,7 @@ fn caller() -> Caller {
 #[test]
 fn a_webkit_session_waits_for_the_app_to_connect() {
     let engines = Arc::new(HostEngines::new(crate::host::agent_bundle()));
-    let host = Host::new(engines, "/tmp");
+    let host = Host::new(engines.clone(), "/tmp");
     let opened = std::thread::spawn(move || {
         host.dispatch(&caller(), "browser.repl.open", &json!({"session": "w", "engine": "webkit"}))
     });
@@ -79,7 +79,7 @@ fn auto_is_the_apps_engine_while_the_app_is_connected() {
     // The shared `default` session never drives the person's tabs.
     assert_eq!(engines.auto_engine(false), "headless");
 
-    let host = Host::new(engines.clone(), "/tmp");
+    let host = Host::new(engines, "/tmp");
     let opened =
         host.dispatch(&caller(), "browser.repl.open", &json!({"session": "agent-chat"})).unwrap();
     assert_eq!(opened["engine"], "cef", "{opened}");
