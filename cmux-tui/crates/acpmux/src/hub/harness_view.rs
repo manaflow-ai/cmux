@@ -100,8 +100,83 @@ impl Hub {
         if let Some(picks) = self.person.new_chat_picks() {
             view.set("lastPicks", picks);
         }
+        // The person's most used agents, most first: the logos every New Agent Chat button draws.
+        view.set("topHarnesses", Value::Array(top_harnesses(&cfg, &chats)));
         view
     }
+}
+
+/// At most this many `topHarnesses` rows: the New Agent Chat buttons draw three logos.
+pub(super) const TOP_HARNESSES: usize = 3;
+
+/// `topHarnesses`: the person's most used agents, most first, from the chats this daemon keeps
+/// (nothing leaves the device but the counts, as `lastPicks` does). Counts only the person's own
+/// chats: the app made it, or an agent opened it for them (`host_level::starts_as_persons`); a
+/// sub-session, a Chief's own session (`wait_start`), a compactor node (`throwaway`) or a script's
+/// chat is not a pick. Profiles of one family count as one, under the family's most used profile,
+/// so two Claude profiles never draw the same logo twice. Only a harness the picker can start now
+/// (configured, not terminal, not unavailable). Ties go to the newest chat, then the id.
+/// Each row: `{harness, family, chats, lastUsedMs}`; empty for a new person.
+pub(super) fn top_harnesses(
+    cfg: &Config,
+    chats: &HashMap<String, Vec<Arc<Session>>>,
+) -> Vec<Value> {
+    struct Family {
+        family: String,
+        chats: usize,
+        last: u64,
+        best: (usize, u64, String),
+    }
+    let mut families: HashMap<String, Family> = HashMap::new();
+    for (name, sessions) in chats {
+        let Some(profile) = cfg.harnesses.get(name) else { continue };
+        if profile.kind == crate::config::HarnessKind::Terminal
+            || cfg.unavailable.contains_key(name)
+        {
+            continue;
+        }
+        let (mut count, mut last) = (0usize, 0u64);
+        for s in sessions {
+            let m = s.meta.lock().unwrap_or_else(|e| e.into_inner());
+            let persons = super::host_level::starts_as_persons(
+                m.created_by.as_ref(),
+                true,
+                m.opened_for_person,
+            );
+            if persons && m.subsession.is_none() && !m.wait_start && !m.throwaway {
+                count += 1;
+                last = last.max(m.updated_at);
+            }
+        }
+        if count == 0 {
+            continue;
+        }
+        let family = crate::config::derive_family(name, profile);
+        let entry = families.entry(family.clone()).or_insert_with(|| Family {
+            family,
+            chats: 0,
+            last: 0,
+            best: (0, 0, String::new()),
+        });
+        entry.chats += count;
+        entry.last = entry.last.max(last);
+        // The family's most used profile names it; ties to the newest, then the first id.
+        let (best_count, best_last, best_name) = &entry.best;
+        let better =
+            (count, last).cmp(&(*best_count, *best_last)).then_with(|| best_name.cmp(name));
+        if best_name.is_empty() || better.is_gt() {
+            entry.best = (count, last, name.clone());
+        }
+    }
+    let mut ranked: Vec<Family> = families.into_values().collect();
+    ranked.sort_by(|a, b| {
+        b.chats.cmp(&a.chats).then(b.last.cmp(&a.last)).then_with(|| a.best.2.cmp(&b.best.2))
+    });
+    ranked
+        .into_iter()
+        .take(TOP_HARNESSES)
+        .map(|f| json!({"harness": f.best.2, "family": f.family, "chats": f.chats, "lastUsedMs": f.last}))
+        .collect()
 }
 
 impl Hub {

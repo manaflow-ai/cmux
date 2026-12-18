@@ -202,3 +202,90 @@ async fn opencode_compaction_reads_current_settings_without_walking_chats() {
     assert_eq!(SESSION_WALKS.with(std::cell::Cell::get), 0);
     hub.shutdown_all().await;
 }
+
+/// One chat's meta with its creator and the flags `topHarnesses` reads.
+fn chat(id: &str, harness: &str, updated: u64, extra: Value) -> SessionMeta {
+    let mut v = json!({
+        "schema": crate::store::META_SCHEMA, "id": id, "name": id, "harness": harness,
+        "cwd": "/tmp", "status": "closed", "createdAt": 1, "updatedAt": updated,
+        "createdBy": {"kind": "person"},
+    });
+    v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    serde_json::from_value(v).unwrap()
+}
+
+fn top(view: &Value) -> Vec<(String, u64)> {
+    view["topHarnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["harness"].as_str().unwrap().to_owned(), r["chats"].as_u64().unwrap()))
+        .collect()
+}
+
+/// The New Agent Chat buttons' logos (`topHarnesses`): the person's three most used agents,
+/// most first. A new person gets none; agents', scripts', Chief's and sub-session chats are not the
+/// person's picks; one family's profiles count once; ties go to the newest chat.
+#[tokio::test]
+async fn top_harnesses_ranks_the_persons_own_chats_by_family() {
+    let mut cfg = Config::default();
+    let acp = |family: &str| -> crate::config::HarnessProfile {
+        serde_json::from_value(json!({"kind": "acp", "argv": ["agent"], "family": family})).unwrap()
+    };
+    for (name, family) in [
+        ("claude", "claude"),
+        ("claude-work", "claude"),
+        ("codex", "codex"),
+        ("gemini", "gemini"),
+        ("amp", "amp"),
+        ("gone", "gone"),
+    ] {
+        cfg.harnesses.insert(name.into(), acp(family));
+    }
+    cfg.harnesses.insert(
+        "tui".into(),
+        serde_json::from_value(json!({"kind": "terminal", "argv": ["tui"], "family": "tui"}))
+            .unwrap(),
+    );
+    cfg.unavailable.insert("gone".into(), "not installed".into());
+    let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
+    assert_eq!(top(&hub.harnesses_view().await), vec![], "a new person has no ranking");
+
+    let mut n = 0u64;
+    let mut add = |harness: &str, count: u64, updated: u64, extra: Value| {
+        for _ in 0..count {
+            n += 1;
+            drop(hub.load_test_session(chat(&format!("c{n}"), harness, updated, extra.clone())));
+        }
+    };
+    // Codex: 4 of the person's own. Claude: 2 + 2 across two profiles (4, newer than Codex's),
+    // named by its more used profile. Gemini: 1 the person made, 1 an agent opened for them.
+    add("codex", 4, 100, json!({}));
+    add("claude", 1, 200, json!({}));
+    add("claude-work", 3, 150, json!({}));
+    add("gemini", 1, 50, json!({}));
+    add("gemini", 1, 40, json!({"createdBy": {"kind": "agent"}, "openedForPerson": true}));
+    // Not the person's picks: an agent's helper, a script's chat, a Chief's own session, a
+    // compactor node, a sub-session.
+    add("amp", 9, 900, json!({"createdBy": {"kind": "agent"}}));
+    add("amp", 9, 900, json!({"createdBy": {"kind": "script"}}));
+    add("amp", 9, 900, json!({"waitStart": true}));
+    add("amp", 9, 900, json!({"throwaway": true}));
+    add("amp", 9, 900, json!({"subsession": {"startedBy": "c1", "shortName": "t", "depth": 1}}));
+    add("amp", 1, 10, json!({}));
+    // Not startable from the picker now: unavailable, terminal, no longer configured.
+    add("gone", 20, 900, json!({}));
+    add("tui", 20, 900, json!({}));
+    add("removed", 20, 900, json!({}));
+
+    let view = hub.harnesses_view().await;
+    assert_eq!(
+        top(&view),
+        vec![("claude-work".into(), 4), ("codex".into(), 4), ("gemini".into(), 2)],
+        "{}",
+        view["topHarnesses"]
+    );
+    assert_eq!(view["topHarnesses"][0]["family"], "claude");
+    assert_eq!(view["topHarnesses"][0]["lastUsedMs"], 200);
+    hub.shutdown_all().await;
+}
