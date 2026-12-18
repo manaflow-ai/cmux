@@ -3818,6 +3818,20 @@ class IsolatedHarnessTest(unittest.TestCase):
                                  123, "socket", Path("copy.app"), Path("out"),
                                  prepared=SimpleNamespace(notes=notes))
 
+    def test_look_cannot_enable_the_fake_agents_http_integration_mode(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            side = SimpleNamespace(dir=lambda: root)
+            kit = SimpleNamespace(__file__=str(root / "kit/nightly_steps.py"),
+                                  _load=lambda *a: SimpleNamespace(normalize=lambda value: value))
+            upstream = {"FAKE_UPSTREAM_URL": "https://unused.invalid"}
+            for inherited in (True, False):
+                profile = {"id": "demo", "env": {} if inherited else upstream}
+                with unittest.mock.patch.dict(os.environ, upstream if inherited else {}, clear=True), \
+                        self.assertRaisesRegex(hv.LookError, "FAKE_UPSTREAM_URL"):
+                    hv.prepare_kit_home(kit, None, root, "head", side, "webkit", flow_fake=profile)
+
     def test_fake_harness_needs_a_kit_instead_of_silently_using_a_real_model(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp) / "steps.json"

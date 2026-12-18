@@ -2068,6 +2068,9 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     wanted = data.get("fakeHarness") if isinstance(data, dict) and data.get("fakeHarness") else flow_fake
     spec = fake.normalize(wanted)
     if spec is not None:
+        # The fake agent also supports HTTP integration tests. A visual scenario must stay offline.
+        if spec.get("env", {}).get("FAKE_UPSTREAM_URL") or os.environ.get("FAKE_UPSTREAM_URL"):
+            raise LookError("fakeHarness: hot-verify does not allow FAKE_UPSTREAM_URL")
         # The head's test agent speaks the same protocol as the daemon under test. Its data files are versioned
         # alongside it; fake.prepare rejects missing required siblings rather than running a real harness.
         (files / "fake_harness.json").write_text(json.dumps(spec))
