@@ -1373,11 +1373,7 @@ fn github_status_is_listed_with_its_instruction() {
     assert!(crate::mcp_hint::names(&all).any(|n| n == crate::github_status::TOOL));
     let text = instructions(&all).unwrap();
     assert!(text.contains("call github_status"), "{text}");
-    assert!(!text.contains("bg_start"), "BG_STEER removed: {text}");
-    assert!(
-        !text.contains("as one batch of independent tool calls"),
-        "PARALLEL_STEER removed: {text}"
-    );
+    assert!(!text.contains("bg_start") && !text.contains("independent tool calls"), "{text}");
     let scoped = allowed(all.clone(), Some("acpmux_github_status"));
     assert_eq!(crate::mcp_hint::names(&scoped).collect::<Vec<_>>(), ["github_status"]);
     assert_eq!(instructions(&scoped).unwrap(), crate::github_status::STEER);
