@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50226764158",
+  "recorded_at": "2026-12-18T04:52:04Z",
+  "reason": "cmux-tui d712c2eb133c changes the image's cmux-tui (pinned b61b0b83c2cc)",
+  "dry_run": false,
+  "cmux_tui": "d712c2eb133cf68a6396f6bf3d36dd991811c041",
+  "fixes": [
+    {
+      "sha": "d712c2eb133cf68a6396f6bf3d36dd991811c041",
+      "mergedAt": "2026-12-18T04:29:07Z",
+      "subject": "acpmux,cmux-tui: remove forced closing-recap instruction from chat guidance and cmux_exec (#86395)"
+    },
+    {
+      "sha": "8b7fd6e4f7f244363e29cbdcd6de6096e40c031c",
+      "mergedAt": "2026-12-18T04:26:51Z",
+      "subject": "acpmux: render local HTML transcript links in the current cmux app (#86411)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T04:52:04Z",
+    "snapshot_id": "sh-f0039a2a92c14474a768401cd530f722",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50226764158): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "caa95f616ddba052757fa7716f8a4c0db73634ed",
+    "image": "cloud-native-auto-d712c2eb-50226764158-1",
+    "revision": "ci-50226764158-1",
+    "at": "2026-12-18T04:52:04Z"
+  },
+  "rolled_back": false
+}
