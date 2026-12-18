@@ -123,8 +123,6 @@ public final class UpdaterService {
     public let whatsNew: WhatsNewCenter
     /// The one-time ask to star cmux on GitHub, in the tip card's slot (``StarPromptCenter``).
     public let starPrompt: StarPromptCenter
-    /// The dismissible sidebar offer for switching back to Classic.
-    public let classicSidebar: ClassicSidebarOffer
     /// Where a staged update is recorded for the next build's What's New (nil: not recorded).
     @ObservationIgnored let lastUpdates: WhatsNewLastUpdateStore?
     /// The record last written, so an unchanged one is not written again.
@@ -416,7 +414,6 @@ public final class UpdaterService {
         let lastUpdates = recordsUpdates ? (lastUpdateStore ?? WhatsNewLastUpdateStore.app(bundleIdentifier: identity.bundleIdentifier)) : nil
         self.lastUpdates = lastUpdates
         starPrompt = StarPromptCenter(defaults: defaults, now: now)
-        classicSidebar = ClassicSidebarOffer(identity: identity, defaults: defaults)
         whatsNew = WhatsNewCenter(currentVersion: identity.shortVersion, currentBuild: identity.build, defaults: defaults,
                                   sources: Self.whatsNewSources(identity: identity), lastUpdates: lastUpdates)
         // On disk too (``UpdateLogFile``): unified logging kept none of a nightly's updater lines.

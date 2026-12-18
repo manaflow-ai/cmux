@@ -86,7 +86,7 @@ enum SidebarCardFeed {
         case .noticeAction(SidebarCardFeed.classicCardID, SidebarCardFeed.classicSwitchAction):
             let updater = services.updater
             Task { _ = await updater.switchToClassic() }
-        case .dismissNotice(SidebarCardFeed.classicCardID): services.updater.classicSidebar.dismiss()
+        case .dismissNotice(SidebarCardFeed.classicCardID): classicSidebarOffer(for: services.updater).dismiss()
         case .noticeAction(let card, let action) where !services.machineAsks.answer(card, action: action):
             noticeAction(card, action, updater: services.updater, registry: services.registry, open: { openUpdateLink($0, services: services) })
         case .dismissNotice(let card) where !services.machineAsks.answer(card, action: nil): dismissNotice(card, updater: services.updater)
@@ -117,7 +117,7 @@ enum SidebarCardFeed {
     /// The "cmux Updated!" card while it shows (nil while an update is staged
     /// or an update status shows: they have the slot).
     static func updatedCard(_ updater: UpdaterService) -> SidebarUpdatedCard? {
-        guard !updater.classicSidebar.isOffered, updater.readyCard == nil, updater.card == nil, updater.testFeedURL == nil, updater.whatsNew.showsUpdatedCard else { return nil }
+        guard !classicSidebarOffer(for: updater).isOffered, updater.readyCard == nil, updater.card == nil, updater.testFeedURL == nil, updater.whatsNew.showsUpdatedCard else { return nil }
         return SidebarUpdatedCard(title: UpdaterService.updatedCardTitle, whatsNewTitle: UpdaterService.updatedCardWhatsNewTitle,
                                   dismissLabel: UpdaterService.updatedCardDismissLabel)
     }
@@ -178,7 +178,8 @@ enum SidebarCardFeed {
     /// announcements and the tip also wait for the "cmux Updated!" card.
     static func noticeCard(_ updater: UpdaterService, registry: ActionRegistry?) -> SidebarNoticeCard? {
         if let back = updater.revertNotice { return .status(id: updateCardID, title: back.title, detail: back.detail, fraction: back.fraction, working: back.working, dismissLabel: UpdaterService.cardDismissLabel) }
-        if updater.classicSidebar.isOffered { return classicCard(updater.classicSidebar) }
+        let classic = classicSidebarOffer(for: updater)
+        if classic.isOffered { return classicCard(classic) }
         guard updater.readyCard == nil else { return nil }
         if let shown = updater.cardPresentation { return notice(shown, asked: updater.cardWaitsOnPerson) }
         if let text = updater.testFeedCardText {
@@ -227,7 +228,7 @@ enum SidebarCardFeed {
 
     /// The staged update card (UPDATE-CARD; nil while checking or downloading).
     static func updateCard(_ updater: UpdaterService) -> SidebarUpdateCard? {
-        updater.classicSidebar.isOffered ? nil : updater.readyCard.map { updateCard($0) }
+        classicSidebarOffer(for: updater).isOffered ? nil : updater.readyCard.map { updateCard($0) }
     }
 
     static let classicCardID = "classic-switch"
