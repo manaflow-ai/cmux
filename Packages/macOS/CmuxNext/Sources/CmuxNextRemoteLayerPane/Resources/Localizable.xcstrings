@@ -5393,7 +5393,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You added it, but macOS doesn’t check the code it loads, so this may not be the code you added. It will see what you type in its pane until it quits."
+            "value": "macOS doesn’t check the code it loads, so this may not be the code you added. It will see what you type until it quits."
           }
         },
         "ar": {

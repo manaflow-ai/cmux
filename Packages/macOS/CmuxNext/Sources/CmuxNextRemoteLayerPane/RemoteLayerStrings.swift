@@ -72,7 +72,7 @@ nonisolated enum RemoteLayerStrings {
     static func approvalOnceTitle(_ name: String) -> String { String(format: t("remoteLayer.approval.onceTitle", "Show “%@” this time?"), name) }
     static var approvalOnceGives: String {
         t("remoteLayer.approval.onceGives",
-          "You added it, but macOS doesn’t check the code it loads, so this may not be the code you added. It will see what you type in its pane until it quits.")
+          "macOS doesn’t check the code it loads, so this may not be the code you added. It will see what you type until it quits.")
     }
     static var approvalShowOnce: String { t("remoteLayer.approval.showOnce", "Show Once") }
     // Preview: a new build of a helper built on this Mac, before the person uses it.

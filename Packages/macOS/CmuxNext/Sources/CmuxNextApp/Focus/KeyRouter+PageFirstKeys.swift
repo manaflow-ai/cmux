@@ -28,15 +28,6 @@ extension KeyRouter {
         return candidate.tier != .system && pageOwnableActions.contains(candidate.id)
     }
 
-    /// Whether `candidate` goes to the helper app a focused any-content pane shows instead of running: one of
-    /// ``pageOwnableActions`` (Find and its neighbors), as a web page may own them. cmux's Find has nothing to search
-    /// in a helper's pane (it refused, "not a terminal"), and an app's own search takes Cmd-F as in any Mac app.
-    nonisolated static func helperPaneTakes(_ candidate: Candidate, focus: FocusState, facts: Facts) -> Bool {
-        guard case .page(_, let tab) = focus.resolved, internalPageKind(tab, page: facts.internalPage) == InternalPageID.remoteLayer.rawValue,
-              case .registry = candidate.source else { return false }
-        return candidate.tier != .system && pageOwnableActions.contains(candidate.id)
-    }
-
     /// The browser tab `controller`'s focused pane shows while a page has the keyboard.
     func focusedBrowserTab(in controller: WindowController) -> (any BrowserTab)? {
         guard case .browserPage = controller.focus.state.resolved, let pane = controller.focus.state.resolved.pane,
@@ -64,5 +55,16 @@ extension KeyRouter {
         guard let held = pageFirstOffer.take(event, from: tab) else { return false }
         run(held.candidate, context: held.context, window: held.window)
         return true
+    }
+}
+
+/// The keys the helper app of a focused any-content pane takes instead of cmux running their action.
+enum HelperPaneKeys {
+    /// One of ``KeyRouter/pageOwnableActions`` (Find and its neighbors), as a web page may own them. cmux's Find has nothing
+    /// to search in a helper's pane (it refused, "not a terminal"), and an app's own search takes Cmd-F as in any Mac app.
+    nonisolated static func takes(_ candidate: KeyRouter.Candidate, focus: FocusState, facts: KeyRouter.Facts) -> Bool {
+        guard case .page(_, let tab) = focus.resolved, case .registry = candidate.source,
+              KeyRouter.internalPageKind(tab, page: facts.internalPage) == InternalPageID.remoteLayer.rawValue else { return false }
+        return candidate.tier != .system && KeyRouter.pageOwnableActions.contains(candidate.id)
     }
 }
