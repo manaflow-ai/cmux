@@ -1,5 +1,13 @@
 import type { ReactNode } from "react";
-import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
+import {
+  Menu,
+  MenuAnchorTrigger,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  Submenu,
+} from "../../../ui/Menu";
 import type { NativeRowPopupRequest } from "./nativeRowPopup";
 import { dispatchNativeRowTool, type NativeRowMenuItem } from "./nativeRowTools";
 import { nativeRowPopupAnchor, useNativeRowPopupClose } from "./useNativeRowPopup";
@@ -14,6 +22,8 @@ export function NativeRowMenuPopup({ request }: { request: NativeRowPopupRequest
   };
   return (
     <Menu open onOpenChange={(open) => !open && close()}>
+      {/* No web button opens it: its submenus need a trigger in the menu's tree (ui/Menu.tsx). */}
+      <MenuAnchorTrigger />
       <MenuPopup
         key={request.seq}
         className="acpmux-chat-menu-popover"
@@ -31,6 +41,7 @@ export function NativeRowMenuPopup({ request }: { request: NativeRowPopupRequest
 function nativeRows(items: readonly NativeRowMenuItem[], pick: (item: NativeRowMenuItem) => void): ReactNode[] {
   const nodes: ReactNode[] = [];
   items.forEach((item, index) => {
+    if (item.hidden) return;
     if (item.separatorBefore && index > 0) nodes.push(<MenuSeparator key={`separator-${item.id}`} />);
     if (item.children?.length) {
       nodes.push(

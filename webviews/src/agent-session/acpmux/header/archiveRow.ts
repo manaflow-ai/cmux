@@ -27,6 +27,15 @@ export function markUnreadRow(
   markUnread: () => void,
   t: Translate = translate,
 ): Exclude<ChatMenuItem, "separator"> | undefined {
-  if (!chat.sessionId || !chat.local || chat.archived || chat.unread) return undefined;
-  return { key: "markUnread", label: t("chatMenu.markUnread"), icon: "unread.dot", onSelect: markUnread };
+  // Left out where it can never apply: no chat, a chat this Mac's acpmux doesn't hold (only it keeps the
+  // mark), or an archived one (its row is Unarchive). An already unread chat keeps the row, disabled, so the
+  // menu's shape doesn't change with read state (pane/chatMenu.ts).
+  if (!chat.sessionId || !chat.local || chat.archived) return undefined;
+  return {
+    key: "markUnread",
+    label: t("chatMenu.markUnread"),
+    icon: "unread.dot",
+    disabled: chat.unread,
+    onSelect: markUnread,
+  };
 }

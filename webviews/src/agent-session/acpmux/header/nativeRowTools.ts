@@ -50,6 +50,8 @@ export interface NativeRowMenuItem {
   role?: "destructive";
   children?: NativeRowMenuItem[];
   separatorBefore?: boolean;
+  /// Never drawn; the host finds it by id for `pane.tabRowTools.openMenu {menuItemId}` (an `expandOnly` row).
+  hidden?: boolean;
 }
 export interface NativeRowPanel {
   id: "inspector" | "summary";

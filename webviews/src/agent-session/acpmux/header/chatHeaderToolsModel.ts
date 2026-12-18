@@ -26,7 +26,14 @@ export type ChatMenuItem =
       destructive?: boolean;
       onSelect?: (event?: MouseEvent<HTMLElement> | PointerEvent<HTMLElement>) => void;
       children?: ChatMenuChild[];
+      /// Never drawn as a row: only a menu opened on it (ChatMenu `expand`: a bare `/continue`, the
+      /// palette's Continue In…) shows its children. Keep such rows after every group (pane/chatMenu.ts).
+      expandOnly?: boolean;
     };
+
+/// The rows a menu draws: every row but the `expandOnly` ones.
+export const drawnMenuRows = (rows: readonly ChatMenuItem[]): ChatMenuItem[] =>
+  rows.filter((row) => row === "separator" || !row.expandOnly);
 
 /// The menu's groups in order, the empty ones dropped, with a separator between each two.
 export const menuGroups = (...groups: ChatMenuItem[][]): ChatMenuItem[] =>

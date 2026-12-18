@@ -3,7 +3,7 @@ import { callNative } from "../callNative";
 import type { HarnessTarget } from "../cmuxCommands";
 import type { SaveDocument } from "../conversation/ArtifactPanel";
 import { copyText } from "../conversation/clipboard";
-import { switchForks } from "../conversation/messageMenu";
+import { canForkTurn, switchForks } from "../conversation/messageMenu";
 import type { TurnActions } from "../conversation/turnActions";
 import type { AcpmuxDirectClient } from "../direct";
 import type { HandoffStrings } from "../handoff/strings";
@@ -27,7 +27,6 @@ export type ChatMenuDeps = {
   archive: ReturnType<typeof archiveRow>;
   canContinue: boolean;
   directClient: RefObject<AcpmuxDirectClient | undefined>;
-  forkable: boolean;
   handoffLabels: HandoffStrings;
   handoffTargets: HarnessTarget[];
   ignoreFailure: (result: Promise<unknown>) => void;
@@ -42,6 +41,8 @@ export type ChatMenuDeps = {
   t: Translate;
   turnActions: TurnActions;
   paneView?: string | null;
+  /// Unused: Fork reads the snapshot itself (canFork, canForkTurn).
+  forkable?: unknown;
   accessGrants?: unknown;
   avatar?: unknown;
   chatMachine?: unknown;
@@ -77,14 +78,26 @@ export function chatMenuHasRows(quick: boolean, sessionId: string | undefined): 
 }
 
 /// The header's "..." menu for the pane's chat (AcpmuxPane's `chatMenu`): conversation-level
-/// actions only (at most 8 rows in 3 groups). Tab chrome, machine lifecycle, header buttons, and
-/// developer/debug tools live in their own surfaces and ⌘K.
+/// actions only, in 3 groups. Tab chrome, machine lifecycle, header buttons, and developer/debug
+/// tools live in their own surfaces and ⌘K.
+///
+/// One definition for every agent (Claude, Codex, Gemini/Antigravity, opencode, …): the rows and
+/// their order never depend on the agent kind, and a row the chat can't run *now* (a turn is
+/// running, nothing answered yet, already unread) is drawn disabled rather than dropped, so the
+/// menu keeps its shape (Leo, 2026-12-14: "idk why antigravity is different options compared to
+/// claude or whatever... they prob shouldnt differ"). A row is left out only where the chat can
+/// never do it; each such case says why below.
+///
+/// No submenu here hands the chat to another agent: Continue In… ("Hand off to…") left the menu
+/// (Leo, 2026-12-14: "i dont think hand off to necessarily does anything? ... we should already have
+/// fork capable stuff that's enough"). Fork stays; switching agents stays in the composer's agent
+/// picker and `/continue <agent>`. Its row is still built, `expandOnly`, so a bare `/continue` and
+/// the palette's Continue In… can open the menu on its list of agents.
 export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
   const {
     archive,
     canContinue,
     directClient,
-    forkable,
     handoffLabels,
     handoffTargets,
     ignoreFailure,
@@ -99,10 +112,24 @@ export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
     t,
     turnActions,
   } = deps;
-  const link = snapshot.sessionId ? sessionLink(snapshot.sessionId) : undefined;
-  // Fork immediately; Option-click or ⌘K opens destination choices.
-  const fork =
-    forkable && lastForkSeq !== undefined ? forkMenuRows(lastForkSeq, () => turnActions.fork?.(lastForkSeq), t) : [];
+  const sessionId = snapshot.sessionId;
+  const link = sessionId ? sessionLink(sessionId) : undefined;
+  // Fork immediately; Option-click or ⌘K opens destination choices. Left out only where acpmux does
+  // not serve forks for this chat at all (`canFork` false: an acpmux or agent adapter without fork,
+  // e.g. an older daemon); otherwise drawn, and disabled while it can't fork now (no finished turn
+  // yet, disconnected, or a turn running on an agent that forks only at the chat's end: canForkTurn).
+  const forkNow = canForkTurn(snapshot) && lastForkSeq !== undefined;
+  const fork: ChatMenuItem[] =
+    sessionId && snapshot.canFork
+      ? forkMenuRows(
+          lastForkSeq ?? 0,
+          () => {
+            if (lastForkSeq !== undefined) turnActions.fork?.(lastForkSeq);
+          },
+          t,
+        ).map((row) => (row === "separator" || forkNow ? row : { ...row, disabled: true }))
+      : [];
+  // Continue In…'s agents: only the menu opened on them (`expand`) draws them, never a row of the menu.
   const continueIn: ChatMenuItem[] =
     snapshot.canHandoff && handoffTargets.length > 0
       ? [
@@ -111,6 +138,7 @@ export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
             label: handoffLabels.continueIn,
             icon: "agent.handoff",
             disabled: !canContinue,
+            expandOnly: true,
             children: handoffTargets.map((target) => ({
               key: target.id,
               label: target.name,
@@ -160,7 +188,6 @@ export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
     ...display,
     icon: "site.permission.localfonts",
   };
-  const sessionId = snapshot.sessionId;
   const client = directClient.current;
   // A menu kept open across a chat switch never deletes the chat now shown.
   const sameChat = () =>
@@ -170,11 +197,15 @@ export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
   const remove = sessionId ? guarded(deleteChatRow(requestDelete, t)) : [];
 
   // Quick Chat's panel is not a tab: only the chat's own actions (no Share, Mark as Unread, or Archive).
-  if (quick) return menuGroups([...fork, ...continueIn], [...(copy ? [copy] : []), transcriptView], remove);
+  // Continue In… goes last, after every group, so leaving it out of the drawn menu leaves no stray line.
+  if (quick) return [...menuGroups(fork, [...(copy ? [copy] : []), transcriptView], remove), ...continueIn];
 
-  return menuGroups(
-    [...fork, ...continueIn],
-    [...(share ? [share] : []), ...(copy ? [copy] : []), transcriptView],
-    [...(markUnread ? [markUnread] : []), ...(archive ? [archive] : []), ...remove],
-  );
+  return [
+    ...menuGroups(
+      fork,
+      [...(share ? [share] : []), ...(copy ? [copy] : []), transcriptView],
+      [...(markUnread ? [markUnread] : []), ...(archive ? [archive] : []), ...remove],
+    ),
+    ...continueIn,
+  ];
 }
