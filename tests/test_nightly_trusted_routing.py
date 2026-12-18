@@ -100,7 +100,7 @@ RESERVED_MEMORY_JOBS = ('check-nightly-app-store-shelf',)
 HOSTED_SECRET_JOBS = ('sentry-dsyms-nightly', 'sign-release-notes', 'publish-release-notes', 'publish-nightly-reel',
                       'publish-nightly-next-github', 'keep-published-dsyms', 'published-in',
                       'dispatch-published-in', 'nightly-next-variant-from-r2',
-                      'admit-nightly-next-source', 'release-unadopted-nightly-next-source',
+                      'release-unadopted-nightly-next-source',
                       'admit-manual-nightly-next-source', 'release-manual-nightly-next-source',
                       # #62726: a manual note restore on the literal one-job JIT VM
                       # (test_nightly_owned_minis_only.HOSTED_RESTORE_JOBS).
@@ -139,6 +139,7 @@ NIGHTLY_NEXT_ONLY_OWNED = ('republish-nightly-deltas',)
 # route choice, so it stays a hand list; this is the other half of it: job -> why it is not hosted. A new secret job
 # must be named in one of the two (test_every_secret_job_is_hosted_or_named_owned), so none escapes the route check.
 OWNED_SECRET_JOBS = {
+    'admit-nightly-next-source': "admits the nightly-next source on the owned cmux-linux publication control route",
     "place-nightly-next-hedge": "polls the hedge placement with the CI pool tokens (POOL_TOKENS) on the ephemeral nightly Linux label (#81145)",
     "retry-nightly-next": "dispatches nightly-next loop retries with CMUX_RELEASE_APP_ID/KEY on the ephemeral nightly Linux label",
     "nightly-next-deltas": "signs the prebuilt post-feed deltas on the owned signing Mac behind its own whole-Mac claim",
