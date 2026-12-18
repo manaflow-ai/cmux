@@ -67,8 +67,9 @@ extension AppOnboardingServices {
             let outcome = try await owner.setup.classicMigration(seam: seam, offer: { $0.setupOffer },
                                                                  imported: { !$0.opened.isEmpty }) {
                 try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0, progress: { [weak self] fraction in
-                    guard fraction < 1, restoringToast == nil, let self else { return }
-                    restoringToast = ClassicImportStrings.restoringToast(in: self.services.windows.active?.window)
+                    guard fraction < 1, let self else { return }
+                    restoringToast?.dismiss()
+                    restoringToast = ClassicImportStrings.restoringToast(in: self.services.windows.active?.window, fraction: fraction)
                 })
             }
             restoringToast?.dismiss()

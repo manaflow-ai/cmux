@@ -148,15 +148,20 @@ enum OnboardingHandlers {
 enum ClassicImportStrings {
     /// A persistent working notice shown while a launch restores Classic workspaces. The final
     /// result replaces it when the run finishes.
+    static func restoringProgress(_ fraction: Double) -> String {
+        let percent = Int((fraction * 100).rounded())
+        return String(format: String(localized: "classicImport.toast.restoringProgress", defaultValue: "Restoring workspaces from classic cmux… %d%%", bundle: .module.inAppLanguage), percent)
+    }
+
     static var restoring: String {
         String(localized: "classicImport.toast.restoring",
                defaultValue: "Restoring workspaces from classic cmux…", bundle: .module.inAppLanguage)
     }
 
-    @MainActor static func restoringToast(in window: NSWindow?) -> CmuxToastHandle? {
+    @MainActor static func restoringToast(in window: NSWindow?, fraction: Double? = nil) -> CmuxToastHandle? {
         guard let window = window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
         return CmuxToastCenter.shared.show(
-            CmuxToast(id: "classicImport", message: restoring, duration: CmuxToast.untilClosed,
+            CmuxToast(id: "classicImport", message: fraction.map(restoringProgress) ?? restoring, duration: CmuxToast.untilClosed,
                       working: true, cause: .person), in: window)
     }
 
