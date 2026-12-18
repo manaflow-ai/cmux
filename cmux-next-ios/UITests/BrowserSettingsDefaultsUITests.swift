@@ -5,8 +5,9 @@ import XCTest
 /// domain of its own with no saved choice): Open New Pages has Automatic checked (Aziz, 2026-12-17),
 /// and Remove All Sign-ins from Macs and a Mac's Remove Sign-ins draw in the system's destructive red
 /// (Aziz, 2026-12-17), as their confirmations' buttons do. XCUITest exposes no button role, so the red
-/// is read from the buttons' own pixels. Setup's Sign out link, the one other sign-out, remove or
-/// delete control that was not marked destructive, is red too. Light and dark; every state is an attachment.
+/// is read from the buttons' own pixels. Settings' Sign out row is red as well, but setup's Sign out
+/// link is not: it draws in the label color (Aziz, 2026-12-18: red only in Settings). Light and dark;
+/// every state is an attachment.
 final class BrowserSettingsDefaultsUITests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
 
@@ -54,7 +55,7 @@ final class BrowserSettingsDefaultsUITests: XCTestCase {
     }
 
     @MainActor
-    func testSetupSignOutIsDestructiveRed() {
+    func testSetupSignOutDrawsInTheLabelColor() {
         for look in ["light", "dark"] {
             XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
             let app = XCUIApplication()
@@ -67,9 +68,34 @@ final class BrowserSettingsDefaultsUITests: XCTestCase {
             XCTAssertTrue(signOut.waitForExistence(timeout: 30), "\(look): setup's Sign out\n\(app.debugDescription)")
             for _ in 0..<6 where !signOut.isHittable { app.swipeUp() }
             pause(0.8)
-            attach(app, "setup-sign-out-red-\(look)")
+            attach(app, "setup-sign-out-label-\(look)")
             let red = Self.redPixels(signOut)
-            XCTAssertGreaterThan(red, 10, "\(look): setup's Sign out draws in red (\(red) red pixels)")
+            XCTAssertLessThan(red, 3, "\(look): setup's Sign out is not red (\(red) red pixels)")
+            let label = Self.labelPixels(signOut, dark: look == "dark")
+            XCTAssertGreaterThan(label, 10, "\(look): setup's Sign out draws in the label color (\(label) label pixels)")
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    func testSettingsSignOutIsDestructiveRed() {
+        for look in ["light", "dark"] {
+            XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+            let app = XCUIApplication()
+            app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+            app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
+                                    "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "settings",
+                                    "-cmuxMobile.settings.appearance", look]
+            app.launch()
+            let choose = app.scrollViews["setup.teams.choose"]
+            if choose.waitForExistence(timeout: 3), app.buttons["Manaflow"].exists { app.buttons["Manaflow"].tap() }
+            let signOut = app.buttons["settings.logout"]
+            XCTAssertTrue(signOut.waitForExistence(timeout: 40), "\(look): Settings' Sign out\n\(app.debugDescription)")
+            for _ in 0..<10 where !signOut.isHittable { app.windows.firstMatch.swipeUp(velocity: .slow) }
+            pause(0.8)
+            attach(app, "settings-sign-out-red-\(look)")
+            let red = Self.redPixels(signOut)
+            XCTAssertGreaterThan(red, 40, "\(look): Settings' Sign out draws in red (\(red) red pixels)")
             app.terminate()
         }
     }
@@ -90,6 +116,16 @@ final class BrowserSettingsDefaultsUITests: XCTestCase {
     /// How many of the element's pixels are red: the destructive role's system red (light 255,56,60;
     /// dark 255,66,69) or the theme's red text (light 215,0,21). The app's tint and label colors have none.
     @MainActor private static func redPixels(_ element: XCUIElement) -> Int {
+        countPixels(element) { r, g, b in r > 190 && g < 120 && b < 120 }
+    }
+
+    /// How many of the element's pixels are the theme's label color: black in light, white in dark.
+    /// The footer's secondary text (`label2`, 60% alpha) blends to mid grey and does not count.
+    @MainActor private static func labelPixels(_ element: XCUIElement, dark: Bool) -> Int {
+        countPixels(element) { r, g, b in dark ? (r > 225 && g > 225 && b > 225) : (r < 40 && g < 40 && b < 40) }
+    }
+
+    @MainActor private static func countPixels(_ element: XCUIElement, _ matches: (UInt8, UInt8, UInt8) -> Bool) -> Int {
         guard let cg = element.screenshot().image.cgImage else { return 0 }
         let width = cg.width, height = cg.height
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
@@ -102,7 +138,7 @@ final class BrowserSettingsDefaultsUITests: XCTestCase {
         }
         guard drawn else { return 0 }
         var count = 0
-        for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i] > 190 && pixels[i + 1] < 120 && pixels[i + 2] < 120 {
+        for i in stride(from: 0, to: pixels.count, by: 4) where matches(pixels[i], pixels[i + 1], pixels[i + 2]) {
             count += 1
         }
         return count
