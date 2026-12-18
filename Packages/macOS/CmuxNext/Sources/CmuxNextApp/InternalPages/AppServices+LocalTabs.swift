@@ -20,7 +20,8 @@ extension AppServices {
     var controlPageFacts: ControlPageFacts {
         ControlPageFacts(appOnlyTabs: { [weak self] pane in self?.controlPageTabs(of: pane) ?? [] },
                          title: { [weak self] tab in self?.pages.storeTabItem(tab)?.title },
-                         mirroredTabs: { [weak self] pane in self?.tabMirrors[pane.id].filter { self?.mirrorSource($0, for: pane) != nil } ?? [] })
+                         mirroredTabs: { [weak self] pane in self?.tabMirrors[pane.id].filter { self?.mirrorSource($0, for: pane) != nil } ?? [] },
+                         newTabPage: { [weak self] tab in self.map { TabTitleResolver(services: $0).isNewTabPage(tab) } ?? false })
     }
 
     /// `pane`'s app-only page tabs as the control snapshot lists them, the
