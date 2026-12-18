@@ -155,21 +155,13 @@ enum ClassicImportStrings {
                             bundle: .module.inAppLanguage)
         return String(format: format, app)
     }
-    static var imported: String {
-        String(localized: "classicImport.toast.imported", defaultValue: "Workspaces from classic cmux are open.", bundle: .module.inAppLanguage)
-    }
-    static var allHere: String {
-        String(localized: "classicImport.toast.allHere", defaultValue: "Every workspace from classic cmux is already open here.", bundle: .module.inAppLanguage)
-    }
-    static var nothingSaved: String {
-        String(localized: "classicImport.toast.none", defaultValue: "Classic cmux has no saved workspaces to import.", bundle: .module.inAppLanguage)
-    }
-    static var settingsComplete: String {
-        String(localized: "classicImport.toast.settingsComplete", defaultValue: "Classic settings import complete.", bundle: .module.inAppLanguage)
-    }
-    static var failed: String {
-        String(localized: "classicImport.toast.failed", defaultValue: "Couldn’t import workspaces from classic cmux.", bundle: .module.inAppLanguage)
-    }
+    static var imported: String { String(localized: "classicImport.toast.imported", defaultValue: "Workspaces from classic cmux are open.", bundle: .module.inAppLanguage) }
+    /// `imported` when the person's own workspaces were already in the sidebar: classic's went below them.
+    static var importedBelow: String { String(localized: "classicImport.toast.importedBelow", defaultValue: "Workspaces from classic cmux were added at the bottom of the sidebar.", bundle: .module.inAppLanguage) }
+    static var allHere: String { String(localized: "classicImport.toast.allHere", defaultValue: "Every workspace from classic cmux is already open here.", bundle: .module.inAppLanguage) }
+    static var nothingSaved: String { String(localized: "classicImport.toast.none", defaultValue: "Classic cmux has no saved workspaces to import.", bundle: .module.inAppLanguage) }
+    static var settingsComplete: String { String(localized: "classicImport.toast.settingsComplete", defaultValue: "Classic settings import complete.", bundle: .module.inAppLanguage) }
+    static var failed: String { String(localized: "classicImport.toast.failed", defaultValue: "Couldn’t import workspaces from classic cmux.", bundle: .module.inAppLanguage) }
     static var cloudVMsStay: String {
         String(localized: "classicImport.toast.cloudVMsStay",
                defaultValue: "Cloud VM workspaces stay in classic cmux; cmux-next can’t open them yet.", bundle: .module.inAppLanguage)
@@ -192,7 +184,7 @@ enum ClassicImportStrings {
         if summary.settingsOnly { return settingsComplete }
         let stayed = (summary.leftCloudVMs ? [cloudVMsStay] : []) + (summary.leftSSH ? [sshStays] : [])
             + (summary.leftSSHScrollback ? [sshScrollbackStays] : []) + (summary.leftTabs ? [tabsStay] : [])
-        let opened = summary.opened > 0 ? [imported] : summary.alreadyHere > 0 ? [allHere] : stayed.isEmpty ? [nothingSaved] : []
+        let opened = summary.opened > 0 ? [summary.besideOwn ? importedBelow : imported] : summary.alreadyHere > 0 ? [allHere] : stayed.isEmpty ? [nothingSaved] : []
         return (opened + stayed).joined(separator: " ")
     }
 

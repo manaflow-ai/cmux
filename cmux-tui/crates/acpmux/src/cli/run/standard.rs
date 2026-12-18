@@ -1004,9 +1004,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             prompt_id.from_harness = crate::sender::harness_of_this_process().map(str::to_owned);
             prompt_id.cli_host = crate::sender::person_host(prompt_id.from_agent.is_some());
             // This host's sender token, which proves a named sender is one the owner set up
-            // (`sender_token.rs`). Read before connecting, so a missing file fails the send at once.
-            prompt_id.sender_token =
-                crate::sender_token::of_this_send(sender_token_file.as_deref())?;
+            // (`sender_token.rs`). One the caller gave is read before connecting, so a missing
+            // file fails the send at once; with none, the send presents the token of the daemon
+            // it reaches (`output.rs` `queue_prompt_once`).
+            prompt_id.sender_token = crate::sender_token::given(sender_token_file.as_deref())?;
             let superseding = supersede.is_some();
             prompt_id.supersede = supersede;
             let classed = class.is_some();
@@ -2047,9 +2048,10 @@ fn first_prompt_id(args: &crate::cli::command::NewArgs) -> PromptId {
     let mut prompt = PromptId::new(args.prompt_id.clone()).naming_this_caller();
     prompt.from_agent =
         args.from.as_deref().map(str::trim).filter(|f| !f.is_empty()).map(str::to_owned);
-    // A named first prompt proves its sender as `send --from` does (`sender_token.rs`).
+    // A named first prompt proves its sender as `send --from` does (`sender_token.rs`): the
+    // caller's own token, else the reached daemon's (`output.rs` `queue_prompt_once`).
     if prompt.from_agent.is_some() {
-        prompt.sender_token = crate::sender_token::of_this_send(None).ok().flatten();
+        prompt.sender_token = crate::sender_token::given(None).ok().flatten();
     }
     prompt
 }

@@ -28,6 +28,37 @@ extension TerminalOutgoing {
     }
 }
 
+/// Serial off-main queue for file/image paste encoding and remote uploads so they never
+/// head-of-line block typing, resizes, or focus events on ``TerminalSession``'s writer task.
+nonisolated struct TerminalFilePasteQueue: Sendable {
+    private let continuation: AsyncStream<TerminalOutgoing>.Continuation
+    private let task: Task<Void, Never>
+
+    init(io: any TerminalIO, onFailure: @escaping @MainActor @Sendable () -> Void) {
+        // concurrency-allow: carries only user file/image pastes, produced at human rate
+        let (stream, continuation) = AsyncStream<TerminalOutgoing>.makeStream(bufferingPolicy: .unbounded)
+        self.continuation = continuation
+        task = Task.detached(priority: .userInitiated) {
+            for await item in stream {
+                do { try await io.pasteFiles(item.filePaste()) }
+                catch {
+                    if Task.isCancelled { return }
+                    await onFailure()
+                }
+            }
+        }
+    }
+
+    func enqueue(_ item: TerminalOutgoing) {
+        continuation.yield(item)
+    }
+
+    func cancel() {
+        task.cancel()
+        continuation.finish()
+    }
+}
+
 extension TerminalSession {
     /// True means the transfer owns this paste, including any eventual failure.
     /// It must never fall through to inserting a path from this Mac.
