@@ -162,6 +162,14 @@ extension TabContentCache {
             let pages = services.remoteViewPages
             let source = pages.source(for: key, url: url, isLocal: services.machines.daemon(forTab: tab).isLocal)
             let decision = RemoteViewTabPolicy().decide(record: RemoteViewTabRecord(url: url), source: source)
+            let upstreamPermissions = RemoteUpstreamPermissionsProvider { [weak services] kind in
+                guard let services else { return false }
+                if kind == .screen {
+                    await services.macScreenPages.hubHost.share.requestAndWait(screenRecording: true)
+                    return services.macScreenPages.hubHost.share.screenRecordingGranted
+                }
+                return await SystemUpstreamPermissions().request(kind)
+            }
             let page = RemoteViewPageTab(
                 id: BrowserTabID(rawValue: key), engine: engine, profile: profile, url: url, decision: decision,
                 closeTab: { [weak self] in self?.pageRequests.closeTab(key) },
@@ -174,6 +182,7 @@ extension TabContentCache {
                 cloudRd: { _ in nil },
                 displayName: RemoteViewTabRecord(url: url).flatMap { $0.cloudDesktop ? services.machines.cloudMachineBadge(machine: $0.host) : nil },
                 personInput: nil,
+                upstreamPermissions: upstreamPermissions,
                 connectionTarget: RemoteViewTabRecord(url: url).flatMap { record in record.cloudDesktop ? services.machines.cloudMachineConnectionTarget(machine: record.host) : nil }, loginKeychain: services.loginKeychain)
             page.onNavigate = { [weak self] target in
                 pages.forget(key)
