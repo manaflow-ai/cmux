@@ -21,4 +21,22 @@ struct StatusIndicatorStyleDefaultTests {
             #expect(snapshot.diagnostics.isEmpty)
         }
     }
+
+    @Test func everyOptionIsSelectableAndParses() throws {
+        let row = try #require(SettingsSchema.descriptor(for: ["appearance", "statusIndicator", "style"]))
+        guard case .choice(let choices) = row.kind else {
+            Issue.record("Loading Indicator Style must offer choices")
+            return
+        }
+        let choiceValues = Set(choices.map(\.value))
+        for style in StatusIndicatorStyle.allCases {
+            #expect(choiceValues.contains(style.rawValue), "Schema choices missing \(style.rawValue)")
+            let indicator: JSONValue = .object(["style": .string(style.rawValue)])
+            let snapshot = CmuxConfigSnapshot.parse(
+                .object(["appearance": .object(["statusIndicator": indicator])]),
+                validDensities: [], validMetrics: [])
+            #expect(snapshot.statusIndicator.style == style)
+            #expect(snapshot.diagnostics.isEmpty)
+        }
+    }
 }

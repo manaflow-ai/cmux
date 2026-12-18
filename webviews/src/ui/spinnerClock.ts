@@ -17,6 +17,8 @@ export const SHARED_LOOP_KEYFRAMES: ReadonlySet<string> = new Set([
   "cmux-shimmer-lit",
   // The running wave (ui/wave.ts): its own delay (the item's place in the wave) stays as it is.
   "cmux-wave",
+  // The braille loading style's frames (Spinner, appearance.statusIndicator.style "braille"), a spinner period per cycle.
+  "cmux-braille-frames",
 ]);
 
 /** On `<html>` while the page is hidden (ui/wave.ts sets it): every loop is paused (desktop.css). */
