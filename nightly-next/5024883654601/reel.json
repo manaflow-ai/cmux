@@ -1,0 +1,155 @@
+{
+  "version": 1,
+  "build": "5024883654601",
+  "notes": "notes/5024883654601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 86438,
+      "title": "fix: keep chat submenus reachable on hover",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86152,
+      "title": "fix(newtab): eliminate blink, flicker, and remount on New Tab to Agent Chat transition",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86152/hv-ca98b7b48a11-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86514,
+      "title": "fix(mcp): restore acpmux_wrap_up tool name in code_mode.rs to fix base compile",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86402,
+      "title": "fix(background-tasks): deliver reveal under load and sync command output focus",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86402/hv-a7986891db1f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 86508,
+      "title": "test(web): verify fast mode against a controlled catalog",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86473,
+      "title": "ops: sync production APNs credential from Vercel",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86495,
+      "title": "refactor(mcp,acpmux): strip behavioral steers and agent_guidance altogether",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86433,
+      "title": "fix(next): link child helper IDs and conversation:// links ahead of GitHub commit SHAs",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86433/hv-f5d05bbc9a75-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86430,
+      "title": "fix(acpmux,webviews): honor model-answered turn_alive and tray subagents on live wait line",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86470,
+      "title": "fix(settings): add missing home.chiefZoom agent-policy file to restore base compile",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86488,
+      "title": "hot-verify: keep chat scenarios on the synthetic test agent",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86118,
+      "title": "ios mirror: a keyframe on a slow link is not followed by another, and the target stays near what the link carries",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86118/hv-31a6eb599028-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 86436,
+      "title": "Support fork conversation destinations in tab menus",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86481,
+      "title": "test(webviews): record transcript-semantic-color = off in default-render baseline (#86439)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86439,
+      "title": "feat(chat): Harmonized Code Color toggle (off by default) + transcript semantic color gallery",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86437,
+      "title": "feat(webviews): inline file-type language icons with Rust gear (non-default Experiments setting)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86441,
+      "title": "fix(acpmux): preserve reply segment and row for identical messageId across interleaved tool calls",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86246,
+      "title": "fix: keep reintroduced Usage surface removed",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86461,
+      "title": "fix(settings): call the work style options chat and terminal",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86426,
+      "title": "perf(agent-pane): restore incremental foldOlder on scroll-up after compaction fence",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86413,
+      "title": "fix(ios): clear stale Updating toast after kept-link recovery",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86404,
+      "title": "fix(acpmux): scope Antigravity subagent tool calls, briefs, and omitted conversationIds",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86427,
+      "title": "Fix Chief chat zoom independence",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    }
+  ]
+}
