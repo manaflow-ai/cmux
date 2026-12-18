@@ -182,5 +182,26 @@ final class ChiefAIConsentTests: XCTestCase {
         ChiefAIConsent.withdraw()
         XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("claude")), "turning sharing off in Chief's info asks again")
     }
+    // MARK: Asked once per installation (red against the answer per engine)
+
+    func testOnceForTheInstallAFreshInstallAsks() {
+        XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("claude")))
+    }
+
+    func testOnceForTheInstallCoversEveryMacAndEngine() {
+        ChiefAIConsent.agree(to: providers("claude"))
+        for (label, engine) in [("codex", providers("codex")), ("gemini", providers("gemini")),
+                                ("cmux-models", providers("cmux-models")), ("unknown", ChiefAIProviders.unknown)] {
+            ChiefAIConsent.forgetAnswerForTesting()
+            XCTAssertTrue(ChiefAIConsent.isGranted(for: engine), "another Mac's Chief on \(label) must not ask again")
+        }
+    }
+
+    func testOnceForTheInstallMigratesAYesForOneEngine() {
+        UserDefaults.standard.set(true, forKey: ChiefAIConsent.key)
+        UserDefaults.standard.set(["anthropic"], forKey: ChiefAIConsent.providersKey)
+        XCTAssertTrue(ChiefAIConsent.isGranted(for: providers("codex")), "agreed before: not asked again")
+        XCTAssertTrue(ChiefAIConsent.isGranted(for: .unknown), "agreed before: not asked again")
+    }
 }
 #endif
