@@ -594,7 +594,14 @@ impl Hub {
                         && caller.is_some()
                         && !self.mode_is_cmux_set(caller)
                     {
-                        s.meta.lock().unwrap_or_else(|e| e.into_inner()).mode_set_by_cmux = None;
+                        {
+                            let mut m = s.meta.lock().unwrap_or_else(|e| e.into_inner());
+                            m.mode_set_by_cmux = None;
+                            // Nor is a mode it holds for its next agent cmux's (`held_mode.rs`).
+                            if let Some(held) = m.mode_held.as_mut() {
+                                held.set_by_cmux = false;
+                            }
+                        }
                         self.save_meta(s);
                     }
                     self.note_start_grant(s, grant, bound);
