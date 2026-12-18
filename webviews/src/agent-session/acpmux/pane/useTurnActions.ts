@@ -113,7 +113,13 @@ export interface TurnRowsShownDeps {
   /// Only the fields the memo's deps array names.
   snapshot: Pick<
     AcpmuxSnapshot,
-    "isWorking" | "canLoadNewer" | "clockOffsetMs" | "turnStartedAtMs" | "waitingSteers" | "heldFromAt"
+    | "isWorking"
+    | "canLoadNewer"
+    | "clockOffsetMs"
+    | "turnStartedAtMs"
+    | "turnModelHeardAtMs"
+    | "waitingSteers"
+    | "heldFromAt"
   > & {
     summary?: Pick<Summary, "family">;
   };
@@ -333,6 +339,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
           working: snapshot.isWorking && snapshot.canLoadNewer !== true,
           clockOffset: snapshot.clockOffsetMs,
           turnStartedAtMs: snapshot.turnStartedAtMs,
+          turnModelHeardAtMs: snapshot.turnModelHeardAtMs,
           // A finished turn folds per its harness family: Codex under one Worked for, Claude per run.
           agentFamily: snapshot.summary?.family,
           // Two or more messages from other sessions in a run draw as one card.

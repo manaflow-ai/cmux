@@ -1800,6 +1800,10 @@ export class AcpmuxDirectClient {
   /// Open turn's start (`turn_started` or `turn.startedAt`): the clock's origin, not a resumed
   /// old prompt. Unset: prompt time (turns.ts).
   private turnStartedAtMs?: number;
+  /// Latest daemon timestamp acpmux heard the model answer in the running turn (`turn_alive` with
+  /// `progress: "modelAnswered"` or `turn_heard`): keeps the live line out of a false wait when
+  /// acpmux dropped the update (`todo_tools.rs` `plan` / `update_steps`).
+  private turnModelHeardAtMs?: number;
   /// Local time a summary last said `starting` (``promptAwaitsStart``).
   private wakeSeenAt?: number;
   private promptStartTimer?: ReturnType<typeof setTimeout>;
@@ -3380,6 +3384,7 @@ export class AcpmuxDirectClient {
     this.turnOpen = false;
     this.turnEndSeen = false;
     this.turnStartedAtMs = undefined;
+    this.turnModelHeardAtMs = undefined;
     this.turnPromptAtMs = undefined;
     this.lastReplyRow = undefined;
     this.streamingAssistant = undefined;
@@ -3933,6 +3938,7 @@ export class AcpmuxDirectClient {
     this.turnOpen = false;
     this.turnEndSeen = false;
     this.turnStartedAtMs = undefined;
+    this.turnModelHeardAtMs = undefined;
     this.turnPromptAtMs = undefined;
     this.drewKeptTail = true;
     return true;
@@ -8609,6 +8615,7 @@ export class AcpmuxDirectClient {
       turnOpen: false,
       turnOpenedSeq: undefined,
       turnStartedAtMs: undefined,
+      turnModelHeardAtMs: undefined,
       turnPromptAtMs: undefined,
       turnPrompt: undefined,
       turnCompacts: false,
@@ -8762,11 +8769,20 @@ export class AcpmuxDirectClient {
     if (event.dir === "mux") {
       this.reduceLiveState(event);
       if (startsTurn(event) || event.kind === "turn_started") {
-        if (!this.turnOpen) this.turnStartedAtMs = event.at;
+        if (!this.turnOpen) {
+          this.turnStartedAtMs = event.at;
+          this.turnModelHeardAtMs = undefined;
+        }
         this.turnOpen = true;
+      } else if (
+        event.kind === "turn_heard" ||
+        (event.kind === "turn_alive" && event.msg?.progress === "modelAnswered")
+      ) {
+        if (this.turnOpen) this.turnModelHeardAtMs = Math.max(this.turnModelHeardAtMs ?? 0, event.at);
       } else if (event.kind === "turn_end" || event.kind === "turn_result" || event.kind === "turn_error") {
         this.turnOpen = false;
         this.turnStartedAtMs = undefined;
+        this.turnModelHeardAtMs = undefined;
         this.turnPromptAtMs = undefined;
         this.turnPrompt = undefined;
         this.turnCompacts = false;
@@ -9665,6 +9681,7 @@ export class AcpmuxDirectClient {
     this.keptTurnEnd = undefined;
     this.turnEndSeen = false;
     this.turnStartedAtMs = undefined;
+    this.turnModelHeardAtMs = undefined;
     this.turnPromptAtMs = undefined;
     this.runningTurnId = undefined;
     this.autoResumedAttempt = undefined;
@@ -11302,6 +11319,7 @@ export class AcpmuxDirectClient {
         // A turn-opening prompt is timed from its turn's own start, once that comes.
         if (!this.turnOpen) {
           this.turnStartedAtMs = undefined;
+          this.turnModelHeardAtMs = undefined;
           this.turnPromptAtMs = event.at;
           this.turnOpenedSeq = event.seq;
         }
@@ -11322,9 +11340,16 @@ export class AcpmuxDirectClient {
         // the model is unreachable, never "Thinking" (Leo, 2026-11-03).
         if (this.turnOpen) this.noteRetry(event.at, readTurnRetry(msg));
       } else if (event.kind === "turn_heard") {
-        // The model answered again: the retry ends (its time leaves the "Thinking" clock); a quiet-model
-        // diagnosis (hub/silent_turn.rs) changes nothing drawn.
+        // The model answered again: the retry ends (its time leaves the "Thinking" clock), and the
+        // live line records the daemon-confirmed model activity.
         this.retryHeard(event.at);
+        if (this.turnOpen) this.turnModelHeardAtMs = Math.max(this.turnModelHeardAtMs ?? 0, event.at);
+      } else if (event.kind === "turn_alive") {
+        // acpmux confirmed the model answered (including updates dropped from the transcript, such as
+        // `plan` or checklist tool calls in `todo_tools.rs`): advance the silence clock so the live
+        // line does not stay on "Waiting on the model's first reply".
+        if (this.turnOpen && msg.progress === "modelAnswered")
+          this.turnModelHeardAtMs = Math.max(this.turnModelHeardAtMs ?? 0, event.at);
       } else if (event.kind === "turn_silent") {
         // acpmux's diagnostic of a quiet model (hub/silent_turn.rs): the turn still reads Thinking.
       } else if (event.kind === "turn_started") {
@@ -11353,6 +11378,7 @@ export class AcpmuxDirectClient {
         this.turnOpen = true;
         this.turnEndSeen = false;
         this.turnStartedAtMs = event.at;
+        this.turnModelHeardAtMs = undefined;
         // A turn's claim_checks mark its own reply: until it replies, there is none to mark.
         this.lastReplyRow = undefined;
         if (startedTurnId !== undefined) this.runningTurnId = startedTurnId;
@@ -11429,6 +11455,7 @@ export class AcpmuxDirectClient {
         this.turnOpen = false;
         this.turnEndSeen = true;
         this.turnStartedAtMs = undefined;
+        this.turnModelHeardAtMs = undefined;
         this.turnPromptAtMs = undefined;
         this.turnPrompt = undefined;
         this.turnCompacts = false;
@@ -12307,6 +12334,7 @@ export class AcpmuxDirectClient {
       this.turnOpen = true;
       this.turnEndSeen = false;
       this.turnStartedAtMs = undefined;
+      this.turnModelHeardAtMs = undefined;
       if (turn.turnId !== undefined) this.runningTurnId = turn.turnId;
       if (!this.rows.has("typing"))
         this.rows.set("typing", { id: "typing", version: 1, at: Date.now(), kind: "typing" });
@@ -12360,6 +12388,7 @@ export class AcpmuxDirectClient {
     this.turnOpen = false;
     this.turnEndSeen = true;
     this.turnStartedAtMs = undefined;
+    this.turnModelHeardAtMs = undefined;
     this.turnPromptAtMs = undefined;
     this.turnPrompt = undefined;
     this.turnCompacts = false;
@@ -12935,6 +12964,7 @@ export class AcpmuxDirectClient {
       // A replayed turn is history: no live "Working for" clock.
       isWorking: working,
       ...(working && this.turnStartedAtMs !== undefined ? { turnStartedAtMs: this.turnStartedAtMs } : {}),
+      ...(working && this.turnModelHeardAtMs !== undefined ? { turnModelHeardAtMs: this.turnModelHeardAtMs } : {}),
       // Ghost text: idle, not seeking.
       ...(this.promptSuggestion && !working && this.replayThrough === undefined
         ? { promptSuggestion: this.promptSuggestion }
@@ -19331,6 +19361,7 @@ export class AcpmuxDirectClient {
       turnOpen: this.turnOpen,
       turnEndSeen: this.turnEndSeen,
       turnStartedAtMs: this.turnStartedAtMs,
+      turnModelHeardAtMs: this.turnModelHeardAtMs,
       turnPromptAtMs: this.turnPromptAtMs,
       // Live prompt stays the held one.
       turnPrompt: this.turnPrompt,
@@ -19414,6 +19445,7 @@ export class AcpmuxDirectClient {
     this.turnOpen = false;
     this.turnEndSeen = false;
     this.turnStartedAtMs = undefined;
+    this.turnModelHeardAtMs = undefined;
     this.turnPromptAtMs = undefined;
     this.turnPrompt = undefined;
     this.turnCompacts = false;
