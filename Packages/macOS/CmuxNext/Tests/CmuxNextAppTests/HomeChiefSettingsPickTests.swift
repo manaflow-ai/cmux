@@ -137,6 +137,7 @@ import Testing
 /// A brain on Claude with Opus at high effort that records each write, and
 /// refuses every write when `refuses` is set.
 private struct RecordingChief: HomeChiefEngineSource {
+    var supportsCompactor: Bool { true }
     let writes: AsyncStream<[String: String?]>.Continuation
     var refuses = false
     var isLocal: Bool { true }

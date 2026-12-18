@@ -57,6 +57,8 @@ public nonisolated struct HomeChiefSnapshot: Sendable {
             snapshot: current, report: .init(engine: report.engine, choice: report.choice, offered: offered))
         let wire: HomeChiefSnapshotWire? = try? HomeRules.call("chief_settings.snapshotOffering", request)
         var result = wire?.snapshot(turns: turns) ?? self
+        result.compactorHarness = report.choice.compactorHarness
+        result.compactorModel = report.choice.compactorModel
         result.compactors = report.offered.compactors
         return result
     }

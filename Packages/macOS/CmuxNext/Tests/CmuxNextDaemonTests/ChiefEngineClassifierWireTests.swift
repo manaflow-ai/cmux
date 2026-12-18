@@ -34,6 +34,12 @@ struct ChiefEngineClassifierWireTests {
         #expect(report.choice.compactorHarness == "pi")
         #expect(report.choice.compactorModel == "morph-ultra/morph-kimik31")
         #expect(report.offered.compactors.first?.model == report.choice.compactorModel)
+        if !ChiefControlClient.supportsCompactor {
+            // This package can still be built with an older pinned FFI.
+            // The matching Rust source tests always assert the positive path.
+            #expect(ChiefControlClient.engineSetKeys.isDisjoint(with: ["compactor_harness", "compactor_model", "compactor_speed"]))
+            return
+        }
         let params = ChiefControlClient.engineSetParams(["compactor_harness": "pi", "compactor_model": "morph-ultra/morph-kimik31",
                                                          "compactor_speed": "default"], chief: "chief_b")
         #expect(params == ["compactor_harness": .string("pi"), "compactor_model": .string("morph-ultra/morph-kimik31"),

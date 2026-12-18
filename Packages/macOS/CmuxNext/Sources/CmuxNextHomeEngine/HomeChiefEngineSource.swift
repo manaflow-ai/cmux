@@ -14,6 +14,8 @@ public nonisolated protocol HomeChiefEngineSource: Sendable {
     /// The brain runs on a harness the owner picks (false: a hosted cloud Chief's brain runs
     /// one engine of its own, and the card hides the Harness row).
     var choosesHarness: Bool { get }
+    /// True only if the local writer can forward a complete memory choice.
+    var supportsCompactor: Bool { get }
     func read() async throws(HomeChiefEngineError) -> HomeChiefSnapshot
     /// Sets (nil: clears) any of harness, model, effort, speed, the memory and reaction fields and the computer in one brain write; the snapshot after.
     func set(_ fields: [String: String?]) async throws(HomeChiefEngineError) -> HomeChiefSnapshot
@@ -25,6 +27,7 @@ public nonisolated protocol HomeChiefEngineSource: Sendable {
 
 extension HomeChiefEngineSource {
     public nonisolated var choosesHarness: Bool { true }
+    public nonisolated var supportsCompactor: Bool { ChiefControlClient.supportsCompactor }
 
     /// The Chief's automations (issue 25573), oldest first; a brain with none to show (a hosted
     /// cloud Chief, whose jobs are its own `chief-auto`) answers `unsupported`.

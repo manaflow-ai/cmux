@@ -153,8 +153,10 @@ public struct ChiefEngineReport: Decodable, Sendable, Equatable {
         public var harness: String
         public var model: String?
         public var name: String
+        public var particle: Bool?
 
-        public init(harness: String, model: String? = nil, name: String) {
+        public init(harness: String, model: String? = nil, name: String, particle: Bool? = nil) {
+            self.particle = particle
             self.harness = harness
             self.model = model
             self.name = name
@@ -301,6 +303,11 @@ public struct ChiefControlClient: Sendable {
         let empty: [String: String] = [:]
         return Set(ChiefControlRules.call("engine_set_keys", empty, fallback: Reply(keys: [])).keys)
     }()
+
+    /// Old FFI pins must not turn a picker write into a successful empty mutation.
+    public static var supportsCompactor: Bool {
+        engineSetKeys.isSuperset(of: ["compactor_harness", "compactor_model", "compactor_speed"])
+    }
 
     /// `params` of a `chief.engine.set` of `fields` (only ``engineSetKeys``; "default" clears one):
     /// Rust's `chief_brain.engine_set_params`.
