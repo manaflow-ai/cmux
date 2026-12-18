@@ -54,7 +54,13 @@ public nonisolated struct RemoteLayerAddedHelper: Codable, Sendable, Equatable, 
 
     /// Whether `signer` is this helper in other code: the same identifier, from the same team or at the same path.
     func isSameHelper(_ signer: RemoteLayerHelperSigner) -> Bool {
-        signer.identifier == identifier && ((teamID != nil && signer.teamID == teamID) || signer.path == path)
+        signer.identifier == identifier && ((teamID != nil && signer.teamID == teamID) || isAt(signer.path))
+    }
+
+    /// Whether `other` is the file this helper was added from, through any symbolic link: a file's signature names the
+    /// path cmux was given (`/tmp/app`), a running process's the file the kernel opened (`/private/tmp/app`).
+    func isAt(_ other: String) -> Bool {
+        other == path || RemoteLayerOwnCode.resolved(other) == RemoteLayerOwnCode.resolved(path)
     }
 }
 
@@ -129,7 +135,7 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
     /// A helper built on this Mac, rebuilt at the path it was added from: cmux shows the new build from now on (the
     /// caller checked who asks). The entry moved, nil when `signer` is no rebuild of an added helper.
     @concurrent public func retrust(_ signer: RemoteLayerHelperSigner) async -> RemoteLayerAddedHelper? {
-        guard signer.builtHere, var entry = loaded().first(where: { $0.teamID == nil && $0.identifier == signer.identifier && $0.path == signer.path })
+        guard signer.builtHere, var entry = loaded().first(where: { $0.teamID == nil && $0.identifier == signer.identifier && $0.isAt(signer.path) })
         else { return nil }
         entry.cdhash = signer.cdhash
         entry.cdhashes = signer.cdhashes

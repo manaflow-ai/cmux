@@ -122,6 +122,28 @@ nonisolated struct RemoteLayerHelperApprovalTests {
         #expect(await approvals.retrust(other) == nil)
     }
 
+    /// A rebuilt helper is the same helper through a symbolic link: its file was added as `/tmp/...`, and its running
+    /// process is at `/private/tmp/...` (a new build under `/tmp` was refused as not added, never shown in Preview).
+    @Test func aRebuildReachedThroughASymbolicLinkIsTheSameHelper() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "rlp-link-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data().write(to: folder.appending(path: "app"))
+        let link = folder.appending(path: "link").path
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: folder.path)
+        let approvals = RemoteLayerHelperApprovals(storage: .memory())
+        let added = RemoteLayerHelperSigner(identifier: "dev.cmux.test.link", teamID: nil, cdhash: "aa", path: link + "/app")
+        let entry = await approvals.add(added, name: "link")
+        var rebuilt = added
+        (rebuilt.cdhash, rebuilt.cdhashes, rebuilt.path) = ("bb", ["bb"], RemoteLayerOwnCode.resolved(folder.path) + "/app")
+        #expect(rebuilt.path != added.path)
+        #expect(entry.isSameHelper(rebuilt))
+        #expect(await approvals.retrust(rebuilt)?.cdhash == "bb")
+        // Another file is another helper.
+        rebuilt.path = folder.path + "/other"
+        #expect(!entry.isSameHelper(rebuilt))
+    }
+
     /// A developer's helper (a team from Apple) stays added across its updates: the requirement is the team and the
     /// identifier, not one build.
     @Test func aDevelopersHelperIsKeyedOnTeamAndIdentifier() {
