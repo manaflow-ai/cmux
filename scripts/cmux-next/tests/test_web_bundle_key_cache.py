@@ -78,6 +78,35 @@ class DigestCacheTest(unittest.TestCase):
             self.assertEqual(before, m.source_key(root))
             self.assertEqual(m.tip_inputs(root, "HEAD^", "HEAD"), [rel])
 
+    def test_source_key_tracks_web_catalogs_and_falls_back_on_unknown_paths(self):
+        import subprocess
+        from pathlib import Path
+        from unittest.mock import patch
+
+        m = self.fresh()
+        root = Path(self.root)
+        sources = root / "Packages/macOS/CmuxNext/Sources"
+        used = sources / "Web/Strings.xcstrings.d/title.xcstrings"
+        other = sources / "Native/Strings.xcstrings"
+        for catalog in (used, other):
+            catalog.parent.mkdir(parents=True)
+            catalog.write_text("one")
+        generator = root / m.GEN_STRINGS
+        generator.parent.mkdir(parents=True)
+        generator.write_text('const sources = "Packages/macOS/CmuxNext/Sources";\n'
+                             'const page = {file: `${sources}/Web/Strings.xcstrings.d`};')
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        with patch.object(m, "toolchain_identity", return_value="test"):
+            before = m.source_key(root)
+            other.write_text("two")
+            self.assertEqual(before, m.source_key(root))
+            used.write_text("two")
+            self.assertNotEqual(before, m.source_key(root))
+            generator.write_text(generator.read_text() + "\nconst another = {file: computed};")
+            broad = m.source_key(root)
+            other.write_text("three")
+            self.assertNotEqual(broad, m.source_key(root))
+
     def test_hit_matches_read_and_survives_a_new_process(self):
         m = self.fresh()
         want = m._read_digest(self.file)

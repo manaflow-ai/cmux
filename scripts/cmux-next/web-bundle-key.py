@@ -10,7 +10,7 @@ version of bun on PATH. A changed input, an edited or deleted output or
 another bun therefore makes it differ. `--verify-stamp` prints the first two
 fields only: the Xcode verify phase runs with a PATH that may lack bun.
 
-`--inputs` prints the pathspecs the source key hashes, one per line. `--routed` prints the
+`--inputs` prints the checkout pathspecs, one per line. `--routed` prints the
 pathspecs a change to which runs the web CI checks (routed_inputs below); `--checked` adds the paths a webviews
 file reads by name (checked_inputs).
 
@@ -64,8 +64,7 @@ INPUTS = [
     ".node-version",
     ":(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
 ]
-# The key hashes every CmuxNext catalog (a superset is safe for a cache key); the web CI routing
-# narrows it to the catalogs gen-strings.mjs names (gen_strings_catalogs below).
+# Check out every CmuxNext catalog. Hash and route only the catalogs gen-strings.mjs reads.
 CATALOG_GLOB = ":(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings"
 GEN_STRINGS = "webviews/scripts/pages/gen-strings.mjs"
 # A catalog is a file or a one-file-per-key directory (`<Table>.xcstrings.d`, scripts/cmux-next/string_catalogs.py);
@@ -516,7 +515,11 @@ def gen_strings_catalogs_in(text):
     """gen_strings_catalogs over gen-strings.mjs's TEXT (hot-apply.py reads it from a commit, not a checkout)."""
     consts = dict(GEN_STRINGS_CONST.findall(text))
     found = set()
-    for m in GEN_STRINGS_FILE.finditer(text):
+    # A single dynamic catalog alongside literal entries must keep the full glob.
+    entries = list(GEN_STRINGS_FILE.finditer(text))
+    if len(entries) != len(re.findall(r"\bfile\s*:", text)):
+        return None
+    for m in entries:
         path = re.sub(r"\$\{(\w+)\}", lambda g: consts.get(g.group(1), g.group(0)), m.group(1))
         if "${" in path:
             return None
@@ -527,7 +530,7 @@ def gen_strings_catalogs_in(text):
 
 def routed_inputs(root):
     """Pathspecs whose change runs the web CI checks (scripts/ci/detect_ci_change_areas.py's web
-    area and scripts/ci/web_subareas.py's react-apps subarea): the source key's inputs, with the
+    area and scripts/ci/web_subareas.py's react-apps subarea): the checkout inputs, with the
     catalog glob narrowed to the catalogs gen-strings.mjs reads, so a string edit in a Swift
     catalog no web page shows does not wake the web checks. Unresolvable catalogs keep the glob."""
     inputs = source_inputs(root)
@@ -840,7 +843,7 @@ def source_key(root):
     DIGESTS.bind(root)
     seen = set()
     highlight = pathspec_matcher([HIGHLIGHT_GLOB])
-    for rel in git_files(root, source_inputs(root)):
+    for rel in git_files(root, routed_inputs(root)):
         path = os.path.join(root, rel)
         # A tracked file deleted in the worktree is listed but absent.
         try:
