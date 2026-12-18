@@ -44,7 +44,7 @@ export function useListFind(
   view: { rows: readonly AcpmuxRow[]; find: ChatFind | undefined; viewHeight: number; window: RowWindow },
 ): { findReveal: FindRevealTarget | undefined; leave: () => void } {
   const { rows, find, viewHeight, window: mounted } = view;
-  const query = find?.open ? find.query : "";
+  const query = find?.open ? (find.settledQuery ?? find.query) : "";
   const target = find?.matches[find.active];
   const targetRowId = target?.rowId;
   const occurrence = target?.occurrence;
