@@ -250,7 +250,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
             REACT_COMPILER_TARGET,
             ...GLOBAL_INPUTS.map((file) => readFileSync(path.join(root, file), "utf8")),
           ],
-          process.env.CMUX_STABLE_REF_SHADOW !== "false",
+          process.env.CMUX_WEB_RULE_SHADOW !== "false",
         )
       : null;
   /** @param {string} directory */

@@ -1773,14 +1773,14 @@ jobs:
       # (Leo, 2026-11-19: "the CI doesn't necessarily have to fail and like give up ... just as if it were like a
       # follow-up").
       # Only base pushes publish. Recompute every hit there and on PR reruns.
-      - name: Restore clean stable-ref files
+      - name: Restore clean web rule files
         if: ${{ matrix.shard == 1 && steps.receipt.outputs.hit != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: .same-tree/stable-ref.keys
-          key: stable-ref-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: stable-ref-v1-${{ runner.os }}-${{ runner.arch }}-
+          path: .same-tree/web-rule-files
+          key: web-rule-files-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: web-rule-files-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Check webviews (Oxlint, Oxfmt, source rules)
         id: webviews-check
@@ -1788,8 +1788,9 @@ jobs:
         continue-on-error: true
         working-directory: webviews
         env:
-          CMUX_STABLE_REF_RECEIPT: ${{ github.workspace }}/.same-tree/stable-ref.keys
-          CMUX_STABLE_REF_SHADOW: ${{ github.event_name != 'pull_request' || github.run_attempt != 1 || github.event.pull_request.base.ref != 'feat-cmux-next' }}
+          CMUX_STABLE_REF_RECEIPT: ${{ github.workspace }}/.same-tree/web-rule-files/stable-ref.keys
+          CMUX_LIST_MAPS_RECEIPT: ${{ github.workspace }}/.same-tree/web-rule-files/list-maps.keys
+          CMUX_WEB_RULE_SHADOW: ${{ github.event_name != 'pull_request' || github.run_attempt != 1 || github.event.pull_request.base.ref != 'feat-cmux-next' }}
           CMUX_NEXT_STYLE_GUARDS: ${{ env.CMUX_NEXT_STYLE_GUARDS_LEVEL }}
           BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
           FIXIT_COMPILE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -1836,13 +1837,13 @@ jobs:
 
       # The browser-lane suites (test/support/requireBrowserLane.ts) fail in CI
       # without these engines; before, they skipped themselves and passed.
-      - name: Publish verified stable-ref files
+      - name: Publish verified web rule files
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.webviews-check.outcome == 'success' }}
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: .same-tree/stable-ref.keys
-          key: stable-ref-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .same-tree/web-rule-files
+          key: web-rule-files-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Cache Playwright's apt packages
         id: playwright-apt

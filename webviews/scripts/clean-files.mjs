@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 /**
@@ -50,7 +50,14 @@ export function cleanFiles(filename, inputs, shadow) {
     },
     finish() {
       const stats = { checked, hits, shadow, mismatches, avoided: shadow ? 0 : hits };
-      console.log("clean-files", JSON.stringify(stats));
+      // stdout/stderr are compared line by line on red checks. Keep counters out of both.
+      if (process.env.GITHUB_STEP_SUMMARY) {
+        try {
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, path.basename(filename) + " " + JSON.stringify(stats) + "\n\n");
+        } catch {
+          // Metrics are optional.
+        }
+      }
       try {
         mkdirSync(path.dirname(filename), { recursive: true });
         const temp = filename + "." + process.pid;
