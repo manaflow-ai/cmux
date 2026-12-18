@@ -158,6 +158,118 @@
       "swift": "HomeRules.WatchdogReply",
       "access": "internal"
     },
+    "compose::group::Change": {
+      "swift": "HomeGroupActionsRules.Change",
+      "access": "internal"
+    },
+    "compose::group::Gate": {
+      "swift": "HomeGroupActionsRules.Gate",
+      "access": "internal",
+      "cases": {
+        "Run": {
+          "fields": {
+            "leave": {
+              "default": "false"
+            },
+            "unlisted": {
+              "default": "false"
+            }
+          }
+        },
+        "Stop": {
+          "fields": {
+            "outcome": {
+              "type": "HomeComposeRules.Outcome"
+            }
+          }
+        }
+      },
+      "conforms": [
+        "Decodable",
+        "Sendable"
+      ]
+    },
+    "compose::group::NamedStep": {
+      "swift": "HomeGroupActionsRules.NamedStep",
+      "access": "internal",
+      "cases": {
+        "Refused": {
+          "fields": {
+            "outcome": {
+              "type": "HomeComposeRules.Outcome"
+            }
+          }
+        }
+      },
+      "conforms": [
+        "Decodable",
+        "Sendable"
+      ]
+    },
+    "compose::group::SettleRequest": {
+      "swift": "HomeGroupActionsRules.Settle",
+      "access": "internal",
+      "fields": {
+        "outcome": {
+          "type": "HomeComposeRules.Outcome"
+        }
+      }
+    },
+    "compose::group::RemoveNamed": {
+      "swift": "HomeGroupActionsRules.RemoveNamed",
+      "access": "internal",
+      "fields": {
+        "person": {
+          "default": "nil"
+        },
+        "outcome": {
+          "type": "HomeComposeRules.Outcome?",
+          "default": "nil"
+        }
+      },
+      "conforms": [
+        "Decodable",
+        "Sendable"
+      ]
+    },
+    "chief_settings::computer::Section": {
+      "swift": "HomeChiefComputerSection.SectionState",
+      "access": "internal"
+    },
+    "chief_settings::computer::Status": {
+      "swift": "HomeChiefComputerSection.SectionStatus",
+      "access": "internal",
+      "fields": {
+        "provision_error": {
+          "type": "String?",
+          "default": "nil"
+        }
+      }
+    },
+    "chief_settings::computer::SectionRequest": {
+      "swift": "HomeChiefComputerSection.SectionRequest",
+      "access": "internal"
+    },
+    "chief_settings::computer::Shows": {
+      "swift": "HomeChiefComputerSection.Shows",
+      "access": "internal"
+    },
+    "chief_settings::computer::SectionReply": {
+      "swift": "HomeChiefComputerSection.SectionReply",
+      "access": "internal"
+    },
+    "chief_settings::computer::Note": {
+      "swift": "HomeChiefComputerSection.NoteReply",
+      "access": "internal"
+    },
+    "chief_settings::computer::Poll": {
+      "swift": "HomeChiefComputerSection.Poll",
+      "access": "internal"
+    },
+    "chief_settings::computer::PollRequest": {
+      "swift": "HomeChiefComputerSection.PollRequest",
+      "access": "internal"
+    },
     "cloud::edit_echo::Hold": {
       "swift": "HomeRules.EchoHold",
       "access": "internal"

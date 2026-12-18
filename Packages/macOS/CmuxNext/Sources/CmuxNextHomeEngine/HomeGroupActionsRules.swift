@@ -131,7 +131,7 @@ extension HomeGroupActionsRules {
         var me: String?
         var contacts: [HomeComposeRules.Contact]?
         var conversation: String?
-        var change: String?
+        var change: Change?
         var text: String?
         var person: String?
         var people: [String]?
@@ -143,39 +143,8 @@ extension HomeGroupActionsRules {
         var replies: String?
     }
 
-    /// `group.gate`: run (a send's trimmed text; a removal of me is a leave; an unlisted new group
-    /// goes unopened), or stop with an outcome.
-    nonisolated struct Gate: Decodable {
-        var kind: String
-        var text: String?
-        var leave: Bool?
-        var unlisted: Bool?
-        var outcome: HomeComposeRules.Outcome?
-
-        static let refused = Gate(kind: "stop", outcome: .refused)
-    }
-
-    /// `group.namedPeople`: look up an email, run with these people, or stop.
-    nonisolated struct NamedStep: Decodable {
-        var kind: String
-        var email: String?
-        var people: [String]?
-        var naming: String?
-        var outcome: HomeComposeRules.Outcome?
-
-        static let refused = NamedStep(kind: "refused", outcome: .refused)
-    }
-
-    /// `group.removeNamed`: the member's id, or the outcome that stops it.
-    nonisolated struct RemoveNamed: Decodable {
-        var person: String?
-        var outcome: HomeComposeRules.Outcome?
-    }
-
-    private nonisolated struct Settle: Encodable {
-        var change: String
-        var outcome: HomeComposeRules.Outcome
-    }
+    // Change, Gate, NamedStep, RemoveNamed and Settle are generated from `compose/group.rs`
+    // (cmux-tui/bindings/codegen/swift_ffi/home_rules.json).
 
     /// Runs `compose.group.NAME` on `request`, with `fallback` on a failure (see ``HomeComposeRules/call(_:_:fallback:)``).
     nonisolated static func group<Out: Decodable>(_ name: String, _ request: Request, fallback: @autoclosure () -> Out) -> Out {
@@ -183,7 +152,7 @@ extension HomeGroupActionsRules {
     }
 
     /// `group.settle`: a send offline is queued, a leave done is left; the rest as they came.
-    nonisolated static func settle(_ change: String, _ outcome: HomeComposeRules.Outcome) -> HomeGroupOutcome {
+    nonisolated static func settle(_ change: Change, _ outcome: HomeComposeRules.Outcome) -> HomeGroupOutcome {
         HomeComposeRules().call("group.settle", Settle(change: change, outcome: outcome), fallback: outcome).groupOutcome
     }
 }

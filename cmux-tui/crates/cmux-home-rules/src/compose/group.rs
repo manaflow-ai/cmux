@@ -414,6 +414,15 @@ pub fn settle(change: Change, result: &Outcome) -> Outcome {
     }
 }
 
+/// `group.removeNamed`'s answer: the member's id, or the outcome that stops it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RemoveNamed {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
+}
+
 /// `remove(named:from:)`'s lookup: the trimmed name to a member's id.
 pub fn remove_named(book: &Book, text: &str, conversation: &str) -> Result<String, Outcome> {
     let name = trim_space(text);
