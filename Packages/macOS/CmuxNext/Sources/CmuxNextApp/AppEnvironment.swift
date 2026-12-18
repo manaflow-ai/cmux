@@ -152,7 +152,8 @@ struct AppEnvironment: Sendable {
                                             classicSessions: URL? = BuildStatePaths.current.classicSessionsDirectory()) {
         let isShipping = FirstLaunchOnboarding.isShippingChannel(launch.build, isDebugBuild: isDebugBuild)
         let onboarding = FirstLaunchOnboarding(defaults: defaults)
-        classicUpgrade = onboarding.classicUpgrade(steps: launchSteps, classicSessions: classicSessions)
+        let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        classicUpgrade = onboarding.classicUpgrade(steps: launchSteps, classicSessions: classicSessions, currentVersion: currentVersion)
         let facts = FirstLaunchOnboarding.Facts(
             finished: onboarding.isFinished, shipping: isShipping, steps: launchSteps,
             noActivate: noActivate, testWindow: testWindow != nil || captureShellHome != nil || authCaptureFixture || showcase,
