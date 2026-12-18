@@ -120,7 +120,7 @@ export function noteDraftWaitEnd(by: string): void {
 export function copyShowsRunningTurn(): boolean {
   if (!showsChatSnapshot()) return false;
   const root = document.querySelector(SNAPSHOT_HOST_TAG)?.shadowRoot;
-  return !!root?.querySelector(`[data-row-id="${LIVE_THINKING}"]`);
+  return !!root?.querySelector(`[data-row-id="${LIVE_THINKING}"], [data-running-turn]`);
 }
 
 /// When the snapshot drew and when the live page took over, in `performance.now()` time (layoutWatch.ts).
@@ -454,6 +454,12 @@ export function liveStepsBack(doc: Document = document): boolean {
   if (root.querySelector("[data-rows-released]")) return false;
   const drawn = bandAboveRows(copy);
   if (drawn === undefined) return false;
+  const liveScroller =
+    root.querySelector<HTMLElement>(SHOWN_SCROLLER_SELECTOR) ?? root.querySelector<HTMLElement>(SCROLLER_SELECTOR);
+  // While the live transcript hides its rows waiting for an older fill read (`data-open-hold`) or
+  // initial scroll positioning (`data-pending-scroll`), removing the cached copy would flash blank.
+  if (liveScroller && (liveScroller.hasAttribute("data-open-hold") || liveScroller.hasAttribute("data-pending-scroll")))
+    return true;
   const live = bandAboveRows(root);
   if (live === undefined) {
     // A mounted transcript scroller whose height is still 0 has not laid out yet (unlike an error

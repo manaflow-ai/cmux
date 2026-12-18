@@ -126,7 +126,11 @@ export function WorkingFor({
     // line is not painted either: the call it names is matched on its own tool row.
     // Over the work (turns.ts `shapeLiveTurn`) it keeps the closed "Worked for" line's box, rule and
     // room (`is-toggle`, conversation.css), so the turn's end swaps the words and nothing moves.
-    <div className={row.below ? "cv-worked is-below" : "cv-worked has-divider is-toggle"} data-find-skip>
+    <div
+      className={row.below ? "cv-worked is-below" : "cv-worked has-divider is-toggle"}
+      data-find-skip
+      data-running-turn="true"
+    >
       {toggles ? (
         // The label and its chevron hug (`cv-worked__hug`); an unseen copy at the widest time
         // (`cv-worked__toggle-sizer`) shares their grid cell, so the toggle keeps its width while
