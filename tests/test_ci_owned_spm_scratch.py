@@ -288,7 +288,7 @@ class Scratch(unittest.TestCase):
         env = {**os.environ, "RUNNER_TEMP": str(temp), "RUNNER_NAME": RUNNER, "GITHUB_RUN_ID": "7",
                "GITHUB_RUN_ATTEMPT": "1", "PATH": os.environ.get("PATH", "")}
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import owned_spm_scratch as s; "
-                "s.toolchain_fingerprint = lambda w: 'xcode-a'; "
+                "s.toolchain_parts = lambda w: ('private-tool', 'private-version', 'private-pin'); "
                 "code = s.main(['x', 'link', sys.argv[2], sys.argv[3]]); "
                 "[(h.kill(), h.wait()) for h in s.HOLDERS]; sys.exit(code)")
         result = subprocess.run([sys.executable, "-c", code, str(ROOT / "scripts/ci"), str(self.workspace),
@@ -297,6 +297,58 @@ class Scratch(unittest.TestCase):
         self.assertIn("starts cold (first on host, 0.0 GiB kept)", result.stdout)
         payload = json.loads((temp / scratch.WARM_START_FILE).read_text())
         self.assertEqual((payload["state"], payload["reason"], payload["run_id"]), ("cold", "first on host", "7"))
+
+        record = next(line for line in result.stdout.splitlines() if line.startswith("swiftpm-scratch-v1 "))
+        identity = json.loads(record.split(" ", 1)[1])["spm_identity"]
+        self.assertEqual(identity, payload["spm_identity"])
+        self.assertEqual(identity["mode"], "workspace")
+        self.assertIn(identity["key"], [p.name for p in self.scratch.iterdir()])
+        self.assertLess(len(json.dumps(payload)), 4096)
+        for raw in ("private-tool", "private-version", "private-pin", str(self.workspace)):
+            self.assertNotIn(raw, record)
+
+    def test_pruning_reports_the_same_key_as_the_next_cold_start(self):
+        parts = ("Xcode", "Swift", "revision")
+        with unittest.mock.patch.object(scratch, "toolchain_parts", return_value=parts):
+            before, after = {}, {}
+            scratch.link(self.workspace, self.store, RUNNER, verdict=before)
+            key = before["spm_identity"]["key"]
+            self.built(key)
+            scratch.release_holders()
+            with unittest.mock.patch("builtins.print") as log:
+                self.assertEqual(scratch.prune(self.scratch, max_bytes=0), [key])
+            event = log.call_args.args[0]
+            self.assertTrue(event.startswith("swiftpm-prune-v1 "))
+            scratch.link(self.workspace, self.store, RUNNER, verdict=after)
+            self.assertEqual(after["reason"], "evicted")
+            self.assertEqual(json.loads(event.split(" ", 1)[1])["key"], after["spm_identity"]["key"])
+
+    def test_scratch_key_evidence_tracks_only_the_changed_dimension(self):
+        values = ["Xcode", "Swift", "revision", "/workspace"]
+        before = scratch.scratch_identity(tuple(values[:3]), values[3])
+        self.assertEqual(before["key"], scratch.fingerprint(tuple(values[:3]), values[3]))
+        for i, name in enumerate(("xcode", "swift", "bonsplit", "place")):
+            changed = values.copy()
+            changed[i] += "-changed"
+            after = scratch.scratch_identity(tuple(changed[:3]), changed[3])
+            self.assertNotEqual(before["key"], after["key"])
+            self.assertEqual([k for k in before["inputs"] if before["inputs"][k] != after["inputs"][k]], [name])
+
+    def test_concurrent_root_reports_placement_with_the_same_compiler(self):
+        self.checkout()
+        parts = ("Xcode", "Swift", "revision")
+        first, second = {}, {}
+        with unittest.mock.patch.object(scratch, "toolchain_parts", return_value=parts) as probe:
+            for verdict in (first, second):
+                source = scratch.lease(self.workspace, self.store, RUNNER, verdict=verdict)
+                self.assertEqual(source.parent.name, verdict["spm_identity"]["key"])
+                self.built(source.parent.name)
+            self.assertEqual(probe.call_count, 2)
+        a, b = first["spm_identity"], second["spm_identity"]
+        self.assertEqual((a["slot"], b["slot"], b["busy_roots"], b["existing_roots"]), (0, 1, 1, 1))
+        self.assertEqual(b["key"], scratch.shared_fingerprint(parts, 1))
+        self.assertEqual([k for k in a["inputs"] if a["inputs"][k] != b["inputs"][k]], ["place"])
+        self.assertEqual(second["reason"], "new fingerprint")
 
     def checkout(self) -> Path:
         git(self.workspace, "init", "-q")

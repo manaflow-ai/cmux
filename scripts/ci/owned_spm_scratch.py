@@ -194,6 +194,14 @@ def fingerprint(parts: tuple[str, str, str], place: str) -> str:
     return hashlib.sha256("\n".join(["spm-scratch-v1", xcode, swift, place, bonsplit]).encode()).hexdigest()[:24]
 
 
+def scratch_identity(parts: tuple[str, str, str], place: str, *, slot: int | None = None) -> dict[str, object]:
+    """Explain the existing key without logging paths, tool output or repository revisions."""
+    xcode, swift, bonsplit = parts
+    fields = {"xcode": xcode, "swift": swift, "bonsplit": bonsplit, "place": place}
+    return {"key": fingerprint(parts, place), "mode": "workspace" if slot is None else "shared",
+            "slot": slot, "inputs": {k: hashlib.sha256(v.encode()).hexdigest()[:24] for k, v in fields.items()}}
+
+
 def toolchain_fingerprint(workspace: Path) -> str:
     """The Xcode and Swift versions, the workspace path and the vendored bonsplit commit, hashed."""
     return fingerprint(toolchain_parts(workspace), str(workspace))
@@ -363,6 +371,10 @@ def prune(scratch: Path, max_bytes: int | None = None, sizes: dict[str, int] | N
         if drop(entry):
             total -= stats[entry][0]
             dropped.append(entry.name)
+            # Only record names produced by fingerprint(), never arbitrary directory names.
+            if re.fullmatch(r"[0-9a-f]{24}", entry.name):
+                print("swiftpm-prune-v1 " + json.dumps({"key": entry.name, "estimated_bytes": stats[entry][0],
+                                                       "room": room, "cap": max_bytes}), file=sys.stderr)
     return dropped
 
 
@@ -466,7 +478,8 @@ def drop_resource_bundles(build: Path) -> list[Path]:
     return dropped
 
 
-def write_warm_start(state: str, kept_bytes: int, reason: str, environ: Mapping[str, str] = os.environ) -> Path | None:
+def write_warm_start(state: str, kept_bytes: int, reason: str, environ: Mapping[str, str] = os.environ,
+                     *, identity: object = None) -> Path | None:
     """Leave this job's warm-start verdict in $RUNNER_TEMP for glaeda's runner hook (observation only)."""
     temp = environ.get("RUNNER_TEMP", "")
     if not temp:
@@ -474,6 +487,8 @@ def write_warm_start(state: str, kept_bytes: int, reason: str, environ: Mapping[
     payload = {"schema": WARM_START_SCHEMA, "run_id": environ.get("GITHUB_RUN_ID", ""),
                "run_attempt": environ.get("GITHUB_RUN_ATTEMPT", ""), "source": "spm_scratch",
                "state": state, "bytes": max(0, int(kept_bytes)), "reason": reason[:200]}
+    if identity is not None:
+        payload["spm_identity"] = identity
     path = Path(temp) / WARM_START_FILE
     with contextlib.suppress(OSError):
         staged = path.with_name(f"{path.name}.{os.getpid()}")
@@ -529,6 +544,10 @@ def link(workspace: Path, store: Path, runner: str, fingerprint: str | None = No
     scratch = store / SCRATCH
     scratch_existed = scratch.is_dir() and any(scratch.iterdir())
     scratch.mkdir(parents=True, exist_ok=True)
+    if not fingerprint and verdict is not None:
+        identity = scratch_identity(toolchain_parts(workspace), str(workspace))
+        verdict["spm_identity"] = identity
+        fingerprint = str(identity["key"])
     target_root = scratch / (fingerprint or toolchain_fingerprint(workspace))
     lock_existed = lock_path(target_root).exists()
     sizes: dict[str, int] = {}
@@ -838,10 +857,16 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
 
     parts = toolchain_parts(workspace) if fingerprints is None else ("", "", "")
 
+    slots: dict[Path, int] = {}
+
     def root(k: int) -> Path:
         return scratch / (fingerprints[k] if fingerprints is not None else shared_fingerprint(parts, k))
 
-    existing = [root(k) for k in range(count) if root(k).is_dir() and not root(k).is_symlink()]
+    for k in range(count):
+        candidate = root(k)
+        if candidate.is_dir() and not candidate.is_symlink():
+            slots[candidate] = k
+    existing = list(slots)
 
     def preferred_roots():
         # A job cancelled before planning leaves an empty low-numbered root.
@@ -866,6 +891,7 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
         while fingerprints is None or k < len(fingerprints):
             candidate = root(k)
             if candidate not in existing:
+                slots[candidate] = k
                 yield candidate
             k += 1
 
@@ -874,6 +900,8 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
     estimate: int | None = None
     made = False
 
+    busy: set[Path] = set()
+
     def take(target: Path) -> int | None:
         """TARGET's lock, exclusively, or None when another job holds it."""
         fd = os.open(lock_path(target), os.O_RDWR | os.O_CREAT, 0o644)
@@ -881,6 +909,7 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             os.close(fd)
+            busy.add(target)
             return None  # another job builds there
         except OSError:
             os.close(fd)
@@ -943,6 +972,10 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
     if verdict is not None:
         state, reason = warm_start(scratch_existed, lock_existed, kept, existed)
         verdict.update(state=state, reason=reason, bytes=sizes.get(target.name, 0) if kept else 0)
+        if fingerprints is None:
+            slot = slots[target]
+            verdict["spm_identity"] = {**scratch_identity(parts, f"shared-root-{slot}", slot=slot),
+                                       "busy_roots": len(busy), "existing_roots": len(existing)}
     return source
 
 
@@ -1231,7 +1264,10 @@ def report(verdict: dict[str, object]) -> None:
     kept_bytes = int(verdict["bytes"])  # type: ignore[call-overload]
     print(f"owned SwiftPM scratch: starts {verdict['state']} ({verdict['reason']}, "
           f"{kept_bytes / 1024**3:.1f} GiB kept)")
-    write_warm_start(str(verdict["state"]), kept_bytes, str(verdict["reason"]))
+    identity = verdict.get("spm_identity")
+    if identity is not None:
+        print("swiftpm-scratch-v1 " + json.dumps(verdict, sort_keys=True))
+    write_warm_start(str(verdict["state"]), kept_bytes, str(verdict["reason"]), identity=identity)
 
 
 def main(argv: list[str]) -> int:
@@ -1265,11 +1301,13 @@ def main(argv: list[str]) -> int:
             print("owned SwiftPM scratch: every seed root is busy, unprovisioned or has no room; taking a shared root")
             verdict = {}
         try:
+            fallback = "admission"
             source = lease(workspace, store, runner, verdict=verdict)
         except (OSError, subprocess.SubprocessError) as error:
             release_holders()  # a root half mirrored is never built; the next lease mirrors it again
             print(f"owned SwiftPM scratch: no shared root ({error}); keeping this runner's own build")
             source, verdict = None, {}
+            fallback = "lease_error"
         if source is not None:
             write_output("root", str(source))
             print(f"owned SwiftPM scratch: building in the mini's shared root {source}")
@@ -1283,6 +1321,9 @@ def main(argv: list[str]) -> int:
             return 0
         print(f"owned SwiftPM scratch: {len(linked)} packages keep their .build between jobs")
         if verdict:
+            identity = verdict.get("spm_identity")
+            if isinstance(identity, dict):
+                identity.update(fallback=fallback, workspace_reason=verdict["reason"])
             if verdict["state"] == "cold":
                 verdict["reason"] = "roots busy"
             report(verdict)
