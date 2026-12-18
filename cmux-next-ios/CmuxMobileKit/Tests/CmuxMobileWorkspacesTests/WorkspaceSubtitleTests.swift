@@ -134,14 +134,5 @@ import Testing
         #expect(!Facts(workspace: workspace, mac: listedOffline, macOfflineShown: true).macOnline)
         #expect(Self.texts(Facts(workspace: workspace, mac: listedOffline, macOfflineShown: false)).first == "Studio · No tabs")
     }
-
-    /// The grid's title and its header both show this line, not a line of their own.
-    @Test func bothGridTitlesShowTheSubtitle() throws {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift")
-        let screen = try String(contentsOf: url, encoding: .utf8)
-        #expect(screen.components(separatedBy: "WorkspaceSubtitleText(source: source)").count - 1 == 2)
-        #expect(!screen.contains("macLine"))
-    }
 }
 #endif

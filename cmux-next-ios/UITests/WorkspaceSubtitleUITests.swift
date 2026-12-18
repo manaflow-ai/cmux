@@ -1,9 +1,9 @@
 import XCTest
 
-/// The line under an open workspace's title in the tab overview's bar (`WorkspaceSubtitle`, Aziz
+/// The line under the open tab's title in the page's strip (`WorkspaceSubtitle`, Aziz
 /// 2026-12-18): it says which agents need the person and which work, the Mac and the tab count, and it
 /// follows the workspace live, with no navigation; a Mac offline is said after the 10 s quiet bound. The `ws-subtitle-*` demos open the cmux workspace's
-/// grid in each state (DemoDriver+WorkspaceSubtitle).
+/// first tab in each state (DemoDriver+WorkspaceSubtitle).
 final class WorkspaceSubtitleUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false

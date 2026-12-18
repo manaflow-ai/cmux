@@ -3,8 +3,8 @@ import CmuxMobileModel
 import CmuxMobileWorkspaces
 import Foundation
 
-/// `-cmux-mobile-demo ws-subtitle-*`: the cmux workspace's tab overview with its title and the line
-/// under it (`WorkspaceSubtitle`) in each state, for screenshots and its UI test. Pick a prototype with
+/// `-cmux-mobile-demo ws-subtitle-*`: the cmux workspace open on its first tab, the strip's middle chip
+/// showing the tab's title and the workspace's line under it (`WorkspaceSubtitle`) in each state, for screenshots and its UI test. Pick a prototype with
 /// `-devswitch.workspace.subtitle status|place|counts|plain`.
 ///
 /// - `ws-subtitle-quiet`: no agent running: the Mac and the tab count.
@@ -51,8 +51,6 @@ extension DemoDriver {
         await pause(1.0)
         guard let workspace = store.workspace(id: "ws-cmux") else { return }
         shell.workspacesPath = [workspace]
-        await pause(1.5)
-        WorkspaceDemoDirector.shared.post(.showGrid(true))
         guard name == "ws-subtitle-live" else { return }
         await pause(3.0)
         if let w = store.workspaces.firstIndex(where: { $0.id == "ws-cmux" }) {

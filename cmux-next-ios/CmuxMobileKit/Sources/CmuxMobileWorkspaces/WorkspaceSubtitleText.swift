@@ -5,7 +5,8 @@ import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
 
-/// The line under an open workspace's title in the bar (`WorkspaceSubtitle`), live: it reads the
+/// The line under the open tab's title in the page's strip (`WorkspaceSubtitle`, through
+/// `tabsKitStripSubtitle`), live: it reads the
 /// workspace and its Mac, so a tab opened, an agent that starts waiting or a
 /// Mac that goes offline re-runs this line alone. It shows the widest of the subtitle's lines that
 /// fits; the last one truncates at its end. VoiceOver reads the widest line whatever is shown.
@@ -20,7 +21,7 @@ struct WorkspaceSubtitleText: View {
         let mac = workspace.flatMap { workspace in source.store.teams.lazy.flatMap(\.macs).first { $0.id == workspace.macID } }
         let facts = workspace.map { WorkspaceSubtitle.Facts(workspace: $0, mac: mac, macOfflineShown: macOffline.isShown) }
             ?? WorkspaceSubtitle.Facts(tabs: 0, macName: "")
-        WorkspaceSubtitleLine(facts: facts, style: WorkspaceSubtitle.Style(switchValue: styleValue))
+        WorkspaceSubtitleLine(facts: facts, style: WorkspaceSubtitle.Style(switchValue: styleValue), font: nil)
             .onChange(of: mac?.isOnline ?? true, initial: true) { _, online in macOffline.update(down: !online) }
     }
 }
@@ -30,10 +31,13 @@ struct WorkspaceSubtitleText: View {
 public struct WorkspaceSubtitleLine: View {
     let facts: WorkspaceSubtitle.Facts
     let style: WorkspaceSubtitle.Style
+    /// Nil: the font the line is drawn in already (the strip's chip sets its own small size).
+    let font: Font?
 
-    public init(facts: WorkspaceSubtitle.Facts, style: WorkspaceSubtitle.Style) {
+    public init(facts: WorkspaceSubtitle.Facts, style: WorkspaceSubtitle.Style, font: Font? = .footnote) {
         self.facts = facts
         self.style = style
+        self.font = font
     }
 
     public var body: some View {
@@ -48,7 +52,7 @@ public struct WorkspaceSubtitleLine: View {
                     .fixedSize(horizontal: index < lines.count - 1, vertical: false)
             }
         }
-        .font(.footnote)
+        .transformEnvironment(\.font) { if let font { $0 = font } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(WorkspaceSubtitle.accessibilityText(facts, style: style))
         .accessibilityIdentifier("workspace.subtitle")
