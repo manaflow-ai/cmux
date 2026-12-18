@@ -412,7 +412,7 @@ test("an open plain fence carries its identity through the final code card", asy
   ]);
 });
 
-test("each live revision with script asks for Run again and passive markup cannot gain script consent", async () => {
+test("each live revision mounts a fresh sandboxed iframe immediately without a Run gate", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ArtifactPanel } = await import("../src/agent-session/acpmux/conversation/ArtifactPanel");
   const previousLocation = scope.location;
@@ -432,25 +432,29 @@ test("each live revision with script asks for Run again and passive markup canno
     const draw = (artifact: typeof one) =>
       act(() => root!.render(<ArtifactPanel artifact={artifact} versions={[artifact]} onClose={() => {}} />));
     draw(one);
-    expect(button("Run")).toBeDefined();
-    act(() => button("Run")!.click());
+    expect(button("Run")).toBeUndefined();
     const firstFrame = host.querySelector("iframe");
     expect(firstFrame).not.toBeNull();
-    // The frame stays mounted across the fence's revisions; consent given to one revision's script
-    // does not run the next revision's.
+    expect(firstFrame!.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(firstFrame!.getAttribute("referrerpolicy")).toBe("no-referrer");
+    // A new live revision mounts a fresh sandboxed iframe without requiring a Run click.
     draw(two);
-    expect(button("Run")).toBeDefined();
-    expect(host.querySelector("iframe")).toBeNull();
-    act(() => button("Run")!.click());
-    expect(host.querySelector("iframe")).not.toBeNull();
-    expect(host.querySelector("iframe")).not.toBe(firstFrame);
+    expect(button("Run")).toBeUndefined();
+    const secondFrame = host.querySelector("iframe");
+    expect(secondFrame).not.toBeNull();
+    expect(secondFrame).not.toBe(firstFrame);
+    expect(secondFrame!.getAttribute("sandbox")).toBe("allow-scripts");
     act(() => root!.unmount());
     root = createRoot(host);
     draw(version("<p>Passive markup</p>", 1));
-    expect(host.querySelector("iframe")).not.toBeNull();
+    const passiveFrame = host.querySelector("iframe");
+    expect(passiveFrame).not.toBeNull();
     draw(version("<script>/* newly introduced code */</script>", 2));
-    expect(button("Run")).toBeDefined();
-    expect(host.querySelector("iframe")).toBeNull();
+    expect(button("Run")).toBeUndefined();
+    const upgradedFrame = host.querySelector("iframe");
+    expect(upgradedFrame).not.toBeNull();
+    expect(upgradedFrame).not.toBe(passiveFrame);
+    expect(upgradedFrame!.getAttribute("sandbox")).toBe("allow-scripts");
   } finally {
     act(() => root?.unmount());
     root = undefined;

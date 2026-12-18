@@ -4,8 +4,9 @@
 // reach the pane, its bridge, acpmux or the network. Passive markup (no script, artifactNeedsRun) draws
 // as the inline preview does (InlinePreview.tsx, leo-workspace design/artifacts.md): made inert first
 // (previewDocument.ts: no refresh, no resource hint, no outbound link) and sent to the native artifact
-// frame, whose host refuses every navigation but its own first request; markup with script waits for
-// Run. Markdown draws as the transcript draws it. The gallery, which has no native frame, draws
+// frame, whose host refuses every navigation but its own first request; markup with script runs live
+// in that same offline sandboxed frame (`sandbox="allow-scripts"`, no `allow-same-origin`,
+// `connect-src 'none'`). Markdown draws as the transcript draws it. The gallery, which has no native frame, draws
 // passive markup in srcdoc with the nonce'd frame script that refuses link clicks, and a frame that
 // leaves its document anyway shows the source. Other dev pages show their source only.
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -33,15 +34,7 @@ import { CodeBlock } from "./CodeBlock";
 import { languageLabel } from "./codeBlockModel";
 import { Check, ChevronLeft, ChevronRight, Close, Copy, Pin, SaveTray } from "./icons";
 import { Markdown } from "./Markdown";
-import {
-  canRender,
-  ranRenders,
-  rememberRanRender,
-  renderFrameURL,
-  renderRunKey,
-  RenderActionContext,
-  useRenderFrame,
-} from "./renderCardModel";
+import { canRender, renderFrameURL, RenderActionContext, useRenderFrame } from "./renderCardModel";
 import {
   INLINE_PREVIEW_SANDBOX,
   nativePassiveHtml,
@@ -313,7 +306,7 @@ export function ArtifactPanel({
           </div>
         ) : (
           // Each version is its own frame: a frame draws the first document it is sent, and a
-          // version with script waits for Run again.
+          // new version mounts a fresh sandboxed frame.
           <ArtifactFrame
             key={artifact.identity ?? artifact.code}
             html={previewHtml(artifact)}
@@ -347,44 +340,26 @@ export function ArtifactFrame({
   render: boolean;
   sourceSessionId?: string;
 }) {
-  const t = useT();
   const { sessionId: activeSessionId, onAction } = useContext(RenderActionContext);
-  const runSessionId = sourceSessionId ?? activeSessionId;
-  const runKey = renderRunKey(runSessionId, html);
   // Fail closed: actions are only enabled when the caller explicitly supplies `sourceSessionId`
   // matching the currently active local session (never when missing or from a pinned chat).
   const canInvokeActions = Boolean(
     onAction && sourceSessionId !== undefined && activeSessionId !== undefined && sourceSessionId === activeSessionId,
   );
-  const requiresRun = render || jsx || artifactNeedsRun(html);
-  // Consent is for one document in one session: a live revision with new script waits for Run again.
-  const [allowedHtml, setAllowedHtml] = useState(() => (ranRenders.has(runKey) ? html : undefined));
-  const allowed = allowedHtml === html || ranRenders.has(runKey);
-  // The passive frame left its document (or a running frame navigated away): show the source.
-  const [left, setLeft] = useState(false);
-  // Markup with no script, made inert; nil when the rewrite left it needing Run after all
-  // (previewDocument.ts passiveDocument), which shows the source rather than offer Run on markup that
-  // carried no script as written.
-  const inert = useMemo(() => (requiresRun ? undefined : passiveDocument(html)), [requiresRun, html]);
-  if (left || (!requiresRun && inert === undefined)) return <CodeBlock code={code} lang={lang} />;
-  if (inert !== undefined) return <PassiveFrame html={inert} title={title} onLeave={() => setLeft(true)} />;
-  if (!allowed)
-    return (
-      <div className="acpmux-artifact-run">
-        <button
-          type="button"
-          className="acpmux-review-changes"
-          onClick={() => {
-            rememberRanRender(runKey);
-            setAllowedHtml(html);
-          }}
-        >
-          {t("render.run")}
-        </button>
-      </div>
-    );
+  const canFrame = (render ? canRender() : artifactCanRender()) || artifactGallery();
+  const scripted = render || jsx || artifactNeedsRun(html);
+  // The passive frame left its document (or a running frame navigated away): show the source for
+  // that document. Keyed by `html` so a subsequent revision mounts fresh.
+  const [leftHtml, setLeftHtml] = useState<string>();
+  const left = leftHtml === html;
+  // Markup with no script, made inert; nil when the rewrite left it needing script capability after
+  // all (previewDocument.ts passiveDocument), which shows the source rather than promote plain
+  // markup into a script-enabled frame.
+  const inert = useMemo(() => (scripted ? undefined : passiveDocument(html)), [scripted, html]);
+  if (left || !canFrame || (!scripted && inert === undefined)) return <CodeBlock code={code} lang={lang} />;
+  if (inert !== undefined) return <PassiveFrame html={inert} title={title} onLeave={() => setLeftHtml(html)} />;
   return jsx ? (
-    <JsxFrame key={html} code={html} title={title} render={render} onLeave={() => setLeft(true)} />
+    <JsxFrame key={html} code={html} title={title} render={render} onLeave={() => setLeftHtml(html)} />
   ) : (
     <RunningFrame
       key={html}
@@ -392,7 +367,7 @@ export function ArtifactFrame({
       title={title}
       render={render}
       onAction={canInvokeActions ? onAction : undefined}
-      onLeave={() => setLeft(true)}
+      onLeave={() => setLeftHtml(html)}
     />
   );
 }

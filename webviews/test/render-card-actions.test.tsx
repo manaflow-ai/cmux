@@ -78,15 +78,18 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
     );
   });
 
-  const runBtn = [...host.querySelectorAll("button")].find(
-    (b) => b.getAttribute("aria-label") === "Run" || b.textContent?.includes("Run"),
-  )!;
-  act(() => runBtn.click());
+  // Mounts live immediately without a Run button.
+  expect(
+    [...host.querySelectorAll("button")].find(
+      (b) => b.getAttribute("aria-label") === "Run" || b.textContent?.includes("Run"),
+    ),
+  ).toBeUndefined();
 
   const iframe = host.querySelector("iframe")!;
   expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
   expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
   expect(iframe.getAttribute("allow")).toBe("");
+  expect(iframe.getAttribute("referrerpolicy")).toBe("no-referrer");
 
   const posted: unknown[] = [];
   const target = iframe.contentWindow!;
@@ -260,10 +263,11 @@ test("Pinned artifact from another session or missing sourceSessionId fails clos
       );
     });
 
-    const runBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Run")!;
-    act(() => runBtn.click());
+    expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Run")).toBeUndefined();
 
     const iframe = host.querySelector("iframe")!;
+    expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(iframe.getAttribute("referrerpolicy")).toBe("no-referrer");
     const target = iframe.contentWindow!;
     const posted: unknown[] = [];
     target.postMessage = ((msg: unknown) => posted.push(msg)) as typeof target.postMessage;
@@ -486,9 +490,8 @@ test("code-mode cmux_exec call_log render entry produces a RenderCall card", asy
 
 test("Compact render cards shrink to reported content height down to 40px floor", async () => {
   const { RenderCard } = await import("../src/agent-session/acpmux/conversation/RenderCard");
-  const { RenderActionContext, ranRenders } = await import("../src/agent-session/acpmux/conversation/renderFrame");
+  const { RenderActionContext } = await import("../src/agent-session/acpmux/conversation/renderFrame");
 
-  ranRenders.clear();
   act(() => {
     root!.render(
       <RenderActionContext.Provider value={{ sessionId: "s-compact" }}>
@@ -497,8 +500,6 @@ test("Compact render cards shrink to reported content height down to 40px floor"
     );
   });
 
-  const runBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Run"))!;
-  act(() => runBtn.click());
   const iframe = host.querySelector("iframe")!;
   const target = iframe.contentWindow!;
   expect(iframe.style.height).toBe("120px");
@@ -524,4 +525,50 @@ test("Compact render cards shrink to reported content height down to 40px floor"
     );
   });
   expect(iframe.style.height).toBe("40px");
+});
+
+test("File-backed RenderCard auto-loads on mount and falls back to Run retry when read fails", async () => {
+  const { RenderCard } = await import("../src/agent-session/acpmux/conversation/RenderCard");
+  const { RenderActionContext } = await import("../src/agent-session/acpmux/conversation/renderFrame");
+  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+
+  let attempts = 0;
+  setChipHost(async (method, params) => {
+    if (method === "render.load") {
+      attempts += 1;
+      if (attempts === 1) return undefined;
+      return { html: `<p>Loaded ${String(params.path)}</p>` };
+    }
+    return { ok: true, value: null };
+  });
+  try {
+    await act(async () => {
+      root!.render(
+        <RenderActionContext.Provider value={{ sessionId: "s-file" }}>
+          <RenderCard call={{ title: "File Card", path: "/tmp/demo.html", html: "" }} />
+        </RenderActionContext.Provider>,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(attempts).toBe(1);
+    expect(host.querySelector("iframe")).toBeNull();
+    const retryBtn = [...host.querySelectorAll("button")].find(
+      (b) => b.getAttribute("aria-label") === "Run" || b.textContent?.includes("Run"),
+    );
+    expect(retryBtn).toBeDefined();
+
+    await act(async () => {
+      retryBtn!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(attempts).toBe(2);
+    const iframe = host.querySelector("iframe")!;
+    expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+    expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(iframe.getAttribute("referrerpolicy")).toBe("no-referrer");
+  } finally {
+    setChipHost(undefined);
+  }
 });
