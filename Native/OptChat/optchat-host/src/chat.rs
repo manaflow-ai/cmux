@@ -234,6 +234,7 @@ impl OptChat {
                 appended: 0,
                 failing: BTreeMap::new(),
                 stuck: Default::default(),
+                turn_active: false,
                 recovered: false,
                 tries: BTreeMap::new(),
                 closed: false,
@@ -241,6 +242,7 @@ impl OptChat {
                 reports: Vec::new(),
             }),
             changed: Condvar::new(),
+            compactor_jobs: config.compactor_jobs,
             model,
             fallback,
             clock,
@@ -779,6 +781,23 @@ impl OptChat {
     /// holding the writer: the backup before an owner's first change.
     pub fn snapshot(&self, to: &Path) -> Result<(), Error> {
         db::ReadOnly::snapshot(&self.db_path(), to).map_err(Error::Io)
+    }
+
+    /// Let interactive work take priority, without interrupting summaries
+    /// already running. Refill the pool as soon as the turn ends.
+    pub fn set_turn_active(&self, active: bool) {
+        if self.shared.compactor_jobs.is_none() {
+            return;
+        }
+        let mut st = self.shared.lock();
+        if st.turn_active == active {
+            return;
+        }
+        st.turn_active = active;
+        if !active {
+            drive(&self.shared, &mut st);
+        }
+        self.shared.unlock(st);
     }
 
     pub fn status(&self) -> Status {

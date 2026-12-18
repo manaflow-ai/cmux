@@ -121,26 +121,35 @@ impl Hub {
         // Chief asks this before each text-only summary. The vault and
         // launcher checks finish after catalog discovery. Use the same
         // readiness barrier as session/new, without walking any chats.
-        if let Some(dirs) = params.get("opencodeCompaction") {
-            let denied = json!({"opencodeCompaction": false});
+        if let Some((key, dirs)) = ["opencodeCompaction", "piCompaction"]
+            .into_iter()
+            .find_map(|key| params.get(key).map(|dirs| (key, dirs)))
+        {
+            let pi = key == "piCompaction";
+            let denied = json!({(key): false});
             if remote || !dirs.is_object() {
                 return Ok(denied);
             }
             self.wait_spawn_ready_within(super::startup::NEW_SESSION_STARTUP_WAIT).await?;
             let exe = {
                 let cfg = self.config.read().await;
-                let Some(exe) = plain_opencode(&cfg, crate::lockdown::current().is_some()) else {
+                let locked = crate::lockdown::current().is_some();
+                let command =
+                    if pi { plain_pi(&cfg, locked) } else { plain_opencode(&cfg, locked) };
+                let Some(exe) = command else {
                     return Ok(denied);
                 };
                 exe.to_owned()
             };
             // Read machine, vault and agent settings outside the config
             // lock. Never return a path or a credential to the caller.
-            let expected = tokio::task::spawn_blocking(move || current_opencode_dirs(&exe))
-                .await
-                .ok()
-                .flatten();
-            return Ok(json!({"opencodeCompaction": expected.as_ref() == Some(dirs)}));
+            let expected = tokio::task::spawn_blocking(move || {
+                if pi { current_pi_dirs(&exe) } else { current_opencode_dirs(&exe) }
+            })
+            .await
+            .ok()
+            .flatten();
+            return Ok(json!({(key): expected.as_ref() == Some(dirs)}));
         }
         // Until startup has read the login shell, PATH is the app's bare one and
         // the catalog lacks every harness installed under the person's home. Not
@@ -202,22 +211,76 @@ fn folder_profile_row(fp: &FolderProfile) -> Value {
 /// custom session settings must still be resolved by the agent. Chief
 /// explicitly supplies the model, so only the default model is immaterial.
 fn plain_opencode(cfg: &Config, locked: bool) -> Option<&str> {
-    const NAME: &str = "opencode";
-    let profile = cfg.harnesses.get(NAME)?;
-    let [exe, subcommand] = profile.argv.as_slice() else { return None };
-    let mut defaults = cfg.defaults_for(NAME);
+    plain_compactor(cfg, locked, "opencode", "opencode", &["acp"])
+}
+
+fn plain_pi(cfg: &Config, locked: bool) -> Option<&str> {
+    plain_compactor(cfg, locked, "pi", "pi-acp", &[])
+}
+
+fn plain_compactor<'a>(
+    cfg: &'a Config,
+    locked: bool,
+    name: &str,
+    executable: &str,
+    arguments: &[&str],
+) -> Option<&'a str> {
+    let profile = cfg.harnesses.get(name)?;
+    let (exe, args) = profile.argv.split_first()?;
+    let mut defaults = cfg.defaults_for(name);
     defaults.model = None;
     (!locked
         && profile.kind == crate::config::HarnessKind::Acp
-        && std::path::Path::new(exe).file_name().is_some_and(|s| s == NAME)
-        && subcommand == "acp"
+        && std::path::Path::new(exe).file_name().is_some_and(|s| s == executable)
+        && args == arguments
         && profile.env.is_empty()
         && profile.fallback.is_none()
-        && !cfg.profile_meta.contains_key(NAME)
-        && !cfg.unavailable.contains_key(NAME)
-        && cfg.family(NAME).as_deref() == Some(NAME)
+        && !cfg.profile_meta.contains_key(name)
+        && !cfg.unavailable.contains_key(name)
+        && cfg.family(name).as_deref() == Some(name)
         && defaults.is_empty())
     .then_some(exe.as_str())
+}
+
+/// The stock pi-acp executable is a package symlink. Shell wrappers and
+/// custom binaries keep their own provider and credential resolution.
+fn stock_pi(exe: &str) -> bool {
+    let program = std::path::Path::new(exe);
+    if !program.is_absolute() {
+        return false;
+    }
+    let Ok(path) = program.canonicalize() else { return false };
+    if !path.is_file() || !path.ends_with("node_modules/pi-acp/dist/index.js") {
+        return false;
+    }
+    let Some(package) = path.parent().and_then(std::path::Path::parent) else { return false };
+    let Ok(bytes) = std::fs::read(package.join("package.json")) else { return false };
+    let Ok(manifest) = serde_json::from_slice::<Value>(&bytes) else { return false };
+    manifest.get("name").and_then(Value::as_str) == Some("pi-acp")
+        && manifest.pointer("/bin/pi-acp").and_then(Value::as_str) == Some("dist/index.js")
+}
+
+fn current_pi_dirs(exe: &str) -> Option<Value> {
+    if !stock_pi(exe) {
+        return None;
+    }
+    let env = crate::login_env::effective_for(Some("pi"), &Default::default());
+    pi_dirs(&env, &crate::agent_env::AgentEnv::current())
+}
+
+fn pi_dirs(
+    env: &std::collections::BTreeMap<String, String>,
+    settings: &crate::agent_env::AgentEnv,
+) -> Option<Value> {
+    if env.contains_key("PI_CODING_AGENT_DIR")
+        || ["HOME", "PI_CODING_AGENT_DIR"].into_iter().any(|key| {
+            settings.set.contains_key(key) || crate::agent_env::excluded(key, &settings.exclude)
+        })
+    {
+        return None;
+    }
+    let home = PathBuf::from(env.get("HOME")?);
+    home.is_absolute().then(|| json!({"home": home}))
 }
 
 /// Resolve symlinks before recognizing a standard installation. An arbitrary

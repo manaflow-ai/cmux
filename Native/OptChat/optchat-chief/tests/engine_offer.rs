@@ -1191,3 +1191,27 @@ fn the_engine_answer_names_the_model_the_turns_ran_on() {
     assert_eq!(set["engine"]["model_is_default"], false);
     assert_eq!(set["engine"].get("served_model"), Some(&Value::Null));
 }
+
+#[test]
+fn a_memory_picker_offers_only_prepared_available_profiles_and_honors_a_host_pin() {
+    use optchat_chief::acpmux::Family;
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = brain(
+        dir.path(),
+        &[
+            ("claude", Family::Claude),
+            ("codex", Family::Codex),
+            ("opencode", Family::Other),
+        ],
+    );
+    let report = engine(&mut b, EngineRequest::Show);
+    assert_eq!(report["offered"]["compactors"], json!([]));
+    let mut b = b.with_compactor_options(vec!["codex".into(), "opencode".into()]);
+    let report = engine(&mut b, EngineRequest::Show);
+    let rows = report["offered"]["compactors"].as_array().unwrap();
+    assert!(!rows.is_empty());
+    assert!(
+        rows.iter()
+            .all(|r| r["harness"] == "codex" && r["name"].is_string())
+    );
+}

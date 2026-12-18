@@ -145,6 +145,7 @@ pub fn turn_prompt(chat: &OptChat, start: &Value, system_text: &str) -> TurnProm
             parts: parts.clone(),
             front: n("front"),
             unbuilt: crate::state::parse_nodes(&names("unbuilt"))?,
+            previews: crate::state::parse_nodes(&names("previews"))?,
             cuts: d
                 .get("cuts")
                 .and_then(Value::as_array)

@@ -638,6 +638,15 @@ impl Store for Db {
         }
     }
 
+    fn message_kind(&self, i: u64) -> Kind {
+        self.conn
+            .prepare_cached("SELECT kind FROM messages WHERE id = ?1")
+            .and_then(|mut s| s.query_row([i as i64], |r| r.get::<_, String>(0)))
+            .ok()
+            .and_then(|kind| Kind::parse(&kind))
+            .unwrap_or_else(|| Store::message(self, i).0)
+    }
+
     fn node_size(&self, id: NodeId) -> Option<usize> {
         self.conn
             .prepare_cached(

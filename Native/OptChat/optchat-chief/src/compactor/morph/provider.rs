@@ -1,6 +1,6 @@
-//! Resolve only a literal OpenCode OpenAI-compatible provider from the
+//! Resolve only a literal OpenCode or Pi OpenAI-compatible provider from the
 //! user's global config. A provider with its own resolution rules stays
-//! with OpenCode. Never combine an endpoint from one file with credentials
+//! with its harness. Never combine an endpoint from one file with credentials
 //! from another or read a project's configuration.
 
 use std::collections::BTreeMap;
@@ -21,10 +21,28 @@ pub(super) struct Provider {
 }
 
 impl Provider {
+    /// Menu discovery is local and returns no account details. Every actual
+    /// request still checks the effective acpmux profile and provider afresh.
+    pub(super) fn configured(harness: &str, model: &str) -> bool {
+        match harness {
+            "opencode" => {
+                directories().is_some_and(|(_, dir, _)| Self::read(&dir, model).is_some())
+            }
+            "pi" if std::env::var_os("PI_CODING_AGENT_DIR").is_none() => std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|home| home.is_absolute())
+                .is_some_and(|home| pi::read(&home.join(".pi/agent"), model).is_some()),
+            _ => false,
+        }
+    }
+
     pub(super) fn load(
         owner: &super::AcpmuxCompactor,
         model: &str,
     ) -> Result<Option<Self>, super::ModelError> {
+        if owner.spec.harness == "pi" {
+            return pi::load(owner, model);
+        }
         let Some((home, dir, data)) = directories() else {
             return Ok(None);
         };
@@ -87,6 +105,11 @@ impl Provider {
             return None;
         }
         let options: Self = serde_json::from_value(provider["options"].clone()).ok()?;
+        options.checked()
+    }
+
+    fn checked(self) -> Option<Self> {
+        let options = self;
         let url = url::Url::parse(&options.base).ok()?;
         if !literal(&options.base)
             || url.scheme() != "https"
@@ -303,3 +326,5 @@ mod tests {
         }
     }
 }
+
+mod pi;

@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::memory::{Memory, Store};
-use crate::node::NodeId;
+use crate::node::{Kind, NodeId};
 use crate::{MARKS, PLACEHOLDER};
 
 /// The view as the agent reads it (section 5.1), with the cache cut points.
@@ -233,9 +233,10 @@ pub const DELTA_HARD: usize = 32_000;
 pub struct Frozen {
     pub parts: Vec<NodeId>,
     pub front: u64,
-    /// Parts that were unbuilt at the render: they keep showing the placeholder until the next
-    /// re-render, even after the compactor builds them, so the frozen bytes never change.
+    /// Parts that were unbuilt at the render, even after the compactor catches up.
     pub unbuilt: Vec<NodeId>,
+    /// The subset shown from the immutable log. Save IDs only, never a second copy of the log.
+    pub previews: Vec<NodeId>,
     /// Log indexes where an earlier request's delta ended, ascending: each starts a block, so a
     /// block once sent is sent again byte for byte (spec 5a.2) even when the next entry has the same
     /// kind (an approval answer, a resume note, a steer logged after the turn's messages).
@@ -246,14 +247,67 @@ pub struct Frozen {
     pub starts: Vec<u64>,
 }
 
-/// The frozen view's text: the parts as rendered at the freeze (unbuilt ones as the placeholder).
+// Give recent human input its own budget. A long run of tools, reports or replies
+// cannot consume it. The sum of all body budgets is 23 KiB, even if every line is huge.
+fn preview_budget(kind: Kind) -> (usize, usize, usize) {
+    match kind {
+        Kind::User => (0, 20, 768),
+        Kind::Talk | Kind::Ai => (1, 8, 512),
+        Kind::Note => (2, 4, 512),
+        Kind::Tool => (3, 4, 256),
+        Kind::Echo => (4, 4, 256),
+    }
+}
+
+fn recent_previews(unbuilt: &[NodeId], store: &dyn Store) -> Vec<NodeId> {
+    let mut counts = [0; 5];
+    let mut preview = Vec::new();
+    for &id in unbuilt
+        .iter()
+        .rev()
+        .take(crate::memory::RECENT_SCAN as usize)
+    {
+        if id.l != 0 {
+            continue;
+        }
+        let (slot, limit, _) = preview_budget(store.message_kind(id.i));
+        if counts[slot] < limit {
+            counts[slot] += 1;
+            preview.push(id);
+        }
+    }
+    preview.reverse();
+    preview
+}
+
+fn preview_line(kind: Kind, text: &str) -> String {
+    let (_, _, budget) = preview_budget(kind);
+    let prefix = format!("{}: ", kind.as_str());
+    let room = budget - prefix.len();
+    if text.len() <= room {
+        return prefix + text;
+    }
+    // Keep the end too: a correction, final status or error often comes last.
+    let gap = format!(" … {PLACEHOLDER} … ");
+    let side = (room - gap.len()) / 2;
+    let head = text.floor_char_boundary(side);
+    let tail = text.ceil_char_boundary(text.len() - side);
+    format!("{prefix}{}{gap}{}", &text[..head], &text[tail..])
+}
+
+/// Recover the exact view sent at the freeze. Unfinished rows use their
+/// saved preview selection, even if a model summary now exists.
 pub fn frozen_text(f: &Frozen, store: &dyn Store) -> String {
+    let unbuilt: std::collections::HashSet<_> = f.unbuilt.iter().copied().collect();
     let mut text = String::from("<chat>\n");
     for part in &f.parts {
-        let body = if f.unbuilt.contains(part) {
-            None
-        } else {
+        let body = if !unbuilt.contains(part) {
             store.node(*part)
+        } else if part.l == 0 && part.i < f.front && f.previews.binary_search(part).is_ok() {
+            let (kind, text) = store.message(part.i);
+            Some(preview_line(kind, &text))
+        } else {
+            None
         };
         text.push_str(&view_line(*part, body.as_deref()));
         text.push('\n');
@@ -385,7 +439,11 @@ pub fn turn_input(
     new: u64,
 ) -> TurnInput {
     let new_from = memory.len().saturating_sub(new);
-    if let Some(f) = frozen.filter(|f| f.front <= new_from) {
+    // Older checkpoints recorded only placeholders. Rebuild one such view
+    // on upgrade. Historical traces still reconstruct the original bytes.
+    if let Some(f) =
+        frozen.filter(|f| f.front <= new_from && (f.unbuilt.is_empty() || !f.previews.is_empty()))
+    {
         let (delta, bytes) = delta_blocks(
             memory,
             store,
@@ -420,38 +478,41 @@ pub fn turn_input(
             };
         }
     }
-    let shown: Vec<NodeId> = render_view(memory, store)
-        .parts
-        .into_iter()
-        .take_while(|p| p.end() <= new_from)
-        .collect();
-    let v = render_parts(&shown, store);
-    let front = v.parts.last().map_or(0, |p| p.end());
-    let (delta, _) = delta_blocks(memory, store, front, new_from, memory.len(), &[], &[]);
-    let unbuilt = v
-        .parts
+    let parts: Vec<NodeId> = memory
+        .view()
         .iter()
         .copied()
-        .filter(|p| !memory.is_built(*p) || store.node(*p).is_none())
+        .take_while(|p| p.end() <= new_from)
+        .filter(|p| memory.is_built(*p) || !memory.is_imported(p.end() - 1))
         .collect();
-    TurnInput {
-        frozen: Frozen {
-            parts: v.parts,
-            front,
-            unbuilt,
-            cuts: if memory.len() > front {
-                vec![memory.len()]
-            } else {
-                Vec::new()
-            },
-            starts: if new_from > front && new_from < memory.len() {
-                vec![new_from]
-            } else {
-                Vec::new()
-            },
+    let front = parts.last().map_or(0, |p| p.end());
+    let (delta, _) = delta_blocks(memory, store, front, new_from, memory.len(), &[], &[]);
+    let unbuilt: Vec<_> = parts
+        .iter()
+        .copied()
+        .filter(|p| !memory.is_built(*p) || store.node_size(*p).is_none())
+        .collect();
+    let previews = recent_previews(&unbuilt, store);
+    let frozen = Frozen {
+        parts,
+        front,
+        unbuilt,
+        previews,
+        cuts: if memory.len() > front {
+            vec![memory.len()]
+        } else {
+            Vec::new()
         },
+        starts: if new_from > front && new_from < memory.len() {
+            vec![new_from]
+        } else {
+            Vec::new()
+        },
+    };
+    TurnInput {
+        view: frozen_text(&frozen, store),
+        frozen,
         rerendered: true,
-        view: v.text,
         delta,
     }
 }

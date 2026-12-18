@@ -10,6 +10,54 @@ import Testing
 /// not run), as the Chief editor in Home and Settings does; a pick the brain
 /// refuses shows what the brain still runs, not the refused value.
 @MainActor @Suite struct HomeChiefSettingsPickTests {
+    @Test func theMemoryMenuWritesAndClearsJustTheSummaryRoute() async throws {
+        let (writes, continuation) = AsyncStream.makeStream(of: [String: String?].self)
+        let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: RecordingChief(writes: continuation))
+        await view.refresh().value
+        #expect(view.compactor.superview?.isHidden == true)
+        var snapshot = RecordingChief.start
+        let kimi = ChiefEngineReport.Compactor(harness: "pi", model: "morph-ultra/morph-kimik31", name: "Kimi K3.1")
+        snapshot.compactors = [kimi, .init(harness: "codex", name: "Codex")]
+        view.show(snapshot)
+        #expect(view.compactor.superview?.isHidden == false)
+        #expect(view.compactor.indexOfSelectedItem == 0)
+        view.compactor.selectItem(at: 1)
+        let first = try #require(view.pickCompactor())
+        await first.value
+        var received = writes.makeAsyncIterator()
+        let offer = await received.next()
+        let expected: [String: String?] = ["compactor_harness": "pi", "compactor_model": kimi.model, "compactor_speed": nil]
+        #expect(offer == expected)
+        snapshot.compactorHarness = kimi.harness
+        snapshot.compactorModel = kimi.model
+        view.show(snapshot)
+        #expect(view.compactor.selectedItem?.representedObject as? ChiefEngineReport.Compactor == kimi)
+        view.compactor.selectItem(at: 0)
+        let reset = try #require(view.pickCompactor())
+        await reset.value
+        let cleared = await received.next()
+        let automatic: [String: String?] = ["compactor_harness": nil, "compactor_model": nil, "compactor_speed": nil]
+        #expect(cleared == automatic)
+        #expect(view.shownEngine?.model == snapshot.model)
+    }
+
+    @Test func aRefusedMemoryPickRestoresThePreviousRoute() async throws {
+        let (_, continuation) = AsyncStream.makeStream(of: [String: String?].self)
+        let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory,
+                                         source: RecordingChief(writes: continuation, refuses: true))
+        await view.refresh().value
+        var snapshot = RecordingChief.start
+        snapshot.compactors = [.init(harness: "codex", name: "Codex")]
+        snapshot.compactorHarness = "claude"
+        snapshot.compactorModel = "saved-model"
+        view.show(snapshot)
+        #expect(view.compactor.title.contains("saved-model"))
+        view.compactor.selectItem(at: 1)
+        let write = try #require(view.pickCompactor())
+        await write.value
+        #expect(view.compactor.title.contains("saved-model"))
+    }
+
     @Test func aNewHarnessStartsOnItsOwnModelAndEffort() async throws {
         let (writes, continuation) = AsyncStream.makeStream(of: [String: String?].self)
         let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: RecordingChief(writes: continuation))

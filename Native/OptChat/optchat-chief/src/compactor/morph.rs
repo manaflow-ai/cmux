@@ -1,5 +1,5 @@
 //! A memory node has no tools, files or agent history. For a plain Morph
-//! Ultra route, submit its two messages to the same OpenCode provider over
+//! Ultra route, submit its two messages to the same OpenCode or Pi provider over
 //! pooled HTTPS. Only CompactModel calls come here. Descriptions, judges,
 //! reviews and turns continue to use their own harnesses.
 
@@ -21,6 +21,23 @@ use super::{AcpmuxCompactor, Family, Usage, node_label, trace_context};
 use budget::Budget;
 pub(super) use budget::Budgets;
 use provider::Provider;
+
+/// Only expose recognized models configured on this Chief's host. Neither
+/// the provider config nor any credential becomes part of an engine report.
+pub(crate) fn configured_models(
+    harness: &str,
+) -> impl Iterator<Item = (&'static str, &'static str)> {
+    [
+        ("morph-ultra/morph-kimik31", "Kimi K3.1"),
+        ("morph-ultra/morph-dsv41flash", "DeepSeek V4.1 Flash"),
+        (
+            "morph-ultra/morph-dsv41flash-1017",
+            "DeepSeek V4.1 Flash 1017",
+        ),
+    ]
+    .into_iter()
+    .filter(move |(model, _)| Provider::configured(harness, model))
+}
 
 impl AcpmuxCompactor {
     pub(crate) fn direct_compactor_model(&self) -> Option<&str> {
@@ -63,7 +80,7 @@ impl Morph {
     ) -> Option<Self> {
         let spec = &owner.spec;
         if spec.family != Family::Other
-            || spec.harness != "opencode"
+            || !matches!(spec.harness.as_str(), "opencode" | "pi")
             || spec.fast
             || spec.effort.is_some()
             || owner.alternate.is_some()
@@ -133,6 +150,12 @@ impl Morph {
                 }
             },
         };
+        let result = result.map_err(|mut error| {
+            if owner.spec.harness == "pi" {
+                error.message = error.message.replace("OpenCode compactor", "Pi compactor");
+            }
+            error
+        });
         if result.is_ok() {
             started();
         }

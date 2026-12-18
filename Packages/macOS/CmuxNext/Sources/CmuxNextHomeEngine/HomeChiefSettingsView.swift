@@ -62,6 +62,7 @@ public final class HomeChiefSettingsView: NSView {
     let effort = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
     /// Default or Fast; its row shows only where the turns' harness runs Fast (``HomeChiefEngineTitles/offersFast``).
     let speed = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
+    let compactor = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
     /// Kept for backward-compatible wiring by `CmuxNextApp`; Vault is cut from the V3 popover.
     public let vault = HomeChiefVaultSection()
     /// Gmail and Google Calendar (cmux issue 34263); the app sets ``HomeChiefConnectionsSection/source``.
@@ -78,7 +79,7 @@ public final class HomeChiefSettingsView: NSView {
     let automationRows = HomeChiefAutomationRows(width: HomeChiefSettingsView.width - 2 * HomeChiefSettingsView.inset)
     let appearanceHeader = ThemedLabel(labelWithString: HomeEngineStrings.appearanceSection)
     let appearanceRows = HomeChiefFormGroup()
-    /// The engine's card: Harness, Model, Effort and Speed.
+    /// The engine's card: Harness, Model, Effort, Speed and Memory summaries.
     let engineCard = HomeChiefFormGroup(list: true)
     /// The quick controls' card under the engine's: (Cloud) `Primary Chief`.
     let quickRows = HomeChiefFormGroup(list: true)

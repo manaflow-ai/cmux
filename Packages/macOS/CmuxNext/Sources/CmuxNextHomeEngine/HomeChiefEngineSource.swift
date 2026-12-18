@@ -15,7 +15,7 @@ public nonisolated protocol HomeChiefEngineSource: Sendable {
     /// one engine of its own, and the card hides the Harness row).
     var choosesHarness: Bool { get }
     func read() async throws(HomeChiefEngineError) -> HomeChiefSnapshot
-    /// Sets (nil: clears) any of harness, model, effort, speed, the reaction classifier fields and the computer in one brain write; the snapshot after.
+    /// Sets (nil: clears) any of harness, model, effort, speed, the memory and reaction fields and the computer in one brain write; the snapshot after.
     func set(_ fields: [String: String?]) async throws(HomeChiefEngineError) -> HomeChiefSnapshot
     /// The Chief's automations, oldest first (`chief.automation.list`).
     func automations() async throws(HomeChiefEngineError) -> [ChiefAutomation]
@@ -198,7 +198,7 @@ extension HomeChiefLocalEngine {
 /// one; a field not given is left as it is), for the local and the
 /// paired-server brain alike.
 nonisolated enum HomeChiefEngineSet {
-    /// The fields a set sends: the turns' engine and the reaction classifier (a416).
+    /// The fields a set sends: the conversation, memory, classifier and computer fields.
     static var fieldKeys: Set<String> { ChiefControlClient.engineSetKeys }
 
     @discardableResult

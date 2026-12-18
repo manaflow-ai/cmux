@@ -176,3 +176,34 @@ fn identical_lines_in_a_tool_result_keep_the_count_and_exact_original() {
     log.push(&mut memory, Kind::User, output);
     assert_eq!(log.pump(&mut memory), 1);
 }
+
+#[test]
+fn the_host_bound_precedes_request_creation_and_does_not_block_free_work() {
+    let mut log = Log::default();
+    let mut memory = Memory::default();
+    for i in 0..90 {
+        log.push(&mut memory, Kind::Echo, "blob".repeat(512));
+        memory.mark_imported(i);
+    }
+    for _ in 0..90 {
+        log.push(&mut memory, Kind::Talk, "answer".repeat(512));
+    }
+    let short = log.push(&mut memory, Kind::User, "urgent".into());
+    let work = memory.pump_limited(&log, 4);
+    assert_eq!(memory.busy().count(), 4);
+    assert_eq!(
+        memory.busy().filter(|id| memory.is_imported(id.i)).count(),
+        1
+    );
+    assert!(work
+        .iter()
+        .any(|w| matches!(w, Work::Free { node, .. } if node.i == short)));
+    let running: Vec<_> = memory.busy().copied().collect();
+    // A turn starts. Let work already on the wire finish, without admitting replacements.
+    for node in &running[..2] {
+        memory.fail(*node);
+    }
+    assert!(memory.pump_limited(&log, 2).is_empty());
+    assert_eq!(memory.busy().count(), 2);
+    assert_eq!(memory.pump_limited(&log, 4).len(), 2);
+}

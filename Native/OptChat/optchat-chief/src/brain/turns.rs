@@ -512,6 +512,7 @@ impl Brain {
             self.set_typing(true);
         }
         self.phase = Phase::Running;
+        self.chat.set_turn_active(true);
         self.stop_wanted = false;
         self.length_refused = false;
         self.length_refused_send = None;
@@ -809,6 +810,7 @@ impl Brain {
             "new_from": first_new,
             "end": delta_end,
             "unbuilt": input.frozen.unbuilt.iter().map(|p| p.name()).collect::<Vec<_>>(),
+            "previews": input.frozen.previews.iter().map(|p| p.name()).collect::<Vec<_>>(),
             // The cuts this delta was built with (this request's own end is past it).
             "cuts": input.frozen.cuts.iter().filter(|c| **c < delta_end).collect::<Vec<_>>(),
             // The forced block starts this delta was built with.
@@ -1029,6 +1031,7 @@ impl Brain {
                 (self.log)(&format!("logging a message failed: {e}"));
                 self.fatal = Some(format!("the memory stopped writing: {e}"));
                 self.phase = Phase::Idle;
+                self.chat.set_turn_active(false);
                 None
             }
         }
@@ -2003,6 +2006,7 @@ impl Brain {
             self.set_typing(false);
         }
         self.phase = Phase::Idle;
+        self.chat.set_turn_active(false);
         if let Some(hook) = &self.after_turn {
             hook(key);
         }
@@ -2340,6 +2344,7 @@ impl Brain {
             self.set_typing(false);
         }
         self.phase = Phase::Idle;
+        self.chat.set_turn_active(false);
         if let Some(hook) = &self.after_turn {
             hook(key);
         }

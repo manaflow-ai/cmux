@@ -1006,6 +1006,7 @@ fn start(
         crate::prompt::system_text(instructions.as_deref(), &crate::prompt::Tools::Mcp);
     let mut config = Config {
         agent: crate::prompt::AGENT.to_owned(),
+        compactor_jobs: Some(crate::compactor::compactor_sessions()),
         prompt: optchat_host::CompactPrompt::Custom(crate::prompt::compactor_system_text()),
         reporter: Arc::new(|r: &Report| log(format!("memory: {r}"))),
         db: Some(paths.memory_db.clone()),
@@ -2397,6 +2398,12 @@ fn start(
     // The app watches only the default Chief's state/ (cx-oqnw3 review): another
     // Chief still hears a compactor fault as its message until the app watches its home.
     .with_compactor_messages(membership.participant != crate::chief_profile::DEFAULT_CHIEF)
+    .with_compactor_options(
+        follower
+            .as_ref()
+            .map(|f| f.selectable_harnesses())
+            .unwrap_or_default(),
+    )
     .with_compactor_route(match follower.clone() {
         Some(f) => Some(Arc::new(move || f.route().harness) as crate::brain::CompactorHarness),
         None => (route == CompactRoute::Acpmux).then(|| {
@@ -2494,7 +2501,7 @@ fn start(
             };
             let pick_route: Arc<dyn Fn() -> crate::compactor_follow::Route + Send + Sync> =
                 match follower.clone() {
-                    Some(f) => Arc::new(move || f.route()),
+                    Some(f) => Arc::new(move || f.auxiliary_route()),
                     None => Arc::new(move || static_route.clone()),
                 };
             let pick_route_and_model: Arc<
@@ -2999,6 +3006,9 @@ pub fn probe_notice(route: CompactRoute, error: &str) -> Option<String> {
         return None;
     }
     let remedy = match route {
+        CompactRoute::Acpmux if error.contains("Pi compactor") => {
+            "Check the selected Pi provider's model, endpoint and credentials."
+        }
         CompactRoute::Acpmux if error.contains("OpenCode compactor") => {
             "Check the selected OpenCode provider's model, endpoint and credentials."
         }

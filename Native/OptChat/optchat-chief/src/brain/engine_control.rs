@@ -250,6 +250,12 @@ impl Brain {
                 (self.log)(&format!("engine answer: acpmux harnesses: {e}"));
                 Vec::new()
             });
+        let compactors = super::harness_offer::offered_compactors(
+            &harnesses,
+            &self.compactor_options,
+            &engine.harness,
+            &models,
+        );
         // What `/` lists in a Chief composer (slash_skills.rs): a phone or a
         // Mac whose Chief host runs elsewhere cannot read these folders.
         let skills = offered_skills(&crate::slash_skills::catalog(
@@ -286,7 +292,7 @@ impl Brain {
             "choice": choice,
             "last_turn": recent.first().cloned().unwrap_or(Value::Null),
             "recent": recent,
-            "offered": {"models": models, "efforts": EFFORTS, "speeds": speeds, "harnesses": harnesses, "skills": skills},
+            "offered": {"models": models, "efforts": EFFORTS, "speeds": speeds, "harnesses": harnesses, "compactors": compactors, "skills": skills},
             // The open-source brains (brain_home.rs): `{family: {state, reason?, harness?,
             // base_url?, fallback?}}`, so a picker shows which one runs and why one does not.
             "brains": self.settings.brains.root.as_deref().map(crate::brain_home::load_states).unwrap_or_default(),

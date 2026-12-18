@@ -134,6 +134,7 @@ pub type Build = Box<dyn Fn(&Route) -> Arc<dyn RouteCompactor> + Send + Sync>;
 /// compactor of the route `pick` gives at its first call.
 pub struct FollowingCompactor {
     pick: Pick,
+    auxiliary: Option<Pick>,
     build: Build,
     inputs: Option<RouteInputs>,
     built: Mutex<Vec<(Route, Arc<dyn RouteCompactor>)>>,
@@ -146,6 +147,7 @@ impl FollowingCompactor {
     pub fn new(pick: Pick, build: Build, log: crate::compactor::Log) -> FollowingCompactor {
         FollowingCompactor {
             pick,
+            auxiliary: None,
             build,
             inputs: None,
             built: Mutex::new(Vec::new()),
@@ -163,8 +165,16 @@ impl FollowingCompactor {
         log: crate::compactor::Log,
     ) -> FollowingCompactor {
         let saved_inputs = inputs.clone();
+        let auxiliary_engine = engine.clone();
         let pick: Pick = Box::new(move || route(&crate::engine::load(&engine), &inputs));
         let mut following = FollowingCompactor::new(pick, build, log);
+        let auxiliary_inputs = saved_inputs.clone();
+        following.auxiliary = Some(Box::new(move || {
+            let mut choice = crate::engine::load(&auxiliary_engine);
+            choice.compactor_harness = None;
+            choice.compactor_model = None;
+            route(&choice, &auxiliary_inputs)
+        }));
         following.inputs = Some(saved_inputs);
         following
     }
@@ -183,6 +193,22 @@ impl FollowingCompactor {
     /// The route the next call runs on.
     pub fn route(&self) -> Route {
         (self.pick)()
+    }
+
+    /// Picking a text summarizer is not consent to send attachments,
+    /// reactions or the nightly review to that provider.
+    pub(crate) fn auxiliary_route(&self) -> Route {
+        self.auxiliary.as_ref().unwrap_or(&self.pick)()
+    }
+
+    /// Only offer a writable choice when the host has prepared its slots
+    /// and no environment setting overrides the person's selection.
+    pub(crate) fn selectable_harnesses(&self) -> Vec<String> {
+        self.inputs
+            .as_ref()
+            .filter(|i| i.set_model.is_none() && i.set_harness.is_none())
+            .map(|i| i.followable.keys().cloned().collect())
+            .unwrap_or_default()
     }
 
     /// The cached or newly built compactor for `route`.
@@ -239,8 +265,7 @@ impl FollowingCompactor {
 
 impl crate::brain::images::Describe for FollowingCompactor {
     fn describe(&self, blocks: Vec<serde_json::Value>) -> Result<String, String> {
-        let (_, model) = self.current();
-        model.describe(blocks)
+        self.for_route(&self.auxiliary_route()).describe(blocks)
     }
 }
 
@@ -255,9 +280,9 @@ impl crate::brain::ReactionJudge for FollowingCompactor {
     ) -> Result<(String, Option<f64>), String> {
         let (route, model) = match ask.harness.as_deref() {
             Some(h) => {
-                let current = self.route();
+                let current = self.auxiliary_route();
                 if h == current.harness {
-                    let backend = self.for_route_logged(&current);
+                    let backend = self.for_route(&current);
                     (current, backend)
                 } else if let Some(inputs) = &self.inputs {
                     let Some(&family) = inputs.followable.get(h) else {
@@ -273,11 +298,15 @@ impl crate::brain::ReactionJudge for FollowingCompactor {
                     let backend = self.for_route(&explicit);
                     (explicit, backend)
                 } else {
-                    let backend = self.for_route_logged(&current);
+                    let backend = self.for_route(&current);
                     (current, backend)
                 }
             }
-            None => self.current(),
+            None => {
+                let route = self.auxiliary_route();
+                let model = self.for_route(&route);
+                (route, model)
+            }
         };
         let sanitized = crate::brain::reaction_wake::JudgeAsk {
             harness: ask.harness.clone(),

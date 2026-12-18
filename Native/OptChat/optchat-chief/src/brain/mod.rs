@@ -1144,6 +1144,8 @@ pub struct Brain {
     /// The harness the compactor runs on now (`None` for the direct Messages API route): it
     /// follows the turns' harness (compactor_follow.rs).
     compactor_harness: Option<CompactorHarness>,
+    /// Harnesses the host prepared for selectable, deny-all memory sessions.
+    compactor_options: Vec<String>,
     /// The compactor fault shown now came from a stuck line
     /// (`compactor_stuck`).
     stuck_fault: bool,
@@ -1454,6 +1456,7 @@ impl Brain {
             settle_status: None,
             compactor_messages: false,
             compactor_harness: None,
+            compactor_options: Vec::new(),
             stuck_fault: false,
             probe_fault: false,
             turn_clock: None,
@@ -1578,6 +1581,11 @@ impl Brain {
     /// The compactor's harness, read when a fault needs it (it follows the turns' harness).
     pub fn with_compactor_route(mut self, harness: Option<CompactorHarness>) -> Brain {
         self.compactor_harness = harness;
+        self
+    }
+
+    pub fn with_compactor_options(mut self, options: Vec<String>) -> Brain {
+        self.compactor_options = options;
         self
     }
 

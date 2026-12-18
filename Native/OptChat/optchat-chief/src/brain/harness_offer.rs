@@ -254,3 +254,43 @@ fn family_name(family: Family) -> &'static str {
         Family::Other => "other",
     }
 }
+
+/// Reuse the report's local catalog. Asking other agents to list models
+/// would block this Chief's input loop while a person opens Settings.
+pub(super) fn offered_compactors(
+    harnesses: &[Value],
+    prepared: &[String],
+    current: &str,
+    models: &[Value],
+) -> Vec<Value> {
+    let mut rows = Vec::new();
+    for h in harnesses {
+        let Some(id) = h["id"].as_str() else { continue };
+        if id == "default" || h["unavailable"] == true || !prepared.iter().any(|p| p == id) {
+            continue;
+        }
+        let label = h["displayName"].as_str().unwrap_or(id);
+        rows.push(json!({"harness":id, "name":label}));
+        let mut seen = BTreeSet::new();
+        for (model, title) in crate::compactor::configured_models(id) {
+            seen.insert(model);
+            rows.push(json!({"harness":id,"model":model,"name":format!("{title} · Morph Ultra · {label}")}));
+        }
+        if id == current {
+            for model in models {
+                let Some(value) = model["id"]
+                    .as_str()
+                    .filter(|v| !v.is_empty() && *v != "default")
+                else {
+                    continue;
+                };
+                if !seen.insert(value) {
+                    continue;
+                }
+                let title = model["name"].as_str().unwrap_or(value);
+                rows.push(json!({"harness":id,"model":value,"name":format!("{title} · {label}")}));
+            }
+        }
+    }
+    rows
+}

@@ -1349,6 +1349,8 @@ pub struct FrozenRecord {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unbuilt: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previews: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cuts: Vec<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub starts: Vec<u64>,
@@ -1375,6 +1377,7 @@ impl FrozenRecord {
             parts: node_names(&frozen.parts),
             front: frozen.front,
             unbuilt: node_names(&frozen.unbuilt),
+            previews: node_names(&frozen.previews),
             cuts: frozen.cuts.clone(),
             starts: frozen.starts.clone(),
         }
@@ -1387,6 +1390,7 @@ impl FrozenRecord {
             parts: parse_nodes(&self.parts)?,
             front: self.front,
             unbuilt: parse_nodes(&self.unbuilt)?,
+            previews: parse_nodes(&self.previews)?,
             cuts: self.cuts.clone(),
             starts: self.starts.clone(),
         })

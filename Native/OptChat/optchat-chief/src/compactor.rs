@@ -30,6 +30,7 @@
 //! compactors (one `Slots` gate).
 
 mod morph;
+pub(crate) use morph::configured_models;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io;
@@ -161,17 +162,11 @@ pub struct CompactorSpec {
     pub slot_offset: usize,
 }
 
-/// Compactor sessions that live at once across the main and fallback
-/// compactors (one `Slots` gate): fewer than the core's `JOBS` (64), which
-/// the other calls wait behind. Each session is a Claude Code process
-/// (about 200-400 MB), and every node of one Chief goes to one sticky
-/// subrouter account, whose subscription limits concurrent requests; 16
-/// keeps both bounded while a burst still runs 2x the old width.
-pub const COMPACTOR_SESSIONS: usize = 16;
+/// Bound both the live sessions and the requests prepared for them.
+/// The host reduces new admissions to two during an interactive turn.
+/// OPTCHAT_COMPACTOR_SESSIONS still sets the idle width (1..=JOBS).
+pub const COMPACTOR_SESSIONS: usize = 4;
 
-/// The compactor sessions this host runs: `OPTCHAT_COMPACTOR_SESSIONS`
-/// (1 to the core's JOBS, 64), else `COMPACTOR_SESSIONS`. For measuring an
-/// import at other widths; the default stays 16 until those numbers are in.
 pub fn compactor_sessions() -> usize {
     compactor_sessions_from(std::env::var("OPTCHAT_COMPACTOR_SESSIONS").ok().as_deref())
 }
