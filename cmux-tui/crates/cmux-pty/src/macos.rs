@@ -303,6 +303,12 @@ pub(crate) fn spawn(
     {
         process.env("PWD", cwd);
     }
+    // A child that would start with no `LANG` gets a UTF-8 one (lang.rs); a
+    // caller's own `LANG` wins, and a removal below still takes it out.
+    #[cfg(target_vendor = "apple")]
+    if let Some(lang) = super::lang::lang_when_unset(child_lang(&command).as_deref()) {
+        process.env("LANG", lang);
+    }
     // `SHELL` first, so a removal still wins over this backend's own override
     // (`PtyCommand::env_remove` promises the child never sees the key).
     process.env("SHELL", shell);
@@ -684,6 +690,17 @@ fn resolved_shell(command: &PtyCommand) -> OsString {
         return shell;
     }
     OsString::from("/bin/sh")
+}
+
+/// The `LANG` the child would see: this command's own or, unless the
+/// environment is cleared, this process's.
+#[cfg(target_vendor = "apple")]
+fn child_lang(command: &PtyCommand) -> Option<OsString> {
+    command
+        .environment
+        .get("LANG")
+        .map(OsString::from)
+        .or_else(|| (!command.clean_environment).then(|| std::env::var_os("LANG")).flatten())
 }
 
 fn account_shell(uid: libc::uid_t) -> Option<OsString> {

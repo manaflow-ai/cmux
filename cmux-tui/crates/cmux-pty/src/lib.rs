@@ -38,6 +38,10 @@ mod console_ctrl_c;
 mod env_tests;
 #[cfg(target_vendor = "apple")]
 mod input_queue;
+#[cfg(target_vendor = "apple")]
+mod lang;
+#[cfg(target_vendor = "apple")]
+pub use lang::lang_when_unset;
 #[cfg(unix)]
 mod macos;
 #[cfg(unix)]

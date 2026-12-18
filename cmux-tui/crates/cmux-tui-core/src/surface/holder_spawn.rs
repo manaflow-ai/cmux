@@ -302,8 +302,8 @@ fn holder_command(opts: &SurfaceOptions) -> HolderCommand {
 }
 
 /// The holder child's environment: the daemon's own, then `TERM` and
-/// `COLORTERM`, then the launch's injected values, then
-/// [`cmux_pty::TERMINAL_IDENTITY`], less the keys
+/// `COLORTERM`, then the launch's injected values, then a UTF-8 `LANG` when
+/// none is set yet, then [`cmux_pty::TERMINAL_IDENTITY`], less the keys
 /// [`crate::shell_integration::keys_to_unset_in_child`] names. The holder gets
 /// the whole environment spelled out, so this happens here rather than
 /// through `PtyCommand` as on the other child paths.
@@ -319,6 +319,14 @@ fn holder_environment(
         if !crate::login_shell::is_marker(key) {
             env.insert(key.into(), value.into());
         }
+    }
+    // A daemon launchd started has no `LANG`; its shells would run in the C
+    // locale and garble UTF-8 input.
+    #[cfg(target_vendor = "apple")]
+    if let Some(lang) =
+        cmux_pty::lang_when_unset(env.get(OsStr::new("LANG")).map(OsString::as_os_str))
+    {
+        env.insert("LANG".into(), lang.into());
     }
     for (key, value) in cmux_pty::TERMINAL_IDENTITY {
         env.insert(key.into(), value.into());
