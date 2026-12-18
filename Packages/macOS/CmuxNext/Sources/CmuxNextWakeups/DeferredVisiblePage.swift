@@ -5,6 +5,7 @@ import Foundation
 public enum DeferredVisiblePage {
     public static func schedule<Key: Hashable>(
         key: Key,
+        isEligible: @escaping @MainActor () -> Bool,
         isVisible: @escaping @MainActor () -> Bool,
         isParked: @escaping @MainActor () -> Bool,
         insert: @escaping @MainActor (Key) -> Bool,
@@ -13,7 +14,9 @@ public enum DeferredVisiblePage {
     ) -> Bool {
         // The initial call must only claim a page while its workspace is still parked. The
         // callback intentionally checks visibility separately, so unparked is the show condition.
-        guard isVisible(), isParked() else { return false }
+        // A parked workspace is off screen by design. Eligibility therefore cannot use the
+        // reveal callback's on-screen predicate or the initial claim is unreachable.
+        guard isEligible(), isParked() else { return false }
         guard insert(key) else { return true }
         func showAfterVisibleFrame() {
             guard isVisible() else { remove(key); return }
