@@ -1,7 +1,8 @@
 // Lightweight non-sensitive UI chrome labels cached in localStorage so `nt-boot.js` can render
-// the already-known placeholder, folder/machine labels, and model/agent chip at t~0ms before
-// deferred `pane.js` and `NewTabScreen` hydrate. Zero React imports (safe for `nt-boot.js` and
-// `agent-pane-new-tab-lazy.test.ts`).
+// the already-known placeholder, folder/machine labels, model/agent chip, permissions chip, and
+// reasoning effort at t~0ms before deferred `pane.js` and `NewTabScreen` hydrate. Zero React
+// imports (safe for `nt-boot.js` and `agent-pane-new-tab-lazy.test.ts`).
+import type { BootCachedAccessChip, BootCachedEffortChip } from "./bootStartChips";
 
 export const NEW_TAB_BOOT_CHROME_KEY = "cmux.acpmux.newTabBootChrome.v1";
 
@@ -12,6 +13,8 @@ export type NewTabBootChromeCache = {
   cloudMachine?: string;
   modelLabels?: Record<string, string>;
   harnessLabels?: Record<string, string>;
+  accessChips?: Record<string, BootCachedAccessChip>;
+  effortChips?: Record<string, BootCachedEffortChip>;
 };
 
 let lastSerialized: string | undefined;
@@ -51,6 +54,8 @@ export function writeBootChromeCache(
       ...(prev.harnessLabels || next.harnessLabels
         ? { harnessLabels: { ...prev.harnessLabels, ...next.harnessLabels } }
         : {}),
+      ...(prev.accessChips || next.accessChips ? { accessChips: { ...prev.accessChips, ...next.accessChips } } : {}),
+      ...(prev.effortChips || next.effortChips ? { effortChips: { ...prev.effortChips, ...next.effortChips } } : {}),
     };
     const serialized = JSON.stringify(merged);
     if (serialized === lastSerialized) return;

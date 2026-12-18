@@ -109,6 +109,9 @@ public nonisolated struct AgentPaneNewTab: Codable, Sendable, Equatable {
     public var parked: Bool?
     /// true: one-time post-onboarding inline agent setup rows below the New Tab composer.
     public var postOnboardingAgents: Bool?
+    /// Known permission and reasoning-effort defaults from Settings, injected synchronously so `#nt-boot`
+    /// and `ComposerPickers` render them on frame 0 without waiting for daemon RPCs.
+    public var startDefaults: AgentPaneNewTabStartDefaults?
 
     public init(kind: AgentPaneTabKind, hotkeys: [AgentPaneTabKind: String] = [:], cwd: String? = nil,
                 location: String? = nil, omnibar: AgentPaneOmnibar = AgentPaneOmnibar(), projects: [String] = [],

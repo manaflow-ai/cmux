@@ -640,7 +640,8 @@ describe("themed, already-known prerendered New Tab boot (no unthemed blank comp
     expect(strip?.textContent).toContain("dev-mac");
 
     const foot = doc.querySelector("#nt-boot .nt-foot");
-    expect(foot?.textContent).toContain("Ask permissions");
+    expect(foot?.textContent).toContain("Manual");
+    expect(foot?.textContent).not.toContain("Ask permissions");
     expect(foot?.textContent).toContain("Opus 4.6");
     expect(foot?.textContent).toContain("High");
 
@@ -705,5 +706,241 @@ describe("themed, already-known prerendered New Tab boot (no unthemed blank comp
     expect(foot?.textContent).toContain("Max");
     expect(foot?.textContent).not.toContain("Medium");
     expect(foot?.textContent).not.toContain("Ask permissions");
+  });
+});
+
+describe("synchronous frame-0 permissions & reasoning effort hydration (zero layout shift)", () => {
+  test("Codex boot normalizes raw Agent (full access) to Full access with shield-alert + chevron and hydrates High from catalog.start.effort even with empty lastChips", () => {
+    const { win, doc } = makeBootDom({
+      bridge: "cmuxPage",
+      context: {
+        template: "minimal",
+        home: "/Users/dev",
+        host: "dev-mac",
+        start: { cwd: "/Users/dev/Projects" },
+        lastAgent: "codex",
+        lastPicks: {
+          global: { harness: "codex", model: "gpt-6.3-astra" },
+          folders: [],
+        },
+      },
+    });
+    win.localStorage.setItem(
+      "cmux.acpmux.harnessCatalog.v2",
+      JSON.stringify({
+        catalog: [
+          {
+            id: "codex",
+            name: "Codex",
+            family: "codex",
+            reportsModes: true,
+            start: { model: "gpt-6.3-astra", effort: "high" },
+            models: [
+              {
+                id: "gpt-6.3-astra",
+                name: "GPT-6.3-Astra",
+                shortName: "GPT-6.3-Astra",
+                defaultEffort: "medium",
+                efforts: ["low", "medium", "high"],
+              },
+            ],
+          },
+        ],
+        at: Date.now(),
+      }),
+    );
+    // Raw daemon startModes entry carries "Agent (full access)", while ComposerPickers normalizes it to "Full access".
+    win.localStorage.setItem(
+      "cmux.acpmux.startModes.v1",
+      JSON.stringify({
+        "codex\u0000/Users/dev/Projects": { modeId: "agent-full-access", name: "Agent (full access)" },
+      }),
+    );
+    // Deliberately omit cmux.acpmux.lastChips (the exact condition from the recorded New Tab boot).
+
+    const t0 = performance.now();
+    const handle = initNewTabBoot(doc, win);
+    const elapsedMs = performance.now() - t0;
+    expect(handle).toBeDefined();
+    expect(elapsedMs).toBeLessThan(25);
+
+    const accessTrigger = doc.querySelector("#nt-boot .acpmux-access-trigger");
+    expect(accessTrigger?.textContent).toBe("Full access");
+    expect(accessTrigger?.textContent).not.toContain("Agent (full access)");
+    const icons = accessTrigger?.querySelectorAll(":scope > svg.acpmux-icon");
+    expect(icons?.length).toBe(2);
+    expect(icons?.[0]?.getAttribute("data-mode-icon")).toBe("shield-alert");
+    expect(icons?.[0]?.getAttribute("data-shield")).toBe("alert");
+    expect(icons?.[0]?.querySelector("circle")).not.toBeNull();
+
+    const modelDetail = doc.querySelector("#nt-boot .acpmux-model .acpmux-model-detail");
+    expect(modelDetail?.textContent).toBe("High");
+  });
+
+  test("cold New Tab with empty localStorage hydrates permission mode and reasoning effort synchronously from Swift startDefaults and newChatModes", () => {
+    const { win, doc } = makeBootDom({
+      bridge: "cmuxPage",
+      context: {
+        template: "minimal",
+        home: "/Users/dev",
+        start: { cwd: "/Users/dev/Projects" },
+        lastAgent: "codex",
+        lastPicks: {
+          global: { harness: "codex", model: "gpt-6.3-astra" },
+          folders: [],
+        },
+        startDefaults: {
+          permissionMode: "ask",
+          efforts: { codex: "xhigh" },
+        },
+      },
+    });
+
+    const handle = initNewTabBoot(doc, win);
+    expect(handle).toBeDefined();
+
+    const accessTrigger = doc.querySelector("#nt-boot .acpmux-access-trigger");
+    expect(accessTrigger?.textContent).toBe("Ask for approval");
+    expect(accessTrigger?.querySelector('svg[data-mode-icon="hand"]')).not.toBeNull();
+
+    const modelDetail = doc.querySelector("#nt-boot .acpmux-model .acpmux-model-detail");
+    expect(modelDetail?.textContent).toBe("Extra High");
+  });
+
+  test("allowsFullAccess=false blocks remembered full-access newChatMode and falls back to asking mode on frame 0", () => {
+    const { win, doc } = makeBootDom({
+      bridge: "cmuxPage",
+      context: {
+        template: "minimal",
+        home: "/Users/dev",
+        start: { cwd: "/Users/dev/Projects" },
+        lastAgent: "claude",
+        lastPicks: {
+          global: { harness: "claude", model: "claude-opus-4-6" },
+          folders: [],
+          newChatModes: { local: { claude: "bypassPermissions" } },
+        },
+        startDefaults: {
+          permissionMode: "fullAccess",
+          allowsFullAccess: false,
+          efforts: { claude: "high" },
+        },
+      },
+    });
+
+    initNewTabBoot(doc, win);
+
+    const accessTrigger = doc.querySelector("#nt-boot .acpmux-access-trigger");
+    expect(accessTrigger?.textContent).toBe("Manual");
+    expect(accessTrigger?.querySelector('svg[data-shield="check"]')).not.toBeNull();
+    expect(doc.querySelector("#nt-boot .acpmux-model .acpmux-model-detail")?.textContent).toBe("High");
+  });
+
+  test("newChatMode.v1 overrides startModes.v1, borrowed startModes.v1 covers new folders, and modeless harnesses omit the access chip", () => {
+    const { win, doc } = makeBootDom({
+      bridge: "cmuxPage",
+      context: {
+        template: "minimal",
+        home: "/Users/dev",
+        start: { cwd: "/Users/dev/Projects/brand-new-repo" },
+        lastAgent: "codex",
+        lastPicks: { global: { harness: "codex", model: "gpt-6.3-astra" }, folders: [] },
+      },
+    });
+    win.localStorage.setItem(
+      "cmux.acpmux.startModes.v1",
+      JSON.stringify({
+        "codex\u0000/Users/dev/Projects/old-repo": { modeId: "agent-full-access", name: "Agent (full access)" },
+      }),
+    );
+    win.localStorage.setItem("cmux.acpmux.newChatMode.v1", JSON.stringify({ local: { codex: "auto-review" } }));
+    initNewTabBoot(doc, win);
+    expect(doc.querySelector("#nt-boot .acpmux-access-trigger")?.textContent).toBe("Approve for me");
+    expect(doc.querySelector('#nt-boot svg[data-mode-icon="terminal-shield"]')).not.toBeNull();
+
+    // Borrowed startModes entry when no newChatMode is set:
+    const { win: winBorrowed, doc: docBorrowed } = makeBootDom({
+      bridge: "cmuxPage",
+      context: {
+        template: "minimal",
+        home: "/Users/dev",
+        start: { cwd: "/Users/dev/Projects/another-repo" },
+        lastAgent: "codex",
+        lastPicks: { global: { harness: "codex", model: "gpt-6.3-astra" }, folders: [] },
+      },
+    });
+    winBorrowed.localStorage.setItem(
+      "cmux.acpmux.startModes.v1",
+      JSON.stringify({
+        "codex\u0000/Users/dev/Projects/old-repo": { modeId: "agent-full-access", name: "Agent (full access)" },
+      }),
+    );
+    initNewTabBoot(docBorrowed, winBorrowed);
+    expect(docBorrowed.querySelector("#nt-boot .acpmux-access-trigger")?.textContent).toBe("Full access");
+
+    // Modeless harness (e.g. Pi) renders no access chip at all:
+    const { win: winModeless, doc: docModeless } = makeBootDom({
+      bridge: "cmuxPage",
+      context: {
+        template: "minimal",
+        home: "/Users/dev",
+        start: { cwd: "/Users/dev/Projects" },
+        lastAgent: "pi",
+        lastPicks: { global: { harness: "pi", model: "pi-model" }, folders: [] },
+      },
+    });
+    winModeless.localStorage.setItem(
+      "cmux.acpmux.harnessCatalog.v2",
+      JSON.stringify({
+        catalog: [{ id: "pi", name: "Pi", modeless: true, models: [{ id: "pi-model", name: "Pi Model" }] }],
+        at: Date.now(),
+      }),
+    );
+    initNewTabBoot(docModeless, winModeless);
+    expect(docModeless.querySelector("#nt-boot .acpmux-access-trigger")).toBeNull();
+  });
+
+  test("split startAs.effort and catalog.start.newTab.effort and model.defaultEffort hydrate synchronously on frame 0", () => {
+    const { win: winSplit, doc: docSplit } = makeBootDom({
+      bridge: "cmuxPage",
+      context: {
+        template: "minimal",
+        startAs: { harness: "claude", model: "claude-opus-4-6", effort: "max" },
+      },
+    });
+    initNewTabBoot(docSplit, winSplit);
+    expect(docSplit.querySelector("#nt-boot .acpmux-model .acpmux-model-detail")?.textContent).toBe("Max");
+
+    const { win: winTabStart, doc: docTabStart } = makeBootDom({
+      bridge: "cmuxPage",
+      context: {
+        template: "minimal",
+        lastAgent: "codex",
+        lastPicks: { global: { harness: "codex", model: "gpt-6.3-astra" }, folders: [] },
+      },
+    });
+    winTabStart.localStorage.setItem(
+      "cmux.acpmux.harnessCatalog.v2",
+      JSON.stringify({
+        catalog: [
+          {
+            id: "codex",
+            name: "Codex",
+            family: "codex",
+            start: {
+              model: "gpt-5.4",
+              effort: "medium",
+              newTab: { model: "gpt-6.3-astra", effort: "high" },
+            },
+            models: [
+              { id: "gpt-6.3-astra", name: "GPT-6.3-Astra", defaultEffort: "low", efforts: ["low", "medium", "high"] },
+            ],
+          },
+        ],
+        at: Date.now(),
+      }),
+    );
+    initNewTabBoot(docTabStart, winTabStart);
+    expect(docTabStart.querySelector("#nt-boot .acpmux-model .acpmux-model-detail")?.textContent).toBe("High");
   });
 });
