@@ -1126,17 +1126,6 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
-        id: "chief.openUsage",
-        group: GROUP,
-        title: t("ActionCatalog", "action.chief.openUsage", "Chief Usage"),
-        keywords: &["chief", "usage", "cost", "tokens", "cache", "spend", "stats", "analytics"],
-        category: "agents",
-        symbol: "dollarsign.circle",
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        cli_name: "action chief-open-usage",
-        ..Action::DEFAULT
-    },
-    Action {
         id: "chief.openViews",
         group: GROUP,
         title: t("ActionCatalog", "action.chief.openViews", "Chief View Gallery"),
