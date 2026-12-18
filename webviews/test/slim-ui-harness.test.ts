@@ -192,7 +192,7 @@ describe("slim-ui CLI args, built-in scenarios, and metric evaluator", () => {
 
     const remount = evaluateSlimUiMetrics({
       ...clean,
-      rowRemounts: [{ rowId: "row-1", phase: "during", reason: "node-replaced", atMs: 120 }],
+      rowRemounts: [{ rowId: "row-1", phase: "during", reason: "node-replaced", atMs: 42 }],
     });
     expect(remount.passed).toBe(false);
     expect(remount.failures[0]).toContain("row remounts");
