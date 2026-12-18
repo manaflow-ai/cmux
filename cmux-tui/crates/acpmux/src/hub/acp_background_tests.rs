@@ -177,3 +177,176 @@ async fn the_registry_lists_the_command_from_its_wait_to_its_end() {
     assert_eq!(rows().len(), 1, "a gone harness's call is never listed");
     hub.shutdown_all().await;
 }
+
+
+#[test]
+fn pending_permission_does_not_arm_timer_and_cancelled_cleans_up() {
+    let mut followed = AcpBackground::default();
+    // Waiting on permission: cached without arming a timer.
+    let (ev, arm) = followed.observe(&run_command("perm", 5_000, "pending"), 1_000, false);
+    assert!(ev.is_none());
+    assert!(arm.is_none(), "pending call must not arm background timer");
+    assert!(followed.tick(100_000).is_empty(), "pending call never announces as running");
+
+    // Permission granted 30s later with a minimal status-only update: arms from approval time.
+    let approved = json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "perm",
+        "status": "in_progress",
+    });
+    let (ev, arm) = followed.observe(&approved, 31_000, false);
+    assert!(ev.is_none());
+    assert_eq!(arm, Some(31_000 + 5_000 + GRACE_MS));
+    assert!(followed.tick(31_000 + 5_000 + GRACE_MS - 1).is_empty());
+    let running = followed.tick(31_000 + 5_000 + GRACE_MS);
+    assert_eq!(states(&running), [("perm", "running")]);
+    assert_eq!(running[0]["startedAt"], 31_000);
+
+    // Cancelling an already-running background call ends it as stopped.
+    let cancelled = json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "perm",
+        "status": "cancelled",
+    });
+    let (ev, arm) = followed.observe(&cancelled, 40_000, false);
+    assert!(arm.is_none());
+    assert_eq!(ev.expect("stopped update")["state"], "stopped");
+
+    // Denying a pending call drops it silently with no background event.
+    followed.observe(&run_command("denied", 5_000, "pending"), 50_000, false);
+    let denied = json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "denied",
+        "status": "canceled",
+    });
+    assert_eq!(followed.observe(&denied, 52_000, false), (None, None));
+    assert!(followed.tick(200_000).is_empty());
+}
+
+#[test]
+fn async_task_id_handoff_promotes_immediately_and_manage_task_ends_it() {
+    let mut followed = AcpBackground::default();
+    let (ev, arm) = followed.observe(&run_command("handoff", 10_000, "in_progress"), 1_000, false);
+    assert!(ev.is_none());
+    assert_eq!(arm, Some(1_000 + 10_000 + GRACE_MS));
+
+    // Antigravity returns early with an async background task receipt (no exit_code).
+    let mut receipt = run_command("handoff", 10_000, "completed");
+    receipt["content"] = json!([{
+        "type": "content",
+        "content": {
+            "type": "text",
+            "text": "Tool is running as a background task with task id: conv-1/task-7\nTask logs are available at: /tmp/task-7.log"
+        }
+    }]);
+    let (ev, arm) = followed.observe(&receipt, 11_000, false);
+    assert!(arm.is_none());
+    let running = ev.expect("immediate running update on async handoff");
+    assert_eq!(running["toolCallId"], "handoff");
+    assert_eq!(running["state"], "running");
+    assert_eq!(running["taskId"], "conv-1/task-7");
+    assert_eq!(running["startedAt"], 1_000);
+    assert!(followed.tick(900_000).is_empty(), "announced once");
+
+    // A status check while still running does not end it.
+    let still_running = json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_status_1",
+        "name": "manage_task",
+        "status": "completed",
+        "rawInput": {"Action": "status", "TaskId": "conv-1/task-7"},
+        "content": [{"content": {"type": "text", "text": "Task: conv-1/task-7\nStatus: RUNNING\n"}}]
+    });
+    assert_eq!(followed.observe(&still_running, 20_000, false), (None, None));
+
+    // A status check reporting completion ends the tracked task with its exit code.
+    let status_done = json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_status_2",
+        "name": "manage_task",
+        "status": "completed",
+        "rawInput": {"Action": "status", "TaskId": "conv-1/task-7"},
+        "content": [{"content": {"type": "text", "text": "Task: conv-1/task-7\nStatus: COMPLETED\nCommand exited with code 2.\n"}}]
+    });
+    let (ended, _) = followed.observe(&status_done, 30_000, false);
+    let ended = ended.expect("manage_task status ends tracked task");
+    assert_eq!(ended["toolCallId"], "handoff");
+    assert_eq!(ended["state"], "failed");
+    assert_eq!(ended["exitCode"], 2);
+}
+
+#[test]
+fn stdout_mentioning_handoff_marker_with_exit_code_does_not_false_positive() {
+    let mut followed = AcpBackground::default();
+    followed.observe(&run_command("grep", 10_000, "in_progress"), 1_000, false);
+    let mut done = ended("grep", 10_000, 0);
+    done["rawOutput"] = json!({
+        "exit_code": 0,
+        "output": "Tool is running as a background task with task id: fake/task-1"
+    });
+    // Ended before timer with exit_code 0: foreground completion, never promoted.
+    assert_eq!(followed.observe(&done, 2_000, false), (None, None));
+    assert!(followed.tick(900_000).is_empty());
+}
+
+#[tokio::test]
+async fn daemon_restart_recovers_pending_wait_timer_and_manage_task_kill() {
+    use crate::config::{Config, StoreMode};
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let mut cfg: Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+    let session = hub.new_session(req).await.unwrap();
+    let params = |update: Value| json!({"sessionId": "agy-session", "update": update});
+    let rows = || hub.list_processes(Some(&*session))["processes"].as_array().unwrap().clone();
+
+    // Simulate a call that started 20s ago with a 5s wait before the daemon restarted.
+    let started_before_restart = crate::store::now_ms().saturating_sub(20_000);
+    let mut folded = AcpBackground::default();
+    folded.observe_logged(&params(run_command("overdue", 5_000, "in_progress")), started_before_restart);
+    hub.recover_acp_background(&session, folded);
+
+    assert_eq!(hub.running_processes(&session), 1, "overdue call announced immediately on recovery");
+    let listed = rows();
+    assert_eq!(listed[0]["toolCallId"], "overdue");
+    assert_eq!(listed[0]["startedAt"], started_before_restart);
+
+    // Recovering again does not duplicate the already-running process.
+    let mut folded_again = AcpBackground::default();
+    folded_again.observe_logged(&params(run_command("overdue", 5_000, "in_progress")), started_before_restart);
+    hub.recover_acp_background(&session, folded_again);
+    assert_eq!(rows().len(), 1);
+
+    // Async TaskId handoff survives in-memory forget (restart) and is still ended by manage_task kill.
+    let mut handoff = run_command("bg-handoff", 5_000, "completed");
+    handoff["content"] = json!([{
+        "content": {"type": "text", "text": "Tool is running as a background task with task id: sess/task-42"}
+    }]);
+    hub.acp_background(&session, &params(handoff));
+    assert_eq!(hub.running_processes(&session), 2);
+    // Simulate daemon restart losing in-memory FOLLOWED map.
+    forget(&session.id);
+
+    let kill = json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_kill_42",
+        "name": "manage_task",
+        "status": "completed",
+        "rawInput": {"Action": "kill", "TaskId": "sess/task-42"},
+    });
+    hub.acp_background(&session, &params(kill));
+    assert_eq!(hub.running_processes(&session), 1, "manage_task kill ended recovered taskId process");
+    let killed_row = rows()
+        .into_iter()
+        .find(|r| r["toolCallId"] == "bg-handoff")
+        .expect("bg-handoff row");
+    assert_eq!(killed_row["state"], "killed");
+
+    hub.shutdown_all().await;
+}

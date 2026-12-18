@@ -650,6 +650,7 @@ impl WorkFold {
                 work.last_host_seq = 0;
                 self.host_seq_at = None;
                 work.doing = Default::default();
+                work.acp_background.clear();
             }
             ("mux", "turn_started") => {
                 let field =
@@ -684,6 +685,7 @@ impl WorkFold {
                 work.next_raised = false;
                 work.turn_activity = TurnActivity::default();
                 work.open_tools.clear();
+                work.acp_background.clear();
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
@@ -725,6 +727,7 @@ impl WorkFold {
                 // (`open_work_reads`), so none of them may outlive it here.
                 work.turn_activity = TurnActivity::default();
                 work.open_tools.clear();
+                work.acp_background.clear();
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
@@ -735,6 +738,18 @@ impl WorkFold {
                 if current && work.turn.is_some() && !subagents_own =>
             {
                 work.doing.note(e.msg.pointer("/params/update").unwrap_or(&Value::Null), e.at);
+                if e.kind != "plan"
+                    && let Some(params) = e.msg.get("params")
+                {
+                    work.acp_background.observe_logged(params, e.at);
+                }
+            }
+            ("in", "background_task_update")
+                if current && work.turn.is_some() && !subagents_own =>
+            {
+                if let Some(params) = e.msg.get("params") {
+                    work.acp_background.observe_logged(params, e.at);
+                }
             }
             ("in", "compaction") if current && work.turn.is_some() && !subagents_own => {
                 match e.msg.pointer("/params/update/state").and_then(Value::as_str) {
