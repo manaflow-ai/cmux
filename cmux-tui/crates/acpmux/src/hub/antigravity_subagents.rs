@@ -738,12 +738,8 @@ fn open_brain_transcript(brain_dirs: &[PathBuf], conv_id: &str) -> Option<std::f
     if !super::super::subagent_transcript::plain_id(conv_id) {
         return None;
     }
-    let parts: [OsString; 4] = [
-        conv_id.into(),
-        ".system_generated".into(),
-        "logs".into(),
-        "transcript.jsonl".into(),
-    ];
+    let parts: [OsString; 4] =
+        [conv_id.into(), ".system_generated".into(), "logs".into(), "transcript.jsonl".into()];
     for brain in brain_dirs {
         if let Ok(file) = super::super::media_read::open_regular_below(brain, &parts) {
             return Some(file);
@@ -754,7 +750,10 @@ fn open_brain_transcript(brain_dirs: &[PathBuf], conv_id: &str) -> Option<std::f
 
 /// Reads line 0 of `<brain>/<conv_id>/.system_generated/logs/transcript.jsonl` and returns
 /// `(sender, unwrapped_prompt)` from its opening `SYSTEM_MESSAGE` / `USER_INPUT`.
-fn read_child_head(brain_dirs: &[PathBuf], conv_id: &str) -> Option<(Option<String>, Option<String>)> {
+fn read_child_head(
+    brain_dirs: &[PathBuf],
+    conv_id: &str,
+) -> Option<(Option<String>, Option<String>)> {
     let file = open_brain_transcript(brain_dirs, conv_id)?;
     let mut buf = Vec::new();
     file.take(CHILD_HEAD_BYTES).read_to_end(&mut buf).ok()?;
@@ -798,10 +797,7 @@ fn match_child_conversation(
     {
         return Some(call_id.clone());
     }
-    if unlinked.len() == 1
-        && parent_cid.is_some()
-        && sender.as_deref() == parent_cid
-    {
+    if unlinked.len() == 1 && parent_cid.is_some() && sender.as_deref() == parent_cid {
         return Some(unlinked[0].0.clone());
     }
     None
@@ -890,7 +886,11 @@ fn discover_unlinked_from_parent_transcript(
         return Vec::new();
     }
     let raw = String::from_utf8_lossy(&buf);
-    let tail = if skip_first { raw.split_once('\n').map_or(raw.as_ref(), |(_, r)| r) } else { raw.as_ref() };
+    let tail = if skip_first {
+        raw.split_once('\n').map_or(raw.as_ref(), |(_, r)| r)
+    } else {
+        raw.as_ref()
+    };
 
     let candidates: Vec<(String, Option<String>)> = extract_parent_subagent_spawns(tail)
         .into_iter()
@@ -932,9 +932,8 @@ fn discover_unlinked_from_parent_transcript(
     let mut still_unmatched = Vec::new();
     for (cid, role_hint, sender) in remaining_cids {
         if let Some(role_hint) = role_hint.as_deref()
-            && let Some(pos) = remaining_calls
-                .iter()
-                .position(|(_, _, role)| role.as_deref() == Some(role_hint))
+            && let Some(pos) =
+                remaining_calls.iter().position(|(_, _, role)| role.as_deref() == Some(role_hint))
         {
             let (call_id, _, _) = remaining_calls.remove(pos);
             matched.push((call_id, cid));

@@ -436,10 +436,9 @@ async fn resolves_omitted_conversation_ids_routes_child_calls_emits_brief_and_ha
     let session = hub.resolve("chat-agy")?;
 
     // Spawn both subagents via `invoke_subagent` with NO `rawOutput`/`content` on completion.
-    for (call_id, role, prompt) in [
-        ("call_a", "Fleet Placement Auditor", prompt_a),
-        ("call_b", "Hooks Auditor", prompt_b),
-    ] {
+    for (call_id, role, prompt) in
+        [("call_a", "Fleet Placement Auditor", prompt_a), ("call_b", "Hooks Auditor", prompt_b)]
+    {
         let mut start = json!({
             "sessionId": PARENT_CID,
             "update": {
@@ -487,8 +486,14 @@ async fn resolves_omitted_conversation_ids_routes_child_calls_emits_brief_and_ha
     // Both children are bound to their exact respective conversationIds, never swapped.
     {
         let tree = session.subagents.lock().unwrap();
-        assert_eq!(tree.antigravity_conversation_for(None, Some("call_a")), Some(child_a.to_owned()));
-        assert_eq!(tree.antigravity_conversation_for(None, Some("call_b")), Some(child_b.to_owned()));
+        assert_eq!(
+            tree.antigravity_conversation_for(None, Some("call_a")),
+            Some(child_a.to_owned())
+        );
+        assert_eq!(
+            tree.antigravity_conversation_for(None, Some("call_b")),
+            Some(child_b.to_owned())
+        );
     }
 
     // Child B's streamed tool call routes directly to `call_b` (not parent).

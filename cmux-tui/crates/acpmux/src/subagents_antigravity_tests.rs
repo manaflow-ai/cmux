@@ -400,10 +400,7 @@ fn antigravity_child_prefixed_tool_calls_route_to_subagent_and_never_parent() {
     );
 
     // Parent's own tool calls (no prefix, or prefixed with parent's own UUID) stay parent-owned.
-    for parent_tcid in [
-        "call_parent_own_1".to_owned(),
-        format!("{CHAT}:call_parent_own_2"),
-    ] {
+    for parent_tcid in ["call_parent_own_1".to_owned(), format!("{CHAT}:call_parent_own_2")] {
         let parent = annotate_params(
             &mut tree,
             json!({

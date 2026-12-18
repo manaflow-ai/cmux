@@ -705,9 +705,7 @@ impl Hub {
                     tap_session.subagents.lock().unwrap_or_else(|e| e.into_inner()).running_count();
                 tap_hub.subagents_running(&tap_session, count);
             }
-            if logged
-                && let Some((call_id, prompt)) = antigravity_brief
-            {
+            if logged && let Some((call_id, prompt)) = antigravity_brief {
                 tap_hub.emit_antigravity_brief(&tap_session, &call_id, &prompt);
             }
             if !antigravity_bound.is_empty() {
