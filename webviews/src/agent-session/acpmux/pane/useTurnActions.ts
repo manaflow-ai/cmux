@@ -113,7 +113,13 @@ export interface TurnRowsShownDeps {
   /// Only the fields the memo's deps array names.
   snapshot: Pick<
     AcpmuxSnapshot,
-    "isWorking" | "canLoadNewer" | "clockOffsetMs" | "turnStartedAtMs" | "waitingSteers" | "heldFromAt"
+    | "isWorking"
+    | "canLoadNewer"
+    | "clockOffsetMs"
+    | "turnStartedAtMs"
+    | "turnModelHeardAtMs"
+    | "waitingSteers"
+    | "heldFromAt"
   > & {
     summary?: Pick<Summary, "family">;
   };
@@ -149,7 +155,7 @@ export interface TurnActionsDeps {
   nextStepKey: (fire: () => void) => () => void;
   asker: string | undefined;
   /// Only the fields the memo's deps array names.
-  snapshot: Pick<AcpmuxSnapshot, "sessionId" | "commands"> & {
+  snapshot: Pick<AcpmuxSnapshot, "sessionId" | "commands" | "forkPending"> & {
     summary?: Pick<Summary, "hostKind" | "cwd" | "harness" | "model" | "backgroundsWork">;
   };
   subagentRelayChat: string | undefined;
@@ -333,6 +339,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
           working: snapshot.isWorking && snapshot.canLoadNewer !== true,
           clockOffset: snapshot.clockOffsetMs,
           turnStartedAtMs: snapshot.turnStartedAtMs,
+          turnModelHeardAtMs: snapshot.turnModelHeardAtMs,
           // A finished turn folds per its harness family: Codex under one Worked for, Claude per run.
           agentFamily: snapshot.summary?.family,
           // Two or more messages from other sessions in a run draw as one card.
@@ -487,6 +494,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
       promptTurns: stablePromptSeqs,
     }),
     forkSeq,
+    forkPending: Boolean(snapshot.forkPending),
     // No client yet (a reload, a reconnect) is a read to try again, never "acpmux has no such image".
     promptImage: (id: string) => directClient.current?.promptImage(id) ?? Promise.reject(new Error("no_client")),
     ...(stableEditSeqs.size > 0 && {

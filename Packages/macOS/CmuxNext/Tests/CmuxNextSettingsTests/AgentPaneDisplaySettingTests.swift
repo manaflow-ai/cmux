@@ -76,6 +76,9 @@ struct AgentPaneDisplaySettingTests {
         Row(key: "agentPane.display.code.family", fallback: nil, accepted: [.string("JetBrains Mono")], refused: [.number(3)]),
         Row(key: "agentPane.display.code.scale", fallback: nil, accepted: [.number(0.6), .number(1.25)],
             refused: [.number(0.2), .number(3)]),
+        // Theme-accent harmonized inline code tint (webviews chatDisplay.ts CODE_HARMONIZED_COLOR_KEY): off by default.
+        Row(key: "agentPane.display.code.harmonizedColor", fallback: .bool(false), accepted: [.bool(true)],
+            refused: [.string("on")]),
         Row(key: "agentPane.display.sessionInfo.placement", fallback: .string("overlay"), accepted: [.string("push")],
             refused: [.string("left"), .bool(true)]),
         Row(key: "agentPane.display.environment.placement", fallback: .string("left"),

@@ -85,6 +85,7 @@ describe("Chat Find concurrent useDeferredValue behavior", () => {
       const input = host.querySelector<HTMLInputElement>(".acpmux-find input")!;
       expect(input.value).toBe("target_needle");
       expect(latest?.query).toBe("target_needle");
+      expect(latest?.settledQuery).toBe("");
       expect(latest?.pending).toBe(true);
       // Do not flash no-results before the deferred scan finishes.
       expect(host.querySelector("[data-no-matches]")).toBeNull();
@@ -92,17 +93,19 @@ describe("Chat Find concurrent useDeferredValue behavior", () => {
       scope.IS_REACT_ACT_ENVIRONMENT = previousAct;
     }
 
-    // Once React settles the deferred render, matches and status match findMatches exactly.
+    // Once React settles the deferred render, matches and status match findMatches exactly,
+    // anchored to the most recent match instead of jumping to the top of the chat.
     await act(async () => {});
     expect(latest?.pending).toBe(false);
+    expect(latest?.settledQuery).toBe("target_needle");
     expect(latest?.matches).toEqual(findMatches(rows, "target_needle"));
     expect(latest?.matches.length).toBe(2);
-    expect(latest?.active).toBe(0);
+    expect(latest?.active).toBe(1);
 
     await act(async () => latest?.next());
-    expect(latest?.active).toBe(1);
-    await act(async () => latest?.previous());
     expect(latest?.active).toBe(0);
+    await act(async () => latest?.previous());
+    expect(latest?.active).toBe(1);
 
     // Non-matching query settles to 0 matches and clears pending.
     await act(async () => latest?.setQuery("nonexistent_token_xyz"));

@@ -72,19 +72,113 @@ fn a_prompt_that_ends_a_background_turn_mid_message_keeps_its_segment() {
 }
 
 #[test]
-fn a_step_the_pane_cuts_at_still_starts_a_new_segment_of_one_message() {
+fn a_step_the_pane_cuts_at_starts_a_new_segment_for_next_message_or_unnamed_reply() {
     let (hub, session) = chat();
     set_turn(&session, Some("turn-1"));
     let first = chunk(&hub, &session, Some("msg_1"), "Reading the helper.");
     assert_eq!(chunk(&hub, &session, Some("msg_1"), " Still reading."), first);
-    // A tool call the person sees cuts the reply (`cuts_reply`).
+    // A parent tool call separates distinct assistant messages (`msg_1` vs `msg_2`).
     hub.before_agent_update(
         &session,
         Some(&json!({"update": {"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "bun test",
             "_meta": {"claude": {"tool": "Bash"}}}})),
     );
-    let after = chunk(&hub, &session, Some("msg_1"), "The test passes.");
-    assert_ne!(after, first, "text after a call the person sees is a new row");
+    let after = chunk(&hub, &session, Some("msg_2"), "The test passes.");
+    assert_ne!(after, first, "a new message after a parent tool call starts a new segment");
+    // Chunks with no messageId also start a new segment after a parent tool call.
+    let unnamed_first = chunk(&hub, &session, None, "Checking again.");
+    hub.before_agent_update(
+        &session,
+        Some(&json!({"update": {"sessionUpdate": "tool_call", "toolCallId": "c2", "title": "ls",
+            "_meta": {"claude": {"tool": "Bash"}}}})),
+    );
+    assert_ne!(chunk(&hub, &session, None, "All good."), unnamed_first);
+}
+
+/// An interleaved tool call / update arriving mid-word while the same assistant `messageId`
+/// (`step-7642`) is streaming must reuse the active `_meta.acpmux.segment` instead of bumping it
+/// and splitting an open inline code backtick across two Markdown paragraphs.
+/// Leo, 2026-12-18: "oh gosh the formatting messed up again!"
+#[test]
+fn identical_message_id_keeps_same_segment_across_interleaved_tool_call() {
+    let (hub, session) = chat();
+    set_turn(&session, Some("turn-1"));
+    let before = chunk(
+        &hub,
+        &session,
+        Some("step-7642"),
+        "04) (`fix(acpmux): scope Antigravity subagent tool calls, briefs, and omitted conversation",
+    );
+    // Interleaved tool_call + tool_call_update mid-word (e.g. background child call before scoping).
+    hub.before_agent_update(
+        &session,
+        Some(&json!({"update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_interleaved",
+            "title": "run_command",
+            "kind": "execute",
+            "status": "pending"
+        }})),
+    );
+    hub.before_agent_update(
+        &session,
+        Some(&json!({"update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_interleaved",
+            "status": "completed"
+        }})),
+    );
+    let after = chunk(
+        &hub,
+        &session,
+        Some("step-7642"),
+        "Ids`, on `feat-cmux-next`) is **open right now** (non-draft, currently `UNSTABLE` in CI;",
+    );
+    assert_eq!(
+        after, before,
+        "identical messageId must keep the exact same segment across interleaved tool calls"
+    );
+
+    // A later real reply with a different messageId after a parent tool call still splits normally.
+    hub.before_agent_update(
+        &session,
+        Some(&json!({"update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_parent",
+            "title": "cargo test",
+            "kind": "execute",
+            "status": "pending"
+        }})),
+    );
+    let next_msg = chunk(&hub, &session, Some("step-7643"), "Tests pass.");
+    assert_ne!(
+        next_msg, before,
+        "different messageId after a parent tool call must start a new segment"
+    );
+}
+
+/// Subagent-scoped updates (`_meta.acpmux.subagent`) never cut even unnamed parent replies.
+#[test]
+fn subagent_meta_tool_call_never_cuts_unnamed_parent_segment() {
+    let (hub, session) = chat();
+    set_turn(&session, Some("turn-1"));
+    let before = chunk(&hub, &session, None, "Checking `conversation");
+    let sub = hub.before_agent_update(
+        &session,
+        Some(&json!({
+            "_meta": {"acpmux": {"subagent": "child-1"}},
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "sub_call_1",
+                "title": "run_command",
+                "kind": "execute",
+                "status": "pending"
+            }
+        })),
+    );
+    assert_eq!(sub, None, "subagent-scoped updates never take a parent reply segment");
+    let after = chunk(&hub, &session, None, "Ids` now.");
+    assert_eq!(after, before, "subagent-scoped tool call must not cut parent segment");
 }
 
 #[test]
@@ -210,5 +304,5 @@ fn antigravity_child_tool_call_between_chunks_keeps_the_reply_in_one_segment() {
             }
         })),
     );
-    assert_ne!(chunk(&hub, &session, Some("step-4561"), "Done."), first);
+    assert_ne!(chunk(&hub, &session, Some("step-4562"), "Done."), first);
 }

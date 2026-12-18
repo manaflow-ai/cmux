@@ -33,6 +33,8 @@ export type TurnActions = {
   promptTurns?: ReadonlyMap<string, number>;
   /// Every completed turn forks (`forksAnyTurn`): acpmux forks Claude or Codex chats through any (cx-yqiv, cx-a7r).
   forkAny?: boolean;
+  /// A fork is already shown in the pane's ForkPendingLine: row fork buttons stay disabled without a second spinner.
+  forkPending?: boolean;
   /// Edit and resend (cx-ncc.60): editable prompts with the turn each edit forks through
   /// (`editableTurns`), and the send that forks there with the edited text.
   edit?: {
