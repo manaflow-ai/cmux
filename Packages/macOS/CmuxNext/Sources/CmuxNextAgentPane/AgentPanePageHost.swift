@@ -93,7 +93,8 @@ enum AgentPanePageHost {
         view.model.sessionInfo.announced = nativeSessionInfo
         events.append(.sessionInfoHost(nativeSessionInfo))
         events.append(AgentPaneNotice.event(view.paneNotices))
-        if let shown = view.model.shownSubagent, shown.subagent(of: view.model.sessionId) != nil {
+        if let shown = view.model.shownSubagent ?? AgentPaneShownSubagent(reveal: view.model.pendingRevealTurn, session: view.model.sessionId),
+           shown.subagent(of: view.model.sessionId) != nil {
             let tone = SubagentTabTitles.shared.tone(of: shown.subagent, of: shown.session)
             events.append(.revealTurn(AgentPaneShownSubagent.revealPrefix + shown.subagent, tone: tone, session: shown.session))
         }
