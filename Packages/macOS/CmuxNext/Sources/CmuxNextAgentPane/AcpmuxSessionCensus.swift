@@ -220,20 +220,28 @@ public nonisolated struct AcpmuxQuit {
         guard await AcpmuxQuitProof.waitForDaemonExit(home: environment.home, within: within) else {
             return .failed("acpmux \(status.pid.map(String.init) ?? "") did not exit")
         }
-        return AcpmuxQuitProof.decide(AcpmuxQuitProof.read(home: environment.home), chief: Set(chief), daemonExited: true)
+        // It exits at its own limit with the hosts it signalled last still ending: they get their time before they count.
+        let facts = await AcpmuxQuitProof.settled(home: environment.home, chief: Set(chief))
+        return AcpmuxQuitProof.decide(facts, chief: Set(chief), daemonExited: true)
     }
 
     /// No usable socket: the locks decide (`AcpmuxQuitProof`). A Retry
     /// waits (bounded) for a shutdown in progress before it decides. An end
-    /// that keeps nothing leaves no Chief host out.
+    /// that keeps nothing leaves no Chief host out. After a daemon this quit
+    /// saw go, and on a Retry, the hosts still ending get their time first
+    /// (`settled`).
     @concurrent static func withoutSocket(_ home: URL, keep: Keep, waitForShutdown: Bool, within: Duration,
                                           socketWasSeenAtCensus: Bool = false) async -> EndResult {
         var exited = false
         if waitForShutdown, AcpmuxQuitProof.read(home: home).daemon != .free {
             exited = await AcpmuxQuitProof.waitForDaemonExit(home: home, within: within)
         }
-        return AcpmuxQuitProof.decide(AcpmuxQuitProof.read(home: home), chief: AcpmuxQuitProof.keptChief(home: home, keep: keep),
-                                      daemonExited: exited, socketWasSeenAtCensus: socketWasSeenAtCensus)
+        let chief = AcpmuxQuitProof.keptChief(home: home, keep: keep)
+        // A daemon this quit saw go may have left hosts on their way out, and a Retry asks for another look after a
+        // wait; a first ask that saw no daemon reads the locks as they are.
+        let waits = exited || socketWasSeenAtCensus || waitForShutdown
+        let facts = waits ? await AcpmuxQuitProof.settled(home: home, chief: chief) : AcpmuxQuitProof.read(home: home)
+        return AcpmuxQuitProof.decide(facts, chief: chief, daemonExited: exited, socketWasSeenAtCensus: socketWasSeenAtCensus)
     }
 
     /// The census without a usable socket: unknown (nil) while daemon.lock

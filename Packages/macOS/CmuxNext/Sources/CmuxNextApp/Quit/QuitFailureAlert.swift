@@ -4,19 +4,21 @@ import CmuxNextDaemon
 import CmuxNextDesign
 
 /// The text of "Some sessions did not end": one line per failed step of
-/// Quit's end choice, then what Quit Anyway leaves running.
+/// Quit's end choice in plain words (a step's own error, with its paths and
+/// program names, is in the log), then what Quit Anyway leaves running when
+/// a failed step may have left something running.
 enum QuitFailureContent {
     static func lines(_ failures: [EndSessionsFailure]) -> [String] {
-        failures.map(line) + [QuitStrings.failedKeepRunning]
+        failures.map(line) + (failures.contains(where: \.mayLeaveRunning) ? [QuitStrings.failedKeepRunning] : [])
     }
 
     static func line(_ failure: EndSessionsFailure) -> String {
         switch failure.step {
-        case .listWorkspaces: QuitStrings.failedListWorkspaces(failure.message)
-        case .closeWorkspace(let name): QuitStrings.failedCloseWorkspace(name, failure.message)
-        case .shutdownDaemon: QuitStrings.failedShutdown(failure.message)
+        case .listWorkspaces: QuitStrings.failedListWorkspaces
+        case .closeWorkspace(let name): QuitStrings.failedCloseWorkspace(name)
+        case .shutdownDaemon: QuitStrings.failedShutdown
         case .unsupported: RefusalStrings.needsDaemonCapability(failure.message)
-        case .endAgents: QuitStrings.failedEndAgents(failure.message)
+        case .endAgents: failure.message.isEmpty ? QuitStrings.failedEndAgentsPlain : QuitStrings.failedEndAgents(failure.message)
         }
     }
 }
