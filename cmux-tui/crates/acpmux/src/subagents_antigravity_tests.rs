@@ -336,3 +336,35 @@ fn invoke_subagent_with_conversation_id_survives_parent_turn_end() {
     tree.end_foreground();
     assert_eq!(tree.running_now(false), vec![(CALL, Some("Workspace Explorer"))]);
 }
+
+/// On replay (`live == false`), `self.running` is not populated; a follow-up nameless
+/// `tool_call_update` carrying `conversationId` must still record `agentId` and `background`.
+#[test]
+fn replayed_nameless_invoke_update_preserves_conversation_id() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    let mut start = json!({"sessionId": CHAT, "update": call("in_progress")});
+    tree.annotate_live(&mut start, false);
+    let mut launch = json!({
+        "sessionId": CHAT,
+        "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": CALL,
+            "status": "completed",
+            "rawOutput": {"conversationId": "child-conv-replayed-1"}
+        }
+    });
+    tree.annotate_live(&mut launch, false);
+    let events = launch
+        .pointer("/_meta/acpmux/subagents")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["agentId"], "child-conv-replayed-1");
+    assert_eq!(events[0]["background"], true);
+    assert_eq!(
+        tree.antigravity_conversation_for(None, Some(CALL)).as_deref(),
+        Some("child-conv-replayed-1")
+    );
+}

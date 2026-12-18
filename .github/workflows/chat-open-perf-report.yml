@@ -3,7 +3,7 @@ name: chat-open perf report
 # Report only: a pull request that touches the chat pane gets the chat open's attach_to_latest p50 and p95,
 # merge base against head, measured on one runner in one job (webviews/bench/chat-open-ab.sh interleaves the two sides
 # round by round), written to the job summary. It never fails the pull request: not on a regression, and not when
-# the bench itself crashes (the summary says so). A gate needs Leo's say-so.
+# the bench itself crashes (the summary says so). Making it a gate is its own pull request.
 # Every number carries the runner class it came from, as the perf cron's rows do (cmuxterm-hq#18799): numbers
 # from different classes are different series and are never compared.
 

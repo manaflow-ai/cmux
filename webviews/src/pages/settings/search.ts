@@ -60,6 +60,10 @@ const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   telemetry: ["privacy", "diagnostics"],
   analytics: ["privacy", "diagnostics"],
   zoom: ["font", "size"],
+  // Switch to cmux Classic is a row of Updates' Application card.
+  classic: ["updates"],
+  downgrade: ["updates"],
+  rollback: ["updates"],
 };
 
 export function synonymExpansions(term: string): readonly string[] {

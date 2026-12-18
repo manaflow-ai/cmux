@@ -63,7 +63,7 @@ const GATE_WAIT: Duration = Duration::from_secs(3);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
     /// No tailscale call, no tailnet path, no tailnet listener. The default: turning the
-    /// carrier on by default waits for Leo's word (rc-polish: no default flips).
+    /// carrier on by default is its own PR (rc-polish: no default flips).
     #[default]
     Off,
     /// Only a path tailscale reports as direct: it only adds a candidate that must win the

@@ -62,6 +62,10 @@ export type BackgroundTask = {
   /// The subagent whose transcript holds the task (the group's own, or for a nested subagent
   /// itself): clicking the task opens that transcript in the panel, scrolled to `rowId`.
   agentId?: string;
+  /// Harness child conversation id for on-demand `_acpmux/subagent_transcript` readback (Antigravity).
+  transcriptAgentId?: string;
+  /// Folded subagent snapshot, whose live progress refreshes a pulled transcript while open.
+  subagent?: Subagent;
   rowId?: string;
   /// A command's tool call, which its terminal opens by (processTerminal.ts).
   toolCallId?: string;
@@ -93,6 +97,10 @@ export type BackgroundGroup = {
   failed: number;
   /// The subagent the group is (drills into its transcript), or the started chat (opens it).
   agentId?: string;
+  /// Harness child conversation id for on-demand `_acpmux/subagent_transcript` readback (Antigravity).
+  transcriptAgentId?: string;
+  /// Folded subagent snapshot, whose live progress refreshes a pulled transcript while open.
+  subagent?: Subagent;
   sessionId?: string;
   stop?: StopTarget;
 };
@@ -327,7 +335,10 @@ export function backgroundGroups(input: BackgroundInput, cache: TaskCache = new 
         startedAt: child.startedAt,
         endedAt: child.endedAt,
         // A nested workflow has no transcript of its own to open (its agents' are in its run).
-        ...(child.kind !== "workflow" && { agentId: child.id }),
+        ...(child.kind !== "workflow" && {
+          agentId: child.id,
+          ...(child.agentId ? { transcriptAgentId: child.agentId, subagent: child } : {}),
+        }),
         ...(nodeState(child) === "running" && { stop: { kind: "agent", id: child.id } as StopTarget }),
       });
     // A nested workflow's agents are tasks of the top agent too, each opening its own transcript.
@@ -364,7 +375,10 @@ export function backgroundGroups(input: BackgroundInput, cache: TaskCache = new 
       // An unknown start shows no time (subagent.ts `startUnknown`), never a "0s".
       startedAt: agent.startUnknown ? undefined : agent.startedAt,
       endedAt: agent.endedAt,
-      ...(!isWorkflow && { agentId: agent.id }),
+      ...(!isWorkflow && {
+        agentId: agent.id,
+        ...(agent.agentId ? { transcriptAgentId: agent.agentId, subagent: agent } : {}),
+      }),
       ...(state === "running" && { stop: { kind: "agent", id: agent.id } as StopTarget }),
       ...split(tasks),
     });

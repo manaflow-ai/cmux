@@ -153,6 +153,7 @@ await requireBrowserLane("new-tab-to-chat-zero-blink-frames.test.ts", async () =
   type CaptureReport = {
     frames: Frame[];
     pendingScrollMutations: number;
+    pendingScrollEvents: Array<{ at: number; inStage: boolean; newTab: boolean; cls: string }>;
     promptNodeRemounts: number;
   };
 
@@ -231,29 +232,45 @@ await requireBrowserLane("new-tab-to-chat-zero-blink-frames.test.ts", async () =
         let seenNodeId: number | null = null;
         let promptNodeRemounts = 0;
         let pendingScrollMutations = 0;
+        const pendingScrollEvents: Array<{ at: number; inStage: boolean; newTab: boolean; cls: string }> = [];
+        const startRef = { at: performance.now() };
 
+        const origSetAttribute = Element.prototype.setAttribute;
+        Element.prototype.setAttribute = function (name: string, value: string) {
+          if (name === "data-pending-scroll") {
+            const inStage = Boolean(this.closest(".acpmux-stage"));
+            pendingScrollEvents.push({
+              at: Math.round(performance.now() - startRef.at),
+              inStage,
+              newTab: Boolean(document.querySelector(".nt-composer")),
+              cls: typeof this.className === "string" ? this.className : "",
+            });
+            if (inStage) pendingScrollMutations += 1;
+          }
+          return origSetAttribute.call(this, name, value);
+        };
         const observer = new MutationObserver((records) => {
           for (const rec of records) {
-            if (
-              rec.type === "attributes" &&
-              rec.attributeName === "data-pending-scroll" &&
-              rec.target instanceof Element &&
-              rec.target.hasAttribute("data-pending-scroll")
-            ) {
-              pendingScrollMutations += 1;
+            if (rec.type === "attributes" && rec.attributeName === "data-pending-scroll" && rec.oldValue === null) {
+              // Counted by setAttribute spy above; keep observer active for DOM attribute consistency.
             }
           }
         });
         observer.observe(document.body, {
           subtree: true,
           attributes: true,
+          attributeOldValue: true,
           attributeFilter: ["data-pending-scroll"],
         });
 
-        const state = { frames, getReport: () => ({ frames, pendingScrollMutations, promptNodeRemounts }) };
+        const state = {
+          frames,
+          getReport: () => ({ frames, pendingScrollMutations, pendingScrollEvents, promptNodeRemounts }),
+        };
         (window as unknown as { __zeroBlink: typeof state }).__zeroBlink = state;
 
         const start = performance.now();
+        startRef.at = start;
         window.cmuxAfterPaint(() => {
           const newTab = Boolean(document.querySelector(".nt-composer"));
           const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
@@ -292,6 +309,7 @@ await requireBrowserLane("new-tab-to-chat-zero-blink-frames.test.ts", async () =
           });
           if (performance.now() - start < totalMs) return true;
           observer.disconnect();
+          Element.prototype.setAttribute = origSetAttribute;
           return false;
         });
       },
@@ -306,6 +324,7 @@ await requireBrowserLane("new-tab-to-chat-zero-blink-frames.test.ts", async () =
       const targets = [40, 120, 240, 420, 560, 615, 660, 740, 900, 1150];
       for (let i = 0; i < targets.length; i += 1) {
         const wait = targets[i]! - (performance.now() - tEnter);
+        // fixed-wait: opt-in captureDir diagnostic mode samples screenshots at fixed elapsed offsets after Enter
         if (wait > 0) await Bun.sleep(wait);
         const elapsed = Math.round(performance.now() - tEnter);
         await page.screenshot({
@@ -336,6 +355,7 @@ await requireBrowserLane("new-tab-to-chat-zero-blink-frames.test.ts", async () =
       totalFrames: report.frames.length,
       chatFrames: chatFrames.length,
       pendingScrollMutations: report.pendingScrollMutations,
+      pendingScrollEvents: report.pendingScrollEvents,
       pendingScrollFrames: pendingScrollFrames.length,
       invisiblePromptFrames: invisiblePromptFrames.length,
       promptNodeRemounts: report.promptNodeRemounts,

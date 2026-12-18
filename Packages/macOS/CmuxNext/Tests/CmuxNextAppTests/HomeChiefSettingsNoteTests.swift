@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDaemon
 @testable import CmuxNextHomeEngine
 import Testing
 
@@ -46,6 +47,24 @@ import Testing
         await view.pick("effort", "low").value
         await view.use(RefusingChief(refuses: [])).value
         #expect(view.failure.isHidden)
+    }
+
+    @Test func pictureFailuresExplainWhatWentWrong() {
+        #expect(HomeEngineStrings.pictureWriteError(CocoaError(.fileReadTooLarge)) == HomeEngineStrings.gifTooLarge)
+        #expect(HomeEngineStrings.pictureWriteError(CocoaError(.fileReadCorruptFile)) == HomeEngineStrings.pictureUnreadable)
+        #expect(HomeEngineStrings.pictureWriteError(DaemonError.notConnected) == HomeEngineStrings.errorLocalUnreachable)
+        let closed = DaemonError.connectionClosed(reason: "disconnected")
+        #expect(HomeEngineStrings.pictureWriteError(closed) == HomeEngineStrings.errorLocalUnreachable)
+        #expect(HomeEngineStrings.pictureWriteError(CocoaError(.fileWriteNoPermission)) == HomeEngineStrings.pictureSaveFailed)
+    }
+
+    @Test func aDisconnectedOwnerDoesNotReportAFileSizeError() async throws {
+        let home = try ChiefAvatarRegistryTests.folder()
+        let view = HomeChiefSettingsView(muxHome: home, source: RefusingChief())
+        let registry = DaemonChiefAvatarRegistry(currentConnection: { nil })
+        view.pictureStore = (HomeChiefAvatars(muxHome: home, registry: registry), "agent_mux")
+        await view.usePicture(ChiefAvatarPicture(mediaType: "image/png", data: try ChiefAvatarRegistryTests.png())).value
+        #expect(view.failure.stringValue == HomeEngineStrings.errorLocalUnreachable)
     }
 
     @Test func aPictureThatCannotBeUsedStaysSaid() async {

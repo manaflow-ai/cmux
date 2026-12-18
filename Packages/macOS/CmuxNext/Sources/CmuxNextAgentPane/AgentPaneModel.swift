@@ -88,11 +88,11 @@ public final class AgentPaneModel {
     /// The new tab page this pane shows until it has a session (cleared then), nil for a plain chat.
     public private(set) var newTab: AgentPaneNewTab? {
         didSet {
-            if (oldValue == nil) != (newTab == nil) { newTabViewLeft = false; onNewTabChange?() }
+            if (oldValue == nil) != (newTab == nil) { let was = oldValue != nil && !newTabViewLeft; newTabViewLeft = false; if was != (newTab != nil) { onNewTabChange?() } }
         }
     }
-    @ObservationIgnored var onNewTabChange: (() -> Void)? // it became or left a New Tab page, or its New Tab view (the view's bar on top)
-    @ObservationIgnored var newTabViewLeft = false { didSet { if oldValue != newTabViewLeft { onNewTabChange?() } } } // the page left its New Tab view with no chat yet (`newTab.viewShown`): a start draws the chat seconds before its session makes this pane a chat (``adoptSession(_:)``)
+    @ObservationIgnored var onNewTabChange: (() -> Void)? // it became or left a New Tab surface (top bar + surface theme)
+    @ObservationIgnored var newTabViewLeft = false { didSet { if oldValue != newTabViewLeft, newTab != nil { onNewTabChange?() } } } // the page left its New Tab view with no chat yet (`newTab.viewShown`): a start draws the chat seconds before its session makes this pane a chat (``adoptSession(_:)``)
     /// Receives the current opening’s focused-field acknowledgement.
     @ObservationIgnored public var onNewTabInputReady: ((String) -> Void)?
     /// The new tab page chose a terminal or browser (`tab.open`).

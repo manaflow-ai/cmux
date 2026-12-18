@@ -138,14 +138,15 @@ test("New Tab prompt submit and session adoption never flash data-pending-scroll
       return origSetAttr(name, value);
     };
 
-    // Phase 1: User submits prompt from New Tab -> queued user prompt paints under sessionId=undefined.
+    // Phase 1: User submits prompt from New Tab -> harnessSwitch.applySwitch sets placeholder
+    // summary.sessionId === "" while session/new is in flight (`undefined -> ""`).
     const firstRows = turnView([row("local-prompt-1", "user", "Eliminate the transition blink")], new Set());
     await act(async () =>
       root.render(
         <VirtualTranscript
           streams
           working
-          sessionId={undefined}
+          sessionId=""
           rows={firstRows}
           onToggleActivity={() => {}}
           expanded={new Set()}

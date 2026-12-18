@@ -86,7 +86,7 @@ workspace's and the workspace groups' folds' `cmux-mobile-workspace-memory/memor
 | Link and presence device ids | Keychain, `AfterFirstUnlockThisDeviceOnly`, `link.<user>` / `presence.<user>` | identifier | yes | **kept** | deleted |
 | Identity key (Secure Enclave blob) | Keychain, `AfterFirstUnlockThisDeviceOnly`; the key needs no prompt | secret, device-bound | yes | **kept** | deleted |
 | Approval key (Secure Enclave blob) | Keychain item `AfterFirstUnlockThisDeviceOnly`; the key itself is `WhenUnlocked` + user presence | secret, device-bound | yes | **kept** | deleted |
-| The Mac's approval of this phone | Mac: `paired-devices.json` (0600, one list per Mac account, sealed as one file) | trust | Mac account | **kept** (a sign-out on the Mac forgets that account's list only) | revoked (`unpair`) |
+| The Mac's approval of this phone | Mac: `paired-devices.json` (0600, one list per Mac account, sealed as one file) | trust | Mac account | **kept** (a sign-out on the Mac keeps it too: while signed out no phone is trusted or asked about; the same account signing in again is trusted by its phones with no Allow, another account never reads it; only a removal forgets a phone; Aziz, 2026-12-17) | revoked (`unpair`) |
 | Pinned Mac identity keys | App Support `mac-pins-<user>.json`, complete file protection | public keys | **yes** | kept | one shared `mac-pins.json` |
 | Push registration | Worker | identifier | n/a | unregistered | same |
 | Signed-in user cache, has-tokens flag | UserDefaults `cmuxMobile.auth.cachedUser`, `cmuxMobile.auth.hasTokens` (auth runtime) | low | n/a | cleared | same |
