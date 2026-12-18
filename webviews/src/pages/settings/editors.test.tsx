@@ -36,6 +36,8 @@ function editorProblem(row: SchemaRow, control: Element): string | null {
         return has("[data-transparency-picker]") ? null : "no transparency picker";
       return has("[role=switch]") ? null : "no switch";
     case "choice": {
+      if (row.key === "tabs.newTabTemplate")
+        return has('[data-work-style-picker] input[type="radio"]', 2) ? null : "no work style picker";
       if (row.key === "appearance.accent") return has("[data-accent-swatches]") ? null : "no accent swatches";
       if (row.key === "appearance.mode") return has("[data-mode-select] select") ? null : "no mode menu";
       const unsetOption = row.default === null && row.key !== "appearance.backgroundBlur" ? 1 : 0;
@@ -370,9 +372,24 @@ describe("editors", () => {
     expect(row().querySelector("input.number")).toBeNull();
   });
 
-  // Lucas 2026-11-12: segments in a card read as "containers inside containers"; every choice is a
-  // menu, a short one too.
-  test("every choice row is a menu, a short one too", async () => {
+  test("Work style thumbnails save Terminal or restore the default GUI", async () => {
+    const key = "tabs.newTabTemplate";
+    page = await renderPage({ path: "/settings/general" });
+    const row = rowElement(page.container, key);
+    const option = (value: string) => row.querySelector<HTMLInputElement>(`input[value="${value}"]`)!;
+    expect(option("minimal").checked).toBe(true);
+    await click(option("terminal"));
+    expect(option("terminal").checked).toBe(true);
+    expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key, value: "terminal" }]);
+    row.focus();
+    await fire(row, "keydown", { key: "Enter" });
+    expect(document.activeElement).toBe(option("terminal"));
+    await click(option("minimal"));
+    expect(option("minimal").checked).toBe(true);
+    expect(ops(page.provider, "cmux.settings.reset")).toEqual([{ key }]);
+  });
+
+  test("ordinary choice rows use menus even for short lists", async () => {
     for (const key of ["app.quitBehavior", "diff.layout"]) {
       const choice = rowsByKey.get(key)!;
       page = await renderPage({ path: `/settings/${homes.get(choice.key)?.category ?? choice.section}` });

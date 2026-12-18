@@ -8,7 +8,7 @@ import { text } from "../strings";
 /** Work Style (`tabs.newTabTemplate`): Terminals is `terminal` (Cmd-T opens a terminal); every other
  * value, unset or a retired template such as `classic`, is GUI (`minimal`, Cmd-T opens the New Tab
  * page). GUI clears the key, as the first run's Make cmux Yours does for Agents First. */
-const WORK_STYLE_KEY = "tabs.newTabTemplate";
+export const WORK_STYLE_KEY = "tabs.newTabTemplate";
 const GUI = "minimal";
 
 /** A menu row's shown value and its choices, as MenuEditor and its face (EditorFace) draw them. */
