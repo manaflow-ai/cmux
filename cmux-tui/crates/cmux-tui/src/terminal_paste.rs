@@ -422,12 +422,7 @@ impl Session {
         }
     }
 
-    fn send_request(
-        &mut self,
-        command: &str,
-        mut fields: Value,
-        deadline: Instant,
-    ) -> Result<u64> {
+    fn send_request(&mut self, command: &str, mut fields: Value, deadline: Instant) -> Result<u64> {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
         let object = fields.as_object_mut().ok_or("terminal-paste-invalid-request")?;
