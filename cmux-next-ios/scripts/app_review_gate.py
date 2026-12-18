@@ -669,13 +669,13 @@ class Lint:
                 # Anthropic for Claude Code, Chief's default, and OpenAI for Codex.
                 self.add("ai.consent", "5.1.2(i)", "blocker",
                          "the AI sharing question does not name the providers (Anthropic (Claude), OpenAI (Codex))", APP_DIR)
-            elif not re.search(r"\.sendGate\s*=\s*\{[^}]*ChiefAIConsent\.isGranted\(for:", joined):
+            elif not re.search(r"\.sendGate\s*=\s*\{[^}]*ChiefAIConsent\.isGranted\b", joined):
                 # The Send button is one of several send paths (Return, the effect picker, voice,
-                # polls, Send Now); the conversation's sendGate sees them all. The agreement is
-                # checked for the services of Chief's current engine: another company asks again.
+                # polls, Send Now); the conversation's sendGate sees them all. The question names
+                # the services of Chief's current engine and is asked once per installation.
                 self.add("ai.consent", "5.1.2(i)", "blocker",
-                         "the AI sharing question is not asked on every send path, or not for Chief's engine "
-                         "(set ConversationViewController.sendGate to check ChiefAIConsent.isGranted(for:))", APP_DIR)
+                         "the AI sharing question is not asked on every send path "
+                         "(set ConversationViewController.sendGate to check ChiefAIConsent.isGranted)", APP_DIR)
             # 1.2 / 4.7.1: chatbots and user-generated content need a way to report content.
             if not re.search(r"ChiefReport\.open\(", joined):
                 self.add("ugc.report", "1.2", "blocker",
