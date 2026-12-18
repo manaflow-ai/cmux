@@ -302,6 +302,8 @@ glob.workspace = true
 base64 = "0.22"
 bytes.workspace = true
 tempfile = "3"
+# Online WAL-safe SQLite backup when cloning Antigravity Desktop conversations on adopt (`adopt_antigravity.rs`).
+rusqlite = { workspace = true, features = ["backup"] }
 # Model-sized copies of large PNG uploads (src/model_copies.rs).
 png.workspace = true
 jpeg-encoder.workspace = true
@@ -406,8 +408,6 @@ cmux-fault.workspace = true
 cmux-composer-send.workspace = true
 # WireGuard's construction hash, which the hub carrier's Noise hash must equal (tests/hub_carrier.rs).
 blake2 = "0.10"
-# A Codex state database for the Codex desktop bridge's tests (`codex_desktop_tests.rs`).
-rusqlite.workspace = true
 # The test-hooks check over this crate's own sources (`src/test_hooks_tree.rs`, cmux#41350).
 cmux-source-scan = { path = "../cmux-source-scan" }
 # The crate's own sources, read by the detector of writes under the home by path

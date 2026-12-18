@@ -129,6 +129,7 @@ fn homes_of(claude: &std::path::Path, codex: &std::path::Path) -> HarnessHomes {
         claude: claude.to_path_buf(),
         codex: codex.to_path_buf(),
         antigravity: codex.join("no-antigravity"),
+        antigravity_desktop: codex.join("no-antigravity-desktop"),
     }
 }
 

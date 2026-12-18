@@ -58,6 +58,7 @@ async fn adopt_setup() -> (Arc<Hub>, TestClient, std::path::PathBuf, std::path::
         claude: root.join("claude"),
         codex: root.join("codex"),
         antigravity: root.join("antigravity"),
+        antigravity_desktop: root.join("antigravity-desktop"),
     });
 
     let (in_tx, in_rx) = mpsc::channel(64);
@@ -211,6 +212,7 @@ async fn adopt_forks_a_live_claude_chat_when_asked() {
         claude: root.join("claude"),
         codex: root.join("codex"),
         antigravity: root.join("antigravity"),
+        antigravity_desktop: root.join("antigravity-desktop"),
     });
     let (in_tx, in_rx) = mpsc::channel(64);
     let (out_tx, out_rx) = mpsc::channel(4096);
@@ -1003,6 +1005,7 @@ async fn adopt_opens_a_finished_claude_chat_directly() {
         claude: config_dir.clone(),
         codex: root.join("codex"),
         antigravity: root.join("antigravity"),
+        antigravity_desktop: root.join("antigravity-desktop"),
     });
     let (in_tx, in_rx) = mpsc::channel(64);
     let (out_tx, out_rx) = mpsc::channel(4096);
@@ -1101,6 +1104,7 @@ async fn antigravity_setup()
         claude: root.join("claude"),
         codex: root.join("codex"),
         antigravity: root.join("antigravity"),
+        antigravity_desktop: root.join("antigravity-desktop"),
     });
 
     let (in_tx, in_rx) = mpsc::channel(64);
