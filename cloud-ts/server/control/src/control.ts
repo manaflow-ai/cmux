@@ -18,7 +18,8 @@ import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/
 import { newId } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
-import { compact, type Store } from "./db.ts";
+import { createHash } from "node:crypto";
+import { compact, type PublishWorkspaceRevisionRequest, type PublishWorkspaceRevisionResult, type Store } from "./db.ts";
 import type { MachineBoot, MachineDriver, MachineOwner } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
 import { refusalFields, Refused } from "./refusal.ts";
@@ -143,6 +144,49 @@ const RESUME_KEEP_MS = 48 * 3_600_000;
 export function visibleTo(p: Principal | null | undefined, teamId: string | null | undefined) {
   if (!p) return true;
   return teamId ? p.teamId === teamId : p.teamId === LOCAL_TEAM;
+}
+
+/** Durable scope key for thread create idempotency (`clientRef`). */
+export function createKeyScope(principal: Principal | null | undefined): string {
+  return `${principal?.teamId ?? ""}\0${principal?.userId ?? ""}`;
+}
+
+function canonicalize(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(canonicalize);
+  if (v && typeof v === "object") {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(v as Record<string, unknown>).sort()) {
+      const val = (v as Record<string, unknown>)[k];
+      if (val !== undefined) out[k] = canonicalize(val);
+    }
+    return out;
+  }
+  return v;
+}
+
+/** Deterministic SHA-256 digest of a thread creation request's material inputs. */
+export function createRequestDigest(req: CreateThreadRequest): string {
+  const material = canonicalize({
+    prompt: req.prompt ?? null,
+    agent: req.agent ?? "claude",
+    model: req.model ?? null,
+    machineId: req.machineId ?? null,
+    size: req.size ?? null,
+    usePool: req.usePool ?? null,
+    title: req.title ?? null,
+    effort: req.effort ?? null,
+    mode: req.mode ?? null,
+    cwd: req.cwd ?? null,
+    repo: req.repo ?? null,
+    folder: req.folder ?? null,
+    environmentId: req.environmentId ?? null,
+    projectId: req.projectId ?? null,
+    content: req.content ?? null,
+    config: req.config ?? null,
+    runtime: req.runtime ?? null,
+    fork: req.fork ?? null,
+  });
+  return createHash("sha256").update(JSON.stringify(material)).digest("hex");
 }
 
 /** How long a question to a machine waits for the machine's link before it fails. */
@@ -1349,8 +1393,53 @@ export class Control {
     return [...this.threads.values()].filter((t) => visibleTo(p, t.teamId)).sort((a, b) => b.createdAt - a.createdAt);
   }
 
-  getThread(id: string) {
-    return this.threads.get(id);
+  getThread(id: string): ThreadInfo | undefined {
+    const cached = this.threads.get(id);
+    if (cached) return cached;
+    const stored = this.o.store.getThread(id);
+    if (!stored) return undefined;
+    this.threads.set(stored.id, stored);
+    this.bySession.set(stored.sessionId, stored.id);
+    return stored;
+  }
+
+  /** Finds threads created under `clientRef`, including threads older than the startup cache window. */
+  findThreadsByClientRef(clientRef: string, principal: Principal | null = null): ThreadInfo[] {
+    const ref = clientRef.slice(0, 200);
+    const byId = new Map<string, ThreadInfo>();
+    const durable = this.o.store.getCreateKey(createKeyScope(principal), ref);
+    if (durable) {
+      const t = this.getThread(durable.threadId);
+      if (t && visibleTo(principal, t.teamId)) byId.set(t.id, t);
+    }
+    for (const t of this.threads.values()) {
+      if (t.clientRef === ref && visibleTo(principal, t.teamId)) byId.set(t.id, t);
+    }
+    return [...byId.values()].sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  /**
+   * Publishes a verified workspace revision atomically via the store's single publication
+   * transaction and notifies live subscribers only after commit.
+   */
+  publishWorkspaceRevision(req: PublishWorkspaceRevisionRequest): PublishWorkspaceRevisionResult {
+    const res = this.o.store.publishWorkspaceRevision(req);
+    if (res.status === "published" && !res.replayed && res.event) {
+      const t = this.getThread(req.threadId);
+      if (t) {
+        if (res.eventSeq > t.lastSeq) t.lastSeq = res.eventSeq;
+        if (t.runtime?.kind === "workspace" && res.generation > t.runtime.generation) {
+          t.runtime = { ...t.runtime, generation: res.generation };
+        }
+        const evMsg: FromControl = { op: "event", threadId: t.id, e: res.event };
+        for (const s of this.subs.get(t.id) ?? []) s.send(evMsg);
+        for (const f of this.features) f.onThreadEvent?.(t, res.event, this.ctx);
+        const thMsg: FromControl = { op: "thread", thread: t };
+        for (const s of this.subs.get(t.id) ?? []) s.send(thMsg);
+        for (const s of this.globalSubs) if (visibleTo(s.principal, t.teamId)) s.send(thMsg);
+      }
+    }
+    return res;
   }
 
   /**
@@ -1358,7 +1447,7 @@ export class Control {
    * machine would go on with a session nothing here knows. The machine stays, as it does when a chat ends.
    */
   deleteThread(id: string): "deleted" | "running" | "missing" {
-    const t = this.threads.get(id);
+    const t = this.getThread(id);
     if (!t) return "missing";
     if (t.status === "working" || t.status === "starting") return "running";
     this.threads.delete(id);
@@ -1377,17 +1466,32 @@ export class Control {
    * same message, so no round trip separates "agent ready" from "prompt sent".
    */
   createThread(req: CreateThreadRequest, principal: Principal | null = null): ThreadInfo {
-    // A chat is one thread: a start sent twice under the same `clientRef` by the same person (a client that
-    // retried a request whose answer it lost) answers the thread the first one made, and makes no second
-    // machine. One that failed does not count: starting the chat again is how a person retries it.
+    // A chat is one thread: a start sent twice under the same scoped `clientRef` recovers the original
+    // thread durably (surviving restarts past the 1,000-thread in-memory window) and rejects a different
+    // request reusing the same key.
     const ref = typeof req.clientRef === "string" && req.clientRef ? req.clientRef.slice(0, 200) : undefined;
-    if (ref) {
+    const scope = ref ? createKeyScope(principal) : undefined;
+    const digest = ref ? createRequestDigest(req) : undefined;
+    if (ref && scope && digest) {
+      const key = this.o.store.getCreateKey(scope, ref);
+      if (key) {
+        if (key.requestDigest !== digest) {
+          throw new Refused("idempotency_key_mismatch", "clientRef was already used for a different thread request", { clientRef: ref }, 409);
+        }
+        const had = this.getThread(key.threadId);
+        if (had) return had;
+        throw new Refused("thread_deleted", "the thread created under this clientRef was deleted", { clientRef: ref, threadId: key.threadId }, 410);
+      }
+      // Backwards-compatibility fallback for threads persisted before durable create keys existed.
       for (const had of this.threads.values()) {
         if (had.clientRef === ref && had.status !== "error" && (had.createdBy ?? null) === (principal?.userId ?? null) && (had.teamId ?? null) === (principal?.teamId ?? null)) return had;
       }
     }
+    const isWorkspace = req.runtime?.kind === "workspace";
+    const workspaceId = isWorkspace ? (req.runtime?.kind === "workspace" && req.runtime.workspaceId ? req.runtime.workspaceId : newId("ws")) : undefined;
     const t0 = performance.now();
     const id = newId("th");
+    const now = Date.now();
     const t: ThreadInfo = {
       id,
       title: req.title ?? (req.prompt ? req.prompt.slice(0, 60) : "New thread"),
@@ -1395,9 +1499,9 @@ export class Control {
       sessionId: newId("s"),
       agent: req.agent ?? "claude",
       model: req.model ?? null,
-      createdAt: Date.now(),
+      createdAt: now,
       lastSeq: 0,
-      status: "starting",
+      status: isWorkspace ? "ready" : "starting",
       marks: { received: 0 },
       teamId: principal?.teamId ?? null,
       createdBy: principal?.userId ?? null,
@@ -1406,25 +1510,44 @@ export class Control {
       mode: req.mode ?? null,
       repo: req.repo ?? null,
       cwd: req.cwd ?? null,
-      ...(typeof req.clientRef === "string" && req.clientRef ? { clientRef: req.clientRef.slice(0, 200) } : {}),
+      ...(ref ? { clientRef: ref } : {}),
       config: req.config ?? null,
+      ...(isWorkspace && workspaceId ? { runtime: { kind: "workspace", workspaceId, generation: 0 } } : {}),
     };
+    this.o.store.createThreadRecord({
+      thread: t,
+      ...(ref && scope && digest ? { createKey: { scope, clientRef: ref, requestDigest: digest, threadId: id, createdAt: now } } : {}),
+      ...(isWorkspace && workspaceId
+        ? {
+            runtime: {
+              threadId: id,
+              runtimeKind: "workspace",
+              machineId: null,
+              workspaceId,
+              epoch: 1,
+              generation: 0,
+              updatedAt: now,
+            },
+          }
+        : {}),
+    });
     this.threads.set(id, t);
     this.bySession.set(t.sessionId, id);
     this.t0.set(id, t0);
-    this.o.store.putThread(t);
     const promptId = req.prompt || req.content?.length ? newId("p") : undefined;
     if (promptId) this.append(id, { t: "user", text: req.prompt ?? "", id: promptId, ...(req.content?.length ? { content: req.content } : {}) });
     for (const s of this.globalSubs) if (visibleTo(s.principal, t.teamId)) s.send({ op: "thread", thread: t });
     for (const f of this.features) f.onThreadCreated?.(t, principal, this.ctx);
-    this.rt.waitUntil(
-      this.place(t, req, principal, promptId).catch((e) => {
-        // A start something already ended (a host's own limit on a start, say) has said why.
-        if (t.status === "error") return;
-        this.append(id, { t: "error", message: (e as Error).message, ...refusalFields(e) });
-        this.setThread(t, { status: "error" });
-      }),
-    );
+    if (!isWorkspace) {
+      this.rt.waitUntil(
+        this.place(t, req, principal, promptId).catch((e) => {
+          // A start something already ended (a host's own limit on a start, say) has said why.
+          if (t.status === "error") return;
+          this.append(id, { t: "error", message: (e as Error).message, ...refusalFields(e) });
+          this.setThread(t, { status: "error" });
+        }),
+      );
+    }
     return t;
   }
 
@@ -1608,6 +1731,9 @@ export class Control {
    * sample of a wake this request waits on (`wakeBegin`); a prompt's sample ends when its turn starts.
    */
   private async threadLink(t: ThreadInfo, via: ResumeVia = "thread", promptId?: string): Promise<Link> {
+    if (t.runtime?.kind === "workspace") {
+      throw new Refused("workspace_runtime_unavailable", "workspace thread has no machine runtime", { runtime: "workspace" }, 501);
+    }
     if (!t.machineId) throw new Error("thread has no machine yet");
     const m = this.machines.get(t.machineId);
     if (!m) {
@@ -1702,8 +1828,9 @@ export class Control {
    * would ask for (`threadLink`: one at a time for each machine), and a wake that fails is the prompt's to say.
    */
   wakeThread(threadId: string): { machineId?: string; asked: boolean } {
-    const t = this.threads.get(threadId);
+    const t = this.getThread(threadId);
     if (!t) throw new Error(`no thread ${threadId}`);
+    if (t.runtime?.kind === "workspace") return { asked: false };
     const m = t.machineId ? this.machines.get(t.machineId) : undefined;
     if (!m) return { asked: false };
     const l = this.links.get(m.id);
@@ -1810,7 +1937,7 @@ export class Control {
   // ---------- subscribers ----------
 
   subscribe(threadId: string, sub: Subscriber, since = 0) {
-    const t = this.threads.get(threadId);
+    const t = this.getThread(threadId);
     if (!t || !visibleTo(sub.principal, t.teamId)) return sub.send({ op: "error", message: `no thread ${threadId}` });
     let set = this.subs.get(threadId);
     if (!set) this.subs.set(threadId, (set = new Set()));

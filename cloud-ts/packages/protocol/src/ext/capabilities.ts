@@ -1,4 +1,4 @@
-import type { HarnessInfo, MachineSize } from "../index.ts";
+import type { ForkMode, HarnessInfo, MachineSize, RuntimeKind } from "../index.ts";
 import type { InferenceStatus } from "./model-route.ts";
 
 // Capabilities: what this backend offers the person asking, in one answer (`GET /v1/capabilities`).
@@ -46,4 +46,21 @@ export type Capabilities = {
   inference?: InferenceStatus;
   /** The machine agent this backend installs, where it serves one. */
   agent?: { sha256: string; path: string };
+  /** Thread runtimes advertised by this backend (absent: machine only). */
+  runtimes?: RuntimeCapabilities;
+};
+
+export type WorkspaceRuntimeCapability = {
+  enabled: boolean;
+  /** Fork modes accepted for workspace-bound threads (e.g. `["isolated"]`). */
+  forkModes: ForkMode[];
+  /** Harnesses available directly on the workspace runtime, when advertised separately from machines. */
+  harnesses?: HarnessInfo[];
+};
+
+export type RuntimeCapabilities = {
+  /** Default runtime selected when thread creation omits `runtime`. */
+  default: RuntimeKind;
+  machine: { enabled: boolean };
+  workspace: WorkspaceRuntimeCapability;
 };
