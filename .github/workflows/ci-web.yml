@@ -2695,47 +2695,6 @@ jobs:
           HEAD_SHARDS: ${{ needs.web-subarea-scope.outputs.react_shards }}
         run: python3 scripts/ci/webviews_test_history.py heads "$RUNNER_TEMP/head-shards" --matrix "$HEAD_SHARDS" --out "$RUNNER_TEMP/head-results"
 
-      # Every early shard's verdicts (react-apps-base-early): any shard's head reds may be any early shard's files.
-      - name: Download the early base results
-        continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
-        with:
-          pattern: react-apps-base-early-shard*
-          merge-multiple: true
-          path: ${{ runner.temp }}/base-early
-
-      - name: Download the head bundles from R2
-        if: ${{ needs.react-apps-head-bundles.outputs.web_bundle_transport == 'r2' }}
-        timeout-minutes: 3
-        uses: ./.github/actions/r2-artifact/download
-        with:
-          name: ${{ needs.react-apps-head-bundles.outputs.web_bundle_artifact }}
-          path: ${{ runner.temp }}/ci-web-head-bundles
-
-      - name: Download the head bundles without OIDC
-        if: ${{ needs.react-apps-head-bundles.outputs.web_bundle_transport == 'github' }}
-        timeout-minutes: 3
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: ${{ needs.react-apps-head-bundles.outputs.web_bundle_artifact }}
-          path: ${{ runner.temp }}/ci-web-head-bundles
-
-      - name: Download the base bundles from R2
-        if: ${{ (needs.web-subarea-scope.outputs.base_bundle_same == 'true' && needs.react-apps-head-bundles.outputs.web_bundle_transport || needs.react-apps-base-bundles.outputs.web_bundle_transport) == 'r2' }}
-        timeout-minutes: 3
-        uses: ./.github/actions/r2-artifact/download
-        with:
-          name: ${{ needs.web-subarea-scope.outputs.base_bundle_same == 'true' && needs.react-apps-head-bundles.outputs.web_bundle_artifact || needs.react-apps-base-bundles.outputs.web_bundle_artifact }}
-          path: ${{ runner.temp }}/ci-web-base-bundles
-
-      - name: Download the base bundles without OIDC
-        if: ${{ (needs.web-subarea-scope.outputs.base_bundle_same == 'true' && needs.react-apps-head-bundles.outputs.web_bundle_transport || needs.react-apps-base-bundles.outputs.web_bundle_transport) == 'github' }}
-        timeout-minutes: 3
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: ${{ needs.web-subarea-scope.outputs.base_bundle_same == 'true' && needs.react-apps-head-bundles.outputs.web_bundle_artifact || needs.react-apps-base-bundles.outputs.web_bundle_artifact }}
-          path: ${{ runner.temp }}/ci-web-base-bundles
-
       # A head shard with no red has nothing to replay: the compare below then needs only python, so the
       # bun install, the base bundle build and the browsers are skipped (3 to 11 min a shard, paid by every
       # green head before the verdict). Reds, or results it cannot read, keep the whole replay.
@@ -2763,6 +2722,50 @@ jobs:
           fi
           echo "head shard reds: $reds"
           echo "reds=$reds" >> "${GITHUB_OUTPUT:-/dev/null}"
+
+      # Every early shard's verdicts (react-apps-base-early): any shard's head reds may be any early shard's files.
+      - name: Download the early base results
+        if: ${{ steps.head.outputs.reds != '0' }}
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: react-apps-base-early-shard*
+          merge-multiple: true
+          path: ${{ runner.temp }}/base-early
+
+      - name: Download the head bundles from R2
+        if: ${{ steps.head.outputs.reds != '0' && needs.react-apps-head-bundles.outputs.web_bundle_transport == 'r2' }}
+        timeout-minutes: 3
+        uses: ./.github/actions/r2-artifact/download
+        with:
+          name: ${{ needs.react-apps-head-bundles.outputs.web_bundle_artifact }}
+          path: ${{ runner.temp }}/ci-web-head-bundles
+
+      - name: Download the head bundles without OIDC
+        if: ${{ steps.head.outputs.reds != '0' && needs.react-apps-head-bundles.outputs.web_bundle_transport == 'github' }}
+        timeout-minutes: 3
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ needs.react-apps-head-bundles.outputs.web_bundle_artifact }}
+          path: ${{ runner.temp }}/ci-web-head-bundles
+
+      # Only distinct early bases have a producer. Build base web bundles
+      # already selects the head download when the actual source keys match.
+      - name: Download the base bundles from R2
+        if: ${{ steps.head.outputs.reds != '0' && needs.react-apps-base-bundles.outputs.web_bundle_transport == 'r2' }}
+        timeout-minutes: 3
+        uses: ./.github/actions/r2-artifact/download
+        with:
+          name: ${{ needs.react-apps-base-bundles.outputs.web_bundle_artifact }}
+          path: ${{ runner.temp }}/ci-web-base-bundles
+
+      - name: Download the base bundles without OIDC
+        if: ${{ steps.head.outputs.reds != '0' && needs.react-apps-base-bundles.outputs.web_bundle_transport == 'github' }}
+        timeout-minutes: 3
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ needs.react-apps-base-bundles.outputs.web_bundle_artifact }}
+          path: ${{ runner.temp }}/ci-web-base-bundles
 
       # The base's recent push verdicts (the webviews-test-history artifact its newest push
       # uploaded). A test whose verdict flipped by itself there passed this replay by chance
@@ -2946,7 +2949,7 @@ jobs:
       - name: Build base web bundles
         if: ${{ steps.head.outputs.reds != '0' && steps.history.outputs.replay != '0' }}
         env:
-          BASE_ARTIFACT: ${{ needs.web-subarea-scope.outputs.base_bundle_same == 'true' && needs.react-apps-head-bundles.outputs.web_bundle_key || needs.react-apps-base-bundles.outputs.web_bundle_key }}
+          BASE_ARTIFACT: ${{ needs.react-apps-base-bundles.outputs.web_bundle_key }}
           HEAD_ARTIFACT: ${{ needs.react-apps-head-bundles.outputs.web_bundle_key }}
         run: |
           key="$(python3 scripts/cmux-next/web-bundle-key.py . --source)"
