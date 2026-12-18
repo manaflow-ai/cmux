@@ -199,26 +199,85 @@ describe("trayLinger: a look buys time, and lines leave together", () => {
     stepLinger(linger, { live: [], ended, hold: false, now: 0, ...cfg });
     return linger;
   };
-  /// When `command:c1` (ended at 0) leaves under the app's defaults, with `look` the hover's span.
-  const removedAt = (look?: [number, number]) => {
-    const linger = watched();
+  /// When `key` (ended at 0) leaves under the app's defaults, with `look` the hover's span.
+  const removedAt = (key: string, look?: [number, number]) => {
+    const linger = createLinger();
+    const items = [{ key }];
+    stepLinger(linger, { live: [key], ended: [], hold: false, now: 0 });
+    stepLinger(linger, { live: [], ended: items, hold: false, now: 0 });
     if (look) {
-      stepLinger(linger, { live: [], ended, hold: true, now: look[0] });
-      return stepLinger(linger, { live: [], ended, hold: false, now: look[1] }).next;
+      stepLinger(linger, { live: [], ended: items, hold: true, now: look[0] });
+      return stepLinger(linger, { live: [], ended: items, hold: false, now: look[1] }).next;
     }
-    return stepLinger(linger, { live: [], ended, hold: false, now: 1 }).next;
+    return stepLinger(linger, { live: [], ended: items, hold: false, now: 1 }).next;
   };
 
-  test("the app's grace is longer than the two minutes it was, with a cooldown and a together window", () => {
+  test("finished subagents keep the 3-minute grace with look cooldown and together window", () => {
     expect(trayLinger.TRAY_LINGER_MS).toBe(180_000);
     expect(trayLinger.TRAY_LOOK_COOLDOWN_MS).toBe(30_000);
     expect(trayLinger.TRAY_LEAVE_TOGETHER_MS).toBe(20_000);
     // Never looked at: three minutes after it ended.
-    expect(removedAt()).toBe(180_000);
+    expect(removedAt("agent:a1")).toBe(180_000);
     // A one-second hover at 100 s: the held second does not count.
-    expect(removedAt([100_000, 101_000])).toBe(181_000);
+    expect(removedAt("agent:a1", [100_000, 101_000])).toBe(181_000);
     // A one-second hover at 175 s, just before it was due: it stays the cooldown after the look.
-    expect(removedAt([175_000, 176_000])).toBe(206_000);
+    expect(removedAt("agent:a1", [175_000, 176_000])).toBe(206_000);
+  });
+
+  test("finished background commands dissipate faster (20 s grace, 10 s look cooldown, 5 s batch window)", () => {
+    expect(trayLinger.TRAY_COMMAND_LINGER_MS).toBe(20_000);
+    expect(trayLinger.TRAY_COMMAND_LOOK_COOLDOWN_MS).toBe(10_000);
+    expect(trayLinger.TRAY_COMMAND_LEAVE_TOGETHER_MS).toBe(5_000);
+    // Never looked at: 20 s after it ended.
+    expect(removedAt("command:c1")).toBe(20_000);
+    // A one-second hover at 5 s: the held second does not count.
+    expect(removedAt("command:c1", [5_000, 6_000])).toBe(21_000);
+    // A one-second hover at 18 s, just before it was due: it stays the 10 s command cooldown after the look.
+    expect(removedAt("command:c1", [18_000, 19_000])).toBe(29_000);
+
+    // An expiring command batches another command due within 5 s, leaves a newly finished command and subagent alone.
+    const linger = createLinger();
+    stepLinger(linger, { live: ["command:a", "command:b", "command:c", "agent:s"], ended: [], hold: false, now: 0 });
+    stepLinger(linger, {
+      live: ["command:b", "command:c"],
+      ended: [{ key: "command:a" }, { key: "agent:s" }],
+      hold: false,
+      now: 0,
+    });
+    stepLinger(linger, {
+      live: ["command:c"],
+      ended: [{ key: "command:a" }, { key: "command:b" }, { key: "agent:s" }],
+      hold: false,
+      now: 4_000,
+    });
+    stepLinger(linger, {
+      live: [],
+      ended: [{ key: "command:a" }, { key: "command:b" }, { key: "command:c" }, { key: "agent:s" }],
+      hold: false,
+      now: 18_000,
+    });
+    const at20s = stepLinger(linger, {
+      live: [],
+      ended: [{ key: "command:a" }, { key: "command:b" }, { key: "command:c" }, { key: "agent:s" }],
+      hold: false,
+      now: 20_000,
+    });
+    expect([...at20s.kept.keys()]).toEqual(["command:c", "agent:s"]);
+    expect(at20s.next).toBe(38_000);
+
+    // Opening a chat with a command that ended 30 s ago does not surface it as freshly done.
+    const fresh = createLinger();
+    const opened = stepLinger(fresh, {
+      live: [],
+      ended: [
+        { key: "command:stale", endedAt: 0 },
+        { key: "command:recent", endedAt: 20_000 },
+        { key: "agent:recent", endedAt: 0 },
+      ],
+      hold: false,
+      now: 30_000,
+    });
+    expect([...opened.kept.keys()]).toEqual(["command:recent", "agent:recent"]);
   });
 
   test("a line about to go when a look ends stays the cooldown after it", () => {
