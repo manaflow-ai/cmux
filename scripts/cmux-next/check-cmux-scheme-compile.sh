@@ -160,13 +160,53 @@ build() {
   fi
   [[ -n "$code_sign_entitlements" ]] && xcode_args+=("CODE_SIGN_ENTITLEMENTS=$code_sign_entitlements")
   [[ -n "$auth_callback_scheme" ]] && xcode_args+=("CMUX_AUTH_CALLBACK_SCHEME=$auth_callback_scheme")
+  swift_defines="$swift_import_flags"
+  if [[ "$configuration" == Release ]]; then
+    if [[ -f "$repo_root/scripts/cmux-next/lib/swift-size-opt.sh" ]]; then
+      # shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
+      source "$repo_root/scripts/cmux-next/lib/swift-size-opt.sh"
+      while IFS= read -r setting; do
+        [[ -n "$setting" ]] && xcode_args+=("$setting")
+      done < <(swift_size_opt_xcodebuild_args)
+    fi
+    if [[ -f "$repo_root/scripts/cmux-next/lib/nightly-swift-defines.sh" ]]       && grep -q 'isEnabledForReleaseChecks' "$repo_root/Packages/macOS/CmuxNext/Sources/CmuxNextCompat/Threading/BlockingViolationTable.swift" 2>/dev/null; then
+      # shellcheck source=scripts/cmux-next/lib/nightly-swift-defines.sh
+      source "$repo_root/scripts/cmux-next/lib/nightly-swift-defines.sh"
+      swift_defines="${swift_defines:+$swift_defines }$CMUX_NIGHTLY_NEXT_SWIFT_DEFINES"
+    fi
+  fi
   # shellcheck disable=SC2016 # $(inherited) is an Xcode build setting, not a shell expansion
-  [[ -n "$swift_import_flags" ]] && xcode_args+=("OTHER_SWIFT_FLAGS=\$(inherited) $swift_import_flags")
+  [[ -n "$swift_defines" ]] && xcode_args+=("OTHER_SWIFT_FLAGS=\$(inherited) $swift_defines")
   [[ -n "$swift_compilation_mode" ]] && xcode_args+=("SWIFT_COMPILATION_MODE=$swift_compilation_mode")
   # The Linux whole-app build's REF capture (hybrid_ref_capture.py) reads the frontend lines from the log.
   [[ "${CMUX_NEXT_EMIT_FRONTEND_COMMAND_LINES:-}" == 1 ]] && xcode_args+=(EMIT_FRONTEND_COMMAND_LINES=YES)
   if (( use_cache )); then
     while IFS= read -r setting; do xcode_args+=("$setting"); done < <(cmux_next_cas_settings)
+    # Map repo and DerivedData roots out of compiler cache keys so DEV CAS entries replay
+    # across checkouts, runner slots, VMs, and Nightly/RC/Stable builds.
+    local_prefix_maps=()
+    for pair in "${repo_root%/}=/^repo" "${derived_data%/}=/^dd"; do
+      case "$pair" in
+        *[[:space:]]*) ;;
+        /?*) local_prefix_maps+=("$pair") ;;
+      esac
+    done
+    xcode_args+=(
+      SWIFT_ENABLE_PREFIX_MAPPING=YES
+      CLANG_ENABLE_PREFIX_MAPPING=YES
+      SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES
+      CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES
+      COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+      'SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))'
+      CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO
+      CMUX_CI_SWIFT_BATCH_WHEN_CACHE_NO=YES
+    )
+    if (( ${#local_prefix_maps[@]} > 0 )); then
+      xcode_args+=(
+        "SWIFT_OTHER_PREFIX_MAPPINGS=${local_prefix_maps[*]}"
+        "CLANG_OTHER_PREFIX_MAPPINGS=${local_prefix_maps[*]}"
+      )
+    fi
   fi
   [[ -z "$result_bundle" ]] || xcode_args+=(-resultBundlePath "$result_bundle")
   CMUX_NEXT_SKIP_CEF="$skip_cef" CMUX_SKIP_ZIG_BUILD=1 \

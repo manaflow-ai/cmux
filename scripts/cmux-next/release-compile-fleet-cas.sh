@@ -69,7 +69,7 @@ fallback() {
   exec 9>&-
   [[ -z "${GITHUB_ENV:-}" ]] || echo "CMUX_NEXT_RELEASE_DERIVED_DATA=$fallback_dd" >> "$GITHUB_ENV" || true
   unset CMUX_NEXT_RELEASE_XCODE_SETTINGS
-  exec "$workspace/scripts/cmux-next/check-release-compile.sh" "$fallback_dd"
+  exec "$workspace/scripts/cmux-next/check-release-compile.sh" --nightly "$fallback_dd"
 }
 # write fails instead of falling back: a fill that did not use the cache must not publish a marker.
 refuse_or_fallback() {  # code reason
@@ -150,12 +150,34 @@ elif [[ -d "$derived_data" ]]; then
 fi
 
 if (( use_cache )); then
-  # The local CAS path is part of the keys too, so it is the fleet root's fixed one.
-  CMUX_NEXT_RELEASE_XCODE_SETTINGS="$(printf '%s\n' \
-    COMPILATION_CACHE_ENABLE_CACHING=YES \
-    "COMPILATION_CACHE_CAS_PATH=$fleet_root/cas" \
-    COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES \
-    "$plugin_settings")"
+  # Match fleet-compilation-cache.sh's prefix-mapped per-file cache settings so PR release-compile
+  # and the fleet writer fill the exact same Fleet CAS keyspace as Nightly, RC, Stable, and Golden.
+  prefix_maps=()
+  for pair in "${src%/}=/^repo" "${derived_data%/}=/^dd"; do
+    case "$pair" in
+      *[[:space:]]*) ;;
+      /?*) prefix_maps+=("$pair") ;;
+    esac
+  done
+  cas_lines=(
+    SWIFT_ENABLE_PREFIX_MAPPING=YES
+    CLANG_ENABLE_PREFIX_MAPPING=YES
+    SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES
+    CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES
+    COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+    'SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))'
+    CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO
+    CMUX_CI_SWIFT_BATCH_WHEN_CACHE_NO=YES
+    COMPILATION_CACHE_ENABLE_CACHING=YES
+    "COMPILATION_CACHE_CAS_PATH=$fleet_root/cas"
+  )
+  if (( ${#prefix_maps[@]} > 0 )); then
+    cas_lines+=(
+      "SWIFT_OTHER_PREFIX_MAPPINGS=${prefix_maps[*]}"
+      "CLANG_OTHER_PREFIX_MAPPINGS=${prefix_maps[*]}"
+    )
+  fi
+  CMUX_NEXT_RELEASE_XCODE_SETTINGS="$(printf '%s\n' "${cas_lines[@]}" "$plugin_settings")"
   export CMUX_NEXT_RELEASE_XCODE_SETTINGS
 else
   unset CMUX_NEXT_RELEASE_XCODE_SETTINGS
@@ -173,4 +195,4 @@ else
   note "$mode: building $head in $src into $derived_data (kept, no compile cache)"
 fi
 # The clone's own script, so the build's paths are the canonical ones.
-exec "$src/scripts/cmux-next/check-release-compile.sh" "$derived_data"
+exec "$src/scripts/cmux-next/check-release-compile.sh" --nightly "$derived_data"

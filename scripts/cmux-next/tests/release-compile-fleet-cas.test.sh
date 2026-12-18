@@ -21,7 +21,7 @@ cp "$ROOT/scripts/cmux-next/release-compile-fleet-cas.sh" "$ROOT/scripts/cmux-ne
 cp "$ROOT/scripts/ci/canonical-build-root.sh" "$ROOT/scripts/ci/apfs_clone.py" "$WS/scripts/ci/"
 cat > "$WS/scripts/cmux-next/check-release-compile.sh" <<EOF
 #!/bin/bash
-{ echo "script=\$0"; echo "dd=\$1"; echo "fsmode=\${XCBUILD_FILE_SYSTEM_MODE-}"; echo "settings<<"; printf '%s\n' "\${CMUX_NEXT_RELEASE_XCODE_SETTINGS-UNSET}"; echo ">>"; } > "$TMP/called"
+{ echo "script=\$0"; echo "args=\$*"; dd=""; for a in "\$@"; do dd="\$a"; done; echo "dd=\$dd"; echo "fsmode=\${XCBUILD_FILE_SYSTEM_MODE-}"; echo "settings<<"; printf '%s\n' "\${CMUX_NEXT_RELEASE_XCODE_SETTINGS-UNSET}"; echo ">>"; } > "$TMP/called"
 exit "\${STUB_STATUS:-0}"
 EOF
 chmod +x "$WS/scripts/cmux-next/check-release-compile.sh"
@@ -64,8 +64,14 @@ run read || fail "read exited $?"
 [[ "$(called script)" == "$CROOT/src/scripts/cmux-next/check-release-compile.sh" ]] || fail "read ran $(called script)"
 [[ "$(called dd)" == "$CROOT/DerivedData" ]] || fail "read built into $(called dd)"
 [[ "$(git -C "$CROOT/src" rev-parse HEAD)" == "$HEAD" ]] || fail "the canonical tree is not at HEAD"
+[[ "$(called args)" == "--nightly $CROOT/DerivedData" ]] || fail "read args were $(called args)"
 for want in COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=$FLEET/cas" \
-  COMPILATION_CACHE_ENABLE_PLUGIN=YES "COMPILATION_CACHE_REMOTE_SERVICE_PATH=$FLEET/fleet-cas.sock"; do
+  COMPILATION_CACHE_ENABLE_PLUGIN=YES "COMPILATION_CACHE_REMOTE_SERVICE_PATH=$FLEET/fleet-cas.sock" \
+  SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES \
+  SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+  'SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))' \
+  "SWIFT_OTHER_PREFIX_MAPPINGS=$CROOT/src=/^repo $CROOT/DerivedData=/^dd" \
+  "CLANG_OTHER_PREFIX_MAPPINGS=$CROOT/src=/^repo $CROOT/DerivedData=/^dd"; do
   settings | grep -qxF -- "$want" || fail "read did not pass $want"
 done
 ! settings | grep -qxF COMPILATION_CACHE_CAS_PATH=/helper/cas || fail "read passed the helper's own CAS path"
@@ -152,7 +158,7 @@ crc() {
     DEVELOPER_DIR="$TMP/dev" CMUX_XCODEBUILD_HEARTBEAT_SECONDS=1 "$@" \
     /bin/bash "$ROOT/scripts/cmux-next/check-release-compile.sh" >"$TMP/out" 2>&1
 }
-SET=$'COMPILATION_CACHE_ENABLE_CACHING=YES\nCOMPILATION_CACHE_CAS_PATH=/x/cas'
+SET=$'COMPILATION_CACHE_ENABLE_CACHING=YES\nCOMPILATION_CACHE_CAS_PATH=/x/cas\nSWIFT_OTHER_PREFIX_MAPPINGS=/src=/^repo /dd=/^dd'
 crc CMUX_NEXT_RELEASE_XCODE_SETTINGS="$SET" || fail "check-release-compile with settings exited $?"
 grep -qx COMPILATION_CACHE_ENABLE_CACHING=YES "$TMP/argv.1" && grep -qx COMPILATION_CACHE_CAS_PATH=/x/cas "$TMP/argv.1" \
   || fail "the settings did not reach xcodebuild"
