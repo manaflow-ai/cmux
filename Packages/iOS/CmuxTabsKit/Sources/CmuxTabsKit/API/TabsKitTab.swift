@@ -167,6 +167,18 @@ public struct TabsKitNewTabOption: Identifiable, Hashable, Sendable {
     }
 }
 
+/// A section of a system menu's rows (`TabsKitMenuRows`): the rows between two dividers, under a
+/// header when it has a `title` (what the rows are about: a workspace's name over its actions).
+public struct TabsKitMenuSection {
+    public var title: String?
+    public var items: [TabsKitMenuItem]
+
+    public init(title: String? = nil, _ items: [TabsKitMenuItem]) {
+        self.title = title
+        self.items = items
+    }
+}
+
 /// One row of the page menu.
 public struct TabsKitMenuItem: Identifiable {
     public var id: String
@@ -180,6 +192,11 @@ public struct TabsKitMenuItem: Identifiable {
     /// row's title, as a system menu's submenu opens (`action` does not run). The tab drawer lists
     /// them inline. Empty: a plain row.
     public var children: [[TabsKitMenuItem]]
+    /// What VoiceOver reads for the row when `title` is short for it: a row under a section's
+    /// header that names its subject ("Rename…" under a workspace's name, read "Rename
+    /// Workspace"). Nil: the title. Read by the page menu and by `TabsKitMenuRows`, where the
+    /// system's menu reads a row that opens a submenu by its title all the same.
+    public var accessibilityLabel: String?
 
     public init(id: String? = nil, title: String, systemImage: String, isEnabled: Bool = true, isDestructive: Bool = false,
                 action: @escaping @MainActor () -> Void) {

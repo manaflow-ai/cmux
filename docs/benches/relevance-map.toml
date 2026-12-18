@@ -7037,6 +7037,10 @@ name = "cmux-next-ios:App"
 paths = ["cmux-next-ios/App/**"]
 
 [[unit]]
+name = "cmux-next-ios:AppIcons"
+paths = ["cmux-next-ios/AppIcons/**"]
+
+[[unit]]
 name = "cmux-next-ios:AppStoreReview"
 paths = ["cmux-next-ios/AppStoreReview/**"]
 
