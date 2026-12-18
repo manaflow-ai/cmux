@@ -2507,11 +2507,8 @@ impl Brain {
     }
 }
 
-/// What an ended turn posts to the conversation (and so to every bridge,
-/// iMessage included). A quiet turn posts nothing: one superseded by a
-/// newer message (the next turn answers both) and one the owner stopped
-/// with chief.stop. The owner pressed stop and already knows; a
-/// "(turn stopped)" message only adds noise (Lawrence 2026-10-19).
+/// Home and bridges stay quiet after the owner stops a turn or a newer
+/// message supersedes it. The next turn answers both messages.
 fn ended_turn_text(
     reply: Option<String>,
     error: Option<String>,
@@ -2524,6 +2521,9 @@ fn ended_turn_text(
         (None, Some(error), Some((asked, in_row))) => {
             crate::harness_gate::refused_reply(&error, asked, in_row)
         }
+        (reply, Some(error), _) if error == crate::acpmux::UNCONFIRMED => {
+            reply.map_or_else(|| error.clone(), |text| format!("{text}\n\n{error}"))
+        }
         (Some(reply), Some(error), _) => format!("{reply}\n\n({failed}: {error})"),
         (Some(reply), None, _) => reply,
         (None, Some(error), None) => format!("({failed}: {error})"),
@@ -2532,33 +2532,8 @@ fn ended_turn_text(
 }
 
 #[cfg(test)]
-mod cut_kind_tests {
-    use super::{Cut, cut_kind};
-    use crate::turn::TurnOutcome;
-
-    fn failed(error: &str) -> TurnOutcome {
-        TurnOutcome {
-            error: Some(error.to_owned()),
-            ..TurnOutcome::default()
-        }
-    }
-
-    /// Leo, 2026-11-03: "(turn failed on claude-sr2-pipe: session/new: no
-    /// answer within 200 s)" posted as the Chief's reply.
-    #[test]
-    fn session_new_timeout_runs_again() {
-        let outcome = failed("session/new: no answer within 200 s");
-        assert_eq!(cut_kind(&outcome), Some(Cut::Upstream));
-    }
-
-    #[test]
-    fn a_timeout_after_a_reply_or_elsewhere_still_fails() {
-        let mut replied = failed("session/new: no answer within 200 s");
-        replied.reply = Some("Let me check.".to_owned());
-        assert_eq!(cut_kind(&replied), None);
-        assert_eq!(cut_kind(&failed("session/new: env key refused")), None);
-    }
-}
+#[path = "cut_kind_tests.rs"]
+mod cut_kind_tests;
 
 #[cfg(test)]
 mod ended_turn_text_tests {
