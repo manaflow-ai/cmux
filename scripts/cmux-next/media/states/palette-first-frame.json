@@ -1,0 +1,19 @@
+{
+ "title": "Palette first frame (Lawrence, 2026-11-26: \"on cmd p, the workspace pill takes an additional frame to come in. prob similar with other things like cmd shift A\"): each palette open (Cmd-P, Cmd-Shift-A, Cmd-Shift-P, then Cmd-P over the open Cmd-Shift-P palette) is recorded as a video of the main display (displayRecord, a whole capture mini), so the palette panel is in every frame; the app's own launch recording draws only the main window. The scope pill must be in the first frame the panel is. Record with: cmux-ci capture SHA --state scripts/cmux-next/media/states/palette-first-frame.json --mac --whole-host",
+ "wholeHost": true,
+ "launch_args": ["--skip-onboarding"],
+ "steps": [
+  {"title": "Launch", "wait": 3, "shot": false},
+  {"title": "Motion on, whatever the host's Reduce Motion says", "rpc": {"method": "debug.motion", "params": {"action": "reduce", "value": false}}, "wait": 0.5, "shot": false},
+  {"title": "A fixed window size", "rpc": {"method": "debug.window_frame", "params": {"frame": [160, 85, 1100, 720]}}, "wait": 0.3, "shot": false},
+  {"title": "A second workspace", "cmux": ["workspace", "new", "--name", "Docs"], "wait": 0.6, "shot": false},
+  {"title": "Cmd-P", "rpc": {"method": "debug.key", "params": {"key": "p", "modifiers": ["cmd"]}}, "record": true, "wait": 1.2, "shot": false, "displayRecord": true},
+  {"title": "Close", "rpc": {"method": "debug.key", "params": {"key": "escape", "target": "palette"}}, "wait": 0.7, "shot": false},
+  {"title": "Cmd-Shift-A", "rpc": {"method": "debug.key", "params": {"key": "a", "modifiers": ["cmd", "shift"]}}, "record": true, "wait": 1.2, "shot": false, "displayRecord": true},
+  {"title": "Close", "rpc": {"method": "debug.key", "params": {"key": "escape", "target": "palette"}}, "wait": 0.7, "shot": false},
+  {"title": "Cmd-Shift-P", "rpc": {"method": "debug.key", "params": {"key": "p", "modifiers": ["cmd", "shift"]}}, "record": true, "wait": 1.2, "shot": false, "displayRecord": true},
+  {"title": "Cmd-P over the open palette", "rpc": {"method": "debug.key", "params": {"key": "p", "modifiers": ["cmd"]}}, "record": true, "wait": 1.2, "shot": false, "displayRecord": true},
+  {"title": "Close", "rpc": {"method": "debug.key", "params": {"key": "escape", "target": "palette"}}, "wait": 1.0, "shot": false},
+  {"title": "Settled"}
+ ]
+}
