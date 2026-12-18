@@ -236,6 +236,32 @@ final class FakeOpener: BrowserStreamOpening, @unchecked Sendable {
         #expect(restored.snapshot != nil, "renaming after reset must carry the frozen frame")
     }
 
+    /// A reset can leave only a retained frame. Closing that tab must purge the
+    /// frame even when no live model remains to enter the missing grace period.
+    @Test func retainingTabsDropsAClosedTabFrozenFrameWithoutLiveModels() async throws {
+        let directory = StreamedBrowserDirectory()
+        let mac = FakeOpener()
+        directory.opener = { mac }
+        let page = try #require(directory.model(tab: "s1", url: nil))
+        await show(page, on: mac)
+
+        let units = try DecoderTests.encode(frames: 1, width: 32, height: 32)
+        mac.sink("s1")?.browserFrame(BrowserStreamFrame(stream: 0, frame: 0, keyframe: true,
+                                                         accessUnit: units[0], captureMicros: 0,
+                                                         receivedMicros: 0, ageMicros: nil))
+        await until { page.meter.frames == 1 }
+        page.setVisible(false)
+        page.takeSnapshot()
+        await until { page.snapshot != nil }
+        #expect(page.snapshot != nil, "the tab has a retained frame before it closes")
+
+        directory.reset()
+        directory.retain(tabs: ["s2"])
+
+        let reopened = try #require(directory.model(tab: "s1", url: nil))
+        #expect(reopened.snapshot == nil, "a closed tab must not resurrect its old frozen frame")
+    }
+
     @Test func aPlaceholderTabsPageMovesToTheRealTab() async throws {
         let directory = StreamedBrowserDirectory()
         let first = FakeOpener()
