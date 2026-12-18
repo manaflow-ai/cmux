@@ -270,10 +270,7 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
     static let attachLocalHistory = TerminalSession.restoresLocalHistory
 
     static func event(for step: TerminalStreamPlan.Step) -> TerminalIOEvent {
-        switch step {
-        case .replay, .output, .snapshot: DebugTimings.markLaunch("first_terminal_content")
-        default: break
-        }
+        if step.isContent { DebugTimings.markLaunch("first_terminal_content") }
         return switch step {
         case .grid(let columns, let rows): .resize(cols: columns, rows: rows)
         case .replay(let replay): replayEvent(replay)
@@ -284,6 +281,7 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
         case .sizing(let notice): .sizedFor(notice.map(TerminalSharingMap.sizedFor))
         case .sharing(let state, let participant): .sizeSharing(TerminalSharingMap.sharing(state, participant: participant))
         case .digest(let d): .screenDigest(.init(version: d.version, alternate: d.alternate, columns: d.cols, rows: d.rows, cursorX: d.cursorX, cursorY: d.cursorY, rowHashes: d.rowHashes))
+        case .passwordInput(let active): .passwordInput(active)
         }
     }
 

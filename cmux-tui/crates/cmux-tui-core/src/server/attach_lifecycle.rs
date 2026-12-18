@@ -77,6 +77,12 @@ pub(super) fn spawn_attach_notification_stream_gated(
     spawn_notification_stream(mux, surface_id, writer, lifecycle, outbound_stream, gate, None)
 }
 
+/// The attach line that says whether the terminal's program reads a password (`password-input-v1`):
+/// the app turns on secure keyboard entry while the terminal has focus and shows its lock badge.
+fn password_input_json(surface: SurfaceId, active: bool) -> Value {
+    json!({"event": "password-input", "surface": surface, "active": active})
+}
+
 fn spawn_notification_stream(
     mux: Arc<Mux>,
     surface_id: SurfaceId,
@@ -87,6 +93,9 @@ fn spawn_notification_stream(
     scroll_interval: Option<std::time::Duration>,
 ) -> std::io::Result<()> {
     let events = mux.subscribe_attached_surface(surface_id);
+    // A terminal already at a password prompt says so first (`password-input-v1`); later
+    // changes follow on the bus. Subscribed first, so no change falls between.
+    let password_prompt = mux.password_input_for_attach(surface_id);
     if let Some(gate) = &gate {
         gate.on_visibility_change(events.waker());
     }
@@ -103,6 +112,12 @@ fn spawn_notification_stream(
             // `attach-output-coalesce-v1`: when the last `scroll-changed`
             // went out; a newer one waits for `scroll_interval` after it.
             let mut scroll_sent_at: Option<std::time::Instant> = None;
+            if password_prompt {
+                let value = password_input_json(surface_id, true);
+                if let Err(error) = writer.send_stream_backpressured(&value, &outbound_stream) {
+                    handle_attach_send_error(&lifecycle, &error);
+                }
+            }
             while writer.is_open() && outbound_stream.is_open() && !lifecycle.is_canceled() {
                 let hidden = gate.as_ref().is_some_and(|gate| gate.is_hidden());
                 let now = std::time::Instant::now();
@@ -173,6 +188,9 @@ fn spawn_notification_stream(
                         held_scroll = None;
                         value
                     }
+                    MuxEvent::PasswordInputChanged { surface, active } if surface == surface_id => {
+                        password_input_json(surface, active)
+                    }
                     _ => continue,
                 };
                 if let Err(error) = writer.send_stream_backpressured(&value, &outbound_stream) {
@@ -187,6 +205,10 @@ fn spawn_notification_stream(
         })
         .map(|_| ())
 }
+
+#[cfg(all(test, unix))]
+#[path = "attach_password_input_tests.rs"]
+mod password_input_tests;
 
 pub(super) struct MarkedClientAttach {
     pub(super) lease: Option<String>,

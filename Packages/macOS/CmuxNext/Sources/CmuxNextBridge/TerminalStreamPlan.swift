@@ -43,6 +43,16 @@ public nonisolated enum TerminalStreamPlan {
         case sharing(TerminalSizeState, participant: String?)
         /// The host's idle screen digest, in stream order: the view compares its own screen at this point.
         case digest(TerminalScreenDigest)
+        /// The terminal's program reads a password (echo off), or stopped.
+        case passwordInput(Bool)
+
+        /// Screen content: a replay, a snapshot or output (the launch's first content mark).
+        public var isContent: Bool {
+            switch self {
+            case .replay, .output, .snapshot: true
+            default: false
+            }
+        }
     }
 
     public static func steps(for event: TerminalChannelEvent, cursorDefault: TerminalCursorDefault = .ghostty) -> [Step] {
@@ -56,6 +66,8 @@ public nonisolated enum TerminalStreamPlan {
             []
         case .digest(let digest):
             [.digest(digest)]
+        case .passwordInput(let active):
+            [.passwordInput(active)]
         case .sizeState(let state, let participant):
             [.sizing(state.notice(for: participant)), .sharing(state, participant: participant)]
         case .snapshot(let frame):

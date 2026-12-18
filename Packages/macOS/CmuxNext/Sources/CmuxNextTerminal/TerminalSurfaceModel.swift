@@ -28,6 +28,9 @@ public final class TerminalSurfaceModel {
     public internal(set) var cellPixelSize: CGSize = .zero
     /// First responder in the key window.
     public internal(set) var isFocused = false
+    /// The terminal's program reads a password: its PTY is in canonical mode with echo off (the
+    /// daemon reads it; ``TerminalIOEvent/passwordInput(_:)``).
+    public internal(set) var isPasswordInput = false
     /// True after the terminal's process exited.
     public internal(set) var hasExited = false
     /// The view's link to its terminal (a daemon IO reports it).

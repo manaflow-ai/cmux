@@ -90,6 +90,12 @@ extension TerminalAttachment {
         }
     }
 
+    /// `password-input`: the terminal's program reads a password (`active`), or stopped.
+    private struct PasswordInput: Decodable {
+        var surface: SurfaceID?
+        var active: Bool
+    }
+
     private struct SurfaceScoped: Decodable {
         var surface: SurfaceID?
         var scope: String?
@@ -184,6 +190,10 @@ extension TerminalAttachment {
                 let event = try decoder.decode(SizeStateEvent.self, from: line)
                 guard scoped(event.surface) else { return nil }
                 return DecodedAttachLine(event: .sizeState(event.state, participant: event.selfParticipant))
+            case "password-input":
+                let event = try decoder.decode(PasswordInput.self, from: line)
+                guard scoped(event.surface) else { return nil }
+                return DecodedAttachLine(event: .passwordInput(event.active))
             case "detached":
                 let scope = try decoder.decode(SurfaceScoped.self, from: line)
                 guard scoped(scope.surface) else { return nil }

@@ -235,10 +235,14 @@ mod launch_identity;
 mod ledger_maintenance;
 mod output_cleanup;
 mod park_eligibility;
+mod password_input;
 mod pinned_columns;
 pub(crate) mod program_resume;
 #[cfg(unix)]
 mod project_chats;
+#[cfg(unix)]
+pub(crate) use password_input::read_password_mode;
+pub(crate) use password_input::{PasswordInputRead, PasswordInputWatch};
 mod pty_reclaim;
 mod shell_state_save;
 mod tree_revision;
@@ -959,6 +963,8 @@ pub struct Mux {
     pub(crate) access_requests: crate::access_request_store::AccessRequests,
     /// VM activity facts for `subscribe-activity` (server/activity.rs).
     pub(crate) activity: crate::server::activity::ActivityStream,
+    /// Terminals at a password prompt (`password_input.rs`).
+    pub(crate) password_input: PasswordInputWatch,
     idle_close: Mutex<idle_close::IdleCloseTracker>,
     /// Wakes the idle-close reaper when a policy changes.
     idle_close_waker: Mutex<Option<std::sync::mpsc::Sender<idle_close::ReaperMessage>>>,

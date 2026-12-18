@@ -566,7 +566,7 @@ public final class TerminalSession {
             frameHold.end()
         case .status(let status):
             model.connection = status
-            model.hasExited = status == .exited
+            model.hasExited = status == .exited; passwordInputLinkChanged(status)
             if status == .exited { frameHold.end(); TerminalLaunchErrorMessage.sync(in: self) }
             surfaceView.updateReflowPreview()
             view.showStatus(status)
@@ -577,6 +577,7 @@ public final class TerminalSession {
             view.showSizedFor(sizing.noticed(sizedFor, connected: model.connection == .connected))
         case .sizeSharing(let sharing):
             sizing.shared(sharing, connected: model.connection == .connected)
+        case .passwordInput(let active): setPasswordInput(active)
         }
     }
 

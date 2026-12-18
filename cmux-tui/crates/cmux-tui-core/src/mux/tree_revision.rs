@@ -56,6 +56,7 @@ pub(super) fn changes_tree(event: &MuxEvent) -> bool {
         MuxEvent::ScreenDeviceChanged(_)
         | MuxEvent::SurfaceOutput(_)
         | MuxEvent::ScrollChanged { .. }
+        | MuxEvent::PasswordInputChanged { .. }
         | MuxEvent::SurfaceResizeFailed { .. }
         | MuxEvent::SizeStateChanged { .. }
         | MuxEvent::GraphicsStatus(_)
