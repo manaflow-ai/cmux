@@ -147,7 +147,7 @@ test("cold New Tab ComposerPickers hydrates Ask + High synchronously before daem
         <ComposerPickers
           snapshot={snapshot}
           startsChat
-          cwd="/Users/dev/Projects"
+          folder="/Users/dev/Projects"
           onModel={() => {}}
           onMode={() => {}}
           onEffort={() => {}}

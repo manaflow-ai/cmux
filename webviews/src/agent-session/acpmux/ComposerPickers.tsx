@@ -1893,7 +1893,7 @@ export function ComposerPickers({
   useEffect(() => {
     if (!startsChat || !chipHarness) return;
     if (!bootAccessLabel && !bootEffortLabel) return;
-    const accessKey = `${chipHarness}\u0000${folder ?? ""}`;
+    const accessKey = `${chipHarness}\u0000${folder ?? summary?.cwd ?? ""}`;
     const effortKey = chipPlace === "cloud" ? `cloud:${chipHarness}` : chipHarness;
     writeBootChromeCache({
       ...(bootAccessLabel && bootAccessIcon
@@ -1927,6 +1927,7 @@ export function ComposerPickers({
     startsChat,
     chipHarness,
     folder,
+    summary?.cwd,
     chipPlace,
     bootAccessLabel,
     bootAccessModeId,
