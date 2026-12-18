@@ -103,10 +103,11 @@ struct NewTabImmediateNavigationTests {
         let identity = #"{"app":"cmux-tui","protocol":1,"session":"newtab-immediate-test","generation":"g1"}"#
         store.connectionState = .connected(try JSONDecoder().decode(DaemonIdentity.self, from: Data(identity.utf8)))
         let newTabSurface = SurfaceID(rawValue: 2)
+        var newTabSnap = TabSnapshot(surface: newTabSurface, kind: .conversation, title: "New Tab")
+        newTabSnap.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: "local", session: nil))
         let snapshot = PaneSnapshot(id: PaneID(rawValue: 1), tabs: [
             TabSnapshot(surface: SurfaceID(rawValue: 1), title: "~"),
-            TabSnapshot(surface: newTabSurface, title: "New Tab", kind: .conversation,
-                        agentSession: AgentSessionRef(host: "local", session: nil)),
+            newTabSnap,
         ])
         let screen = ScreenSnapshot(id: ScreenID(rawValue: 1), layout: .leaf(PaneID(rawValue: 1)), panes: [snapshot])
         store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: nil, name: "w1", screens: [screen])]))
