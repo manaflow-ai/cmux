@@ -643,6 +643,34 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_direct_provider_never_sends_summaries_to_the_chat_account() {
+        for harness in ["pi", "opencode"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("engine.json");
+            let mut settings = choice(Some("codex"), Some("chat"));
+            settings.compactor_harness = Some(harness.into());
+            settings.compactor_model = Some("direct:morph-ultra/morph-kimik31".into());
+            crate::engine::save(&path, &settings).unwrap();
+            let follower = FollowingCompactor::from_engine(
+                path,
+                inputs(),
+                Box::new(|r| {
+                    Arc::new(Fake {
+                        name: r.harness.clone(),
+                        seen: Arc::default(),
+                    })
+                }),
+                Arc::new(|_| {}),
+            );
+            let result = follower.call(&request(NodeId::new(0, 1)), &[]);
+            assert!(matches!(result, Err(error) if error.setup));
+            assert_eq!(follower.route().harness, harness);
+            assert_eq!(follower.route().model, settings.compactor_model);
+            assert_eq!(follower.auxiliary_route().harness, "codex");
+        }
+    }
+
+    #[test]
     fn a_memory_pick_does_not_send_attachments_or_reactions_to_the_summary_provider() {
         use crate::brain::ReactionJudge;
         use crate::brain::images::Describe;

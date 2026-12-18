@@ -327,6 +327,11 @@ fn parked_failures_do_not_create_a_worker_for_every_ready_parent() {
         }
     }
     assert!(memory.busy().count() <= 4);
+    let long = log.push(&mut memory, Kind::User, "fresh".repeat(500));
+    let work = memory.pump_limited(&log, 2);
+    assert!(work
+        .iter()
+        .any(|item| matches!(item, Work::Model {node} if node.l == 0 && node.i == long)));
     let short = log.push(&mut memory, Kind::User, "fresh".to_owned());
     let work = memory.pump_limited(&log, 2);
     assert!(work

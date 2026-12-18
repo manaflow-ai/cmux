@@ -179,6 +179,15 @@ fn a_transient_failure_past_its_tries_recovers_when_the_route_answers_again() {
 /// Chief's view showed thousands of "(not summarized yet)" lines (default Chief, Nov 2026).
 #[test]
 fn stuck_merges_never_starve_new_messages_of_model_slots() {
+    check_stuck_merges(None);
+}
+
+#[test]
+fn bounded_stuck_merges_leave_slots_for_new_long_messages() {
+    check_stuck_merges(Some(2));
+}
+
+fn check_stuck_merges(limit: Option<usize>) {
     let dir = tempfile::tempdir().unwrap();
     let model: Arc<dyn CompactModel> = Arc::new(Fake(|r: &CompactRequest, _: &[Followup]| {
         if r.node.l > 0 {
@@ -192,8 +201,10 @@ fn stuck_merges_never_starve_new_messages_of_model_slots() {
     }));
     let clock = Arc::new(ManualClock::new());
     // A budget the messages pass many times over: every pair of leaves wants its merge.
-    let chat = OptChat::open_with(dir.path(), config(2_000).0, model, clock.clone()).unwrap();
-    let jobs = optchat_core::JOBS as u64;
+    let mut config = config(2_000).0;
+    config.compactor_jobs = limit;
+    let chat = OptChat::open_with(dir.path(), config, model, clock.clone()).unwrap();
+    let jobs = limit.unwrap_or(optchat_core::JOBS) as u64;
     let mut next = 0;
     // Enough messages for more stuck merges than there are slots.
     while (chat.status().stuck.len() as u64) < jobs + 4 && next < 8 * jobs {
