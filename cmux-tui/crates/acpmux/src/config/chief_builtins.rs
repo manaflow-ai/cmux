@@ -26,6 +26,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
+pub(crate) mod handoff;
+
 /// The daemon's own environment key that names the Chief home whose codex
 /// homes built-in codex presets use.
 pub const CHIEF_MUX_HOME_ENV: &str = "ACPMUX_CHIEF_MUX_HOME";
@@ -219,12 +222,12 @@ pub fn parse(name: &str) -> Option<Builtin> {
 }
 
 /// Use only our launch configuration or this daemon home's restart binding.
-pub(super) fn chief_home() -> Option<PathBuf> {
+fn chief_home() -> Option<PathBuf> {
     if let Some(value) = std::env::var_os(CHIEF_MUX_HOME_ENV) {
         return value.into_string().ok().map(PathBuf::from).filter(|p| p.is_absolute());
     }
     #[cfg(unix)]
-    return super::chief_handoff::restored();
+    return handoff::restored();
     #[cfg(not(unix))]
     None
 }

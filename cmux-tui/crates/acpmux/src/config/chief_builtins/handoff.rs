@@ -3,7 +3,7 @@
 //! the same lock. The record contains no path or credentials. The replacement
 //! derives the only eligible root from its own layout, then checks the binding.
 //! Other layouts still require their launcher to name the Chief home.
-use super::chief_builtins::CHIEF_MUX_HOME_ENV;
+use super::CHIEF_MUX_HOME_ENV;
 use crate::home_fs;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
@@ -27,7 +27,7 @@ fn candidate(home: &Path, user: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    let root = if home == super::default_home_in(user) {
+    let root = if home == crate::config::default_home_in(user) {
         cmux_agent_pane_policy::build_identity::chief_homes_root(user).join("default")
     } else if home.file_name()? == "acpmux" {
         home.parent()?.to_owned()
@@ -55,7 +55,7 @@ fn binding(home: &Path, socket: &Path, root: &Path) -> Option<blake3::Hash> {
     if !private(&data) || !private(&daemon) {
         return None;
     }
-    super::validate_private_state_ancestors(&optchat).ok()?;
+    crate::config::validate_private_state_ancestors(&optchat).ok()?;
     let mut digest = blake3::Hasher::new();
     for path in [home, socket, root] {
         digest.update(path.as_os_str().as_encoded_bytes()).update(&[0]);
@@ -68,7 +68,7 @@ fn binding(home: &Path, socket: &Path, root: &Path) -> Option<blake3::Hash> {
 
 /// Before releasing daemon.lock, only when hosted agents can survive the stop.
 pub(crate) fn leave(home: &Path, socket: &Path) {
-    let Some(root) = super::chief_builtins::chief_home() else { return };
+    let Some(root) = super::chief_home() else { return };
     let Some(user) = dirs::home_dir() else { return };
     if candidate(home, &user).as_ref() != Some(&root) {
         return;
@@ -109,5 +109,5 @@ fn take(home: &Path, socket: &Path, user: &Path, configured: bool) -> Option<Pat
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
-#[path = "chief_handoff_tests.rs"]
+#[path = "handoff_tests.rs"]
 mod tests;

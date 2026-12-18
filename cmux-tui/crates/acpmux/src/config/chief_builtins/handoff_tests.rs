@@ -52,6 +52,7 @@ fn changed_socket_replaced_directory_and_client_selected_path_never_restore() {
             .unwrap();
         assert_eq!(take(home, socket, user, false), None);
         assert!(candidate(&user.join("other"), user).is_none());
+        assert!(candidate(&user.join("acpmux"), user).is_none());
         assert!(candidate(Path::new("relative/acpmux"), user).is_none());
     });
 }
