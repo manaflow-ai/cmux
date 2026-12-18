@@ -606,14 +606,17 @@ export function useChatFind(rows: readonly AcpmuxRow[], options?: UseChatFindOpt
     const runSlice = () => {
       timer = undefined;
       if (cancelled) return;
+      // timeout: 4ms main-thread slice budget for cancellable idle searchable-text pre-warming
       const deadline = performance.now() + 4;
       while (cursor >= 0) {
         searchableText(snapshot[cursor]!, look, key);
         cursor -= 1;
         if (performance.now() >= deadline) break;
       }
+      // timeout: yield to the event loop between 4ms idle cache-warming slices
       if (!cancelled && cursor >= 0) timer = setTimeout(runSlice, 0);
     };
+    // timeout: start 4ms idle cache-warming slices after the find bar commits
     timer = setTimeout(runSlice, 0);
     return () => {
       cancelled = true;
