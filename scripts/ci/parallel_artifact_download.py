@@ -64,6 +64,31 @@ class TransportError(RuntimeError):
     """The fast path cannot deliver verified bytes; use the canonical download."""
 
 
+class RateLimited(TransportError):
+    """The job token's REST quota is spent; GitHub answers 403 (or 429) until `reset` (epoch seconds).
+
+    Run 47727630581 (sign-live-code-variant, 2026-12-07 03:43Z): the token's core quota read 0 of 5000 until 04:01:55Z,
+    so the artifact metadata call got a 403, the step fell back to actions/download-artifact, and that single stream
+    failed after 5 retries (the stall this helper exists to avoid). A caller with time to spare waits for the reset."""
+
+    def __init__(self, reset):
+        self.reset = reset
+        super().__init__(f"GitHub REST rate limit spent for this job's token until {time.strftime('%H:%M:%SZ', time.gmtime(reset))}")
+
+
+def _rate_limited(error):
+    """The quota reset of a rate-limit refusal, else None (a 403 for any other reason is not waited on)."""
+    if error.code not in (403, 429):
+        return None
+    headers = error.headers or {}
+    if headers.get("x-ratelimit-remaining") != "0":
+        return None
+    try:
+        return int(headers.get("x-ratelimit-reset", ""))
+    except ValueError:
+        return None
+
+
 def _product(kind):
     try:
         return PRODUCTS[kind]
@@ -107,8 +132,15 @@ def _api_request(path, token):
 def artifact_metadata(repository, artifact_id, token=None):
     opener = urllib.request.build_opener(_NoRedirect)
     path = f"repos/{_repository(repository)}/actions/artifacts/{_positive(artifact_id, 'artifact id')}"
-    with opener.open(_api_request(path, _token(token)), timeout=30) as response:
-        raw = response.read(1024 * 1024 + 1)
+    try:
+        with opener.open(_api_request(path, _token(token)), timeout=30) as response:
+            raw = response.read(1024 * 1024 + 1)
+    except urllib.error.HTTPError as error:
+        reset = _rate_limited(error)
+        if reset is not None:
+            error.close()
+            raise RateLimited(reset) from None
+        raise
     if len(raw) > 1024 * 1024:
         raise TransportError("artifact metadata exceeds limit")
     return json.loads(raw)
@@ -123,7 +155,10 @@ def blob_url(repository, artifact_id, token=None):
             raise TransportError("artifact download did not redirect")
     except urllib.error.HTTPError as error:
         location = error.headers.get("Location", "") if error.code in (301, 302, 303, 307, 308) else ""
+        reset = _rate_limited(error)
         error.close()
+        if reset is not None:
+            raise RateLimited(reset) from None
         if not location:
             raise TransportError(f"artifact redirect unavailable (HTTP {error.code})") from None
     parsed = urlsplit(location)
@@ -341,6 +376,29 @@ def restore_aggregate(repository, artifact_id, run_id, expected_digest, destinat
     }
 
 
+def rate_limit_wait_seconds():
+    """ARTIFACT_RATE_LIMIT_WAIT_SECONDS: how long a spent REST quota may be waited out before the canonical download.
+
+    0 (the default) falls back at once, as before; a step sets it when its fallback is known to stall (live-code)
+    and its timeout-minutes leaves room for the wait."""
+    raw = os.environ.get("ARTIFACT_RATE_LIMIT_WAIT_SECONDS", "0")
+    return int(raw) if raw.isdecimal() else 0
+
+
+def restore_with_rate_limit_wait(restore, wait_budget, *, now=time.time, sleep=time.sleep):
+    """restore(), and once more after the quota resets when the reset falls within wait_budget seconds."""
+    try:
+        return restore()
+    except RateLimited as limited:
+        wait = limited.reset - now() + 5
+        if wait_budget <= 0 or wait > wait_budget:
+            raise
+        print(f"::notice::{limited}; waiting {max(0, round(wait))} s for the reset, then retrying the parallel download.",
+              flush=True)
+        sleep(max(0.0, wait))
+        return restore()
+
+
 def main() -> int:
     output_path = os.environ.get("GITHUB_OUTPUT")
 
@@ -355,10 +413,13 @@ def main() -> int:
         kind = os.environ.get("ARTIFACT_PRODUCT_KIND", "app-host")
         _, directory = _product(kind)
         destination = Path(os.environ["RUNNER_TEMP"]) / directory
-        record = restore_aggregate(
-            os.environ.get("GITHUB_REPOSITORY", ""), os.environ.get("ARTIFACT_ID", ""),
-            os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("ARTIFACT_PROVIDER_DIGEST", ""),
-            destination, product_kind=kind,
+        record = restore_with_rate_limit_wait(
+            lambda: restore_aggregate(
+                os.environ.get("GITHUB_REPOSITORY", ""), os.environ.get("ARTIFACT_ID", ""),
+                os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("ARTIFACT_PROVIDER_DIGEST", ""),
+                destination, product_kind=kind,
+            ),
+            rate_limit_wait_seconds(),
         )
     except (TransportError, OSError, ValueError, TypeError, urllib.error.URLError,
             zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError,
