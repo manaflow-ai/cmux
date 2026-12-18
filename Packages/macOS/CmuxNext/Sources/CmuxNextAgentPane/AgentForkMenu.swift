@@ -2,7 +2,8 @@ public import AppKit
 import CmuxNextActions
 
 /// Destination choices are secondary to the one-step Fork action on every surface.
-@MainActor public enum AgentForkMenu {
+@MainActor public struct AgentForkMenu {
+    public init() {}
     public static var title: String {
         ActionCatalog.all.first { $0.id == "palette.forkAgentConversationTo" }?.title ?? ""
     }
