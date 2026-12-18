@@ -68,13 +68,18 @@ pub(super) async fn run(
         // after it, or first by a request for that chat (`hub/log_load.rs`).
         {
             let _adopted = crate::hub::AdoptionReady(&hub.adoption_ready);
-            let _phase = gauges.phase("live chat logs");
-            hub.load_live_logs_async().await;
-            drop(_phase);
+            // Pipeline each hosted chat's log load right before its own adoption
+            // (`hub/hosts/pipeline.rs`), fastest-to-load first, so a giant or stale chat never
+            // holds fast chats behind a global log-load barrier.
             let _phase = gauges.phase("adopt agent hosts");
             hub.adopt_agent_hosts().await;
             // The rows' view of the hosts follows what the pass left (`hub/host_view.rs`).
             hub.hosts_adopted();
+            drop(_phase);
+            // Any hosted chat whose host exited before adoption read `hosts/` is loaded here;
+            // chats already loaded during pipelined adoption are skipped in 0 ms.
+            let _phase = gauges.phase("live chat logs");
+            hub.load_live_logs_async().await;
             drop(_phase);
             let _phase = gauges.phase("settle unadopted");
             hub.settle_unadopted().await;

@@ -12,14 +12,7 @@
 use super::{error_result, ok};
 use serde_json::{Value, json};
 
-#[path = "acpmux_mcp_wrap_up_ask_gate.rs"]
-pub(crate) mod ask_gate;
-
 pub(super) const NAME: &str = "wrap_up";
-/// What every chat with the tool is told: optional capability only, never a workflow mandate.
-pub(super) const STEER: &str = "Optional: use wrap_up only when already genuinely blocked on a \
-user-only decision (ask and actions)—never invent questions, recaps, or permission prompts, and \
-defer to user instructions and native question tools; its recap is one line and is not shown.";
 /// The most answers the box draws.
 const MAX_ACTIONS: usize = 2;
 /// The longest answer a button takes.
@@ -41,7 +34,7 @@ pub(crate) use crate::memory_inbox::{
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "Optional: render a non-blocking choice card under your reply only when already blocked on a user decision. Buttons send the next message or run cmux customize.",
+        "description": "Optional: draw a non-blocking choice card under your reply when blocked on a user decision. Buttons send the next message or run cmux customize.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -153,11 +146,6 @@ pub(super) fn check(args: &Value) -> Result<(Value, Vec<String>), String> {
     let recap = text("recap").ok_or("recap is required: two or three sentences on what changed")?;
     let recap = cut("recap", recap, RECAP_CEILING, &mut notes);
     let ask = text("ask").map(|a| cut("ask", a, MAX_ASK, &mut notes));
-    // A reversible decision handed to the person is the agent's to make (`ask_gate`): refused
-    // before anything is drawn, so the call fails and no box or card shows it.
-    if let Some(why) = ask.as_deref().filter(|_| ask_gate::on()).and_then(ask_gate::refusal) {
-        return Err(why.to_owned());
-    }
     let list = |key: &str, what: &str, notes: &mut Vec<String>| -> Result<Vec<String>, String> {
         let items = |list: &[Value]| -> Vec<String> {
             list.iter()
@@ -297,7 +285,7 @@ pub(super) fn call(args: &Value) -> Value {
             let text = if shown.get("ask").is_some_and(Value::is_string) {
                 "Shown to the person under your answer, with the question. End your turn now; their answer comes as their next message."
             } else {
-                "Recorded. With no question the chat draws nothing, so your answer must hold the recap. End your turn now."
+                "Recorded. With no question the chat draws nothing."
             };
             let text = if notes.is_empty() {
                 text.to_owned()

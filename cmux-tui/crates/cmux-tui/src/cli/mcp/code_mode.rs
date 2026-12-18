@@ -26,9 +26,7 @@ use rquickjs::{CatchResultExt, Context, Function, Object, Persistent, Runtime};
 use serde_json::{Map, Value, json};
 
 pub(super) mod computer_use;
-mod steers;
 mod workflow;
-use steers::*;
 
 pub(super) const DOCS: &str = "cmux_docs";
 pub(super) const EXEC: &str = "cmux_exec";
@@ -104,37 +102,7 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
     if computer_use_only {
         return vec![computer_use::only_descriptor(tools)];
     }
-    // A chat with acpmux's background tasks (acpmux `acpmux_mcp_bg.rs`) is told to use them in
-    // the one description every turn shows: in code mode a server's own instructions reach the
-    // agent only through `cmux.docs`, and a Codex chat has no hook to steer its shell.
-    let bg = if tools.iter().any(|t| t["name"] == BG_START) { BG_STEER } else { "" };
-    let github = if tools.iter().any(|t| t["name"] == GITHUB_STATUS) { GITHUB_STEER } else { "" };
-    let settings =
-        if tools.iter().any(|t| t["name"] == SETTINGS_ASK) { SETTINGS_STEER } else { "" };
-    let wrap_up = if tools.iter().any(|t| t.get("name").and_then(Value::as_str) == Some(WRAP_UP)) {
-        WRAP_UP_STEER
-    } else {
-        ""
-    };
-    let offers = if tools.iter().any(|t| t.get("name").and_then(Value::as_str) == Some(OFFER)) {
-        OFFER_STEER
-    } else {
-        ""
-    };
-    let send = if tools.iter().any(|t| t.get("name").and_then(Value::as_str) == Some(SEND)) {
-        SEND_STEER
-    } else {
-        ""
-    };
-    let subsessions =
-        if tools.iter().any(|t| t.get("name").and_then(Value::as_str) == Some(SUBSESSIONS_START)) {
-            SUBSESSIONS_STEER
-        } else {
-            ""
-        };
     let grouped = families(tools);
-    // A harness that shows one tool must still find computer use in it: a
-    // chat asked to "open Calculator" used osascript (2026-10-27).
     let cu_note = computer_use::exec_note(tools, grouped.contains_key(COMPUTER_USE_FAMILY));
     // Names only, no counts: `cmux_exec` is always loaded, so its description sits in the tools
     // block at the front of the prompt cache, and a count moved with every app action the
@@ -145,77 +113,17 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
         "name": EXEC,
         "title": "Run a cmux script",
         "description": format!(
-            "Run JavaScript that calls cmux tools and return its result. This chat runs in \
-             cmux: a terminal, tab or workspace the person asks for is a cmux one, made here, \
-             not in your own shell, and \"this workspace\" is the cmux workspace this chat is \
-             in (workspace: \"current\"), never the folder.{cu_note} An async \
-             function \
-             body, `await cmux.<tool>({{...}})` per call, `return` a JSON value. Do related \
-             steps in one script: look up, act and check together. No file system, network or \
-             timers; console.log comes back in logs.\n\n\
-             Common tools (no docs search needed):\n\
-             - workspace_list, workspace_get, pane_list {{workspace}}, tab_list {{pane | \
-             workspace}}, terminal_list, terminal_get: ids and names. Lists answer {{items: \
-             [...]}}; a change answers {{value: {{...}}}} with the new ids (value.terminal_id, \
-             value.pane_id, value.tab_id). workspace_list also lists Cloud machines' \
-             workspaces, each with machine_id; {{machine}} picks one machine's.\n\
-             - pane_neighbor_get {{pane: \"current\", direction: \"right\"}} answers {{pane: \
-             {{id, ...}}}} for the pane on the person's right, or {{pane: null}}; \
-             terminal_process_get {{terminal}} names the program running in a terminal.\n\
-             - To run a command for the person: tab_create_terminal {{name}}, with no pane \
-             (pane: \"current\" is this chat's own pane; for a tab beside it, pass its id from pane_get), opens a shell on the person's right (a tab in the column right of this chat, or a new column \
-             when there is none), then terminal_input_write {{terminal: value.terminal_id, \
-             text: \"cmd\\n\"}} runs it there and the tab stays open with its output. Use this \
-             for 'open a terminal', 'run X on my right', 'next to my logs'. With shell (or \
-             argv) the tab runs only that command and closes when it exits.\n\
-             - pane_split {{pane, direction}}: only when the person says \"split\", \"below\" \
-             or \"underneath\" (direction: \"down\"), or wants two terminals \"side by side\". \
-             The split makes the new pane's terminal (value.terminal_id): write into it, do not \
-             add a tab. \"Next to my logs\", \"beside X\" or \"on the right\" means a \
-             new tab in that pane: tab_create_terminal {{pane}}, or no pane for the column \
-             right of this chat (pane: \"current\" is this chat's own pane, not the right).\n\
-             - terminal_input_write {{terminal, text: \"cmd\\n\"}}; terminal_wait {{terminal, \
-             pattern, timeout_ms}} waits for a regex on the screen (never sleep or poll). The \
-             typed command is on the screen too, so match the output line: pattern \
-             \"(?m)^DONE\" for `cmd; echo DONE`. terminal_screen_read and terminal_history_read \
-             {{terminal}} read it (history answers {{text}}, the scrollback's lines); return only the \
-             lines you need: (await cmux.terminal_history_read({{terminal}})).text.split(\"\\n\").\
-             filter((l) => l.includes(\"error\")). Return small results: a list's ids and names, \
-             not every record.\n\
-             - tab_rename {{tab, name}}, tab_close {{tab}}, tab_focus {{tab}}; workspace_rename \
-             {{workspace, name}}; tab_move {{tab, destination_pane}} (or destination_workspace: \
-             its active pane; it goes last); workspace_create {{name}} (it opens with a terminal \
-             pane that a moved tab can go into; initial_content: \"empty\" has no pane); \
-             terminal_input_keys \
-             {{terminal, keys: [\"ctrl+c\"]}} presses keys (enter, escape, up).\n\
-             - Groups: tab_group_create {{tabs: [ids], name}}; workspace_group_create {{name, \
-             reuse: true}} (the space's group of that name, made only when none has it; ask once, \
-             not once per member), then workspace_place {{workspace, group: <its id>}} for each \
-             member.\n\
-             - Open a file, diff or page in cmux (not a terminal): open {{kind: \"file\" | \
-             \"diff\" | \"page\", path | url, where}} in one call; where: right (default), \
-             left, below, above, here, sticky (a docked column; edge), pane {{pane}}, workspace \
-             {{workspace}}. Several opens with where: right share one column. To make an \
-             existing column sticky: column_update {{screen, column, dock: true, edge}} \
-             (column: its column_id in screen_layout_export).\n\
-             - render {{html | path, title?, id?}}: show a self-contained HTML page live as a card \
-             above your answer (pass `path` to a local `.html` file such as a `bun run gallery:card` \
-             bundle to avoid repeating large HTML in context, or inline `html` with --cmux-* theme \
-             vars; add action buttons with <button data-cmux-run='...'> or <button \
-             data-cmux-open='...'> — cmux always confirms natively before running).\n\
-             - workspace_status_set {{workspace, key, text}} (a sidebar status pill); \
-             workspace_status_clear {{workspace, key}} removes it (an empty text leaves an empty \
-             pill); \
-             notification_create {{title, body}}.\n\
-             - A video file (a screen recording, an attached .mp4 or .mov): video_frames {{path, \
-             at: [seconds] | range: {{from, to, count}} | scenes: true, maxSide}} answers its \
-             frames as images you see, with each one's time; video_info {{path}} its length, \
-             size, fps and audio. Use these instead of ffmpeg.\n\n\
-             Anything else: `await cmux.docs(\"words\")` answers {{tools: [{{name, description, \
-             inputSchema}}], more: [names]}}; a tool's exact name finds it first. \
-             app_* tools are the app's menu actions. A failed call throws an Error whose `cmux` \
-             field has the error, its state and its idempotency key; its message names the fix. \
-             A failed script reports the calls that already ran. Families: {families}.{bg}{github}{settings}{wrap_up}{offers}{send}{subsessions}"
+            "Run JavaScript that calls cmux tools and return its result. \
+             This chat runs in cmux (workspace: \"current\" is this chat's cmux workspace; \
+             pane: \"current\" is this chat's pane).{cu_note} \
+             Write an async function body using `await cmux.<tool>({{...}})` and `return` a JSON value. \
+             No file system, network, or timers; `console.log` comes back in `logs`. \
+             cmux's own list tools return `{{items: [...]}}` and mutating tools return `{{value: {{...}}}}`; \
+             folded servers (`acpmux_*`, `cu_*`, `sessions_*`, `subsessions_*`, etc.) return their own shapes. \
+             Discover tools and schemas with `await cmux.docs(\"query\")` (returns `{{tools: [{{name, description, inputSchema}}], more: [names]}}`; exact name matches first). \
+             `app_*` tools invoke app menu actions. \
+             A failed call throws an Error with `error.cmux` (error, state, idempotency_key); a failed script reports calls that already ran. \
+             Families: {families}."
         ),
         "inputSchema": {
             "type": "object",
@@ -583,7 +491,7 @@ fn exec_mode(
                 // (`acpmux_mcp_wrap_up.rs`, RFD 0087). For `render`, keep the arguments so `shown`
                 // can prefer the receipt's persisted `path` after `answer(request)` succeeds.
                 let mut drawn = match &request {
-                    Request::Call { name, arguments } if name.as_str() == WRAP_UP => {
+                    Request::Call { name, arguments } if name.as_str() == "acpmux_wrap_up" => {
                         acpmux::acpmux_mcp::wrap_up_box(&Value::Object(arguments.clone()))
                     }
                     _ => None,
@@ -1357,28 +1265,8 @@ fn from_content(content: &Value, images: &mut Vec<Value>, failed: bool) -> Value
 }
 
 #[cfg(test)]
-#[path = "code_mode_bg_steer_tests.rs"]
-mod bg_steer_tests;
-
-#[cfg(test)]
 #[path = "code_mode_stable_description_tests.rs"]
 mod stable_description_tests;
-
-#[cfg(test)]
-#[path = "code_mode_github_steer_tests.rs"]
-mod github_steer_tests;
-
-#[cfg(test)]
-#[path = "code_mode_send_steer_tests.rs"]
-mod send_steer_tests;
-
-#[cfg(test)]
-#[path = "code_mode_subsessions_steer_tests.rs"]
-mod subsessions_steer_tests;
-
-#[cfg(test)]
-#[path = "code_mode_wrap_up_steer_tests.rs"]
-mod wrap_up_steer_tests;
 
 #[cfg(test)]
 #[path = "code_mode_block_end_tests.rs"]

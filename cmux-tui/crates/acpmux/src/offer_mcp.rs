@@ -26,7 +26,7 @@ pub const MAX_PROMPT_CHARS: usize = 20_000;
 fn tools() -> Value {
     json!([{
         "name": "offer_session",
-        "description": "Optional UI card: propose a separate cmux chat running in parallel. cmux shows the offer as a chip in this chat; if the user accepts, a new agent session starts with your prompt (in a new git worktree when worktree is true) while this chat goes on. Returns at once without blocking. If started, it becomes your sub-session (get_session and wait_for_sessions read it) and its reply comes back as a message when its first turn ends. For multiple follow-ups at turn end, use suggest_tasks.",
+        "description": "Draw a suggested-session chip in this chat for a single follow-up task. Returns immediately; if the user accepts, cmux starts a new agent session with your prompt (in a new git worktree when worktree is true) as your sub-session, and its first-turn reply reports back to this chat. The new chat starts with none of this chat's history.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -41,7 +41,7 @@ fn tools() -> Value {
         }
     }, {
         "name": "suggest_tasks",
-        "description": "Optional UI card: propose follow-up tasks (usually 2 to 5) that the user can launch in separate chats or run here. cmux renders them as one card and returns at once without blocking. Each prompt must carry its own context, since a new chat starts with none of this chat's history. A started task becomes your sub-session and reports back when its first turn ends. For a single mid-turn card, use offer_session.",
+        "description": "Draw a card of multiple follow-up session suggestions in this chat. Returns immediately; the user can start any suggestion as a new chat (each becomes a sub-session whose first-turn reply reports back). Each prompt runs in a new chat with none of this chat's history.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -69,9 +69,9 @@ fn tools() -> Value {
 }
 
 /// What the server tells the agent once, at `initialize` (MCP `instructions`).
-pub const INSTRUCTIONS: &str = "Optional UI helpers for proposing separate chats: offer_session \
-renders a non-blocking card for one task, and suggest_tasks renders optional follow-up cards at \
-turn end.";
+pub const INSTRUCTIONS: &str = "offer_session draws a single suggested-session chip in this chat; \
+suggest_tasks draws a card of multiple follow-up session suggestions. Both return immediately; \
+each prompt runs in a new chat with no prior history.";
 
 /// The server for the session in its env, its calls on `daemon`'s connection
 /// (`tools_mcp.rs`: one process serves it with acpmux's other servers).

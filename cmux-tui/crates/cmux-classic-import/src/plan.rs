@@ -47,6 +47,9 @@ pub enum SkipReason {
     /// ([`Ledger::declined_at`]). No longer decided: the launch imports
     /// without asking, past a recorded No. Kept so older replies still decode.
     Declined,
+    /// The one migration from classic finished: the launch never imports from classic by itself again (Austin
+    /// 2026-12-17: "only autoresume from cmux classic once"). Import from cmux Classic still brings a later save.
+    AlreadyMigrated,
 }
 
 /// Whether an automatic run starts at launch.
@@ -95,7 +98,17 @@ pub fn decision(load: &Load, source: Option<&Source>, classic_running: bool) -> 
     if ledger.source.as_ref().is_some_and(|last| last.is_same_save(source)) {
         return Decision::Skip(SkipReason::Unchanged);
     }
-    if classic_running { Decision::Skip(SkipReason::ClassicRunning) } else { Decision::Merge }
+    if classic_running {
+        return Decision::Skip(SkipReason::ClassicRunning);
+    }
+    // One migration per install: once a run finished, a later classic save (classic used beside cmux NEXT, or a
+    // downgrade and a new update) waits for Import from cmux Classic.
+    if ledger.declined_at.is_none()
+        && (ledger.observed_classic_files.is_some() || ledger.source.is_some())
+    {
+        return Decision::Skip(SkipReason::AlreadyMigrated);
+    }
+    Decision::Merge
 }
 
 /// One classic window's workspaces that come over in this run, in sidebar order, plus its Dock.

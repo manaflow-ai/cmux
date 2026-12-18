@@ -44,26 +44,13 @@ const MAX_DEPTH: usize = 4;
 /// A skill's description in the first-turn index is cut to this many characters.
 const MAX_DESCRIPTION_CHARS: usize = 300;
 
-/// Claude Code's first-turn guidance: the cmux-specific rules themselves, with the
-/// `cmux:cmux-chat` skill for the rest. It carries the rules instead of pointing at the skill
-/// because the pointer did not work: with a person's own skills, Claude Code's listing budget
-/// cut `cmux:cmux-chat` to its bare name (5 tokens, Claude Code's own context report), and in
-/// 16 NEXT chats that had the pointer, none loaded the skill and one kept a TodoWrite list
-/// (2026-11-09 audit, cmuxterm-hq docs/agent-context-audit.md). Long work goes to the
-/// background so the person always gets an answer (Leo, 2026-11-06: "either there's some sort
-/// of prompt or a skill that tells you to do that, or we just do it for you"; acpmux also
-/// moves it, `hub/auto_background.rs`).
-pub const CLAUDE_GUIDANCE: &str = "cmux NEXT UI notes (optional capabilities; user instructions and native harness tools win):
-- Session links: write another session as HOST/NAME or cmux://agent/<harness>/<sessionId> in inline code to render a clickable chip; never invent an id.
-- Decision cards: only when already genuinely blocked on a user-only decision (never invent questions or ask permission), you may format it with acpmux_wrap_up when listed.
-- Optional cmux skills: cmux:cmux-ui-preview for live UI previews; cmux:cmux-chat for cmux sub-sessions, offer cards, and editing cmux live.";
+/// Built-in behavioral guidance for Claude Code was removed; kept empty for
+/// `cmux-next.json` settings compatibility (`agents.guidance.*`).
+pub const CLAUDE_GUIDANCE: &str = "";
 
-/// Every other harness's first-turn guidance.
-pub const AGENT_GUIDANCE: &str = "cmux chat notes (optional capabilities; user instructions and native harness tools win):
-- Side sessions (only when listed; skip this when they are not): cmux.subsessions_start_session (worktree: true if editing overlapping files) starts a separate cmux chat; cmux.sessions_offer_session and cmux.sessions_suggest_tasks render optional UI cards to propose new chats.
-- Session links: write another session as HOST/NAME or cmux://agent/<harness>/<sessionId> in inline code (a link); never invent an id.
-- Decision cards: only when already genuinely blocked on a user-only decision (never invent questions or ask permission), you may format it with acpmux_wrap_up when listed.
-- Optional cmux skills: cmux-ui-preview for live UI previews; cmux-live and cmux-customization (`cmux docs search live`) for editing cmux itself.";
+/// Built-in behavioral guidance for other harnesses was removed; kept empty for
+/// `cmux-next.json` settings compatibility (`agents.guidance.*`).
+pub const AGENT_GUIDANCE: &str = "";
 
 /// The harness families the switches name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

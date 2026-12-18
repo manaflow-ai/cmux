@@ -408,15 +408,16 @@ async fn mcp_instructions(server: &str, session_env: &str) -> String {
     reply["result"]["instructions"].as_str().unwrap_or_default().to_owned()
 }
 
-/// The session servers tell the agent when to start a session and when to
-/// suggest one, and point at the cmux tools for reaching the user.
+/// The session servers describe their tool mechanics neutrally (without behavioral
+/// directives on when to start vs. offer a session) and point at the cmux UI tools.
 #[cfg(unix)]
 #[tokio::test]
 async fn the_session_servers_say_when_to_start_and_when_to_suggest() {
     let sub = mcp_instructions("subsession-mcp", acpmux::subsession_mcp::SESSION_ENV).await;
-    assert!(sub.contains("start_session starts a child cmux agent session"), "{sub}");
-    assert!(!sub.contains("only when the user asked"), "{sub}");
-    assert!(!sub.contains("otherwise offer"), "{sub}");
+    assert!(sub.contains("start_session launches a child agent session"), "{sub}");
+    for removed in ["start_session only when the user asked", "otherwise offer"] {
+        assert!(!sub.contains(removed), "{removed} leaked into subsession instructions: {sub}");
+    }
     for tool in [
         "workspace_open_url",
         "notification_create",
@@ -428,6 +429,7 @@ async fn the_session_servers_say_when_to_start_and_when_to_suggest() {
     }
     let offers = mcp_instructions("offer-mcp", acpmux::offer_mcp::SESSION_ENV).await;
     assert!(offers.contains("offer_session") && offers.contains("suggest_tasks"), "{offers}");
-    assert!(!offers.contains("instead of doing it inline"), "{offers}");
-    assert!(!offers.contains("only when the user asked"), "{offers}");
+    for removed in ["instead of doing it inline", "only when the user asked"] {
+        assert!(!offers.contains(removed), "{removed} leaked into offer instructions: {offers}");
+    }
 }
