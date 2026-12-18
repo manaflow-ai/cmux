@@ -170,6 +170,9 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
     let cloud = ids(Place::Cloud, &[crate::acpmux_mcp_names::SERVER_NAME]);
     assert!(!cloud.contains(&"computer-use"), "{cloud:?}");
     assert!(cloud.contains(&"ask") && cloud.contains(&"background"), "{cloud:?}");
+    let ask_cap = CAPABILITIES.iter().find(|c| c.id == "ask").unwrap();
+    assert!(!ask_cap.line.contains("instead of stopping"), "{}", ask_cap.line);
+    assert!(ask_cap.line.contains("do not invent questions"), "{}", ask_cap.line);
     assert!(cloud.contains(&"helpers") && cloud.contains(&"machines"), "{cloud:?}");
     let local_card = render(&facts(Place::Local), &enabled(Place::Local, &[]), &no_forks());
     assert!(local_card.contains("on the person's own computer"), "{local_card}");
