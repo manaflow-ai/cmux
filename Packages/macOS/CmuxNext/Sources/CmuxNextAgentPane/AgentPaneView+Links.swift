@@ -1,5 +1,5 @@
-import AppKit
-import CmuxNextCore
+import CmuxNextSettings
+import Foundation
 
 /// Builds the JS snippet that delivers a turn reveal when the page has no host-event stream yet.
 nonisolated enum AgentPaneRevealPayload {
