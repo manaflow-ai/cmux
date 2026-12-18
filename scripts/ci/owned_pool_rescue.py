@@ -5151,6 +5151,13 @@ def open_head_guard(api: GitHub, target: Target, sleep: Callable[[float], None],
         jobs = read(lambda: api.jobs(target.run_id, target.attempt), sleep, log)
         if len(jobs) >= MAX_JOB_PAGES * 100:
             raise OpenHeadStarted(f"the run lists {len(jobs)} jobs, maybe more, so none can be shown unstarted")
+        # failover_loses exempts the placement itself. Its successful result must still
+        # be present in this attempt before we cancel and request that specific job.
+        if plan is not None:
+            current = [job for job in jobs if job.get("id") == plan.job_id]
+            if (len(current) != 1 or current[0].get("status") != "completed"
+                    or current[0].get("conclusion") != "success"):
+                raise OpenHeadStarted(f"placement job {plan.job_id} is missing or no longer successful")
         taken = sorted(str(job.get("name") or job.get("id")) for job in jobs if failover_loses(job, plan))
         if taken:
             raise OpenHeadStarted(f"{', '.join(taken)} started before the cancel")

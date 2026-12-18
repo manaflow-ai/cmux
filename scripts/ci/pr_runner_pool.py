@@ -371,6 +371,7 @@ VERSION_FREE_LABEL = re.compile(
 # pools: slots() leaves them out, and capability_slots() reads their count
 # (machines, one simulator job each) from CI_OWNED_POOL_SLOTS.
 CAPABILITY_LABELS = ("glaeda-ios-sim",)
+PLAIN_SIM_CAPABILITY = "mac-ios-sim"
 # glaeda's sim-first runner (teamleaderleo/glaeda#1983): one per simulator
 # mini, labelled `glaeda-sim-xcode-<version>` (its Xcode, as the pool label
 # names it) without the pool label or `glaeda-ios-sim`. glaeda keeps it online
@@ -622,7 +623,7 @@ def plain_form(label: str) -> str:
 
 def version_free(label: str) -> bool:
     """One of glaeda's version-free owned Mac labels (VERSION_FREE_LABEL): owned machines, but no pool of this picker."""
-    return bool(VERSION_FREE_LABEL.fullmatch(label or ""))
+    return label in PLAIN_POOLS or bool(VERSION_FREE_LABEL.fullmatch(label or ""))
 
 
 def version_free_class(label: str) -> str:
@@ -1172,6 +1173,10 @@ def capability_slots(raw: str | None) -> dict[str, int]:
         return {}
     if not isinstance(data, Mapping):
         return {}
+    # The iOS picker and janitor share the old accounting key. Prefer the
+    # plain count, even if invalid, so a stale alias cannot restore capacity.
+    if PLAIN_SIM_CAPABILITY in data:
+        data = {**data, SIM_FIRST_CAPABILITY: data[PLAIN_SIM_CAPABILITY]}
     return {str(label): count for label, count in data.items()
             if str(label) in CAPABILITY_LABELS and isinstance(count, int) and not isinstance(count, bool) and count > 0}
 
@@ -1220,9 +1225,9 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
             # Side runners are a pool's machines less its root runners (side_runner()), so a count is a mistake.
             problems.append(f"{SLOTS_VARIABLE} entry {label!r} names side runners, which are counted "
                             "as the pool's machines less its root runners")
-        elif label in CAPABILITY_LABELS:
+        elif label in CAPABILITY_LABELS or label == PLAIN_SIM_CAPABILITY:
             continue
-        elif version_free_class(label):
+        elif version_free_class(label) or label in PLAIN_POOLS:
             # A version-free label's runners (mac-std: every std root, side and pool runner): counted as given. It
             # names no Xcode, so it is never one of the pin's pools (owned_pools()) and takes no part in the pin
             # check below; pool() reads it as that label's capacity.
@@ -1241,6 +1246,13 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
             problems.append(f"{SLOTS_VARIABLE} entry {label!r} is not an owned pool label "
                             "(glaeda-[root-|gui-]<class>-xcode-<version>), class (std, light, xl, root-std, gui-std, ...) "
                             "or version-free label (mac-std, mac-light, mac-gui, mac-gateway)")
+    # A plain root is a subset of the same machines, just like a versioned root.
+    for label in list(free):
+        if label.startswith("mac-root-"):
+            parent = "mac-light" if label == "mac-root-light" else "mac-std"
+            if free[label] > free.get(parent, 0):
+                problems.append(f"{SLOTS_VARIABLE} gives {label} more root runners than {parent} machines")
+                del free[label]
     # A full label is more specific than its class, so it wins.
     counted = {**by_class, **counted}
     for label, count in list(counted.items()):
