@@ -86,7 +86,6 @@ fn classic_settings_come_over_on_the_update() {
         ("notifications.attention.flashOnTyping", json!(false)),
         ("workspaces.newPlacement", json!("bottom")),
         ("layout.splitSizing", json!("even")),
-        ("window.titlebar", json!("standard")),
         ("navigation.history.scope", json!("everything")),
         ("notifications.desktop", json!("whenInactive")),
         ("diff.layout", json!("split")),
@@ -402,7 +401,8 @@ fn classic_settings_window_choices_come_over() {
         assert_eq!(at(&root, path), Some(&value), "{path}");
     }
     assert_eq!(at(&root, "sidebar.workspaceRow.working"), Some(&json!(false)));
-    // Next's defaults are not written: the titlebar is minimal already.
+    // Classic's titlebar preference is intentionally not carried. cmux v2 keeps
+    // its own default for every upgrade.
     assert_eq!(at(&root, "window.titlebar"), None);
     // Consent is never carried: telemetry stays off until the person turns it on here.
     assert_eq!(at(&root, "app.sendAnonymousTelemetry"), None);
@@ -421,6 +421,7 @@ fn classic_settings_window_choices_come_over() {
         "preferredEditorCommand",
         "workspaceAutoNamingEnabled",
         "agentAutoResumeEnabled",
+        "workspacePresentationMode",
     ];
     // Every key the table reads is one the app is told to read.
     let keys = preference_keys();

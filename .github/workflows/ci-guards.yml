@@ -2469,6 +2469,7 @@ jobs:
           python3 tests/test_base_coalesce_failed_lookup.py
           python3 tests/test_base_coalesce_until_done.py
           python3 tests/test_ci_acpmux_test_targets.py
+          python3 tests/test_swift_test_workspace.py
           python3 tests/test_ci_alarm_reaps_its_group.py
           python3 tests/test_ci_attest_store_reserve.py
           python3 tests/test_ci_base_verdict_cadence.py

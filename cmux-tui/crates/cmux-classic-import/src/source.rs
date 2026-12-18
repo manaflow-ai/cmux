@@ -246,11 +246,12 @@ impl Finder {
 /// (`pid=<n>`), when it launches and removes it at the end of a clean quit. No
 /// sentinel means classic quit: the update relaunch starts cmux NEXT seconds
 /// after classic's quit save, and that save migrates. A sentinel whose pid is
-/// alive is a classic that runs, however long ago it last saved: it saves only
-/// when its session changes, so an idle classic can go minutes without one. A
-/// sentinel without a live pid counts only with a save newer than
-/// [`RunningProbe::QUIET_SECONDS`]; an older one is a classic that crashed. No
-/// process scan.
+/// alive (and started before the sentinel was written) is a classic that runs,
+/// however long ago it last saved: it saves only when its session changes, so an
+/// idle classic can go minutes without one. A pid that is gone, or now names a
+/// process started later, is a classic that crashed. A sentinel without a pid
+/// counts only with a save newer than [`RunningProbe::QUIET_SECONDS`]. No process
+/// scan.
 #[derive(Debug, Clone)]
 pub struct RunningProbe {
     /// Classic's state folder, holding `lifecycle/`.
@@ -284,12 +285,46 @@ impl RunningProbe {
 
     /// Whether the classic that wrote `source` is running at `now` (seconds
     /// since 1970), by its launch sentinel: its pid alive, or a recent save.
+    ///
+    /// A sentinel that names a pid is decided by that pid alone: classic runs only while a process of this user
+    /// with that pid started before the sentinel was written. A crash or a kill during an update leaves the
+    /// sentinel, and its pid can later name an unrelated process (or this app after the update relaunch): taking
+    /// that for classic skipped the migration with "quit classic" on every launch while that process lived.
     pub fn is_running(&self, source: &Source, now: f64) -> bool {
-        let Ok(sentinel) = std::fs::read_to_string(self.sentinel(&source.bundle_id)) else {
+        let path = self.sentinel(&source.bundle_id);
+        let Ok(sentinel) = std::fs::read_to_string(&path) else {
             return false;
         };
-        Self::sentinel_pid(&sentinel).is_some_and(Self::is_alive)
-            || now - source.modified_at < Self::QUIET_SECONDS
+        match Self::sentinel_pid(&sentinel) {
+            Some(pid) => {
+                let written = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok();
+                Self::is_alive(pid) && written.is_some_and(|written| Self::started_by(pid, written))
+            }
+            None => now - source.modified_at < Self::QUIET_SECONDS,
+        }
+    }
+
+    /// Whether `pid` started no later than `written` (with a little clock slack): a process started after the
+    /// sentinel was written is not the classic that wrote it.
+    #[cfg(target_os = "macos")]
+    fn started_by(pid: u32, written: SystemTime) -> bool {
+        let Ok(pid) = libc::c_int::try_from(pid) else { return false };
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: `info` is a zeroed proc_bsdinfo of `size` bytes, as PROC_PIDTBSDINFO fills.
+        let filled = unsafe {
+            libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
+        };
+        if filled != size {
+            return false;
+        }
+        let started = UNIX_EPOCH + std::time::Duration::from_secs(info.pbi_start_tvsec);
+        started <= written + std::time::Duration::from_secs(2)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn started_by(_pid: u32, _written: SystemTime) -> bool {
+        true
     }
 
     /// The `pid=<n>` line of a sentinel.
@@ -300,13 +335,13 @@ impl RunningProbe {
             .filter(|pid| *pid > 1)
     }
 
-    /// Whether `pid` names a live process: `kill(pid, 0)` succeeds or is refused.
+    /// Whether `pid` names a live process of this user: `kill(pid, 0)` succeeds. Another user's process
+    /// (refused with EPERM) is never this user's classic.
     #[cfg(unix)]
     fn is_alive(pid: u32) -> bool {
         let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
         // SAFETY: signal 0 performs only the existence and permission check.
-        let signalled = unsafe { libc::kill(pid, 0) == 0 };
-        signalled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        unsafe { libc::kill(pid, 0) == 0 }
     }
 
     #[cfg(not(unix))]

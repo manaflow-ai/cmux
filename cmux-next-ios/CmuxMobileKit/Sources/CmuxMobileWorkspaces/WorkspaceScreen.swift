@@ -80,8 +80,6 @@ public struct WorkspaceScreen: View {
     @State private var holder = SourceHolder()
     private let makeSource: @MainActor () -> WorkspaceTabsSource
     @State private var showsGrid: Bool
-    /// The host bar's grid More asked for Close All Tabs (`TabsView`'s isRequestingCloseAll).
-    @State private var requestsCloseAll = false
     @State private var renameText = ""
     @State private var renameID: String?
     @State private var renamePlaceholder = "Name"
@@ -128,11 +126,14 @@ public struct WorkspaceScreen: View {
 
     @Environment(\.colorScheme) private var appearance
 
-    // On iPadOS 26 the navigation bar changes its symbols, but keeps the window's
-    // glass. Put both controls beside the strip when the page needs different glass.
+    // On iOS 26 the navigation bar keeps the window's glass whatever appearance it is given (on
+    // iPhone its symbols too): a dark terminal theme in light mode drew pale Back and Tabs beside
+    // the strip's dark capsule. Put both controls beside the strip when the page needs different
+    // glass, on iPhone as in the iPad split (whose placement the strip's pair was measured for).
+    // iOS 27's bar takes the page's appearance (`HostNavigationBarAlpha`).
     private var stripOwnsButtons: Bool {
         if #available(iOS 27.0, *) { return false }
-        guard UIDevice.current.userInterfaceIdiom == .pad, splitDetail != nil, horizontalTabs, !showsGrid,
+        guard hostBar, UIDevice.current.userInterfaceIdiom != .pad || splitDetail != nil, horizontalTabs, !showsGrid,
               let id = source.activeTabID,
               let tab = source.tabs.first(where: { $0.id == id }),
               let scheme = tab.toolbarColorScheme(in: appearance) else { return false }
@@ -149,12 +150,12 @@ public struct WorkspaceScreen: View {
             theme.metrics.exitSymbol = WorkspaceSplitDetail.toggleSymbol
             theme.metrics.exitLabel = splitDetail.toggleLabel
             theme.metrics.exitHint = ""
-            if stripOwnsButtons {
-                theme.metrics.stripButtonIDs = (exit: "workspace.sidebarToggle", tabs: "workspace.tabs")
-            }
             // The list, on its own opaque ground, covers the page's leading inset while it shows:
             // the zoom and the dock's landing run from the page past it.
             theme.metrics.leadingInsetCovered = splitDetail.listShown.wrappedValue
+        }
+        if stripOwnsButtons {
+            theme.metrics.stripButtonIDs = (exit: splitDetail == nil ? "workspace.back" : "workspace.sidebarToggle", tabs: "workspace.tabs")
         }
         // A swipe on the page pages between tabs, never from the back swipe's strip (`WorkspaceBackSwipe`).
         theme.metrics.pageSwipeEdge = EdgeBackSwipe.stripWidth
@@ -210,7 +211,7 @@ public struct WorkspaceScreen: View {
             .background(theme.colors.bg.color.ignoresSafeArea())
             .navigationBarOwned(hostBar ? .visible : .hidden)
             .modifier(WorkspaceHostBar(source: source, shown: hostBar, splitDetail: splitDetail,
-                                       stripOwnsButtons: stripOwnsButtons, showsGrid: $showsGrid, requestsCloseAll: $requestsCloseAll))
+                                       stripOwnsButtons: stripOwnsButtons, showsGrid: $showsGrid))
             // The back swipe: from the leading edge only, ahead of the page's own drags there.
             .background(WorkspaceBackSwipe())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
@@ -330,13 +331,14 @@ public struct WorkspaceScreen: View {
     /// bar's morph into Back and Tabs, which this screen's own modifiers keep making.
     @ViewBuilder private var tabs: some View {
         let kitTheme = tabsTheme
+        let overviewRequest = Binding(get: { source.overviewRequest }, set: { source.overviewRequest = $0 })
         if splitDetail == nil {
             PageAfterPushFrame {
-                TabsView(source: source, isShowingOverview: $showsGrid, isRequestingCloseAll: $requestsCloseAll)
+                TabsView(source: source, isShowingOverview: $showsGrid, overviewRequest: overviewRequest)
                     .tabsKitTheme(kitTheme)
             }
         } else {
-            TabsView(source: source, isShowingOverview: $showsGrid, isRequestingCloseAll: $requestsCloseAll)
+            TabsView(source: source, isShowingOverview: $showsGrid, overviewRequest: overviewRequest)
                 .tabsKitTheme(kitTheme)
         }
     }
@@ -490,7 +492,6 @@ struct WorkspaceHostBar: ViewModifier {
     var splitDetail: WorkspaceSplitDetail? = nil
     var stripOwnsButtons = false
     @Binding var showsGrid: Bool
-    @Binding var requestsCloseAll: Bool
 
     /// Select Tabs supplies its own controls and selection count across the row, on every device:
     /// the bar cannot lay its title out round controls it does not draw, so a title left in the
@@ -511,7 +512,7 @@ struct WorkspaceHostBar: ViewModifier {
                 // The strip, and the grid's More, sit in the bar's row: the bar keeps only its own
                 // controls' touches while this page is on top (`NavigationBarPassThrough`).
                 .background(NavigationBarPassThroughMarker())
-                .navigationBarBackButtonHidden(showsGrid && source.isSelectingTabs)
+                .navigationBarBackButtonHidden((showsGrid && source.isSelectingTabs) || stripOwnsButtons)
                 .toolbar {
                     // The split's detail is its stack's root, so it has no Back: the list's toggle
                     // takes Back's place, on the page and in the grid, as Safari's sidebar button does.
@@ -537,9 +538,9 @@ struct WorkspaceHostBar: ViewModifier {
                         // 2026-12-08). Select Tabs draws its own Close | More and Done.
                         ToolbarItem(placement: .topBarTrailing) {
                             Menu {
-                                Button("Close All Tabs", systemImage: "xmark", role: .destructive) { requestsCloseAll = true }
-                                // The workspace's own actions (Rename, Pin, its group,
-                                // Duplicate, Close Workspace), under the rows about every tab.
+                                // Every action on the workspace as a whole (`WorkspaceGridMenu`):
+                                // New Tab, Select Tabs, its own rows, Close All Tabs and Close
+                                // Workspace.
                                 WorkspaceGridMenuRows(source: source)
                             } label: {
                                 Label("More", systemImage: "ellipsis")
@@ -682,9 +683,9 @@ struct WorkspaceGridHeader: View {
     }
 }
 
-/// The workspace's own rows of the grid's More, read from the source in a view of their own: the
-/// bar's items (rebuilt with the screen) only name this view, and what the rows read (the pin, the
-/// Mac's groups, its link) re-runs these rows alone.
+/// The grid's More's rows, read from the source in a view of their own: the bar's items (rebuilt
+/// with the screen) only name this view, and what the rows read (the pin, the Mac's groups, its
+/// link, the tab count) re-runs these rows alone.
 private struct WorkspaceGridMenuRows: View {
     let source: WorkspaceTabsSource
 

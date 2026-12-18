@@ -495,6 +495,129 @@ await requireBrowserLane("editor-page.test.ts", async () => {
         }
       }
 
+      test("sticky scroll stays transparent over the backdrop while clipping scrolled Rust code underneath", async () => {
+        await fresh();
+        const rustLines = [
+          "use std::collections::HashMap;",
+          "",
+          "pub struct CodeModeSession {",
+          "    pending: HashMap<String, String>,",
+          "}",
+          "",
+          "impl CodeModeSession {",
+          "    pub async fn handle_tool_dispatch(&mut self, call_id: &str, payload: &str) -> Result<bool, String> {",
+          "        let mut answered = false;",
+          "        match payload.trim() {",
+          "            body if !body.is_empty() => {",
+          "                if let Some(name) = self.pending.get(call_id).cloned() {",
+        ];
+        for (let i = 1; i <= 80; i += 1) {
+          rustLines.push(
+            `                    let line_value_${i} = format!("dispatching {name} step ${i} payload={body}");`,
+          );
+          rustLines.push(`                    if line_value_${i}.len() > ${i} { answered = true; }`);
+        }
+        rustLines.push(
+          "                }",
+          "            }",
+          "            _ => {}",
+          "        }",
+          "        Ok(answered)",
+          "    }",
+          "}",
+        );
+        const target = file("code_mode.rs", `${rustLines.join("\n")}\n`);
+        await openEditor(page, target, { highlighted: true });
+        await page.evaluate(async () => {
+          const root = document.documentElement;
+          root.style.colorScheme = "dark";
+          root.style.setProperty("--cmux-surface-background", "transparent");
+          root.style.setProperty("--cmux-surface-solid", "rgb(24, 26, 32)");
+          root.style.setProperty("--cmux-text", "rgb(230, 233, 240)");
+          root.style.setProperty("--page-separator", "rgba(255, 255, 255, 0.14)");
+          // Vibrant wallpaper-like backdrop so seamless transparency behind sticky scroll is visible.
+          root.style.background =
+            "radial-gradient(circle at 22% 14%, rgba(124, 77, 255, 0.34), transparent 46%), radial-gradient(circle at 78% 20%, rgba(24, 168, 198, 0.28), transparent 48%), linear-gradient(135deg, #1b1630 0%, #102a3d 52%, #231838 100%)";
+          window.dispatchEvent(new CustomEvent("cmux-theme"));
+          const view = window.__cmuxEditor!.view() as unknown as { syntax: { getHighlighter(): Promise<unknown> } };
+          await view.syntax.getHighlighter();
+          await window.cmuxPaintFrame();
+        });
+        await page.evaluate(() => {
+          window.__cmuxEditor!.view()!.monacoEditor.setScrollTop(520);
+        });
+        await page.waitForFunction(
+          () => {
+            const ed = document.querySelector<HTMLElement>(".monaco-editor");
+            const lines = document.querySelector<HTMLElement>(".monaco-editor .lines-content");
+            return (
+              document.querySelectorAll(".monaco-editor .sticky-widget .sticky-line-content").length >= 2 &&
+              Number.parseFloat(ed?.style.getPropertyValue("--cmux-sticky-height") ?? "0") > 0 &&
+              (lines?.style.clipPath ?? "").startsWith("inset(")
+            );
+          },
+          null,
+          { timeout: 15_000 },
+        );
+        await page.evaluate(() => window.cmuxPaintFrame());
+        const scrolled = await page.evaluate(() => {
+          const ed = document.querySelector<HTMLElement>(".monaco-editor")!;
+          const widget = document.querySelector<HTMLElement>(".monaco-editor .sticky-widget")!;
+          const scrollable = document.querySelector<HTMLElement>(".monaco-editor .sticky-widget-lines-scrollable")!;
+          const gutter = document.querySelector<HTMLElement>(".monaco-editor .sticky-widget-line-numbers")!;
+          const margin = document.querySelector<HTMLElement>(".monaco-editor .margin")!;
+          const linesContent = document.querySelector<HTMLElement>(".monaco-editor .lines-content")!;
+          const vScroll = document.querySelector<HTMLElement>(
+            ".monaco-editor .monaco-scrollable-element > .scrollbar.vertical",
+          );
+          const minimap = document.querySelector<HTMLElement>(".monaco-editor .minimap");
+          const stickyHeight = Number.parseFloat(ed.style.getPropertyValue("--cmux-sticky-height"));
+          const parseInsetTop = (clip: string) => {
+            const m = clip.match(/inset\(([-\d.]+)px/);
+            return m ? Number.parseFloat(m[1]) : null;
+          };
+          const isClear = (bg: string) => bg === "rgba(0, 0, 0, 0)" || bg === "transparent";
+          return {
+            stickyLines: document.querySelectorAll(".monaco-editor .sticky-widget .sticky-line-content").length,
+            stickyHeight,
+            widgetRectHeight: Math.ceil(widget.getBoundingClientRect().height),
+            stickyTransparent: [
+              getComputedStyle(widget).backgroundColor,
+              getComputedStyle(scrollable).backgroundColor,
+              getComputedStyle(gutter).backgroundColor,
+            ].every(isClear),
+            marginTop: Number.parseFloat(margin.style.top || "0"),
+            linesTop: Number.parseFloat(linesContent.style.top || "0"),
+            marginClipTop: parseInsetTop(getComputedStyle(margin).clipPath),
+            linesClipTop: parseInsetTop(getComputedStyle(linesContent).clipPath),
+            vScrollClip: vScroll ? getComputedStyle(vScroll).clipPath : "none",
+            minimapClip: minimap ? getComputedStyle(minimap).clipPath : "none",
+          };
+        });
+        expect(scrolled.stickyLines).toBeGreaterThanOrEqual(2);
+        expect(scrolled.stickyTransparent).toBe(true);
+        expect(scrolled.stickyHeight).toBe(scrolled.widgetRectHeight);
+        expect(scrolled.marginClipTop).toBe(Math.max(0, -scrolled.marginTop + scrolled.stickyHeight));
+        expect(scrolled.linesClipTop).toBe(Math.max(0, -scrolled.linesTop + scrolled.stickyHeight));
+        expect(scrolled.vScrollClip).toBe("none");
+        expect(scrolled.minimapClip).toBe("none");
+        if (shots && name === "chromium") await page.screenshot({ path: path.join(shots, "editor-sticky-scroll.png") });
+
+        // Scrolling back to the top hides sticky scroll and removes the clip-path cleanly.
+        await page.evaluate(() => {
+          window.__cmuxEditor!.view()!.monacoEditor.setScrollTop(0);
+        });
+        await page.waitForFunction(
+          () => {
+            const ed = document.querySelector<HTMLElement>(".monaco-editor");
+            const lines = document.querySelector<HTMLElement>(".monaco-editor .lines-content");
+            return ed?.style.getPropertyValue("--cmux-sticky-height") === "0px" && (lines?.style.clipPath ?? "") === "";
+          },
+          null,
+          { timeout: 10_000 },
+        );
+      });
+
       test("settings and theme.css from the look stream restyle the editor in place", async () => {
         await fresh();
         const target = file("look.ts", "const a = 1;\n");

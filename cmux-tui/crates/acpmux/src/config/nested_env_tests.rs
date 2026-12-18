@@ -57,10 +57,19 @@ fn a_chief_turns_tool_scope_never_stays_in_a_daemon() {
     let os = |words: &[&str]| words.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
     let env = os(&["PATH", "CMUX_MCP_TOOLS", "ACPMUX_AGENT_TOOL_SERVERS", "HOME"]);
     let run = os(&["daemon", "run", "--ready-fd", "12"]);
-    assert_eq!(
-        super::daemon_start_scrub(&run, env.clone()),
-        os(&["CMUX_MCP_TOOLS", "ACPMUX_AGENT_TOOL_SERVERS"])
-    );
+    for start in [
+        run.clone(),
+        os(&["daemon"]),
+        os(&["--json", "daemon", "run"]),
+        os(&["daemon", "--suppress-reads", "run"]),
+        os(&["--json", "daemon-run"]),
+    ] {
+        assert_eq!(
+            super::daemon_start_scrub(&start, env.clone()),
+            os(&["CMUX_MCP_TOOLS", "ACPMUX_AGENT_TOOL_SERVERS"]),
+            "{start:?}"
+        );
+    }
     assert!(super::daemon_start_scrub(&run, os(&["PATH", "HOME"])).is_empty());
     for other in [os(&["mcp", "serve"]), os(&["daemon", "start"]), os(&["ls"]), os(&[])] {
         assert!(super::daemon_start_scrub(&other, env.clone()).is_empty(), "{other:?}");

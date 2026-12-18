@@ -375,7 +375,7 @@ struct TabOverview<Source: TabsDataSource>: View {
             if !parked || controlsInteractive || swipeInteractive || gridInteractive {
             Group {
                 Group {
-                    // A host bar draws the grid's More as its own item (`TabsView`'s isRequestingCloseAll).
+                    // A host bar draws the grid's More as its own item (`TabsView`'s overviewRequest).
                     if selecting { selectControls } else if !(theme.metrics.hostBar && theme.metrics.barEdge == .top) { topControls }
                 }
                     .opacity(shown)
@@ -743,9 +743,9 @@ struct TabOverview<Source: TabsDataSource>: View {
         let y = topControlCenter
         return ZStack(alignment: .topLeading) {
             Menu {
-                Button(OverviewMenu.closeAllTitle, systemImage: OverviewMenu.closeAllSymbol, role: .destructive, action: onCloseAll)
-                // The host's own sections (a workspace's actions), under the rows about every tab.
-                OverviewHostMenu(source: source)
+                // The host's menu when it makes one (a workspace's: New Tab, Select Tabs, its own
+                // actions, Close All Tabs), else the kit's Close All Tabs.
+                OverviewHostMenu(source: source, onCloseAll: onCloseAll)
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: theme.metrics.toolbarGlyph, weight: .medium))

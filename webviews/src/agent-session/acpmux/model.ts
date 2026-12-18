@@ -1645,6 +1645,9 @@ export type AcpmuxSnapshot = {
   isWorking: boolean;
   /// Current turn's daemon start time, session clock. Unset when no turn runs.
   turnStartedAtMs?: number;
+  /// Latest daemon timestamp when acpmux heard the model answer in the running turn (`turn_alive`
+  /// with `progress: "modelAnswered"` or `turn_heard`), session clock. Unset before heard or idle.
+  turnModelHeardAtMs?: number;
   /**
    * Agent's guess at the next prompt (acpmux `prompt_suggestion`, Claude Code's prompt
    * suggestions), for composer ghost text: set only between turns, with no newer prompt or turn

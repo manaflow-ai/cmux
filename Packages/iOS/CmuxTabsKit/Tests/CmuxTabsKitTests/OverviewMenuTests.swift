@@ -1,9 +1,10 @@
 @testable import CmuxTabsKit
 import Testing
 
-/// The grid's More menu shows the host's own sections (a workspace's actions) under the rows about
-/// every tab (Aziz, 2026-12-15: "the top-right ellipsis menu should have workspace-level actions
-/// ... in addition to the all-tabs options").
+/// The grid's More menu shows the host's own sections (a workspace's actions, Aziz, 2026-12-15:
+/// "the top-right ellipsis menu should have workspace-level actions ... in addition to the
+/// all-tabs options"); a host with rows makes the whole menu, Close All Tabs included (2026-12-17:
+/// "all intra-workspace level actions"), and the kit's own Close All Tabs shows only without one.
 @MainActor
 struct OverviewMenuTests {
     private func row(_ title: String, destructive: Bool = false) -> TabsKitMenuItem {
@@ -43,5 +44,22 @@ struct OverviewMenuTests {
         #expect(OverviewMenu.sections([]).isEmpty)
         #expect(OverviewMenu.sections([TabsKitMenuSection([]), TabsKitMenuSection(title: "cmux", [])]).isEmpty)
         #expect(OverviewMenu.closeAllTitle == "Close All Tabs")
+        #expect(OverviewMenu.showsKitRows(OverviewMenu.sections([TabsKitMenuSection([])])))
+    }
+
+    /// A host with rows makes the whole menu: the kit's Close All Tabs does not show beside its
+    /// own (it asks for it with `TabsKitOverviewRequest.closeAll`), so no row shows twice.
+    @Test func aHostWithRowsMakesTheWholeMenu() {
+        let host = OverviewMenu.sections([TabsKitMenuSection([row("Close All Tabs", destructive: true)])])
+        #expect(!OverviewMenu.showsKitRows(host))
+    }
+
+    /// The host's steps of the kit's own: New Tab of an option, Select Tabs, Close All Tabs, told
+    /// apart (the kit's `onChange` reads a new request only when it differs).
+    @Test func requestsAreDistinct() {
+        let terminal = TabsKitNewTabOption(id: "terminal", title: "Terminal", systemImage: "terminal", kind: "terminal")
+        let browser = TabsKitNewTabOption(id: "browser", title: "Browser", systemImage: "globe", kind: .web)
+        let all: [TabsKitOverviewRequest] = [.newTab(terminal), .newTab(browser), .selectTabs, .closeAll]
+        #expect(Set(all).count == 4)
     }
 }
