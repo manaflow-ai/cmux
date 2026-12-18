@@ -11934,6 +11934,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                               ) ?? Promise.resolve()
                                                                           : undefined
                                                                     }
+                                                                    onWarmOlder={
+                                                                      !pulledTranscript?.rows && !childRows
+                                                                        ? () => directClient.current?.warmOlderAhead()
+                                                                        : undefined
+                                                                    }
                                                                     onLoadFold={
                                                                       !childRows
                                                                         ? (fold: number) =>
