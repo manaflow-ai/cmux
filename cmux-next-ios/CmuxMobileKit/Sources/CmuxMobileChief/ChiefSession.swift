@@ -436,17 +436,18 @@ public final class ChiefSession {
     public private(set) var lastTurnFailure: ChiefTurnFailure?
     /// The id of that message.
     public private(set) var lastTurnFailureID: String?
-    /// The failed message whose Try Again was sent (its toast goes away).
+    /// The failed message whose Try Again was sent (its button goes away).
     private var retriedFailureID: String? {
         didSet { updateFailedTurnToRetry() }
     }
 
     /// Chief's newest turn failed and was not tried again yet, while Chief is connected and the
-    /// message it answered is here to send again: the screen says so in the app's top toast with
-    /// Try Again (``ChiefFailureToast``). The toast goes when its button is tapped, so it is never
-    /// offered for a Try Again that would send nothing. Kept (observed) and worked out again on
-    /// every change of the store (``refresh()``): the message it answered may become sendable after
-    /// the failure lands (its seq from the Mac's ack, its attachment's bytes).
+    /// message it answered is here to send again: the failed reply's row offers Try Again under its
+    /// sentence ("Chief couldn't finish this reply."), the one place that says the turn failed
+    /// (Aziz, 2026-12-17: a toast saying it too was redundant). The button goes when tapped, so it
+    /// is never offered for a Try Again that would send nothing. Kept (observed) and worked out again
+    /// on every change of the store (``refresh()``): the message it answered may become sendable
+    /// after the failure lands (its seq from the Mac's ack, its attachment's bytes).
     public private(set) var failedTurnToRetry: ChiefFailedTurn?
 
     private func updateFailedTurnToRetry() {
@@ -454,6 +455,14 @@ public final class ChiefSession {
             lastTurnFailure.map { ChiefFailedTurn(id: found.id, failure: $0) }
         }
         if turn != failedTurnToRetry { failedTurnToRetry = turn }
+        // The button under the failed reply, on whichever store the conversation draws now.
+        let action = turn.map { ConversationMessageAction(messageID: $0.id, title: Self.tryAgainTitle) }
+        store.setMessageAction(action, perform: action == nil ? nil : { [weak self] in self?.retryFailedTurn() })
+    }
+
+    /// The failed reply's button.
+    static var tryAgainTitle: String {
+        String(localized: "mobile.chief.failure.tryAgain", defaultValue: "Try Again", bundle: .module)
     }
 
     /// The failed newest turn's id and the message it answered, ready to send again; nil when
@@ -474,7 +483,7 @@ public final class ChiefSession {
     }
 
     /// What the bar over the conversation shows: why Chief is unavailable, else the Mac away.
-    /// Open questions get no bar (see ``ChiefBarItem``); a failed turn is a toast (``failedTurnToRetry``).
+    /// Open questions get no bar (see ``ChiefBarItem``); a failed turn offers Try Again under its reply (``failedTurnToRetry``).
     public var barItem: ChiefBarItem? {
         // The Mac's Chief refused or is missing (D2): say why, instead of
         // the conversation's endless first-load spinner.
