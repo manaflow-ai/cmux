@@ -38,7 +38,7 @@ extension ControlRouter {
                BrowserAgentSignedOut.isAgentsProfile(profile) { return }
             throw standing.refusal(ControlStrings.format(
                 "control.error.agentSignedOutAction",
-                "browser.agents.openSignedOut is on: %@ would open a tab in your signed-in profile; an agent opens its own with `cmux browser open <url>` (it opens in the Agents profile)",
+                "browser.agents.openSignedOut is on: %@ would use your signed-in profile; open an Agents tab with `cmux browser open <url>`",
                 action.id))
         }
         // No target: the action runs on the focused tab (an MCP run is never aimed at its caller).

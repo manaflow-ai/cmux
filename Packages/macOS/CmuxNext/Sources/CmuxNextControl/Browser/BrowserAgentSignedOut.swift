@@ -110,7 +110,7 @@ public struct BrowserAgentSignedOut: Sendable, Equatable {
         guard !BrowserPageService.isAgentProfile(profile) else { return }
         throw refusal(ControlStrings.format(
             "control.error.agentSignedOutTab",
-            "browser.agents.openSignedOut is on: tab %@ is in your signed-in profile, which agents do not use; open your own tab with `cmux browser open <url>` (it opens in the Agents profile)",
+            "browser.agents.openSignedOut is on: tab %@ is in your signed-in profile; open an Agents tab with `cmux browser open <url>`",
             id), tab: id)
     }
 
