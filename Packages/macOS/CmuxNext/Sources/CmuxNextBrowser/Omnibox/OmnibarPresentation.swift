@@ -67,6 +67,9 @@ public nonisolated struct OmnibarPresentation: Equatable, Sendable {
             }
             return .input(symbol: search)
         case .focused:
+            if let row = state.popup.highlighted, state.popup.rows.indices.contains(row) {
+                return .input(symbol: state.popup.rows[row].kind == .search ? search : "globe")
+            }
             // Chromium `OmniboxView::IsEditingOrEmpty`: an empty box (the New
             // Tab page) shows the search icon, at rest and focused alike.
             return state.permanentText.isEmpty ? .input(symbol: search) : .page

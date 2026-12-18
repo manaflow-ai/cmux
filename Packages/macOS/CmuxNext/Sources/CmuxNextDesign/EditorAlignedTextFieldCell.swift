@@ -36,9 +36,33 @@ open class EditorAlignedTextFieldCell: NSTextFieldCell {
         }
     }
 
+    /// How far, in points, a line longer than the field fades out before the field's end. Zero (this cell's) ends it
+    /// with an ellipsis instead; a subclass returns its width. Either way the line never draws past the end of the
+    /// field's text box: since macOS 14 a view does not clip its drawing, so a long resting address ran under the
+    /// trailing buttons to the window's edge (Lawrence 2026-11-20).
+    open var overflowFadeWidth: CGFloat { 0 }
+
+    /// A fading line's container width: wide enough for any one line (TextKit 1 lays out a horizontally
+    /// resizable text view's line in the same 10 million points).
+    private static let unboundedWidth: CGFloat = 10_000_000
+
+    /// The fade's erase coverage, none to whole, drawn with `destinationOut`.
+    private static let eraseRamp = CGGradient(colorsSpace: nil, colors: [CGColor(gray: 0, alpha: 0), CGColor(gray: 0, alpha: 1)] as CFArray, locations: [0, 1]) // colour-allow: alpha-only erase coverage for the fade; this colour is never displayed
+
+    /// Lines the cells laid out to draw, all cells: tests count them.
+    static var lineLayouts: UInt64 = 0
+
     private let restStorage = NSTextStorage()
     private let restLayout = NSLayoutManager()
     private let restContainer = NSTextContainer()
+    /// What the rest layout holds a line for: a redraw with the same text, padding, mode and container width (a fading
+    /// line's container is unbounded, so any field width) draws the glyphs laid out then. The omnibar's address redraws
+    /// at every width change of its bar, each divider or window resize step.
+    private var laidOut: (text: NSAttributedString, padding: CGFloat, mode: NSLineBreakMode, width: CGFloat)?
+
+    static func shouldDrawPlaceholder(for editor: NSTextView) -> Bool {
+        editor.string.isEmpty && !editor.hasMarkedText()
+    }
 
     public override init(textCell string: String) {
         super.init(textCell: string)
@@ -60,11 +84,12 @@ open class EditorAlignedTextFieldCell: NSTextFieldCell {
     open override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         let editor = (controlView as? NSTextField)?.currentEditor() as? NSTextView
         if let editor {
-            // The editor draws typed text; the cell draws the placeholder under an empty editor.
+            // The editor draws typed or marked text; the cell draws the placeholder only when
+            // the editor has neither.
             super.drawInterior(withFrame: cellFrame, in: controlView)
-            if editor.string.isEmpty, let drawnPlaceholder, drawnPlaceholder.length > 0 {
-                drawLine(drawnPlaceholder, at: editor.convert(editor.textContainerOrigin, to: controlView), in: cellFrame,
-                         padding: editor.textContainer?.lineFragmentPadding)
+            if Self.shouldDrawPlaceholder(for: editor), let drawnPlaceholder, drawnPlaceholder.length > 0 {
+                drawLine(drawnPlaceholder, at: editor.convert(editor.textContainerOrigin, to: controlView),
+                         in: textBox(cellFrame, of: controlView), padding: editor.textContainer?.lineFragmentPadding)
             }
             return
         }
@@ -77,16 +102,54 @@ open class EditorAlignedTextFieldCell: NSTextFieldCell {
             .textContainer?.lineFragmentPadding
         // The control's own bounds, not `cellFrame`: in a field taller than its line AppKit passes a
         // vertically centered frame, but puts the editor at the top.
-        drawLine(text, at: titleRect(forBounds: controlView.bounds).origin, in: cellFrame, padding: editorPadding)
+        drawLine(text, at: titleRect(forBounds: controlView.bounds).origin, in: textBox(cellFrame, of: controlView), padding: editorPadding)
     }
 
-    /// Lays `text` out as the field editor would, its text container at `origin`, and draws it.
-    private func drawLine(_ text: NSAttributedString, at origin: NSPoint, in cellFrame: NSRect, padding: CGFloat?) {
+    /// Where a line may draw: across the title rect of the control's bounds (where AppKit puts the field editor's
+    /// clip), inside `cellFrame`; a whole line height above and below the bounds, so no glyph loses its top or bottom.
+    private func textBox(_ cellFrame: NSRect, of controlView: NSView) -> NSRect {
+        let bounds = controlView.bounds
+        let title = titleRect(forBounds: bounds)
+        let minX = max(title.minX, cellFrame.minX)
+        let maxX = max(minX, min(title.maxX, cellFrame.maxX))
+        return NSRect(x: minX, y: bounds.minY - bounds.height, width: maxX - minX, height: 3 * bounds.height)
+    }
+
+    /// Lays `text` out as the field editor would, its text container at `origin`, and draws it inside `box` (in the
+    /// control's coordinates) and nowhere else: past the box's end it is cut off with an ellipsis, or it fades out over
+    /// ``overflowFadeWidth``.
+    private func drawLine(_ text: NSAttributedString, at origin: NSPoint, in box: NSRect, padding: CGFloat?) {
+        let fade = min(overflowFadeWidth, box.width)
         // AppKit's field editor pads its line by 2 points a side.
-        restContainer.lineFragmentPadding = padding ?? 2
-        restContainer.size = NSSize(width: max(0, cellFrame.maxX - origin.x), height: .greatestFiniteMagnitude)
-        restStorage.setAttributedString(text)
+        let padding = padding ?? 2
+        // A fading line is laid out whole and cut by the clip below; else the container ends at the box and truncates.
+        let mode: NSLineBreakMode = fade > 0 ? .byClipping : .byTruncatingTail
+        let width = fade > 0 ? Self.unboundedWidth : max(0, box.maxX - origin.x)
+        let sameLine = laidOut.map { $0.padding == padding && $0.mode == mode && $0.width == width && $0.text.isEqual(to: text) } ?? false
+        if !sameLine {
+            restContainer.lineFragmentPadding = padding
+            restContainer.lineBreakMode = mode
+            restContainer.size = NSSize(width: width, height: .greatestFiniteMagnitude)
+            restStorage.setAttributedString(text)
+            Self.lineLayouts &+= 1
+            laidOut = (NSAttributedString(attributedString: text), padding, mode, width)
+        }
         let glyphs = restLayout.glyphRange(for: restContainer)
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.clip(to: box)
+        let inkEnd = origin.x + restLayout.usedRect(for: restContainer).maxX - restContainer.lineFragmentPadding
+        guard fade > 0, inkEnd > box.maxX, let ramp = Self.eraseRamp else {
+            restLayout.drawGlyphs(forGlyphRange: glyphs, at: origin)
+            return
+        }
+        // The glyphs in their own layer, then the box's last `fade` points erased from clear to whole.
+        context.beginTransparencyLayer(in: box, auxiliaryInfo: nil)
         restLayout.drawGlyphs(forGlyphRange: glyphs, at: origin)
+        context.setBlendMode(.destinationOut)
+        context.drawLinearGradient(ramp, start: CGPoint(x: box.maxX - fade, y: box.minY), end: CGPoint(x: box.maxX, y: box.minY),
+                                   options: [.drawsAfterEndLocation])
+        context.endTransparencyLayer()
     }
 }

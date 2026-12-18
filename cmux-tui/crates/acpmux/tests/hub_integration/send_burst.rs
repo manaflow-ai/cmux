@@ -63,19 +63,33 @@ async fn answer(rx: &mut mpsc::Receiver<String>, want: i64) -> Result<Value, Str
     }
 }
 
-/// The receiver `id` once it has settled: no turn, nothing queued, ready. Panics past 30 s.
+/// The receiver `id` once it has settled: no turn, nothing queued, nothing waiting in its inbox,
+/// no turn coming (`Hub::work_coming`, the rule `wait` reads), ready. A sender is answered once
+/// its message is delivered to the inbox (#62138), before the notice that carries it runs, so a
+/// receiver between two notices is not settled yet: a notice in flight marks its messages
+/// noticed before its prompt is written, and only `work_coming` sees it. Panics past 30 s.
 async fn settled(hub: &Arc<Hub>, id: &str) -> Value {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         let session = hub.resolve(id).unwrap();
         let summary = hub.session_summary(&session);
+        let threads = hub.inbox_threads(&session);
+        let unnoticed = threads["threads"]
+            .as_array()
+            .is_some_and(|t| t.iter().any(|t| t["new"].as_u64().is_some_and(|n| n > 0)));
         let idle = session.turn().is_none()
             && summary["status"] == "ready"
+            && summary["inboxDueAt"].is_null()
+            && !unnoticed
+            && !hub.work_coming(&session.id)
             && summary["queue"].as_array().is_none_or(|q| q.is_empty());
         if idle {
             return summary;
         }
-        assert!(tokio::time::Instant::now() < deadline, "the receiver stays busy: {summary}");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the receiver stays busy: {summary}\ninbox: {threads}"
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
@@ -137,9 +151,17 @@ async fn burst(hub: &Arc<Hub>, receiver: &str, senders: &[String], inbox: bool, 
     let mut logged: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut turn_text: BTreeMap<String, String> = BTreeMap::new();
     let mut joined: BTreeMap<String, String> = BTreeMap::new();
+    // A notice logged as a steer that never went in (its turn ended first, `steer_end.rs`):
+    // its messages go in with the next notice.
+    let withdrawn: BTreeSet<&str> = events
+        .iter()
+        .filter(|e| e.kind == "steer_withdrawn")
+        .filter_map(|e| e.msg["promptId"].as_str())
+        .collect();
     for e in &events {
         let pid = e.msg["promptId"].as_str().unwrap_or("").to_owned();
         match e.kind.as_str() {
+            "user_message" if withdrawn.contains(pid.as_str()) => {}
             "user_message" if e.msg["_meta"]["provenance"]["kind"] == "inbox_notice" => {
                 for carried in carried(&e.msg) {
                     *delivered.entry(carried).or_default() += 1;
@@ -168,6 +190,10 @@ async fn burst(hub: &Arc<Hub>, receiver: &str, senders: &[String], inbox: bool, 
         }
         match logged.get(pid).map(Vec::as_slice) {
             Some([t]) if t.contains(text.as_str()) => {}
+            // The initial busy turn can end before a sender reaches admission. That
+            // prompt starts directly, so its own user_message is its durable record.
+            // Joined prompts still require their queued record and are checked below.
+            None if !inbox && turn_text.get(pid).is_some_and(|t| t.contains(text.as_str())) => {}
             other => wrong.push(format!("{pid} logged as {other:?}, sent {text:?}")),
         }
         // Run as a turn: that turn's prompt in the transcript has its words.
@@ -184,7 +210,61 @@ async fn burst(hub: &Arc<Hub>, receiver: &str, senders: &[String], inbox: bool, 
     {
         wrong.push(format!("{pid} was never sent"));
     }
-    assert!(wrong.is_empty(), "{wrong:#?}\nreceiver: {summary}");
+    assert!(
+        wrong.is_empty(),
+        "{wrong:#?}\n{}\nreceiver: {summary}\ninbox: {}",
+        trail(&events, &expected, &delivered),
+        hub.inbox_threads(&hub.resolve(receiver).unwrap())
+    );
+}
+
+/// The log's lines that name a prompt of `expected` delivered other than once (none at all
+/// included), or the notice or turn that carried one, and every notice or turn of the round: what
+/// a failure needs to tell a double delivery from a double record, or a lost message from a
+/// notice the check did not read.
+fn trail(
+    events: &[acpmux::store::EventRecord],
+    expected: &BTreeMap<String, String>,
+    delivered: &BTreeMap<String, usize>,
+) -> String {
+    let odd: BTreeSet<&str> = expected
+        .keys()
+        .filter(|p| delivered.get(p.as_str()).copied().unwrap_or(0) != 1)
+        .map(String::as_str)
+        .collect();
+    let names = |e: &acpmux::store::EventRecord| {
+        let pid = e.msg["promptId"].as_str().unwrap_or("");
+        let listed = |key: &str| {
+            e.msg[key]
+                .as_array()
+                .is_some_and(|ids| ids.iter().filter_map(Value::as_str).any(|id| odd.contains(id)))
+        };
+        odd.contains(pid)
+            || carried(&e.msg).iter().any(|c| odd.contains(c.as_str()))
+            || listed("promptIds")
+            || (e.kind == "user_message" && !odd.is_empty())
+    };
+    let carriers: BTreeSet<String> = events
+        .iter()
+        .filter(|e| names(e))
+        .filter_map(|e| e.msg["promptId"].as_str().map(str::to_owned))
+        .collect();
+    let mut lines = Vec::new();
+    for e in events {
+        let pid = e.msg["promptId"].as_str().or(e.msg["noticePromptId"].as_str()).unwrap_or("");
+        if names(e) || carriers.contains(pid) {
+            let mut msg = e.msg.clone();
+            if let Some(m) = msg.as_object_mut() {
+                m.remove("text");
+                m.remove("prompt");
+                m.remove("content");
+            }
+            let msg = msg.to_string();
+            let cut = msg.char_indices().nth(400).map_or(msg.len(), |(i, _)| i);
+            lines.push(format!("{} {} {}", e.seq, e.kind, &msg[..cut]));
+        }
+    }
+    lines.join("\n")
 }
 
 /// An idle chat that already ran a turn: each burst goes to its inbox and wakes it.

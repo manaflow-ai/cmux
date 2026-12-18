@@ -13,7 +13,7 @@ import { runChild } from "./helpers/run-child";
 // refusal (cleanup.ts --snapshot) against channel files and wrangler.jsonc.
 
 type Step = { name?: string; id?: string; if?: string; uses?: string; env?: Record<string, string>; with?: Record<string, unknown>; run?: string; "working-directory"?: string };
-type Job = { environment?: string; permissions?: unknown; needs?: string; if?: string; env: Record<string, string>; steps: Step[] };
+type Job = { environment?: string; permissions?: unknown; needs?: string | string[]; if?: string; uses?: string; with?: Record<string, unknown>; secrets?: Record<string, string>; env: Record<string, string>; steps: Step[] };
 type Workflow = {
   on: Record<string, { inputs: Record<string, { type: string; options?: string[]; default?: unknown }> }>;
   permissions: Record<string, string>;
@@ -56,13 +56,14 @@ describe("cloud-vm-image-promote.yml trust boundary", () => {
   });
 
   test("the promote job's environment is cmux-next-vm-image-prod for production and cmux-next-vm-image-dev for dev", () => {
-    expect(Object.keys(workflow.jobs)).toEqual(["prod-gate", "promote"]);
+    // ci-infra-overlay (RFD 0284, #78543) lays cmux-infra's ci-stable scripts/ci for the promote job.
+    expect(Object.keys(workflow.jobs)).toEqual(["ci-infra-overlay", "prod-gate", "promote"]);
     // vm-image-cmux-vm-prod-channel.test.ts evaluates it for both channels.
     expect(job.environment).toBe("${{ inputs.channel == 'production' && 'cmux-next-vm-image-prod' || 'cmux-next-vm-image-dev' }}");
     // The gate names no environment (a job naming a missing one would create it), runs for production only, and gates promote.
     expect(workflow.jobs["prod-gate"]!.environment).toBeUndefined();
     expect((workflow.jobs["prod-gate"] as Job).if).toBe("inputs.channel == 'production'");
-    expect(job.needs).toBe("prod-gate");
+    expect(job.needs).toEqual(["ci-infra-overlay", "prod-gate"]);
     expect(job.if).toBe("${{ !cancelled() && (needs.prod-gate.result == 'success' || (inputs.channel == 'dev' && needs.prod-gate.result == 'skipped')) }}");
   });
 
@@ -84,7 +85,7 @@ describe("cloud-vm-image-promote.yml trust boundary", () => {
     for (const name of ["CMUX_UITEST_STACK_EMAIL", "CMUX_UITEST_STACK_PASSWORD"]) expect(promote.env![name]).toBe(`\${{ inputs.channel == 'production' && secrets.${name} || '' }}`);
     expect(promote.env!.GH_TOKEN).toBe("${{ inputs.channel == 'production' && github.token || '' }}");
     expect(promote.run).toContain("unset CMUX_UITEST_STACK_EMAIL CMUX_UITEST_STACK_PASSWORD GH_TOKEN\n");
-    expect(workflow.jobs.promote!.steps.find((s) => s.uses?.startsWith("actions/download-artifact@"))?.with?.name).toBe("cmux-vm-image-${{ inputs.channel == 'production' && 'prod-copy' || 'bake' }}-${{ inputs.bake_run }}");
+    expect(workflow.jobs.promote!.steps.find((s) => s.name === "Download the bake candidate" && s.uses?.startsWith("actions/download-artifact@"))?.with?.name).toBe("cmux-vm-image-${{ inputs.channel == 'production' && 'prod-copy' || 'bake' }}-${{ inputs.bake_run }}");
   });
 
   test("nothing publishes: no push, no PR, no credentials kept by checkout", () => {
@@ -94,11 +95,16 @@ describe("cloud-vm-image-promote.yml trust boundary", () => {
   });
 
   test("no run script interpolates an expression (inputs reach scripts through env only)", () => {
-    for (const j of Object.values(workflow.jobs)) for (const s of j.steps) if (s.run) expect(s.run).not.toContain("${{");
+    for (const j of Object.values(workflow.jobs)) for (const s of j.steps ?? []) if (s.run) expect(s.run).not.toContain("${{");
   });
 
   test("the key is only FREESTYLE_KEY_SECRET in step env; a step that runs bun unsets it and passes a file", () => {
-    expect(new Set([...workflowText.matchAll(/secrets\.[A-Za-z_]+/g)].map((m) => m[0]))).toEqual(new Set(["secrets.FREESTYLE_API_KEY", "secrets.CMUX_UITEST_STACK_EMAIL", "secrets.CMUX_UITEST_STACK_PASSWORD"]));
+    expect(new Set([...workflowText.matchAll(/secrets\.[A-Za-z_]+/g)].map((m) => m[0]))).toEqual(new Set(["secrets.FREESTYLE_API_KEY", "secrets.CMUX_UITEST_STACK_EMAIL", "secrets.CMUX_UITEST_STACK_PASSWORD", "secrets.CI_INFRA_DEPLOY_KEY"]));
+    // The cmux-infra deploy key goes only to the reusable overlay workflow, never to a step of this one.
+    const overlay = workflow.jobs["ci-infra-overlay"]!;
+    expect(overlay.uses).toBe("./.github/workflows/ci-infra-overlay.yml");
+    expect(overlay.secrets).toEqual({ CI_INFRA_DEPLOY_KEY: "${{ secrets.CI_INFRA_DEPLOY_KEY }}" });
+    for (const j of Object.values(workflow.jobs)) for (const s of j.steps ?? []) expect(JSON.stringify(s)).not.toContain("CI_INFRA_DEPLOY_KEY");
     expect(job.env).not.toHaveProperty("FREESTYLE_KEY_SECRET");
     // Presence checks see whether a secret is set, never its value.
     const PRESENCE = /^\$\{\{ secrets\.[A-Z_]+ != '' && 'yes' \|\| '' \}\}$/;
@@ -128,7 +134,8 @@ describe("cloud-vm-image-promote.yml trust boundary", () => {
 });
 
 async function runScript(name: string, env: Record<string, string>, dir: string) {
-  return runChild("bash", ["-e", "-c", step(name).run!], { env: { PATH: process.env.PATH, ...env }, cwd: dir });
+  const pathPrefix = env.PATH ? `export PATH=${JSON.stringify(env.PATH)}\n` : "";
+  return runChild("bash", ["-e", "-c", `${pathPrefix}${step(name).run!}`], { env: { PATH: process.env.PATH, ...env }, cwd: dir });
 }
 
 describe("Check the inputs", () => {
@@ -251,7 +258,7 @@ describe("key handling in the run scripts", () => {
         SNAPSHOT_VAR: "CLOUD_FREESTYLE_SNAPSHOT",
         DELETE_SNAPSHOT: ID(2),
       };
-      const result = await runChild("bash", ["-e", "-c", step(name).run!], { env: { ...env, HOME: dir, GIT_CONFIG_NOSYSTEM: "1" }, cwd: path.join(dir, "web") });
+      const result = await runChild("bash", ["-e", "-c", `export PATH=${JSON.stringify(env.PATH)}\n${step(name).run!}`], { env: { ...env, HOME: dir, GIT_CONFIG_NOSYSTEM: "1" }, cwd: path.join(dir, "web") });
       expect(result.status).toBe(0);
       const [argv, inEnv, file, mode, key] = readFileSync(record, "utf8").split("\n");
       expect(argv).not.toContain("s3cr3t-key");
@@ -447,7 +454,11 @@ describe("delete_snapshot reference refusal (cleanup.ts --snapshot)", () => {
 
   test("the real channel files protect the serving dev image and every history entry", () => {
     const dev = JSON.parse(readFileSync(path.join(REPO, "images/cmux-vm/channels/dev.json"), "utf8")) as { snapshot_id: string; history: Array<{ snapshot_id: string }> };
-    for (const id of [dev.snapshot_id, ...dev.history.map((h) => h.snapshot_id)]) expect(snapshotReferences(REPO, [id]).length).toBeGreaterThan(0);
+    // One scan of the repo for every id: a scan per history entry ran past bun's 5 s test timeout (5901 ms in CI)
+    // as the history grew.
+    const ids = [dev.snapshot_id, ...dev.history.map((h) => h.snapshot_id)];
+    const refs = snapshotReferences(REPO, ids);
+    for (const id of ids) expect(refs.some((r) => r.endsWith(` mentions ${id}`))).toBe(true);
   });
 });
 

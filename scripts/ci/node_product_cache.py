@@ -52,8 +52,12 @@ DEFAULT_RESTORE_LEASE_SECONDS = 2 * 60 * 60
 MAX_RECEIPT_BYTES = 1024 * 1024
 MAX_TAR_MEMBERS = 250_000
 MAX_WAITERS_PER_FILL = 64
-# glaeda names its runners `<mini>-glaeda` and `<mini>-glaeda-<n>`.
-OWNED_RUNNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*-glaeda(?:-[0-9]+)?")
+# glaeda names its runners `<mini>-glaeda` and `<mini>-glaeda-<n>`; the CI v2 scheduler's asker (hq
+# build-fleet/mini-ops/sched-mac-asker.py runner_name) names its one-job runners `<mac>-cv2-<yymmddHHMMSS>-<hex>`,
+# on the same persistent Macs as the same user. Without the cv2 form, every scheduler-placed consumer kept no
+# store and pulled the 572 MB product from GitHub (360-523 s per CLI regressions shard, run 48455294839),
+# even on the Mac whose admission had just built it.
+OWNED_RUNNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*-(?:glaeda(?:-[0-9]+)?|cv2-[0-9]{12}-[0-9a-f]{4})")
 OWNED_DEFAULT_ROOT = "/Users/Shared/cmux-build-fleet/node-products"
 _HEX64 = re.compile(r"[a-f0-9]{64}")
 # Where a published object came from, as stored in its metadata. Consumers on an
@@ -64,6 +68,17 @@ _HEX64 = re.compile(r"[a-f0-9]{64}")
 SOURCE_CLASSES = frozenset({"github", "r2", "peer", "producer-local"})
 FINALIZE_SOURCE_CLASSES = SOURCE_CLASSES | {"lan"}
 _REVISION = re.compile(r"[a-f0-9]{6,64}")
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def _digest(value: str) -> str:
@@ -170,7 +185,14 @@ def _mkdir(path: Path) -> None:
         pass
 
 
-def _atomic_json(path: Path, value: dict) -> None:
+def _atomic_json(path: Path, value: dict, *, durable: bool = True) -> None:
+    """Replace path with value atomically (temp file, rename).
+
+    durable=False skips both fsyncs. Use it only for records that die with their
+    process anyway: a fill's waiter list names FIFOs a crash removes, and stats are
+    counters. Those writes sit under the per-key lock once per waiter, so with six
+    or seven consumers on one node their fsyncs ran back to back and a busy disk
+    turned a sub-second fan-out into seconds (cmux#55833's red linux job)."""
     _mkdir(path.parent)
     fd, raw = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     tmp = Path(raw)
@@ -178,13 +200,15 @@ def _atomic_json(path: Path, value: dict) -> None:
         with os.fdopen(fd, "w") as handle:
             json.dump(value, handle, sort_keys=True, separators=(",", ":"))
             handle.flush()
-            os.fsync(handle.fileno())
+            if durable:
+                os.fsync(handle.fileno())
         try:
             tmp.chmod(0o660)
         except PermissionError:
             pass
         os.replace(tmp, path)
-        _fsync_dir(path.parent)
+        if durable:
+            _fsync_dir(path.parent)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -555,7 +579,7 @@ def _stats_update(store: Store, **increments) -> dict:
         }
         for field, amount in increments.items():
             value[field] = int(value.get(field, 0)) + int(amount)
-        _atomic_json(path, value)
+        _atomic_json(path, value, durable=False)
         return value
 
 
@@ -626,7 +650,7 @@ def _register_waiter_locked(store: Store, key: str, fill: dict) -> tuple[str, Pa
         keepalive_fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
         updated = dict(fill)
         updated["waiters"] = [*waiters, token]
-        _atomic_json(store.fill(key), updated)
+        _atomic_json(store.fill(key), updated, durable=False)
         return token, path, read_fd, keepalive_fd
     except Exception:
         if read_fd >= 0:
@@ -646,7 +670,7 @@ def _remove_waiter_locked(store: Store, key: str, token: str) -> None:
         return
     updated = dict(fill)
     updated["waiters"] = [value for value in waiters if value != token]
-    _atomic_json(store.fill(key), updated)
+    _atomic_json(store.fill(key), updated, durable=False)
 
 
 def _finish_fill_locked(store: Store, key: str, token: str) -> list[str]:
@@ -675,7 +699,7 @@ def _signal_waiters(store: Store, key: str, waiters: list[str]) -> None:
 
 
 def _wait_for_fill_signal(read_fd: int, timeout: float) -> bool:
-    ready, _, _ = select.select([read_fd], [], [], max(0.0, timeout))
+    ready = _readable([read_fd], max(0.0, timeout))
     if not ready:
         return False
     try:

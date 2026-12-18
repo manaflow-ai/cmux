@@ -105,7 +105,7 @@ fn a_cursor_shape_carries_its_pixels_and_its_id() {
 #[test]
 fn clipboard_messages_match_their_vectors_byte_for_byte() {
     use cmux_rd_proto::clipboard::ClipboardPart;
-    for name in ["clipboard", "clipboard_part"] {
+    for name in ["clipboard", "clipboard_part", "clipboard_png"] {
         let v = vectors().into_iter().find(|v| v["name"] == name).expect("vector");
         let control: Control = serde_json::from_value(v["json"].clone()).expect(name);
         assert_eq!(serde_json::to_value(&control).expect("encode"), v["json"], "{name}");
@@ -115,13 +115,23 @@ fn clipboard_messages_match_their_vectors_byte_for_byte() {
     let part = control.into_clipboard_part().expect("a clipboard message");
     assert_eq!(
         part,
-        ClipboardPart { seq: 1, text: "héllo \"world\"\n".into(), offset: None, total: None }
+        ClipboardPart {
+            seq: 1,
+            text: "héllo \"world\"\n".into(),
+            offset: None,
+            total: None,
+            kind: None
+        }
     );
     let v = vectors().into_iter().find(|v| v["name"] == "clipboard_part").expect("vector");
     let control: Control = serde_json::from_value(v["json"].clone()).expect("clipboard_part");
     let part = control.into_clipboard_part().expect("a clipboard message");
     assert_eq!((part.offset, part.total), (Some(16384), Some(20000)));
     assert_eq!(serde_json::to_value(Control::from(part)).expect("encode"), v["json"]);
+    let v = vectors().into_iter().find(|v| v["name"] == "clipboard_png").expect("vector");
+    let control: Control = serde_json::from_value(v["json"].clone()).expect("clipboard_png");
+    let part = control.into_clipboard_part().expect("a clipboard message");
+    assert_eq!(part.kind.as_deref(), Some(cmux_rd_proto::clipboard::KIND_PNG));
 }
 
 /// The largest part a sender makes, as a control record, fits one secure link packet and the
@@ -145,6 +155,7 @@ fn the_largest_clipboard_part_fits_one_record() {
         }
     }
     assert!(largest <= MAX_PART_ENCODED + 128, "{largest}");
-    assert!(largest < 65_000 && largest < cmux_rd_proto::MAX_STREAM_FRAME);
+    // 65_000 sits under MAX_STREAM_FRAME (1 MiB), so this bound covers the frame cap too.
+    assert!(largest < 65_000, "{largest}");
     assert_eq!(parts, MAX_CLIPBOARD_TEXT.div_ceil(MAX_PART_ENCODED / 6));
 }

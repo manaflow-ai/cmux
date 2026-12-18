@@ -20,7 +20,9 @@ pub(super) async fn codex_hub() -> (Arc<Hub>, TestClient, std::path::PathBuf) {
 }
 
 /// `codex_hub` with the fake's `env` (FAKE_CODEX_* switches).
-async fn codex_hub_env(env: &[(&str, &str)]) -> (Arc<Hub>, TestClient, std::path::PathBuf) {
+pub(super) async fn codex_hub_env(
+    env: &[(&str, &str)],
+) -> (Arc<Hub>, TestClient, std::path::PathBuf) {
     let root = std::env::temp_dir().join(format!("acpmux-cxproc-{}", uuid::Uuid::now_v7()));
     let bin = root.join("bin");
     let home = root.join("codex-home");
@@ -334,4 +336,68 @@ async fn codex_tail_on_a_codex_process_is_refused() {
     assert!(refused.contains("tail is Claude Code only for now"), "{refused}");
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The prompts the fake app-server's turns were started with, oldest first.
+fn prompts(file: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(file)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<String>(l).ok())
+        .collect()
+}
+
+/// cmux#66011: a Codex agent ends its turn with a CI wait still running in a background
+/// terminal; Codex starts no turn when it ends, so acpmux brings the end to the chat: one turn
+/// whose prompt names the command, its exit and the last of its output, and only once.
+#[tokio::test]
+async fn codex_a_background_wait_that_fails_after_the_turn_wakes_the_chat_with_its_output() {
+    let file = std::env::temp_dir().join(format!("acpmux-cxwait-{}", uuid::Uuid::now_v7()));
+    let (hub, mut c, root) = codex_hub_env(&[("FAKE_CODEX_PROMPTS", file.to_str().unwrap())]).await;
+    let id = chat(&mut c, "bg-codex-wait").await;
+    let pid = format!("{id}/1004");
+    let ended = until_state(&mut c, &id, &pid, "failed").await;
+    assert_eq!(ended["exitCode"], 1, "{ended}");
+    let mut woke = Vec::new();
+    for _ in 0..200 {
+        woke = prompts(&file);
+        if woke.len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(woke.len(), 2, "the end started one turn: {woke:?}");
+    let notice = &woke[1];
+    assert!(notice.contains("cmux-ci wait job1") && notice.contains("exit 1"), "{notice}");
+    assert!(notice.contains("job1: 2 tests failed"), "its output rides along: {notice}");
+    let started: Vec<_> = hub
+        .events(&id, 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "turn_started")
+        .filter(|e| e.msg["promptId"] == "bg-done-codex-1004")
+        .collect();
+    assert_eq!(started.len(), 1, "{started:?}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(prompts(&file).len(), 2, "no second wake for the same end");
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_file(&file);
+}
+
+/// A background terminal the person kills, or one that ends inside its turn, brings no turn.
+#[tokio::test]
+async fn codex_a_killed_background_terminal_wakes_nothing() {
+    let file = std::env::temp_dir().join(format!("acpmux-cxkill-{}", uuid::Uuid::now_v7()));
+    let (hub, mut c, root) = codex_hub_env(&[("FAKE_CODEX_PROMPTS", file.to_str().unwrap())]).await;
+    let id = chat(&mut c, "bg-codex-exit").await;
+    let pid = format!("{id}/1001");
+    assert_eq!(c.request(KILL, json!({"processId": pid})).await.unwrap(), json!({}));
+    until_state(&mut c, &id, &pid, "killed").await;
+    until_state(&mut c, &id, &format!("{id}/1003"), "failed").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(prompts(&file).len(), 1, "{:?}", prompts(&file));
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_file(&file);
 }

@@ -9,6 +9,12 @@ use std::sync::atomic::Ordering;
 
 use super::HolderService;
 
+/// The `--owner <bundle>:<tag>` mark on a holder's command line: no daemon
+/// pid, since the holder outlives each daemon (`holder_owner_args`).
+pub(super) fn owner_args() -> [String; 2] {
+    crate::terminal_host_runtime::holder_owner_args()
+}
+
 impl HolderService {
     /// Start a holder and wait until it listens: the standalone
     /// `cmux-holder` (std and libc only, its own content-addressed copy on
@@ -32,6 +38,9 @@ impl HolderService {
                     .envs(crate::terminal_host_runtime::spawned_orphan_grace().map(|grace| {
                         (cmux_holder::ORPHAN_GRACE_ENV, grace.as_millis().to_string())
                     }))
+                    // The holder ends its terminals once this file is gone
+                    // (its state root deleted): no daemon can link it again.
+                    .envs(self.token_file.as_ref().map(|path| (cmux_holder::TOKEN_FILE_ENV, path)))
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::null());
@@ -46,7 +55,7 @@ impl HolderService {
             // stand-in for an older holder, which refuses arguments it
             // does not know.
             if std::env::var_os(crate::host_exe::HOLDER_ENV).is_none_or(|value| value.is_empty()) {
-                command.args(crate::terminal_host_runtime::host_owner_args());
+                command.args(owner_args());
             }
             let started = command.spawn().and_then(|child| self.handshake(child));
             match started {
@@ -74,7 +83,7 @@ impl HolderService {
         let child = crate::host_exe::spawn_host_isolated(|command| {
             command.arg("__holder");
             configure(command);
-            command.args(crate::terminal_host_runtime::host_owner_args());
+            command.args(owner_args());
         })?;
         self.handshake(child)
     }

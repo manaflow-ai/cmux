@@ -1,7 +1,10 @@
-//! Pinning (plans/cmux-next/pinning-DESIGN.md): a workspace pinned inside a
-//! group stays in that group, first among its members; Unpin puts it right
-//! under the group's other pinned members; a top-level item pinned to the
-//! Pinned band goes back to where it was when it is unpinned.
+//! Pinning (plans/cmux-next/pinning-DESIGN.md): Pin puts a loose row or a group
+//! at the end of the Pinned band; a workspace that is a member of a group is
+//! pinned inside its group (`pin_in_group_tests.rs`). Unpin puts a band workspace
+//! at the top of its own machine section (rather than shifting back to its
+//! original position), and puts a group back where it was. A row that left its
+//! group for the band (a move there, or Pin under the rule of 2026-11-23,
+//! ask-b5d3e0efb6) remembers the group and still unpins to the top of its machine.
 
 use super::doc::Doc;
 use super::model::*;
@@ -74,58 +77,192 @@ fn fixture_lists_loose_rows_around_the_group() {
     assert_eq!(list(&doc, &machine(), Some("g1")), ["w1", "w2", "w3"]);
 }
 
+/// Members taken out of their group to the end of the Pinned band, as a move
+/// there does and as Pin did under the rule of 2026-11-23 (ask-b5d3e0efb6):
+/// each band row remembers the group it left.
+fn to_band(doc: &mut Doc, ids: &[&str]) -> Vec<Op> {
+    if doc.section(PINNED_SECTION_ID).is_none() {
+        let first = doc.sections().iter().map(|section| section.order.clone()).min();
+        let mut band = Section::pinned();
+        band.order = super::order_key::sequence(None, first.as_deref(), 1).remove(0);
+        apply_rows(doc, &[Op::SectionPut { section: band }]);
+    }
+    let items = ids.iter().map(|id| item_id(id)).collect();
+    run(doc, vec![Op::Move { items, to: Target::end(PINNED_SECTION_ID) }])
+}
+
+/// A pin inside the group as a stored document carries it: the member flagged
+/// pinned (`extra.pinned`), first among its members.
+fn stored_pin_in_group(doc: &mut Doc, id: &str) {
+    let mut item = doc.item(&item_id(id)).expect("item").clone();
+    item.extra.insert(PINNED_IN_GROUP_KEY.into(), serde_json::Value::Bool(true));
+    let to = Target {
+        section: item.section.clone(),
+        parent: item.parent.clone(),
+        index: Some(0),
+        ..Target::default()
+    };
+    apply_rows(doc, &[Op::ItemPut { item }]);
+    run(doc, vec![Op::Move { items: vec![item_id(id)], to }]);
+}
+
 #[test]
-fn pin_in_a_group_keeps_the_workspace_in_the_group_on_top() {
+fn a_member_moved_to_the_band_is_a_band_row_that_remembers_its_group() {
     let mut doc = fixture();
-    run(&mut doc, vec![Op::Pin { items: vec![item_id("w3")] }]);
+    to_band(&mut doc, &["w3"]);
     let item = doc.item(&item_id("w3")).unwrap();
-    assert_eq!(item.parent.as_deref(), Some("g1"));
-    assert_eq!(item.section, machine());
-    assert!(item.pinned_in_group());
-    assert_eq!(list(&doc, &machine(), Some("g1")), ["w3", "w1", "w2"]);
-    assert_eq!(list(&doc, &machine(), None), ["w4", "g1", "w5"], "nothing moves at the top level");
+    assert_eq!((item.section.as_str(), item.parent.as_deref()), (PINNED_SECTION_ID, None));
+    assert!(!item.pinned_in_group(), "no pinned-in-group flag: it is in Pinned");
+    let left = item.extra.get(UNPIN_TO_KEY).and_then(|place| place.get("parent"));
+    assert_eq!(left.and_then(serde_json::Value::as_str), Some("g1"));
+    assert_eq!(list(&doc, PINNED_SECTION_ID, None), ["w3"]);
+    assert_eq!(list(&doc, &machine(), Some("g1")), ["w1", "w2"]);
+    assert_eq!(list(&doc, &machine(), None), ["w4", "g1", "w5"], "nothing else moves");
 }
 
 #[test]
-fn a_second_pin_in_a_group_lands_after_the_first() {
+fn unpin_puts_a_workspace_at_the_top_of_its_machine_section() {
     let mut doc = fixture();
-    run(&mut doc, vec![Op::Pin { items: vec![item_id("w3")] }]);
-    run(&mut doc, vec![Op::Pin { items: vec![item_id("w2")] }]);
-    assert_eq!(list(&doc, &machine(), Some("g1")), ["w3", "w2", "w1"]);
-}
-
-#[test]
-fn pin_is_idempotent_in_a_group() {
-    let mut doc = fixture();
-    run(&mut doc, vec![Op::Pin { items: vec![item_id("w3")] }]);
-    run(&mut doc, vec![Op::Pin { items: vec![item_id("w2")] }]);
-    run(&mut doc, vec![Op::Pin { items: vec![item_id("w3")] }]);
+    // w5 sits at the bottom of the machine section ([w4, g1, w5]).
+    run(&mut doc, vec![Op::Pin { items: vec![item_id("w5")] }]);
+    assert_eq!(list(&doc, &machine(), None), ["w4", "g1"]);
+    run(&mut doc, vec![Op::Unpin { items: vec![item_id("w5")] }]);
     assert_eq!(
-        list(&doc, &machine(), Some("g1")),
-        ["w3", "w2", "w1"],
-        "pinning a pinned member keeps its place"
+        list(&doc, &machine(), None),
+        ["w5", "w4", "g1"],
+        "at the top of unpinned workspaces, not back at its original position"
     );
+    let item = doc.item(&item_id("w5")).unwrap();
+    assert_eq!(item.parent, None);
+    assert!(item.extra.get(UNPIN_TO_KEY).is_none(), "the remembered place is spent");
 }
 
 #[test]
-fn unpin_in_a_group_returns_under_the_pinned_members() {
+fn unpin_puts_a_band_row_that_left_a_group_at_the_top_of_its_machine() {
     let mut doc = fixture();
-    run(&mut doc, vec![Op::Pin { items: vec![item_id("w3")] }]);
-    run(&mut doc, vec![Op::Pin { items: vec![item_id("w2")] }]);
+    to_band(&mut doc, &["w2"]);
+    assert_eq!(list(&doc, &machine(), Some("g1")), ["w1", "w3"]);
+    run(&mut doc, vec![Op::Unpin { items: vec![item_id("w2")] }]);
+    assert_eq!(
+        list(&doc, &machine(), None),
+        ["w2", "w4", "g1", "w5"],
+        "at the top of its machine section, not shifted down into g1"
+    );
+    assert_eq!(list(&doc, &machine(), Some("g1")), ["w1", "w3"]);
+    let item = doc.item(&item_id("w2")).unwrap();
+    assert_eq!(item.parent, None);
+    assert!(item.extra.get(UNPIN_TO_KEY).is_none(), "the remembered place is spent");
+}
+
+#[test]
+fn batch_unpin_puts_workspaces_at_top_preserving_selection_order() {
+    for pins in [["w2", "w3"], ["w3", "w2"]] {
+        for unpins in [["w2", "w3"], ["w3", "w2"]] {
+            let mut doc = fixture();
+            to_band(&mut doc, &pins);
+            run(&mut doc, vec![Op::Unpin { items: unpins.map(item_id).to_vec() }]);
+            let mut expected: Vec<&str> = unpins.to_vec();
+            expected.extend(["w4", "g1", "w5"]);
+            assert_eq!(list(&doc, &machine(), None), expected, "pin {pins:?}, unpin {unpins:?}");
+        }
+    }
+}
+
+#[test]
+fn separate_unpin_puts_each_workspace_at_top_most_recent_first() {
+    let mut doc = fixture();
+    for id in ["w2", "w3"] {
+        to_band(&mut doc, &[id]);
+    }
+    run(&mut doc, vec![Op::Unpin { items: vec![item_id("w2")] }]);
+    run(&mut doc, vec![Op::Unpin { items: vec![item_id("w3")] }]);
+    assert_eq!(list(&doc, &machine(), None), ["w3", "w2", "w4", "g1", "w5"]);
+}
+
+#[test]
+fn batch_unpin_returns_a_group_to_its_place_and_a_workspace_to_top() {
+    let mut doc = fixture();
+    to_band(&mut doc, &["w2"]);
+    run(&mut doc, vec![Op::Pin { items: vec!["g1".into()] }]);
+    run(&mut doc, vec![Op::Unpin { items: vec![item_id("w2"), "g1".into()] }]);
+    assert_eq!(list(&doc, &machine(), Some("g1")), ["w1", "w3"]);
+    assert_eq!(list(&doc, &machine(), None), ["w2", "w4", "g1", "w5"]);
+}
+
+#[test]
+fn unpin_ignores_duplicate_workspace_ids_in_one_batch() {
+    let mut doc = fixture();
+    run(&mut doc, vec![Op::Pin { items: vec![item_id("w5")] }]);
+    run(&mut doc, vec![Op::Unpin { items: vec![item_id("w5"), item_id("w5")] }]);
+    assert_eq!(list(&doc, &machine(), None), ["w5", "w4", "g1"]);
+}
+
+#[test]
+fn undo_of_unpin_restores_workspace_to_pinned() {
+    let mut doc = fixture();
+    run(&mut doc, vec![Op::Pin { items: vec![item_id("w5")] }]);
+    let inverse = run(&mut doc, vec![Op::Unpin { items: vec![item_id("w5")] }]);
+    assert_eq!(list(&doc, &machine(), None), ["w5", "w4", "g1"]);
+    assert!(list(&doc, PINNED_SECTION_ID, None).is_empty());
+    apply_rows(&mut doc, &inverse);
+    assert_eq!(list(&doc, PINNED_SECTION_ID, None), ["w5"]);
+    assert_eq!(list(&doc, &machine(), None), ["w4", "g1"]);
+}
+
+#[test]
+fn a_band_row_whose_group_is_gone_unpins_to_the_top_of_its_machine() {
+    let mut doc = fixture();
+    to_band(&mut doc, &["w3"]);
+    run(&mut doc, vec![Op::GroupUngroup { id: "g1".into() }]);
+    run(&mut doc, vec![Op::Unpin { items: vec![item_id("w3")] }]);
+    let item = doc.item(&item_id("w3")).unwrap();
+    assert_eq!((item.section.clone(), item.parent.clone()), (machine(), None));
+    assert_eq!(list(&doc, &machine(), None).first().map(String::as_str), Some("w3"));
+}
+
+#[test]
+fn a_second_member_moved_to_the_band_lands_after_the_first() {
+    let mut doc = fixture();
+    to_band(&mut doc, &["w3"]);
+    to_band(&mut doc, &["w2"]);
+    assert_eq!(list(&doc, PINNED_SECTION_ID, None), ["w3", "w2"]);
+    assert_eq!(list(&doc, &machine(), Some("g1")), ["w1"]);
+}
+
+#[test]
+fn pin_is_idempotent() {
+    let mut doc = fixture();
+    run(&mut doc, vec![Op::Pin { items: vec![item_id("w5")] }]);
+    run(&mut doc, vec![Op::Pin { items: vec![item_id("w4")] }]);
+    run(&mut doc, vec![Op::Pin { items: vec![item_id("w5")] }]);
+    assert_eq!(list(&doc, PINNED_SECTION_ID, None), ["w5", "w4"], "pinning a pin keeps its place");
+}
+
+#[test]
+fn pin_on_a_stored_pin_in_a_group_leaves_it_in_its_group() {
+    let mut doc = fixture();
+    stored_pin_in_group(&mut doc, "w3");
+    assert_eq!(list(&doc, &machine(), Some("g1")), ["w3", "w1", "w2"]);
+    let before = doc.to_parts();
+    let inverse = run(&mut doc, vec![Op::Pin { items: vec![item_id("w3")] }]);
+    assert_eq!(doc.to_parts(), before, "it is pinned already: nothing moves to the band");
+    assert!(inverse.is_empty());
+}
+
+#[test]
+fn a_stored_pin_in_a_group_unpins_in_place() {
+    let mut doc = fixture();
+    stored_pin_in_group(&mut doc, "w3");
     run(&mut doc, vec![Op::Unpin { items: vec![item_id("w3")] }]);
     assert!(!pinned_in_group(&doc, "w3"));
-    assert_eq!(
-        doc.item(&item_id("w3")).unwrap().parent.as_deref(),
-        Some("g1"),
-        "unpin keeps it in its group"
-    );
-    assert_eq!(list(&doc, &machine(), Some("g1")), ["w2", "w3", "w1"]);
+    assert_eq!(doc.item(&item_id("w3")).unwrap().parent.as_deref(), Some("g1"));
+    assert_eq!(list(&doc, &machine(), Some("g1")), ["w3", "w1", "w2"]);
 }
 
 #[test]
-fn an_unpinned_member_cannot_go_above_the_pinned_ones() {
+fn an_unpinned_member_cannot_go_above_a_stored_pinned_one() {
     let mut doc = fixture();
-    run(&mut doc, vec![Op::Pin { items: vec![item_id("w3")] }]);
+    stored_pin_in_group(&mut doc, "w3");
     let to = Target {
         section: machine(),
         parent: Some("g1".into()),
@@ -137,19 +274,9 @@ fn an_unpinned_member_cannot_go_above_the_pinned_ones() {
 }
 
 #[test]
-fn a_pinned_member_cannot_go_below_the_unpinned_ones() {
+fn a_stored_pinned_member_moved_out_of_its_group_to_the_list_is_no_longer_pinned() {
     let mut doc = fixture();
-    run(&mut doc, vec![Op::Pin { items: vec![item_id("w3")] }]);
-    let to = Target { section: machine(), parent: Some("g1".into()), ..Target::default() };
-    run(&mut doc, vec![Op::Move { items: vec![item_id("w3")], to }]);
-    assert_eq!(list(&doc, &machine(), Some("g1")), ["w3", "w1", "w2"]);
-    assert!(pinned_in_group(&doc, "w3"));
-}
-
-#[test]
-fn a_pinned_member_dragged_out_of_its_group_is_no_longer_pinned() {
-    let mut doc = fixture();
-    run(&mut doc, vec![Op::Pin { items: vec![item_id("w3")] }]);
+    stored_pin_in_group(&mut doc, "w3");
     run(&mut doc, vec![Op::Move { items: vec![item_id("w3")], to: Target::end(&machine()) }]);
     let item = doc.item(&item_id("w3")).unwrap();
     assert_eq!(item.parent, None);
@@ -158,12 +285,14 @@ fn a_pinned_member_dragged_out_of_its_group_is_no_longer_pinned() {
 }
 
 #[test]
-fn undo_of_a_pin_in_a_group_restores_the_order_and_the_flag() {
+fn undo_of_a_move_from_a_group_to_the_band_puts_it_back_in_the_group() {
     let mut doc = fixture();
-    let inverse = run(&mut doc, vec![Op::Pin { items: vec![item_id("w3")] }]);
+    to_band(&mut doc, &["w4"]);
+    let inverse = to_band(&mut doc, &["w3"]);
+    assert_eq!(list(&doc, PINNED_SECTION_ID, None), ["w4", "w3"]);
     apply_rows(&mut doc, &inverse);
-    assert!(!pinned_in_group(&doc, "w3"));
     assert_eq!(list(&doc, &machine(), Some("g1")), ["w1", "w2", "w3"]);
+    assert_eq!(list(&doc, PINNED_SECTION_ID, None), ["w4"]);
 }
 
 #[test]
@@ -196,6 +325,162 @@ fn a_pinned_group_unpins_back_to_its_place() {
     );
     run(&mut doc, vec![Op::Unpin { items: vec!["g1".into()] }]);
     assert_eq!(list(&doc, &machine(), None), ["w4", "g1", "w5"]);
+}
+
+#[test]
+fn a_member_of_a_pinned_group_moved_to_the_band_unpins_to_the_top_of_its_machine() {
+    let mut doc = fixture();
+    run(&mut doc, vec![Op::Pin { items: vec!["g1".into()] }]);
+    to_band(&mut doc, &["w2"]);
+    assert_eq!(list(&doc, PINNED_SECTION_ID, None), ["g1", "w2"]);
+    assert_eq!(list(&doc, PINNED_SECTION_ID, Some("g1")), ["w1", "w3"]);
+    assert_eq!(doc.item(&item_id("w2")).unwrap().parent, None);
+
+    run(&mut doc, vec![Op::Unpin { items: vec![item_id("w2")] }]);
+    assert_eq!(list(&doc, PINNED_SECTION_ID, None), ["g1"]);
+    assert_eq!(list(&doc, PINNED_SECTION_ID, Some("g1")), ["w1", "w3"]);
+    assert_eq!(list(&doc, &machine(), None), ["w2", "w4", "w5"]);
+    let item = doc.item(&item_id("w2")).unwrap();
+    assert_eq!(item.parent, None);
+    assert!(!item.pinned_in_group());
+    assert!(item.extra.get(UNPIN_TO_KEY).is_none(), "the remembered place is spent");
+}
+
+#[test]
+fn undo_of_moving_a_member_of_a_pinned_group_to_the_band_restores_its_place() {
+    let mut doc = fixture();
+    run(&mut doc, vec![Op::Pin { items: vec!["g1".into()] }]);
+    let inverse = to_band(&mut doc, &["w2"]);
+    assert_eq!(list(&doc, PINNED_SECTION_ID, None), ["g1", "w2"]);
+    apply_rows(&mut doc, &inverse);
+    assert_eq!(list(&doc, PINNED_SECTION_ID, None), ["g1"]);
+    assert_eq!(list(&doc, PINNED_SECTION_ID, Some("g1")), ["w1", "w2", "w3"]);
+    assert!(doc.item(&item_id("w2")).unwrap().extra.get(UNPIN_TO_KEY).is_none());
+}
+
+#[test]
+fn unpin_falls_back_when_a_remembered_pinned_group_changes_machine() {
+    let mut doc = fixture();
+    run(&mut doc, vec![Op::Pin { items: vec!["g1".into()] }]);
+    to_band(&mut doc, &["w1", "w2", "w3"]);
+    let remote = WorkspaceRef::new("s2", "remote");
+    run(
+        &mut doc,
+        vec![Op::Adopt {
+            refs: vec![remote.clone()],
+            to: Some(Target {
+                section: PINNED_SECTION_ID.into(),
+                parent: Some("g1".into()),
+                ..Target::default()
+            }),
+        }],
+    );
+    run(&mut doc, vec![Op::Unpin { items: vec![item_id("w1")] }]);
+    let item = doc.item(&item_id("w1")).unwrap();
+    assert_eq!((item.section.clone(), item.parent.clone()), (machine(), None));
+    assert_eq!(list(&doc, PINNED_SECTION_ID, Some("g1")), ["remote"]);
+    assert_eq!(doc.item(&workspace_item_id(&remote)).unwrap().parent.as_deref(), Some("g1"));
+}
+
+fn group_items(doc: &mut Doc, id: &str, items: Vec<ItemId>) {
+    run(
+        doc,
+        vec![Op::GroupCreate {
+            id: Some(id.into()),
+            name: id.into(),
+            color: None,
+            icon: None,
+            profile: None,
+            items,
+            to: None,
+        }],
+    );
+}
+
+fn pinned_subgroup_fixture() -> Doc {
+    let mut doc = fixture();
+    group_items(&mut doc, "h1", ["w1", "w2", "w3"].map(item_id).to_vec());
+    // GroupCreate makes a sibling group; explicitly nest it for this repro.
+    run(
+        &mut doc,
+        vec![Op::Move {
+            items: vec!["h1".into()],
+            to: Target { section: machine(), parent: Some("g1".into()), ..Target::default() },
+        }],
+    );
+    assert_eq!(doc.item("h1").unwrap().parent.as_deref(), Some("g1"));
+    run(&mut doc, vec![Op::Pin { items: vec!["g1".into()] }]);
+    run(&mut doc, vec![Op::Pin { items: vec!["h1".into()] }]);
+    doc
+}
+
+#[test]
+fn unpin_falls_back_when_a_remembered_group_is_now_a_descendant() {
+    let mut doc = pinned_subgroup_fixture();
+    run(
+        &mut doc,
+        vec![Op::Move {
+            items: vec!["g1".into()],
+            to: Target {
+                section: PINNED_SECTION_ID.into(),
+                parent: Some("h1".into()),
+                ..Target::default()
+            },
+        }],
+    );
+    run(&mut doc, vec![Op::Unpin { items: vec!["h1".into()] }]);
+    let group = doc.item("h1").unwrap();
+    assert_eq!((group.section.clone(), group.parent.clone()), (machine(), None));
+    assert_eq!(doc.item("g1").unwrap().parent.as_deref(), Some("h1"));
+    assert!(group.extra.get(UNPIN_TO_KEY).is_none());
+}
+
+#[test]
+fn unpin_falls_back_when_a_remembered_group_is_now_too_deep() {
+    let mut doc = pinned_subgroup_fixture();
+    let mut root = String::from("g1");
+    for level in 1..MAX_GROUP_DEPTH {
+        let wrapper = format!("wrapper{level}");
+        group_items(&mut doc, &wrapper, vec![root]);
+        root = wrapper;
+    }
+    assert_eq!(doc.group_level(doc.item("g1").unwrap()), MAX_GROUP_DEPTH);
+    run(&mut doc, vec![Op::Unpin { items: vec!["h1".into()] }]);
+    let group = doc.item("h1").unwrap();
+    assert_eq!((group.section.clone(), group.parent.clone()), (machine(), None));
+    assert_eq!(list(&doc, &machine(), Some("h1")), ["w1", "w2", "w3"]);
+    assert!(group.extra.get(UNPIN_TO_KEY).is_none());
+}
+
+#[test]
+fn empty_subgroup_unpins_to_its_parents_machine_not_the_first_machine() {
+    let mut doc = fixture();
+    let remote = WorkspaceRef::new("s2", "remote");
+    run(&mut doc, vec![Op::Adopt { refs: vec![remote.clone()], to: None }]);
+    group_items(&mut doc, "remote-group", vec![workspace_item_id(&remote)]);
+    run(
+        &mut doc,
+        vec![Op::GroupCreate {
+            id: Some("empty-child".into()),
+            name: "Empty".into(),
+            color: None,
+            icon: None,
+            profile: None,
+            items: vec![],
+            to: Some(Target {
+                section: machine_section_id("s2"),
+                parent: Some("remote-group".into()),
+                ..Target::default()
+            }),
+        }],
+    );
+    run(&mut doc, vec![Op::Pin { items: vec!["remote-group".into()] }]);
+    run(&mut doc, vec![Op::Pin { items: vec!["empty-child".into()] }]);
+    run(&mut doc, vec![Op::Unpin { items: vec!["remote-group".into()] }]);
+    run(&mut doc, vec![Op::Unpin { items: vec!["empty-child".into()] }]);
+    let child = doc.item("empty-child").unwrap();
+    assert_eq!(child.section, machine_section_id("s2"));
+    assert_eq!(child.parent.as_deref(), Some("remote-group"));
 }
 
 /// An empty group (a saved group kept when its workspaces closed) has no
@@ -280,19 +565,24 @@ fn an_old_pin_with_no_remembered_place_unpins_to_the_top() {
 #[test]
 fn pins_survive_a_save_and_load() {
     let mut doc = fixture();
-    run(&mut doc, vec![Op::Pin { items: vec![item_id("w3")] }]);
+    to_band(&mut doc, &["w3"]);
     run(&mut doc, vec![Op::Pin { items: vec![item_id("w4")] }]);
     let (sections, items) = doc.to_parts();
     let text = serde_json::to_string(&(sections, items)).unwrap();
     let (sections, items): (Vec<Section>, Vec<Item>) = serde_json::from_str(&text).unwrap();
     let mut loaded = Doc::from_parts(doc.revision, sections, items);
-    assert!(pinned_in_group(&loaded, "w3"));
-    assert_eq!(list(&loaded, &machine(), Some("g1")), ["w3", "w1", "w2"]);
+    assert_eq!(list(&loaded, PINNED_SECTION_ID, None), ["w3", "w4"]);
+    run(&mut loaded, vec![Op::Unpin { items: vec![item_id("w3")] }]);
+    assert_eq!(
+        list(&loaded, &machine(), None),
+        ["w3", "g1", "w5"],
+        "at top of its machine section after a restart"
+    );
     run(&mut loaded, vec![Op::Unpin { items: vec![item_id("w4")] }]);
     assert_eq!(
         list(&loaded, &machine(), None),
-        ["w4", "g1", "w5"],
-        "the remembered place survives a restart"
+        ["w4", "w3", "g1", "w5"],
+        "most recently unpinned workspace goes to top"
     );
 }
 

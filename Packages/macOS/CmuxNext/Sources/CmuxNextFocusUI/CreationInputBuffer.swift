@@ -11,58 +11,32 @@ public final class CreationInputBuffer {
     /// its own creation's terminal, never to another creation's (P0 1193: after Cmd-D, keys, Cmd-D, keys, the first
     /// new terminal ran the second one's keys while the second's focus was on its way). `pane`: the pane that had the focus at the key's press (nil: not known), or, for a key that the hold keeps for a new workspace's terminal, that terminal's pane from the time the hold gives the key to it (``bindNewWorkspaceKeys(to:machine:paneOf:)``); it stays with the key at each place where a key leaves this list or comes back (the tab keys' rule, ``reduceTabKeys(dropsLoneClose:kind:)``).
     private var events: [(event: NSEvent, creation: Int?, pane: String?)] = []
-    /// Each creation's provisional tab, kept after its reply: the terminal its lane goes to.
-    private var laneTabs: [Int: String] = [:]
-    /// The machine each creation's terminal is on (its daemon), when it was known at its start.
-    private var laneMachines: [Int: String] = [:]
-    /// How many lanes this hold took over from another hold (``prepend(_:issuer:)``).
-    private var adopted = 0
+    private var laneTabs: [Int: String] = [:] // creation's provisional tab, kept after reply
+    private var laneMachines: [Int: String] = [:] // machine each creation's terminal is on, when known
+    private var adopted = 0 // lanes adopted from another hold (`prepend(_:issuer:)`)
     private var pending: [Int: UInt64] = [:]
     private var awaited: Set<UInt64> = []
-    /// Pending creations whose new terminal's view takes keys before the reply, by its tab id.
-    private var earlyTabs: [Int: String] = [:]
-    /// Pending creations' provisional tabs, by ticket.
-    private var tabs: [Int: String] = [:]
-    /// Every tab a creation of this hold shows, replied or not, for the hold's lifetime (``keepsKeysFromLeftPage``).
-    private var madeTabs: Set<String> = []
-    /// New Terminal Tab's creations of this hold (`open(…, newTerminal: true)`): their keys go only into their terminal.
-    var newTerminals = NewTerminalKeys()
-    /// Creations that make a new workspace with its terminal (`open(…, newWorkspace: true)`), by ticket, until they
-    /// fail. The keys typed for one are that terminal's: they never go to anything else (an agent's message box).
-    private var workspaceTickets: Set<Int> = []
-    /// The workspace each of them made, once its reply came.
-    private var madeWorkspaces: [Int: String] = [:]
-    /// The new workspaces the person moved on from (``personMovedOn()``): their keys typed before it still wait for them.
-    private var movedOnFrom: Set<Int> = []
-    /// The new workspaces whose create failed: over, they hold nothing of the person's (``personLeftEveryCreation``).
-    private var failedWorkspaces: Set<Int> = []
-    /// New workspaces past the reply bound (``replyWaitLimit``) the person moved on from (or asked for over no terminal,
-    /// ``pressLanes``): their keys are counted and logged, never typed into anything (dogfood v2.2.3, m12).
-    private var strandedWorkspaces: Set<Int> = []
-    /// The terminal the person typed into when they asked for each new workspace, and the count of their focus choices then,
-    /// by ticket: at the reply bound its keys go there only if the count did not change (#35275).
-    private var pressLanes: [Int: (lane: HeldLane, personMoves: UInt64)] = [:]
-    /// The tickets whose keys the reply bound gave their press-time terminal: typed into it, never run again (key window).
-    private var pressDelivered: Set<Int> = []
-    /// Keys typed for a new workspace's terminal that no terminal could take: counted, never typed.
-    public private(set) var untypedTerminalKeys = 0
-    /// The longest the newest creation's reply keeps the keys (``replyWaitBound``; the coordinator's setting).
+    private var earlyTabs: [Int: String] = [:] // pending creations whose view takes keys before reply
+    private var tabs: [Int: String] = [:] // pending creations' provisional tabs, by ticket
+    private var madeTabs: Set<String> = [] // every tab a creation of this hold shows (`keepsKeysFromLeftPage`)
+    var newTerminals = NewTerminalKeys() // `open(..., newTerminal: true)` creations
+    private var workspaceTickets: Set<Int> = [] // `open(..., newWorkspace: true)` tickets until failure/cancel
+    private var madeWorkspaces: [Int: String] = [:] // workspace each new-workspace ticket made after reply
+    private var movedOnFrom: Set<Int> = [] // new workspaces the person moved on from (`personMovedOn()`)
+    private var failedWorkspaces: Set<Int> = [] // new workspaces whose create failed (`personLeftEveryCreation`)
+    private var strandedWorkspaces: Set<Int> = [] // past reply bound with no eligible press terminal (dogfood v2.2.3, m12)
+    private var pressLanes: [Int: (lane: HeldLane, personMoves: UInt64)] = [:] // press-time terminal + focus count (#35275)
+    private var pressDelivered: Set<Int> = [] // tickets delivered to their press-time terminal at reply bound
+    public private(set) var untypedTerminalKeys = 0 // keys for a new workspace's terminal that no terminal could take
     public var replyWaitLimit: Duration = replyWaitBound
-    /// Called when a bound ends this hold: ``Bound/limit`` (``expire(after:)``) or ``Bound/reply`` (``replyWaitLimit``).
     public var onBound: (@MainActor (CreationInputBuffer, Bound) -> Void)?
-    /// The focus generation (the person's newest intent) the newest creation of this hold was asked under.
     public private(set) var newestGeneration: UInt64?
     private var nextID = 0
-    /// When the hold began.
     public let began: ContinuousClock.Instant
-    /// When the last pending creation got its reply: the hold's limit counts from here.
     private var repliedAt: ContinuousClock.Instant?
-    /// When the last pending creation got its reply (``holds(_:limit:expiring:closes:replyLimit:)``).
     var lastReplyAt: ContinuousClock.Instant? { repliedAt }
-    /// When the newest creation of this hold began: the reply bound (``replyWaitBound``) counts from here.
     private var newestOpenedAt: ContinuousClock.Instant?
-    /// The newest creation's ticket (never a close's read, ``openClose(closing:machine:takesEveryKey:)``: it has its own deadline).
-    private(set) var newestCreation = 0
+    private(set) var newestCreation = 0 // never a close's read (`openClose`)
 
     public init(began: ContinuousClock.Instant) { self.began = began }
 
@@ -104,24 +78,48 @@ public final class CreationInputBuffer {
         return Ticket(id: nextID, owner: ObjectIdentifier(self))
     }
 
-    /// The person closed the creation of `tab` before it existed: it waits for nothing more, and
-    /// the keys typed for it are dropped with it (never given to another tab). Keys typed for
-    /// another creation of this hold keep waiting for it, in order. False when no pending creation
-    /// shows `tab`.
+    /// Lifecycle phase of a single ticket across the buffer's maps (`absent` once purged by `cancel(tab:)`).
+    public nonisolated enum TicketPhase: String, Equatable, Sendable, CustomStringConvertible {
+        case pending, closing, answeringClose, resolved, failed, stranded, absent
+        public var phaseLabel: String { rawValue }
+        public var description: String { phaseLabel }
+    }
+
+    /// Atomically removes `id` from every per-ticket map so partial cancellation leaks cannot occur.
+    private func purgeTicket(_ id: Int) {
+        (tabs[id], earlyTabs[id], pending[id], laneTabs[id], laneMachines[id]) = (nil, nil, nil, nil, nil)
+        (madeWorkspaces[id], pressLanes[id], closingTabs[id], answering[id], newTerminals.surfaces[id]) = (nil, nil, nil, nil, nil)
+        newTerminals.tickets.remove(id); newTerminals.silentStandIns.remove(id); workspaceTickets.remove(id)
+        movedOnFrom.remove(id); failedWorkspaces.remove(id); strandedWorkspaces.remove(id); pressDelivered.remove(id); everyKeyCloses.remove(id)
+    }
+
+    func hasTrackedState(for ticket: Ticket) -> Bool {
+        guard ticket.owner == ObjectIdentifier(self) else { return false }
+        let id = ticket.id
+        return tabs[id] != nil || earlyTabs[id] != nil || pending[id] != nil || laneTabs[id] != nil || laneMachines[id] != nil
+            || madeWorkspaces[id] != nil || pressLanes[id] != nil || closingTabs[id] != nil || answering[id] != nil
+            || newTerminals.surfaces[id] != nil || newTerminals.tickets.contains(id) || newTerminals.silentStandIns.contains(id)
+            || workspaceTickets.contains(id) || movedOnFrom.contains(id) || failedWorkspaces.contains(id)
+            || strandedWorkspaces.contains(id) || pressDelivered.contains(id) || everyKeyCloses.contains(id)
+    }
+
+    public func ticketPhase(_ ticket: Ticket) -> TicketPhase {
+        guard ticket.owner == ObjectIdentifier(self) else { return .absent }
+        let id = ticket.id
+        if closingTabs[id] != nil { return .closing }
+        if answering[id] != nil { return .answeringClose }
+        if pending[id] != nil { return .pending }
+        if strandedWorkspaces.contains(id) { return .stranded }
+        if failedWorkspaces.contains(id) { return .failed }
+        return hasTrackedState(for: ticket) || newTerminals.lost(id) || newTerminals.tab(id) != nil ? .resolved : .absent
+    }
+
+    /// The person closed the creation of `tab` before it existed: purge it and drop its keys. False when none pending.
     public func cancel(tab: String) -> Bool {
         let ids = Set(tabs.filter { $0.value == tab }.map(\.key))
         guard !ids.isEmpty else { return false }
-        for id in ids {
-            tabs[id] = nil
-            earlyTabs[id] = nil
-            pending[id] = nil
-            laneTabs[id] = nil
-            laneMachines[id] = nil
-            newTerminals.tickets.remove(id)
-        }
+        for id in ids { purgeTicket(id) }
         events.removeAll { $0.creation.map(ids.contains) ?? false }
-        // Nothing waits any more: a key with no terminal of its own (no lane, or a lane with no tab) goes with the close,
-        // never into whatever has the focus; a key carried for another terminal stays, to go to it at the hold's end.
         if pending.isEmpty, awaited.isEmpty { events.removeAll { $0.creation.flatMap { laneTabs[$0] } == nil && !isOpenClose($0.creation) && !isStranded($0.creation) } }
         return true
     }
@@ -214,8 +212,7 @@ public final class CreationInputBuffer {
     /// Terminal Tab the daemon refused; `madeTab` names the tab of the terminal one made, `madeSurface` that terminal's id (``NewTerminalKeys``).
     public func resolve(_ ticket: Ticket, awaitsFocus: Bool, workspace: String? = nil, madeTab: (@MainActor () -> String?)? = nil, madeSurface: UInt64? = nil) {
         guard ticket.owner == ObjectIdentifier(self) else { return }
-        earlyTabs[ticket.id] = nil
-        tabs[ticket.id] = nil
+        (earlyTabs[ticket.id], tabs[ticket.id], pressLanes[ticket.id]) = (nil, nil, nil)
         guard let generation = pending.removeValue(forKey: ticket.id) else { return }
         if pending.isEmpty { repliedAt = ContinuousClock.now }
         if awaitsFocus { awaited.insert(generation) }
@@ -273,6 +270,12 @@ public final class CreationInputBuffer {
     /// of #32148). A failed one alone is not enough: until the person acts, their claim keeps the keys.
     public var personLeftEveryCreation: Bool { !movedOnFrom.isEmpty && movedOnFrom.union(failedWorkspaces).count == nextID }
 
+    /// A key typed now makes this hold wait for the focused content still to show, in its own lane (``awaitContent(_:machine:)``):
+    /// the hold waits for no creation (a selection's hold, `holdUntilShown`: at launch it opens before the restored terminal's
+    /// surface, and its keys, with no lane, ran into no view at its bound, hq#22681), it already waits for content (a second
+    /// one gets its own lane), or the person left every creation (``personLeftEveryCreation``).
+    public var mayAwaitFocusedContent: Bool { !holdsCreation || awaitedTab != nil || personLeftEveryCreation }
+
     /// Whether a key typed now with the focus on `focusedTab` goes on to the view at once: the person moved on from every
     /// creation of this hold (new workspaces only), the key is for no creation's or surface's terminal, and no key that
     /// runs as typed waits before it (their order).
@@ -311,6 +314,7 @@ public final class CreationInputBuffer {
         events.removeAll { $0.creation.map(unshown.contains) ?? false }
         Self.logDropped(before - events.count, why: "the window never showed its workspace")
         workspaceTickets.subtract(unshown)
+        for id in unshown { (madeWorkspaces[id], pressLanes[id]) = (nil, nil) }
         return true
     }
 
@@ -401,6 +405,7 @@ public final class CreationInputBuffer {
     /// at the hold's end even when its view never came (by the daemon), never to another one (REOPEN-F4).
     public func awaitSurface(of lane: HeldLane) {
         awaitedTab = lane.tab
+        awaitsPage = false
         _ = adopt(lane)
     }
 
@@ -442,10 +447,11 @@ public final class CreationInputBuffer {
         let waiting = Set(pending.keys).subtracting(closingTabs.keys)
         for id in waiting {
             (pending[id], tabs[id], earlyTabs[id]) = (nil, nil, nil)
-            newTerminals.tickets.remove(id)
+            newTerminals.tickets.remove(id); newTerminals.silentStandIns.remove(id)
+            let press = pressLanes.removeValue(forKey: id)
             if !workspaceTickets.contains(id) {
                 (laneTabs[id], laneMachines[id]) = (nil, nil) // run as typed in what has the keyboard (its provisional view)
-            } else if let press = pressLanes[id], press.personMoves == personMoves, shows(press.lane.tab) {
+            } else if let press, press.personMoves == personMoves, shows(press.lane.tab) {
                 (laneTabs[id], laneMachines[id]) = (press.lane.tab, press.lane.machine) // the person did not move: the press terminal
                 pressDelivered.insert(id)
             } else {

@@ -67,10 +67,11 @@ impl HealthService {
         // then rows, as set_auto_update uses too.
         let current_settings = self.settings.lock().unwrap_or_else(PoisonError::into_inner);
         if current_settings.cache != settings.cache
-            || !current_settings
-                .sources
-                .as_ref()
-                .is_some_and(|current| current.npm == sources.npm && current.brew == sources.brew)
+            || !current_settings.sources.as_ref().is_some_and(|current| {
+                current.npm == sources.npm
+                    && current.brew == sources.brew
+                    && current.antigravity == sources.antigravity
+            })
         {
             return Err(refused("harness_inventory.unavailable"));
         }

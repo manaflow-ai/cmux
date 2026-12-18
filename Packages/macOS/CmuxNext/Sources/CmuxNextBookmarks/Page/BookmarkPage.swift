@@ -85,7 +85,7 @@ public final class BookmarkPageHostProvider: PageProvider {
                 "can_set_folder_icons": .bool(host.bookmarkFolderIconsSupported),
             ])
         case Self.prefix + "icons":
-            return icons(params["ids"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+            return await icons(params["ids"]?.arrayValue?.compactMap(\.stringValue) ?? [])
         case Self.prefix + "open":
             try spendGesture(context)
             // The page shows the daemon's rows: the app's tree serves only when it has the same row.
@@ -161,37 +161,37 @@ public final class BookmarkPageHostProvider: PageProvider {
         }
     }
 
-    private func icons(_ ids: [String]) -> JSONValue {
+    /// Up to ``maxIcons`` icons in one reply: their images are read here on the main actor and encoded off it
+    /// (hang-watch 3cbda935f7: this async call encoded each PNG on the main thread, 2 s waiting on page-ins).
+    private func icons(_ ids: [String]) async -> JSONValue {
         guard let host else { return .null }
         let tree = host.bookmarkTree(profile)
-        var icons: [String: JSONValue] = [:]
-        var masks: [JSONValue] = []
+        var images: [(id: String, image: CGImage, mask: Bool)] = []
         for id in ids.prefix(Self.maxIcons) {
             guard let node = tree.node(id) else { continue }
             if node.isFolder {
-                guard let image = host.bookmarkFolderIcon(node, side: Self.iconSide) else { continue }
-                guard let url = Self.dataURL(image) else { continue }
-                icons[id] = .string(url)
-                if image.isTemplate { masks.append(.string(id)) }
-            } else if let url = host.bookmarkFavicon(node, profile: profile).flatMap(Self.dataURL) {
-                icons[id] = .string(url)
+                guard let image = host.bookmarkFolderIcon(node, side: Self.iconSide), let cgImage = Self.cgImage(image) else { continue }
+                images.append((id, cgImage, image.isTemplate))
+            } else if let cgImage = host.bookmarkFavicon(node, profile: profile) {
+                images.append((id, cgImage, false))
             }
+        }
+        let urls = await Task.detached(priority: .utility) { images.map { $0.image.pngDataURL() } }.value
+        var icons: [String: JSONValue] = [:]
+        var masks: [JSONValue] = []
+        for (entry, url) in zip(images, urls) {
+            guard let url else { continue }
+            icons[entry.id] = .string(url)
+            if entry.mask { masks.append(.string(entry.id)) }
         }
         return .object(["icons": .object(icons), "masks": .array(masks)])
     }
 
-    private static func dataURL(_ image: NSImage) -> String? {
+    private static func cgImage(_ image: NSImage) -> CGImage? {
         var rect = CGRect(origin: .zero, size: image.size)
-        return image.cgImage(forProposedRect: &rect, context: nil, hints: nil).flatMap(dataURL)
+        return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
     }
 
-    private static func dataURL(_ image: CGImage) -> String? {
-        guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return nil }
-        return "data:image/png;base64," + png.base64EncodedString()
-    }
-
-    /// What the page follows while it listens: its profile (a top page's follows its window's
-    /// workspace), the icon revision, and the app tree's row count.
     private struct Followed: Equatable, Sendable {
         var profile: String
         var iconRevision: Int

@@ -76,9 +76,22 @@ for candidate in \
     break
   fi
 done
+# Xcode has already stripped the framework's Swift names while building it
+# (STRIP_SWIFT_SYMBOLS: `strip -D -S -T` after GenerateDSYMFile), so the map
+# takes its names from the dSYM beside the app (the same UUID; the writer
+# ignores another build's): nightly 4611085251001 mapped 388,720 functions,
+# none Swift, from the framework, and 1,047,237 (658,523 Swift) from its dSYM.
+# CMUX_APP_DSYM names another dSYM binary.
+APP_DSYM="${CMUX_APP_DSYM:-}"
+if [ -z "$APP_DSYM" ]; then
+  case "$APP_CODE" in
+    */CmuxNextApp.framework/*) APP_DSYM="$(dirname "$APP_PATH")/CmuxNextApp.framework.dSYM/Contents/Resources/DWARF/$(basename "$APP_CODE")" ;;
+    *) APP_DSYM="$APP_PATH.dSYM/Contents/Resources/DWARF/$(basename "$APP_CODE")" ;;
+  esac
+fi
 if [ -f "$APP_CODE" ]; then
   python3 -I "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/write-app-symbol-map.py" \
-    "$APP_CODE" "$APP_PATH/Contents/Resources/cmux-symbols.bin"
+    --names-from "$APP_DSYM" "$APP_CODE" "$APP_PATH/Contents/Resources/cmux-symbols.bin"
 fi
 strip_executable "$APP_PATH/Contents/MacOS/cmux"
 # The framework keeps its global symbols (-S -x): its one export, and the
@@ -94,9 +107,11 @@ fi
 # its macOS crash reports go to Sentry as image offsets, which the binary's
 # cmux-tui.dSYM (same UUID) resolves to functions and lines: the tree build
 # uploads it (cmux-tui-artifacts.yml sentry-dsyms), the fast nightly client too.
+# --reader: a nightly can bundle a fallback tree's client that predates the
+# CMXSYM2 map format (app-bundle-cmux-tui-client.sh); its map is then CMXSYM1.
 if [ -f "$APP_PATH/Contents/Resources/bin/cmux" ] && [ ! -L "$APP_PATH/Contents/Resources/bin/cmux" ]; then
   python3 -I "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/write-app-symbol-map.py" \
-    "$APP_PATH/Contents/Resources/bin/cmux" "$APP_PATH/Contents/Resources/cmux-tui-symbols.bin"
+    --reader "$APP_PATH/Contents/Resources/bin/cmux" "$APP_PATH/Contents/Resources/bin/cmux" "$APP_PATH/Contents/Resources/cmux-tui-symbols.bin"
 fi
 strip_executable "$APP_PATH/Contents/Resources/bin/cmux"
 strip_executable "$APP_PATH/Contents/Resources/bin/cmux-diff-sidecar"

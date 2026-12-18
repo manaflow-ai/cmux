@@ -13,13 +13,13 @@
 //! does not reload fails the command. Only this command writes the file; no
 //! RPC does.
 
-use crate::cli::host_peering::{Io, PeerTarget, remote_cli};
 use crate::cli::host_steps::{Step, StepResult, StepState};
-use crate::cli::hosts::ssh_argv;
-use crate::cli::output::print_json;
 use crate::harness_health::channel::quote as shell_quote;
+use crate::host_peering::{Io, PeerTarget, remote_cli};
+use crate::hosts::ssh_argv;
 use crate::hub::approvers::Approver;
 use crate::hub::mac_approvers;
+use crate::output::print_json;
 use anyhow::{Context, Result, anyhow};
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
@@ -60,6 +60,21 @@ pub(crate) async fn run(
             let reloaded = reload().await;
             drop(lock);
             json!({"added": id, "reloaded": reloaded?})
+        }
+        Some(ApprovalsCmd::Grant) => {
+            use crate::cli::standing_grant as grant;
+            let key = grant::ensure_key(&grant::key_path())?;
+            let entry = grant::entry(&key);
+            let added = crate::hub::approvers::parse_approvers(std::slice::from_ref(&entry))
+                .map_err(|e| anyhow!("{}", e.message))?;
+            let lock = change(&path, |macs| {
+                macs.retain(|m| m.id != grant::ID);
+                macs.extend(added);
+                Ok(())
+            })?;
+            let reloaded = reload().await;
+            drop(lock);
+            json!({"added": grant::ID, "key": grant::key_path(), "reloaded": reloaded?})
         }
         Some(ApprovalsCmd::Enroll { peer }) => return on_peer(&peer, true, json_out).await,
         Some(ApprovalsCmd::Unenroll { peer }) => return on_peer(&peer, false, json_out).await,
@@ -105,8 +120,8 @@ async fn on_peer(peer: &str, enroll: bool, json_out: bool) -> Result<()> {
     let client = crate::daemon::connect(true).await?;
     let peers = client.request("_acpmux/peers", json!({})).await?;
     let list = peers.get("peers").and_then(Value::as_array).cloned().unwrap_or_default();
-    let (name, host, port) = crate::cli::host_enroll::pick_target(&list, peer);
-    let local_name = crate::cli::hosts::short_name(&crate::hand::pair::hostname());
+    let (name, host, port) = crate::host_enroll::pick_target(&list, peer);
+    let local_name = crate::hosts::short_name(&crate::hand::pair::hostname());
     let t = PeerTarget {
         name: &name,
         host: &host,
@@ -114,10 +129,10 @@ async fn on_peer(peer: &str, enroll: bool, json_out: bool) -> Result<()> {
         local_name: &local_name,
         local_dest: None,
     };
-    let io = crate::cli::host_peering::Live(Some(&*client));
+    let io = crate::host_peering::Live(Some(&*client));
     let r = if enroll { approvals_with(&io, &t, true).await } else { unenroll_with(&io, &t).await };
     if json_out {
-        println!("{}", crate::cli::host_enroll::step_line(&r));
+        println!("{}", crate::host_enroll::step_line(&r));
     } else {
         println!("{}", r.detail);
         if let Some(fix) = &r.fix {
@@ -477,6 +492,6 @@ impl PhonePlan {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_approvals_tests.rs"]
 mod tests;

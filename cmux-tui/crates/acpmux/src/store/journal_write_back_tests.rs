@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! The write-back of the log ranges the open's repair verified (delta reviews 2 and 3 of #35866,
 //! D2 and D3): the verified bytes go back into the file the open read, and never into another
 //! file that a delete or a folder replace put at the same path since. An inode number is not a

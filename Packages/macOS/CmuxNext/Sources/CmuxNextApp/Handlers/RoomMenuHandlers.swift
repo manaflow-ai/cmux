@@ -1,6 +1,7 @@
 import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextSidebar
 
 /// The space menu's own action and lists (SIDEBAR-FOOTER-AND-SPACE-MENU F3):
@@ -30,6 +31,7 @@ enum RoomMenuHandlers {
             guard let services else { return nil }
             if action == "moveWorkspaceToGroup", let ws = try? context.workspace(ActionInvocation(target: target)).model, let sections = try? WorkspaceVerbHandlers.sidebar(showing: ws, context).model.sections {
                 return ActionTargetChoices(cases: SidebarEdits.joinableGroups(for: CmuxNextSidebar.WorkspaceID(ws.id), in: sections).map { ActionEnumCase(value: $0.id.rawValue, title: SidebarGroup.named($0.name)) }) }
+            if action == "tabGroup.addTab", let target, target.kind == .tab, let (tab, pane) = context.targetTab(target.id, ActionInvocation(target: target)) { return TabGroupWrites.joinChoices(for: tab, in: services.daemon(for: pane).store) }
             let cases = targets.targets(of: kind, for: action).map { ActionEnumCase(value: $0.id, title: $0.title) }
             return ActionTargetChoices(cases: cases, current: current(action, target: target, services))
         }
@@ -48,6 +50,6 @@ enum RoomMenuHandlers {
 nonisolated enum RoomMenuStrings {
     static var spaceNotShown: String {
         String(localized: "rooms.refusal.spaceNotShown", defaultValue: "the space is not shown in the active window; switch to it first",
-               table: "Rooms", bundle: .module)
+               table: "Rooms", bundle: .module.inAppLanguage)
     }
 }

@@ -72,7 +72,7 @@ fn sources(root: &Path) -> Vec<(String, String)> {
 /// outside the shared path.
 #[test]
 fn only_the_shared_path_opens_the_cmux_daemon_socket() {
-    let tree = sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+    let tree = sources(&Path::new(crate::manifest_dir()).join("src"));
     assert!(tree.len() > 100, "read acpmux's sources ({} files)", tree.len());
     let stray = unlisted(&tree);
     assert!(

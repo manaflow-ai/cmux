@@ -92,7 +92,7 @@ public final class AgentPageTerminations {
             "reason": termination.reason.rawValue, "pid": Int(termination.pid), "page": page?.page ?? "-",
             "engine": page?.engine ?? "-", "ended_with_it": event.pages.count, "retries": retries,
         ])
-        terminationLogger.error("agent page web content ended reason=\(termination.reason.rawValue, privacy: .public) pid=\(termination.pid) page=\(page?.page ?? "-", privacy: .public) session=\(page?.session ?? "none", privacy: .public) engine=\(page?.engine ?? "-", privacy: .public) ended_with_it=\(event.pages.count) event=\(event.serial); \(retries ? "loads again by itself" : "kept ending: the crash notice offers Reload", privacy: .public)")
+        terminationLogger.error("agent page web content ended reason=\(termination.reason.rawValue, privacy: .public) pid=\(termination.pid) page=\(page?.page ?? "-", privacy: .public) session=\(page?.session ?? "none", privacy: .public) engine=\(page?.engine ?? "-", privacy: .public) ended_with_it=\(event.pages.count) event=\(event.serial); \(retries ? "loads again by itself" : "kept ending: the crash notice shows and it retries slowly", privacy: .public)")
         if !turn.contains(where: { $0 === event }) {
             if turn.isEmpty { afterTurn { [weak self] in self?.endTurn() } }
             turn.append(event)
@@ -197,8 +197,7 @@ public final class AgentPageTerminations {
     /// nothing in a test process. The serial keeps two processes that ended in the same
     /// millisecond apart; a sibling that joins its event later rewrites that event's file.
     nonisolated static func writeToLogs(_ json: Data, date: Date, serial: Int) {
-        let process = ProcessInfo.processInfo
-        guard !AcpmuxEnvironment.isTestProcess(name: process.processName, environment: process.environment) else { return }
+        guard !TestProcess.isCurrent else { return }
         let bundle = String((Bundle.main.bundleIdentifier ?? "unknown").map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" ? $0 : "_" })
         let parts = Calendar(identifier: .gregorian).dateComponents(in: .current, from: date)
         let stamp = String(format: "%04d%02d%02d-%02d%02d%02d-%03d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0,

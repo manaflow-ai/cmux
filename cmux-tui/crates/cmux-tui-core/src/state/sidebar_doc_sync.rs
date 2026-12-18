@@ -214,32 +214,6 @@ fn loose_before(connection: &Connection, position: i64) -> anyhow::Result<Option
         .map(|(session, key, position)| Row { session, key, position, group: None }))
 }
 
-/// What shows right before a row in the old order.
-enum Neighbor {
-    Row(Row),
-    Group(String),
-}
-
-/// The old-order neighbor of a loose row at `position`: the last group
-/// slotted between the previous loose row and it, else that row.
-fn loose_neighbor(connection: &Connection, position: i64) -> anyhow::Result<Option<Neighbor>> {
-    let previous = loose_before(connection, position)?;
-    let floor = previous.as_ref().map_or(i64::MIN, |row| row.position);
-    let group: Option<String> = connection
-        .query_row(
-            "SELECT group_id FROM personal_groups
-             WHERE top_position IS NOT NULL AND top_position <= ?1 AND top_position > ?2
-             ORDER BY top_position DESC, position DESC LIMIT 1",
-            params![position, floor],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(match group {
-        Some(group) => Some(Neighbor::Group(group)),
-        None => previous.map(Neighbor::Row),
-    })
-}
-
 /// The previous member of `group` before `position`.
 fn member_before(
     connection: &Connection,
@@ -295,6 +269,12 @@ pub(crate) fn legacy_group_id(item: &str) -> String {
     item.strip_prefix("itm_g_").unwrap_or(item).to_string()
 }
 
+/// What shows right before a group slot in the old order.
+enum Neighbor {
+    Row(Row),
+    Group(String),
+}
+
 fn neighbor_item(
     connection: &Connection,
     doc: &Doc,
@@ -308,8 +288,127 @@ fn neighbor_item(
     })
 }
 
+/// The id of `item` when it sits among `(section, parent)`.
+fn sibling(item: Option<&Item>, section: &str, parent: Option<&str>) -> Option<ItemId> {
+    item.filter(|item| item.section == section && item.parent.as_deref() == parent)
+        .map(|item| item.id.clone())
+}
+
+/// The document item of personal row `row` when it sits among `(section,
+/// parent)`. None for a closed local workspace: it keeps its row (its place,
+/// which reopen gives back) but has no item.
+fn row_sibling(
+    connection: &Connection,
+    doc: &Doc,
+    local: &str,
+    row: &Row,
+    section: &str,
+    parent: Option<&str>,
+) -> anyhow::Result<Option<ItemId>> {
+    Ok(legacy_workspace(connection, local, &row.session, &row.key)?
+        .and_then(|workspace| sibling(row_item(doc, &workspace), section, parent)))
+}
+
+/// The item a loose entry at `position` of the old order shows right
+/// after in `section`: the nearest earlier loose row, or (with `groups`)
+/// group slotted between it and `position`, that has an item there. Rows
+/// and groups with no item in `section` (closed workspaces, other machines,
+/// Pinned) are passed over, so a reopened workspace lands after its nearest
+/// open neighbor and not at the end (#56144). None: nothing before it.
+///
+/// One pass, newest first: the earlier loose rows and the slotted groups
+/// are each read once, in old order (a group slotted at `top` shows before
+/// the rows at `top` and after, so it comes ahead of a row at `< top`).
+fn placed_loose_before(
+    connection: &Connection,
+    doc: &Doc,
+    local: &str,
+    section: &str,
+    position: i64,
+    groups: bool,
+) -> anyhow::Result<Option<ItemId>> {
+    let mut row_statement = connection.prepare_cached(
+        "SELECT w.session_id, w.workspace_key, w.position FROM personal_workspaces AS w
+         WHERE w.position < ?1
+           AND (w.group_id IS NULL
+                OR NOT EXISTS (SELECT 1 FROM personal_groups AS g WHERE g.group_id = w.group_id))
+         ORDER BY w.position DESC",
+    )?;
+    let mut rows = row_statement.query_map([position], |r| {
+        Ok(Row { session: r.get(0)?, key: r.get(1)?, position: r.get(2)?, group: None })
+    })?;
+    let mut group_statement = connection.prepare_cached(
+        "SELECT group_id, top_position FROM personal_groups
+         WHERE top_position IS NOT NULL AND top_position <= ?1 AND ?2
+         ORDER BY top_position DESC, position DESC",
+    )?;
+    let mut slotted = group_statement.query_map(params![position, groups], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })?;
+    let mut row = rows.next().transpose()?;
+    let mut group = slotted.next().transpose()?;
+    loop {
+        let group_first = match (&row, &group) {
+            (_, None) => false,
+            (None, Some(_)) => true,
+            (Some(row), Some((_, top))) => *top > row.position,
+        };
+        if group_first {
+            if let Some((id, _)) = group.take()
+                && let Some(item) = sibling(group_item(doc, &id), section, None)
+            {
+                return Ok(Some(item));
+            }
+            group = slotted.next().transpose()?;
+            continue;
+        }
+        let Some(next_row) = row.take() else { return Ok(None) };
+        if let Some(item) = row_sibling(connection, doc, local, &next_row, section, None)? {
+            return Ok(Some(item));
+        }
+        row = rows.next().transpose()?;
+    }
+}
+
+/// The item of the nearest earlier member of `group` (before `position`)
+/// that is in the group's item `parent` on the same side as the placed
+/// workspace (`pinned`: pinned inside the group or not), passing over closed
+/// members. The reducer lists a group's pinned members first, so an anchor on
+/// the other side would put an unpinned member at the top of the unpinned
+/// ones (classic import's grouped pins, cmux#79361). An unpinned workspace
+/// with no earlier unpinned member goes right after the group's last pinned
+/// member, which is first among the unpinned ones.
+fn placed_member_before(
+    connection: &Connection,
+    doc: &Doc,
+    local: &str,
+    (section, parent): (&str, &str),
+    group: &str,
+    (mut position, pinned): (i64, bool),
+) -> anyhow::Result<Option<ItemId>> {
+    while let Some(row) = member_before(connection, group, position)? {
+        if let Some(id) = row_sibling(connection, doc, local, &row, section, Some(parent))?
+            && doc.item(&id).is_some_and(|item| item.pinned_in_group() == pinned)
+        {
+            return Ok(Some(id));
+        }
+        position = row.position;
+    }
+    if pinned {
+        return Ok(None);
+    }
+    Ok(doc.list_entries(section, Some(parent)).and_then(|list| {
+        list.iter()
+            .map(|(_, id)| id)
+            .filter(|id| doc.item(id).is_some_and(Item::pinned_in_group))
+            .next_back()
+            .cloned()
+    }))
+}
+
 /// Where an item lands among `(section, parent)`: right after `anchor`
-/// when it is a sibling; first when there is no neighbor; else at the end.
+/// when it is a sibling; first when there is no neighbor; else at the end
+/// (an item already placed stays where it is).
 fn anchored(
     section: &str,
     parent: Option<&str>,
@@ -369,18 +468,28 @@ fn sync_row(
             return Ok(());
         }
     }
-    let neighbor = match &row.group {
-        Some(group) if parent.is_some() => {
-            member_before(connection, group, row.position)?.map(Neighbor::Row)
+    let anchor = match (&row.group, parent.as_deref()) {
+        (Some(group), Some(parent)) => {
+            // A pinned workspace keeps its pin in the group (a band row moved in,
+            // or a member pinned there): it lists among the pinned members.
+            let pinned = placed.as_ref().is_some_and(|item| {
+                item.pinned_in_group()
+                    || (item.section == PINNED_SECTION_ID && item.parent.is_none())
+            });
+            placed_member_before(
+                connection,
+                doc,
+                local,
+                (&section, parent),
+                group,
+                (row.position, pinned),
+            )?
         }
-        _ => loose_neighbor(connection, row.position)?,
+        _ => placed_loose_before(connection, doc, local, &section, row.position, true)?,
     };
-    let anchor = match &neighbor {
-        Some(neighbor) => neighbor_item(connection, doc, local, neighbor)?,
-        None => None,
-    };
+    // No open neighbor before it in its section or group: it goes first.
     let anchor_item = anchor.as_deref().and_then(|id| doc.item(id)).cloned();
-    let target = anchored(&section, parent.as_deref(), anchor_item.as_ref(), neighbor.is_some());
+    let target = anchored(&section, parent.as_deref(), anchor_item.as_ref(), false);
     match placed {
         Some(item) if already_at(doc, &item, &target) => {}
         Some(item) => try_apply(batch, Op::Move { items: vec![item.id], to: target }),
@@ -514,6 +623,8 @@ fn sync_group(
     if doc.section(&item.section).is_none_or(|section| section.kind.machine().is_none()) {
         return Ok(());
     }
+    // A slot keeps the old anchor rule: a closed or foreign neighbor leaves
+    // a placed group where it is, so group order among groups never jumps.
     let neighbor = match group.top_position {
         Some(top) => loose_before(connection, top)?.map(Neighbor::Row),
         None => {
@@ -574,8 +685,11 @@ fn sync_flag(
     if batch.doc().workspace_item(&reference).is_none() {
         try_apply(batch, Op::Adopt { refs: vec![reference.clone()], to: None });
     }
+    // Not pinned yet: neither a row of the Pinned band nor a member pinned inside
+    // its group. Pin decides where (a member is pinned inside its group, in a pinned
+    // group too; anything else goes to the band).
     if let Some(item) = batch.doc().workspace_item(&reference)
-        && item.section != PINNED_SECTION_ID
+        && !(item.pinned_in_group() || (item.section == PINNED_SECTION_ID && item.parent.is_none()))
     {
         let id = item.id.clone();
         try_apply(batch, Op::Pin { items: vec![id] });

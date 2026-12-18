@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A Stop that comes while a prompt's model-sized copies are made (`model_copies.rs`,
 //! `turns::agent_blocks`) is never overtaken: the prompt is not written to the agent, at a
 //! turn's start, for a steer into a running turn, or on the fallback after a failover.
@@ -11,7 +12,7 @@ const WAIT: Duration = Duration::from_secs(20);
 /// (`FAKE_FALLBACK=1`) when `fails_over`.
 async fn chat(env: &[&str], fails_over: bool) -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut argv = vec!["/usr/bin/env"];
     argv.extend(env);
     argv.extend(["python3", fake]);
@@ -366,6 +367,7 @@ async fn compaction_queue_interrupt_preserves_only_its_replacement_prompt() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_delayed_remote_floor_cancel_cannot_cancel_the_next_turn() {
     let (hub, s) = chat(&["FAKE_RESET_CANCEL_ON_PROMPT=1"], false).await;
+    let mut events = hub.subscribe();
     let running = {
         let (hub, s) = (hub.clone(), s.clone());
         tokio::spawn(async move {
@@ -373,9 +375,15 @@ async fn a_delayed_remote_floor_cancel_cannot_cancel_the_next_turn() {
                 .await
         })
     };
+    // The agent's own "running", not the chat's Running status: this agent forgets a cancel
+    // that comes before it starts the prompt (FAKE_RESET_CANCEL_ON_PROMPT), and the chat is
+    // Running once the prompt is written, which on a loaded runner can be well before that.
     let started = async {
-        while s.meta().status != SessionStatus::Running {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.record.msg["params"]["update"]["content"]["text"] == "running" {
+                break;
+            }
         }
     };
     tokio::time::timeout(WAIT, started).await.expect("the first turn runs");

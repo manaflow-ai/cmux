@@ -75,7 +75,7 @@ public nonisolated struct SidebarGroup: Identifiable, Hashable, Sendable {
     /// onto-drop, "group selected"): the home daemon refuses an empty name.
     public static func named(_ name: String) -> String {
         guard name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return name }
-        return String(localized: "sidebar.group.newName", defaultValue: "New Group", bundle: .module)
+        return String(localized: "sidebar.group.newName", defaultValue: "New Group", bundle: .localizedModule)
     }
 
     public init(
@@ -176,6 +176,32 @@ public nonisolated struct SidebarGroup: Identifiable, Hashable, Sendable {
         return collapsed && loading ? loadingActivity : .idle
     }
 
+    /// Whether a collapsed group has both active loading/work and an unread or done member (with no
+    /// stronger error or waiting state), so its header can draw the combined `SidebarBusyUnreadMark`.
+    public func hasBusyAndUnread(collapsed: Bool) -> Bool {
+        guard collapsed else { return false }
+        var success = false
+        var loading = false
+        for workspace in workspaces {
+            switch workspace.activity {
+            case .error, .waiting:
+                return false
+            case .busy, .working:
+                loading = true
+            case .success:
+                success = true
+            case .idle, .paused:
+                break
+            }
+            switch workspace.unread {
+            case .none: break
+            case .dot: success = true
+            case let .count(n): if n > 0 { success = true }
+            }
+        }
+        return success && loading
+    }
+
     /// Strongest activity among children, shown on a collapsed group header
     /// with `sidebar.detailedStatusIcons` on.
     public var aggregateActivity: StatusIndicatorState {
@@ -251,13 +277,16 @@ public nonisolated struct SidebarListItem: Hashable, Sendable {
     public var title: String
     /// The page icon address of a link (stored on the item, else the site's own).
     public var iconAddress: String?
+    /// The explicit Space of a link, tab or app. An unstamped group member follows its visible group.
+    public var room: String?
     /// Archived in the sidebar document: the row draws dimmed. Set by `arrange`.
     public var isArchived = false
 
-    public init(id: String, ref: LayoutItemRef, title: String, iconAddress: String? = nil) {
+    public init(id: String, ref: LayoutItemRef, title: String, iconAddress: String? = nil, room: String? = nil) {
         self.id = id
         self.ref = ref
         self.title = title
         self.iconAddress = iconAddress
+        self.room = room
     }
 }

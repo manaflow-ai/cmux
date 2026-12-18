@@ -39,6 +39,7 @@
 #   records submission_id=unsubmitted: it is never accepted, so it reaches the
 #   6 h fallback like a refused submission.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 if [ "$#" -ne 6 ]; then
   echo "usage: resume-stapled-app-notarization.sh <state> <signed-app> <release-dmg> <immutable-dmg> <app-entitlements> <outer-state>" >&2
   exit 2
@@ -93,7 +94,7 @@ continue_stapled() {
     if [ "$left" -gt 0 ] && [ "$left" -le "$DEADLINE_WAIT_SECONDS" ]; then
       # A bounded wait to the recorded deadline (the poll decided it due).
       echo "Waiting ${left}s for the 6 h deadline of the stapled-app DMG"
-      sleep "$left"
+      sleep "$left"  # sleep-ok: waits to a wall-clock deadline, nothing to observe
     fi
   fi
   "$RESUME_TOOL" "$state" "$APP_PATH" "$dmg" "$DMG_IMMUTABLE" || status=$?

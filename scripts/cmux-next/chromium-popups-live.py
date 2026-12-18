@@ -7,7 +7,9 @@
 Launches the tagged app (activated: real input needs the front app), opens a local page in a
 Chromium tab and drives Chromium's popup widgets with REAL input through cua-driver: clicks
 and pointer moves at screen positions (scope desktop, the window server routes them) and HID
-key presses in the app (`debug.key` to the page). No JavaScript click. Checks:
+key presses in the app (`debug.key` to the page). No JavaScript click. Those keys go to the page's child window,
+which exists only with in-tree pages off (on by default): the popup checks launch with CMUX_IN_TREE_PAGES=0
+(in_tree_mode.py) and stop when the app reports another mode. Checks:
 
   1. <datalist>: a real click on the first suggestion fills the input;
   2. <datalist>: the real pointer moved over the second suggestion, then Return, fills it (hover);
@@ -23,10 +25,13 @@ The app is quit and the tag's daemons stopped at the end. Exits 1 when a check f
 """
 import argparse, base64, functools, glob, http.server, json, os, plistlib, socket, subprocess, sys, tempfile, threading, time
 import urllib.parse
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
 from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+from state_wait import wait_stable  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -153,7 +158,8 @@ def raise_app():
     cua("bring_to_front", {"pid": app.pid})
     if WINDOW_ID:
         rpc("debug.window.focus", {"window": WINDOW_ID})
-    time.sleep(0.6)
+    if not quiet_wait(app_active, 5):
+        print("note: the app did not become active after raising it", flush=True)
 
 
 def page_origin():
@@ -190,12 +196,23 @@ def real_click(point):
         top = front_owner(point)
         if top and top.get("pid") != app.pid:
             OCCLUDED.append(f"({x:.0f}, {y:.0f}) under {top.get('owner')}")
+    journal_before = {json.dumps(e, sort_keys=True) for e in mouse_entries()}
     reply = cua("click", {"x": round(x * SCALE), "y": round(y * SCALE), "scope": "desktop"})
     print(f"real click at ({x:.0f}, {y:.0f}) pt on window {top and top.get('id')} ({top and top.get('owner')}):",
           (reply.get("summary") or json.dumps(reply))[:120], flush=True)
-    time.sleep(0.3)
-    mice = [e for e in ((rpc("debug.journal", {"last": 12}) or {}).get("entries") or []) if "mouse" in json.dumps(e)]
+    # The app took the click: a mouse entry the journal did not have before it (best effort, it is only printed).
+    if not quiet_wait(lambda: any(json.dumps(e, sort_keys=True) not in journal_before for e in mouse_entries()), 5):
+        print("  note: no new mouse entry in the journal 5 s after the click", flush=True)
+    mice = mouse_entries()
     print("  journal (mouse):", json.dumps(mice[-2:])[:400], flush=True)
+
+
+def mouse_entries():
+    return [e for e in ((rpc("debug.journal", {"last": 12}) or {}).get("entries") or []) if "mouse" in json.dumps(e)]
+
+
+def focused_id():
+    return js("document.activeElement ? document.activeElement.id : ''")
 
 
 def real_move(point):
@@ -254,7 +271,8 @@ def open_popup(element_id, opener):
 
 def reset(element_id, value=""):
     js(f"(() => {{ const e = document.getElementById('{element_id}'); e.value = {json.dumps(value)}; e.blur(); return true }})()")
-    time.sleep(0.3)
+    wait_for(lambda: js(f"document.getElementById('{element_id}').value") == value and focused_id() != element_id,
+             f"the {element_id} field reset and blurred", 5)
 
 
 def value(element_id):
@@ -282,9 +300,20 @@ def measure_idle_cpu(url, seconds):
     for _ in range(3):
         rpc("action.run", {"action": "openBrowser.chromium", "args": {"url": url}, "focus": True})
         time.sleep(3)
-    time.sleep(20)  # settle: page loads, warm-up timers
+    # The tabs' loads and warm-up timers end: the bundle's CPU over a 1 s window stays under a fifth of a core twice.
+    calm = [0, bundle_cpu(), time.monotonic()]
+
+    def quieter():
+        time.sleep(1)  # sleep-ok: the 1 s window the CPU delta is read over
+        now, at = bundle_cpu(), time.monotonic()
+        used = sum(cpu - calm[1].get(pid, (0.0, name))[0] for pid, (cpu, name) in now.items())
+        calm[0] = calm[0] + 1 if used / max(1e-3, at - calm[2]) < 0.2 else 0
+        calm[1], calm[2] = now, at
+        return calm[0] >= 2
+    if not quiet_wait(quieter, 90):
+        print("note: the app's CPU never went quiet in 90 s after opening the tabs; measuring anyway", flush=True)
     before, start = bundle_cpu(), time.monotonic()
-    time.sleep(seconds)  # the measurement window (wall clock), not app synchronization
+    time.sleep(seconds)  # sleep-ok: the measurement window (wall clock), not app synchronization
     after, wall = bundle_cpu(), time.monotonic() - start
     rows, total = [], 0.0
     for pid, (cpu, name) in after.items():
@@ -344,11 +373,16 @@ teardown = TagTeardown(APP)
 teardown.install()
 if os.path.exists(SOCKET):
     os.unlink(SOCKET)
-app = subprocess.Popen([BINARY], env={
+ENV = {
     "HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
     "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_SOCKET_MODE": "automation",
     "CMUX_NEXT_TEST_WINDOW_SCREEN": "main", "CMUX_NEXT_CONFIG_FILE": CONFIG,
-    "CMUX_NEXT_TEST_WINDOW_FRAME": "60,60,1100,760"},
+    "CMUX_NEXT_TEST_WINDOW_FRAME": "60,60,1100,760"}
+if not opts.idle_cpu:
+    # The popup checks type through the page's child window (page_key: debug.key target page), which exists only with
+    # in-tree pages off, and they are on by default. --idle-cpu types nothing and keeps the build's mode.
+    in_tree_mode.apply("off", ENV)
+app = subprocess.Popen([BINARY], env=ENV,
     stdout=open(os.path.join(opts.out, "app.log"), "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
 print(f"app pid {app.pid}, scale {SCALE}, out {opts.out}", flush=True)
 MAIN_WINDOW = None
@@ -357,6 +391,10 @@ WINDOW_ID = None
 OCCLUDED = []
 try:
     wait_for(lambda: os.path.exists(SOCKET) and "error" not in (rpc("debug.focus") or {"error": 1}), "app socket", 180)
+    if not opts.idle_cpu:
+        in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+        if in_tree_problem:
+            sys.exit(in_tree_problem)
     if not quiet_wait(lambda: (rpc("debug.surfaces") or {}).get("windows"), 30):
         rpc("action.run", {"action": "newWindow", "origin": "script"})
 
@@ -385,14 +423,15 @@ try:
     PAGE_WINDOW = max(pages, key=lambda w: w["frame"]["width"] * w["frame"]["height"])["id"] if pages else None
     safe_print("windows: main", MAIN_WINDOW, "page", PAGE_WINDOW, "state id", WINDOW_ID, flush=True)
     raise_app()
-    time.sleep(1.0)
+    wait_stable(lambda: (page_origin(), element_center("list")), "the page's place on screen after raising the app",
+                timeout=10, interval=0.1)
     safe_print("snapshot", rpc("debug.window_snapshot", {"path": os.path.join(opts.out, "0-page.png")}), flush=True)
     safe_print("page origin", page_origin(), "datalist input at", element_center("list"), flush=True)
 
     # 1. <datalist>: a real click on the first suggestion.
     def open_datalist():
         real_click(element_center("list"))
-        time.sleep(0.4)
+        quiet_wait(lambda: focused_id() == "list", 5)  # the click focused the field (a first click may not: open_popup retries)
         page_key("down")
 
     popup = open_popup("list", open_datalist)
@@ -446,7 +485,7 @@ try:
     #    from the page, so a pointer elsewhere on a shared host cannot steal it), then a real click
     #    on the saved entry fills the field.
     js("(() => { document.getElementById('auto').focus(); return true })()")
-    time.sleep(0.4)
+    wait_for(lambda: focused_id() == "auto", "the autofill field takes focus", 5)
     for character in SAVED:
         page_key(character)
     typed = value("auto")
@@ -458,7 +497,7 @@ try:
 
     def open_autocomplete():
         real_click(element_center("auto"))
-        time.sleep(0.4)
+        quiet_wait(lambda: focused_id() == "auto", 5)  # the click focused the field (a first click may not: open_popup retries)
         page_key("down")
 
     popup = open_popup("auto", open_autocomplete)

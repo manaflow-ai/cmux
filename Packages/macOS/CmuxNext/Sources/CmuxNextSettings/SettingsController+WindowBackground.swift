@@ -13,10 +13,21 @@ extension SettingsController {
     }
 
     /// The linked window background edits for writing `value` at `path`, read against `root`;
-    /// a managed key is never written.
+    /// a managed key is never written. Turning a background picture on from `none` clears an opaque
+    /// `backgroundOpacity: 1` left by selecting `none` so the chosen picture renders immediately.
     func windowBackgroundLinkedEdits(writing path: [String], value: JSONValue?,
                                      in root: JSONValue) -> [(path: [String], value: JSONValue?)] {
-        WindowBackgroundSetting.linkedEdits(writing: path, value: value, in: root, ghosttyMaterial: ghosttyWindowMaterial)
+        if path == BackdropSelectionSetting.configPath, let raw = value?.stringValue, raw != "none" {
+            let previous = root.value(at: BackdropSelectionSetting.configPath)?.stringValue
+            if (previous == nil || previous == "none"), root.value(at: WindowBackgroundSetting.opacityPath)?.doubleValue == 1 {
+                let clearOpacity: [(path: [String], value: JSONValue?)] = [(WindowBackgroundSetting.opacityPath, nil)]
+                let linked = WindowBackgroundSetting.linkedEdits(writing: WindowBackgroundSetting.opacityPath, value: nil,
+                                                                 in: root, ghosttyMaterial: ghosttyWindowMaterial)
+                return (clearOpacity + linked).filter { managedKeys[$0.path.joined(separator: ".")] == nil }
+            }
+            return []
+        }
+        return WindowBackgroundSetting.linkedEdits(writing: path, value: value, in: root, ghosttyMaterial: ghosttyWindowMaterial)
             .filter { managedKeys[$0.path.joined(separator: ".")] == nil }
     }
 
@@ -58,13 +69,13 @@ extension SettingsController {
         }
     }
 
-    /// The linked edits for a write, read against the file as it is now.
-    func windowBackgroundLinkedEdits(writing path: [String], value: JSONValue?) async throws -> [(path: [String], value: JSONValue?)] {
-        let keys = [WindowBackgroundSetting.opacityPath, WindowBackgroundSetting.materialPath]
+    /// The linked edits for a write, read against `file` (the settings file's parsed document).
+    func windowBackgroundLinkedEdits(writing path: [String], value: JSONValue?, inFile file: JSONValue) -> [(path: [String], value: JSONValue?)] {
+        let keys = [WindowBackgroundSetting.opacityPath, WindowBackgroundSetting.materialPath, BackdropSelectionSetting.configPath]
         guard keys.contains(path) else { return [] }
         var root = JSONValue.object([:])
         for key in keys {
-            if let stored = try await file.value(at: key) { root = Self.replacing(key, with: stored, in: root) }
+            if let stored = file.value(at: key) { root = Self.replacing(key, with: stored, in: root) }
         }
         return windowBackgroundLinkedEdits(writing: path, value: value, in: root)
     }

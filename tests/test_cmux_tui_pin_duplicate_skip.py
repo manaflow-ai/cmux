@@ -35,7 +35,16 @@ FAILURES = []
 FAKE_CURL = r"""#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
-url = next(a for a in args if a.startswith("http")).split("?")[0]
+full = next(a for a in args if a.startswith("http"))
+url = full.split("?")[0]
+if os.environ.get("FAKE_CLAIM_OWNER") and "audience=cmux-ci-tree-claim" in full:
+    print(json.dumps({"value": "oidc"}))
+    sys.exit(0)
+if os.environ.get("FAKE_CLAIM_OWNER") and url.endswith("/github/tree-claim"):
+    owner = os.environ["FAKE_CLAIM_OWNER"]
+    open(args[args.index("-o") + 1], "w").write(json.dumps({"owner_run_id": int(owner), "granted": owner == "5"}))
+    sys.stdout.write("200")
+    sys.exit(0)
 if "/actions/" in url:
     print("{}")
     sys.exit(0)
@@ -48,7 +57,28 @@ if os.environ.get("FAKE_PUBLISHED") != "1":
 if name == "daemon-tests.json" and os.environ.get("FAKE_MARKER") != "1":
     sys.exit(22)
 if "/tree/" not in url:
-    sys.exit(0 if os.environ.get("FAKE_COMMIT") != "0" else 22)
+    if os.environ.get("FAKE_COMMIT") == "0":
+        sys.exit(22)
+    if name == "manifest.json":
+        bins = {"cmux-tui-aarch64-apple-darwin": "a" * 64}
+        if os.environ.get("FAKE_COMMIT_X86_64") == "1":
+            bins["cmux-tui-x86_64-apple-darwin"] = "b" * 64
+        body = json.dumps({"commit": "c" * 40, "binaries": bins})
+        if out and out != "/dev/null":
+            open(out, "w").write(body)
+        elif not out:
+            sys.stdout.write(body)
+        sys.exit(0)
+    if name == "manifest-universal.json":
+        if os.environ.get("FAKE_COMMIT_UNIVERSAL_SUPPLEMENT") != "1":
+            sys.exit(22)
+        body = json.dumps({"commit": "c" * 40, "binaries": {"cmux-tui-aarch64-apple-darwin": "a" * 64, "cmux-tui-x86_64-apple-darwin": "b" * 64}})
+        if out and out != "/dev/null":
+            open(out, "w").write(body)
+        elif not out:
+            sys.stdout.write(body)
+        sys.exit(0)
+    sys.exit(22)
 key = url.split("/tree/")[1].split("/")[0]
 names = ["cmux-tui-aarch64-apple-darwin", "cmux-tui-app-host-aarch64-apple-darwin", "cmux-tui-cloud-server-aarch64-apple-darwin"]
 if name == "completion.json":
@@ -164,6 +194,48 @@ def main():
     result, out = preflight(pin, event="workflow_dispatch", FAKE_PUBLISHED="1", FAKE_WINDOWS="1", FAKE_MARKER="1")
     _check(result.returncode == 0 and out.get("daemon_marker") == "false" and daemon_tests_run(out),
            f"a dispatch on a pin ref of a tested tree still tests it ({out.get('daemon_marker')})")
+
+    # A no-input dispatch on feat-cmux-next (the bot backfill) publishes the branch tree like a push: a
+    # published key builds nothing, and an unpublished one waits for the key's owner. Two backfills at
+    # successive tips built key eca1745577 twice (2026-11-21). A dispatch with inputs still builds.
+    feat = "refs/heads/feat-cmux-next"
+    claim = {"ACTIONS_ID_TOKEN_REQUEST_URL": "https://token.invalid/?x=1", "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "t"}
+    result, out = preflight(feat, event="workflow_dispatch", BRANCH_DISPATCH="true", FAKE_PUBLISHED="1", FAKE_WINDOWS="1")
+    _check(result.returncode == 0 and out.get("run_macos") == "false",
+           f"a feat-cmux-next backfill dispatch of a published tree builds nothing ({out.get('run_macos')}, {result.stderr.strip()[-300:]})")
+    result, out = preflight(feat, event="workflow_dispatch", BRANCH_DISPATCH="false", FAKE_PUBLISHED="1", FAKE_WINDOWS="1")
+    _check(result.returncode == 0 and out.get("run_macos") == "true",
+           f"a feat-cmux-next dispatch with macos_runner or include_windows still builds ({out.get('run_macos')})")
+    result, out = preflight(feat, event="workflow_dispatch", BRANCH_DISPATCH="true", FAKE_CLAIM_OWNER="4", **claim)
+    _check(result.returncode == 0 and out.get("owner_run_id") == "4",
+           f"a feat-cmux-next backfill dispatch of an unpublished key waits for the key's owner ({out.get('owner_run_id')!r}, {result.stderr.strip()[-300:]})")
+    result, out = preflight(feat, event="workflow_dispatch", BRANCH_DISPATCH="true", FAKE_CLAIM_OWNER="5", **claim)
+    _check(result.returncode == 0 and out.get("owner_run_id") == "" and out.get("run_macos") == "true",
+           f"a feat-cmux-next backfill dispatch that wins the claim builds ({out.get('owner_run_id')!r}, {out.get('run_macos')})")
+    result, out = preflight(feat, event="workflow_dispatch", BRANCH_DISPATCH="false", FAKE_CLAIM_OWNER="4", **claim)
+    _check(result.returncode == 0 and out.get("owner_run_id") == "",
+           f"a feat-cmux-next dispatch with inputs does not claim ({out.get('owner_run_id')!r})")
+
+    # rc/* pushes build universal (arm64 + x86_64) commit manifests even when feat-cmux-next
+    # already published the arm64 tree, never defer to a tree claim, skip only if this exact
+    # RC commit already has x86_64-apple-darwin (in manifest.json or manifest-universal.json),
+    # and supplement with manifest-universal.json when manifest.json was written arm64-only.
+    rc = "refs/heads/rc/v2.0.0"
+    result, out = preflight(rc, FAKE_PUBLISHED="1", FAKE_WINDOWS="1", FAKE_COMMIT="0")
+    _check(result.returncode == 0 and out.get("run_macos") == "true",
+           f"an rc/* push with a ready arm64 tree and no commit manifest still builds x86_64 ({result.returncode}, {out.get('run_macos')}, {result.stderr.strip()[-300:]})")
+    result, out = preflight(rc, FAKE_PUBLISHED="1", FAKE_WINDOWS="1", FAKE_COMMIT="1", FAKE_COMMIT_X86_64="1")
+    _check(result.returncode == 0 and out.get("run_macos") == "false",
+           f"an rc/* push whose commit manifest already has x86_64-apple-darwin skips rebuilding ({result.returncode}, {out.get('run_macos')})")
+    result, out = preflight(rc, FAKE_PUBLISHED="1", FAKE_WINDOWS="1", FAKE_COMMIT="1", FAKE_COMMIT_X86_64="0")
+    _check(result.returncode == 0 and out.get("run_macos") == "true" and out.get("rc_supplement_manifest") == "true",
+           f"an rc/* push onto a commit already published arm64-only supplements manifest-universal.json ({result.returncode}, {out.get('run_macos')}, {out.get('rc_supplement_manifest')})")
+    result, out = preflight(rc, FAKE_PUBLISHED="1", FAKE_WINDOWS="1", FAKE_COMMIT="1", FAKE_COMMIT_X86_64="0", FAKE_COMMIT_UNIVERSAL_SUPPLEMENT="1")
+    _check(result.returncode == 0 and out.get("run_macos") == "false",
+           f"an rc/* push whose manifest-universal.json already exists skips rebuilding ({result.returncode}, {out.get('run_macos')})")
+    result, out = preflight(rc, FAKE_PUBLISHED="0", FAKE_COMMIT="0", FAKE_CLAIM_OWNER="4", **claim)
+    _check(result.returncode == 0 and out.get("owner_run_id") == "" and out.get("run_macos") == "true",
+           f"an rc/* push does not defer to an arm64-only tree claim ({out.get('owner_run_id')!r}, {out.get('run_macos')})")
 
     if FAILURES:
         print(f"{len(FAILURES)} failure(s)")

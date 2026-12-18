@@ -339,17 +339,21 @@ fn serve_machine_lifecycle_snapshot(
     stream: &mut UnixStream,
     reader: &mut BufReader<UnixStream>,
     snapshot: &protocol::SnapshotResult,
-) {
+) -> Option<u64> {
     let request: protocol::RequestEnvelope = read_frame(reader);
-    assert!(matches!(
-        &request.request,
+    let known_revision = match &request.request {
         protocol::ProviderRequest::MachineLifecycleSnapshot(params)
-            if params.scope_id == snapshot.selected_scope_id
-    ));
+            if params.scope_id == snapshot.selected_scope_id =>
+        {
+            params.known_revision
+        }
+        request => panic!("expected machine lifecycle snapshot, got {request:?}"),
+    };
     write_frame(
         stream,
         &protocol::ResponseEnvelope::success(request.id, machine_lifecycle_snapshot(snapshot)),
     );
+    known_revision
 }
 
 fn snapshot(
@@ -426,14 +430,18 @@ fn serve_workspace_snapshot(
     stream: &mut UnixStream,
     reader: &mut BufReader<UnixStream>,
     snapshot: &protocol::WorkspaceSnapshotResult,
-) {
+) -> Option<u64> {
     let request: protocol::RequestEnvelope = read_frame(reader);
-    assert!(matches!(
-        &request.request,
+    let known_revision = match &request.request {
         protocol::ProviderRequest::WorkspaceSnapshot(params)
-            if params.machine_id == snapshot.machine_id
-    ));
+            if params.machine_id == snapshot.machine_id =>
+        {
+            params.known_revision
+        }
+        request => panic!("expected workspace snapshot, got {request:?}"),
+    };
     write_frame(stream, &protocol::ResponseEnvelope::success(request.id, snapshot.clone()));
+    known_revision
 }
 
 fn serve_runtime_refresh(
@@ -3483,8 +3491,10 @@ fn runtime_identity_lease_blocks_a_second_cursor_and_reuses_it_after_release() {
             })
             .unwrap();
     });
+    // The blocked runtime waits out a lease that is about to be dropped
+    // (NOTICE_IDENTITY_LEASE_PATIENCE) before it refuses.
     let blocked_error = blocked_outcome
-        .recv_timeout(Duration::from_secs(2))
+        .recv_timeout(Duration::from_secs(6))
         .expect("second runtime did not fail before subscribing")
         .expect_err("second runtime unexpectedly acquired the shared notice cursor");
     assert_eq!(blocked_error, localization::catalog().sidebar.provider_connection_already_running);
@@ -3565,6 +3575,40 @@ fn snapshot_event_replaces_dynamic_ui_with_stable_machine_key() {
     // ends that wait at once instead of after the 30 s request timeout.
     finish.send(()).unwrap();
     worker.join().unwrap();
+    drop(runtime);
+    server.join().unwrap();
+}
+
+#[test]
+fn refresh_reuses_matching_provider_snapshot_revisions() {
+    let socket = TestProviderSocket::bind();
+    let listener = socket.listener();
+    let catalog = provider_managed_snapshot(7);
+    let workspace = active_workspace_snapshot(11);
+    let server_catalog = catalog.clone();
+    let server_workspace = workspace.clone();
+    let server = thread::spawn(move || {
+        let (mut stream, mut reader) = serve_initial_snapshot(&listener, server_catalog.clone());
+        serve_workspace_snapshot(&mut stream, &mut reader, &server_workspace);
+
+        let refresh: protocol::RequestEnvelope = read_frame(&mut reader);
+        let protocol::ProviderRequest::Snapshot(params) = refresh.request else {
+            panic!("refresh did not request the provider snapshot");
+        };
+        assert_eq!(params.known_revision, Some(7));
+        write_frame(
+            &mut stream,
+            &protocol::ResponseEnvelope::success(refresh.id, server_catalog.clone()),
+        );
+        assert_eq!(
+            serve_machine_lifecycle_snapshot(&mut stream, &mut reader, &server_catalog),
+            Some(7)
+        );
+        assert_eq!(serve_workspace_snapshot(&mut stream, &mut reader, &server_workspace), Some(11));
+    });
+
+    let mut runtime = ProviderMachineRuntime::connect(&socket.path, token()).unwrap();
+    runtime.refresh().unwrap();
     drop(runtime);
     server.join().unwrap();
 }
@@ -4008,15 +4052,15 @@ fn answer_create(
     (params.scope_id, params.mutation_id)
 }
 
-/// A full ledger of unanswered creates never forgets one: the next new create
-/// is refused before it reaches the provider, and a retry of the oldest still
-/// replays its mutation_id, so it cannot make a second machine. Its answer
-/// frees one slot for the refused create.
+/// The ledger of unanswered creates is not capped by count: past the 32 it once
+/// refused at, a new create still reaches the provider with its own id, and a
+/// retry of the oldest still replays its mutation_id, so it cannot make a
+/// second machine.
 #[test]
-fn a_full_unsettled_ledger_refuses_new_creates_and_still_replays_the_oldest() {
+fn an_unsettled_ledger_past_the_old_cap_admits_new_creates_and_still_replays_the_oldest() {
     use crate::machine_provider_client::ProviderRequestDeadlines;
 
-    let pending = MAX_UNSETTLED_MUTATIONS;
+    let pending = 40;
     let socket = TestProviderSocket::bind();
     let listener = socket.listener();
     let catalog = provider_managed_snapshot(1);
@@ -4037,12 +4081,12 @@ fn a_full_unsettled_ledger_refuses_new_creates_and_still_replays_the_oldest() {
         let unique: HashSet<_> = sent.iter().collect();
         assert_eq!(unique.len(), pending, "each distinct create mints its own id");
 
-        // The refused create never arrives: the next frame is the oldest's retry.
+        // The oldest's retry replays its id.
         let (scope, retry_id) = answer_create(&mut stream, &mut reader, "machine-0");
-        assert_eq!(scope, id("scope-0"), "the refused create reached the provider");
+        assert_eq!(scope, id("scope-0"));
         assert_eq!(retry_id, sent[0], "the oldest create's retry minted a new mutation_id");
 
-        // The settled slot admits the create that was refused.
+        // A new create past the old cap goes through with an id of its own.
         let (scope, admitted_id) = answer_create(&mut stream, &mut reader, "machine-new");
         assert_eq!(scope, id(&format!("scope-{pending}")));
         assert!(!sent.contains(&admitted_id), "a new create needs a new mutation_id");
@@ -4068,16 +4112,6 @@ fn a_full_unsettled_ledger_refuses_new_creates_and_still_replays_the_oldest() {
         );
     }
 
-    for _ in 0..2 {
-        let refused = runtime
-            .send_mutation::<protocol::CreateMachineResult>(create_in_scope(pending))
-            .expect_err("a new create past the ledger's capacity must be refused");
-        let full = refused
-            .downcast_ref::<UnsettledMutationsFull>()
-            .unwrap_or_else(|| panic!("refused with {refused:#} instead of a full ledger"));
-        assert_eq!(full.pending, pending);
-        assert!(refused.to_string().contains("still waiting for an answer"));
-    }
     assert_eq!(runtime.unsettled_mutations.entries.len(), pending);
 
     runtime.client.set_request_deadlines(ProviderRequestDeadlines::PRODUCTION);
@@ -4087,7 +4121,7 @@ fn a_full_unsettled_ledger_refuses_new_creates_and_still_replays_the_oldest() {
     assert_eq!(runtime.unsettled_mutations.entries.len(), pending - 1);
 
     let created: protocol::CreateMachineResult =
-        runtime.send_mutation(create_in_scope(pending)).expect("a freed slot admits a new create");
+        runtime.send_mutation(create_in_scope(pending)).expect("a new create past the old cap");
     assert_eq!(created.machine_id, id("machine-new"));
     assert_eq!(runtime.unsettled_mutations.entries.len(), pending - 1);
 
@@ -4096,8 +4130,7 @@ fn a_full_unsettled_ledger_refuses_new_creates_and_still_replays_the_oldest() {
 }
 
 /// A mutation refused before its frame was written left nothing on the
-/// provider, so it must not hold a ledger slot. Forty refused connects in
-/// forty scopes would otherwise fill all 32 slots and block every create.
+/// provider, so it must not hold a ledger slot.
 #[test]
 fn mutations_refused_before_sending_leave_no_slot_and_a_create_still_goes_through() {
     const REFUSED: usize = 40;
@@ -4150,13 +4183,13 @@ fn mutations_refused_before_sending_leave_no_slot_and_a_create_still_goes_throug
 }
 
 /// An external connect goes through the one ledger: its unanswered attempt
-/// takes a slot (so 31 more fill the ledger and refuse a new create) and its
-/// retry replays the id the first attempt sent.
+/// takes a slot, more unanswered creates than the 32 the ledger once refused at
+/// leave it there, and its retry replays the id the first attempt sent.
 #[test]
 fn an_unanswered_external_connect_holds_a_ledger_slot_and_its_retry_replays_its_id() {
     use crate::machine_provider_client::ProviderRequestDeadlines;
 
-    let others = MAX_UNSETTLED_MUTATIONS - 1;
+    let others = 40;
     let socket = TestProviderSocket::bind();
     let listener = socket.listener();
     let mut catalog = snapshot(1, "Existing", protocol::MachineStatus::Running);
@@ -4184,7 +4217,7 @@ fn an_unanswered_external_connect_holds_a_ledger_slot_and_its_retry_replays_its_
                 create.request
             );
         }
-        // Neither refused request arrives; the next frame is the retry.
+        // The next frame is the retry.
         let retry: protocol::RequestEnvelope = read_frame(&mut reader);
         let protocol::ProviderRequest::ConnectExternalMachine(retry_params) = retry.request else {
             panic!("retry request was not external connect: {:?}", retry.request);
@@ -4227,18 +4260,8 @@ fn an_unanswered_external_connect_holds_a_ledger_slot_and_its_retry_replays_its_
             .send_mutation::<protocol::CreateMachineResult>(create_in_scope(scope))
             .expect_err("the provider never answers these creates");
     }
-    let refused = runtime
-        .send_mutation::<protocol::CreateMachineResult>(create_in_scope(others))
-        .expect_err("the connect's slot fills the ledger");
-    assert!(refused.downcast_ref::<UnsettledMutationsFull>().is_some(), "{refused:#}");
-    let Err(refused) = runtime.connect_external_after_refresh("PAIR OTHER".into()) else {
-        panic!("a new connect must be refused by the full ledger too");
-    };
-    assert!(refused.downcast_ref::<UnsettledMutationsFull>().is_some(), "{refused:#}");
-    assert!(
-        runtime.pending_external_connect.is_some(),
-        "a refused connect cleared the ambiguous one"
-    );
+    assert_eq!(runtime.unsettled_mutations.entries.len(), others + 1);
+    assert!(runtime.pending_external_connect.is_some());
 
     runtime.client.set_request_deadlines(ProviderRequestDeadlines::PRODUCTION);
     runtime.connect_external_after_refresh("PAIR 4J7K".into()).expect("the connect's retry");
@@ -4298,7 +4321,7 @@ fn crate_sources(dir: &Path, found: &mut Vec<PathBuf>) {
 /// the client directly; production code may not.
 #[test]
 fn every_provider_mutate_call_goes_through_send_mutation() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cmux-tui/src");
     let mut sources = Vec::new();
     crate_sources(&root, &mut sources);
     let mut bypasses = Vec::new();

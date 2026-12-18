@@ -3409,266 +3409,788 @@
         }
       }
     },
-    "layout.chiefPanel.seesScreen.on": {
-      "comment": "Floating Chief: the eye button while opening the panel gives the Chief a look at the screen.",
+    "layout.dockEmpty.newChat": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chief Sees Your Screen When It Opens"
+            "value": "New Chat"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新規チャット"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "يرى Chief شاشتك عند فتحه"
+            "value": "محادثة جديدة"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief vidi tvoj ekran kad se otvori"
+            "value": "Novi chat"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief ser din skærm, når den åbnes"
+            "value": "Ny chat"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief sieht deinen Bildschirm beim Öffnen"
+            "value": "Neuer Chat"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief ve tu pantalla al abrirse"
+            "value": "Nuevo chat"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief voit votre écran à l’ouverture"
+            "value": "Nouvelle discussion"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief vede lo schermo quando si apre"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "開いたときに Chief が画面を見ます"
+            "value": "Nuova chat"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief មើលអេក្រង់របស់អ្នក ពេលបើក"
+            "value": "ការជជែកថ្មី"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "열릴 때 Chief가 화면을 봅니다"
+            "value": "새 채팅"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief ser skjermen din når den åpnes"
+            "value": "Ny chat"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief widzi Twój ekran po otwarciu"
+            "value": "Nowy czat"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "O Chief vê sua tela ao abrir"
+            "value": "Novo chat"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief видит ваш экран при открытии"
+            "value": "Новый чат"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief เห็นหน้าจอของคุณเมื่อเปิด"
+            "value": "แชตใหม่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief açıldığında ekranınızı görür"
+            "value": "Yeni Sohbet"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief бачить ваш екран під час відкриття"
+            "value": "Новий чат"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief thấy màn hình của bạn khi mở"
+            "value": "Cuộc trò chuyện mới"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "打开时 Chief 会看到你的屏幕"
+            "value": "新建聊天"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "開啟時 Chief 會看到你的螢幕"
+            "value": "新增聊天"
           }
         }
       }
     },
-    "layout.chiefPanel.seesScreen.off": {
-      "comment": "Floating Chief: the eye button while the Chief gets no look at the screen.",
+    "layout.dockEmpty.newTerminal": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chief Does Not See Your Screen"
+            "value": "New Terminal"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新規ターミナル"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "لا يرى Chief شاشتك"
+            "value": "طرفية جديدة"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief ne vidi tvoj ekran"
+            "value": "Novi terminal"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief ser ikke din skærm"
+            "value": "Ny terminal"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief sieht deinen Bildschirm nicht"
+            "value": "Neues Terminal"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief no ve tu pantalla"
+            "value": "Nueva terminal"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief ne voit pas votre écran"
+            "value": "Nouveau terminal"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief non vede lo schermo"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Chief は画面を見ません"
+            "value": "Nuovo terminale"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief មិនមើលអេក្រង់របស់អ្នកទេ"
+            "value": "ស្ថានីយថ្មី"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief가 화면을 보지 않습니다"
+            "value": "새 터미널"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief ser ikke skjermen din"
+            "value": "Ny terminal"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief nie widzi Twojego ekranu"
+            "value": "Nowy terminal"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "O Chief não vê sua tela"
+            "value": "Novo terminal"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief не видит ваш экран"
+            "value": "Новый терминал"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief ไม่เห็นหน้าจอของคุณ"
+            "value": "เทอร์มินัลใหม่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief ekranınızı görmez"
+            "value": "Yeni Terminal"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief не бачить ваш екран"
+            "value": "Новий термінал"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief không thấy màn hình của bạn"
+            "value": "Terminal mới"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief 不会看到你的屏幕"
+            "value": "新建终端"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief 不會看到你的螢幕"
+            "value": "新增終端機"
+          }
+        }
+      }
+    },
+    "layout.dockEmpty.hideHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ hides the Dock"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ で Dock を隠す"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "‏%@ يخفي Dock"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ skriva Dock"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ skjuler Dock"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ blendet das Dock aus"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ oculta el Dock"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ masque le Dock"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ nasconde il Dock"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ លាក់ Dock"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 키로 Dock 숨기기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ skjuler Dock"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ ukrywa Dock"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ oculta o Dock"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ скрывает Dock"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ ซ่อน Dock"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ Dock’u gizler"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ приховує Dock"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ ẩn Dock"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "按 %@ 隐藏 Dock"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "按 %@ 隱藏 Dock"
+          }
+        }
+      }
+    },
+    "emptyWorkspace.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The terminal did not start: %@\nPress Return to try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルを開始できませんでした: %@\nReturn キーを押して再試行してください。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لم تبدأ الطرفية: %@\nاضغط على Return للمحاولة مرة أخرى."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Terminal se nije pokrenuo: %@\nPritisnite Return da pokušate ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Terminalen startede ikke: %@\nTryk på Retur for at prøve igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Das Terminal wurde nicht gestartet: %@\nDrücke den Zeilenschalter, um es erneut zu versuchen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La terminal no se inició: %@\nPulsa Retorno para intentarlo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Le terminal n’a pas démarré : %@\nAppuyez sur Retour pour réessayer."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Il terminale non si è avviato: %@\nPremi Invio per riprovare."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ទែមីណាល់មិនបានចាប់ផ្តើមទេ៖ %@\nចុច Return ដើម្បីព្យាយាមម្តងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "터미널을 시작하지 못했습니다: %@\nReturn 키를 눌러 다시 시도하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Terminalen startet ikke: %@\nTrykk på Retur for å prøve igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Terminal się nie uruchomił: %@\nNaciśnij Return, aby spróbować ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O terminal não foi iniciado: %@\nPressione Return para tentar novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Терминал не запустился: %@\nНажмите Return, чтобы повторить попытку."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เทอร์มินัลไม่เริ่มทำงาน: %@\nกด Return เพื่อลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Terminal başlatılamadı: %@\nYeniden denemek için Return tuşuna basın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Термінал не запустився: %@\nНатисніть Return, щоб спробувати ще раз."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Terminal không khởi động được: %@\nNhấn Return để thử lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "终端未能启动：%@\n按 Return 键重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "終端機未能啟動：%@\n按 Return 鍵重試。"
+          }
+        }
+      }
+    },
+    "layout.dockEmpty.heading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        }
+      }
+    },
+    "layout.dockEmpty.explainer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Dock keeps a chat or a terminal beside every workspace. It stays here while you switch workspaces."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock は、どのワークスペースの横にもチャットやターミナルを置いておけます。ワークスペースを切り替えてもここに残ります。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يُبقي Dock محادثة أو طرفية بجانب كل مساحة عمل. ويبقى هنا أثناء تنقلك بين مساحات العمل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock drži chat ili terminal pored svakog radnog prostora. Ostaje ovdje dok mijenjate radne prostore."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock holder en chat eller en terminal ved siden af hvert arbejdsområde. Den bliver her, mens du skifter arbejdsområde."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Das Dock hält einen Chat oder ein Terminal neben jedem Arbeitsbereich bereit. Es bleibt hier, während du zwischen Arbeitsbereichen wechselst."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "El Dock mantiene un chat o una terminal junto a cada espacio de trabajo. Se queda aquí mientras cambias de espacio de trabajo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Le Dock garde une discussion ou un terminal à côté de chaque espace de travail. Il reste ici quand vous changez d’espace de travail."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Il Dock tiene una chat o un terminale accanto a ogni spazio di lavoro. Resta qui mentre passi da uno spazio di lavoro all’altro."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock រក្សាការជជែក ឬស្ថានីយនៅក្បែរកន្លែងធ្វើការនីមួយៗ។ វានៅទីនេះ ពេលអ្នកប្ដូរកន្លែងធ្វើការ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock은 모든 작업 공간 옆에 채팅이나 터미널을 띄워 둡니다. 작업 공간을 전환해도 여기에 그대로 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock holder en chat eller en terminal ved siden av hvert arbeidsområde. Den blir her mens du bytter arbeidsområde."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock trzyma czat lub terminal obok każdego obszaru roboczego. Zostaje tutaj, gdy przełączasz obszary robocze."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O Dock mantém um chat ou um terminal ao lado de cada espaço de trabalho. Ele fica aqui enquanto você troca de espaço de trabalho."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock держит чат или терминал рядом с каждым рабочим пространством. Он остаётся здесь, пока вы переключаетесь между ними."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock เก็บแชตหรือเทอร์มินัลไว้ข้างทุกพื้นที่ทำงาน และยังอยู่ที่นี่ขณะที่คุณสลับพื้นที่ทำงาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock, her çalışma alanının yanında bir sohbet veya terminal tutar. Çalışma alanları arasında geçiş yaparken burada kalır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock тримає чат або термінал поруч із кожним робочим простором. Він залишається тут, коли ви перемикаєте робочі простори."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock giữ một cuộc trò chuyện hoặc terminal bên cạnh mọi không gian làm việc. Nó vẫn ở đây khi bạn chuyển không gian làm việc."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock 会在每个工作区旁边保留一个聊天或终端。切换工作区时，它会一直留在这里。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock 會在每個工作區旁保留一個聊天或終端機。切換工作區時，它會一直留在這裡。"
           }
         }
       }

@@ -474,12 +474,9 @@ fn history_and_bookmark_search_without_text_say_what_is_missing() {
 #[test]
 fn help_names_the_process_scopes() {
     let names = Names::new("process-help");
-    for (scope, expected) in [
-        ("acp", "Usage: cmux acp"),
-        ("mcp", "cmux mcp serve"),
-        ("coderouter", "cmux coderouter status"),
-        ("link", "cmux link <init|show"),
-    ] {
+    for (scope, expected) in
+        [("acp", "Usage: cmux acp"), ("mcp", "cmux mcp serve"), ("link", "cmux link <init|show")]
+    {
         let direct = names.run("cmux", &[scope, "--help"]);
         let output = names.run("cmux", &["help", scope]);
         let stdout = text(&output.stdout);
@@ -519,4 +516,96 @@ fn remote_errors_name_the_invoked_program_and_known_daemons_takes_socket() {
         serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
         serde_json::json!([])
     );
+}
+
+#[test]
+fn welcome_prints_cmux_next_shortcuts_and_supports_help_and_json() {
+    let names = Names::new("welcome");
+
+    let colored = Command::new(names.dir.join("cmux"))
+        .arg("welcome")
+        .env("LC_ALL", "C")
+        .env("LANG", "C")
+        .env("TERM", "xterm-256color")
+        .env_remove("NO_COLOR")
+        .output()
+        .unwrap();
+    assert!(colored.status.success(), "{}", text(&colored.stderr));
+    let banner = text(&colored.stdout);
+    assert!(banner.contains("38;2;0;212;255m"), "missing gradient logo:\n{banner}");
+    for expected in [
+        "Shortcuts",
+        "⌘N",
+        "New Workspace",
+        "^ + `",
+        "New Terminal Tab",
+        "⌘J S",
+        "New Agent Chat",
+        "⌘I",
+        "Show/Hide Chief",
+        "⇧⌘P",
+        "Command Palette…",
+        "https://cmux.com/next/docs",
+        "https://discord.gg/xsgFEVrWCZ",
+        "https://github.com/manaflow-ai/cmux",
+        "founders@cmux.com",
+        "cmux --help",
+        "cmux settings keyboard-shortcuts",
+        "cmux feedback",
+    ] {
+        assert!(banner.contains(expected), "missing {expected:?} in:\n{banner}");
+    }
+    assert!(!banner.contains("Toggle Right Sidebar"), "stale classic shortcut in:\n{banner}");
+
+    let plain = Command::new(names.dir.join("cmux"))
+        .arg("welcome")
+        .env("LC_ALL", "C")
+        .env("LANG", "C")
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(plain.status.success(), "{}", text(&plain.stderr));
+    assert!(
+        !text(&plain.stdout).contains("\x1b["),
+        "NO_COLOR kept escapes:\n{}",
+        text(&plain.stdout)
+    );
+
+    let help_flag = names.run("cmux", &["welcome", "--help"]);
+    let help_word = names.run("cmux", &["help", "welcome"]);
+    assert!(help_flag.status.success(), "{}", text(&help_flag.stderr));
+    assert!(help_word.status.success(), "{}", text(&help_word.stderr));
+    assert!(text(&help_flag.stdout).contains("Usage: cmux welcome"));
+    assert_eq!(text(&help_flag.stdout), text(&help_word.stdout));
+
+    for argv in [&["welcome", "--json"][..], &["--json", "welcome"][..]] {
+        let json_out = names.run("cmux", argv);
+        assert!(json_out.status.success(), "{argv:?}: {}", text(&json_out.stderr));
+        let parsed: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
+        assert!(!parsed["shortcuts"].as_array().unwrap().is_empty());
+        assert_eq!(parsed["commands"]["shortcuts"], "cmux settings keyboard-shortcuts");
+    }
+
+    let quiet = names.run("cmux", &["welcome", "--quiet"]);
+    assert!(quiet.status.success(), "{}", text(&quiet.stderr));
+    assert!(quiet.stdout.is_empty());
+
+    let bogus = names.run("cmux", &["welcome", "--bogus"]);
+    assert_eq!(bogus.status.code(), Some(2));
+    let stderr = text(&bogus.stderr);
+    assert!(stderr.contains("--bogus"), "{stderr}");
+    assert!(!stderr.contains("unknown resource scope"), "{stderr}");
+
+    // Every command named in the welcome footer parses without being an unknown scope.
+    let missing_app = names.missing("no-app.sock");
+    for argv in [
+        vec!["--help"],
+        vec!["--app-socket", missing_app.as_str(), "settings", "keyboard-shortcuts"],
+        vec!["--app-socket", missing_app.as_str(), "feedback"],
+    ] {
+        let res = names.run("cmux", &argv);
+        let stderr = text(&res.stderr);
+        assert_ne!(res.status.code(), Some(2), "{argv:?}: {stderr}");
+        assert!(!stderr.contains("unknown resource scope"), "{argv:?}: {stderr}");
+    }
 }

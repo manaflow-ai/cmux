@@ -2,6 +2,31 @@
 
 > **Fleet route for Manaflow team members:** start at the hq [Fleet and CI: start here](https://github.com/manaflow-ai/cmuxterm-hq/blob/main/build-fleet/FLEET-AND-CI.md), then return here for CI runner selection, Xcode pins, repository variables, and the Blacksmith overflow switch. External contributors can use this file directly for the public CI policy and runner-selection contract.
 
+## Submit a test from your checkout
+
+From a Mac or Linux checkout, submit a Linux test against the commit at `HEAD`:
+
+```bash
+./scripts/submit-fleet-test -- true
+```
+
+Install GitHub CLI 2.87+ and run `gh auth login` with an account that has **Write**
+access to `manaflow-ai/cmux`. A repository administrator can grant that access.
+Python 3 and Git run locally. The command connects to GitHub with your own login.
+
+A fresh clone can submit immediately after sign-in. For your own changes, commit and
+push them to the repository first. The run uses the printed SHA and omits local edits.
+Commands and logs are visible on the public repository. Open the returned **run URL**
+for the log and test exit status. The local command
+exits when GitHub accepts the run.
+
+For example, from `webviews/`, run `../scripts/submit-fleet-test -- bun test`.
+The checkout command passes your working directory and arguments to Fast checks.
+It selects the Rust setup for `cargo` and the webviews setup for `bun` or `bunx`.
+Use `--setup playwright` before `--` for browser tests. Fleet runners reuse
+downloaded Rust and Bun dependencies across successful runs with matching lockfiles.
+The workflow selects a fleet runner and can use its configured overflow when busy.
+
 ## Rules that must never be broken
 
 - Nightlies use the same pooled capacity as dev builds. Native work goes to an
@@ -97,7 +122,7 @@ gh variable list --repo manaflow-ai/cmux
 | `MACOS_RUNNER_15` | the macOS 15 default: `macos-compile-admission`, non-PR `app-host-unit-tests`, `iroh-release-gate.yml` streamed validation | `blacksmith-6vcpu-macos-15` | `blacksmith-6vcpu-macos-15` |
 | `MACOS_RUNNER_PR` | **pull-request** macOS jobs in `ci-macos.yml` (the app-host shards and `tests-build-and-lag` follow `macos-compile-admission`), `terminal-hang-diagnostics.yml`, `ci.yml` (`claude-wrapper`) and `nightly.yml` (`refresh-test-compilation-cache`) | unset (see "Lanes" below) | `blacksmith-6vcpu-macos-15` |
 | `MACOS_RUNNER_TESTS` | test-only lanes that pick their Xcode by SDK and sign nothing: `test-e2e.yml`, `test-macos-suite.yml`, `test-ios.yml` (`auto`) and the `iroh-v2.yml` client | unset (see "Lanes" below) | each lane's own variable or Blacksmith label: `blacksmith-6vcpu-macos-26` for `test-e2e.yml`, `blacksmith-6vcpu-macos-15` for `test-macos-suite.yml`, `MACOS_RUNNER_IOS` for `test-ios.yml` and `iroh-v2.yml` |
-| `MACOS_RUNNER_DUAL_XCODE` | `swift-package-tests` (SDK 15 release helper, then SDK 26 package tests) on **every** event, pull requests included, except attempt 1 of a pull request run whose picker placed it on an owned Mac (no helper build in that run; see "Pull request pool preference") | `blacksmith-6vcpu-macos-15` | `blacksmith-6vcpu-macos-15` |
+| `MACOS_RUNNER_DUAL_XCODE` | `swift-package-tests` (SDK 15 release helper, then SDK 26 package tests) on **every** event, pull requests included, except attempt 1 of a pull request run whose picker placed it on an owned Mac (no helper build in that run; see "Pull request pool preference") | unset: read only when `CI_PAID_MACOS_OVERFLOW` is `1`, and a GitHub-hosted label in a variable is drift (`scripts/ci/runner_label_policy.py`) | `macos-15` |
 | `MACOS_RUNNER_26` | the macOS 26 image: compatibility jobs, `release.yml` and nightly sign/notarize, the disk-heavy `release-build` universal app, and the nightly compilation-cache warmer | `blacksmith-6vcpu-macos-26` | `blacksmith-6vcpu-macos-26` |
 | `MACOS_RUNNER_26_LARGE` | the larger macOS 26 machine: changed-revision universal Nightly app builds | `blacksmith-12vcpu-macos-26` | `blacksmith-12vcpu-macos-26` |
 | `MACOS_RUNNER_DISPLAY` | macOS GUI, XCUITest, and virtual-display tests (`tests-build-and-lag`) | `blacksmith-6vcpu-macos-15` | `blacksmith-6vcpu-macos-15` |
@@ -713,13 +738,13 @@ workflows reached through `workflow_call` — has an explicit repository-owner
 branch before runner variables are consulted. On `manaflow-ai/cmux`, existing
 repository variables and their Blacksmith fallbacks behave exactly as above. On
 every other owner, Linux jobs use `ubuntu-24.04` and macOS jobs use
-`macos-26` from GitHub Actions: the image and Xcode (26.6) main compiles with,
+`macos-26` from GitHub Actions: the image main compiles with (Xcode 27.2),
 so a fork's own CI can hit main's caches, which anyone can read from
 `https://ci-cache.cmux.com`. Only the jobs that build the SDK 15 Ghostty CLI
 helper (`swift-package-tests`, release and nightly), `plain-paste-worker.yml`'s
 `macos-15` job and `ci-macos-compat.yml`'s macOS 15 row keep a `macos-15` fork
 branch, because they need that image. Fork jobs set no Xcode pin, so they take
-the pool pin from `scripts/ci/xcode-pins.txt` (26.6 on `macos-26`, the Xcode
+the pool pin from `scripts/ci/xcode-pins.txt` (27.2 on `macos-26`, the Xcode
 main compiles with). When a hosted image no longer carries that Xcode, a fork
 falls back to the image's newest stable Xcode with a warning, so a newer image
 Xcode is a cache miss, never a failure. Runs in `manaflow-ai` fail on a missing
@@ -1000,8 +1025,8 @@ its `watch` job, on another Blacksmith pool, waits for the probe:
   label other than `blacksmith-*` or `ubuntu-*` to them: `MACOS_RUNNER_26`
   has no owned failover, an override naming a reused machine for either is
   refused, and a stalled probe never re-applies an older record's owned value
-  to one (on 2026-10-28 that turned `signing-runner-variables` red on every
-  pull request). Only a variable that
+  to one (on 2026-10-28 one did, putting signing jobs on a shared mini with no
+  whole-mini claim). Only a variable that
   is unset or names a `blacksmith-*` label changes; one someone pointed
   elsewhere is left alone. Then up to 25 runs holding a job queued 5 minutes
   or more on a `blacksmith-*` label are force-cancelled (a plain cancel did
@@ -1067,7 +1092,7 @@ repository settings:
 
 | | Effect |
 | --- | --- |
-| `CI_PAID_MACOS_OVERFLOW` unset or not `1` | `MACOS_RUNNER_15`, `MACOS_RUNNER_DISPLAY`, `MACOS_RUNNER_DUAL_XCODE` and `MACOS_RUNNER_26_LARGE` are **not read**; every lane takes its free Blacksmith fallback |
+| `CI_PAID_MACOS_OVERFLOW` unset or not `1` | `MACOS_RUNNER_15`, `MACOS_RUNNER_DISPLAY`, `MACOS_RUNNER_DUAL_XCODE` and `MACOS_RUNNER_26_LARGE` are **not read**; every lane takes the free fallback baked into its workflow |
 | `CI_PAID_MACOS_OVERFLOW` = `1` | those four variables select the pool |
 
 Turning paid capacity **on** therefore needs two admin actions: a runner variable
@@ -1096,13 +1121,13 @@ gh variable delete CI_PAID_MACOS_OVERFLOW --repo manaflow-ai/cmux     # back to 
 gh variable set LINUX_RUNNER          --repo manaflow-ai/cmux -b blacksmith-4vcpu-ubuntu-2404
 gh variable set LINUX_ARM64_RUNNER    --repo manaflow-ai/cmux -b ubuntu-24.04-arm
 gh variable set MACOS_RUNNER_15         --repo manaflow-ai/cmux -b blacksmith-6vcpu-macos-15
-gh variable set MACOS_RUNNER_DUAL_XCODE --repo manaflow-ai/cmux -b blacksmith-6vcpu-macos-15
 gh variable set MACOS_RUNNER_26         --repo manaflow-ai/cmux -b blacksmith-6vcpu-macos-26
 gh variable set MACOS_RUNNER_26_LARGE   --repo manaflow-ai/cmux -b blacksmith-12vcpu-macos-26
 gh variable set MACOS_RUNNER_DISPLAY    --repo manaflow-ai/cmux -b blacksmith-6vcpu-macos-15
 gh variable set MACOS_RUNNER_IOS        --repo manaflow-ai/cmux -b blacksmith-6vcpu-macos-26
 ```
 
+Leave `MACOS_RUNNER_DUAL_XCODE` unset: swift-package-tests falls back to GitHub-hosted `macos-15`.
 Leave `MACOS_RUNNER_PR` and `MACOS_RUNNER_TESTS` unset.
 They exist to hold the pull-request and manual test lanes on Blacksmith
 independently of whatever the pool above is set to.
@@ -1150,7 +1175,9 @@ comment is not an exemption. Allowed: the fork branch
 (`github.repository_owner != 'manaflow-ai' && '<label>'`), the label list
 inside the `CI_TRUSTED_RUNNER` selector, and an exact exception list in the
 guard: npm provenance publish and verify jobs (npm accepts only GitHub-hosted
-runners), the artifact-attestation job, the cloud overflow probe's `watch` job
+runners), the artifact-attestation job, `backend-migrations.yml`'s `plan` job
+(`pull_request_target` runs it for a fork's pull request, so it must never
+reach the fleet), the cloud overflow probe's `watch` job
 (it detects a Blacksmith outage), the two CLA jobs (pinned by
 `validate-cla-policy.rb` until the CLA migration lands), and the Intel leg of
 the dispatch-only `ci-macos-compat.yml` (no Blacksmith image). GitHub retired
@@ -1238,3 +1265,30 @@ branch (a fork's run gets no repository variables), the owner branch, membership
 lists and comparisons. GitHub-hosted routes are the exact exceptions in
 `tests/test_ci_self_hosted_guard.sh`.
 
+
+## A Swift test on a fleet Mac from a lane VM
+
+A lane VM, which has no Mac and no GitHub token, runs one macOS test at its own
+open PR's head with:
+
+```bash
+cmux-ci test --setup kernel-free --timeout 2400 -- \
+  bash -c 'set -o pipefail; cd Packages/macOS/CmuxNext && swift test --filter CmuxNextPhoneAccessTests'
+```
+
+`fast-checks.yml` is dispatched from main (#57062; it used to be the PR's own
+base, which returned 422), and its `checks-mac` job runs the command on a fleet
+mini. Pass the command in `bash -c` form: a pipe without `pipefail` hides the
+test's exit code from the receipt. The fleet mini's anonymous github.com
+requests get HTTP 403, so for a command that mentions `swift`, `checks-mac`
+first seeds SwiftPM binary targets such as `CCmuxAppFFI` into the mini's shared
+cache and resolves each package's pins with the job's read-only token (#57947).
+The command step itself never sees the token.
+
+A glaeda mini checks the snapshot out through glaeda's git shim. The shim
+waits for its mirror only when the run asks for the run's own commit, so the
+merge snapshot `lane-gh ci` dispatches goes straight to github.com. Each
+github.com fetch is bounded: 60 s with no bytes ends it, and the shim starts no
+new try past 240 s (glaeda#2906). A stall then fails the checkout step in
+minutes with exit 5 ("no verdict") instead of holding the runner to its
+10-minute timeout.

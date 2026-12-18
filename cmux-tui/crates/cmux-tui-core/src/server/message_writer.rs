@@ -3,6 +3,7 @@
 //! a writer bound to one backpressured stream.
 
 use super::AttachWireShape;
+use super::BudgetedFrame;
 use super::BudgetedText;
 use super::RenderService;
 use super::VtStateMessage;
@@ -117,6 +118,18 @@ pub(super) trait MessageSink: Send + Sync {
     ) -> std::io::Result<()> {
         self.send_stream(text, stream)
     }
+    /// An `attach-frames-v1` frame in the stream's FIFO, waiting for room like
+    /// [`Self::send_stream_backpressured`]. A sink that writes only text has none.
+    fn send_frame_backpressured(
+        &self,
+        _frame: Arc<BudgetedFrame>,
+        _stream: &OutboundStream,
+    ) -> std::io::Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "this connection carries no binary frames",
+        ))
+    }
     fn send_control(&self, text: Arc<BudgetedText>) -> std::io::Result<()>;
     /// [`Self::send_control`] for a sender that may wait until `deadline`
     /// for room in a control queue that is full. A sink with no such queue
@@ -181,9 +194,49 @@ pub(super) struct MessageWriter {
     /// The connection's way out of the terminals' short lane when it starts a stream, a wait or
     /// a follow (server/message_writer/long_connection.rs).
     pub(super) long: Arc<long_connection::LongGate>,
+    /// The `list-workspaces` row shape this connection declared (server/list_workspaces_page.rs):
+    /// 0 whole, 1 without empty fields, 2 slim.
+    pub(super) row_shape: Arc<std::sync::atomic::AtomicU8>,
+    /// The `list-workspaces` snapshot this connection took last (`list-workspaces-snapshot-v1`,
+    /// server/list_workspaces_snapshot.rs): its next one replaces it. It outlives the
+    /// connection until its age, for the reader's next connection to go on from.
+    pub(super) list_snapshots:
+        Arc<super::list_workspaces_page::list_workspaces_snapshot::ListSnapshots>,
+    /// The connection declared `list-workspaces-snapshot-v1`: it reads a long list as snapshot
+    /// pages, so a whole-tree `list-workspaces` reply past the frame cap is answered `too_large`
+    /// instead (cmd_workspaces::cap_whole_list_reply).
+    pub(super) whole_list_capped: Arc<AtomicBool>,
 }
 
 impl MessageWriter {
+    /// The shape of this connection's `list-workspaces` rows (server/list_workspaces_page.rs).
+    pub(super) fn row_shape(&self) -> super::tree_json::RowShape {
+        match self.row_shape.load(Ordering::Acquire) {
+            2 => super::tree_json::RowShape::Slim,
+            1 => super::tree_json::RowShape::OmitEmpty,
+            _ => super::tree_json::RowShape::Full,
+        }
+    }
+
+    /// Whether a whole-tree `list-workspaces` reply to this connection is capped
+    /// (`list-workspaces-snapshot-v1` declared).
+    pub(super) fn whole_list_capped(&self) -> bool {
+        self.whole_list_capped.load(Ordering::Acquire)
+    }
+
+    pub(super) fn set_whole_list_capped(&self, capped: bool) {
+        self.whole_list_capped.store(capped, Ordering::Release);
+    }
+
+    pub(super) fn set_row_shape(&self, shape: super::tree_json::RowShape) {
+        let value = match shape {
+            super::tree_json::RowShape::Full => 0,
+            super::tree_json::RowShape::OmitEmpty => 1,
+            super::tree_json::RowShape::Slim => 2,
+        };
+        self.row_shape.store(value, Ordering::Release);
+    }
+
     #[cfg(test)]
     pub(super) fn new(sink: impl MessageSink + 'static) -> Self {
         Self::new_with_render_service(sink, Arc::new(RenderService::new()))
@@ -205,6 +258,9 @@ impl MessageWriter {
             input_lane: Arc::default(),
             kind: Arc::default(),
             long: Arc::default(),
+            row_shape: Arc::default(),
+            list_snapshots: Arc::default(),
+            whole_list_capped: Arc::default(),
         }
     }
 
@@ -351,6 +407,37 @@ impl MessageWriter {
             .render_service
             .serialize_snapshot_output(surface, output, generation, offset, colors)
             .and_then(|text| self.sink.send_stream_backpressured(text, stream));
+        if result.as_ref().is_err_and(|error| error.kind() != std::io::ErrorKind::WouldBlock) {
+            stream.close();
+        }
+        result
+    }
+
+    /// `output` of an `attach-frames-v1` viewer: OUTPUT frames of the raw bytes, the first at
+    /// stream `offset` (the offset of `output`'s first byte), each at most
+    /// `ATTACH_FRAME_PAYLOAD_MAX` bytes. Stream id 0: the connection's only attach, until
+    /// `attach-streams-v1` names streams (app-daemon-connection-DESIGN.md 3.2).
+    pub(super) fn send_output_frames_backpressured(
+        &self,
+        output: &[u8],
+        offset: u64,
+        stream: &OutboundStream,
+    ) -> std::io::Result<()> {
+        if !self.is_open() {
+            return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "connection closed"));
+        }
+        let mut result = Ok(());
+        let mut at = offset;
+        for chunk in output.chunks(super::render_service::ATTACH_FRAME_PAYLOAD_MAX) {
+            result = self
+                .render_service
+                .output_frame(0, at, chunk)
+                .and_then(|frame| self.sink.send_frame_backpressured(frame, stream));
+            if result.is_err() {
+                break;
+            }
+            at += chunk.len() as u64;
+        }
         if result.as_ref().is_err_and(|error| error.kind() != std::io::ErrorKind::WouldBlock) {
             stream.close();
         }

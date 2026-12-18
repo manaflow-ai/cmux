@@ -4,7 +4,7 @@ import Foundation
 /// Pull request authors' GitHub avatars for the hover card, as `data:` URLs (Leo 2026-11-07: "can
 /// you not just also pull the GitHub icon for the profile picture?"): a cmux page's CSP loads no
 /// remote image (`img-src data:`), so the host fetches the image and the page draws it inline, as
-/// favicons are drawn (`AppServices.dataURL`).
+/// favicons are drawn (`AppServices.faviconURL`).
 ///
 /// An avatar is not a GitHub API call and costs no quota, but the loads are still bounded: only
 /// https on ``host``, every redirect too (``AgentPaneSafeFetch/fetch(_:within:)``); one load in

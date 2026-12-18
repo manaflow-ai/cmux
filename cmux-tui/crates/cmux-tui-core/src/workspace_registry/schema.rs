@@ -239,7 +239,7 @@ fn migrate_resource_api_frontend_projection_envelopes(
 /// with every terminal output chunk (millions of rows, gigabytes on a
 /// long-lived machine) and are append-only or sealed archives whose records
 /// are validated when they are read, so the open-time check skips them.
-const JOURNAL_HISTORY_TABLES: [&str; 8] = [
+const JOURNAL_HISTORY_TABLES: [&str; 9] = [
     "session_journal",
     "journal_subject_index",
     "journal_event_index",
@@ -248,6 +248,7 @@ const JOURNAL_HISTORY_TABLES: [&str; 8] = [
     "journal_content_blobs",
     "journal_segment_kinds",
     "journal_segment_reducer_records",
+    "journal_segment_reducer_packs",
 ];
 
 /// Idempotency ledgers: one row per committed mutation, holding its result
@@ -532,6 +533,7 @@ pub(super) fn create_terminal_schema(transaction: &Transaction<'_>) -> anyhow::R
     terminal_keep_store::create_terminal_keep_schema(transaction)?;
     terminal_unplaced_store::create_terminal_unplaced_schema(transaction)?;
     terminal_resume_store::create_terminal_resume_schema(transaction)?;
+    program_resume_store::create_program_resume_schema(transaction)?;
     relaunch_store::create_schema(transaction)?;
     Ok(())
 }
@@ -837,34 +839,55 @@ pub(super) fn upsert_workspace_resource(
     Ok(())
 }
 
+/// The public upsert of `workspace` at `index` in the session's order, as the journal states it
+/// (undecorated), numbered `sequence`.
+pub(super) fn workspace_upsert_delta(
+    session_id: &SessionPublicId,
+    workspace: &RegistryWorkspace,
+    index: usize,
+    sequence: usize,
+    active_workspace: Option<&str>,
+) -> anyhow::Result<Value> {
+    Ok(serde_json::json!({
+        "kind":"upsert",
+        "sequence":sequence,
+        "resource":"workspace",
+        "id":workspace.public_id,
+        "value":{
+            "id":workspace.public_id,
+            "session_id":session_id,
+            "name":workspace.name,
+            "index":u32::try_from(index)
+                .context("workspace index exceeds public uint32 range")?,
+            "focused":active_workspace == Some(workspace.public_id.as_str()),
+            "extra":crate::resource_name::workspace_name_extra(
+                workspace.name_source,
+                workspace.name_revision,
+            ),
+        },
+    }))
+}
+
 pub(super) fn normalized_workspace_resource_deltas(
     session_id: &SessionPublicId,
     workspaces: &[RegistryWorkspace],
     active_workspace: Option<&str>,
     before: &ResourceTopologySnapshot,
+    owed: Option<&HashSet<&str>>,
 ) -> anyhow::Result<Value> {
+    #[cfg(test)]
+    crate::walk_counters::workspace_list_walked(workspaces.len());
+    // `owed` (public ids): only these workspaces get an upsert, built with their own index. A value
+    // built for every workspace of the session and then pruned against the public fold cost a
+    // serialization for each workspace of every create.
     let mut deltas = workspaces
         .iter()
         .enumerate()
+        .filter(|(_, workspace)| {
+            owed.is_none_or(|owed| owed.contains(workspace.public_id.as_str()))
+        })
         .map(|(index, workspace)| {
-            Ok(serde_json::json!({
-                "kind":"upsert",
-                "sequence":index,
-                "resource":"workspace",
-                "id":workspace.public_id,
-                "value":{
-                    "id":workspace.public_id,
-                    "session_id":session_id,
-                    "name":workspace.name,
-                    "index":u32::try_from(index)
-                        .context("workspace index exceeds public uint32 range")?,
-                    "focused":active_workspace == Some(workspace.public_id.as_str()),
-                    "extra":crate::resource_name::workspace_name_extra(
-                        workspace.name_source,
-                        workspace.name_revision,
-                    ),
-                },
-            }))
+            workspace_upsert_delta(session_id, workspace, index, index, active_workspace)
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
     let live_workspaces =

@@ -1,4 +1,5 @@
 public import SwiftUI
+import CmuxNextCompat
 
 /// A one-point separator for SwiftUI chrome (use instead of
 /// `Divider()`, whose system color ignores the theme and the switch). It
@@ -16,6 +17,7 @@ public struct HairlineDivider: View {
     }
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         // One point, as `Divider()`, so replacing it moves nothing.
         let pixel: CGFloat = 1
         Rectangle()

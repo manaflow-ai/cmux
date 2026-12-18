@@ -43,6 +43,12 @@ for name in ("build-sign-notarize-nightly", "recover-nightly-next-notarization")
     if name not in checked:
         failures.append(f"{name} no longer runs the license check; update this test")
 
+# cmux NEXT RCs (rc/**) run the same license check: the init step must not be gated to nightly-next alone
+# (rc/v2.0.0 run 48045073524 failed "ghostty-next/build.zig.zon: missing" after Apple accepted the build).
+for match in re.finditer(r"name: Initialize cmux-next notices submodule\n\s+(?:#.*\n\s+)*if: (.*)\n", text):
+    if "rc/" not in match.group(1):
+        failures.append(f"the ghostty-next init step is gated to `{match.group(1)}`; rc/** RC builds need it too")
+
 if failures:
     print("FAIL: nightly notices submodule\n  " + "\n  ".join(failures))
     sys.exit(1)

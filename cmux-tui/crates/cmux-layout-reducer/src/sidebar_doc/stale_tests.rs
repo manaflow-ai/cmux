@@ -123,6 +123,50 @@ fn a_move_into_a_gone_group_lands_at_the_top_level() {
     assert_eq!(top(&doc, &section), vec![ws(A, "a2"), ws(A, "a3"), ws(A, "a1")]);
 }
 
+const WORK: &str = "grp_work";
+
+/// The document with a pinned group that holds a1, and the move a drag of a2 into it sends.
+fn pinned_group_and_a_move_into_it() -> (Doc, Value) {
+    let mut doc = doc();
+    let made = run(
+        &mut doc,
+        &[
+            json!({"op": "group.create", "id": WORK, "name": "Work", "items": [ws(A, "a1")], "to": {"section": machine_section_id(A)}}),
+            json!({"op": "pin", "items": [WORK]}),
+        ],
+    );
+    assert_eq!(made, Ok(true));
+    assert_eq!(doc.item(WORK).map(|group| group.section.as_str()), Some(PINNED_SECTION_ID));
+    let into_group = json!({"op": "move", "items": [ws(A, "a2")], "to": {"section": PINNED_SECTION_ID, "parent": WORK, "after": ws(A, "a1")}});
+    (doc, into_group)
+}
+
+/// The top level of Pinned is the pinned rows. A move into a pinned group whose group was dissolved before the
+/// move applied fell back to that top level: the drag pinned the workspace.
+#[test]
+fn a_move_into_a_gone_pinned_group_pins_nothing() {
+    let (mut doc, into_group) = pinned_group_and_a_move_into_it();
+    assert_eq!(run(&mut doc, &[json!({"op": "group.ungroup", "id": WORK})]), Ok(true));
+    let before = doc.clone();
+    assert_eq!(run(&mut doc, &[into_group]), Ok(false));
+    assert_eq!(doc, before);
+    let a2 = doc.item(&ws(A, "a2")).expect("a2 is placed");
+    assert_eq!((a2.section.as_str(), a2.parent.as_deref()), (machine_section_id(A).as_str(), None));
+}
+
+/// The same move after the group was unpinned: the workspace still joins the group, where the group is now.
+#[test]
+fn a_move_into_a_pinned_group_that_was_unpinned_follows_the_group() {
+    let (mut doc, into_group) = pinned_group_and_a_move_into_it();
+    assert_eq!(run(&mut doc, &[json!({"op": "unpin", "items": [WORK]})]), Ok(true));
+    let section = doc.item(WORK).expect("the group is still there").section.clone();
+    assert_ne!(section, PINNED_SECTION_ID);
+    assert_eq!(run(&mut doc, &[into_group]), Ok(true));
+    let members: Vec<ItemId> = doc.list(&section, Some(WORK)).map(|item| item.id.clone()).collect();
+    assert_eq!(members, vec![ws(A, "a1"), ws(A, "a2")]);
+    assert_eq!(top(&doc, PINNED_SECTION_ID), Vec::<ItemId>::new());
+}
+
 #[test]
 fn a_move_into_a_gone_section_leaves_the_items_where_they_are() {
     let mut doc = doc();

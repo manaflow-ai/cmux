@@ -9,7 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from detect_ci_change_areas import classify_files
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from detect_ci_change_areas import classify_files  # noqa: E402
 from needs_verdict import NO_VERDICT_PREFIX, exit_code, judge
 
 
@@ -63,7 +64,7 @@ def failures(needs: dict, event: str = "") -> dict[str, str]:
     allowed = {"success"} if required == "true" else {"success", "skipped"}
     return {
         job: needs.get(job, {}).get("result", "invalid: not among the needs")
-        for job in sorted((set(needs) - {"changes", "portable-placement"}) | {"build", "tests", "database"})
+        for job in sorted((set(needs) - {"changes"}) | {"build", "tests", "database"})
         if needs.get(job, {}).get("result") not in (
             allowed | {"skipped"}
             if event in {"pull_request", "merge_group"} and job in {"build", "tests", "database"}

@@ -3,6 +3,7 @@ import AppKit
 @testable import CmuxNextBrowser
 @testable import CmuxNextDaemon
 import CmuxNextDesign
+@testable import CmuxNextSidebar
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
@@ -40,7 +41,7 @@ import Testing
     nonisolated static var densities: [DensityTokens] {
         var custom = DensityPreset.cozy.tokens
         custom = DensityTokens(id: "custom-roomy", name: "Custom roomy", basedOn: DensityPreset.cozy.rawValue, level: custom.level,
-                               spacing: custom.spacing, fontSize: custom.fontSize, tokens: custom.tokens.merging(["browserRowGap": 5]) { $1 })
+                               spacing: custom.spacing, fontSize: custom.fontSize, tokens: custom.tokens.merging(["browserRowGap": 7]) { $1 })
         return DensityPreset.allCases.map(\.tokens) + [custom]
     }
 
@@ -57,6 +58,7 @@ import Testing
         var bar: CGRect?
         var page: CGRect?
         var barInset: CGFloat
+        var leadingBorderMaxX: CGFloat
 
         var description: String {
             func f(_ v: CGFloat) -> String { String(format: "%.2f", v) }
@@ -102,10 +104,15 @@ import Testing
         let sidebar = topLeft(fixture.controller.sidebar.container, in: window)
         let chrome = views(BrowserChromeView.self, in: content).first
         let barInset = chrome.map { (max($0.addressBar.bounds.height, $0.reloadButton.bounds.height) - $0.addressBar.bounds.height) / 2 } ?? 0
+        let card = topLeft(root.contentHost, in: window)
+        let handle = fixture.controller.sidebar.container.handle
+        let borderLine = (Metrics.sidebarBorderWidth > 0 && !CornerFlush.isShellActive && !handle.isHiddenOrHasHiddenAncestor)
+            ? handle.convert(handle.resolvedLineFrame(restingWidth: Metrics.sidebarBorderWidth), to: nil) : .zero
+        let leadingBorderMaxX = (!borderLine.isEmpty && borderLine.minX <= card.minX && card.minX < borderLine.maxX) ? borderLine.maxX : card.minX
         return Row(scale: scale, rim: WindowTitlebar.topRowRim(in: window), gap: PaneChromeMetrics.current.tabGap(scale: scale),
-                   lights: lights, toggle: toggle, pill: pill, sidebarEdge: sidebar.maxX, card: topLeft(root.contentHost, in: window),
+                   lights: lights, toggle: toggle, pill: pill, sidebarEdge: sidebar.maxX, card: card,
                    bar: chrome.map { topLeft($0.addressBar, in: window) }, page: chrome.map { topLeft($0.contentContainer, in: window) },
-                   barInset: barInset)
+                   barInset: barInset, leadingBorderMaxX: leadingBorderMaxX)
     }
 
     /// One device pixel of the user's 2x display: a 1x worker rounds to whole points, so its own pixel would hide a
@@ -134,8 +141,10 @@ import Testing
         expectOneLine(row, density.id, "at rest")
         #expect(abs((row.pill.minY - row.rim) - row.gap) <= pixel(row),
                 "\(density.id): \(row.pill.minY - row.rim) pt between the window's top edge and the first tab, the strip padding is \(row.gap)")
-        #expect(abs((row.pill.minX - row.card.minX) - row.gap) <= pixel(row),
-                "\(density.id): \(row.pill.minX - row.card.minX) pt between the card's leading edge and the first tab, the strip padding is \(row.gap)")
+        let expectedLeading = CornerFlush.isShellActive ? 0 : row.gap
+        let visibleLeft = row.pill.minX - row.leadingBorderMaxX
+        #expect(abs(visibleLeft - expectedLeading) <= pixel(row),
+                "\(density.id): \(visibleLeft) pt between the leading border and the first tab, expected \(expectedLeading)")
         // The window shows an omnibar where its browser engine runs; the omnibar row's own gaps at every density are
         // `theOmnibarRowKeepsTheStripPadding`.
         if let bar = row.bar, let page = row.page {
@@ -170,12 +179,18 @@ import Testing
         }
     }
 
-    /// The omnibar row under the tabs, at every density: the strip padding under the tab pills (the strip's bottom is the
-    /// chrome's top) plus the room above the bar equals the room under it to the page (user 2026-11-19, msg 40580). The
-    /// bar is centered in the row's tallest thing, the toolbar buttons, so both sides add that centering.
-    @Test(arguments: TopRowOneGapTests.densities.map(\.id))
-    func theOmnibarRowKeepsTheStripPadding(densityID: String) throws {
-        let density = try #require(Self.densities.first { $0.id == densityID })
+    /// A browser pane's chrome under `density`, measured from its views: the strip padding under the tab pills, the bar's
+    /// centering in the row's toolbar buttons, the room from the pills' bottom (or a pane outline's top line) to the bar,
+    /// and from the bar to the page.
+    struct OmnibarRow {
+        var gap: CGFloat
+        var inset: CGFloat
+        var above: CGFloat
+        var below: CGFloat
+    }
+
+    /// `meetsTabStrip`: the pane shows its strip right above the toolbar, as a pane with tabs on top does.
+    private func omnibarRow(_ density: DensityTokens, meetsTabStrip: Bool = true) -> OmnibarRow {
         let design = DesignSettings.shared
         let saved = design.densityTokens
         defer { design.densityTokens = saved }
@@ -185,6 +200,7 @@ import Testing
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let chrome = BrowserChromeView(tab: tab)
+        chrome.meetsTabStrip = meetsTabStrip
         chrome.frame = NSRect(x: 0, y: 0, width: 1000, height: 600)
         window.contentView = chrome
         chrome.layoutSubtreeIfNeeded()
@@ -192,9 +208,19 @@ import Testing
         let top = topLeft(chrome, in: window).minY, bar = topLeft(chrome.addressBar, in: window), page = topLeft(chrome.contentContainer, in: window)
         let inset = (max(chrome.addressBar.bounds.height, chrome.reloadButton.bounds.height) - chrome.addressBar.bounds.height) / 2
         let above = Metrics.paneBorder == .subtle ? bar.minY - top - (Metrics.paneBorderWidth ?? 1 / window.backingScaleFactor) : bar.minY - top + gap
-        let below = page.minY - bar.maxY
-        print("TOPROW|\(density.id)|omnibar|gap \(gap) inset \(inset) above \(above) below \(below)")
-        #expect(abs(above - (gap + inset)) <= 0.501, "\(density.id): \(above) pt between the tab and the omnibar, the strip padding is \(gap) (+ \(inset))")
-        #expect(abs(below - (gap + inset)) <= 0.501, "\(density.id): \(below) pt between the omnibar and the page, the strip padding is \(gap) (+ \(inset))")
+        return OmnibarRow(gap: gap, inset: inset, above: above, below: page.minY - bar.maxY)
+    }
+
+    /// The omnibar row at every density, with and without a strip right above it: the strip padding under the tab pills
+    /// (the strip's bottom is the chrome's top) plus the room above the bar equals the room under it to the page, and both
+    /// are the strip padding (user 2026-11-19, msg 40580; Lawrence 2026-11-30: the tab bar's gaps "even with space under the
+    /// omnibar"). The bar is centered in the row's tallest thing, the toolbar buttons, so both sides add that centering.
+    @Test(arguments: TopRowOneGapTests.densities.map(\.id), [true, false])
+    func theOmnibarRowKeepsTheStripPadding(densityID: String, meetsTabStrip: Bool) throws {
+        let density = try #require(Self.densities.first { $0.id == densityID })
+        let row = omnibarRow(density, meetsTabStrip: meetsTabStrip)
+        print("TOPROW|\(density.id)|omnibar|strip \(row.gap) inset \(row.inset) above \(row.above) below \(row.below)")
+        #expect(abs(row.above - (row.gap + row.inset)) <= 0.501, "\(density.id): \(row.above) pt between the tab and the omnibar, the strip padding is \(row.gap) (+ \(row.inset))")
+        #expect(abs(row.below - (row.gap + row.inset)) <= 0.501, "\(density.id): \(row.below) pt between the omnibar and the page, the strip padding is \(row.gap) (+ \(row.inset))")
     }
 }

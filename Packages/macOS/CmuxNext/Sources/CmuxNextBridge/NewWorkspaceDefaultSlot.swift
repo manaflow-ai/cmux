@@ -19,7 +19,8 @@ public import CmuxNextSidebar
 /// when that workspace is not in the section (pinned, Home, another machine,
 /// none). `bottom` is the last slot of the current workspace's group; outside a
 /// group it leaves the daemon's place, the end of the loose rows. So a new
-/// workspace opened from inside a group stays in it under every value (cx-caoh).
+/// workspace opened from inside a group stays in it under every value (cx-caoh),
+/// a pinned group too: it lists in Pinned, and ``WorkspaceSlot`` finds it there.
 public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     public var placement: NewWorkspacePlacement
     /// The workspace the window showed when the new one was asked for.
@@ -29,7 +30,8 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     /// up; only an omitted row on this same machine needs to defer placement.
     /// Nil when `current` shows in a band of the window's layout (pinned, the
     /// top region, a custom section): the list leaves that row out on purpose,
-    /// so its absence is no stale layout and `afterCurrent` falls back to `top`.
+    /// so its absence is no stale layout and `afterCurrent` falls back to `top`
+    /// (a member of a group listed there is found in that group instead).
     public var currentMachine: String?
     /// Its creator named `placement` (`agents chat new --top`): the daemon placed it by the setting, so `move` writes even its top slot.
     public var named = false
@@ -119,11 +121,13 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     /// at ``slot(for:section:in:home:catchingUp:)``: the daemon places every new workspace by `workspaces.newPlacement` in
     /// the commit that creates it (first below Home under `top`, last under `bottom`), so a second write would be a second
     /// state change and render for the same order (plans/cmux-next/sidebar-ordering-DESIGN.md). Only a slot the daemon
-    /// does not know is moved to: in the current workspace's group, and every `afterCurrent` one (the daemon anchors it
-    /// to its active workspace, which a top page such as Home leaves on the parked one, #32731).
+    /// does not know is moved to: in the current workspace's group, every `afterCurrent` one, and every one made with no
+    /// current workspace (the daemon anchors it to its active workspace, which a top page such as Home leaves on the
+    /// parked one, #32731; under `top` that put it first in the parked workspace's group while its row drew loose at the
+    /// top, then the row jumped into the group, Leo 2026-11-22, cmux#50539).
     public func move(for id: String, section: SectionID, in sections: [SidebarRowSection], home: String?, catchingUp: Bool = false) -> WorkspaceSlot? {
         guard let slot = slot(for: id, section: section, in: sections, home: home, catchingUp: catchingUp) else { return nil }
-        if !named, placement != .afterCurrent, slot == Self.top(for: id, section: section, in: sections, home: home) { return nil }
+        if !named, placement != .afterCurrent, current != nil, slot == Self.top(for: id, section: section, in: sections, home: home) { return nil }
         return slot
     }
 

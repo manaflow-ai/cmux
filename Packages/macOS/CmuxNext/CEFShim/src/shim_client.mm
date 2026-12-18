@@ -3,16 +3,20 @@
 
 #import <AppKit/AppKit.h>
 
+#include "include/base/cef_callback.h"
 #include "include/cef_devtools_message_observer.h"
 #include "include/cef_drag_handler.h"
 #include "include/cef_jsdialog_handler.h"
 #include "include/cef_parser.h"
 #include "include/cef_resource_request_handler.h"
+#include "include/cef_task.h"
+#include "include/wrapper/cef_closure_task.h"
 #include "command_line_apply.h"
 #include "artifact_page.h"
 #include "external_url.h"
 #include "local_file_handoff.h"
 #include "local_file_scope.h"
+#include "page_call.h"
 #include "page_scheme_registration.h"
 #include "shim_internal.h"
 
@@ -73,6 +77,9 @@
     case CMUX_SHIM_PAGE_DRAG_ENTER:
     case CMUX_SHIM_FILE_DIALOG:
     case CMUX_SHIM_STATUS_MESSAGE:
+    case CMUX_SHIM_AUTH_PROMPT:
+    case CMUX_SHIM_JS_DIALOG:
+    case CMUX_SHIM_JS_DIALOG_DISMISSED:
       return true;
   }
   return false;
@@ -193,7 +200,7 @@ class Client : public CefClient,
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
   CefRefPtr<CefCommandHandler> GetCommandHandler() override { return this; }
   CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
-  // beforeunload only; alert, confirm and prompt keep Chromium's dialogs.
+  // beforeunload always; alert, confirm and prompt while the host asks for them (shim_js_dialog.mm).
   CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
   CefRefPtr<CefDragHandler> GetDragHandler() override { return this; }
   // File choosers go to the host app (shim_file_dialog.mm).
@@ -260,17 +267,39 @@ class Client : public CefClient,
     return true;
   }
 
+  // alert, confirm and prompt: the host's dialog while it asks for them
+  // (in-tree pages, where the fork cancels a dialog no handler takes);
+  // otherwise Chromium's own.
+  bool OnJSDialog(CefRefPtr<CefBrowser> browser, const CefString& origin_url, JSDialogType dialog_type,
+                  const CefString& message_text, const CefString& default_prompt_text,
+                  CefRefPtr<CefJSDialogCallback> callback, bool& suppress_message) override {
+    suppress_message = false;
+    const int type = dialog_type == JSDIALOGTYPE_CONFIRM ? 1 : dialog_type == JSDIALOGTYPE_PROMPT ? 2 : 0;
+    return AskJSDialog(browser->GetIdentifier(), origin_url.ToString(), type, message_text.ToString(),
+                       default_prompt_text.ToString(), callback);
+  }
+
   // Chromium dropped the page's dialogs (a crash, a navigation, the close):
   // a question still waiting goes away unanswered.
   void OnResetDialogState(CefRefPtr<CefBrowser> browser) override {
     if (DropBeforeUnload(browser->GetIdentifier())) Emit(CMUX_SHIM_BEFORE_UNLOAD_DISMISSED, browser->GetIdentifier());
+    if (DropJSDialogs(browser->GetIdentifier())) Emit(CMUX_SHIM_JS_DIALOG_DISMISSED, browser->GetIdentifier());
   }
 
   // MARK: Chromium commands
 
   // Chromium commands that open a window of Chromium's own never run: the
-  // host sees them as CHROME_COMMAND. Every other command runs normally.
+  // host sees them as CHROME_COMMAND. Chromium's own page zoom (its Cmd-+,
+  // Cmd-- and Cmd-0 accelerators for a key cmux let through) never runs
+  // either: it stored a level for the site in the profile that cmux never
+  // knew of, so the site opened zoomed in every tab while cmux showed 100%
+  // (https://github.com/manaflow-ai/cmux/issues/78889). cmux zooms a page
+  // itself (its zoom actions, cmux_shim_set_zoom_level). Every other
+  // command runs normally.
   bool OnChromeCommand(CefRefPtr<CefBrowser> browser, int command_id, cef_window_open_disposition_t) override {
+    if (IsPageZoomCommand(command_id)) {
+      return true;
+    }
     if (!IsWindowCommand(command_id)) {
       return false;
     }
@@ -278,7 +307,34 @@ class Client : public CefClient,
     return true;
   }
 
+  // A server's 401 (basic, digest, NTLM): the host asks the person in the tab's own prompt, as for WebKit
+  // (BrowserHTTPAuth), and answers with cmux_shim_auth_continue. Chromium's own dialog needs a toolbar cmux
+  // never shows, so without this the challenge never ended and the page stayed blank. A proxy's challenge keeps
+  // Chromium's default.
+  bool GetAuthCredentials(CefRefPtr<CefBrowser> browser, const CefString& origin_url, bool is_proxy,
+                          const CefString& host, int port, const CefString& realm, const CefString& scheme,
+                          CefRefPtr<CefAuthCallback> callback) override {
+    if (is_proxy || !browser) return false;
+    const int token = AddAuthPrompt(callback);
+    std::string shown = host.ToString();
+    const bool secure = origin_url.ToString().rfind("https:", 0) == 0;
+    if (port != 0 && port != (secure ? 443 : 80)) shown += ":" + std::to_string(port);
+    Emit(CMUX_SHIM_AUTH_PROMPT, browser->GetIdentifier(), token, secure ? 1 : 0, 0, shown, realm.ToString());
+    return true;
+  }
+
   // MARK: Remote localhost
+
+  // A report OnBeforeBrowse makes (an external link, a sign-in callback, a local file, a store reroute) goes to the
+  // host once the callback returned, on the next UI task. The callback runs inside Chromium's navigation (a
+  // NavigationThrottle, a redirect's included), and Swift acts on these reports at once: a handoff closes its flow's
+  // tab, a reroute replaces the tab. A close that runs the page's beforeunload (TryCloseBrowser) from in there resets
+  // the very navigation that is calling out, and Chromium's CHECK ends the app: the 2026-11-25 nightly SIGTRAP
+  // (#57470), cmux_shim_try_close under the GitHub install's return to cmux-nightly://integration/complete.
+  static void EmitAfterNavigationCallback(int kind, int browser_id, int64_t a, const std::string& url) {
+    CefPostTask(TID_UI, base::BindOnce([](int kind, int id, int64_t a, std::string url) { Emit(kind, id, 0, a, 0, url); },
+                                       kind, browser_id, a, url));
+  }
 
   // A main-frame navigation that would leave its store (a loopback origin of
   // a remote machine, or the reverse) is cancelled; the host re-creates the
@@ -289,26 +345,31 @@ class Client : public CefClient,
     if (RestrictedArtifactFrame(frame) ||
         ArtifactNavigationRefused(frame->IsMain(), frame->GetURL().ToString(),
                                   parent ? parent->GetURL().ToString() : "", request->GetURL().ToString())) return true;
-    if (!frame->IsMain()) return false;
+    if (!frame->IsMain()) {
+      CefRefPtr<CefFrame> main = browser->GetMainFrame();
+      if (main && AgentSubframeNavigationRefused(main->GetURL().ToString(), request->GetURL().ToString())) return true;
+      return false;
+    }
     int id = browser->GetIdentifier();
     std::string url = request->GetURL().ToString();
     // A sign-in tab's callback never loads: the session ends with its URL.
     if (NavigationIsAuthCallback(id, url)) {
-      Emit(CMUX_SHIM_AUTH_CALLBACK, id, 0, is_redirect ? 1 : 0, 0, url);
+      EmitAfterNavigationCallback(CMUX_SHIM_AUTH_CALLBACK, id, is_redirect ? 1 : 0, url);
       return true;
     }
-    // An agent-driven tab never commits a Chromium page (passwords.md, section 2).
+    // Inherit opener guard for a Command-click link tab before its first browse commits.
+    if (int opener = PeekUnmatchedLinkOpenOpener(id, url); opener > 0) InheritNavigationGuard(id, opener);
     if (NavigationRefusedForAgent(id, url)) return true;
     if (cmux_shim::CEFHandsOffLocalFile(url)) {
-      Emit(CMUX_SHIM_LOCAL_FILE_HANDOFF, id, 0, 0, 0, url);
+      EmitAfterNavigationCallback(CMUX_SHIM_LOCAL_FILE_HANDOFF, id, 0, url);
       return true;
     }
     if (IsExternalAppURL(url)) {
-      Emit(CMUX_SHIM_EXTERNAL_URL, id, 0, user_gesture && !is_redirect ? 1 : 0, 0, url);
+      EmitAfterNavigationCallback(CMUX_SHIM_EXTERNAL_URL, id, user_gesture && !is_redirect ? 1 : 0, url);
       return true;
     }
     if (!NavigationViolatesGuard(id, url)) return false;
-    Emit(CMUX_SHIM_NAVIGATION_REROUTE, id, 0, is_redirect ? 1 : 0, 0, url);
+    EmitAfterNavigationCallback(CMUX_SHIM_NAVIGATION_REROUTE, id, is_redirect ? 1 : 0, url);
     return true;
   }
 
@@ -385,6 +446,7 @@ class Client : public CefClient,
     // A crash cancels dialogs without OnResetDialogState: the question goes too.
     if (DropBeforeUnload(id)) Emit(CMUX_SHIM_BEFORE_UNLOAD_DISMISSED, id);
     CancelFileDialogs(id);
+    DropDisplayCaptures(id);
     Emit(CMUX_SHIM_RENDER_TERMINATED, id, 0, status, error_code, error_string.ToString());
   }
 
@@ -452,6 +514,7 @@ class Client : public CefClient,
     info->SetString("link_url", params->GetLinkUrl());
     info->SetString("source_url", params->GetSourceUrl());
     info->SetString("page_url", params->GetPageUrl());
+    info->SetString("frame_url", params->GetFrameUrl());
     info->SetString("selection", params->GetSelectionText());
     info->SetBool("editable", params->IsEditable());
     info->SetInt("media_type", params->GetMediaType());
@@ -501,6 +564,11 @@ class Client : public CefClient,
     std::string features;
     std::string popup_url;
     int64_t popup = request == 0 ? TakePopup(browser, &features, &popup_url) : 0;
+    if (request == 0) {
+      int opener = static_cast<int>(popup >> 32);
+      InheritNavigationGuard(id, opener > 0 ? opener : browser->GetHost()->GetOpenerIdentifier());
+      if ((popup & 0xffff) == 0) NoteUnmatchedTab(id);
+    }
     Emit(CMUX_SHIM_AFTER_CREATED, id, request, window, popup, features, popup_url);
   }
 
@@ -523,6 +591,22 @@ class Client : public CefClient,
     settings.chrome_status_bubble = STATE_DISABLED;
     RememberPopup(browser->GetIdentifier(), popup_id, target_url.ToString(), disposition, user_gesture, features);
     Emit(CMUX_SHIM_POPUP, browser->GetIdentifier(), 0, disposition, user_gesture ? 1 : 0, target_url.ToString());
+    return false;
+  }
+
+  // A Command-click or middle click on a link (NEW_BACKGROUND_TAB), or a
+  // Shift-Command-click (NEW_FOREGROUND_TAB), comes here, not to
+  // OnBeforePopup: Chromium makes the tab itself, with no opener and no URL
+  // yet. Its insertion into a window takes this record by URL
+  // (TakeInsertedCreatedBy; AFTER_CREATED, TakePopup, when it has a URL
+  // already), so the App opens it as the click asked, a background tab for a
+  // Command-click as in Chrome.
+  // Chromium goes on as it decides.
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>, const CefString& target_url,
+                        WindowOpenDisposition target_disposition, bool user_gesture) override {
+    if (target_disposition == CEF_WOD_NEW_BACKGROUND_TAB || target_disposition == CEF_WOD_NEW_FOREGROUND_TAB) {
+      RememberLinkOpen(browser->GetIdentifier(), target_url.ToString(), target_disposition, user_gesture);
+    }
     return false;
   }
 
@@ -554,6 +638,7 @@ class Client : public CefClient,
     TakeUnresponsiveCallback(id);
     DropBeforeUnload(id);
     CancelFileDialogs(id);
+    DropDisplayCaptures(id);
     ForgetFileDialogRoute(id);
     TakeHostClose(id);
     ForgetNavigationGuard(id);
@@ -564,6 +649,7 @@ class Client : public CefClient,
     ForgetOwnBackground(id);
     ForgetDevTools(id);
     ForgetPopups(id);
+    ForgetPageLocation(id);
     Emit(CMUX_SHIM_BEFORE_CLOSE, id);
   }
 
@@ -571,6 +657,8 @@ class Client : public CefClient,
 
   void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& url) override {
     if (frame->IsMain()) {
+      // A site's location session lasts while a tab shows it, as Chromium's one-time grant does.
+      PageLocationNavigated(browser->GetIdentifier(), url.ToString());
       Emit(CMUX_SHIM_ADDRESS, browser->GetIdentifier(), 0, 0, 0, DisplayAddress(browser, url.ToString()));
     }
   }
@@ -626,11 +714,18 @@ class Client : public CefClient,
   void OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, TransitionType) override {
     if (frame->IsMain()) {
       ForgetCertificateState(browser->GetIdentifier());
+      // A screen share the old page asked for (and may still wait on the helper's grant) goes with it.
+      DropDisplayCaptures(browser->GetIdentifier());
       // a = 1 when the committed entry came from a POST (a form; a 303 after
       // it is a GET entry): such a page never hibernates (BR-R1).
       CefRefPtr<CefNavigationEntry> entry = browser->GetHost()->GetVisibleNavigationEntry();
       int64_t from_post = entry && entry->IsValid() && entry->HasPostData() ? 1 : 0;
-      Emit(CMUX_SHIM_LOAD_START, browser->GetIdentifier(), 0, from_post, 0, frame->GetURL().ToString());
+      std::string url = frame->GetURL().ToString();
+      if (entry && entry->IsValid()) {
+        const std::string display = entry->GetDisplayURL().ToString();
+        if (display.rfind("view-source:", 0) == 0) url = display;
+      }
+      Emit(CMUX_SHIM_LOAD_START, browser->GetIdentifier(), 0, from_post, 0, url);
     }
   }
 
@@ -712,6 +807,18 @@ class Client : public CefClient,
                               size_t result_size) override {
     std::string json(static_cast<const char*>(result), result_size);
     Emit(CMUX_SHIM_DEVTOOLS_RESULT, browser->GetIdentifier(), message_id, success ? 1 : 0, 0, json);
+  }
+
+  // A page call's done message (cmux_shim_page_call, page_call.h): answered as its id's DEVTOOLS_RESULT.
+  bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>, CefProcessId source,
+                                CefRefPtr<CefProcessMessage> message) override {
+    if (source != PID_RENDERER || message->GetName() != kPageCallDoneMessage) return false;
+    CefRefPtr<CefListValue> args = message->GetArgumentList();
+    if (args->GetSize() < 2) return true;
+    const bool ran = args->GetBool(1);
+    Emit(CMUX_SHIM_DEVTOOLS_RESULT, browser->GetIdentifier(), args->GetInt(0), ran ? 1 : 0, 0,
+         ran ? std::string("{}") : std::string("{\"error\":\"page call did not run\"}"));
+    return true;
   }
 
  private:

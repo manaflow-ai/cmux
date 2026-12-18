@@ -12,7 +12,9 @@ name: cmux-next package deps heal
 #
 # Identity: the manaflow-cmux-pr-autofix App (CMUX_PR_AUTOFIX_APP_ID/KEY, the App base autofix pushes with), minted
 # with contents: write and pull-requests: write. A GITHUB_TOKEN pull request starts no workflow, so its checks
-# would never run. With no App secrets the job only reports what it would open.
+# would never run. With no App secrets the job only reports what it would open. With the secrets set but no token
+# (the installation refused the permissions: runs 48041406973 to 48047386938 on 2026-12-08 planned the fix and
+# opened nothing while reporting success), the run fails, so a red that stays unhealed shows red here too.
 on:
   push:
     branches: [feat-cmux-next]
@@ -30,6 +32,10 @@ concurrency:
   group: cmux-next-package-deps-heal
   cancel-in-progress: false
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
   heal:
     name: package deps heal
@@ -38,12 +44,12 @@ jobs:
     environment:
       name: cmux-pr-autofix
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_8 || fromJSON(vars.RUNNER_POOLS).linux_2 }} # ephemeral-required: holds a write token for an autofix branch; ephemeral Blacksmith VM, reads no variable
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: holds a write token for an autofix branch
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # The history names the commit that brought each import in.
           fetch-depth: 200
@@ -86,11 +92,19 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           BRANCH: ${{ steps.plan.outputs.branch }}
+          # Whether the App's secrets are set, and how minting its token went.
+          HAS_APP: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID != '' }}
+          MINT: ${{ steps.app-token.outcome }}
         run: |
           set -euo pipefail
           if [[ -z "$GH_TOKEN" ]]; then
-            echo "::warning title=package deps heal::no autofix App token; would open $BRANCH"
             { echo "Would open \`$BRANCH\`:"; echo; cat "$RUNNER_TEMP/heal/body.md"; } >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$HAS_APP" == "true" ]]; then
+              # The fix was planned and nothing opens it: fail, not a green run beside a red that stays.
+              echo "::error title=package deps heal::the autofix App token did not mint (step outcome: $MINT), so $BRANCH was not opened; fix the red by hand, or grant the App's installation contents and pull-requests write"
+              exit 1
+            fi
+            echo "::warning title=package deps heal::no autofix App token; would open $BRANCH"
             exit 0
           fi
           git config user.name "github-actions[bot]"

@@ -8,6 +8,7 @@ import CmuxNextSettings
 @testable import CmuxNextTerminal
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The contact sheet a fleet run returns for the one corner rule on every surface: at the default
@@ -16,7 +17,7 @@ import Testing
 /// rounded with the radius its real surface reports (`PopupStyle`, `FloatingGlassStyle.toast`, a
 /// live `TerminalStatusBanner`, `SidebarDensityTokens`, `OmnibarStyle`). A surface that keeps a
 /// fixed radius draws the same corner in every row.
-@MainActor @Suite(.serialized, .closesItsWindows) struct ConcentricSurfaceShotTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct ConcentricSurfaceShotTests {
     private func load(radius: Double?, padding: Double?) {
         var layout: [String: JSONValue] = [:]
         if let radius { layout["paneCornerRadius"] = .number(radius) }
@@ -35,8 +36,8 @@ import Testing
             let title = radius.map { "radius \(Int($0)), padding \(Int(padding ?? 0))" } ?? "unset (defaults)"
             shots.append((title, try Self.render()))
         }
-        let sheet = PaneMoreShotsTests.contactSheet(shots)
-        let out = PaneMoreShotsTests.packageRoot.appending(path: ".build/concentric-surfaces.png")
+        let sheet = ShotSheet.contactSheet(shots)
+        let out = ShotSheet.packageRoot.appending(path: ".build/concentric-surfaces.png")
         try FileManager.default.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
         try #require(NSBitmapImageRep(cgImage: sheet).representation(using: .png, properties: [:])).write(to: out)
         print("concentric-surfaces: wrote \(out.path)")

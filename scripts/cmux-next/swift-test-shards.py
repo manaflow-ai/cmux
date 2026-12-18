@@ -161,6 +161,9 @@ def runner_width() -> int:
 LOCKED = "database is locked"
 # The test helper is running: Swift Testing or XCTest has printed its first line.
 RAN = re.compile(r"^(?:[◇✔✘↪━] Test |Test Suite ')", re.M)
+# A test actually ran: a swift-testing run or an XCTest pass that counted one. "◇ Test run started." and XCTest's
+# "Executed 0 tests" match RAN even when the filter found no test, as a shard whose bundle is gone or misnamed does.
+RAN_TESTS = re.compile(r"(?:Test run with [1-9][0-9]* tests?\b|Executed [1-9][0-9]* tests?\b)")
 # How long a shard may take to get its helper running before the next one starts anyway.
 START_SECONDS = 180
 # The least time a shard starts with. Each shard's hang limit was the time left to the pass's deadline, so one slow
@@ -231,6 +234,12 @@ def run(shards: list[dict], at_once: int, wrapper: str, extra: list[str], deadli
                           flush=True)
                     continue
                 rows.append(f"| {shard['name']} | {shard['tests']} | {seconds:.0f} | {proc.returncode} |")
+                if proc.returncode == 0 and shard.get("tests", 0) > 0 and not RAN_TESTS.search(text):
+                    # Exit 0 with no test run is no pass: the shard's filter matched nothing in the bundle it found.
+                    failed.append(shard["name"])
+                    print(f"::error title=cmux-next swift test shard ran no test::{shard['name']} exited 0 but ran none "
+                          f"of its ~{shard['tests']} tests: {shard['filter']}", flush=True)
+                    continue
                 if proc.returncode != 0:
                     failed.append(shard["name"])
                     print(f"::error title=cmux-next swift test shard red::{shard['name']} exited {proc.returncode}: "

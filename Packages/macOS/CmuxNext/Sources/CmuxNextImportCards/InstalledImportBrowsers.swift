@@ -19,7 +19,7 @@ public nonisolated struct InstalledImportBrowsers: Sendable {
     public func locate() -> [(browser: ImportBrowser, app: URL)] {
         // Browsers, and apps that keep a browser profile (Claude, the ChatGPT app); WebKit
         // apps import their cookies from WebKit's store (Orion, ChatGPT Classic).
-        let candidates = ImportBrowser.allCases.filter { browser in
+        let candidates = ImportBrowser.offered.filter { browser in
             [.browser, .appWithEmbeddedBrowser].contains(browser.kind) && !browser.refusesSessionData
                 && [.chromium, .firefox, .safari, .webkit].contains(browser.family)
         }

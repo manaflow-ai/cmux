@@ -10,6 +10,17 @@ public import Foundation
 /// data dir, and it keeps extensions and cookies per profile. Chrome style
 /// requires each profile directory to be a direct child of the root; any
 /// other path silently becomes an off-the-record profile.
+///
+/// `Resources/Info.plist` sets `CrProductDirName` to
+/// `$(PRODUCT_BUNDLE_IDENTIFIER)/Chromium` (and channel identity scripts keep
+/// it synced when rewriting `CFBundleIdentifier`) so Chromium 159+'s
+/// `GetDefaultUserDataDirectory()` matches `root` for canonical launches (`v10`
+/// Keychain encryption) while isolating any foreign `--user-data-dir` (`v11`).
+/// For all shipped channels and standard tagged DEV builds,
+/// `BuildIdentity.stateFolderName(for:)` equals the bundle ID; DEV-only copies
+/// whose `CMUX_TAG` differs from their bundle ID suffix use `<bundleID>--<tag>`
+/// and already pass `--use-mock-keychain`. Keep `root` and `CrProductDirName`
+/// in sync (see `plans/cmux-next/browser.md`).
 public nonisolated struct CEFProfileStorage: Hashable, Sendable {
     public var root: URL
 

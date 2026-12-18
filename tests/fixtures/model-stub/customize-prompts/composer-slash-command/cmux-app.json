@@ -1,0 +1,18 @@
+{
+  "manifestVersion": 2,
+  "id": "local/review",
+  "name": "Review",
+  "version": "0.1.0",
+  "description": "A /review command for the agent chat.",
+  "engines": { "cmux": "^2.0" },
+  "implements": {
+    "cmux.composer.command/1": {
+      "title": "Review",
+      "options": {
+        "commands": [
+          { "name": "review", "description": "Review my changes", "insert": "Review the changes on this branch: what could break, what is missing a test, and what you would rename." }
+        ]
+      }
+    }
+  }
+}
