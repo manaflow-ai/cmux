@@ -153,6 +153,7 @@ jobs:
         id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
+          CMUX_WEB_DIFF_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
           WEB_SUBAREAS_BASE: ${{ inputs.sha != '' && 'all' || inputs.push_base }}
         run: python3 scripts/ci/web_subareas.py route
 
