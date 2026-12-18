@@ -13,7 +13,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FAST_YAML_DIR = ROOT / "ci" / "fast_yaml"
+# Spelled as one path so python-tests-reading-changes (scripts/ci/focused_tests.py) selects this test when the
+# sitecustomize changes: it runs in its linux-guard lane, with no step of its own.
+SITECUSTOMIZE = ROOT / "ci/fast_yaml/sitecustomize.py"
+FAST_YAML_DIR = SITECUSTOMIZE.parent
 CI_RUN = ROOT / "ci" / "run"
 
 

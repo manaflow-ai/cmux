@@ -597,30 +597,32 @@ class UniversalCompiledPresignHandoffTests(unittest.TestCase):
         self.assertEqual(parse_kv(out_fresh).get("restored"), "true")
 
         # 6. Wrong EXPECTED_UNIVERSAL_ARCHIVE_SHA256 fails closed!
-        ws_bad = self.tmp / "restore-bad-sha"
-        ws_bad.mkdir()
-        os.symlink(ROOT / "scripts", ws_bad / "scripts")
-        rtmp_bad = self.tmp / "restore-tmp-bad"
-        rtmp_bad.mkdir()
-        out_bad = self.tmp / "restore-bad.out"
-        ef_bad = self.tmp / "restore-bad.env"
-        res = self._run_presign(
-            "restore",
-            ws_bad,
-            self._base_env(
-                job="build-sign-notarize",
-                variant="x86_64",
-                out=out_bad,
-                env_file=ef_bad,
-                runner_temp=rtmp_bad,
-                extra={
-                    "RESUME_FROM": "sign",
-                    "COMPILED_IN_THIS_RUN": "1",
-                    "EXPECTED_UNIVERSAL_ARCHIVE_SHA256": "0" * 64,
-                },
-            ),
-        )
-        self.assertNotEqual(res.returncode, 0)
+        for resume in ("auto", "compile", "sign"):
+            with self.subTest(resume=resume):
+                ws_bad = self.tmp / f"restore-bad-sha-{resume}"
+                ws_bad.mkdir()
+                os.symlink(ROOT / "scripts", ws_bad / "scripts")
+                rtmp_bad = self.tmp / f"restore-tmp-bad-{resume}"
+                rtmp_bad.mkdir()
+                out_bad = self.tmp / f"restore-bad-{resume}.out"
+                ef_bad = self.tmp / f"restore-bad-{resume}.env"
+                res = self._run_presign(
+                    "restore",
+                    ws_bad,
+                    self._base_env(
+                        job="build-sign-notarize",
+                        variant="x86_64",
+                        out=out_bad,
+                        env_file=ef_bad,
+                        runner_temp=rtmp_bad,
+                        extra={
+                            "RESUME_FROM": resume,
+                            "COMPILED_IN_THIS_RUN": "1",
+                            "EXPECTED_UNIVERSAL_ARCHIVE_SHA256": "0" * 64,
+                        },
+                    ),
+                )
+                self.assertNotEqual(res.returncode, 0)
 
 
 class ReleaseWorkflowCompileOnceStructureTests(unittest.TestCase):
@@ -688,6 +690,13 @@ class ReleaseWorkflowCompileOnceStructureTests(unittest.TestCase):
                 steps[meta_step]["if"],
                 meta_step,
             )
+
+        # The publisher checks these receipts on the signing job, not the producer.
+        for receipt_step in ("Verify binary architectures", "Attest SSH daemon release assets"):
+            condition = steps[receipt_step]["if"]
+            self.assertNotIn("steps.presign-checkpoint.outputs.restored", condition)
+            self.assertIn("steps.checkpoint.outputs.restored != 'true'", condition)
+            self.assertIn("steps.guard_release_assets.outputs.skip_all != 'true'", condition)
 
         # Fast non-submodule checkout when build-universal produced the bundle
         checkout = steps["Checkout"]

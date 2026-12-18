@@ -4,7 +4,7 @@
 ## Every double-quoted label must be a string the release app shows (tests/test_asc_review_package.py).
 The demo account is already paired with a demo Mac named MacBook Pro. You can review cmux without a Mac or VPN. The demo terminal and Chief use scripted replies. The demo browser loads pages on the device. On a wide iPad, the workspace list stays beside the selected workspace.
 
-Version 1.0.2 improves email sign-in and workspace updates, and adds search in Settings. There are no purchases or subscriptions.
+Version 1.0.3 contains bug fixes and improvements. There are no purchases or subscriptions.
 
 For regular accounts, cmux connects to the user's own Macs signed in to the same cmux account (4.2.7). It is not a remote desktop or cloud thin client. Commands and coding agents run on the Mac. The app draws terminals, workspaces and chats on the device. Browser and simulator tabs can stream their own views from the Mac. The connection is direct or encrypted through a relay. No VPN or full screen sharing is involved.
 

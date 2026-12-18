@@ -18,6 +18,7 @@ import type { Strings } from "../shared/i18n";
 import { Avatar } from "./Avatar";
 import { ChiefBackendPicker, type BackendCheck } from "./ChiefBackendPicker";
 import { describeError, engineChange, type ChiefEditorService } from "./chiefEditing";
+import { AVATAR_TYPES } from "./daemonPeople";
 import { CENTERED, preparePicture, readStill, type PictureCrop as Crop, type PreparedPicture } from "./picture";
 import { PictureCrop } from "./PictureCrop";
 import { Button } from "../../ui/Button";
@@ -101,6 +102,7 @@ export function ChiefPage({
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const pictureSeq = useRef(0);
   const first = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     if (!embedded) first.current?.focus({ preventScroll: true });
@@ -177,11 +179,14 @@ export function ChiefPage({
     );
   const choose = async (file: File | undefined) => {
     if (!file) return;
+    const seq = ++pictureSeq.current;
     setImageError(undefined);
+    if (!(AVATAR_TYPES as readonly string[]).includes(file.type)) return refuse("type");
     if (file.type !== "image/gif") {
       // A still is placed first and drawn when the page saves (readStill: a data: URL, which the
       // page's CSP allows; a blob: URL never loaded, so every still was refused).
       const still = await readStill(file);
+      if (seq !== pictureSeq.current) return;
       if ("error" in still) return refuse(still.error);
       setImage(undefined);
       setCrop(CENTERED);
@@ -189,6 +194,7 @@ export function ChiefPage({
       return;
     }
     const read = await preparePicture(file, CENTERED, { width: 1, height: 1 });
+    if (seq !== pictureSeq.current) return;
     if ("error" in read) return refuse(read.error);
     setPlacing(undefined);
     setImage({ ...read, url: `data:${read.mediaType};base64,${read.data}` });
@@ -368,6 +374,7 @@ export function ChiefPage({
                         className="ce-picture-btn ce-picture-reset"
                         disabled={!chief && readOnly}
                         onClick={() => {
+                          pictureSeq.current += 1;
                           setPlacing(undefined);
                           setImageError(undefined);
                           setImage(chief?.avatar ? null : undefined);
@@ -413,9 +420,13 @@ export function ChiefPage({
                 ref={fileInput}
                 className="ce-hidden"
                 type="file"
-                accept="image/png,image/jpeg,image/gif,image/webp"
+                accept={AVATAR_TYPES.join(",")}
                 aria-label={t("chief.field.picture")}
-                onChange={(event) => void choose(event.target.files?.[0])}
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  void choose(file);
+                }}
               />
               {imageError && <span className="ce-error">{imageError}</span>}
               {placing && (
@@ -471,6 +482,7 @@ export function ChiefPage({
                 onClick={() => {
                   setProfile(profileOf(chief));
                   setImage(undefined);
+                  pictureSeq.current += 1;
                   setPlacing(undefined);
                   setImageError(undefined);
                   setError(undefined);

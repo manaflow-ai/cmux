@@ -22,16 +22,25 @@ public struct ImportCardsHost {
     public var importClassic: (@escaping @MainActor (Double) -> Void) async throws -> Int?
     /// What Classic file metadata and the accepted-import ledger say is available.
     public var classicAvailability: () async -> ClassicImportAvailability
+    /// The app's bundled `cmux` (`BundledExecutable.cli`), which runs `cmux import` (another cmux
+    /// install's settings and setup: `ImportSuggestionsCenter+Installs`); nil when this build has none.
+    public var cli: () async -> URL?
 
     public init(runImport: @escaping (ImportPlan, any SafeStorageKeyProviding, @escaping @MainActor (ImportProgress) -> Void) async throws -> ImportSummary,
                 importedProfiles: @escaping () async -> Set<String>,
                 openSettings: @escaping (String) -> Void,
                 importClassic: @escaping (@escaping @MainActor (Double) -> Void) async throws -> Int?,
-                classicAvailability: @escaping () async -> ClassicImportAvailability) {
+                classicAvailability: @escaping () async -> ClassicImportAvailability,
+                cli: @escaping () async -> URL? = ImportCardsHost.noCLI) {
         self.runImport = runImport
         self.importedProfiles = importedProfiles
         self.openSettings = openSettings
         self.importClassic = importClassic
         self.classicAvailability = classicAvailability
+        self.cli = cli
     }
+
+    /// No bundled `cmux` (tests): the other-install rows and the first-launch offer stay off. A named function,
+    /// not a closure literal, as the default (an async closure default argument can abort: crash-elimination.md).
+    @Sendable public static func noCLI() async -> URL? { nil }
 }
