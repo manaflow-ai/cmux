@@ -207,3 +207,49 @@ fn the_host_bound_precedes_request_creation_and_does_not_block_free_work() {
     assert_eq!(memory.busy().count(), 2);
     assert_eq!(memory.pump_limited(&log, 4).len(), 2);
 }
+
+#[test]
+fn a_blocked_window_cannot_turn_short_tool_results_into_an_unbounded_prompt() {
+    let (mut log, mut memory) = behind();
+    for i in 0..20 {
+        log.push(
+            &mut memory,
+            Kind::User,
+            format!("owner-{i:02} {}", "x".repeat(850)),
+        );
+    }
+    for i in 0..1300 {
+        log.push(&mut memory, Kind::Tool, format!("{i}: {}", "z".repeat(490)));
+    }
+    assert_eq!(log.pump(&mut memory), 0);
+    let input = turn_input(&memory, &log, None, 0);
+    assert!(input.view.len() <= VIEW, "got {} bytes", input.view.len());
+    assert!(optchat_core::render_view(&memory, &log).text.len() <= VIEW);
+    for i in 0..20 {
+        assert!(input.view.contains(&format!("owner-{i:02} ")));
+    }
+    assert_eq!(input.view, frozen_text(&input.frozen, &log));
+    assert!(zoom(&memory, &log, 750, 1).unwrap().contains("330: z"));
+}
+
+#[test]
+fn one_worker_gives_imports_a_turn_while_foreground_work_keeps_arriving() {
+    let mut log = Log::default();
+    let mut memory = Memory::default();
+    for i in 0..10 {
+        log.push(&mut memory, Kind::Echo, "log".repeat(400));
+        if i < 4 {
+            memory.mark_imported(i);
+        }
+    }
+    let mut imports = Vec::new();
+    for _ in 0..4 {
+        let work = memory.pump_limited(&log, 1);
+        let Work::Model { node } = work[0] else {
+            panic!("expected one call")
+        };
+        imports.push(memory.is_imported(node.i));
+        memory.fail(node);
+    }
+    assert_eq!(imports, [false, false, false, true]);
+}
