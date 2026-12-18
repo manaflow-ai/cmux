@@ -5,9 +5,10 @@ import Foundation
 /// Cursor Knob Look). Aziz, 2026-12-17: the white dot in a glass circle "looks like a recording
 /// button, make it look like a knob, perhaps arrows on the edge of the circle would help". Each
 /// prototype changes only the drawing; the drag, its dead zone and its key repeat stay
-/// `JoystickEngine`'s. A missing or unknown value is `shipped`.
+/// `JoystickEngine`'s. A missing or unknown value is `shipped`: Bloom on touch, Aziz's pick of the
+/// six (2026-12-17); the others stay behind the switch to compare.
 public enum JoystickLook: String, CaseIterable, Sendable {
-    /// Today's look: a 12 pt white dot in the glass circle.
+    /// The look before 2026-12-17: a 12 pt white dot in the glass circle.
     case dot
     /// Four chevrons on the rim around a smaller dot; the one the drag points to lights.
     case chevrons
@@ -24,8 +25,8 @@ public enum JoystickLook: String, CaseIterable, Sendable {
     case bloom
 
     public static let defaultsKey = "devswitch.terminal.knob"
-    /// What a build without the switch draws.
-    public static let shipped: JoystickLook = .dot
+    /// What a build without the switch draws (Release builds always).
+    public static let shipped: JoystickLook = .bloom
 
     /// The look stored under `defaultsKey`, or `shipped`.
     public init(stored: String?) {
@@ -34,13 +35,13 @@ public enum JoystickLook: String, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .dot: "Dot (today)"
+        case .dot: "Dot (before)"
         case .chevrons: "1 · Rim chevrons"
         case .dial: "2 · Dial notch"
         case .knurl: "3 · Grip ridges"
         case .dpad: "4 · Direction pad"
         case .stick: "5 · Thumbstick"
-        case .bloom: "6 · Bloom on touch"
+        case .bloom: "6 · Bloom on touch (shipped)"
         }
     }
 
@@ -56,8 +57,8 @@ public enum JoystickLook: String, CaseIterable, Sendable {
         }
     }
 
-    /// The dragged thumb carries an arrow just ahead of it (the looks whose lit arrow is on the
-    /// rim, under the thumb at the end of its travel).
+    /// The dragged thumb wears an arrow pointing the drag's way (the looks whose lit arrow is on
+    /// the rim, under the thumb at the end of its travel).
     public var leadsWithArrow: Bool {
         switch self {
         case .chevrons, .dpad, .bloom: true

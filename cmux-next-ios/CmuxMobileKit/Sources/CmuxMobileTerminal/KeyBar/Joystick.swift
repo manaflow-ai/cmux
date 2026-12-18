@@ -159,23 +159,23 @@ struct JoystickThumbOverlay: View {
                         JoystickThumb(diameter: diameter, edge: look != .dot && look != .bloom)
                     }
                 }
+                    // The arrow looks' lit arrow sits on the rim, under the thumb at the end of its
+                    // travel, so the thumb wears it: an arrow drawn on the thumb, pointing the way the
+                    // cursor goes. Drawn ahead of the thumb it ran into the next key (Aziz, 2026-12-17).
+                    .overlay {
+                        if look.leadsWithArrow, let heading = engine.direction?.heading {
+                            Chevron()
+                                .stroke(Color.black.opacity(0.6), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                                .frame(width: 3, height: 5.6)
+                                .offset(x: 0.6)
+                                .rotationEffect(.radians(heading.angle))
+                        }
+                    }
                     .scaleEffect(engine.touching ? (look == .stick ? 1.06 : 1.2) : 1)
                     .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
                     .position(x: engine.center.x - origin.x + engine.thumb.width,
                               y: engine.center.y - origin.y + engine.thumb.height)
                     .animation(engine.touching ? nil : Animation.spring(response: 0.3, dampingFraction: 0.6).unlessReduceMotion, value: engine.thumb)
-                // The arrow looks' lit arrow sits on the rim, under the thumb at the end of its
-                // travel; the thumb carries it just ahead, pointing the way the cursor goes.
-                if look.leadsWithArrow, engine.touching, let heading = engine.direction?.heading {
-                    let ahead = diameter / 2 + 5
-                    Chevron()
-                        .stroke(Color.white, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-                        .frame(width: 3.6, height: 6.5)
-                        .shadow(color: .black.opacity(0.5), radius: 1.5)
-                        .rotationEffect(.radians(heading.angle))
-                        .position(x: engine.center.x - origin.x + engine.thumb.width + cos(heading.angle) * ahead,
-                                  y: engine.center.y - origin.y + engine.thumb.height + sin(heading.angle) * ahead)
-                }
             }
         }
         .allowsHitTesting(false)

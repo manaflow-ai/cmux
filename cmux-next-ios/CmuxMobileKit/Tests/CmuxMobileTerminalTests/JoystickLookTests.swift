@@ -2,14 +2,14 @@ import Foundation
 import Testing
 @testable import CmuxMobileTerminal
 
-/// The cursor knob's looks (`devswitch.terminal.knob`): an unknown or missing value draws today's
-/// dot, and each look lights the mark on the drag's side and none a quarter turn away.
+/// The cursor knob's looks (`devswitch.terminal.knob`): an unknown or missing value draws the
+/// shipped Bloom on touch, and each look lights the mark on the drag's side and none a quarter turn away.
 @Suite struct JoystickLookTests {
-    @Test func missingOrUnknownValueIsTodaysDot() {
-        #expect(JoystickLook.shipped == .dot)
-        #expect(JoystickLook(stored: nil) == .dot)
-        #expect(JoystickLook(stored: "") == .dot)
-        #expect(JoystickLook(stored: "record") == .dot)
+    @Test func missingOrUnknownValueIsTheShippedBloom() {
+        #expect(JoystickLook.shipped == .bloom)
+        #expect(JoystickLook(stored: nil) == .bloom)
+        #expect(JoystickLook(stored: "") == .bloom)
+        #expect(JoystickLook(stored: "record") == .bloom)
         for look in JoystickLook.allCases { #expect(JoystickLook(stored: look.rawValue) == look) }
     }
 
@@ -31,7 +31,7 @@ import Testing
         #expect(JoystickLook.dot.floatingThumbDiameter == 12)
     }
 
-    /// Only a look with a floating thumb can carry an arrow ahead of it, and today's dot carries none.
+    /// Only a look with a floating thumb can wear an arrow, and the old dot wears none.
     @Test func leadArrowNeedsAFloatingThumb() {
         for look in JoystickLook.allCases where look.leadsWithArrow { #expect(look.floatingThumbDiameter != nil) }
         #expect(!JoystickLook.dot.leadsWithArrow)
