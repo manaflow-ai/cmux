@@ -28,14 +28,3 @@ public final class ClassicSidebarOffer {
         dismissed = true
     }
 }
-
-@MainActor private var classicSidebarOffers: [ObjectIdentifier: ClassicSidebarOffer] = [:]
-
-/// Returns the stable offer object for one updater, keeping dismissal observable without growing the updater god file.
-@MainActor public func classicSidebarOffer(for updater: UpdaterService) -> ClassicSidebarOffer {
-    let key = ObjectIdentifier(updater)
-    if let offer = classicSidebarOffers[key] { return offer }
-    let offer = ClassicSidebarOffer(identity: updater.identity, defaults: updater.defaults)
-    classicSidebarOffers[key] = offer
-    return offer
-}
