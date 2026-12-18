@@ -1579,9 +1579,12 @@ class Workflow(unittest.TestCase):
             (runner / "real_history.py").write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
             pushes = history.record([], "sha0", 1000, {FILE: True}, "same")
             pushes = history.record(pushes, "sha1", 1001, {FILE: True}, "same")  # a green takes two samples
-            # fetch writes this history; every other command is the real script's.
+            # Record calls to the remote verdict reader without polling GitHub.
             (runner / "webviews_test_history.py").write_text(
                 "import json, pathlib, runpy, sys\n"
+                "if sys.argv[1] == 'fetch-verdict':\n"
+                "    pathlib.Path('polled').touch()\n"
+                "    sys.exit(0)\n"
                 "if sys.argv[1] == 'fetch':\n"
                 f"    pathlib.Path(sys.argv[2]).parent.mkdir(parents=True, exist_ok=True)\n"
                 f"    pathlib.Path(sys.argv[2]).write_text(json.dumps({{'runs': {json.dumps(pushes)}}}))\n"
@@ -1594,12 +1597,30 @@ class Workflow(unittest.TestCase):
             head = Path(temp, "head-results/webviews-head-results.json")
             head.write_text(json.dumps({TEST: False, f"{other} > x": False}), encoding="utf-8")
             output = Path(temp, "output")
-            subprocess.run(["bash", "-e", "-c", script], check=True, capture_output=True, cwd=temp, env=git_fixture_env.fixture_env({
-                "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "RUNNER_TEMP": temp, "HEAD_RESULTS": str(head),
-                "GITHUB_REPOSITORY": "manaflow-ai/cmux", "BASE_REF": "feat-cmux-next", "GITHUB_OUTPUT": str(output)}))
+            def run():
+                subprocess.run(["bash", "-e", "-c", script], check=True, capture_output=True, cwd=temp, env=git_fixture_env.fixture_env({
+                    "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "RUNNER_TEMP": temp, "HEAD_RESULTS": str(head),
+                    "GITHUB_REPOSITORY": "manaflow-ai/cmux", "BASE_REF": "feat-cmux-next", "GITHUB_OUTPUT": str(output)}))
+
+            run()
+            polled = Path(temp, "polled")
+            self.assertTrue(polled.is_file())
             self.assertEqual(output.read_text(encoding="utf-8"), "replay=1\n")
             self.assertEqual(Path(temp, "base-replay-files").read_text(encoding="utf-8"), f"{other}\n")
             self.assertEqual(json.loads(Path(temp, "base-known.json").read_text(encoding="utf-8")), {TEST: True})
+
+            # Keep the same push verdict, then supply a flake for the only
+            # other red. A mixed file must still ask for the base verdict.
+            (runner / "test_reds.py").write_text(f"print('{other} > x')\n", encoding="utf-8")
+            polled.unlink()
+            run()
+            self.assertFalse(polled.exists())
+            self.assertEqual(output.read_text().splitlines()[-1], "replay=0")
+            self.assertEqual(json.loads(Path(temp, "base-known.json").read_text()), {TEST: True})
+            head.write_text(json.dumps({TEST: False, f"{other} > x": False, f"{other} > y": False}))
+            run()
+            self.assertTrue(polled.exists())
+            self.assertEqual(output.read_text().splitlines()[-1], "replay=1")
 
     def test_the_replay_takes_the_early_base_runs_verdicts_and_replays_only_the_rest(self):
         """Run 43384458711: the base check replayed after the head shards what the base's push already had red, at
