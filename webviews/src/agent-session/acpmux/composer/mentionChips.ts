@@ -1,6 +1,7 @@
 import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import { Plugin, PluginKey } from "@milkdown/kit/prose/state";
-import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
+import { Decoration, type DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
+import { textblockDecorations } from "./textblockDecorations";
 
 // The prompt's `@` mentions as inline chips (composerV2.css): the `@path` the @ picker writes
 // (mentionItems.ts mentionText, quoted when the path has a space), or one typed by hand, gets a
@@ -60,26 +61,6 @@ function redecorate(set: DecorationSet, doc: ProseNode, block: ProseNode, pos: n
   );
 }
 
-/// Runs `visit` on each textblock (not code) that `from...to` touches.
-function eachTextblock(doc: ProseNode, from: number, to: number, visit: (block: ProseNode, pos: number) => void) {
-  const size = doc.content.size;
-  doc.nodesBetween(Math.max(0, Math.min(from, size)), Math.max(0, Math.min(to, size)), (node, pos) => {
-    if (!node.isTextblock) return true;
-    if (!node.type.spec.code) visit(node, pos);
-    return false;
-  });
-}
-
-function decorateAll(doc: ProseNode): DecorationSet {
-  let set = DecorationSet.empty;
-  doc.descendants((node, pos) => {
-    if (!node.isTextblock) return true;
-    if (!node.type.spec.code) set = redecorate(set, doc, node, pos);
-    return false;
-  });
-  return set;
-}
-
 /// Marks each `@` mention in the draft while the composer box carries the refresh's attribute.
 export function mentionChipsPlugin(): Plugin {
   // Per editor ($prose makes one plugin per editor): whether its box has the refresh on, read on
@@ -96,23 +77,7 @@ export function mentionChipsPlugin(): Plugin {
   };
   return new Plugin({
     key,
-    state: {
-      init: (_config, state) => decorateAll(state.doc),
-      apply: (tr, value, _old, state) => {
-        if (!tr.docChanged) return value;
-        const { doc } = state;
-        let set = value.map(tr.mapping, doc);
-        tr.mapping.maps.forEach((map, index) => {
-          const later = tr.mapping.slice(index + 1);
-          map.forEach((_oldFrom, _oldTo, newFrom, newTo) => {
-            eachTextblock(doc, later.map(newFrom, -1), later.map(newTo, 1), (block, pos) => {
-              set = redecorate(set, doc, block, pos);
-            });
-          });
-        });
-        return set;
-      },
-    },
+    state: textblockDecorations(redecorate),
     view: (view) => {
       read(view);
       return { update: read };
