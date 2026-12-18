@@ -43,7 +43,8 @@ final class TopBarGlassMatchUITests: XCTestCase {
         XCTAssertTrue(tabs.wait(for: \.isHittable, toEqual: true, timeout: 30), "\(name): Tabs\n\(app.debugDescription)")
         let chip = app.descendants(matching: .any)["tabs.strip.chip.t-zsh"].firstMatch
         XCTAssertTrue(chip.wait(for: \.isSelected, toEqual: true, timeout: 15), "\(name): the terminal's chip\n\(app.debugDescription)")
-        let scale = XCUIScreen.main.scale
+        // Pixels per point: the screenshot's width over the window's.
+        let scale = CGFloat(RowPixels(XCUIScreen.main.screenshot().image).width) / app.frame.width
         // A 26 pt square at a button's center (inside its 44 pt circle), and the chip less its rim.
         func center(_ frame: CGRect) -> CGRect { CGRect(x: frame.midX - 13, y: frame.midY - 13, width: 26, height: 26) }
         func median(_ pixels: RowPixels, _ rect: CGRect) -> Double {
