@@ -12,6 +12,7 @@ agentPane.dictationSource
 agentPane.display.changesPill
 agentPane.display.chatListStatusPills
 agentPane.display.code.family
+agentPane.display.code.harmonizedColor
 agentPane.display.code.scale
 agentPane.display.commandLabels
 agentPane.display.compactShortTurns
