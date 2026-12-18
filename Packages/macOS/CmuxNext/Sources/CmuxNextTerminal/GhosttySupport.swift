@@ -50,7 +50,8 @@ public nonisolated struct GhosttyKeySupport: Sendable {
             "maximize", "fullscreen", "window-height", "window-width", "window-position-x", "window-position-y",
             "window-save-state", "confirm-close-surface", "quit-after-last-window-closed",
             "quit-after-last-window-closed-delay", "command-palette-entry",
-            "macos-auto-secure-input", "macos-secure-input-indication", "window-new-tab-position",
+            // `macos-auto-secure-input` and `macos-secure-input-indication` apply (GhosttyRuntime+SecureInput).
+            "window-new-tab-position",
             // The quick terminal is its own slice.
             "quick-terminal-position", "quick-terminal-size", "quick-terminal-screen",
             "quick-terminal-animation-duration", "quick-terminal-autohide", "quick-terminal-space-behavior",

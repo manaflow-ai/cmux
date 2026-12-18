@@ -95,6 +95,7 @@ impl RemoteSession {
             | "bell"
             | "program-status-changed"
             | "size-state"
+            | "password-input"
             | "scroll-changed" => surface == Some(target),
             "detached" => surface == Some(target),
             _ => true,

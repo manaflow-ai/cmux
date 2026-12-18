@@ -488,6 +488,8 @@ pub(super) fn subscribe_command(
                 MuxEvent::GitHubChanged { .. } => continue,
                 // Apps hear it as `window_record.changed`; the app that wrote it reads its own.
                 MuxEvent::WindowRecordsChanged => continue,
+                // The terminal's attach streams carry it (`password-input`).
+                MuxEvent::PasswordInputChanged { .. } => continue,
                 _ => subscribed_event_json(&event),
             };
             if incognito.hides(&event_mux, client, &event, &mut value) {
@@ -586,6 +588,7 @@ pub(super) fn subscribed_event_name(event: &MuxEvent) -> Option<&str> {
         MuxEvent::ChatsChanged { .. }
         | MuxEvent::GitHubChanged { .. }
         | MuxEvent::WindowRecordsChanged
+        | MuxEvent::PasswordInputChanged { .. }
         | MuxEvent::Empty => {
             return None;
         }
@@ -877,6 +880,7 @@ pub(super) fn subscribed_event_json(event: &MuxEvent) -> Value {
         MuxEvent::ChatsChanged { .. }
         | MuxEvent::GitHubChanged { .. }
         | MuxEvent::WindowRecordsChanged
+        | MuxEvent::PasswordInputChanged { .. }
         | MuxEvent::Empty => {
             json!({"event": "empty"})
         }

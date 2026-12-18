@@ -34,6 +34,9 @@ public enum TerminalChannelEvent: Sendable, Hashable {
     /// The terminal's shared-sizing state changed (`size-state`); `participant` is this view's id
     /// in it, so the view can tell whether it sets the grid.
     case sizeState(TerminalSizeState, participant: String?)
+    /// The terminal's program reads a password (its PTY in canonical mode with echo off: sudo,
+    /// ssh), or stopped (`password-input`). An attach at a prompt starts with `true`.
+    case passwordInput(Bool)
     case closed(TerminalChannelCloseReason)
 }
 

@@ -286,7 +286,7 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
                     sinceReplay = taken
                     proven = taken >= Machine.sustainedOutputBytes
                 case .digest: proven = sinceReplay != nil
-                case .grid, .replay, .snapshot, .exited, .status, .sizing, .sharing: proven = false
+                case .grid, .replay, .snapshot, .exited, .status, .sizing, .sharing, .passwordInput: proven = false
                 }
                 if proven {
                     sinceReplay = nil
