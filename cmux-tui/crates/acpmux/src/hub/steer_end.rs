@@ -161,6 +161,18 @@ impl<'a> HandoffSlot<'a> {
         self.seq.store(g, std::sync::atomic::Ordering::SeqCst);
     }
 
+    /// A forced Stop can wake both requests together. Dropping the newer one must
+    /// never replace that Stop with the earlier prompt's provisional end_turn.
+    fn publish(&self, value: Value) {
+        self.session.steer_end.send_if_modified(|current| {
+            if current.as_ref().is_some_and(|(turn, _)| turn == self.turn_id) {
+                return false;
+            }
+            *current = Some((self.turn_id.to_owned(), value));
+            true
+        });
+    }
+
     fn finish(&self, answer: &Result<Value, RpcError>) -> HandoffOutcome {
         let g = self.seq.swap(NO_HANDOFF_SEQ, std::sync::atomic::Ordering::SeqCst);
         if g == NO_HANDOFF_SEQ {
@@ -217,7 +229,7 @@ impl Drop for HandoffSlot<'_> {
             fallback
         };
         if let Some(fallback) = fallback {
-            self.session.steer_end.send_replace(Some((self.turn_id.to_owned(), fallback)));
+            self.publish(fallback);
         }
     }
 }
@@ -428,6 +440,13 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     loop {
         tokio::select! {
             answer = &mut request => {
+                // The response and the Stop may both be ready on the same poll.
+                if handoff_steer
+                    && let Some((turn, final_answer)) = ended.borrow().clone()
+                    && turn == turn_id
+                {
+                    return settled(final_answer);
+                }
                 match handoff_slot.finish(&answer) {
                     HandoffOutcome::WaitForNewer => {
                         // Antigravity (`agy acp`) answered this earlier prompt immediately to hand
@@ -446,13 +465,13 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
                     }
                     HandoffOutcome::PublishFinal(value) => {
                         if !published.load(std::sync::atomic::Ordering::SeqCst) {
-                            session.steer_end.send_replace(Some((turn_id.to_owned(), value)));
+                            handoff_slot.publish(value);
                         }
                         return answer;
                     }
                     HandoffOutcome::PublishFallback(fallback) => {
                         if !published.load(std::sync::atomic::Ordering::SeqCst) {
-                            session.steer_end.send_replace(Some((turn_id.to_owned(), fallback)));
+                            handoff_slot.publish(fallback);
                         }
                         return answer;
                     }
@@ -462,7 +481,11 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
                             && let Ok(value) = &answer
                             && ends_turn(value)
                         {
-                            session.steer_end.send_replace(Some((turn_id.to_owned(), value.clone())));
+                            if handoff_steer {
+                                handoff_slot.publish(value.clone());
+                            } else {
+                                session.steer_end.send_replace(Some((turn_id.to_owned(), value.clone())));
+                            }
                         }
                         return answer;
                     }
