@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-17",
+  "row": "blocking_allow_escapes",
+  "allow": 2,
+  "why": "The first-launch Classic session probe must complete before onboarding decisions are made. It uses the checked file seam and is limited to the startup migration probe.",
+  "author": "Codex, fix/classic-upgrade-auto-import",
+  "owner": "Performance Lead",
+  "receipt": "Review (independent exception reviewer): SHIP at c8ab1d934ffaef6675dd908c67faf53445f85de9",
+  "expiry": "2027-03-17"
+}
