@@ -313,9 +313,11 @@ pub fn local_candidates(
 /// the same on every such host (Docker's 172.17.0.1), so no other machine reaches this one at
 /// it: offered, it sends the far side's punch into the far side's own bridge.
 pub fn host_bridge(name: &str) -> bool {
-    const PREFIXES: [&str; 11] = [
+    // `vmdh`/`vmdg`/`tap`: a VM host's per-VM veth pairs and taps (the same small private
+    // addresses on every such host).
+    const PREFIXES: [&str; 14] = [
         "docker", "br-", "veth", "virbr", "lxdbr", "lxcbr", "podman", "cni", "flannel", "cali",
-        "vnet",
+        "vnet", "vmdh", "vmdg", "tap",
     ];
     PREFIXES.iter().any(|p| name.starts_with(p))
 }
@@ -328,10 +330,58 @@ pub fn own_address(ip: IpAddr) -> bool {
     std::net::UdpSocket::bind(SocketAddr::new(ip, 0)).is_ok()
 }
 
+/// Whether `ip` is a private, shared (100.64/10) or link-local IPv4 address that this machine
+/// would send to from a public source address: the kernel routes it out the default route of a
+/// machine on a public network, so it is the far side's LAN, not a network this one is on. A
+/// connect toward it reaches nobody, and a server provider's sensor counts those SYNs on its
+/// public interface as a network scan (a provider's netscan notice for one of our servers,
+/// 2026-12-01). A machine whose own route to it leaves from a private address (a VPC, a home
+/// LAN) still opens toward it. Reads the route with an unsent UDP connect: no packet leaves.
+pub fn off_net_private(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) if private_v4(v4) => off_net_from(v4, route_source(v4)),
+        _ => false,
+    }
+}
+
+/// The source address this machine's routes would send to `to` from (`Err`: no route;
+/// `Ok(None)`: the socket could not be made, so nothing is known).
+fn route_source(to: Ipv4Addr) -> Result<Option<Ipv4Addr>, ()> {
+    let Ok(socket) =
+        std::net::UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0))
+    else {
+        return Ok(None);
+    };
+    if socket.connect(SocketAddr::new(IpAddr::V4(to), 9)).is_err() {
+        return Err(());
+    }
+    match socket.local_addr() {
+        Ok(SocketAddr::V4(local)) => Ok(Some(*local.ip())),
+        _ => Ok(None),
+    }
+}
+
+/// [`off_net_private`] for a private `to` given the route's source: no route is off net (nothing
+/// reaches it), a public source is off net; a private or loopback source, or none known, is not.
+fn off_net_from(to: Ipv4Addr, source: Result<Option<Ipv4Addr>, ()>) -> bool {
+    match source {
+        Err(()) => private_v4(to),
+        Ok(Some(local)) => private_v4(to) && !private_v4(local) && !local.is_loopback(),
+        Ok(None) => false,
+    }
+}
+
+/// RFC 1918, shared address space (100.64/10) or link-local.
+fn private_v4(v4: Ipv4Addr) -> bool {
+    let o = v4.octets();
+    v4.is_private() || v4.is_link_local() || (o[0] == 100 && (o[1] & 0xc0) == 64)
+}
+
 /// The far side's candidates this side opens toward: no wildcard, loopback only from loopback
-/// (tests), none of this machine's own addresses, at most [`MAX_CANDIDATES`].
+/// (tests), none of this machine's own addresses, no private address this machine would only
+/// reach out its public interface ([`off_net_private`]), at most [`MAX_CANDIDATES`].
 fn usable_toward(candidates: &[SocketAddr]) -> Vec<SocketAddr> {
-    usable_toward_from(candidates, own_address)
+    usable_toward_from(candidates, |ip| own_address(ip) || off_net_private(ip))
 }
 
 fn usable_toward_from(candidates: &[SocketAddr], own: impl Fn(IpAddr) -> bool) -> Vec<SocketAddr> {

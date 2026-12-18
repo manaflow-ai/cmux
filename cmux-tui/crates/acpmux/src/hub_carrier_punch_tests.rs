@@ -431,6 +431,38 @@ fn a_far_candidate_that_is_this_machines_own_address_is_never_opened_toward() {
 }
 
 #[test]
+fn a_far_lan_address_this_machine_would_send_out_its_public_interface_is_never_opened_toward() {
+    // A provider's netscan notice for one of our servers, 2026-12-01: a box with only a public
+    // NIC opened toward every far machine's VPC and VM-bridge candidates, so its SYNs from its
+    // listening port left the public interface toward private addresses.
+    let public = Ok(Some(Ipv4Addr::new(203, 0, 113, 9)));
+    let vpc = Ok(Some(Ipv4Addr::new(10, 138, 0, 5)));
+    let home = Ok(Some(Ipv4Addr::new(192, 168, 1, 20)));
+    let far = [
+        [10, 138, 0, 38],
+        [172, 20, 21, 238],
+        [192, 168, 4, 2],
+        [100, 105, 247, 38],
+        [169, 254, 1, 1],
+    ];
+    for far in far.map(Ipv4Addr::from) {
+        assert!(off_net_from(far, public), "{far} from a public source");
+        assert!(off_net_from(far, Err(())), "{far} with no route");
+        assert!(!off_net_from(far, vpc), "{far} from a VPC address");
+        assert!(!off_net_from(far, home), "{far} from a home LAN");
+        assert!(!off_net_from(far, Ok(None)), "{far} with the route unknown");
+    }
+    // A public or loopback far address is never this check's to drop, whatever the route.
+    assert!(!off_net_private("198.51.100.7".parse().unwrap()));
+    assert!(!off_net_private("127.0.0.1".parse().unwrap()));
+    assert!(!off_net_private("2001:db8::5".parse().unwrap()));
+    // A VM host's per-VM pairs and taps are host bridges: never offered.
+    for name in ["vmdh0", "vmdg9", "tap0"] {
+        assert!(host_bridge(name), "{name}");
+    }
+}
+
+#[test]
 fn own_address_is_any_address_a_socket_binds_to() {
     assert!(own_address("127.0.0.1".parse().unwrap()));
     // TEST-NET-1 is never assigned to a host.
