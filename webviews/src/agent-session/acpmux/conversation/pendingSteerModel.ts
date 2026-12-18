@@ -70,11 +70,35 @@ export function markSentNow(promptId: string): void {
     publishSentNow({ ...sentNowState, ids: new Set(sentNowState.ids).add(promptId) });
 }
 
-/// Whether the chat's X takes a waiting steer back (`_acpmux/steer_withdraw`): only acpmux's Claude
-/// Code adapter does. acpmux's `backgroundsWork` marks a chat that runs it, whatever its family is
-/// named (Leo's claude-sr2); `steering` alone does not, as other ACP agents steer too.
-export function takesSteersBack(summary: { backgroundsWork?: boolean } | undefined, connected: boolean): boolean {
-  return connected && summary?.backgroundsWork === true;
+/// Whether `summary` names an Antigravity (`agy acp`) chat, matching acpmux `is_antigravity_meta`.
+function isAntigravityChat(
+  summary: { harness?: string; family?: string; agentInfo?: Record<string, unknown> } | undefined,
+): boolean {
+  const agentName = typeof summary?.agentInfo?.name === "string" ? summary.agentInfo.name : undefined;
+  return (
+    summary?.family === "antigravity" ||
+    summary?.harness?.toLowerCase() === "antigravity" ||
+    (agentName?.toLowerCase().includes("antigravity") ?? false)
+  );
+}
+
+/// Whether the chat's X (and empty-composer ↑) takes an unread waiting steer back
+/// (`_acpmux/queue_edit` `withdraw`): Claude Code (`backgroundsWork`, via `cancel_async_message`)
+/// and Antigravity/Gemini (`steering` + Antigravity, via `DeleteQueuedUserInputStep`). `steering`
+/// alone does not, as agents without a withdraw API cannot take steers back.
+export function takesSteersBack(
+  summary:
+    | {
+        backgroundsWork?: boolean;
+        steering?: boolean;
+        harness?: string;
+        family?: string;
+        agentInfo?: Record<string, unknown>;
+      }
+    | undefined,
+  connected: boolean,
+): boolean {
+  return connected && (summary?.backgroundsWork === true || (summary?.steering === true && isAntigravityChat(summary)));
 }
 
 /// Takes back steer `row` while the agent has not read it: acpmux drops it (`withdraw`), and its

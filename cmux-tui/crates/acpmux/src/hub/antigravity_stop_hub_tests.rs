@@ -430,3 +430,253 @@ async fn a_stop_on_isolated_home_session_finds_log_and_cancels_main_only() {
     assert!(escalation_steps(&hub, &s).contains(&json!(["spared", "main_only"])));
     assert_eq!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid, "never restarted");
 }
+
+/// Withdrawing an unread mid-turn steer in Antigravity deletes its queued step via the language
+/// server (`DeleteQueuedUserInputStep`), logs `steer_withdrawn`, keeps the running turn open
+/// across the detached handoff, and lets the user edit and resend (which then finishes the turn).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn antigravity_withdraws_unread_steer_and_keeps_running_turn_open() {
+    let (hub, s, dir) =
+        chat_with_env(true, &[("FAKE_AGY_STEER", "1"), ("FAKE_AGY_CHUNKED_STEPS", "1")]).await;
+    let base_task = running(&hub, &s).await;
+    let summary = hub.session_summary(&s);
+    assert_eq!(summary["steering"], true, "Antigravity must advertise steering");
+    assert_eq!(
+        summary["backgroundsWork"], false,
+        "Antigravity must not claim Claude-only backgrounds_work"
+    );
+    assert!(Hub::takes_steers_back(&s), "Antigravity must support taking unread steers back");
+
+    let steer_opts = PromptOptions { prompt_id: Some("p-steer-1".into()), ..Default::default() };
+    let steer1_task = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move {
+            hub.prompt_with(
+                &s,
+                vec![json!({"type": "text", "text": "actual video!"})],
+                "test",
+                true,
+                steer_opts,
+            )
+            .await
+        })
+    };
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if cancels(&dir).iter().any(|l| l == "steer actual video!") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("steer reached fake_agy");
+
+    // Retract the unread steer back to the composer (`queue_edit` `withdraw`).
+    let reply = hub
+        .queue_edit(
+            &s,
+            &json!({"sessionId": s.id, "promptId": "p-steer-1", "op": "withdraw"}),
+            Control::Local,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply["ok"], true, "unread Antigravity steer must withdraw: {reply}");
+
+    let steer1_res =
+        tokio::time::timeout(WAIT, steer1_task).await.expect("steer settled").unwrap().unwrap();
+    assert_eq!(steer1_res["stopReason"], "withdrawn");
+
+    // The base turn must remain open after the steer is withdrawn, and `steer_withdrawn` is logged.
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(!base_task.is_finished(), "withdrawing a steer must not close the running turn early");
+    assert!(s.turn().is_some(), "session turn must remain open after steer withdraw");
+    let withdrawn_logged = hub
+        .store
+        .events(&s.id, 0, 1000)
+        .unwrap()
+        .into_iter()
+        .any(|e| e.kind == "steer_withdrawn" && e.msg["promptId"] == "p-steer-1");
+    assert!(withdrawn_logged, "steer_withdrawn must be recorded in the session log");
+
+    // Sending the edited replacement steer completes the turn without the withdrawn text.
+    let edited = tokio::time::timeout(
+        WAIT,
+        hub.prompt(&s, vec![json!({"type": "text", "text": "edited video FINISH"})], "test", true),
+    )
+    .await
+    .expect("edited steer finished")
+    .unwrap();
+    assert_eq!(edited["stopReason"], "end_turn");
+    let base_res =
+        tokio::time::timeout(WAIT, base_task).await.expect("base settled").unwrap().unwrap();
+    assert_eq!(base_res["stopReason"], "end_turn");
+    assert!(
+        cancels(&dir).iter().any(|l| l == "delete_queued actual video!"),
+        "fake_agy must record DeleteQueuedUserInputStep: {:?}",
+        cancels(&dir),
+    );
+    let reply_text: String = hub
+        .store
+        .events(&s.id, 0, 1000)
+        .unwrap()
+        .into_iter()
+        .filter_map(|e| {
+            e.msg.pointer("/params/update/content/text").and_then(Value::as_str).map(str::to_owned)
+        })
+        .collect::<Vec<_>>()
+        .join("");
+    assert!(
+        reply_text.contains("edited video FINISH"),
+        "missing edited steer in reply: {reply_text}"
+    );
+    assert!(
+        !reply_text.contains("actual video!"),
+        "withdrawn steer must not reach model: {reply_text}"
+    );
+}
+
+/// With two unread steers queued in Antigravity, withdrawing the older one (which already handed
+/// off to the newer prompt and waits in `WaitForNewer`) succeeds while leaving the newer steer and
+/// running turn open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn antigravity_withdraws_older_unread_steer_while_newer_waits() {
+    let (hub, s, dir) = chat_with_steer(true, true).await;
+    let base_task = running(&hub, &s).await;
+
+    let s1_task = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move {
+            let opts = PromptOptions { prompt_id: Some("p-older".into()), ..Default::default() };
+            hub.prompt_with(
+                &s,
+                vec![json!({"type": "text", "text": "older steer"})],
+                "test",
+                true,
+                opts,
+            )
+            .await
+        })
+    };
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if cancels(&dir).iter().any(|l| l == "steer older steer") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("older steer reached fake_agy");
+
+    let s2_task = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move {
+            let opts = PromptOptions { prompt_id: Some("p-newer".into()), ..Default::default() };
+            hub.prompt_with(
+                &s,
+                vec![json!({"type": "text", "text": "newer steer"})],
+                "test",
+                true,
+                opts,
+            )
+            .await
+        })
+    };
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if cancels(&dir).iter().any(|l| l == "steer newer steer") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("newer steer reached fake_agy");
+
+    let reply = hub
+        .queue_edit(
+            &s,
+            &json!({"sessionId": s.id, "promptId": "p-older", "op": "withdraw"}),
+            Control::Local,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply["ok"], true, "older unread steer must withdraw: {reply}");
+    let s1_res =
+        tokio::time::timeout(WAIT, s1_task).await.expect("older settled").unwrap().unwrap();
+    assert_eq!(s1_res["stopReason"], "withdrawn");
+    assert!(!s2_task.is_finished(), "newer steer must remain open");
+    assert!(!base_task.is_finished(), "base turn must remain open");
+
+    // Finish the turn with a final steer; both base and newer steer settle as end_turn.
+    let done = tokio::time::timeout(
+        WAIT,
+        hub.prompt(&s, vec![json!({"type": "text", "text": "FINISH"})], "test", true),
+    )
+    .await
+    .expect("final steer finished")
+    .unwrap();
+    assert_eq!(done["stopReason"], "end_turn");
+    assert_eq!(
+        tokio::time::timeout(WAIT, s2_task).await.unwrap().unwrap().unwrap()["stopReason"],
+        "end_turn"
+    );
+    assert_eq!(
+        tokio::time::timeout(WAIT, base_task).await.unwrap().unwrap().unwrap()["stopReason"],
+        "end_turn"
+    );
+}
+
+/// Once the model has already read a steer (`CORTEX_STEP_STATUS_DONE`), Antigravity withdrawal
+/// returns `ok: false` and leaves the steer intact.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn antigravity_refuses_withdraw_once_model_read_steer() {
+    let (hub, s, dir) =
+        chat_with_env(true, &[("FAKE_AGY_STEER", "1"), ("FAKE_AGY_STEER_ALREADY_READ", "1")]).await;
+    let base_task = running(&hub, &s).await;
+    let steer_task = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move {
+            let opts = PromptOptions { prompt_id: Some("p-read".into()), ..Default::default() };
+            hub.prompt_with(
+                &s,
+                vec![json!({"type": "text", "text": "already read"})],
+                "test",
+                true,
+                opts,
+            )
+            .await
+        })
+    };
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if cancels(&dir).iter().any(|l| l == "steer already read") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("steer reached fake_agy");
+
+    let reply = hub
+        .queue_edit(
+            &s,
+            &json!({"sessionId": s.id, "promptId": "p-read", "op": "withdraw"}),
+            Control::Local,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply["ok"], false, "already-read steer must not withdraw: {reply}");
+    assert!(!steer_task.is_finished(), "refused withdraw must leave steer open");
+    hub.cancel(&s).await.unwrap();
+    let _ = tokio::time::timeout(WAIT, steer_task).await.unwrap();
+    let _ = tokio::time::timeout(WAIT, base_task).await.unwrap();
+}
