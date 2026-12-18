@@ -8,7 +8,7 @@ Packages/Shared/CmuxRemoteLayerKit/Sources/RemoteLayerSample/SampleApp.swift # t
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/DebugTerminalLinks.swift # debug report of the terminal URL hand
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Debug/NSCursor+DebugName.swift # debug-only cursor name table for debug.cursor; sets no cursor
 Packages/macOS/CmuxNext/Sources/CmuxNextRemoteBrowser/Native/RemoteBrowserCursorShape.swift # the remote web page's own cursor
-Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLayerPane/RemoteLayerPaneView.swift # the cursor an any-content pane's helper asks for over its view
+Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLayerPane/RemoteLayerPaneView+Cursor.swift # the cursor an any-content pane's helper asks for over its view
 Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalLinkPointer.swift # Cmd-hover over a URL in terminal output
 Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalSession.swift # test accessor for the terminal URL hand
 Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalSurfaceView+Mouse.swift # the cursor shape a terminal program asks for

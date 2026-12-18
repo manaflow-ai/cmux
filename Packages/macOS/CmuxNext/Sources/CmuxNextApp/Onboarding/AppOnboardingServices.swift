@@ -40,6 +40,7 @@ final class AppOnboardingServices: OnboardingServices {
         return await folderAccess.detect()
     }
     func browsersAwaitingAccess() async -> [ImportBrowser] { await folderAccess.awaiting() }
+    func offerInstallImportAtLaunch() async { await ImportSuggestionsCenter.shared.offerInstallImportAtLaunch(byDefault: classicMigrationRunsAtLaunch) } // once: another cmux install's settings (`cmux import offer`), gated as the classic migration is
     func accessFolder(for browser: ImportBrowser) -> URL? { folderAccess.folder(browser) }
     func requestFolderAccess(for browser: ImportBrowser) async -> Bool { await folderAccess.request(browser) }
 

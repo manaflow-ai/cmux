@@ -353,6 +353,29 @@ import Testing
         #expect(chosen.model == "claude-sonnet-5-5" && chosen.modelChosen && chosen.modelTitle == "Sonnet 5.5")
     }
 
+    @Test func switchingHarnessKeepsItsResolvedModelAndAnUnlistedReleaseIsSelectable() throws {
+        let catalog = try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: Data(#"""
+        {"harnesses":[{"harness":"claude","models":[
+          {"id":"default","name":"Default","resolvedModel":"claude-sonnet-5-5"},
+          {"id":"claude-opus-5-5","name":"Opus 5.5"},
+          {"id":"claude-sonnet-5-5","name":"Sonnet 5.5"}
+        ]}]}
+        """#.utf8))
+        var snapshot = HomeChiefSnapshot(harness: "codex", model: nil, effort: nil, avatar: nil, turns: [])
+        let picked = HomeChiefOnboardingChief.Picks(harness: "claude", model: .some(nil), effort: nil)
+        let switched = HomeChiefOnboardingChief.engine(snapshot, picked: picked, catalog: catalog)
+        #expect(switched.model == "claude-sonnet-5-5")
+        #expect(!switched.modelChosen)
+        snapshot.harness = "claude"
+        snapshot.effective = ChiefEngineReport.Engine(harness: "claude", model: "claude-new")
+        let live = HomeChiefOnboardingChief.engine(snapshot, catalog: catalog)
+        #expect(live.model == "claude-new")
+        #expect(live.models.contains { $0.value == "claude-new" })
+        snapshot.effective = nil
+        let unknown = HomeChiefOnboardingChief.engine(snapshot)
+        #expect(unknown.model == nil && unknown.modelTitle == HomeEngineStrings.automaticModel)
+    }
+
     /// A chosen model's title keeps its parentheses: only a "Default (…)" item is cut.
     @Test func aChosenModelKeepsItsNameInTheAnswer() {
         let engine = HomeChiefOnboardingEngine(harnesses: HomeChiefOnboardingEngine.offered, harness: "claude", models: [],

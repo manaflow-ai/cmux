@@ -72,7 +72,7 @@ nonisolated enum RemoteLayerStrings {
     static func approvalOnceTitle(_ name: String) -> String { String(format: t("remoteLayer.approval.onceTitle", "Show “%@” this time?"), name) }
     static var approvalOnceGives: String {
         t("remoteLayer.approval.onceGives",
-          "You added it, but macOS doesn’t check the code it loads, so this may not be the code you added. It will see what you type in its pane until it quits.")
+          "macOS doesn’t check the code it loads, so this may not be the code you added. It will see what you type until it quits.")
     }
     // What a helper that asks to use cmux itself gets (``RemoteLayerCode/statedAccess``): one more sentence on the same
     // card. All of the card's wording about access is here.

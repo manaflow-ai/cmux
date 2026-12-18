@@ -90,7 +90,7 @@ Evidence: git history of `origin/feat-cmux-next` (bcd6c373839) and cmuxterm-hq `
 
 Stalled, with the blocker:
 1. Cloud Chief end to end: no proven chat turn; a235 owns the redeploy gap.
-2. `cmux-api` production: held until Lawrence's first go (hold variable above).
+2. `cmux-api` production: held until the hold variable above is cleared through the release rails (release-rails.md).
 3. Tenant checkout fix and acpmux in the VM image: on feat-cmux-next, not on `main`.
 4. Remote browser on Linux: nobody owns r7; the remote tab lead has been quiet since 10-14.
 5. cmux-next has no `vm` scope (`vm.list` is `method_not_found`), so Chief drives cloud VMs through the classic CLI.

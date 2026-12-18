@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.import.installs.description" : {
+      "comment" : "Settings > Import: the line under Other cmux Installs. Import adds only; Replace Differing… asks before it overwrites.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Settings and setup from another cmux build on this Mac. Import adds what’s missing here; Replace asks first."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "الإعدادات والتهيئة من إصدار cmux آخر على هذا الـMac. يضيف الاستيراد ما ينقص هنا، ويسأل الاستبدال أولًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Postavke i podešavanje iz druge cmux verzije na ovom Macu. Uvoz dodaje ono što ovdje nedostaje; Zamijeni prvo pita."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Indstillinger og opsætning fra en anden cmux-version på denne Mac. Import tilføjer det, der mangler her; Erstat spørger først."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Einstellungen und Setup aus einem anderen cmux-Build auf diesem Mac. Importieren ergänzt, was hier fehlt; Ersetzen fragt vorher."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ajustes y configuración de otra versión de cmux en este Mac. Importar añade lo que falta aquí; Reemplazar pregunta antes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Réglages et configuration d’une autre version de cmux sur ce Mac. Importer ajoute ce qui manque ici ; Remplacer demande d’abord."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Impostazioni e configurazione da un’altra build di cmux su questo Mac. Importa aggiunge ciò che manca qui; Sostituisci chiede prima."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "この Mac のほかの cmux ビルドの設定とセットアップです。読み込みはここにないものだけを追加し、置き換えは先に確認します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ការកំណត់ និងការរៀបចំពីកំណែ cmux ផ្សេងទៀតនៅលើ Mac នេះ។ ការនាំចូលបន្ថែមអ្វីដែលខ្វះនៅទីនេះ ការជំនួសសួរជាមុន។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "이 Mac에 있는 다른 cmux 빌드의 설정과 구성입니다. 가져오기는 여기에 없는 항목만 추가하고, 바꾸기는 먼저 확인합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Innstillinger og oppsett fra en annen cmux-versjon på denne Macen. Import legger til det som mangler her; Erstatt spør først."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ustawienia i konfiguracja z innej wersji cmux na tym Macu. Import dodaje to, czego tu brakuje; Zastąp najpierw pyta."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ajustes e configuração de outra versão do cmux neste Mac. Importar adiciona o que falta aqui; Substituir pergunta antes."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Настройки и конфигурация из другой сборки cmux на этом Mac. Импорт добавляет то, чего здесь нет; «Заменить» сначала спрашивает."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "การตั้งค่าและการตั้งค่าระบบจาก cmux รุ่นอื่นใน Mac เครื่องนี้ การนำเข้าจะเพิ่มสิ่งที่ยังไม่มีที่นี่ การแทนที่จะถามก่อน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu Mac'teki başka bir cmux sürümünün ayarları ve kurulumu. İçe Aktar burada eksik olanı ekler; Değiştir önce sorar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Налаштування й конфігурація з іншої збірки cmux на цьому Mac. Імпорт додає те, чого тут бракує; «Замінити» спершу запитує."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cài đặt và thiết lập từ một bản cmux khác trên máy Mac này. Nhập thêm những gì còn thiếu ở đây; Thay sẽ hỏi trước."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "来自这台 Mac 上另一个 cmux 版本的设置和配置。导入只添加这里缺少的内容；替换会先询问。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "來自這台 Mac 上另一個 cmux 版本的設定和配置。匯入只會加入這裡缺少的內容；取代會先詢問。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

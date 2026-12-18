@@ -3,7 +3,7 @@
 Status: design for review (backend lead). No code until the coordinator and Lawrence accept it.
 It replaces the Postgres projection decision and the classic Cloud dependency. Facts used:
 Vitess database `cmux-next-vitess` (org cmux, us-west-2, PS-10, branches main/staging/development);
-Postgres `cmux-next` stays only until the copy is verified, then is retired with Lawrence's OK;
+Postgres `cmux-next` stays only until the copy is verified, then is retired through its own PR and receipt;
 classic `cmux-prod` is never touched. Identity stays Stack Auth (prod 9790718f, dev 454ecd03).
 Usage history goes to ClickHouse. Billing uses the classic Stripe account and products (one
 subscription). Freestyle: same account, new keys `cmux-next-dev` and `cmux-next-prod`.
@@ -281,8 +281,8 @@ per wave.
 1. Wave export (operator, read-only): for the users in the wave, export
    `{stack_user_id, billing_team_id, provider_vm_id, slug, display_name, size, status, created_at,
    snapshots}` as JSONL, encrypted, to a private R2 bucket `cmux-next-migration` (dev/staging/prod
-   prefixes). Who runs it and with which read credential is Lawrence's call (the coordinator is
-   asking). The export never contains secrets.
+   prefixes). Who runs it and with which read credential is
+   still open. The export never contains secrets.
 2. Import (backend admin op `cloud.migration.import {object}`, admin key only): for each user,
    map the Stack user id to the cmux-next user and personal team (same Stack project, so ids map
    1:1), write classic machines into that team's CloudDO as `classic: true` with the provider id

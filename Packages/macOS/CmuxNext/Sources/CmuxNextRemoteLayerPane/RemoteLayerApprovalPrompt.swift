@@ -4,61 +4,6 @@ import CmuxNextDesign
 import CmuxNextWakeups
 import os
 
-/// Who asked to add a helper, as the approval card names them.
-public nonisolated enum RemoteLayerApprovalRequester: Equatable, Sendable {
-    /// The person, in a pane: Choose Helper, Add, Start.
-    case person
-    /// A program the kernel shows was started inside a cmux terminal (an agent), by its name.
-    case insideCmux(String)
-    /// A command at a cmux terminal's shell: no program but shells and cmux between it and cmux.
-    case cmuxTerminal
-    /// A program started outside cmux, by its name.
-    case outsideCmux(String)
-}
-
-/// The person's answer to the approval card.
-public nonisolated enum RemoteLayerApprovalAnswer: String, Sendable {
-    case added
-    case declined
-    /// Declined less than ``RemoteLayerApprovalPrompt/declineMemory`` ago: refused without asking again.
-    case declinedRecently = "declined_recently"
-    case timedOut = "timed_out"
-
-    /// The refusal's code for a caller: a repeat of a decline is a decline.
-    public var code: String { self == .declinedRecently ? Self.declined.rawValue : rawValue }
-}
-
-/// One question for the approval card: add this code, show this changed code of a helper already added, or show a
-/// helper already added whose code is not sealed this one time.
-public nonisolated struct RemoteLayerApprovalRequest: Equatable, Sendable {
-    public var signer: RemoteLayerHelperSigner
-    public var name: String
-    /// A helper the person added, in other code.
-    public var changed: Bool
-    /// A helper the person added, whose code is not sealed (``RemoteLayerCode/sealed``): the answer holds for one start
-    /// and adds nothing.
-    public var once: Bool
-    public var requester: RemoteLayerApprovalRequester
-    /// The app's icon as PNG, nil for a bare executable.
-    public var icon: Data?
-    /// What the helper asks to use of cmux itself, which the answer grants: the card says so in one more sentence.
-    public var access: ControlHelperAccess?
-    /// A helper already added asks for `access`: the answer changes its level and nothing else.
-    public var widening: Bool
-
-    public init(signer: RemoteLayerHelperSigner, name: String, changed: Bool, once: Bool = false, requester: RemoteLayerApprovalRequester,
-                icon: Data?, access: ControlHelperAccess? = nil, widening: Bool = false) {
-        self.access = access
-        self.widening = widening
-        self.signer = signer
-        self.name = name
-        self.changed = changed
-        self.once = once
-        self.requester = requester
-        self.icon = icon
-    }
-}
-
 /// cmux's approval card for helpers: the only way code becomes a helper cmux shows (PROTOCOL.md, "Which helpers cmux
 /// shows"). It comes in at the top right of the window, under its title bar, as a notification does, and belongs to
 /// that window: it never shows over other apps and never takes the keyboard from the person.
