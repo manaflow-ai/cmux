@@ -2412,14 +2412,19 @@ struct NewWorkspaceButton: View, Equatable {
     @State private var openingFolder = false
     @State private var folderText = ""
     @State private var folderRefusal: String?
+    @State private var actions = NewWorkspaceMenuActions()
 
     func displayName(_ mac: MacDevice) -> String { sameNames.displayName(mac) }
 
     var body: some View {
+        let _ = bindActions()
         Group {
             if let mac = target {
                 Menu {
-                    menu
+                    NewWorkspaceMenuItems(target: target, options: options, showsMacPicker: showsMacPicker, sameNames: sameNames,
+                                          recents: recents, macs: macs, canNewGroup: canNewGroup,
+                                          agentDestinations: agentDestinations, browsesFolders: browsesFolders, actions: actions)
+                        .equatable()
                 } label: {
                     Label("New Workspace", systemImage: "square.and.pencil")
                 } primaryAction: {
@@ -2463,156 +2468,18 @@ struct NewWorkspaceButton: View, Equatable {
         }
     }
 
-    /// Long press: the other ways to start, in four short groups (2026-11-18 reorganize). New
-    /// Task… is not here: it is the floating button above the tab bar (`NewTaskFloatingButton`).
-    /// Each folder list appears once, inside a submenu, not as a page of rows.
-    @ViewBuilder private var menu: some View {
-        #if DEBUG
-        let _ = NewWorkspaceMenuProbe.builds += 1
-        #endif
-        if let mac = target, let options {
-            // 1. Start something new: an agent chat, a terminal, a browser.
-            if macs.count > 1 || !showsMacPicker {
-                Section("On \(displayName(mac))") { starts(options) }
-            } else {
-                Section { starts(options) }
-            }
-            // 2. Open a place: a recent folder, the Mac's folders, or a typed path.
-            if !recents.isEmpty || options.directories {
-                Section {
-                    if !recents.isEmpty { openRecent }
-                    if browsesFolders {
-                        // Any folder cmux can open on the Mac, after the person's Allow (MacFolderBrowsing).
-                        Button("Browse Folders…", systemImage: "folder") {
-                            creator.folders.browse(macID: mac.id, macName: displayName(mac))
-                        }
-                        .accessibilityIdentifier("workspaces.browseFolders")
-                    }
-                    if options.directories {
-                        // The Mac's Open Folder… (⌘O): a typed path.
-                        Button("Open Folder…", systemImage: "folder.badge.plus") {
-                            folderText = ""
-                            openingFolder = true
-                        }
-                        .accessibilityIdentifier("workspaces.openFolder")
-                    }
-                }
-            }
-            // 3. Organize.
-            if canNewGroup {
-                Section {
-                    Button("New Workspace Group…", systemImage: "rectangle.stack.badge.plus") { newGroup() }
-                        .accessibilityIdentifier("workspaces.newGroup")
-                }
-            }
-            // 4. Where a tap creates.
-            if showsMacPicker && macs.count > 1 {
-                Section {
-                    Picker(selection: Binding(get: { mac.id }, set: { creator.prefer(macID: $0) })) {
-                        ForEach(macs) { Text(displayName($0)).tag($0.id) }
-                    } label: {
-                        Label("Mac", systemImage: "desktopcomputer")
-                    }
-                    .pickerStyle(.menu)
-                }
-            }
+    /// The menu's rows act through `actions`; this points it at this redraw's values.
+    private func bindActions() {
+        let (create, createOn, newGroup, creator) = (create, createOn, newGroup, creator)
+        actions.create = create
+        actions.createOn = createOn
+        actions.newGroup = newGroup
+        actions.browse = { macID, name in creator.folders.browse(macID: macID, macName: name) }
+        actions.prefer = { creator.prefer(macID: $0) }
+        actions.openFolder = { [$folderText, $openingFolder] in
+            $folderText.wrappedValue = ""
+            $openingFolder.wrappedValue = true
         }
-    }
-
-    @ViewBuilder private func starts(_ options: WorkspaceCreationOptions) -> some View {
-        newAgentChat
-        // A plain tap opens an agent chat; the terminal stays one item away.
-        Button("New Terminal Workspace", systemImage: "apple.terminal") { create(.terminal, nil) }
-            .accessibilityIdentifier("workspaces.newTerminal")
-        let harnesses = options.agents.filter { !$0.isEmpty }
-        if harnesses.count == 1, let harness = harnesses.first {
-            Button("New \(Self.agentName(harness)) Workspace", systemImage: "sparkle") { create(.agent(harness), nil) }
-                .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
-        } else if harnesses.count > 1 {
-            Menu {
-                ForEach(harnesses, id: \.self) { harness in
-                    Button(Self.agentName(harness), systemImage: "sparkle") { create(.agent(harness), nil) }
-                        .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
-                }
-            } label: {
-                Label("New Agent Workspace", systemImage: "sparkle")
-            }
-            .accessibilityIdentifier("workspaces.newAgentWorkspace")
-        }
-        if options.browser {
-            Button("New Browser Workspace", systemImage: "globe") { create(.browser, nil) }
-                .accessibilityIdentifier("workspaces.newBrowser")
-        }
-    }
-
-    /// New Agent Chat ▸: a workspace whose only tab is the agent chat, in one of the Mac's
-    /// workspace folders; acpmux on that Mac starts the chat there (`session/new {cwd}`). One
-    /// Mac lists its folders; several list each Mac (the target first), then its folders. It
-    /// replaces the old "New Agent Chat" folder section and "New Agent Chat on…", which listed
-    /// the same folders twice.
-    @ViewBuilder private var newAgentChat: some View {
-        let destinations = Self.ordered(agentDestinations, first: target?.id)
-        if destinations.count == 1, let only = destinations.first {
-            Menu {
-                agentFolders(only, idPrefix: "workspaces.newAgentChat")
-            } label: {
-                Label("New Agent Chat", systemImage: "bubble.left.and.bubble.right")
-            }
-            .accessibilityIdentifier("workspaces.newAgentChatOn")
-        } else if destinations.count > 1 {
-            Menu {
-                ForEach(destinations) { destination in
-                    Menu {
-                        agentFolders(destination, idPrefix: "workspaces.newAgentChatOn.\(destination.mac.id)")
-                    } label: {
-                        Label(displayName(destination.mac), systemImage: "desktopcomputer")
-                    }
-                    .accessibilityIdentifier("workspaces.newAgentChatOn.\(destination.mac.id)")
-                }
-            } label: {
-                Label("New Agent Chat", systemImage: "bubble.left.and.bubble.right")
-            }
-            .accessibilityIdentifier("workspaces.newAgentChatOn")
-        }
-    }
-
-    @ViewBuilder private func agentFolders(_ destination: NewAgentChatDestination, idPrefix: String) -> some View {
-        ForEach(destination.folders, id: \.self) { directory in
-            Button {
-                createOn(.agent(""), directory, destination.mac.id)
-            } label: {
-                Label {
-                    Text(Self.folderName(directory))
-                    Text(directory)
-                } icon: {
-                    Image(systemName: "folder")
-                }
-            }
-            .accessibilityIdentifier("\(idPrefix).\(Self.folderName(directory))")
-        }
-    }
-
-    /// Open Recent ▸: the target Mac's workspace folders, each opened as a terminal workspace
-    /// there (`cd`), as the Mac's File ▸ Open Recent.
-    private var openRecent: some View {
-        Menu {
-            ForEach(recents, id: \.self) { directory in
-                Button {
-                    create(.terminal, directory)
-                } label: {
-                    Label {
-                        Text(Self.folderName(directory))
-                        Text(directory)
-                    } icon: {
-                        Image(systemName: "folder")
-                    }
-                }
-                .accessibilityIdentifier("workspaces.recent.\(Self.folderName(directory))")
-            }
-        } label: {
-            Label("Open Recent", systemImage: "clock.arrow.circlepath")
-        }
-        .accessibilityIdentifier("workspaces.openRecent")
     }
 
     /// `destinations` with the Mac `first` (the one a tap creates on) at the top, the rest in order.
@@ -2643,6 +2510,198 @@ struct NewWorkspaceButton: View, Equatable {
     static func folderName(_ directory: String) -> String {
         directory == "~" ? "Home" : (directory as NSString).lastPathComponent
     }
+}
+
+/// New Workspace's long-press menu, as values. The bar re-hosts its items on every list update
+/// (each publish of a Mac's agents at work), and a re-hosted `Menu` builds its content again, also
+/// while it is open: Open Recent ▸ then re-laid out under the finger, and a tap on it was dropped
+/// (Aziz, 2026-12-17: "the menu looks like it's being cut in half momentarily with one half sliding
+/// up"). As its own Equatable view, equal for the same values, the content is built again only when
+/// what it shows changes. The folders compare as sets: agents at work reorder them (by activity)
+/// several times a second, and the menu keeps the order it was built with until the folders
+/// themselves change. Its rows act through `actions`, one object the button keeps for its life,
+/// so no field is a new closure on each redraw.
+struct NewWorkspaceMenuItems: View, Equatable {
+    let target: MacDevice?
+    let options: WorkspaceCreationOptions?
+    let showsMacPicker: Bool
+    let sameNames: MacNameDisambiguation
+    let recents: [String]
+    let macs: [MacDevice]
+    let canNewGroup: Bool
+    let agentDestinations: [NewAgentChatDestination]
+    let browsesFolders: Bool
+    let actions: NewWorkspaceMenuActions
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.target == b.target && a.options == b.options && a.showsMacPicker == b.showsMacPicker && a.sameNames == b.sameNames
+            && Set(a.recents) == Set(b.recents) && a.recents.count == b.recents.count && a.macs == b.macs
+            && a.canNewGroup == b.canNewGroup && a.agentDestinations.map(\.menuKey) == b.agentDestinations.map(\.menuKey)
+            && a.browsesFolders == b.browsesFolders
+    }
+
+    func displayName(_ mac: MacDevice) -> String { sameNames.displayName(mac) }
+
+    /// Long press: the other ways to start, in four short groups (2026-11-18 reorganize). New
+    /// Task… is not here: it is the floating button above the tab bar (`NewTaskFloatingButton`).
+    /// Each folder list appears once, inside a submenu, not as a page of rows.
+    var body: some View {
+        #if DEBUG
+        let _ = NewWorkspaceMenuProbe.builds += 1
+        #endif
+        if let mac = target, let options {
+            // 1. Start something new: an agent chat, a terminal, a browser.
+            if macs.count > 1 || !showsMacPicker {
+                Section("On \(displayName(mac))") { starts(options) }
+            } else {
+                Section { starts(options) }
+            }
+            // 2. Open a place: a recent folder, the Mac's folders, or a typed path.
+            if !recents.isEmpty || options.directories {
+                Section {
+                    if !recents.isEmpty { openRecent }
+                    if browsesFolders {
+                        // Any folder cmux can open on the Mac, after the person's Allow (MacFolderBrowsing).
+                        Button("Browse Folders…", systemImage: "folder") {
+                            actions.browse(mac.id, displayName(mac))
+                        }
+                        .accessibilityIdentifier("workspaces.browseFolders")
+                    }
+                    if options.directories {
+                        // The Mac's Open Folder… (⌘O): a typed path.
+                        Button("Open Folder…", systemImage: "folder.badge.plus") {
+                            actions.openFolder()
+                        }
+                        .accessibilityIdentifier("workspaces.openFolder")
+                    }
+                }
+            }
+            // 3. Organize.
+            if canNewGroup {
+                Section {
+                    Button("New Workspace Group…", systemImage: "rectangle.stack.badge.plus") { actions.newGroup() }
+                        .accessibilityIdentifier("workspaces.newGroup")
+                }
+            }
+            // 4. Where a tap creates.
+            if showsMacPicker && macs.count > 1 {
+                Section {
+                    Picker(selection: Binding(get: { mac.id }, set: { actions.prefer($0) })) {
+                        ForEach(macs) { Text(displayName($0)).tag($0.id) }
+                    } label: {
+                        Label("Mac", systemImage: "desktopcomputer")
+                    }
+                    .pickerStyle(.menu)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func starts(_ options: WorkspaceCreationOptions) -> some View {
+        newAgentChat
+        // A plain tap opens an agent chat; the terminal stays one item away.
+        Button("New Terminal Workspace", systemImage: "apple.terminal") { actions.create(.terminal, nil) }
+            .accessibilityIdentifier("workspaces.newTerminal")
+        let harnesses = options.agents.filter { !$0.isEmpty }
+        if harnesses.count == 1, let harness = harnesses.first {
+            Button("New \(NewWorkspaceButton.agentName(harness)) Workspace", systemImage: "sparkle") { actions.create(.agent(harness), nil) }
+                .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
+        } else if harnesses.count > 1 {
+            Menu {
+                ForEach(harnesses, id: \.self) { harness in
+                    Button(NewWorkspaceButton.agentName(harness), systemImage: "sparkle") { actions.create(.agent(harness), nil) }
+                        .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
+                }
+            } label: {
+                Label("New Agent Workspace", systemImage: "sparkle")
+            }
+            .accessibilityIdentifier("workspaces.newAgentWorkspace")
+        }
+        if options.browser {
+            Button("New Browser Workspace", systemImage: "globe") { actions.create(.browser, nil) }
+                .accessibilityIdentifier("workspaces.newBrowser")
+        }
+    }
+
+    /// New Agent Chat ▸: a workspace whose only tab is the agent chat, in one of the Mac's
+    /// workspace folders; acpmux on that Mac starts the chat there (`session/new {cwd}`). One
+    /// Mac lists its folders; several list each Mac (the target first), then its folders. It
+    /// replaces the old "New Agent Chat" folder section and "New Agent Chat on…", which listed
+    /// the same folders twice.
+    @ViewBuilder private var newAgentChat: some View {
+        let destinations = NewWorkspaceButton.ordered(agentDestinations, first: target?.id)
+        if destinations.count == 1, let only = destinations.first {
+            Menu {
+                agentFolders(only, idPrefix: "workspaces.newAgentChat")
+            } label: {
+                Label("New Agent Chat", systemImage: "bubble.left.and.bubble.right")
+            }
+            .accessibilityIdentifier("workspaces.newAgentChatOn")
+        } else if destinations.count > 1 {
+            Menu {
+                ForEach(destinations) { destination in
+                    Menu {
+                        agentFolders(destination, idPrefix: "workspaces.newAgentChatOn.\(destination.mac.id)")
+                    } label: {
+                        Label(displayName(destination.mac), systemImage: "desktopcomputer")
+                    }
+                    .accessibilityIdentifier("workspaces.newAgentChatOn.\(destination.mac.id)")
+                }
+            } label: {
+                Label("New Agent Chat", systemImage: "bubble.left.and.bubble.right")
+            }
+            .accessibilityIdentifier("workspaces.newAgentChatOn")
+        }
+    }
+
+    @ViewBuilder private func agentFolders(_ destination: NewAgentChatDestination, idPrefix: String) -> some View {
+        ForEach(destination.folders, id: \.self) { directory in
+            Button {
+                actions.createOn(.agent(""), directory, destination.mac.id)
+            } label: {
+                Label {
+                    Text(NewWorkspaceButton.folderName(directory))
+                    Text(directory)
+                } icon: {
+                    Image(systemName: "folder")
+                }
+            }
+            .accessibilityIdentifier("\(idPrefix).\(NewWorkspaceButton.folderName(directory))")
+        }
+    }
+
+    /// Open Recent ▸: the target Mac's workspace folders, each opened as a terminal workspace
+    /// there (`cd`), as the Mac's File ▸ Open Recent.
+    private var openRecent: some View {
+        Menu {
+            ForEach(recents, id: \.self) { directory in
+                Button {
+                    actions.create(.terminal, directory)
+                } label: {
+                    Label {
+                        Text(NewWorkspaceButton.folderName(directory))
+                        Text(directory)
+                    } icon: {
+                        Image(systemName: "folder")
+                    }
+                }
+                .accessibilityIdentifier("workspaces.recent.\(NewWorkspaceButton.folderName(directory))")
+            }
+        } label: {
+            Label("Open Recent", systemImage: "clock.arrow.circlepath")
+        }
+        .accessibilityIdentifier("workspaces.openRecent")
+    }
+}
+
+/// What New Workspace's menu rows do: set by the button on each redraw, one object for its life.
+@MainActor final class NewWorkspaceMenuActions {
+    var create: (NewWorkspaceStart, String?) -> Void = { _, _ in }
+    var createOn: (NewWorkspaceStart, String?, String) -> Void = { _, _, _ in }
+    var newGroup: () -> Void = {}
+    var browse: (String, String) -> Void = { _, _ in }
+    var prefer: (String) -> Void = { _ in }
+    var openFolder: () -> Void = {}
 }
 
 #if DEBUG
