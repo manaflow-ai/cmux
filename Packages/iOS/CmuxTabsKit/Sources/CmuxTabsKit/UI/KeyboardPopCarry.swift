@@ -45,7 +45,17 @@ final class KeyboardPopCarry {
     private func keyboardChanged(end: CGRect?) {
         guard let end, let hold, let view, let window = view.window else { return }
         if hold.holds(keyboardEnd: end) {
-            if held == nil { held = followed }
+            guard held == nil else { return }
+            held = followed
+            // The hosting view may already have laid the screen out on the hide inside the keyboard's
+            // animation, which the interactive pop runs with the finger: the row's move down stayed
+            // on as a drawn offset after `held` put it back without one, and the composer was drawn
+            // a keyboard's height too high through the swipe (iOS 26.5 and 27.2). Laid out again
+            // here, in the same animation, the move back runs beside it and the two cancel.
+            if let screen = Self.screenView(of: view) {
+                screen.setNeedsLayout()
+                screen.layoutIfNeeded()
+            }
             return
         }
         let frame = window.convert(end, from: window.screen.coordinateSpace)
@@ -53,6 +63,16 @@ final class KeyboardPopCarry {
         followed = MobileKeyboardReservation(keyboardFrameInWindow: frame, viewFrameInWindow: page).height
         // The keyboard came back where it was after a cancelled swipe: the inset has it again.
         if held != nil { held = nil }
+    }
+
+    /// The view of the controller that hosts `view` (the tab screen's hosting view).
+    private static func screenView(of view: UIView) -> UIView? {
+        var current: UIView? = view
+        while let candidate = current {
+            if candidate.next is UIViewController { return candidate }
+            current = candidate.superview
+        }
+        return nil
     }
 
     /// The notification observers, removed with the carry.

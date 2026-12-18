@@ -77,9 +77,10 @@ final class ComposerBackSwipeUITests: XCTestCase {
         }
         shot(app, "\(name)-before")
 
-        // 1. Let go a little under half way, slowly and held: the pop cancels.
+        // 1. Let go under a third of the way, slowly and held: the pop cancels (at 0.45 of the width
+        // iOS 26.5 sometimes finished it).
         var from = Self.lines(file).count
-        edgeSwipe(app, to: 0.45, velocity: 160, hold: 0.4)
+        edgeSwipe(app, to: 0.3, velocity: 160, hold: 0.4)
         pause(1.5)
         judge(Self.lines(file).dropFirst(from), name: "\(name) cancelled swipe")
         shot(app, "\(name)-after-cancel")
