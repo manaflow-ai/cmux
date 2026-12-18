@@ -801,6 +801,34 @@ struct PagedTabStrip: View {
                                    titleFade: NewTabTitleFade = .shown) -> some View {
         let m = theme.metrics
         let isActive = entry.id == activeID
+        // The subtitle is the button's sibling, not part of its label: the chip's accessibility label
+        // stays the tab's title, the line keeps an element of its own, and it takes no touch.
+        ZStack(alignment: .bottom) {
+            chipButton(entry, index: index, width: width, emphasis: emphasis, isActive: isActive, titleFade: titleFade)
+            if subtitleShown(entry), let subtitle {
+                subtitle
+                    .font(.system(size: m.stripChipFont - 4))
+                    .lineLimit(1)
+                    .padding(.horizontal, Self.subtitleInset)
+                    .padding(.bottom, Self.subtitleBottom)
+                    .frame(width: width)
+                    .opacity(Double(emphasis * emphasis))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(!isActive)
+            }
+        }
+        .frame(width: width, height: m.stripChipHeight)
+        // No glass of its own: the strip's one highlight sits under the chip in the middle. A chip's
+        // title brightens as it nears the middle and dims as it leaves, active or not. The New Tab
+        // chip always shows at the trailing edge, held there until the row brings it in (Aziz,
+        // 2026-12-04: "the new tab chip is pretty unobvious to the user unless they scroll here"),
+        // and never dimmed like a neighbor: a faint "+" read as a disabled control (2026-12-03).
+        .opacity(isActive && hidesActive ? 0 : entry.isNewTab ? 0.85 + 0.15 * Double(emphasis) : 0.38 + 0.62 * Double(emphasis))
+    }
+
+    @ViewBuilder private func chipButton(_ entry: StripEntry, index: Int, width: CGFloat, emphasis: CGFloat, isActive: Bool,
+                                         titleFade: NewTabTitleFade) -> some View {
+        let m = theme.metrics
         Button {
             tapChip(entry, index: index)
         } label: {
@@ -832,27 +860,6 @@ struct PagedTabStrip: View {
             .contentShape(.capsule)
         }
         .buttonStyle(GlassContentButtonStyle())
-        .overlay(alignment: .bottom) {
-            // Outside the button's label, so it keeps its own accessibility element (the chip's
-            // label stays the tab's title) and takes no touch: the chip's tap is the chip's.
-            if subtitleShown(entry), let subtitle {
-                subtitle
-                    .font(.system(size: m.stripChipFont - 4))
-                    .lineLimit(1)
-                    .padding(.horizontal, Self.subtitleInset)
-                    .padding(.bottom, Self.subtitleBottom)
-                    .frame(width: width)
-                    .opacity(Double(emphasis * emphasis))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(!isActive)
-            }
-        }
-        // No glass of its own: the strip's one highlight sits under the chip in the middle. A chip's
-        // title brightens as it nears the middle and dims as it leaves, active or not. The New Tab
-        // chip always shows at the trailing edge, held there until the row brings it in (Aziz,
-        // 2026-12-04: "the new tab chip is pretty unobvious to the user unless they scroll here"),
-        // and never dimmed like a neighbor: a faint "+" read as a disabled control (2026-12-03).
-        .opacity(isActive && hidesActive ? 0 : entry.isNewTab ? 0.85 + 0.15 * Double(emphasis) : 0.38 + 0.62 * Double(emphasis))
         .frame(width: width)
         .accessibilityIdentifier(entry.id == Self.newTabID ? Self.newTabID : "tabs.strip.chip.\(entry.id)")
         .accessibilityLabel(label(entry))
