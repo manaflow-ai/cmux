@@ -6812,6 +6812,7 @@ a.cv-sha:focus-visible {
    the tooltip says why. They are drawn, not invisible boxes, so the row's last glyph ends on the
    bubble's edge (https://github.com/manaflow-ai/cmux/issues/74115). */
 .cv-iconbtn.cv-fork-button[data-fork-state="unavailable"],
+.cv-iconbtn.cv-fork-button[data-fork-state="pending"],
 .cv-iconbtn.cv-message-edit[data-edit-state="unavailable"] {
   opacity: 0.5;
   cursor: default;

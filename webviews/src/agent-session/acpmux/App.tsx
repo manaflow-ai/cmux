@@ -13042,12 +13042,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       heldForkPick.model ??
       heldForkPick.name)
     : undefined;
-  const forkPendingLine = snapshot.forkPending && (
-    <ForkPendingLine
-      since={snapshot.forkPending.since}
-      {...(snapshot.forkPending.switching ? { switching: switchingModel ? { model: switchingModel } : {} } : {})}
-      onCancel={() => directClient.current?.cancelFork()}
-    />
+  // Drawn out of flow in an always-present slot (HostLineSlot), as hostLine is, so starting,
+  // ticking or ending a fork never shifts the transcript or composer (Leo, 2026-12-18).
+  const forkPendingLine = (
+    <HostLineSlot>
+      {snapshot.forkPending && (
+        <ForkPendingLine
+          since={snapshot.forkPending.since}
+          {...(snapshot.forkPending.switching ? { switching: switchingModel ? { model: switchingModel } : {} } : {})}
+          onCancel={() => directClient.current?.cancelFork()}
+        />
+      )}
+    </HostLineSlot>
   );
   // The floating chat's compact bar shows working vs waiting on the user, and the reply's last line.
   let lastReply: (typeof snapshot.rows)[number] | undefined;
