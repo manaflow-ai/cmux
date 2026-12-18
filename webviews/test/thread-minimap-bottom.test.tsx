@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { teardownDom } from "./support/domTeardown";
+import { manualRailFrames } from "./support/manualRailFrames";
 import { railFrame } from "./support/railFrame";
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 // Each test renders the whole transcript once per scroll step; jsdom takes about 5 s for that, and
@@ -22,6 +23,7 @@ const dom = new JSDOM("<!doctype html><div id=root></div>", {
   virtualConsole: new VirtualConsole(),
 });
 
+const runFrame = manualRailFrames(dom.window);
 const scope = globalThis as Record<string, unknown>;
 const replacements: Record<string, unknown> = {
   window: dom.window,
@@ -90,17 +92,25 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "scrollTop", {
 });
 
 const { act } = await import("react");
+// Keep the scroll cadence on the reader's clock without sleeping for a
+// display refresh at each offset. Leave the real elapsed work on the clock.
+const realNow = performance.now.bind(performance);
+let readerClock = 0;
+performance.now = () => realNow() + readerClock;
 // The minimap places its band in the frame after a scroll event, as a browser runs it.
 const scrolledFrame = (target: EventTarget) =>
   act(async () => {
     target.dispatchEvent(new dom.window.Event("scroll"));
-    await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
+    readerClock += 1000 / 60;
+    runFrame(performance.now());
+    await Promise.resolve();
   });
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { TRANSCRIPT_FADE_BOTTOM, TRANSCRIPT_FADE_TOP } = await import("../src/agent-session/acpmux/threadMinimap/model");
 
 afterAll(async () => {
+  performance.now = realNow;
   await teardownDom(saved, { window: dom.window, scope });
   delete (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments;
 });
