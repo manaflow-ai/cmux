@@ -71,9 +71,16 @@ public struct AgentPaneSeedAdopter {
 /// Which of an adopted page's paint reports (`pane.painted`) are still its New Tab screen's. From the adoption until
 /// the seed was handed to the page every report is: the page has not been told it is a chat. After that a report that
 /// says New Tab (the page sends `newTabDrawn` only while it shows that screen) was on its way when the event went:
-/// the first report without it is the chat's, and ends the watch.
+/// the first report without it is the chat's, and ends the watch. An existing chat's adoption has the same watch from
+/// its start: its event goes in the adoption's own turn, so a report that says New Tab is never that chat's first paint.
 nonisolated struct AgentPaneSeedAdoptionPaint: Sendable, Equatable {
-    enum Phase: Sendable { case none, pending, handed }
+    enum Phase: Sendable {
+        case none, pending, handed
+
+        /// Where the watch starts when a page is adopted: a new chat's seed (`session` nil) is still to be handed;
+        /// an existing chat's page was told already (``AgentPaneView/adoptSession(_:tab:revealTurn:place:moved:)``).
+        static func atAdoption(ofSession session: String?) -> Phase { session == nil ? .pending : .handed }
+    }
 
     var phase = Phase.none
 
