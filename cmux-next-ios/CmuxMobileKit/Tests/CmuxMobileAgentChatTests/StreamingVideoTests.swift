@@ -30,6 +30,11 @@ final class MemorySource: StreamingVideoSource, @unchecked Sendable {
         cacheKey = key
     }
 
+    init(bytes: Data, key: String = UUID().uuidString) {
+        self.bytes = bytes
+        cacheKey = key
+    }
+
     var byteCount: Int64 { Int64(bytes.count) }
     var reads: [Range<Int64>] { lock.withLock { _reads } }
 
@@ -158,6 +163,55 @@ private func tempDirectory() -> URL {
         // The old place's read ahead (chunks 1 to 4) was dropped.
         for _ in 0..<50 where source.cancelled < 4 { try await Task.sleep(for: .milliseconds(20)) }
         #expect(source.cancelled == 4)
+        await cache.discard()
+    }
+
+    /// A movie whose index (`moov`) comes after its media, as a recording written as it went: an
+    /// `ftyp`, an `mdat` to 900,000 and the `moov` after it.
+    static func movieWithIndexAtTheEnd(size: Int = 1_000_000, mediaEnd: Int = 900_000) -> Data {
+        var bytes = Data(count: size)
+        func put(_ value: UInt32, at offset: Int) {
+            for i in 0..<4 { bytes[offset + i] = UInt8(truncatingIfNeeded: value >> (24 - 8 * UInt32(i))) }
+        }
+        func box(_ type: String, at offset: Int, size: Int) {
+            put(UInt32(size), at: offset)
+            for (i, c) in type.utf8.enumerated() { bytes[offset + 4 + i] = c }
+        }
+        box("ftyp", at: 0, size: 32)
+        box("mdat", at: 32, size: mediaEnd - 32)
+        box("moov", at: mediaEnd, size: size - mediaEnd)
+        return bytes
+    }
+
+    @Test func theIndexAfterTheMediaIsFoundInTheHead() {
+        let movie = Self.movieWithIndexAtTheEnd()
+        #expect(StreamingVideoCache.indexOffset(after: movie.prefix(65_536), fileSize: 1_000_000) == 900_000)
+        // A file made for streaming holds its index first: nothing to fetch early.
+        var streaming = Data(count: 64)
+        streaming.replaceSubrange(0..<8, with: [0, 0, 0, 16] + Array("ftyp".utf8))
+        streaming.replaceSubrange(16..<24, with: [0, 0, 0, 48] + Array("moov".utf8))
+        #expect(StreamingVideoCache.indexOffset(after: streaming, fileSize: 10_000_000) == nil)
+        #expect(StreamingVideoCache.indexOffset(after: Data([1, 2, 3]), fileSize: 100) == nil)
+    }
+
+    /// The first frame needs the head and the index. With the index at the end (a Mac's screen
+    /// recording), the player found it missing only after the head, and then waited behind the read
+    /// ahead (2.5 s to the first frame on a 16 Mbit/s link, 1.4 s before the read ahead). The head
+    /// now names the index's chunk, which is fetched at once, and the read ahead waits for it.
+    @Test func theHeadFetchesTheIndexBeforeAnyReadAhead() async throws {
+        let source = MemorySource(bytes: Self.movieWithIndexAtTheEnd())
+        let cache = StreamingVideoCache(source: source, chunkBytes: 64 * 1024, directory: tempDirectory(),
+                                        readAheadBytes: 4 * 64 * 1024)
+        _ = try await cache.data(offset: 0, length: 64 * 1024)
+        // The index's chunk (851,968 to 917,504) is read beside the head, unasked.
+        for _ in 0..<50 where await !cache.heldRanges.contains(851_968..<917_504) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(source.reads == [0..<65_536, 851_968..<917_504])
+        // Then the player's next read, and the read ahead past it.
+        _ = try await cache.data(offset: 65_536, length: 10)
+        for _ in 0..<50 where source.reads.count < 7 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(source.reads.count == 7)
         await cache.discard()
     }
 

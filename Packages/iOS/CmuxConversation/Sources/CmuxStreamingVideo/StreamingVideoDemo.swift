@@ -70,21 +70,31 @@ public struct StreamingVideoDemo {
         private var nextFree = ContinuousClock.now
 
         func pass(_ count: Int) async throws {
+            // In 64 KiB pieces: reads in flight at once share the link a piece each in turn, and a
+            // read cancelled part way (a seek, the read ahead dropped) stops using it, as a closed
+            // channel does on the real link.
+            var left = count
+            while left > 0 {
+                let piece = min(left, 64 * 1024)
+                try checkDrop()
+                served += Int64(piece)
+                let start = max(ContinuousClock.now, nextFree)
+                nextFree = start + .microseconds(Int64(piece) * 1_000_000 / Int64(max(1, StreamingVideoDemo.bytesPerSecond)))
+                try await Task.sleep(until: nextFree, clock: .continuous)
+                left -= piece
+            }
+        }
+
+        private func checkDrop() throws {
             let defaults = UserDefaults.standard
             let dropAt = Int64(defaults.integer(forKey: "cmux-mobile-video-drop-at-bytes"))
             let dropSeconds = defaults.integer(forKey: "cmux-mobile-video-drop-seconds")
-            if dropAt > 0, served >= dropAt {
-                let started = droppedAt ?? .now
-                droppedAt = started
-                if dropSeconds == 0 || ContinuousClock.now - started < .seconds(dropSeconds) {
-                    throw StreamingVideoError.unavailable("The demo Mac went offline.")
-                }
+            guard dropAt > 0, served >= dropAt else { return }
+            let started = droppedAt ?? .now
+            droppedAt = started
+            if dropSeconds == 0 || ContinuousClock.now - started < .seconds(dropSeconds) {
+                throw StreamingVideoError.unavailable("The demo Mac went offline.")
             }
-            served += Int64(count)
-            // One link: reads share its speed, each waiting for the ones before it.
-            let start = max(ContinuousClock.now, nextFree)
-            nextFree = start + .milliseconds(count * 1000 / max(1, StreamingVideoDemo.bytesPerSecond))
-            try await Task.sleep(until: nextFree, clock: .continuous)
         }
     }
 }

@@ -65,6 +65,12 @@ public actor StreamingVideoCache {
     /// The chunk each running ``ensure`` waits on; every other fetch is read ahead, which a miss
     /// (``dropReadAhead()``) cancels.
     private var waiting: [UUID: Int64] = [:]
+    /// Whether the first chunk was read and the movie's index found (``indexOffset(after:fileSize:)``).
+    private var headRead = false
+    /// The chunk holding the movie's index when it comes after the media (a recording written as it
+    /// went, a Mac's screen recording): fetched as soon as the head says where, and no read ahead
+    /// starts before it is held, since the first frame needs it and nothing guessed.
+    private var indexChunk: Int64?
     /// Which fetch an ``inflight`` entry is, so a cancelled one that ends late leaves a newer one.
     private var tokens: [Int64: UUID] = [:]
     private var handle: FileHandle?
@@ -167,7 +173,11 @@ public actor StreamingVideoCache {
     private func startWindow(from index: Int64) {
         let end = min(lastChunk, index + Int64(readAheadChunks))
         guard index <= end else { return }
-        for next in index...end where inflight[next] == nil && !held.contains(chunk(next)) {
+        // The read ahead waits for the head and the movie's index: the first frame needs those.
+        let indexHeld = indexChunk.map { held.contains(chunk($0)) } ?? true
+        let headPending = !headRead && (index == 0 || inflight[0] != nil)
+        let last = !headPending && indexHeld ? end : index
+        for next in index...last where inflight[next] == nil && !held.contains(chunk(next)) {
             if next > index, inflight.count >= StreamingVideoPolicy.maximumParallelReads { break }
             _ = start(next)
         }
@@ -193,9 +203,10 @@ public actor StreamingVideoCache {
     }
 
     /// Cancels every fetch no running read waits on: the read ahead, so the chunk a miss needs
-    /// gets the link to itself.
+    /// gets the link to itself. The movie's index stays: the first frame needs it.
     private func dropReadAhead() {
-        let wanted = Set(waiting.values)
+        var wanted = Set(waiting.values)
+        if let indexChunk { wanted.insert(indexChunk) }
         for (index, task) in inflight where !wanted.contains(index) {
             task.cancel()
             inflight[index] = nil
@@ -209,6 +220,44 @@ public actor StreamingVideoCache {
             try write(bytes, at: gap.lowerBound)
             held.insert(gap.lowerBound..<gap.lowerBound + Int64(bytes.count))
         }
+        if chunk.lowerBound == 0, !headRead { readHead(chunk) }
+    }
+
+    /// The first chunk is here: when the movie's index comes after the media, fetch its chunk now,
+    /// beside the player's next read, instead of after the player found it missing.
+    private func readHead(_ chunk: Range<Int64>) {
+        headRead = true
+        guard let head = try? readHeld(chunk),
+              let offset = Self.indexOffset(after: head, fileSize: source.byteCount) else { return }
+        let index = offset / Int64(chunkBytes)
+        indexChunk = index
+        if inflight[index] == nil, !held.contains(self.chunk(index)) { _ = start(index) }
+    }
+
+    /// Where the first top-level box past `head` starts when `head` holds no `moov` (the index) and
+    /// a box runs past its end (the media, `mdat`): the index follows it. Nil when the index is in
+    /// `head` already (a file made for streaming) or the boxes don't parse.
+    static func indexOffset(after head: Data, fileSize: Int64) -> Int64? {
+        func word(_ at: Int, _ count: Int) -> UInt64 {
+            head[head.startIndex + at..<head.startIndex + at + count].reduce(0) { $0 << 8 | UInt64($1) }
+        }
+        var offset = 0
+        while offset + 8 <= head.count {
+            var size = Int64(word(offset, 4))
+            let type = String(decoding: head[head.startIndex + offset + 4..<head.startIndex + offset + 8], as: UTF8.self)
+            if type == "moov" { return nil }
+            if size == 1 {
+                guard offset + 16 <= head.count else { return nil }
+                size = Int64(clamping: word(offset + 8, 8))
+            } else if size == 0 {
+                return nil
+            }
+            guard size >= 8 else { return nil }
+            let next = Int64(offset) + size
+            if next >= Int64(head.count) { return next < fileSize ? next : nil }
+            offset = Int(next)
+        }
+        return nil
     }
 
     /// One part from the source, read again after a failure (a link that dropped and comes
@@ -278,6 +327,8 @@ public actor StreamingVideoCache {
         for task in inflight.values { task.cancel() }
         inflight = [:]
         tokens = [:]
+        headRead = false
+        indexChunk = nil
         try? handle?.close()
         handle = nil
         held = ByteRanges()
