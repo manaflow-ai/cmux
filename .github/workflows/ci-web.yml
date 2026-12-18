@@ -1773,7 +1773,7 @@ jobs:
       # (Leo, 2026-11-19: "the CI doesn't necessarily have to fail and like give up ... just as if it were like a
       # follow-up").
       # Only base pushes publish. Recompute every hit there and on PR reruns.
-      - name: Restore clean web rule files
+      - name: Restore per-file same-input receipts for web rules
         if: ${{ matrix.shard == 1 && steps.receipt.outputs.hit != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -1837,7 +1837,7 @@ jobs:
 
       # The browser-lane suites (test/support/requireBrowserLane.ts) fail in CI
       # without these engines; before, they skipped themselves and passed.
-      - name: Publish verified web rule files
+      - name: Publish per-file same-input receipts for web rules
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.webviews-check.outcome == 'success' }}
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
