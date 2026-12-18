@@ -6,13 +6,16 @@ use super::{Acpmux, DAEMON_RESTARTING, RpcClient, RpcError, TurnRoute, TurnSigna
 use serde_json::{Value, json};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// No automatic retry is safe once an action might have reached the harness.
 pub const UNCONFIRMED: &str = "I lost the connection and couldn’t confirm whether the work finished. I haven’t repeated it. Send “continue” to check the result and pick up where I left off.";
 
 type Answer = Receiver<Result<Value, RpcError>>;
-type Link = Weak<RpcClient>;
+pub(super) enum Link {
+    Down(Instant),
+    Ready(Weak<RpcClient>),
+}
 
 impl Acpmux {
     /// The request waiter receives the same disconnect from the RPC reader.
@@ -24,7 +27,10 @@ impl Acpmux {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         routes.retain(|_, route| {
-            if route.follow.is_some() {
+            if let Some(tx) = &route.follow {
+                // A restarting error can precede EOF. Start the discovery
+                // window when the link actually begins recovery.
+                let _ = tx.send(Link::Down(Instant::now()));
                 return route.tx.send(TurnSignal::Handoff).is_ok();
             }
             let _ = route.tx.send(TurnSignal::Lost);
@@ -52,7 +58,7 @@ impl Acpmux {
                 if route.tx.send(TurnSignal::Noted).is_err() {
                     return false;
                 }
-                let _ = tx.send(next.clone());
+                let _ = tx.send(Link::Ready(next.clone()));
             }
             true
         });
@@ -142,22 +148,30 @@ fn outcome(
         let Some(links) = &links else {
             return TurnSignal::Lost;
         };
-        let until = Instant::now() + crate::acpmux_daemon::ACTIVE_HANDOFF_WAIT;
-        let client = loop {
-            match links.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Ok(next) => {
-                    if let Some(client) = next.upgrade().filter(|c| !c.is_closed()) {
-                        break client;
-                    }
-                }
-                Err(_) => return unknown(),
-            }
+        let Some(client) = next_client(|within| links.recv_timeout(within).ok()) else {
+            return unknown();
         };
         reading = true;
         answer = client.start(
             "_acpmux/wait",
             json!({"until":["promptOutcome"],"sessionId":session,"promptId":prompt_id}),
         );
+    }
+}
+
+fn next_client(mut receive: impl FnMut(Duration) -> Option<Link>) -> Option<Arc<RpcClient>> {
+    use crate::acpmux_daemon::ACTIVE_LINK_WAIT;
+    let mut until = Instant::now() + ACTIVE_LINK_WAIT;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        match receive(left)? {
+            Link::Down(started) => until = started + ACTIVE_LINK_WAIT,
+            Link::Ready(next) => {
+                if let Some(client) = next.upgrade().filter(|c| !c.is_closed()) {
+                    return Some(client);
+                }
+            }
+        }
     }
 }
 
@@ -171,4 +185,28 @@ fn confirmed(value: &Value, prompt_id: &str) -> bool {
             .get("stopReason")
             .and_then(Value::as_str)
             .is_some_and(|s| !s.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::acpmux_daemon::ACTIVE_HANDOFF_WAIT;
+
+    #[test]
+    fn last_discovery_poll_still_leaves_time_to_subscribe() {
+        // Model the link thread finding the socket on the final poll.
+        // The prompt must still wait for initialize and watch. A delayed
+        // consumer must not start another full discovery window either.
+        let mut down = Some(Instant::now() - ACTIVE_HANDOFF_WAIT);
+        let mut setup = Duration::ZERO;
+        let result = next_client(|left| {
+            if let Some(started) = down.take() {
+                return Some(Link::Down(started));
+            }
+            setup = left;
+            None
+        });
+        assert!(result.is_none());
+        assert!(!setup.is_zero() && setup < ACTIVE_HANDOFF_WAIT, "{setup:?}");
+    }
 }

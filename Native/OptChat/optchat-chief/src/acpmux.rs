@@ -990,7 +990,7 @@ struct TurnRoute {
     tx: Sender<TurnSignal>,
     /// The harness streamed output in this prompt already.
     spoke: bool,
-    follow: Option<Sender<std::sync::Weak<RpcClient>>>,
+    follow: Option<Sender<prompt::Link>>,
 }
 
 /// The first streamed output of a prompt: its response has started (the

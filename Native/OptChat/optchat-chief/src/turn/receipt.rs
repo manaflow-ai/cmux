@@ -3,7 +3,8 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 
 pub(super) fn deadline() -> Instant {
-    Instant::now() + crate::acpmux_daemon::ACTIVE_HANDOFF_WAIT + Duration::from_secs(2)
+    // Give the newly subscribed link a chance to catch up on events.
+    Instant::now() + crate::acpmux_daemon::ACTIVE_LINK_WAIT + Duration::from_secs(2)
 }
 
 /// Only a live carry with a readable event stream can resume the normal
