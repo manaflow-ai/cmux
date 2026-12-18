@@ -4,7 +4,8 @@
 // recipient picker (Send to) and a session's links (Session Info's threads, RFDs and participants).
 // Every answer is acpmux's (`_acpmux/team/navigator`, `_acpmux/team/pick`, `_acpmux/team/session_info`,
 // built and permission-filtered in Rust by cmux-team-messaging); this page draws it in the order it
-// came and keeps no logic of its own beyond which read to ask for.
+// came and keeps no logic of its own beyond which read to ask for. Beside them, the shared documents
+// the viewer can read (SharedDocs.tsx, `_acpmux/team/docs` and `_acpmux/team/doc`).
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
@@ -28,9 +29,10 @@ import {
   type SessionInfoAnswer,
   type SpaceRow,
 } from "./teamDirectoryModel";
+import { SharedDocs } from "./SharedDocs";
 import "./teamDirectory.css";
 
-export type DirectoryMethod = "navigator" | "pick" | "session_info";
+export type DirectoryMethod = "navigator" | "pick" | "session_info" | "docs" | "doc";
 /// One `_acpmux/team/<method>` read (direct.ts `teamDirectory`).
 export type DirectoryLoad = (method: DirectoryMethod, params: Record<string, unknown>) => Promise<unknown>;
 
@@ -46,6 +48,8 @@ type Props = {
   initialPickQuery?: string;
   /// A session's links start open (the gallery).
   initialSessionId?: string;
+  /// A shared document starts open (the gallery).
+  initialDocId?: string;
 };
 
 const REASON_KEY: Record<DirectoryReason, StringKey> = {
@@ -336,6 +340,7 @@ export function TeamDirectoryScreen({
   initialQuery = "",
   initialPickQuery = "",
   initialSessionId,
+  initialDocId,
 }: Props) {
   const t = useT();
   const [query, setQuery] = useState(initialQuery);
@@ -459,6 +464,7 @@ export function TeamDirectoryScreen({
                 ))}
               </ul>
             </section>
+            <SharedDocs load={load} {...(initialDocId ? { initialDocId } : {})} />
           </div>
         </div>
       )}

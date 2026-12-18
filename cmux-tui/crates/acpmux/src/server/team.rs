@@ -10,6 +10,27 @@
 use super::*;
 use crate::mesh::{Kind, MeshHub, Mode, OutMessage, Sender, Target};
 
+/// The methods [`handle`] answers: messaging, the directory, customization and shared documents.
+pub(super) fn owns(method: &str) -> bool {
+    use crate::rpc::method::*;
+    matches!(
+        method,
+        MUX_TEAM_SEND
+            | MUX_TEAM_INBOX
+            | MUX_TEAM_READ
+            | MUX_TEAM_ACK
+            | MUX_TEAM_LISTEN
+            | MUX_TEAM_NAVIGATOR
+            | MUX_TEAM_PICK
+            | MUX_TEAM_SESSION_INFO
+            | MUX_TEAM_CUSTOMIZATION
+            | MUX_TEAM_CUSTOMIZE
+            | MUX_TEAM_HANDOFF
+            | MUX_TEAM_DOCS
+            | MUX_TEAM_DOC
+    )
+}
+
 pub(super) async fn handle(
     hub: &Arc<Hub>,
     conn: &Arc<Conn>,
@@ -24,6 +45,9 @@ pub(super) async fn handle(
         return answer;
     }
     if let Some(answer) = super::team_settings::handle(hub, conn, method, params).await {
+        return answer;
+    }
+    if let Some(answer) = super::team_docs::handle(hub, conn, method, params) {
         return answer;
     }
     let mesh =

@@ -648,6 +648,9 @@ pub const CAPABILITIES: &[Capability] = &[
             method::MUX_TEAM_HANDOFF,
         ],
     },
+    // RFD 0170 shared documents: suggestions, grants, live room and access requests, under the
+    // same team-messaging gate (`server/team_docs.rs`).
+    Capability { id: "team-docs-v1", wire: &[method::MUX_TEAM_DOCS, method::MUX_TEAM_DOC] },
     // A chat's sign-in before a send, by session or target (`hub/session_auth.rs`).
     Capability { id: "session-auth-v1", wire: &[method::MUX_SESSION_AUTH] },
     // Owner-captured Cloud turns: prepare reserves a stable id before the native bridge mints

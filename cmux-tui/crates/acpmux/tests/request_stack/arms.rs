@@ -475,6 +475,14 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             Any(json!({}), "the team-messaging gate refuses a hub with no team"),
         ),
         (
+            method::MUX_TEAM_DOCS,
+            Any(json!({}), "the team-messaging gate refuses a hub with no team"),
+        ),
+        (
+            method::MUX_TEAM_DOC,
+            Any(json!({}), "the team-messaging gate refuses a hub with no team"),
+        ),
+        (
             method::MUX_WATCHDOG_HOLD,
             Any(json!({}), "reads the watchdog's hold; this connection may be refused"),
         ),
