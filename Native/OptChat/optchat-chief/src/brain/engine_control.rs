@@ -73,6 +73,7 @@ impl Brain {
             );
         };
         let mut choice = crate::engine::load(&file);
+        let mut probe = Vec::new();
         if let EngineRequest::Set {
             harness,
             model,
@@ -167,7 +168,8 @@ impl Brain {
             }
             // acpmux probed only the harnesses the Chief used at its start
             // (ACPMUX_PROBE_HARNESSES): a new turn harness is probed now.
-            let probe = set(&harness);
+            probe.extend(set(&harness));
+            let summary = set(&compactor_harness);
             apply(&mut choice.harness, harness);
             apply(&mut choice.model, model);
             apply(&mut choice.effort, effort);
@@ -185,16 +187,21 @@ impl Brain {
                 "engine set: {}",
                 serde_json::to_string(&choice).unwrap_or_default()
             ));
-            if let Some(h) = probe.as_deref()
-                && let Err(e) = self.agents.probe_models(h)
+            // A newly chosen local summary harness may have no cached
+            // list yet. Never start a coding agent for a direct API pick.
+            if let Some(h) = summary
+                && choice.compactor_model.is_none()
+                && self.compactor_options.contains(&h)
+                && !h.contains('/')
+                && !probe.contains(&h)
             {
-                (self.log)(&format!("engine set: asking acpmux to probe {h}: {e}"));
+                probe.push(h);
             }
         }
-        self.engine_answer(&choice)
+        self.engine_answer(&choice, &probe)
     }
 
-    fn engine_answer(&self, choice: &EngineChoice) -> Value {
+    fn engine_answer(&self, choice: &EngineChoice, probe: &[String]) -> Value {
         // The reaction classifier this Chief runs now (its engine.json over
         // the user's cmux.json, reaction_wake.rs).
         let reactions = self.reaction_config_for(choice);
@@ -212,14 +219,15 @@ impl Brain {
         let recent: Vec<Value> = ends.iter().rev().take(RECENT).map(turn_summary).collect();
         // The picker's lists: acpmux's models for the turn harness (none
         // when it does not answer; the panel then keeps the current one).
-        let mut models = self
+        let catalog = self
             .agents
-            .offered_models(&engine.harness)
+            .model_catalog(&engine.harness, probe)
             .unwrap_or_else(|e| {
                 (self.log)(&format!("engine answer: acpmux models: {e}"));
-                Vec::new()
+                Default::default()
             });
-        with_default_row(&mut models, || self.agents.default_model(&engine.harness));
+        let mut models = catalog.offered(&engine.harness);
+        with_default_row(&mut models, || catalog.default_model(&engine.harness));
         // What the turns on this engine actually run: the model that answered the newest turn
         // asked for this same harness and model (Claude Code's own default for the account can be
         // Sonnet while acpmux's catalog guesses Opus). A pick since then names no served model
@@ -250,11 +258,17 @@ impl Brain {
                 (self.log)(&format!("engine answer: acpmux harnesses: {e}"));
                 Vec::new()
             });
+        // The summary picker follows its own selection. Expand just one
+        // harness's models: individual catalogs can contain hundreds.
+        let summary = choice
+            .compactor_harness
+            .as_deref()
+            .unwrap_or(&engine.harness);
         let compactors = super::harness_offer::offered_compactors(
             &harnesses,
             &self.compactor_options,
-            &engine.harness,
-            &models,
+            summary,
+            catalog.models(summary),
         );
         // What `/` lists in a Chief composer (slash_skills.rs): a phone or a
         // Mac whose Chief host runs elsewhere cannot read these folders.

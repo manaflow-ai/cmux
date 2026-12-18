@@ -19,7 +19,7 @@ use std::sync::mpsc::Sender;
 use cmux_chief::acp::{AcpmuxEvent, SessionSummary};
 use serde_json::Value;
 
-use crate::acpmux::{AgentEvent, AgentPort, SessionSpec, SteerWait, TurnSignal};
+use crate::acpmux::{AgentEvent, AgentPort, ModelCatalog, SessionSpec, SteerWait, TurnSignal};
 
 /// The sessions of the home's subagent records that carry a `place`: the
 /// chats a move handed over to this machine's default acpmux daemon. Read from
@@ -257,14 +257,8 @@ impl AgentPort for PlacedPort {
     fn set_mode(&self, session: &str, mode: &str) -> Result<(), String> {
         self.port(session).set_mode(session, mode)
     }
-    fn probe_models(&self, harness: &str) -> Result<(), String> {
-        self.home.probe_models(harness)
-    }
-    fn offered_models(&self, harness: &str) -> Result<Vec<Value>, String> {
-        self.home.offered_models(harness)
-    }
-    fn default_model(&self, harness: &str) -> Option<String> {
-        self.home.default_model(harness)
+    fn model_catalog(&self, harness: &str, probe: &[String]) -> Result<ModelCatalog, String> {
+        self.home.model_catalog(harness, probe)
     }
     fn harness_catalog(&self) -> Result<Value, String> {
         self.home.harness_catalog()

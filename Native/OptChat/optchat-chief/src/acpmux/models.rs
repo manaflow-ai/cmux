@@ -1,0 +1,70 @@
+//! One acpmux catalog per settings report. Reading another local harness's
+//! models reuses the same answer, even when the two pickers differ.
+
+use serde_json::{Value, json};
+
+/// The daemon may also supply a peer's rows when the conversation is on one.
+/// The summary menu separately filters for this host's prepared harnesses.
+#[derive(Default)]
+pub struct ModelCatalog(pub(super) Value);
+
+impl ModelCatalog {
+    fn entry(&self, harness: &str) -> Option<&Value> {
+        self.0["harnesses"]
+            .as_array()?
+            .iter()
+            .find(|h| h["harness"] == harness)
+    }
+
+    pub(crate) fn models(&self, harness: &str) -> &[Value] {
+        self.entry(harness)
+            .and_then(|h| h["models"].as_array())
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn default_model(&self, harness: &str) -> Option<String> {
+        self.entry(harness)?["catalog"]["defaultModel"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+    }
+
+    /// Fields for the conversation's model and effort controls.
+    pub(crate) fn offered(&self, harness: &str) -> Vec<Value> {
+        self.models(harness)
+            .iter()
+            .filter_map(|m| {
+                let id = m["id"].as_str()?;
+                let name = m["name"].as_str().unwrap_or(id);
+                let mut offered = json!({"id": id, "name": name});
+                // The picker's metadata (family sections, alias dedupe, the
+                // efforts and fast tier a model takes); prices and curation
+                // flags stay acpmux's.
+                for key in PICKER_FIELDS {
+                    if let Some(value) = m.get(*key).filter(|v| !v.is_null()) {
+                        offered[*key] = value.clone();
+                    }
+                }
+                Some(offered)
+            })
+            .collect()
+    }
+}
+
+/// The catalog fields of an `_acpmux/models` entry the Chief's model picker
+/// reads (Home's Chief card: family sections, alias dedupe, per-model efforts,
+/// the fast tier, context variants).
+const PICKER_FIELDS: &[&str] = &[
+    "family",
+    "provider",
+    "shortName",
+    "efforts",
+    "defaultEffort",
+    "fast",
+    "aliases",
+    "resolvedModel",
+    "contextWindow",
+    "releaseDate",
+    "description",
+];
