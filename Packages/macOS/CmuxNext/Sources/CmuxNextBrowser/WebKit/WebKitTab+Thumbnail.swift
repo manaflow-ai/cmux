@@ -1,10 +1,11 @@
 public import CoreGraphics
 import WebKit
 
-extension WebKitTab {
+/// Fast Retina hover-card thumbnails for WebKit tabs (mirrors `CEFThumbnail` so `WebKitTab` does not grow).
+public enum WebKitThumbnail {
     /// Target `WKSnapshotConfiguration.snapshotWidth` (in points) so WebKit GPU-scales directly to Retina
     /// thumbnail width (`maxPixelWidth` physical pixels) instead of transferring a full-viewport bitmap across XPC.
-    public nonisolated static func thumbnailSnapshotWidth(
+    public nonisolated static func snapshotWidth(
         viewWidth: CGFloat,
         backingScale: CGFloat,
         maxPixelWidth: CGFloat = 960
@@ -15,19 +16,18 @@ extension WebKitTab {
         return max(1, min(viewWidth, targetPoints))
     }
 
-    /// Fast Retina hover-card thumbnail: reads the already-composited WebKit layer (`afterScreenUpdates = false`)
-    /// directly at Retina thumbnail width instead of waiting for a full-viewport `snapshot()`.
-    public func thumbnail() async throws -> CGImage {
-        guard !isClosed else { throw BrowserTabError.closed }
-        guard !webView.cmuxIsSuspended else { throw BrowserTabError.frozen }
+    /// Reads the already-composited WebKit layer (`afterScreenUpdates = false`) directly at Retina thumbnail width.
+    @MainActor static func capture(_ tab: WebKitTab) async throws -> CGImage {
+        guard !tab.isClosed else { throw BrowserTabError.closed }
+        guard !tab.webView.cmuxIsSuspended else { throw BrowserTabError.frozen }
         let configuration = WKSnapshotConfiguration()
         configuration.afterScreenUpdates = false
-        let width = webView.bounds.width
+        let width = tab.webView.bounds.width
         if width >= 1 {
-            let scale = max(webView.window?.backingScaleFactor ?? 2, 1)
-            configuration.snapshotWidth = NSNumber(value: Double(Self.thumbnailSnapshotWidth(viewWidth: width, backingScale: scale)))
+            let scale = max(tab.webView.window?.backingScaleFactor ?? 2, 1)
+            configuration.snapshotWidth = NSNumber(value: Double(snapshotWidth(viewWidth: width, backingScale: scale)))
         }
-        let image = try await webView.takeSnapshot(configuration: configuration)
+        let image = try await tab.webView.takeSnapshot(configuration: configuration)
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             throw BrowserTabError.snapshotUnavailable
         }

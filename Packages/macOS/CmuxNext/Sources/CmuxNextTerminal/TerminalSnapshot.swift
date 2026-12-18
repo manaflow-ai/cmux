@@ -35,44 +35,6 @@ extension TerminalSurfaceView {
             TerminalSnapshotRenderer.render(surface, maxPixelSize: maxPixelSize)
         }.value
     }
-
-    /// Cover-scaled GPU Lanczos snapshot targeting `targetPixelSize` (aspect-fill hover cards and split tiles).
-    func snapshotInBackground(targetPixelSize: CGSize) async -> CGImage? {
-        guard let frame = beginFrameRead() else { return nil }
-        defer { endFrameRead(frame) }
-        let surface = SendableSurface(surface: frame)
-        return await Task.detached(priority: .utility) {
-            TerminalSnapshotRenderer.render(surface, targetPixelSize: targetPixelSize)
-        }.value
-    }
-}
-
-extension TerminalSession {
-    /// Cover-scaled GPU Lanczos snapshot of what the pane shows now (held frame or live surface), matching
-    /// aspect-fill hover card and workspace tile pixel density without upscaling narrow/portrait splits.
-    public func shownFrameInBackground(targetPixelSize: CGSize) async -> CGImage? {
-        switch frameHold.heldFrame {
-        case nil:
-            if let image = await surfaceView.snapshotInBackground(targetPixelSize: targetPixelSize) { return image }
-            guard let picture = surfaceView.pausedPicture else { return nil }
-            guard TerminalSnapshotRenderer.coverScale(for: CGSize(width: picture.width, height: picture.height),
-                                                      targetPixelSize: targetPixelSize) < 1 else { return picture }
-            return await Task.detached(priority: .utility) {
-                TerminalSnapshotRenderer.render(picture, targetPixelSize: targetPixelSize)
-            }.value
-        case .image(let image)?:
-            guard TerminalSnapshotRenderer.coverScale(for: CGSize(width: image.width, height: image.height),
-                                                      targetPixelSize: targetPixelSize) < 1 else { return image }
-            return await Task.detached(priority: .utility) {
-                TerminalSnapshotRenderer.render(image, targetPixelSize: targetPixelSize)
-            }.value
-        case .surface(let surface)?:
-            let frame = SendableSurface(surface: surface)
-            return await Task.detached(priority: .utility) {
-                TerminalSnapshotRenderer.render(frame, targetPixelSize: targetPixelSize)
-            }.value
-        }
-    }
 }
 
 /// An IOSurface handed to the snapshot renderer. IOSurfaces are safe to read
@@ -84,6 +46,31 @@ struct SendableSurface: @unchecked Sendable {
 public enum TerminalSnapshotRenderer {
     static nonisolated(unsafe) let context = CIContext(options: [.cacheIntermediates: false, .name: "cmux-next.terminal.snapshot"])
     private nonisolated static let maxCoverSide: CGFloat = 960
+
+    /// Cover-scaled GPU Lanczos snapshot of what `session` shows now (held frame or live surface), matching
+    /// aspect-fill hover card and workspace tile pixel density without upscaling narrow/portrait splits.
+    @MainActor public static func shownFrame(of session: TerminalSession, targetPixelSize: CGSize) async -> CGImage? {
+        switch session.frameHold.heldFrame {
+        case nil:
+            if let image = await snapshotInBackground(of: session.surfaceView, targetPixelSize: targetPixelSize) { return image }
+            guard let picture = session.surfaceView.pausedPicture else { return nil }
+            guard coverScale(for: CGSize(width: picture.width, height: picture.height), targetPixelSize: targetPixelSize) < 1 else { return picture }
+            return await Task.detached(priority: .utility) { render(picture, targetPixelSize: targetPixelSize) }.value
+        case .image(let image)?:
+            guard coverScale(for: CGSize(width: image.width, height: image.height), targetPixelSize: targetPixelSize) < 1 else { return image }
+            return await Task.detached(priority: .utility) { render(image, targetPixelSize: targetPixelSize) }.value
+        case .surface(let surface)?:
+            let frame = SendableSurface(surface: surface)
+            return await Task.detached(priority: .utility) { render(frame, targetPixelSize: targetPixelSize) }.value
+        }
+    }
+
+    @MainActor private static func snapshotInBackground(of surfaceView: TerminalSurfaceView, targetPixelSize: CGSize) async -> CGImage? {
+        guard let frame = surfaceView.beginFrameRead() else { return nil }
+        defer { surfaceView.endFrameRead(frame) }
+        let surface = SendableSurface(surface: frame)
+        return await Task.detached(priority: .utility) { render(surface, targetPixelSize: targetPixelSize) }.value
+    }
 
     /// Scale factor that covers `targetPixelSize` on both axes (never upscaling past 1), capped for extreme aspects.
     public nonisolated static func coverScale(for extent: CGSize, targetPixelSize: CGSize) -> CGFloat {

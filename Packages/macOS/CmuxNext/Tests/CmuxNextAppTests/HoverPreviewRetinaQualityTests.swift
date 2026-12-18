@@ -149,10 +149,10 @@ import Testing
 
     @Test func webkitSnapshotWidthAndTerminalLanczosCoverScaleAreCrispAndBounded() throws {
         // WebKit snapshotWidth is in points; WebKit multiplies by backingScaleFactor -> 960 physical px directly on GPU.
-        #expect(WebKitTab.thumbnailSnapshotWidth(viewWidth: 1440, backingScale: 2) == 480)
-        #expect(WebKitTab.thumbnailSnapshotWidth(viewWidth: 1440, backingScale: 3) == 320)
-        #expect(WebKitTab.thumbnailSnapshotWidth(viewWidth: 1440, backingScale: 1) == 960)
-        #expect(WebKitTab.thumbnailSnapshotWidth(viewWidth: 360, backingScale: 2) == 360)
+        #expect(WebKitThumbnail.snapshotWidth(viewWidth: 1440, backingScale: 2) == 480)
+        #expect(WebKitThumbnail.snapshotWidth(viewWidth: 1440, backingScale: 3) == 320)
+        #expect(WebKitThumbnail.snapshotWidth(viewWidth: 1440, backingScale: 1) == 960)
+        #expect(WebKitThumbnail.snapshotWidth(viewWidth: 360, backingScale: 2) == 360)
 
         // Terminal Lanczos cover render covers 672x420 for a 1440x1800 portrait split pane without upscaling.
         let portrait = try Self.opaqueImage(width: 1440, height: 1800)

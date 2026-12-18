@@ -17,7 +17,7 @@ extension TabContentCache {
             guard prompts || entry.session.showsOutput || entry.session.showsHeldFrame else { return nil }
             let owner = ObjectIdentifier(entry.session), gen = entry.session.frameChanges.generation
             if let cached = previews.stampedImage(for: key, owner: owner, generation: gen, covering: maxPixelSize) { return cached }
-            if let image = await entry.session.shownFrameInBackground(targetPixelSize: maxPixelSize) { previews.insert(image, for: key, owner: owner, generation: gen, requestedSize: maxPixelSize); return image }
+            if let image = await TerminalSnapshotRenderer.shownFrame(of: entry.session, targetPixelSize: maxPixelSize) { previews.insert(image, for: key, owner: owner, generation: gen, requestedSize: maxPixelSize); return image }
         } else if let image = await lastFrames.preview(key)?.snapshot(maxPixelSize: max(maxPixelSize.width, maxPixelSize.height)) ?? lastFrames.picture(key) {
             return image // an evicted (hibernated) terminal: its last frame, pictured on demand, else the picture taken at its eviction
         }
