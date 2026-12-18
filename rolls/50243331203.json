@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50243331203",
+  "recorded_at": "2026-12-18T07:01:49Z",
+  "reason": "cmux-tui 9f7b879e05f9 changes the image's cmux-tui (pinned 44a99d2f6dc3)",
+  "dry_run": false,
+  "cmux_tui": "9f7b879e05f9ac1dada38ae6897f0999eba6cf5a",
+  "fixes": [
+    {
+      "sha": "9f7b879e05f9ac1dada38ae6897f0999eba6cf5a",
+      "mergedAt": "2026-12-17T22:33:39-08:00",
+      "subject": "fix(acpmux,webviews): honor model-answered turn_alive and tray subagents on live wait line (#86430)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T07:01:49Z",
+    "snapshot_id": "sh-2cd31d942415470b9821b50b987fadef",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50243331203): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "994cbb249b16334eb77ecf43e5e636631a78be0b",
+    "image": "cloud-native-auto-9f7b879e-50243331203-1",
+    "revision": "ci-50243331203-1",
+    "at": "2026-12-18T07:01:49Z"
+  },
+  "rolled_back": false
+}
