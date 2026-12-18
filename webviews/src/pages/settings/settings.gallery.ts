@@ -378,6 +378,11 @@ export const heightChangingVariants: Record<string, SettingsPageVariant> = {
 };
 
 const variants: Record<string, SettingsPageVariant> = {
+  "work-style-terminals": variant("general", {
+    focus: "tabs.newTabTemplate",
+    options: { values: { "tabs.newTabTemplate": "terminal" } },
+    note: "Workflow > Work style set to Terminals: Cmd-T and Cmd-N open a terminal, not the New Tab page.",
+  }),
   "model-picker-placement-inherited": variant("chat", {
     focus: "agentPane.display.harnessPlacement",
     host: { ...host, harness_placement: "left" },

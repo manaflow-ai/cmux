@@ -753,7 +753,7 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     if (pinned && asked !== undefined && asked !== pinned) return hold("G6", `the hold releases only ${pinned.slice(0, 12)}, not ${asked.slice(0, 12)}`)
     const want = asked ?? pinned
     prod ??= await serving(PRODUCTION)
-    if (!prod.sourceTag) return hold("source", `production version ${prod.version} has no source tag; the first promotion is the hand rail with Lawrence's go`)
+    if (!prod.sourceTag) return hold("source", `production version ${prod.version} has no source tag; the first promotion is the hand rail (plans/cmux-next/release-rails.md)`)
     // After the off switch (or a rollback whose removed code is unknown) only an exact-SHA promote (--candidate)
     // moves production forward. After a rollback, a commit newer than the rolled-back one does (checked below).
     if (prod.heldBack && asked === undefined && !prod.rolledBackTag) return hold("rolled-back", `${prod.heldBack}; promote an exact fixed commit with --candidate (target=promote, candidate=<sha>)`)

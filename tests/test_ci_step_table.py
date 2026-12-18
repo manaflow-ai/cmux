@@ -2025,6 +2025,10 @@ class SetupTest(unittest.TestCase):
                     '    [ "$RUSTUP_AUTO_INSTALL" = 0 ] || exit 90\n'
                     '    printf "%s\\n" "$COMPONENTS"; exit "$QUERY_EXIT" ;;\n'
                     '  "toolchain install 1.94.0 --profile minimal --component clippy,rustfmt")\n'
+                    # The install must hold the host's rustup-home lock: a second taker is refused.
+                    f'    {sys.executable} -c "import fcntl, os, sys; fd = os.open(sys.argv[1], os.O_RDWR); '
+                    'fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)" "$RUSTUP_HOME/cmux-toolchain.lock" '
+                    '2>/dev/null && exit 92\n'
                     '    touch "$INSTALL_RECORD" ;;\n'
                     '  *) exit 91 ;;\n'
                     'esac\n'
@@ -2032,6 +2036,7 @@ class SetupTest(unittest.TestCase):
                 rustup.chmod(0o755)
                 marker = root / "installed"
                 env = dict(os.environ, CARGO_HOME=str(bin_dir.parent), CI_TOOLS=str(root / "tools"),
+                           RUSTUP_HOME=str(root / "rustup-home"),
                            GITHUB_ACTIONS="false", COMPONENTS=components, QUERY_EXIT=str(query_exit),
                            INSTALL_RECORD=str(marker))
                 result = subprocess.run(
@@ -2041,6 +2046,47 @@ class SetupTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(marker.exists(), installs)
                 self.assertTrue((root / "tools" / "bin" / "cargo").is_symlink())
+
+    def test_rust_setup_installs_wait_for_the_rustup_home_lock(self) -> None:
+        # Two jobs on one host share the rustup home; rustup empties downloads/ after an install, so one job's
+        # install removed the other's .partial (pr pipeline / ios, run 49901504095). An install waits for the lock.
+        setup = ci_steps.load().tools["rust"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "cargo" / "bin"
+            bin_dir.mkdir(parents=True)
+            rustup = bin_dir / "rustup"
+            rustup.write_text(
+                '#!/bin/sh\n'
+                'case "$*" in\n'
+                '  "component list --toolchain 1.94.0 --installed") exit 1 ;;\n'
+                '  "toolchain install 1.94.0 --profile minimal --component clippy,rustfmt")\n'
+                '    date +%s.%N > "$INSTALL_RECORD" ;;\n'
+                '  *) exit 91 ;;\n'
+                'esac\n'
+            )
+            rustup.chmod(0o755)
+            home = root / "rustup-home"
+            home.mkdir()
+            marker = root / "installed"
+            holder = subprocess.Popen(
+                [sys.executable, "-c", "import fcntl, os, sys, time; fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT); "
+                 "fcntl.flock(fd, fcntl.LOCK_EX); print('held', flush=True); time.sleep(2)",
+                 str(home / "cmux-toolchain.lock")],
+                stdout=subprocess.PIPE, text=True)
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), "held")
+                env = dict(os.environ, CARGO_HOME=str(bin_dir.parent), CI_TOOLS=str(root / "tools"),
+                           RUSTUP_HOME=str(home), GITHUB_ACTIONS="false", INSTALL_RECORD=str(marker))
+                started = time.monotonic()
+                result = subprocess.run(["bash", "-euo", "pipefail", "-c", setup],
+                                        env=env, capture_output=True, text=True, timeout=20)
+                waited = time.monotonic() - started
+            finally:
+                holder.wait(timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(marker.exists())
+            self.assertGreaterEqual(waited, 1.5, "the install ran while another job held the rustup-home lock")
 
     def test_tools_only_makes_every_routed_steps_tools_and_runs_no_step(self) -> None:
         # A pool image bake warms the caches the tools keep (RUNNER_TOOL_CACHE, CARGO_HOME) without a step.

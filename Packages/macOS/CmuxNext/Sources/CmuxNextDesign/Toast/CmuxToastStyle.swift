@@ -33,7 +33,7 @@ public nonisolated enum CmuxToastStyle: String, Sendable, CaseIterable, Hashable
     /// Today's toast on the glass every other floating surface draws (``OverlayGlassVariant/picked``,
     /// `.appKitRegular`: Apple's Liquid Glass as it ships, no veil, no second rim), so toasts, dialogs and sheets
     /// read as one material (RFD 0207). A Toast Playground option only: ``standard`` stays the default, and
-    /// making this the default needs Leo's word.
+    /// making this the default is a design proposal (design-propose) in its own PR.
     case overlayGlass
 
     /// The style's name in the playground.

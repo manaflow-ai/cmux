@@ -39,7 +39,7 @@ Declare its placements (menu, group, rank) and whether the CLI offers it, or nam
 - `workspace`: 202
 - `pane`: 142
 - `screen`: 65
-- `tab`: 113
+- `tab`: 114
 - `terminal`: 42
 - `browser`: 274
 - `sidebar`: 93
@@ -49,9 +49,9 @@ Declare its placements (menu, group, rank) and whether the CLI offers it, or nam
 - `remote`: 38
 - `settings`: 183
 
-## Counts (1587 actions)
+## Counts (1588 actions)
 
-Palette 1528, CLI verbs 912, right-click 445, MCP tools 834.
+Palette 1529, CLI verbs 913, right-click 445, MCP tools 835.
 
 ## Menus
 
@@ -62,7 +62,7 @@ Palette 1528, CLI verbs 912, right-click 445, MCP tools 834.
 - **pane**: splitRight splitDown | toggleSplitZoom equalizeSplits renamePane | palette.copyPaneLink | closePane
 - **workspaceRow**: renameWorkspace palette.workspaceColor[choices] palette.resetWorkspaceColor palette.toggleWorkspacePin palette.markWorkspaceRead palette.markWorkspaceUnread workspace.duplicate notifications.dismissHighlight | moveWorkspaceToGroup[choices] workspace.moveToSpace[choices] groupSelectedWorkspaces removeWorkspaceFromGroup | palette.copyWorkspaceLink | workspace.toggleArchive closeWorkspace
 - **workspaceGroup**: workspaceGroup.newWorkspace | workspaceGroup.rename workspaceGroup.setColor > (workspaceGroup.color.grey workspaceGroup.color.blue workspaceGroup.color.red workspaceGroup.color.yellow workspaceGroup.color.green workspaceGroup.color.pink workspaceGroup.color.purple workspaceGroup.color.cyan workspaceGroup.color.orange | workspaceGroup.clearColor) workspaceGroup.togglePin | workspaceGroup.toggleArchive workspaceGroup.markRead | toggleFocusedWorkspaceGroupCollapsed | [move] > (workspaceGroup.moveToNewWindow workspaceGroup.moveToWindow workspaceGroup.moveToSpace[choices] workspaceGroup.setSort[choices] workspaceGroup.sortByName workspaceGroup.sortByLastUsed workspaceGroup.sortByDirectory) | workspaceGroup.ungroup workspaceGroup.closeWorkspaces | workspaceGroup.delete
-- **sidebarBackground**: workspace.restoreArchived [group] > (sidebar.groupBy.none sidebar.groupBy.folder | workspaceGroup.collapseAll workspaceGroup.expandAll) | [sort] > (workspace.sortByName workspace.sortByLastUsed workspace.sortByDirectory) | sidebar.home.add | sidebar.edit sidebar.compactList.toggle sidebar.customize
+- **sidebarBackground**: [group] > (sidebar.groupBy.none sidebar.groupBy.folder | workspaceGroup.collapseAll workspaceGroup.expandAll) [sort] > (workspace.sortByName workspace.sortByLastUsed workspace.sortByDirectory) | sidebar.home.add | workspace.restoreArchived
 - **sidebarNew**: newBrowserWorkspace newCloudWorkspace workspace.newOnMachine openFolder newWorkspaceGroup | reopenClosedWorkspace
 - **terminalSelection**: terminalCopy terminalPaste terminal.sendSelectionToChat terminal.fixLastCommand | splitRight splitDown | palette.terminalOpenDirectory | terminal.clear
 - **browserPage**: browserBack browserForward browserReload | browserHardReload toggleBrowserFocusMode toggleBrowserDesignMode [tools] > (palette.browserOpenDefault browserScreenshotPage browserScreenshotSection browserDevice browserFitDesktop browserFitDesktop1280 browserFit[choices] | showBrowserJavaScriptConsole inspectBrowserElement) | bookmark.addPage browserPrint
