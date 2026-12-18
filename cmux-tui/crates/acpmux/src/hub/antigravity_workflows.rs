@@ -25,7 +25,6 @@
 
 use super::*;
 use std::collections::BTreeMap;
-use std::io::{Read as _, Seek as _, SeekFrom};
 
 /// Most bytes read of a task log: agy writes a line per agent and log call.
 const LOG_BYTES: u64 = 512 * 1024;
