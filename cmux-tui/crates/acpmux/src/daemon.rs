@@ -457,6 +457,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // start has not bound yet reads a live owner and waits for it (`connect_when_ready`), and the
     // previous owner's end is settled (a death counted) once.
     supervision::start(&home());
+    #[cfg(unix)]
+    crate::config::chief_handoff::restore(&home(), &socket_path());
     // Its progress for a waiter to read: a holder that stops beating and accepting is replaced.
     #[cfg(unix)]
     hung_holder::arm(&home());
@@ -1755,6 +1757,10 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let release_started = tokio::time::Instant::now();
     recheck_home();
     if !crate::config::home_lost() {
+        #[cfg(unix)]
+        if !hub.ends_agents_at_shutdown() {
+            crate::config::chief_handoff::leave(&home(), &socket_path());
+        }
         // The same pid serves on after an exec in place: its pid file and owner record stay (the
         // next image's `supervision::start` reads that record as its own and claims a new epoch).
         if !handing_off {

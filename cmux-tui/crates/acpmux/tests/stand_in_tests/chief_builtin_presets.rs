@@ -318,7 +318,9 @@ async fn restarted_codex(tag: &str, nightly: bool) {
     .unwrap();
     let id = home_id(&mux);
     let name = format!("optchat-chief-codex-{id}");
-    for explicit in [true, false] {
+    for (explicit, end_agents, allowed) in
+        [(true, false, true), (false, true, true), (false, false, false)]
+    {
         let mut cmd = daemon_env::command(&user, daemon_env::Agents::StandIn, &[]);
         cmd.args(["daemon", "run", "--memory", "--ready-fd", "1", "--log", "warn"])
             .env("HOME", &user)
@@ -331,18 +333,36 @@ async fn restarted_codex(tag: &str, nightly: bool) {
         if explicit {
             cmd.env("ACPMUX_CHIEF_MUX_HOME", &mux);
         }
-        let mut child = cmd.spawn().unwrap();
-        let ready = BufReader::new(child.stdout.take().unwrap())
-            .lines()
-            .map_while(Result::ok)
-            .any(|line| serde_json::from_str::<Value>(&line).is_ok_and(|v| v["ready"] == true));
-        assert!(ready);
+        let mut child = tokio::process::Command::from(cmd).kill_on_drop(true).spawn().unwrap();
+        let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while let Some(line) = stdout.next_line().await.unwrap() {
+                if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["ready"] == true) {
+                    return;
+                }
+            }
+            panic!("the daemon exited before its ready line");
+        })
+        .await
+        .unwrap();
         let mut chief = Rpc::connect(&socket).await;
         let set =
             chief.call("_acpmux/presets", json!({"name": name,"set":{"harness":"fcodex"}})).await;
         let get = chief.call("_acpmux/presets", json!({"name": name})).await;
-        let _ = chief.call("_acpmux/shutdown", json!({})).await;
-        assert!(child.wait().unwrap().success());
+        let stop = chief.call("_acpmux/shutdown", json!({"endAgents": end_agents})).await;
+        assert!(stop.get("error").is_none(), "{stop}");
+        let exit =
+            tokio::time::timeout(Duration::from_secs(30), child.wait()).await.unwrap().unwrap();
+        assert!(exit.success(), "{exit}");
+        if !allowed {
+            assert!(
+                set["error"]["message"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("ACPMUX_CHIEF_MUX_HOME")),
+                "{set}"
+            );
+            continue;
+        }
         assert!(set.get("error").is_none(), "explicit={explicit} {set}");
         assert_eq!(
             get["result"]["env"]["CODEX_HOME"],
