@@ -86,7 +86,7 @@ const ANTIGRAVITY: StackDescriptor = {
 
 const FAMILY_DESCRIPTORS: Record<string, StackDescriptor> = {
   claude: { id: "claude", name: "Claude Code", mark: { agent: "claude" }, family: "claude", catalogId: "claude" },
-  codex: { id: "codex", name: "Codex", mark: { agent: "codex" }, family: "codex", catalogId: "chatgpt" },
+  codex: { id: "codex", name: "Codex", mark: { agent: "openai" }, family: "codex", catalogId: "chatgpt" },
   gemini: ANTIGRAVITY,
   antigravity: ANTIGRAVITY,
   grok: { id: "grok", name: "SuperGrok", mark: { agent: "grok" }, family: "grok", catalogId: "grok" },

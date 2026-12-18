@@ -1,7 +1,6 @@
 import React, { useEffect, useId, useSyncExternalStore } from "react";
 import { agentBrand, AGENT_BRANDS, type AgentBrandSpec, type BrandTone } from "./agentBrand";
 import { AGENT_BRAND_SMALL_POINT_SIZE } from "./agentBrands.generated";
-import { OFFICIAL_AGENT_ICONS_ATTRIBUTE, officialAgentIcons } from "./officialAgentIcons";
 import {
   harnessIcon,
   harnessIconImageURL,
@@ -29,8 +28,7 @@ export function knownMark(...candidates: (string | undefined)[]): string | undef
 }
 
 // The root attributes marks follow: data-theme, which applyAgentTheme sets from the
-// background-against-text luminance, data-agent-marks, and data-agent-icons (official agent icons,
-// officialAgentIcons.ts). One observer for every mark.
+// background-against-text luminance, and data-agent-marks. One observer for every mark.
 const listeners = new Set<() => void>();
 let observer: MutationObserver | undefined;
 function subscribe(listener: () => void) {
@@ -41,7 +39,7 @@ function subscribe(listener: () => void) {
       attributes: true,
       // `style`: pages without data-theme (Settings) take the theme's lightness from the
       // root's color-scheme, which window.cmuxTheme.apply sets (WebTheme.swift).
-      attributeFilter: ["data-theme", "data-agent-marks", OFFICIAL_AGENT_ICONS_ATTRIBUTE, "style"],
+      attributeFilter: ["data-theme", "data-agent-marks", "style"],
     });
   }
   return () => {
@@ -52,14 +50,13 @@ function subscribe(listener: () => void) {
     }
   };
 }
-// The pane is dark, in brand color, with the default agent marks, until told otherwise.
+// The pane is dark, in brand color, until told otherwise.
 const appearance = () => {
-  if (typeof document === "undefined") return "dark brand default";
+  if (typeof document === "undefined") return "dark brand";
   const root = document.documentElement;
   const { agentMarks } = root.dataset;
   const theme = root.dataset.theme ?? root.style.colorScheme;
-  const icons = officialAgentIcons() ? "official" : "default";
-  return `${theme === "light" ? "light" : "dark"} ${agentMarks === "mono" ? "mono" : "brand"} ${icons}`;
+  return `${theme === "light" ? "light" : "dark"} ${agentMarks === "mono" ? "mono" : "brand"}`;
 };
 
 const tone = (value: BrandTone, dark: boolean) => (typeof value === "string" ? value : dark ? value[0] : value[1]);
@@ -160,7 +157,7 @@ function HarnessIcon({
   onDark,
   tint,
 }: MarkProps & { spec: Exclude<HarnessIconSpec, { kind: "brand" | "glyph" }> }) {
-  const [scheme] = useSyncExternalStore(subscribe, appearance, () => "dark brand default").split(" ");
+  const [scheme] = useSyncExternalStore(subscribe, appearance, () => "dark brand").split(" ");
   const symbols = useSyncExternalStore(subscribeHarnessIcons, harnessSymbolsSnapshot, harnessSymbolsSnapshot);
   const symbolHostRevision = useSyncExternalStore(
     subscribeHarnessIcons,
@@ -262,9 +259,8 @@ function HarnessIcon({
 }
 
 function BrandMark({ agent, size = 16, label, onDark, reserve, fallback, tint }: MarkProps) {
-  const [scheme, style, icons] = useSyncExternalStore(subscribe, appearance, () => "dark brand default").split(" ");
-  // Official agent icons (Settings > Appearance): Codex and Claude Code draw their own app marks.
-  const key = agentBrand(agent, icons === "official");
+  const key = agentBrand(agent);
+  const [scheme, style] = useSyncExternalStore(subscribe, appearance, () => "dark brand").split(" ");
   const dark = onDark ?? scheme === "dark";
   const brand = style === "brand" && !tint;
   // useId's punctuation would need escaping inside url(#…).

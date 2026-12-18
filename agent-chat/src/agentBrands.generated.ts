@@ -64,25 +64,6 @@ export const AGENT_BRANDS = {
       { d: "M508.7 317.4a90.2 90.2 0 0 0-110.4-110.5 90.2 90.2 0 0 0-151 40.5A90.2 90.2 0 0 0 207 398.3a90.2 90.2 0 0 0 110.5 110.5 90.2 90.2 0 0 0 151-40.5 90.2 90.2 0 0 0 40.3-150.9M471 244.8c16 16 22.6 37.8 19.8 58.6L415.6 260c-3.2-1.8-7-1.8-10.3 0l-87.9 50.8v-33.3c0-2.3 1.3-4.5 3.3-5.7l67-38.6a70 70 0 0 1 83.2 11.6m-113 66.3 40.4 23.4v46.7l-40.5 23.3-40.4-23.3v-46.7zm-93.1-41.4A69.7 69.7 0 0 1 377 215.6l-75 43.3a10 10 0 0 0-5.2 8.9v101.5L268 352.7a7 7 0 0 1-3.3-5.7zm-61.4 46.8a70 70 0 0 1 40.9-46.5v86.7c0 3.7 2 7 5 8.9l88 50.8-28.8 16.6a7 7 0 0 1-6.6 0l-67-38.6a70 70 0 0 1-31.5-78m41.4 154.4a70 70 0 0 1-19.8-58.6l75.1 43.3c3.2 1.9 7 1.9 10.2 0l88-50.7V438c0 2.4-1.3 4.6-3.3 5.7l-67 38.7a70 70 0 0 1-83.2-11.6m206.1-25A69.7 69.7 0 0 1 338.5 500l75.2-43.4c3.1-1.8 5-5.2 5-8.8V346.3l29 16.7c2 1.1 3.2 3.3 3.2 5.7zm61.4-46.7a70 70 0 0 1-40.9 46.5v-86.8c0-3.6-2-7-5.1-8.8l-88-50.8 28.9-16.6c2-1.2 4.5-1.2 6.5 0l67 38.6a70 70 0 0 1 31.6 78" },
     ],
   },
-  "codex": {
-    name: "Codex",
-    viewBox: [0, 0, 24, 24],
-    tone: "#7A9DFF",
-    paths: [
-      { d: "M8.09.46a6 6 0 0 1 3.04-.42q2 .24 3.57 1.7a.1.1 0 0 0 .1.03 6 6 0 0 1 4.06.37l.07.03.15.07a6.1 6.1 0 0 1 3.34 5.33 6 6 0 0 1-.18 1.63.2.2 0 0 0 .04.15 6 6 0 0 1 1.58 2.9 6 6 0 0 1-1.19 5.13l-.18.22a6 6 0 0 1-2.93 1.85.2.2 0 0 0-.1.1A6.05 6.05 0 0 1 13.52 24a6 6 0 0 1-4.22-1.73.14.14 0 0 0-.14-.03c-.52.17-1.04.2-1.6.19a6 6 0 0 1-2.6-.63 6 6 0 0 1-2.15-1.78q-.31-.39-.55-.82a8 8 0 0 1-.5-1.28 6 6 0 0 1-.01-3.06v-.08l-.03-.06a6 6 0 0 1-1.38-2.2 5 5 0 0 1-.33-1.6A7 7 0 0 1 .2 8.79a6.3 6.3 0 0 1 3.38-3.93q.44-.18.86-.3a.1.1 0 0 0 .1-.09 6 6 0 0 1 1.1-2.15A6 6 0 0 1 8.09.46m-.8 7.85a.85.85 0 0 0-1.48.84l1.7 2.96-1.7 2.85a.85.85 0 0 0 1.47.87l1.94-3.28a.9.9 0 0 0 0-.85zm5.44 6.24a.85.85 0 0 0 0 1.7h4.85a.85.85 0 0 0 0-1.7z", evenOdd: true },
-    ],
-    overlays: [
-      { x1: 12, y1: 0, x2: 12, y2: 24, stops: [[0, "#B1A7FF", 1], [0.5, "#7A9DFF", 1], [1, "#3941FF", 1]] },
-    ],
-  },
-  "claudecode": {
-    name: "Claude Code",
-    viewBox: [0, 0, 24, 24],
-    tone: "#D97757",
-    paths: [
-      { d: "M21 10.95h3v3.1h-3v3.03h-1.49V20H18v-2.92h-1.49V20H15v-2.92H9V20H7.49v-2.92H6V20H4.49v-2.92H3v-3.03H0v-3.1h3V5h18zm-15 0h1.49V8.1H6zm10.51 0H18V8.1h-1.49z", evenOdd: true },
-    ],
-  },
   "opencode": {
     name: "OpenCode",
     viewBox: [0, 0, 240, 300],
@@ -487,7 +468,6 @@ export const AGENT_BRAND_LOOKUP: Readonly<Record<string, AgentBrandId | null>> =
   "chatgpt": "openai",
   "claude": "claude",
   "claude-code": "claude",
-  "claude-model": "claude",
   "claude-sr": "claude",
   "claude_code": "claude",
   "claudecode": "claude",
@@ -565,23 +545,10 @@ export const AGENT_BRAND_LOOKUP: Readonly<Record<string, AgentBrandId | null>> =
   "zhipu": "zai",
 };
 
-/// Agent and alias ids, lowercased, to the official mark their agent draws while official agent icons
-/// are on (the manifest's `officialBrand`; `agentBrand(agent, true)`).
-export const AGENT_BRAND_OFFICIAL_LOOKUP: Readonly<Record<string, AgentBrandId>> = {
-  "claude": "claudecode",
-  "claude-code": "claudecode",
-  "claude-sr": "claudecode",
-  "claude_code": "claudecode",
-  "claudecode": "claudecode",
-  "codex": "codex",
-  "codex-acp": "codex",
-  "codex-cli": "codex",
-};
-
 /// The agents and harnesses cmux supports, with their display names.
-export const SUPPORTED_AGENTS: readonly { id: string; name: string; brand: AgentBrandId | null; officialBrand?: AgentBrandId }[] = [
-  { id: "claude", name: "Claude Code", brand: "claude", officialBrand: "claudecode" },
-  { id: "codex", name: "Codex", brand: "openai", officialBrand: "codex" },
+export const SUPPORTED_AGENTS: readonly { id: string; name: string; brand: AgentBrandId | null }[] = [
+  { id: "claude", name: "Claude Code", brand: "claude" },
+  { id: "codex", name: "Codex", brand: "openai" },
   { id: "chatgpt", name: "ChatGPT", brand: "openai" },
   { id: "opencode", name: "OpenCode", brand: "opencode" },
   { id: "pi", name: "Pi", brand: "pi" },
@@ -644,23 +611,6 @@ export const AGENT_BRAND_RESOLUTION_CASES: readonly (readonly [input: string, br
   ["", null],
 ];
 
-/// Inputs and the brand they must resolve to while official agent icons are on; shared with the Swift
-/// resolver's tests.
-export const AGENT_BRAND_OFFICIAL_RESOLUTION_CASES: readonly (readonly [input: string, brand: AgentBrandId | null])[] = [
-  ["Claude", "claudecode"],
-  ["  claude-code ", "claudecode"],
-  ["acp:claude", "claudecode"],
-  ["claudecode", "claudecode"],
-  ["/usr/local/bin/codex", "codex"],
-  ["codex-acp", "codex"],
-  ["claude-model", "claude"],
-  ["anthropic", "anthropic"],
-  ["openai", "openai"],
-  ["chatgpt", "openai"],
-  ["cursor-agent", "cursor"],
-  ["campfire", null],
-];
-
 /// The ids an agent string may be known by, most specific first. Must match
 /// AgentBrandCatalog.candidates in Packages/Shared/CmuxAgentBrands (both run
 /// AGENT_BRAND_RESOLUTION_CASES).
@@ -681,19 +631,16 @@ function candidates(raw: string): string[] {
 
 /// The brand for an agent, harness, alias, binary path or provider id ("claude-sr",
 /// "acp:claude", "/usr/local/bin/codex", "xai"), or undefined when it has no mark. The
-/// first candidate the catalog knows decides, including ids known to have no mark. With
-/// `official`, an agent with an official mark draws it (AGENT_BRAND_OFFICIAL_LOOKUP).
-export function agentBrand(agent: string | undefined, official = false): AgentBrandId | undefined {
+/// first candidate the catalog knows decides, including ids known to have no mark.
+export function agentBrand(agent: string | undefined): AgentBrandId | undefined {
   if (!agent) return undefined;
-  for (const candidate of candidates(agent)) {
-    if (official && Object.hasOwn(AGENT_BRAND_OFFICIAL_LOOKUP, candidate)) return AGENT_BRAND_OFFICIAL_LOOKUP[candidate];
+  for (const candidate of candidates(agent))
     if (Object.hasOwn(AGENT_BRAND_LOOKUP, candidate)) return AGENT_BRAND_LOOKUP[candidate] ?? undefined;
-  }
   return undefined;
 }
 
-/// The mark to draw for an agent id, or undefined for the generic glyph (`official` as agentBrand's).
-export function agentBrandSpec(agent: string | undefined, official = false): AgentBrandSpec | undefined {
-  const brand = agentBrand(agent, official);
+/// The mark to draw for an agent id, or undefined for the generic glyph.
+export function agentBrandSpec(agent: string | undefined): AgentBrandSpec | undefined {
+  const brand = agentBrand(agent);
   return brand ? AGENT_BRANDS[brand] : undefined;
 }

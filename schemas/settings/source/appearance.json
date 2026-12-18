@@ -5103,45 +5103,6 @@
           ]
         }
       ]
-    },
-    {
-      "name": "agentIcons",
-      "section": "appearance",
-      "group": {
-        "key": "settings.group.agentIcons",
-        "text": "Agent Icons"
-      },
-      "note": "Austin, 2026-12-15: the Mac keeps the Claude spark and the OpenAI logo for Claude Code and Codex; their own app marks are an opt-in. The iPhone app always draws the official marks (cmux-next-ios/verify/parity-mac/2026-12-15-official-agent-icons.md).",
-      "rows": [
-        {
-          "key": "appearance.officialAgentIcons",
-          "note": "Off (the default): Claude Code draws the Claude spark and Codex the OpenAI logo. On: they draw their own app marks (design/agent-icons manifest officialBrand: claudecode, codex) wherever an agent's mark is drawn: tabs, the sidebar, palette rows, Home, and every cmux page through the web theme's data-agent-icons (webviews shared/officialAgentIcons.ts). A model's maker (a Claude model's spark, OpenAI) keeps its mark either way. DesignSettings.officialAgentIcons sets AgentBrandCatalog.officialMarks.",
-          "title": {
-            "key": "settings.appearance.officialAgentIcons",
-            "text": "Official Agent Icons"
-          },
-          "help": {
-            "key": "settings.appearance.officialAgentIcons.help",
-            "text": "Show the Codex and Claude Code app icons for those agents."
-          },
-          "kind": "toggle",
-          "swift_owner": "OfficialAgentIconsSetting",
-          "default": false,
-          "keywords": [
-            "agent",
-            "agents",
-            "icon",
-            "icons",
-            "logo",
-            "mark",
-            "official",
-            "codex",
-            "claude code",
-            "openai",
-            "claude"
-          ]
-        }
-      ]
     }
   ]
 }

@@ -38,8 +38,7 @@ export type ConnectCardProvider = {
   disabled?: boolean;
 };
 
-// Agent ids: each draws its agent's mark, the official one while official agent icons are on.
-const MARK = { claude: "claude", codex: "codex" } as const satisfies Record<ConnectCardFamily, string>;
+const MARK = { claude: "claude", codex: "openai" } as const satisfies Record<ConnectCardFamily, string>;
 
 const LINE = { claude: "connect.claude.line", codex: "connect.codex.line" } as const;
 const BUTTON = { claude: "connect.claude.button", codex: "cloudSetup.chatgpt" } as const;

@@ -3026,12 +3026,6 @@
       "title" : "Appearance",
       "type" : "string"
     },
-    "appearance.officialAgentIcons" : {
-      "default" : false,
-      "description" : "Show the Codex and Claude Code app icons for those agents.",
-      "title" : "Official Agent Icons",
-      "type" : "boolean"
-    },
     "appearance.paneArt.dark" : {
       "default" : [
 

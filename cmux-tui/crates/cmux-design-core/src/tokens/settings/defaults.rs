@@ -26,7 +26,6 @@ pub fn defaults() -> Vec<(&'static str, Value)> {
         ("wallpaperLighting", json!(false)),
         ("liveWallpaperFrameRate", json!(30)),
         ("agentSignature", json!(false)),
-        ("officialAgentIcons", json!(false)),
         ("backgroundPlacements", json!({})),
         ("enabledAnimations", json!(["newTab"])),
         ("paneAnimations", json!(true)),

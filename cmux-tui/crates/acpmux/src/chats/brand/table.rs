@@ -18,7 +18,6 @@ pub(super) const LOOKUP: &[(&str, Option<&str>)] = &[
     ("chatgpt", Some("openai")),
     ("claude", Some("claude")),
     ("claude-code", Some("claude")),
-    ("claude-model", Some("claude")),
     ("claude-sr", Some("claude")),
     ("claude_code", Some("claude")),
     ("claudecode", Some("claude")),
@@ -94,17 +93,4 @@ pub(super) const LOOKUP: &[(&str, Option<&str>)] = &[
     ("xai", Some("grok")),
     ("zai", Some("zai")),
     ("zhipu", Some("zai")),
-];
-
-/// Agent and alias ids (lowercase, sorted) and the official mark their agent draws while
-/// official agent icons are on (the manifest's `officialBrand`).
-pub(super) const OFFICIAL: &[(&str, &str)] = &[
-    ("claude", "claudecode"),
-    ("claude-code", "claudecode"),
-    ("claude-sr", "claudecode"),
-    ("claude_code", "claudecode"),
-    ("claudecode", "claudecode"),
-    ("codex", "codex"),
-    ("codex-acp", "codex"),
-    ("codex-cli", "codex"),
 ];

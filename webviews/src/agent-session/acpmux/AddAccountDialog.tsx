@@ -404,7 +404,7 @@ export function AddAccountPanel({
     : known || harnessName
       ? `Add ${brand} account`
       : t("picker.addAccount");
-  const brandMark = family;
+  const brandMark = family === "codex" ? "openai" : family;
   // The daemon's sign-in in progress (or refused, expired): the card in place of the form; its
   // Cancel brings the form back.
   const running = session.running && !signedIn ? session.running : undefined;

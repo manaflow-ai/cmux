@@ -48,9 +48,7 @@ export function markOf(
   connection: Pick<ModelConnection, "kind" | "provider"> & Partial<Pick<ModelConnection, "id" | "label" | "families">>,
 ): string {
   if (connection.kind === "claude-login" || connection.kind === "claude-token") return "claude";
-  // A Codex sign-in draws the agent Codex (the OpenAI logo, or Codex's own with official agent icons on).
-  if (connection.kind === "codex-login") return "codex";
-  if (connection.kind === "chatgpt-plan") return "openai";
+  if (connection.kind === "codex-login" || connection.kind === "chatgpt-plan") return "openai";
   // Older daemons fell back to provider="openai" for unrecognized native-login rows (e.g. Antigravity).
   if (connection.kind === "native-login") {
     const family = connection.families?.[0]?.toLowerCase();

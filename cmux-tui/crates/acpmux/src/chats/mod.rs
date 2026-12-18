@@ -41,7 +41,7 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
 pub use activity::{ChatActivity, changes_activity};
-pub use brand::{brand_for, official_brand_for};
+pub use brand::brand_for;
 pub(crate) use open::store_dirs;
 pub use open::{StoreProfile, plan_open, store_profiles};
 pub use query::{ChatCursor, ChatQuery};

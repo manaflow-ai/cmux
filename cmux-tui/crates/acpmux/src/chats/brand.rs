@@ -36,28 +36,6 @@ pub fn brand_for(agent: &str) -> Option<&'static str> {
     })?
 }
 
-/// The brand for `agent` while official agent icons are on (the Mac's
-/// `appearance.officialAgentIcons`, off by default; the iPhone app always):
-/// as [`brand_for`], but an agent with its own app mark (the manifest's
-/// `officialBrand`: Claude Code's mascot, the Codex mark) answers with it at
-/// its candidate. Only the agent's own ids switch, so a provider id that
-/// shares the default brand (`claude-model`, `openai`) keeps it. Chats carry
-/// the default `brand`; a client that draws the official marks resolves the
-/// chat's harness with this rule (AgentBrandCatalog.brand(for:) in Swift,
-/// agentBrand(agent, true) in TypeScript).
-pub fn official_brand_for(agent: &str) -> Option<&'static str> {
-    candidates(agent).iter().find_map(|candidate| {
-        if let Ok(index) = table::OFFICIAL.binary_search_by(|(id, _)| (*id).cmp(candidate.as_str()))
-        {
-            return Some(Some(table::OFFICIAL[index].1));
-        }
-        table::LOOKUP
-            .binary_search_by(|(id, _)| (*id).cmp(candidate.as_str()))
-            .ok()
-            .map(|index| table::LOOKUP[index].1)
-    })?
-}
-
 /// The brand of exactly `id` (ignoring case and surrounding space), with no
 /// part-of-the-id fallback: what a profile's `icon = "goose"` names.
 pub fn exact(id: &str) -> Option<&'static str> {
@@ -92,7 +70,3 @@ fn add(out: &mut Vec<String>, value: Option<&str>) {
         out.push(value.to_owned());
     }
 }
-
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "brand_tests.rs"]
-mod tests;

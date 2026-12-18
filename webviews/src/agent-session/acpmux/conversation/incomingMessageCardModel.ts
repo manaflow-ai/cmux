@@ -13,15 +13,9 @@ export function senderHarness(listed: string | undefined, named: string | undefi
 
 /// Model names whose maker the brand catalog does not read from the id's first word.
 const MODEL_MAKERS: readonly (readonly [RegExp, string])[] = [
-  [/^(opus|sonnet|haiku|fable)\b/, "claude-model"],
+  [/^(opus|sonnet|haiku|fable)\b/, "claude"],
   [/^(gpt|o\d|chatgpt|codex)\b/, "openai"],
 ];
-
-/// A model draws its maker's mark, not an agent's: an id the catalog reads as Claude Code
-/// ("claude-opus-5-5") is a Claude model, drawn as `claude-model` (the spark), because the id `claude`
-/// is the agent, which draws Claude Code's mark while official agent icons are on. A Codex id
-/// ("codex-mini") already reads as OpenAI's.
-const MAKER_OF_AGENT_MARK: Readonly<Record<string, string>> = { claude: "claude-model" };
 
 /// The mark of the model a sender runs (the listed chat's, else the one the message names), for a
 /// sender whose harness has no mark: a model id ("claude-opus-5-5", "gpt-6.1-sol",
@@ -34,7 +28,7 @@ export function modelMark(model: string | undefined): string | undefined {
   const last = id.split("/").filter(Boolean).at(-1) ?? id;
   for (const candidate of [id, last]) {
     const brand = agentBrand(candidate);
-    if (brand) return MAKER_OF_AGENT_MARK[brand] ?? brand;
+    if (brand) return brand;
   }
   const word = last.split(/[\s:]/)[0] ?? last;
   for (const [pattern, maker] of MODEL_MAKERS) if (pattern.test(word)) return maker;

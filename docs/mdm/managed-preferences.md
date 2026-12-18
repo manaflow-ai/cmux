@@ -336,7 +336,6 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `focusRing.width` | real | `1` | 0.5 to 8 | Width |
 | `focusRing.showWhenSinglePane` | boolean | `false` |  | Show With One Pane |
 | `appearance.agentSignature` | boolean | `false` |  | Agent Dot Signatures. Give each agent a small dot glyph made from its session, on sidebar rows and the running line. |
-| `appearance.officialAgentIcons` | boolean | `false` |  | Official Agent Icons. Show the Codex and Claude Code app icons for those agents. |
 | `appearance.accentGlow.dark` | string |  |  | Accent Glow (Dark). A soft glow in this color around the focused pane in the dark appearance. Unset, no glow. |
 | `appearance.accentGlow.light` | string |  |  | Accent Glow (Light). The glow's color in the light appearance. Unset, the dark color. |
 | `appearance.accentGlow.radius` | real |  | 0 to 200 | Accent Glow Radius. How far the accent glow spreads from the focused pane. |

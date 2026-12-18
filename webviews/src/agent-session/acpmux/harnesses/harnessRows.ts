@@ -1,7 +1,6 @@
 // The Harnesses page's rows (cx-uj5g8): every harness the model catalog names and every one acpmux
 // found on this Mac, each with its state here. The installed ones first, then the rest, each in
 // the catalog's order: a sign-in check that answers later changes a row's state, never its place.
-import { agentBrand } from "../../shared/agentBrand";
 import { type HarnessHealth, type HarnessVerdict, needsLogin } from "../harnessHealthNoticeModel";
 import type { AcpmuxSnapshot } from "../model";
 import type { PickerCatalog } from "../modelCatalogData";
@@ -150,8 +149,7 @@ export function harnessRows(
       return {
         harness,
         name: entry.name,
-        // The harness id when the catalog's brand is its own default mark, so official agent icons switch it.
-        mark: entry.brand && entry.brand !== agentBrand(harness) ? entry.brand : harness,
+        mark: entry.brand ?? harness,
         status,
         ...(status === "unavailable" && entry.unavailable ? { detail: entry.unavailable } : {}),
         ...(login ? { login } : {}),

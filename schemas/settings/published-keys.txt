@@ -287,7 +287,6 @@ appearance.metrics.toolbarButtonCornerRadius
 appearance.metrics.toolbarButtonGap
 appearance.metrics.toolbarButtonSize
 appearance.mode
-appearance.officialAgentIcons
 appearance.paneArt.dark
 appearance.paneArt.light
 appearance.paneBackgrounds

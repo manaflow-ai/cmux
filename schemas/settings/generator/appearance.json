@@ -14,7 +14,6 @@
     "focusRing": ["focusRing", null],
     "menuLook": ["menuLook", null],
     "agentSignature": ["agentSignature", null],
-    "agentIcons": ["agentIcons", null],
     "themeFlourishes": ["themeFlourishes", "ThemeFlourishSetting"]
   }
 }
