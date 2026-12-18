@@ -374,7 +374,7 @@ export function watchDockMotion(
     playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
     return true;
   };
-  const growthFrames = deferFieldGrowth(({ target, detail }) => {
+  const runDeferredGrowth = ({ target, detail }: { target: HTMLElement; detail: FieldGrowthDetail }) => {
     const rows = thread();
     if (!rows || growth?.field !== target) return;
     if (riseNow(rows, detail)) return;
@@ -398,6 +398,12 @@ export function watchDockMotion(
     // The field's animation has already advanced while transcript work waited past paint. Scale the
     // remaining row move so it keeps the field's original clock instead of replaying from its start.
     playRise(rows, detail, growthTranslate(detail, delta / (1 - done)), "none");
+  };
+  const growthFrames = deferFieldGrowth((growth) => {
+    // The shared idle lane waits for the key quiet window and any frame work to finish. This keeps
+    // the transcript render out of both the growth callback's frame and the immediately following
+    // busy frame on WebKit.
+    pageLanes().idle(roomKey, () => runDeferredGrowth(growth));
   }, resized);
   const grew = (event: Event) => {
     const { detail, target } = event as FieldGrowthEvent;
