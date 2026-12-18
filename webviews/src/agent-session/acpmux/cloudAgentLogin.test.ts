@@ -246,14 +246,9 @@ test("device flow refusals keep their own reason", () => {
 });
 
 test("cloudAgentLogin preserves opensItself so callers do not open a second browser tab", async () => {
+  const { login } = options({ elsewhere: true }, "antigravity");
   const selfOpened = cloudAgentLogin({
-    connected: true,
-    sessionId: "s1",
-    harness: "antigravity",
-    supported: true,
-    gesture: () => undefined,
-    openURL: () => undefined,
-    isCurrent: () => true,
+    ...login,
     currentClient: () =>
       ({
         agentLoginStart: async () => ({
