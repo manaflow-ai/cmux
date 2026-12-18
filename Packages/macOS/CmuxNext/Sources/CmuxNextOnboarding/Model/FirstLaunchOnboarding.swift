@@ -97,15 +97,14 @@ public struct FirstLaunchOnboarding {
     /// The session channels the Classic importer can read. Tagged NEXT and
     /// debug builds use similarly shaped filenames, but they are not Classic
     /// sources and must not trigger the upgrade path on a later update.
-    private static let classicChannels = [
-        "com.cmuxterm.app",
-        "com.cmuxterm.app.nightly",
-        "com.cmuxterm.app.rc",
-        "com.cmuxterm.app.staging",
-    ]
+    private static let classicChannels = {
+        let nightly = BuildIdentity.nightlyBundleID
+        let root = nightly.replacingOccurrences(of: ".nightly", with: "")
+        return [root, nightly, root + ".rc", root + ".staging"]
+    }()
 
     public static func classicSessionExists(in directory: URL) -> Bool {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        let names = allowBlocking(.firstLaunchClassicProbe) { try? FileManager.checked.contentsOfDirectory(atPath: directory.path) } ?? []
         if names.contains(where: { name in
             guard name.hasPrefix("session-") else { return false }
             guard name.hasSuffix(".json") else { return false }
@@ -114,7 +113,7 @@ public struct FirstLaunchOnboarding {
         }) { return true }
         guard names.contains("session-history") else { return false }
         let history = directory.appendingPathComponent("session-history", isDirectory: true)
-        let archives = (try? FileManager.default.contentsOfDirectory(atPath: history.path)) ?? []
+        let archives = allowBlocking(.firstLaunchClassicProbe) { try? FileManager.checked.contentsOfDirectory(atPath: history.path) } ?? []
         return archives.contains { name in
             guard name.hasPrefix("session-"), name.hasSuffix(".json") else { return false }
             let body = name.dropFirst(8).dropLast(5)
