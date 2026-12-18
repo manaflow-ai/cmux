@@ -349,6 +349,13 @@ const CAPABILITIES: &[Capability] = &[
         line: "Reach the person's other machines (machines, machine_exec, machine_read) and start a Cloud machine (machine_start).",
         detail: "machines lists the person's linked machines; machine_exec, machine_read and machine_edit work on them; machine_start makes a cmux Cloud machine of a size you pick.",
     },
+    Capability {
+        id: "artifacts",
+        server: None,
+        places: &[Place::Local],
+        line: "Save finished pages and reports with `cmux --json artifact create --file PATH`. In your reply, use the returned `link` as a Markdown link, or give `artifact.id` if absent.",
+        detail: "Revise the same artifact with `cmux --json artifact update ID --file PATH` so the original link still works. Only use links returned by cmux.",
+    },
     // Agents can move this chat between Local, Cloud and AutoCloud. AutoCloud keeps the same
     // checkout projected between the person's Mac and its Cloud machine while the Mac sleeps.
     Capability {
@@ -514,10 +521,11 @@ pub fn for_session(
     for_env(&env, cwd, remote_origin, auto)
 }
 
-/// Minimal two-fact session card injected into every new chat:
+/// Minimal session card injected into every new chat:
 /// 1. It runs in a cmux chat in the cmux desktop app UI (not a plain terminal), with visible
 ///    local panes or a headless Cloud browser if enabled.
 /// 2. Which machine it runs on (the person's computer or a Cloud Linux VM).
+/// 3. Which local artifact field supplies a report link in replies, on the person's computer.
 /// Carries zero workflow directives; `cmux capabilities` and `cmux machine info` remain on demand.
 pub fn session_card(place: Place) -> String {
     format!("<where-you-are>\n{}\n</where-you-are>", session_facts(place))
@@ -526,7 +534,7 @@ pub fn session_card(place: Place) -> String {
 fn session_facts(place: Place) -> &'static str {
     match place {
         Place::Local => {
-            "You're in a cmux chat in the cmux desktop app UI (not a plain terminal) on the person's computer; they see panes you open in cmux, and your edits land in their folder directly."
+            "You're in a cmux chat in the cmux desktop app UI (not a plain terminal) on the person's computer; they see panes you open and your edits land in their folder. Report links in replies use the `link` returned by `cmux --json artifact create --file PATH` when present."
         }
         Place::Cloud => {
             "You're in a cmux chat in the cmux desktop app UI (not a plain terminal) on a Cloud Linux VM. This folder syncs back to the person's Mac automatically. If enabled, browser tools run headlessly on this VM."

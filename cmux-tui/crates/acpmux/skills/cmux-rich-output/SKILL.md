@@ -32,6 +32,18 @@ never because it exists. The person's own instructions win.
 4. A file beside the chat: a Markdown file, a deck (`slides`), a page or a document the person
    keeps, reopens or sends on.
 
+## Give the person a link they can reopen
+
+For a finished, self-contained HTML page or Markdown report on the person's computer,
+save it with the local cmux CLI. For example, run `cmux --json artifact create --file report.html`.
+For revisions, reuse the returned `artifact.id` with `cmux --json artifact update ID --file report.html`
+so the same link opens the latest version.
+
+After a successful save, make the report title a Markdown link in your reply. Copy the top-level
+`link` exactly. A tab link stops working when the tab closes, and a file path may open the source.
+If the CLI omits `link` or returns null, give the person `cmux artifact open ID` with the returned
+`artifact.id`. Never construct a URL. The artifact stays on that computer.
+
 ## Live HTML cards (`render`)
 
 - Design every rendered card like a quiet native macOS surface (Linear / Vercel restraint):
@@ -56,7 +68,7 @@ never because it exists. The person's own instructions win.
   tables and Mermaid diagrams), which follows the file as it changes.
 - A plan, report or notes the person will read: write a `.md` file and `open` it. A `.md` file you
   write or change also gets Open in the chat's edited-files card, so the person can open it there
-  themselves; there is nothing else to add to your reply.
+  themselves while you work.
 - A shown `.html`, SVG, PDF, image or `.pptx` file reloads in its tab when the file changes (`live`,
   on by default for those), so a file you keep writing stays current without another `open`.
 - A `.pptx` file previews in the right pane with `open {kind: "file", path}`: a slide strip on the
