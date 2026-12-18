@@ -2,7 +2,7 @@ import AppKit
 public import CmuxNextPages
 import CmuxNextCompat
 import CmuxNextDesign
-import CmuxNextSettings
+public import CmuxNextSettings
 import CmuxNextWakeups
 import CmuxUpdater
 public import Foundation
