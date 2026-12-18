@@ -291,13 +291,13 @@ impl Hub {
         params: Option<&Value>,
     ) -> Option<String> {
         let update = params.and_then(|p| p.get("update"))?;
-        // A subagent's update (`_meta.acpmux.subagent` or `<chat>/<child>`) is never the chat's own:
-        // its tool call does not cut the chat's reply, and its text is not the chat's.
+        // A subagent's update (`<chat>/<child>`, `_meta.acpmux.subagent`, or Antigravity's
+        // `<child_uuid>:<call_id>` tool call) is never the chat's own: its tool call does not cut
+        // the chat's reply, and its text is not the chat's.
+        let sid = params.and_then(|p| p.get("sessionId")).and_then(Value::as_str);
         if params.is_some_and(crate::subagents::is_subagents)
-            || params
-                .and_then(|p| p.get("sessionId"))
-                .and_then(Value::as_str)
-                .is_some_and(|sid| crate::subagents::is_child_session(&session.id, sid))
+            || sid.is_some_and(|sid| crate::subagents::is_child_session(&session.id, sid))
+            || crate::subagents::antigravity::is_antigravity_child_tool_call(update, sid)
         {
             return None;
         }

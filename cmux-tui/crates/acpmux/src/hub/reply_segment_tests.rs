@@ -236,3 +236,73 @@ fn a_subagents_tool_call_between_chunks_keeps_the_reply_in_one_segment() {
     );
     assert_ne!(chunk(&hub, &session, None, "Done."), first);
 }
+
+/// An Antigravity subagent's tool call (`<child_uuid>:call_...` sent under the parent's own
+/// `sessionId`) interleaving between two streamed reply chunks must keep the reply in one segment.
+/// Leo's Antigravity chat, 2026-12-18: `"That'"` | child `run_command` | `"s the exact other
+/// half"` and `"if it"` | child calls | `"'s a distinct..."` split mid-word ("after apostrophe,
+/// your thing went on a new line!").
+#[test]
+fn antigravity_child_tool_call_between_chunks_keeps_the_reply_in_one_segment() {
+    let (hub, session) = chat();
+    set_turn(&session, Some("turn-agy"));
+    let parent_cid = "586e9d91-88f0-4135-ab86-a7feebca23ae";
+    let child_cid = "2fe8ba07-3231-4de5-a599-7383fcb5310c";
+
+    for (before, after) in [
+        ("That'", "s the exact other half of the same bug."),
+        ("...and open a fix PR if it", "'s a distinct block-splitting bug."),
+    ] {
+        let first = chunk(&hub, &session, Some("step-4560"), before);
+        let child_call = hub.before_agent_update(
+            &session,
+            Some(&json!({
+                "sessionId": parent_cid,
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": format!("{child_cid}:call_12944315322901813451"),
+                    "name": "run_command",
+                    "kind": "execute",
+                    "status": "pending",
+                    "title": "rg -n foo"
+                }
+            })),
+        );
+        assert_eq!(child_call, None, "Antigravity child tool call must not cut parent segment");
+        let child_done = hub.before_agent_update(
+            &session,
+            Some(&json!({
+                "sessionId": parent_cid,
+                "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": format!("{child_cid}:call_12944315322901813451"),
+                    "name": "run_command",
+                    "kind": "execute",
+                    "status": "completed"
+                }
+            })),
+        );
+        assert_eq!(child_done, None);
+        assert_eq!(
+            chunk(&hub, &session, Some("step-4560"), after),
+            first,
+            "{before:?} | {after:?}: must remain one segment"
+        );
+    }
+
+    // The parent's own tool call (no child UUID prefix) still cuts the reply segment.
+    let first = chunk(&hub, &session, Some("step-4561"), "Checking now.");
+    hub.before_agent_update(
+        &session,
+        Some(&json!({
+            "sessionId": parent_cid,
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call_14947311334051094434",
+                "name": "read_file",
+                "status": "pending"
+            }
+        })),
+    );
+    assert_ne!(chunk(&hub, &session, Some("step-4562"), "Done."), first);
+}
