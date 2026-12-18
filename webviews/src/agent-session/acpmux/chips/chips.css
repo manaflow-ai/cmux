@@ -315,9 +315,12 @@
 .cv-media__frame video::-webkit-media-controls-panel,
 .cv-media__frame video::-webkit-media-controls-play-button,
 .cv-media__frame video::-webkit-media-controls-timeline,
-.cv-media__frame video::-webkit-media-controls-mute-button,
-.cv-media__frame video::-webkit-media-controls-fullscreen-button {
+.cv-media__frame video::-webkit-media-controls-mute-button {
   cursor: default;
+}
+/* Chat videos expand into cmux's click-outside lightbox, never browser-native opaque-black fullscreen. */
+.cv-media__frame video::-webkit-media-controls-fullscreen-button {
+  display: none;
 }
 /* Open in tab and Expand: glass buttons in the top corner, shown while the pointer is on it. Each
  * takes a 28 px square click with its 24 px glass drawn inside, 8 px from the other; the row's own
@@ -398,6 +401,8 @@
 .cv-media-stage video {
   max-width: 100%;
   max-height: 100%;
+  border-radius: var(--cv-media-radius, 8px);
+  box-shadow: var(--elevation-2);
 }
 /* A video whose size the host already read (VideoViewer `size`): its final box from the first frame,
  * the size it would take once its metadata loads (its own size, shrunk to fit the stage), instead of
@@ -637,10 +642,16 @@ button.cv-thumb:focus-visible {
   align-items: center;
   gap: var(--ds-space-2);
   max-width: min(100%, 960px);
-  flex: 1;
+  flex: 0 1 auto;
   justify-content: center;
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border-radius: calc(var(--ds-radius-control) + var(--ds-space-1));
+  box-shadow: var(--elevation-2);
   font-size: var(--text-detail);
   color: var(--agent-text, var(--cv-text));
+}
+.cv-compare__controls .cv-playback {
+  flex: 1;
 }
 .cv-playback__group {
   min-inline-size: 0;

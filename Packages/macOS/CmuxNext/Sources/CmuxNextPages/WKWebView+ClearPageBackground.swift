@@ -8,4 +8,22 @@ extension WKWebView {
         CheckedKVC.set("drawsBackground", to: false, on: self)
         underPageBackgroundColor = .clear
     }
+
+    /// Re-applies clear backing and requests a redraw after element fullscreen ends, so WebKit
+    /// never leaves a transparent page stuck opaque black until a scroll forces a repaint.
+    func restoreClearPageBackgroundAfterFullscreen() {
+        clearPageBackground()
+        layer?.backgroundColor = nil
+        needsDisplay = true
+        layer?.setNeedsDisplay()
+    }
+
+    /// Watches `fullscreenState` and restores clear backing whenever element fullscreen exits.
+    func observeFullscreenExitToKeepClearBackground() -> NSKeyValueObservation {
+        observe(\.fullscreenState, options: [.old, .new]) { @Sendable [weak self] _, change in
+            guard change.newValue == .notInFullscreen,
+                  let previous = change.oldValue, previous != .notInFullscreen else { return }
+            MainDelivery().run { self?.restoreClearPageBackgroundAfterFullscreen() }
+        }
+    }
 }

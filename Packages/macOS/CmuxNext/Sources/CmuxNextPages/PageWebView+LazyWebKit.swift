@@ -16,7 +16,7 @@ extension PageWebView {
         if let existing = _webView { return existing }
         let blueprint = webKitBlueprint
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = blueprint?.overlayProcess?.dataStore ?? .nonPersistent()
+        configuration.websiteDataStore = blueprint?.overlayProcess?.dataStore ?? .nonPersistent(); configuration.preferences.isElementFullscreenEnabled = false
         configuration.processPool = PageProcessPool.forNewView
         if engineOptions.fullFrameRate { WebKitRenderRate.apply(fullRate: true, to: configuration.preferences) }
         if let root = blueprint?.root ?? Self.servedRoot(for: descriptor) {

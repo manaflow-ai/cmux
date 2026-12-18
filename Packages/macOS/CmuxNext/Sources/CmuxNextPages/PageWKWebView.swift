@@ -46,18 +46,21 @@ final class PageWKWebView: WKWebView {
             let sender = (note.object as? NSMenu).map(ObjectIdentifier.init)
             MainActor.assumeIsolated { self?.menuWillSendAction(from: sender) } // main-proof: observer on queue: .main
         }
+        fullscreenBackgroundObserver = observeFullscreenExitToKeepClearBackground()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     private var menuActionObserver: (any NSObjectProtocol)?
+    private var fullscreenBackgroundObserver: NSKeyValueObservation?
 
     // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {
             if let menuActionObserver { NotificationCenter.default.removeObserver(menuActionObserver) }
+            fullscreenBackgroundObserver?.invalidate()
         }
     }
 

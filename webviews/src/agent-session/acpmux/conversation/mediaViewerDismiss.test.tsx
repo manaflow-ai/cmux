@@ -198,3 +198,34 @@ test("the image viewer keeps closing on a click beside the image, not on the ima
   escape(document);
   expect(closed).toBe(2);
 });
+
+test("a click in the controls gutter beside the playback pill closes the video lightbox, not a playback button", () => {
+  let closed = 0;
+  const document = render(
+    <VideoViewer src="clip.mp4" name="clip.mp4" autoPlay onError={() => {}} onClose={() => closed++} />,
+  );
+  const playbackButton = document.querySelector(".acpmux-image-viewer .cv-playback__button");
+  if (!playbackButton) throw new Error("the video lightbox has no playback button");
+  click(playbackButton);
+  expect(closed).toBe(0);
+  const controls = document.querySelector(".acpmux-image-viewer .cv-media-viewer__controls");
+  if (!controls) throw new Error("the video lightbox has no controls row");
+  click(controls);
+  expect(closed).toBe(1);
+});
+
+test("video lightbox uses the translucent lightbox scrim and disables native fullscreen controls", () => {
+  const document = render(
+    <VideoViewer src="clip.mp4" name="clip.mp4" autoPlay onError={() => {}} onClose={() => {}} />,
+  );
+  const viewer = document.querySelector(".acpmux-image-viewer");
+  const backdrop = document.querySelector(".acpmux-image-viewer-backdrop");
+  const bar = document.querySelector(".acpmux-image-viewer-bar");
+  expect(viewer?.classList.contains("acpmux-video-lightbox")).toBe(true);
+  expect(viewer?.classList.contains("ui-glass")).toBe(false);
+  expect(backdrop?.classList.contains("acpmux-image-lightbox-backdrop")).toBe(true);
+  expect(bar?.classList.contains("ui-glass")).toBe(true);
+  const el = video(document);
+  expect(el.getAttribute("controlslist")).toBe("nofullscreen");
+  expect(el.hasAttribute("disablepictureinpicture")).toBe(true);
+});

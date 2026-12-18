@@ -67,7 +67,7 @@ export function PlaybackBar({ videos, transport = false }: { videos: () => HTMLV
     for (const video of videos()) video.playbackRate = value;
   };
   return (
-    <div className="cv-playback" role="toolbar" aria-label={t("media.player")}>
+    <div className="cv-playback ui-glass" data-glass-level="popover" role="toolbar" aria-label={t("media.player")}>
       {transport && (
         <>
           <button
@@ -195,7 +195,9 @@ export function CompareViewer({ items, onClose }: { items: [CompareItem, Compare
   const t = useT();
   const close = useRef<HTMLButtonElement>(null);
   const below = belowTabRowStyle(useTabRow());
+  const bodyScrim = useScrimClose(onClose);
   const scrim = useScrimClose(onClose);
+  const controlsScrim = useScrimClose(onClose);
   const [sources, setSources] = useState<Array<string | null | undefined>>([undefined, undefined]);
   const [layout, setLayout] = useState<"row" | "stack">("row");
   // The two clips' elements, as state: the bar and the follow effect re-read them when one mounts.
@@ -231,14 +233,15 @@ export function CompareViewer({ items, onClose }: { items: [CompareItem, Compare
         if (!open) onClose();
       }}
       label={title}
-      className="acpmux-image-viewer cv-compare"
-      backdropClassName="acpmux-image-viewer-backdrop"
+      className="acpmux-image-viewer acpmux-video-lightbox cv-compare"
+      backdropClassName="acpmux-image-viewer-backdrop acpmux-image-lightbox-backdrop"
       style={below}
       initialFocus={close}
       onKeyDown={(event) => onPlaybackKeyDown(event, videos)}
     >
-      <div className="acpmux-image-viewer-body">
-        <div className="acpmux-image-viewer-bar">
+      {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
+      <div className="acpmux-image-viewer-body" {...bodyScrim.props}>
+        <div className="acpmux-image-viewer-bar ui-glass" data-glass-level="popover">
           <span className="acpmux-image-viewer-title">{title}</span>
           <fieldset className="cv-playback__group">
             <button
@@ -280,6 +283,8 @@ export function CompareViewer({ items, onClose }: { items: [CompareItem, Compare
                     <video
                       ref={index === 0 ? setLead : setFollower}
                       src={src}
+                      controlsList="nofullscreen"
+                      disablePictureInPicture
                       playsInline
                       preload="auto"
                       muted={index === 1}
@@ -300,7 +305,8 @@ export function CompareViewer({ items, onClose }: { items: [CompareItem, Compare
             );
           })}
         </div>
-        <div className="cv-compare__controls">
+        {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
+        <div className="cv-compare__controls" {...controlsScrim.props}>
           <PlaybackBar videos={videos} transport />
         </div>
       </div>

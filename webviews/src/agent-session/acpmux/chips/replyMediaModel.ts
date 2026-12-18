@@ -149,3 +149,42 @@ export function watchPlaybackStall(video: HTMLMediaElement, onStall: () => void,
     for (const name of goes) video.removeEventListener(name, clear);
   };
 }
+
+type WebKitFullscreenDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+};
+
+type WebKitFullscreenVideo = HTMLVideoElement & {
+  webkitDisplayingFullscreen?: boolean;
+  webkitExitFullscreen?: () => void;
+};
+
+/// Whether `video` is currently in browser-native element fullscreen (standard or WebKit).
+export function isElementInNativeFullscreen(video: HTMLVideoElement): boolean {
+  const doc = video.ownerDocument as WebKitFullscreenDocument;
+  const wk = video as WebKitFullscreenVideo;
+  return (
+    doc.fullscreenElement === video || doc.webkitFullscreenElement === video || wk.webkitDisplayingFullscreen === true
+  );
+}
+
+/// Exits browser-native element fullscreen for `video` if active, ignoring already-exited errors.
+export function exitNativeFullscreen(video: HTMLVideoElement): Promise<void> {
+  const doc = video.ownerDocument as WebKitFullscreenDocument;
+  const wk = video as WebKitFullscreenVideo;
+  if (doc.fullscreenElement === video && typeof doc.exitFullscreen === "function") {
+    return Promise.resolve(doc.exitFullscreen()).catch(() => {});
+  }
+  if (doc.webkitFullscreenElement === video && typeof doc.webkitExitFullscreen === "function") {
+    return Promise.resolve(doc.webkitExitFullscreen()).catch(() => {});
+  }
+  if (wk.webkitDisplayingFullscreen && typeof wk.webkitExitFullscreen === "function") {
+    try {
+      wk.webkitExitFullscreen();
+    } catch {
+      // Already exited or not permitted.
+    }
+  }
+  return Promise.resolve();
+}
