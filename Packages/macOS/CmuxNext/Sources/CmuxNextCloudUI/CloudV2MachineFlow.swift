@@ -112,6 +112,7 @@ extension CloudV2MachineFlow {
     }
 
     public nonisolated static func unsupportedOption(_ option: String) -> String {
+        // retry-prompt-ok: the command is rejected before any request, so the person must remove the named option.
         String(format: String(localized: "cloud.v2.create.unsupportedOption", defaultValue: "Cloud machines don't take %@. Leave it out and try again.", table: "Cloud", bundle: .localizedModule), option)
     }
 
