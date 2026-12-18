@@ -65,6 +65,27 @@ def read_paths(path: str | None) -> list[str] | None:
     return [line for line in Path(path).read_text().splitlines() if line.strip()]
 
 
+# Median worker seconds of the five guards at or above 90 s in five complete
+# Base Linux passes (50079908620, 50186872928, 50211602440). Hints only:
+# missing or renamed guards keep workflow order behind these long poles.
+LONG_GUARDS = {
+    "Validate the nightly-next fresh-home launch smoke harness": 492,
+    "Validate single-file-run scripts carry what they read": 125,
+    "Test What's New highlights and release notes": 115,
+    "Validate the cmux-tui tree owner check": 111,
+    "Validate the cmux-next tour bounds its DerivedData on each Mac": 107,
+}
+
+
+def dispatch(chosen: list[run_ci_guards.Step], jobs: int) -> list[tuple[int, run_ci_guards.Step]]:
+    """Keep original log slots. Prioritize long guards only when workers queue behind other guards."""
+    queue = list(enumerate(chosen))
+    # Two-worker replay showed no gain. Keep small pools and single-wave routes unchanged.
+    if 4 <= jobs < len(queue):
+        queue.sort(key=lambda item: -LONG_GUARDS.get(item[1].name, 0))
+    return queue
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--paths-file", default=os.environ.get("CI_PATHS_FILE") or None)
@@ -91,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
             for step, code, output, seconds in (f.result() for f in concurrent.futures.as_completed(
-                    [pool.submit(one, i, s) for i, s in enumerate(chosen)])):
+                    [pool.submit(one, i, s) for i, s in dispatch(chosen, args.jobs)])):
                 verdict = "ok" if code == 0 else f"RED (exit {code})"
                 print(f"::group::{verdict} {seconds:.0f}s {step.name}", flush=True)
                 if code != 0:

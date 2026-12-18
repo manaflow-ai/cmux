@@ -743,6 +743,7 @@ tests/test_xcode_build_timeline.py
 tests/test_zig_free_step_lockfiles.py
 tests/test_zig_package_mirror.py
 tests/test_nightly_golden.py
+tests/test_nightly_guard_order.py
 tests/test_ci_routers_ratchet.py
 tests/test_ci_scripts_no_here_strings.py
 tests/test_ci_step_key_ignore.py
