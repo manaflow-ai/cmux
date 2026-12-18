@@ -27,6 +27,7 @@ const FIELD_INSET = 16;
 /** The text row: one 24 px line per line typed, 10 above and 10 below (44 for one line), at most 4 lines. */
 const EDITOR_LINE = 24;
 const EDITOR_COLLAPSED = 44;
+const FIELD_VERTICAL_INSET = (EDITOR_COLLAPSED - EDITOR_LINE) / 2;
 const EDITOR_MAX_LINES = 4;
 /** Edit mode: the text row is 36 tall, the button row 44: 8 above the 28 px buttons, 8 under them (80 in all). */
 const EDITOR_FOOTER = 36;
@@ -676,6 +677,7 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
         bare
         key={marker.id}
         className="cv-annotation-marker"
+        data-annotation-id={marker.id}
         data-selected={selected ? "" : undefined}
         aria-label={labels.marker(marker.number)}
         style={{ left: marker.x - (origin?.x ?? 0), top: marker.y - (origin?.y ?? 0) }}
@@ -775,6 +777,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const [value, setValue] = useState(annotation.annotation ?? "");
   const [commandHeld, setCommandHeld] = useState(false);
   const [lines, setLines] = useState(1);
+  const [linePx, setLinePx] = useState(EDITOR_LINE);
   const multiline = lines > 1;
   const overflowing = lines > EDITOR_MAX_LINES;
   const field = useRef<HTMLTextAreaElement>(null);
@@ -797,10 +800,14 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   }, []);
   const filesRow = files.length > 0 || reading > 0 || note !== undefined ? EDITOR_FILES : 0;
   const footer = (mode === "edit" ? EDITOR_FOOTER : 0) + filesRow;
-  const height = EDITOR_COLLAPSED + (Math.min(lines, EDITOR_MAX_LINES) - 1) * EDITOR_LINE + footer;
+  const visibleLines = Math.min(lines, EDITOR_MAX_LINES);
+  const fieldHeight = visibleLines * linePx;
+  const bodyHeight = Math.round(fieldHeight + 2 * FIELD_VERTICAL_INSET);
+  const height = bodyHeight + footer;
   // Files picked, pasted or dropped on the editor go on this comment, never the composer's prompt.
   const attach = (list: File[]) => {
     if (!store.attach || !list.length) return;
+    frame.current?.setAttribute("data-resize-ready", "");
     setNote(undefined);
     setReading((count) => count + list.length);
     void store
@@ -856,11 +863,13 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const coversMarker = marker.x + HALF > left && marker.x - HALF < left + EDITOR_WIDTH;
   const spanTop = coversMarker ? Math.min(marker.selection.top, marker.y - HALF) : marker.selection.top;
   const spanBottom = marker.selection.bottom;
-  const oneLine = EDITOR_COLLAPSED + footer;
+  const oneLine = Math.round(linePx + 2 * FIELD_VERTICAL_INSET) + footer;
   // Anchored, its side and its nudge into the band are taken once, as it opens: a later measure (a
   // row grown above, a reply streaming in) while the words are scrolled away moves it with the words,
   // never back into the band.
-  const placedOnce = useRef<{ below: boolean; nudge: number; height: number } | undefined>(undefined);
+  const placedOnce = useRef<{ below: boolean; anchorBottom: boolean; nudge: number; height: number } | undefined>(
+    undefined,
+  );
   const settled = placedOnce.current;
   // Its own size changing (a file row, a line typed) is the one thing that re-takes the nudge: a taller
   // editor must not be left running off the band it was nudged into at its old height.
@@ -879,12 +888,21 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const nudge =
     (!resized ? settled?.nudge : undefined) ??
     Math.max(clip.top + GAP, Math.min(free, clip.bottom - GAP - height)) - free;
+  // Anchor by the stationary edge so height transitions expand away from the selection (or away from
+  // the band edge when clamped) instead of snapping `top` ahead of `height`. Keep the anchor edge
+  // stable once placed so crossing a band edge glides `top` + `height` together without teleporting.
+  const anchorBottom = settled?.anchorBottom ?? (below ? nudge < 0 : nudge <= 0);
+  const top = free + nudge;
+  const anchorY = anchorBottom ? top + height : top;
+  const nudgedOnResize = resized && settled !== undefined && nudge !== settled.nudge;
   // Kept after the draw (no write while rendering): the next render reads it.
   useLayoutEffect(() => {
+    if (nudgedOnResize && frame.current) {
+      frame.current.setAttribute("data-nudge-transition", "");
+    }
     if (!origin) placedOnce.current = undefined;
-    else if (!placedOnce.current || resized) placedOnce.current = { below, nudge, height };
+    else if (!placedOnce.current || resized) placedOnce.current = { below, anchorBottom, nudge, height };
   });
-  const top = free + nudge;
 
   const close = () => {
     store.open(undefined);
@@ -906,14 +924,22 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
     store.remove(annotation.id);
     store.closed?.();
   };
-  const shake = () => {
+
+  // Enable height transitions after initial layout so opening a multi-line annotation does not
+  // animate from 1 line, while every subsequent edit transitions smoothly.
+  useEffect(() => {
     const node = frame.current;
     if (!node) return;
-    node.removeAttribute("data-shake");
-    void node.offsetWidth;
-    node.setAttribute("data-shake", "");
-    focusField();
-  };
+    const view = doc.defaultView;
+    if (!view?.requestAnimationFrame) {
+      node.setAttribute("data-resize-ready", "");
+      return;
+    }
+    const raf = view.requestAnimationFrame(() => {
+      node.setAttribute("data-resize-ready", "");
+    });
+    return () => view.cancelAnimationFrame(raf);
+  }, [doc]);
 
   useLayoutEffect(() => {
     focusField();
@@ -937,26 +963,39 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
     if (node && !overflowing) unmarkScrolling(node);
   }, [overflowing]);
 
-  // The lines the words take at the field's width: measured wrapped at no height with overflow hidden
-  // so measuring never flashes a scrollbar or loses scroll position while typing past the 4-line cap.
+  // The lines the words take at the field's width: measured at no height with overflow hidden so
+  // measuring never flashes a scrollbar or loses scroll position while typing past the 4-line cap.
+  // Lines 1..4 size the field directly to the target line count and clear any browser pre-resize
+  // scrollTop/scrollLeft so Shift+Enter, soft-wrapped text, paste, and deletion never jump text
+  // during the height transition.
   useLayoutEffect(() => {
     const node = field.current;
     if (!node) return;
     const savedScrollTop = node.scrollTop;
-    const { whiteSpace, height: shown, overflowY } = node.style;
-    node.style.whiteSpace = "pre-wrap";
+    const computed = doc.defaultView?.getComputedStyle(node);
+    const hasSheetLine = Boolean(computed?.getPropertyValue("--cv-annotation-line").trim());
+    const computedLine = hasSheetLine ? Number.parseFloat(computed?.lineHeight ?? "") : Number.NaN;
+    const nextLinePx = Number.isFinite(computedLine) && computedLine > 0 ? computedLine : EDITOR_LINE;
+    const { overflowY } = node.style;
     node.style.overflowY = "hidden";
     node.style.height = "0px";
     const taken = node.scrollHeight;
-    node.style.whiteSpace = whiteSpace;
+    const nextLines = Math.max(1, Math.round(taken / nextLinePx));
+    const nextFieldHeight = Math.min(nextLines, EDITOR_MAX_LINES) * nextLinePx;
     node.style.overflowY = overflowY;
-    node.style.height = shown;
-    if (savedScrollTop > 0 && node.scrollTop !== savedScrollTop) node.scrollTop = savedScrollTop;
-    setLines(Math.max(1, Math.round(taken / EDITOR_LINE)));
-  }, [value]);
+    node.style.height = `${nextFieldHeight}px`;
+    if (node.scrollLeft !== 0) node.scrollLeft = 0;
+    if (nextLines <= EDITOR_MAX_LINES) {
+      if (node.scrollTop !== 0) node.scrollTop = 0;
+    } else if (savedScrollTop > 0 && node.scrollTop !== savedScrollTop) {
+      node.scrollTop = savedScrollTop;
+    }
+    setLinePx(nextLinePx);
+    setLines(nextLines);
+  }, [value, mode, attaches, doc]);
 
-  // Escape anywhere (no menu or dialog open) acts as it does in the field; a press outside keeps or
-  // drops a new annotation by where it lands, and closes an opened one.
+  // Escape anywhere (no menu or dialog open) cancels/closes cleanly; a press outside always dismisses
+  // without swallowing clicks on the composer chip (`×`), preview card (`🗑️`/`✏️`), markers, or Send.
   useEffect(() => {
     const keyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
@@ -968,24 +1007,32 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
     const pointerDown = (event: PointerEvent) => {
       const target = annotationElementOf(event.target as Node | null);
       if (!target || frame.current?.contains(target)) return;
-      // Another marker opens its own editor: an opened one just hands over, a new one with a comment
-      // typed holds (its comment lives only here).
-      const onMarker = target.closest(".cv-annotation-marker");
-      if (mode === "edit") return onMarker ? undefined : close();
-      if (valueRef.current.trim()) {
-        // The press does nothing else: no click follows it (Send would take the annotation without
-        // its unsaved comment).
-        event.preventDefault();
-        const swallow = (click: MouseEvent) => {
-          click.preventDefault();
-          click.stopPropagation();
-        };
-        doc.addEventListener("click", swallow, { capture: true, once: true });
-        doc.defaultView?.setTimeout(() => doc.removeEventListener("click", swallow, true), 600);
-        shake();
+      const markerEl = target.closest(".cv-annotation-marker");
+      if (markerEl?.getAttribute("data-annotation-id") === annotation.id) return;
+      if (mode === "edit") {
+        if (!markerEl) store.open(undefined);
         return;
       }
-      if (onMarker) return;
+      const hasText = Boolean(valueRef.current.trim());
+      const hasDraft = hasText || files.length > 0;
+      const onAnnotationControl = Boolean(target.closest(".cv-annotation-chip, .cv-annotation-list"));
+      if (onAnnotationControl) {
+        const removeAll = Boolean(target.closest(".cv-annotation-chip__remove"));
+        const deleteBtn = target.closest(".cv-annotation-list__action[data-action='delete']");
+        const deletingSelf = removeAll || deleteBtn?.getAttribute("data-annotation-id") === annotation.id;
+        if (hasText && !deletingSelf) store.setComment(annotation.id, valueRef.current);
+        store.open(undefined);
+        return;
+      }
+      if (markerEl) {
+        if (hasText) store.setComment(annotation.id, valueRef.current);
+        return;
+      }
+      if (hasDraft) {
+        if (hasText) store.setComment(annotation.id, valueRef.current);
+        store.open(undefined);
+        return;
+      }
       if (target.closest(".ui-popup") || surface.keeps(target)) store.open(undefined);
       else store.remove(annotation.id);
     };
@@ -1009,21 +1056,25 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
       className={`cv-annotation-editor ui-glass-floats${origin ? " cv-annotation-editor--anchored" : ""}`}
       data-composer-material=""
       data-mode={mode}
+      data-anchor={anchorBottom ? "bottom" : "top"}
       data-attaches={attaches ? "" : undefined}
       style={{
         left: left - (origin?.x ?? 0),
-        top: top - (origin?.y ?? 0),
+        top: anchorY - (origin?.y ?? 0),
         width: EDITOR_WIDTH,
         height,
         visibility: hidden ? "hidden" : undefined,
       }}
-      // The entrance plays once: marked done, a shake after it never plays it again.
       onAnimationEnd={(event) => {
         if (event.animationName === "cv-annotation-editor-enter") event.currentTarget.setAttribute("data-entered", "");
-        if (event.animationName === "cv-annotation-shake") event.currentTarget.removeAttribute("data-shake");
+      }}
+      onTransitionEnd={(event) => {
+        if (event.target === event.currentTarget && event.propertyName === "top") {
+          event.currentTarget.removeAttribute("data-nudge-transition");
+        }
       }}
     >
-      <div className="cv-annotation-editor__body" style={{ height: height - footer }}>
+      <div className="cv-annotation-editor__body" style={{ height: bodyHeight }}>
         {attaches ? (
           <input
             ref={chooser}
@@ -1046,12 +1097,14 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
           data-multiline={multiline ? "" : undefined}
           data-overflowing={overflowing ? "" : undefined}
           data-mode={mode}
+          style={{ height: fieldHeight }}
           {...{ [SCROLL_ONLY_THUMB_ATTRIBUTE]: "" }}
           value={value}
           rows={1}
           aria-label={labels.note}
           placeholder={labels.placeholder}
           onChange={(event) => {
+            frame.current?.setAttribute("data-resize-ready", "");
             valueRef.current = event.target.value;
             setValue(event.target.value);
           }}
