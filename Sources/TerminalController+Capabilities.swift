@@ -261,6 +261,8 @@ extension TerminalController {
             "workspace.next",
             "workspace.previous",
             "workspace.last",
+            "workspace.focus_history.back",
+            "workspace.focus_history.forward",
             "workspace.equalize_splits",
             "workspace.remote.configure",
             "workspace.ssh.open",

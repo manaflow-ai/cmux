@@ -336,6 +336,30 @@ extension TerminalController: ControlWorkspaceContext {
         return .resolved(workspaceID: after, windowID: windowId)
     }
 
+    /// Runs the main-window step of the Focus Back / Focus Forward shortcuts
+    /// (`TabManager.navigateBack()` / `navigateForward()`), so the
+    /// panes-and-tabs scope applies. The shortcut steps the Dock's own history
+    /// instead when the Dock has keyboard focus; a socket caller has no key
+    /// focus, so this always uses the window's history. With pane-scoped
+    /// history a step can stay in the current workspace; that still counts as
+    /// a move.
+    func controlNavigateFocusHistory(
+        forward: Bool,
+        routing: ControlRoutingSelectors
+    ) -> ControlWorkspaceNavigationResolution {
+        guard let tabManager = resolveTabManager(routing: routing) else {
+            return .tabManagerUnavailable
+        }
+        if let windowId = AppDelegate.shared?.windowId(for: tabManager) {
+            _ = AppDelegate.shared?.focusMainWindow(windowId: windowId)
+            setActiveTabManager(tabManager)
+        }
+        let moved = forward ? tabManager.navigateForward() : tabManager.navigateBack()
+        guard moved, let workspaceId = tabManager.selectedTabId else { return .notFound }
+        let windowId = AppDelegate.shared?.windowId(for: tabManager)
+        return .resolved(workspaceID: workspaceId, windowID: windowId)
+    }
+
     // MARK: - Equalize
 
     func controlEqualizeWorkspaceSplits(

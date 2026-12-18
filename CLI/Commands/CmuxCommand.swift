@@ -54,6 +54,8 @@ struct CmuxCommand: AsyncParsableCommand {
             NextWindowCommand.self,
             PreviousWindowCommand.self,
             LastWindowCommand.self,
+            FocusBackCommand.self,
+            FocusForwardCommand.self,
             RenameWindowCommand.self,
             ListWorkspacesCommand.self,
             NewWorkspaceCommand.self,
