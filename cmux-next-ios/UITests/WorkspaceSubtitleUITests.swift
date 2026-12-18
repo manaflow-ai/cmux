@@ -2,7 +2,7 @@ import XCTest
 
 /// The line under an open workspace's title in the tab overview's bar (`WorkspaceSubtitle`, Aziz
 /// 2026-12-18): it says which agents need the person and which work, the Mac and the tab count, and it
-/// follows the workspace live, with no navigation. The `ws-subtitle-*` demos open the cmux workspace's
+/// follows the workspace live, with no navigation; a Mac offline is said after the 10 s quiet bound. The `ws-subtitle-*` demos open the cmux workspace's
 /// grid in each state (DemoDriver+WorkspaceSubtitle).
 final class WorkspaceSubtitleUITests: XCTestCase {
     override func setUp() {
@@ -14,7 +14,7 @@ final class WorkspaceSubtitleUITests: XCTestCase {
         let app = launch("ws-subtitle-agents")
         defer { app.terminate() }
         let subtitle = app.descendants(matching: .any)["workspace.subtitle"].firstMatch
-        expect(subtitle, "label == '1 waiting · 2 working · Aziz\\'s Mac Studio · 4 tabs'", "the agents-first line")
+        expect(subtitle, "label == %@", argument: "1 waiting · 2 working · Aziz's Mac Studio · 4 tabs", "the agents-first line")
         attach(app, "agents")
     }
 
@@ -36,24 +36,27 @@ final class WorkspaceSubtitleUITests: XCTestCase {
         let app = launch("ws-subtitle-live")
         defer { app.terminate() }
         let subtitle = app.descendants(matching: .any)["workspace.subtitle"].firstMatch
-        expect(subtitle, "label == 'Aziz\\'s Mac Studio · 3 tabs'", "quiet at first")
+        expect(subtitle, "label == %@", argument: "Aziz's Mac Studio · 3 tabs", "quiet at first")
         attach(app, "live-1-quiet")
-        expect(subtitle, "label == 'Aziz\\'s Mac Studio · 4 tabs'", "a tab opened on the Mac")
+        expect(subtitle, "label == %@", argument: "Aziz's Mac Studio · 4 tabs", "a tab opened on the Mac")
         expect(subtitle, "label BEGINSWITH '1 working'", "an agent started working")
         expect(subtitle, "label BEGINSWITH '1 waiting · 1 working'", "an agent waits")
         attach(app, "live-2-waiting")
-        expect(subtitle, "label BEGINSWITH 'Aziz\\'s Mac Studio offline'", "the Mac went offline")
+        // Said once the Mac has been offline for the quiet bound (10 s).
+        expect(subtitle, "label BEGINSWITH %@", argument: "Aziz's Mac Studio offline", "the Mac went offline")
         attach(app, "live-3-offline")
-        expect(subtitle, "label == '1 waiting · 1 working · Aziz\\'s Mac Studio · 4 tabs'", "the Mac came back")
+        expect(subtitle, "label == %@", argument: "1 waiting · 1 working · Aziz's Mac Studio · 4 tabs", "the Mac came back")
     }
 
     @MainActor
-    private func launch(_ scene: String, switchValue: String? = nil) -> XCUIApplication {
+    /// Always names the style: a launch-argument switch is stored in the app's defaults, so a test
+    /// that left `plain` behind would otherwise decide the next test's line.
+    private func launch(_ scene: String, switchValue: String = "status") -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-demo", scene]
-        if let switchValue { app.launchArguments += ["-devswitch.workspace.subtitle", switchValue] }
+        app.launchArguments += ["-devswitch.workspace.subtitle", switchValue]
         app.launch()
         return app
     }
