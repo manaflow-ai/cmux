@@ -1,0 +1,84 @@
+import XCTest
+
+/// On iPhone a pushed workspace's Back and Tabs are the navigation bar's own items, and the tab strip
+/// (the title capsule) sits between them. The strip takes the page's light or dark from the color under
+/// it (`TabsKitTab.toolbarColorScheme`), so a dark terminal theme in light mode draws a dark capsule.
+/// Back and Tabs followed the system appearance instead: pale, near-opaque discs either side of the dark
+/// capsule over the same dark terminal (and dark discs beside a light capsule over a light theme in dark
+/// mode). All three must be the same glass over the same page.
+///
+/// Each case opens the terminal under one system appearance and one Mac terminal theme, then compares
+/// the glass behind Back and Tabs with the glass of the active strip chip, by the median luma of each
+/// (the symbols and the title are a minority of their pixels).
+final class TopBarGlassMatchUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = true }
+
+    @MainActor func testLightSystemDarkTerminal() throws { try check(system: .light, theme: "dark") }
+    @MainActor func testDarkSystemLightTerminal() throws { try check(system: .dark, theme: "light") }
+    @MainActor func testLightSystemLightTerminal() throws { try check(system: .light, theme: "light") }
+    @MainActor func testDarkSystemDarkTerminal() throws { try check(system: .dark, theme: "dark") }
+
+    @MainActor
+    private func check(system: XCUIDevice.Appearance, theme: String) throws {
+        let device = XCUIDevice.shared
+        let oldAppearance = device.appearance
+        defer { device.appearance = oldAppearance }
+        device.orientation = .portrait
+        device.appearance = system
+        let look = system == .dark ? "dark" : "light"
+        let name = "\(look)-system-\(theme)-terminal"
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+                                "-cmuxMobile.settings.appearance", look, "-cmuxMobile.setupComplete", "YES",
+                                "-cmux-mobile-term-no-intro", "-cmux-mobile-demo", "ws-terminal-idle",
+                                "-cmux-mobile-mock-mac-terminals", "pane", "-cmux-mobile-mock-mac-pane", "36x14",
+                                "-cmux-mobile-mock-mac-theme", theme]
+        app.launch()
+        defer { app.terminate() }
+
+        let tabs = app.navigationBars.buttons["workspace.tabs"]
+        XCTAssertTrue(tabs.wait(for: \.isHittable, toEqual: true, timeout: 30), "\(name): Tabs\n\(app.debugDescription)")
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 10), "\(name): Back")
+        let chip = app.descendants(matching: .any)["tabs.strip.chip.t-zsh"].firstMatch
+        XCTAssertTrue(chip.wait(for: \.isSelected, toEqual: true, timeout: 15), "\(name): the terminal's chip\n\(app.debugDescription)")
+        // The theme comes from the mock Mac a moment after the page shows; let the bar settle on it.
+        Thread.sleep(forTimeInterval: 2.5)
+
+        let screen = XCUIScreen.main.screenshot()
+        let pixels = RowPixels(screen.image)
+        let scale = CGFloat(pixels.width) / app.frame.width
+        func median(_ rect: CGRect) -> Double {
+            var samples: [Double] = []
+            let x0 = Int((rect.minX * scale).rounded()), x1 = Int((rect.maxX * scale).rounded())
+            let y0 = Int((rect.minY * scale).rounded()), y1 = Int((rect.maxY * scale).rounded())
+            for y in stride(from: y0, to: y1, by: 2) { for x in stride(from: x0, to: x1, by: 2) { samples.append(pixels.luma(x, y)) } }
+            samples.sort()
+            return samples.isEmpty ? 0 : samples[samples.count / 2]
+        }
+        // A 26 pt square at each button's center (inside its 44 pt circle), and the chip less its rim.
+        func center(_ frame: CGRect) -> CGRect { CGRect(x: frame.midX - 13, y: frame.midY - 13, width: 26, height: 26) }
+        let backGlass = median(center(back.frame))
+        let tabsGlass = median(center(tabs.frame))
+        let chipGlass = median(chip.frame.insetBy(dx: 6, dy: 6))
+        let reading = "back \(Int(backGlass)) tabs \(Int(tabsGlass)) chip \(Int(chipGlass)) (back \(back.frame), tabs \(tabs.frame), chip \(chip.frame))"
+        let shot = XCTAttachment(screenshot: screen)
+        shot.name = "top-bar-\(name) \(reading)"
+        shot.lifetime = .keepAlways
+        add(shot)
+        print("CMUX_TOP_BAR_GLASS \(name) \(reading)")
+
+        // The same glass over the same page: within a small luma step of the chip's.
+        XCTAssertLessThan(abs(backGlass - chipGlass), 40, "\(name): Back's glass is not the title's: \(reading)")
+        XCTAssertLessThan(abs(tabsGlass - chipGlass), 40, "\(name): Tabs' glass is not the title's: \(reading)")
+        // And all three read the page under them: dark over a dark theme, light over a light one.
+        for (label, value) in [("back", backGlass), ("tabs", tabsGlass), ("chip", chipGlass)] {
+            if theme == "dark" {
+                XCTAssertLessThan(value, 110, "\(name): \(label) is pale over a dark terminal: \(reading)")
+            } else {
+                XCTAssertGreaterThan(value, 150, "\(name): \(label) is dark over a light terminal: \(reading)")
+            }
+        }
+    }
+}
