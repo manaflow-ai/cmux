@@ -324,6 +324,7 @@ await requireBrowserLane("new-tab-to-chat-zero-blink-frames.test.ts", async () =
       const targets = [40, 120, 240, 420, 560, 615, 660, 740, 900, 1150];
       for (let i = 0; i < targets.length; i += 1) {
         const wait = targets[i]! - (performance.now() - tEnter);
+        // fixed-wait: opt-in captureDir diagnostic mode samples screenshots at fixed elapsed offsets after Enter
         if (wait > 0) await Bun.sleep(wait);
         const elapsed = Math.round(performance.now() - tEnter);
         await page.screenshot({
