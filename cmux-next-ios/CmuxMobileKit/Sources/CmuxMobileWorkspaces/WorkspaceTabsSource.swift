@@ -2015,6 +2015,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// The grid's More asked for one of the kit's own steps (New Tab, Select Tabs, Close All
     /// Tabs): `TabsView`'s `overviewRequest`, which takes it and sets it back to nil.
     public var overviewRequest: TabsKitOverviewRequest?
+    /// Where Copy Link puts its text: the system pasteboard (tests read what was copied here).
+    @ObservationIgnored var copyText: (String) -> Void = { UIPasteboard.general.string = $0 }
     /// The titles tabs had before this phone named them (Rename Tab…), by tab: what Clear Tab Name
     /// shows again until the Mac's list arrives.
     @ObservationIgnored private var titlesBeforeNaming: [String: String] = [:]

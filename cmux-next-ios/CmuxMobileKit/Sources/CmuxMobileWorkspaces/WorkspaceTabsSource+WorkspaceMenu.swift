@@ -84,7 +84,7 @@ extension WorkspaceTabsSource {
             creator.duplicate(workspace)
         case .copyLink:
             guard let link = workspace.copyLinkText else { return }
-            UIPasteboard.general.string = link
+            copyText(link)
         case .close:
             closingWorkspace = workspace
         case .newTab, .selectTabs, .closeAllTabs:

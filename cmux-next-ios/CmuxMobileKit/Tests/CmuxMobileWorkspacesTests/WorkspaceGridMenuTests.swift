@@ -7,7 +7,6 @@ import Testing
 // simulator test pass.
 #if os(iOS) && DEBUG
 import CmuxTabsKit
-import UIKit
 
 /// Aziz, 2026-12-15: "in the zoomed-out Safari tab layout, the top-right ellipsis menu should have
 /// workspace-level actions (rename, pin, move to group, close workspace, etc.) in addition to the
@@ -265,8 +264,10 @@ import UIKit
             #expect(Self.item(rig, "Copy Link") == nil)
             return
         }
+        var copied: [String] = []
+        rig.source.copyText = { copied.append($0) }
         try #require(Self.item(rig, "Copy Link")).action()
-        #expect(UIPasteboard.general.string == link)
+        #expect(copied == [link])
     }
 
     @Test func pinTogglesTheWorkspacesPinAndTheRowFollows() throws {
