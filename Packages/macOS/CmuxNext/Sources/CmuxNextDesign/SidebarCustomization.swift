@@ -8,12 +8,18 @@ public import CmuxNextDesignTokens
 /// script, its sandbox and its data stay with the daemon's app host.
 @MainActor
 public protocol SidebarCustomization: AnyObject {
+    /// Whether an active customization provides a custom hover card (false skips building `cardFacts` on sweep).
+    var hasHoverCard: Bool { get }
     /// The custom hover card for `workspace`, mounted now; nil when no app draws one.
     func hoverCard(forWorkspace id: String, card: SidebarCardFacts) -> (any SidebarCustomContent)?
     /// Each decorated row's overrides, by workspace id; rows absent keep the defaults.
     var rowDecorations: [String: SidebarRowDecoration] { get }
     /// Runs when `rowDecorations` changed.
     var onRowDecorationsChange: (() -> Void)? { get set }
+}
+
+public extension SidebarCustomization {
+    var hasHoverCard: Bool { true }
 }
 
 /// One mounted custom view (a hover card): its view, whether its first scene arrived, and why it

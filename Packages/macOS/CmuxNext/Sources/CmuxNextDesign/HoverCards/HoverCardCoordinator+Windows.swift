@@ -25,9 +25,9 @@ extension HoverCardCoordinator {
     }
 
     /// Whether `point` is between the targets of a source in the window on top there.
-    func bridges(at point: CGPoint) -> Bool {
+    func bridges(at point: CGPoint, eventWindow: NSWindow? = nil) -> Bool {
         guard appIsActive(), hoverCardsEnabled() else { return false }
-        let top = topWindowNumber(at: point)
+        let top = topWindowNumber(at: point, eventWindow: eventWindow)
         return sources.values.contains { entry in
             guard let source = entry.source, source.hoverCardWindow?.windowNumber == top else { return false }
             return source.hoverCardBridges(at: point)
@@ -36,11 +36,18 @@ extension HoverCardCoordinator {
 
     /// The window on top at a screen point, never the card. Asks the window server (a round trip) once per
     /// point and display frame (``topWindowCache``): a burst of relayouts in one frame under a still pointer
-    /// reuses the answer; the next frame asks again.
-    func topWindowNumber(at point: CGPoint) -> Int {
+    /// reuses the answer; the next frame asks again. When a live pointer move arrives directly from the
+    /// active key window (`eventWindow`) with no covering sheet or non-card child window at `point`, a
+    /// same-frame cached answer for that window is also reused across pixels so 120 Hz sweeps do not block
+    /// on `SLSConnectionSynchronizeSLSCATransaction` on every mouse move.
+    func topWindowNumber(at point: CGPoint, eventWindow: NSWindow? = nil) -> Int {
         let time = now()
-        if let cached = topWindowCache, cached.point == point, time - cached.at < Self.topWindowLifetime, time >= cached.at {
-            return cached.number
+        if let cached = topWindowCache, time - cached.at < Self.topWindowLifetime, time >= cached.at {
+            if cached.point == point { return cached.number }
+            if let eventWindow, cached.number == eventWindow.windowNumber, eventWindow.isKeyWindow,
+               eventWindow.frame.contains(point), !hasCoveringChildWindow(of: eventWindow, at: point) {
+                return cached.number
+            }
         }
         let number = (WindowPlacement.noActivate ? ownTopWindowNumber(at: point) : nil)
             ?? windowNumberAt?(point) ?? Self.topWindowNumber(at: point, excluding: cardWindowNumbers)
@@ -50,6 +57,17 @@ extension HoverCardCoordinator {
         // latency-gate-its-own-slowness-switches-off.md).
         topWindowCache = (point, now(), number)
         return number
+    }
+
+    /// Whether `window` has a visible, mouse-accepting sheet or non-card child window containing `point`.
+    private func hasCoveringChildWindow(of window: NSWindow, at point: CGPoint) -> Bool {
+        if !window.sheets.isEmpty { return true }
+        let cards = cardWindowNumbers
+        for child in window.childWindows ?? [] {
+            if cards.contains(child.windowNumber) || !child.isVisible || child.ignoresMouseEvents { continue }
+            if child.frame.contains(point) { return true }
+        }
+        return false
     }
 
     /// The front one of this app's windows under a screen point. A

@@ -171,9 +171,8 @@ public final class HoverCardCoordinator {
 
     // MARK: Events
 
-    /// The pointer moved over a source's window, to `point` (screen
-    /// coordinates, from the event) when known.
-    public func pointerMoved(to point: CGPoint? = nil) {
+    /// The pointer moved over a source's window, to `point` (screen coordinates) when known.
+    public func pointerMoved(to point: CGPoint? = nil, in eventWindow: NSWindow? = nil) {
         if let point { eventPointer = (point, pointerLocation()) }
         let now = currentPointer()
         let timing = HoverIntentTiming.current
@@ -190,7 +189,7 @@ public final class HoverCardCoordinator {
         pointerWasOnCard = onCard
         let escaped = escapeTarget(at: now)
         // A held mouse button (a press, a drag, a selection) gives no target a card, as in Chrome.
-        let hit = onCard || mouseButtonDown() ? nil : hitTest(escaping: escaped)
+        let hit = onCard || mouseButtonDown() ? nil : hitTest(escaping: escaped, eventWindow: eventWindow)
         // On the card, or between a source's targets: a card that hides on leave waits (on the
         // card it stays while the pointer rests there; Lawrence 2026-10-19: the card touches its
         // tab, and moving onto it must not dismiss it). The escape slot beside a row bridges
@@ -199,10 +198,9 @@ public final class HoverCardCoordinator {
         // the card go (Leo 2026-10-20).
         let inGap = card.map { panel?.escapeGeometry?.zone(at: now) == .gap || besideTarget(now, card: $0) } ?? false
         let bridging = hit == nil && !mouseButtonDown()
-            && (onCard || (escaped == nil && (inGap ? aiming : bridges(at: now))))
-        // A card that hides on leave holds for a pointer aiming into it only beside its row (a
-        // sidebar row's card): a tab's card below its strip still swaps at once, as in Chrome.
-        let holdsAim = machine.shownTarget?.leave.hidesAtOnce != true || panel?.escapeGeometry != nil
+            && (onCard || (escaped == nil && (inGap ? aiming : bridges(at: now, eventWindow: eventWindow))))
+        // Hold aim only for enterable cards, and never while actively sweeping across rows.
+        let holdsAim = panel?.isInSweep != true && (machine.shownTarget?.leave.hidesAtOnce != true || panel?.escapeGeometry != nil)
         send(.hit(hit?.target, moved: true, aiming: aiming && holdsAim, bridging: bridging))
     }
 
@@ -454,8 +452,8 @@ public final class HoverCardCoordinator {
             MotionTrace.measure("hoverCard.present") {
                 panel.present(body: body.view, anchor: anchor, placement: body.placement, parent: parent,
                               themeAnchor: body.themeAnchor, sliding: sliding, interactive: body.interactive,
-                              cornerRadius: body.cornerRadius, entrance: body.entrance, retarget: body.retarget,
-                              applyTheme: body.applyTheme)
+                              ignoresMouse: true, cornerRadius: body.cornerRadius, entrance: body.entrance,
+                              retarget: body.retarget, applyTheme: body.applyTheme)
             }
             // `present` lets an interactive card take the mouse; off the card it gives it back now.
             updateCardMouse()
@@ -573,17 +571,17 @@ public final class HoverCardCoordinator {
     /// The target under the pointer now, from the sources of the window on top at that point;
     /// never `escaping`, the row whose escape slot the pointer is in (the slot can lie in the
     /// sidebar's margin, where the row's own hit test still finds it).
-    private func hitTest(escaping: HoverTargetID?) -> HoverCardHit? {
-        guard let hit = hitTest(), hit.target.id != escaping else { return nil }
+    private func hitTest(escaping: HoverTargetID?, eventWindow: NSWindow? = nil) -> HoverCardHit? {
+        guard let hit = hitTest(eventWindow: eventWindow), hit.target.id != escaping else { return nil }
         return hit
     }
 
     /// The target under the pointer now, from the sources of the window
     /// on top at that point.
-    private func hitTest() -> HoverCardHit? {
+    private func hitTest(eventWindow: NSWindow? = nil) -> HoverCardHit? {
         guard appIsActive(), hoverCardsEnabled() else { return nil }
         let point = currentPointer()
-        let top = topWindowNumber(at: point)
+        let top = topWindowNumber(at: point, eventWindow: eventWindow)
         for entry in sources.values {
             guard let source = entry.source, let window = source.hoverCardWindow, window.windowNumber == top,
                   !sidebarIsHidden(over: window), let hit = source.hoverCardHit(at: point) else { continue }

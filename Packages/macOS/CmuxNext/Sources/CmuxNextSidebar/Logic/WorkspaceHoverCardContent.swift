@@ -405,13 +405,13 @@ struct WorkspaceHoverCardContent: Equatable {
 
     /// The SF Symbol a machine's header draws when it has one (its own icon, else the device kind its daemon
     /// reported; `MachineRegistry.withMachineIcons`), so the card's machine line matches the sidebar header.
-    private static func machineSymbol(_ machine: SidebarMachine) -> String? {
+    static func machineSymbol(_ machine: SidebarMachine) -> String? {
         if case .symbol(let name, _)? = machine.icon { return name }
         return nil
     }
 
     /// The title's existing kind glyph; the remote identity row uses a globe.
-    private static func hostIcon(_ machine: SidebarMachine) -> IconName {
+    static func hostIcon(_ machine: SidebarMachine) -> IconName {
         switch machine.kind {
         case .local: .machineLocal
         case .cloud: .cloud

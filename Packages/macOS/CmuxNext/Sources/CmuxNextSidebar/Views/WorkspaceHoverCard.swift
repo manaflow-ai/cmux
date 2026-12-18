@@ -60,6 +60,7 @@ final class WorkspaceHoverCardController: HoverCardSource {
     var timelineSource: SidebarTimelineSource?
     /// Every card's tab pictures (#51768): a card opened again draws its last at once.
     let thumbnails = SidebarTabThumbnails()
+    var connectionTones: [SidebarMachine.Status: HoverCardTone] = [:]
     /// How many moments a card reads: its stats count them all, its list shows `maxRows`.
     static let timelineReadLimit = 100
     /// The shown card's custom content and its workspace; released when the card hides or moves.
@@ -167,7 +168,8 @@ final class WorkspaceHoverCardController: HoverCardSource {
         let openedByRequest = detailsRequested == id && !body.isDetailsExpanded
         if openedByRequest { body.expandDetails() }
         self.body = body
-        let content = fill(body, with: workspace, ws, in: list)
+        let wantsCustom = customization?.hasHoverCard == true
+        let content = fill(body, with: workspace, ws, in: list, needsFullContent: body.isDetailsExpanded || wantsCustom)
         body.onDetailsChanged = { [weak self] in self?.detailsChanged(id) }
         body.tabList.onSelect = { [weak self, weak list] tabID in
             guard let self else { return }
@@ -191,7 +193,12 @@ final class WorkspaceHoverCardController: HoverCardSource {
         body.setResources(resources.report)
         bodyID = id
         if openedByRequest { startSampling(id) }
-        body.setCustom(customContent(for: ws, id: id, card: content.cardFacts))
+        if wantsCustom {
+            body.setCustom(customContent(for: ws, id: id, card: content.cardFacts))
+        } else {
+            releaseCustom()
+            body.setCustom(nil)
+        }
         updateTicker()
         return cardBody(body, in: list)
     }
@@ -209,27 +216,15 @@ final class WorkspaceHoverCardController: HoverCardSource {
         body.paneShape.thumbnails = thumbnails
         body.widthCap = min(WorkspaceHoverCardView.maxCardWidth, list.bounds.width + WorkspaceHoverCardView.tokens.sidebarReach)
         self.body = body
-        fill(body, with: workspace, ws, in: list)
+        fill(body, with: workspace, ws, in: list, needsFullContent: false)
         body.setResources(resources.report)
         return cardBody(body, in: list)
     }
 
-    /// Configures `body` with workspace `ws`'s card content (its facts, history and tabs), and returns that content.
     @discardableResult
     private func fill(_ body: WorkspaceHoverCardView, with workspace: SidebarWorkspace, _ ws: WorkspaceID,
-                      in list: SidebarListView) -> WorkspaceHoverCardContent {
-        let machine = list.sections.values.lazy.compactMap(\.machine).first { $0.id == workspace.machineID }
-        let options = DesignSettings.shared.workspaceHoverCard
-        let wantsTimeline = options.layout != .classic
-        let timeline = wantsTimeline ? (timelineSource?(ws, Self.timelineReadLimit) ?? []) : []
-        // The workspace on screen needs no digest: the person is looking at it.
-        let looked = ws != list.model.activeWorkspaceID ? SidebarLookedStore.shared.stamps[ws] : nil
-        let content = WorkspaceHoverCardContent.make(workspace, machine: machine, now: Date(), options: options, timeline: timeline,
-                                                     looked: looked, pullRequests: SidebarSessionTree.shared.pullRequests[ws])
-        body.configure(content)
-        body.configureTabs(title: ws.rawValue, tabs: workspace.tabs, machine: machine)
-        body.configurePaneShape(workspace.paneShape, tabs: workspace.tabs)
-        return content
+                      in list: SidebarListView, needsFullContent: Bool = true) -> WorkspaceHoverCardContent {
+        fillCard(body, with: workspace, ws, in: list, needsFullContent: needsFullContent)
     }
 
     private func cardBody(_ body: WorkspaceHoverCardView, in list: SidebarListView) -> HoverCardBody {
@@ -293,6 +288,7 @@ final class WorkspaceHoverCardController: HoverCardSource {
         body?.tabList.onClose = nil
         body?.onOpenPort = nil
         body?.onDetailsChanged = nil
+        body?.onExpandDetailsLoad = nil
         bodyID = nil
         releaseCustom()
         updateTicker()
@@ -370,7 +366,7 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
     /// and a list row open this card, so it follows the rows (Lawrence 2026-11-03: "make sure size of the pinned
     /// summary thing reflect size of ui compactness i chose"). Read at configure time, so a change applies live.
     static var tokens: SidebarHoverCardMetrics { SidebarRowTokens.current.hoverCard }
-    private static var padding: CGFloat { tokens.padding }
+    static var padding: CGFloat { tokens.padding }
     /// The card's corners, concentric around its tab rows' fill: a sidebar workspace row's radius (the rows' own)
     /// plus the gap from the card's edge to a row's fill (Lawrence 2026-11-09: "roundness needs to match roundness of
     /// the workspace row itself").
@@ -396,7 +392,7 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
     static var iconSize: CGFloat { tokens.iconSide }
     /// The name, the host and a fact's text; the age, stats, summary and error lines.
     private static var titleFont: NSFont { Typography.bodyEmphasized.withSize(tokens.titleSize) }
-    private static var bodyFont: NSFont { Typography.system(.default, size: tokens.titleSize, weight: .regular) }
+    static var bodyFont: NSFont { Typography.system(.default, size: tokens.titleSize, weight: .regular) }
     private static var captionFont: NSFont { Typography.system(.default, size: tokens.captionSize, weight: .regular) }
     /// Where every row's text starts, past the icon column: the name, the status word, the stats, each
     /// fact, each tab's title and detail line, "Show N more" and "Show details" share this one leading edge
@@ -406,7 +402,7 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
     /// and the frame-laid tab rows then put the text on one pixel.
     static var iconGap: CGFloat { HoverCardRowView.iconGap }
     /// The body font with digits of one width, for lines whose running time ticks.
-    private static var liveFont: NSFont { Typography.system(.monospacedDigit, size: tokens.titleSize, weight: .regular) }
+    static var liveFont: NSFont { Typography.system(.monospacedDigit, size: tokens.titleSize, weight: .regular) }
 
     /// When the card's running times next change their text: every second under an hour, then
     /// every minute ("1h 3m"); nil when nothing runs.
@@ -417,34 +413,34 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
         return Date().timeIntervalSince(newest) < 3600 ? .seconds(1) : .seconds(60) // hover-timing: clock refresh, not a delay
     }
 
-    private let titleLabel = ChromeLabel(labelWithString: "")
+    let titleLabel = ChromeLabel(labelWithString: "")
     /// The name, its icon, the host and the age (`sidebar.hoverCards.workspaceTitle` hides it when it repeats).
     private let titleRow = NSStackView()
     /// The workspace's tabs' titles, for ``WorkspaceHoverCardTitle/showsTitle(_:tabTitles:expanded:)``.
     private var tabTitles: [String] = []
     /// The kind icon, leading the name on the card's icon column; a Cloud or remote card has none
     /// (its machine reads once, in `hostLabel`).
-    private let kindIcon = HoverCardIconView()
+    let kindIcon = HoverCardIconView()
     /// The shown screen's splits (ask-890db939a2); hidden for a one-pane workspace.
     let paneShape = WorkspacePaneShapeView()
     /// Where a Cloud or remote workspace runs ("Cloud", the host's name), once, in the secondary ink
     /// after the name, its reachability dot beside it; local has none (Leo 2026-11-02, on a card that
     /// said Cloud four times: "the tiny cloud icon the repeated cloud cloud cloud").
     let hostLabel = ChromeLabel(labelWithString: "")
-    private let hostDot = HoverCardAccessoryView()
+    let hostDot = HoverCardAccessoryView()
     /// The workspace's status in the shared indicator, on its own row under the name with its
     /// word beside it (Leo 2026-10-13: an unlabeled mark under the name read as a smudge).
-    private let activity: StatusIndicatorView = { let view = StatusIndicatorView(); view.tracksWindowOcclusion = true; return view }()
-    private let activityLabel = ChromeLabel(labelWithString: "")
-    private let activityRow = NSStackView()
-    private let ageLabel = ChromeLabel(labelWithString: "")
-    private let factsStack = NSStackView()
+    let activity: StatusIndicatorView = { let view = StatusIndicatorView(); view.tracksWindowOcclusion = true; return view }()
+    let activityLabel = ChromeLabel(labelWithString: "")
+    let activityRow = NSStackView()
+    let ageLabel = ChromeLabel(labelWithString: "")
+    let factsStack = NSStackView()
     /// CPU and memory with the last seconds of CPU as bars (`WorkspaceHoverCardContent.resourceRow`).
-    private let resourceRow = HoverCardRowView()
+    let resourceRow = HoverCardRowView()
     /// "Prompts: 4 · Worked 12m", under the status (u3320).
-    private let statsLabel = ChromeLabel(labelWithString: "")
+    let statsLabel = ChromeLabel(labelWithString: "")
     /// The stats line's row, which puts it on the text column (hidden with it).
-    private let statsRow = NSStackView()
+    let statsRow = NSStackView()
     /// Rex-style default: tabs are the useful affordance; rich details stay behind an explicit toggle.
     let detailsToggle = WorkspaceHoverCardDisclosure()
     /// The ports the workspace's terminals serve, one button each, under the tab list with details open or not.
@@ -453,7 +449,7 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
     /// A port row was clicked: its URL and label (the controller opens it in a browser tab of the workspace).
     var onOpenPort: ((_ url: String, _ label: String) -> Void)?
     /// The summary header's line under the name: tab count, running and unread (`style.header`).
-    private let summaryLabel = ChromeLabel(labelWithString: "")
+    let summaryLabel = ChromeLabel(labelWithString: "")
     private let summaryRow = NSStackView()
     let style: WorkspaceTabHoverCardStyle
     private var detailsExpanded = false
@@ -463,7 +459,7 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
     /// The card folds now with the detail rows still laid out, fading out under its edge.
     private var holdingFold = false
     /// The detail rows are laid out: expanded, or folding from expanded (or the state a measure asks for).
-    private var showsDetails: Bool { measuringDetails ?? (detailsExpanded || holdingFold) }
+    var showsDetails: Bool { measuringDetails ?? (detailsExpanded || holdingFold) }
     /// The details state the card is laid out for: the one it is in, or the one a measure asks for (`measure(expanded:)`).
     private var expandedForLayout: Bool { measuringDetails ?? detailsExpanded }
     /// The details state a measure lays the card out for now (`measure(expanded:)`), else nil.
@@ -483,7 +479,7 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
     let timeline = WorkspaceHoverCardTimelineView()
     /// The card's widest; the full history layout widens it.
     private var widthLimit: NSLayoutConstraint?
-    private var width: CGFloat = WorkspaceHoverCardView.cardWidth
+    var width: CGFloat = WorkspaceHoverCardView.cardWidth
     /// The constraints the tokens size, and how (`applySizes`).
     private var sized: [(NSLayoutConstraint, (SidebarHoverCardMetrics) -> CGFloat)] = []
     /// The rows, and their top and bottom insets from the card's edges (`applyEdgeInsets`).
@@ -494,27 +490,34 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
     /// The user's card (`cmux.hovercard/1`) once its first scene arrives; the built-in rows hide.
     private let customSlot = NSView()
     /// Why the user's card did not render: shown under the built-in card, which stays.
-    private let customError = ChromeLabel(wrappingLabelWithString: "")
+    let customError = ChromeLabel(wrappingLabelWithString: "")
     private weak var customView: NSView?
     private var customHeight: NSLayoutConstraint?
     /// The last resource line, shown only with the built-in card.
-    private var resourceShown = false
+    var resourceShown = false
     /// The CPU of each sample since the card showed, newest last (its bars).
     private var cpuHistory: [Double] = []
     /// The report behind the newest bar, so a repeat of it adds none.
     private var lastSampled: ResourceReport?
     /// One shared row per fact (`HoverCardRowView`), reused card to card.
-    private var factViews: [HoverCardRowView] = []
+    var factViews: [HoverCardRowView] = []
     /// The built-in card's rows (hidden while the user's card shows).
     private var builtIn: [NSView] = []
     /// The shown content, for the live elapsed times (`tick`).
     private var content: WorkspaceHoverCardContent?
-    /// Hidden history is measured only when details open, never on a hover retarget.
+    /// Hidden history and detail facts are configured only when details open, never on a hover retarget.
     private var pendingTimelineAt: Date?
+    private var pendingFactsAt: Date?
+    /// True when the collapsed card deferred a non-empty timeline check so Show details stays visible.
+    var hasDeferredTimeline = false
+    /// Lazily loads the full timeline and Rust card facts the first time details expand or pre-measure.
+    var onExpandDetailsLoad: (() -> WorkspaceHoverCardContent?)?
+    /// Last applied sidebar metrics; skips redundant font/constraint re-application when unchanged.
+    private var lastAppliedTokens: SidebarHoverCardMetrics?
     /// The machine `hostLabel` names, whose color pick (`appearance.machineColors`) it draws in.
-    private var hostMachine: String?
+    var hostMachine: String?
     /// The shown status word, before its elapsed time.
-    private var activityWord: String?
+    var activityWord: String?
 
     init(tabPlacement: TabPlacement = .afterTitle, style: WorkspaceTabHoverCardStyle = .standard) {
         self.tabPlacement = tabPlacement
@@ -635,6 +638,11 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
     /// padding, the icon column and the width bounds. The card is reused from show to show, so `configure` runs it.
     private func applySizes() {
         let tokens = Self.tokens
+        if lastAppliedTokens == tokens {
+            applyEdgeInsets()
+            return
+        }
+        lastAppliedTokens = tokens
         titleLabel.font = Self.titleFont
         hostLabel.font = Self.bodyFont
         ageLabel.font = Self.captionFont
@@ -723,7 +731,7 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
         return resized
     }
 
-    func configure(_ content: WorkspaceHoverCardContent, now: Date = Date()) {
+    func configure(_ content: WorkspaceHoverCardContent, now: Date = Date(), colorTabs: Bool = true) {
         contentChanged()
         self.content = content
         let host = content.host ?? content.facts.first { $0.kind == "machine" }
@@ -736,47 +744,19 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
         applySizes()
         width = content.options.layout == .log ? Self.logCardWidth : widthCap ?? Self.maxCardWidth
         widthLimit?.constant = width
-        statsLabel.stringValue = content.stats ?? ""
-        statsRow.isHidden = content.stats == nil
         titleLabel.stringValue = content.title
         kindIcon.image = NSImage.icon(content.icon, size: Self.iconSize)
+        activityWord = Strings.activity(content.activity)
         ageLabel.stringValue = content.age ?? ""
-        ageLabel.isHidden = content.age == nil
-        activity.configure(content.activity, style: content.activityStyle)
-        let word = Strings.activity(content.activity)
-        activityWord = word
-        activityLabel.stringValue = word.map { WorkspaceHoverCardContent.withElapsed($0, since: content.activitySince, now: now) } ?? ""
-        activityRow.isHidden = word == nil
+        ageLabel.isHidden = !showsDetails || content.age == nil
         // The width the title wraps at (the panel sizes the card in one
         // pass): the row less its icon and the age.
-        let age = ageLabel.isHidden ? 0 : ageLabel.intrinsicContentSize.width + Self.iconGap
-        let icon = kindIcon.isHidden ? 0 : Self.iconSize + Self.iconGap
-        let hostWidth = hostLabel.isHidden ? 0 : hostLabel.intrinsicContentSize.width + Self.iconGap
-        let dot = hostDot.isHidden ? 0 : hostDot.intrinsicContentSize.width + Self.iconGap
-        titleLabel.preferredMaxLayoutWidth = width - 2 * Self.padding - icon - age - hostWidth - dot
-        while factViews.count < content.facts.count { addFactRow() }
-        let wrap = width - 2 * Self.padding - Self.textInset
-        for (index, row) in factViews.enumerated() {
-            let fact = index < content.facts.count ? content.facts[index] : nil
-            row.isHidden = fact == nil || fact?.kind == "machine"
-            guard let fact else { continue }
-            var shown = fact.row
-            shown.text = WorkspaceHoverCardContent.withElapsed(fact.text, since: fact.since, now: now)
-            row.configure(shown, image: Self.ownImage(fact) ?? NSImage.icon(fact.icon, size: Self.iconSize),
-                          font: fact.since == nil ? Self.bodyFont : Self.liveFont, wrapWidth: wrap,
-                          truncation: Self.truncation(fact))
-        }
-        // The preview (the last reply or the pull request's state) sits a step apart from the
-        // metadata above it, like the stack's own gap.
-        for (index, row) in factViews.enumerated() {
-            let next = index + 1 < content.facts.count ? content.facts[index + 1] : nil
-            factsStack.setCustomSpacing(next?.isPreview == true ? Metrics.space3 : NSStackView.useDefaultSpacing, after: row)
-        }
-        factsStack.isHidden = !content.facts.contains { $0.kind != "machine" }
+        updateTitleWrapWidth()
         configurePorts(content.ports)
+        pendingFactsAt = now
         pendingTimelineAt = now
-        applyColors()
         updateDetailsVisibility()
+        applyColors(includeTabs: colorTabs)
     }
 
     /// A press of Show details or Hide details runs at the start of the card window's next frame, as Android runs input
@@ -837,6 +817,8 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
 
     func resetDetails() {
         pendingDetailsPresses = 0
+        onExpandDetailsLoad = nil
+        hasDeferredTimeline = false
         detailsExpanded = false
         foldPending = false
         holdingFold = false
@@ -929,12 +911,28 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
     }
 
     private func updateDetailsVisibility() {
+        if expandedForLayout, let load = onExpandDetailsLoad {
+            onExpandDetailsLoad = nil
+            if let full = load() {
+                self.content = full
+                hasDeferredTimeline = false
+                activityWord = Strings.activity(full.activity)
+                let now = Date()
+                pendingFactsAt = now
+                pendingTimelineAt = now
+            }
+        }
+        if expandedForLayout, let now = pendingFactsAt, let content {
+            pendingFactsAt = nil
+            configureDetailRows(content, now: now)
+        }
         if expandedForLayout, let now = pendingTimelineAt, let content {
             pendingTimelineAt = nil
             if !content.timeline.isEmpty {
                 let log = content.options.layout == .log
                 timeline.configure(content.timeline, width: width - 2 * Self.padding,
                                    maxHeight: log ? Self.logMaxHeight : Self.timelineMaxHeight, textLines: log ? 3 : 2, now: now)
+                timeline.applyColors()
             }
         }
         detailsToggle.title = expandedForLayout ? Strings.hideDetails : Strings.showDetails
@@ -957,10 +955,13 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
             resourceRow.isHidden = !resourceShown
             customError.isHidden = customError.stringValue.isEmpty
         }
+        let wasAgeHidden = ageLabel.isHidden
         ageLabel.isHidden = !showsDetails || content?.age == nil
+        if ageLabel.isHidden != wasAgeHidden { updateTitleWrapWidth() }
         updateTitleVisibility()
         let hasBuiltInDetails = activityWord != nil || content?.age != nil || content?.stats != nil
-            || content?.facts.contains(where: { $0.kind != "machine" }) == true || content?.timeline.isEmpty == false || resourceShown
+            || content?.facts.contains(where: { $0.kind != "machine" }) == true || content?.timeline.isEmpty == false
+            || hasDeferredTimeline || resourceShown
         detailsToggle.isHidden = !hasBuiltInDetails && customView == nil && customError.stringValue.isEmpty
         applyEdgeInsets()
     }
@@ -978,8 +979,15 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
 
     /// Shows the user's card when it rendered, else the built-in card with the error (if any).
     func setCustom(_ content: (any SidebarCustomContent)?) {
-        contentChanged()
         let ready = content.map { $0.isReady && $0.errorText == nil } ?? false
+        let error = content?.errorText
+        // Fast path: no custom card was shown and none is ready or errored (the common case on hover).
+        // Avoids re-running `configure(content)`, `updateDetailsVisibility()`, and `applyColors()` a second time.
+        if !ready, customView == nil, customSlot.isHidden, error == nil, customError.isHidden, customError.stringValue.isEmpty {
+            return
+        }
+        contentChanged()
+        let wasShowingCustom = customView != nil
         if let content, ready, customView !== content.view {
             customView?.removeFromSuperview()
             let view = content.view
@@ -1006,12 +1014,11 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
         }
         customSlot.isHidden = !ready
         for view in builtIn { view.isHidden = ready ? true : view.isHidden }
-        if !ready {
+        if !ready, wasShowingCustom {
             builtIn.first?.isHidden = false
             if let content = self.content { configure(content) }
         }
         resourceRow.isHidden = ready || !resourceShown
-        let error = content?.errorText
         customError.stringValue = error.map(Strings.customCardError) ?? ""
         customError.isHidden = error == nil || ready
         updateDetailsVisibility()
@@ -1019,6 +1026,7 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
     }
 
     func setResources(_ report: ResourceReport?) {
+        if report == nil, !resourceShown, lastSampled == nil { return }
         contentChanged()
         // A redraw hands the same report again; only a new sample adds a bar.
         if let report, report != lastSampled, let cpu = report.total.cpu {
@@ -1059,7 +1067,7 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
         portsStack.isHidden = ports.isEmpty
     }
 
-    private func addFactRow() {
+    func addFactRow() {
         let row = HoverCardRowView()
         // The card takes its width from its content (cx-k9mc).
         row.textLabel.setContentCompressionResistancePriority(.keepsTextWidth, for: .horizontal)
@@ -1116,53 +1124,6 @@ extension WorkspaceHoverCardView: HoverCardSizeReporting {
             if expanded != detailsExpanded, detailsToggle.isHidden { continue }
             sizeCache[expanded] = measure(expanded: expanded)
         }
-    }
-}
-
-extension WorkspaceHoverCardView {
-    /// Recolors the labels in the card's theme scope; the panel runs it on
-    /// adopt and on every change of that scope.
-    func applyColors() {
-        tabList.applyColors()
-        detailsToggle.applyColors()
-        paneShape.applyColors()
-        performWithTheme {
-            // The frosted material (Lawrence msg 19245: glass over a busy terminal was hard to read): a veil of
-            // the theme's window background over the glass, below the overlay rule's solid alpha.
-            wantsLayer = true
-            layer?.cornerRadius = Self.cardCornerRadius
-            layer?.cornerCurve = .continuous
-            // 0.55: as dense as the overlay rule allows a body's tint (under 0.6).
-            layer?.backgroundColor = style.material == .frosted ? Palette.windowBackground.withAlphaComponent(0.55).cgColor : nil
-            summaryLabel.textColor = Palette.textSecondary
-            titleLabel.textColor = Palette.textPrimary
-            ageLabel.textColor = Palette.textSecondary
-            activityLabel.textColor = Palette.textPrimary
-            kindIcon.contentTintColor = Palette.textSecondary
-            hostLabel.textColor = hostColor
-            statsLabel.textColor = Palette.textSecondary
-            timeline.applyColors()
-            customError.textColor = Palette.textSecondary
-        }
-        detailsToggle.needsDisplay = true
-        // A clear title, muted metadata, and what was said in the primary ink (Leo 2026-10-19,
-        // Claude desktop's session card), each row in its own theme tokens; no fill of its own,
-        // the shared overlay glass shows.
-        for row in factViews { row.applyColors() }
-        for row in portViews { row.applyColors() }
-        resourceRow.applyColors()
-        hostDot.applyColors()
-    }
-
-    /// The machine's name in its color pick, else the secondary ink like the rest of the header (read in the
-    /// card's theme scope).
-    private var hostColor: NSColor { hostMachine.flatMap { MachineColor(name: $0).pickedCardTextColor } ?? Palette.textSecondary }
-
-    /// A machine color picked while the card shows reaches the header only through this hook (a store
-    /// repaint carries no new theme).
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        performWithTheme { hostLabel.textColor = hostColor }
     }
 }
 

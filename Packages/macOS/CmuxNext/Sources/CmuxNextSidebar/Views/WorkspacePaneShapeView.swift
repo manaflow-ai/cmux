@@ -23,6 +23,7 @@ final class WorkspacePaneShapeView: NSView {
     var shape: SidebarPaneShape? {
         didSet {
             guard shape != oldValue else { return }
+            cancelThumbnailTasks()
             isHidden = shape == nil
             needsDisplay = true
             setAccessibilityLabel(shape.map { Self.accessibilityText($0) })
@@ -45,6 +46,10 @@ final class WorkspacePaneShapeView: NSView {
     var thumbnails = SidebarTabThumbnails()
     /// The next refresh while the card shows; one-shot, scheduled again by each refresh.
     private let refreshTimer = DemandTimer(owner: "sidebar.hover-card.pane-pictures")
+    /// Generation and in-flight refresh tasks for the current shape; bumped and cancelled on
+    /// retarget or hide so stale hover fetches never pile up or repaint a newer workspace's card.
+    private var refreshGeneration: UInt64 = 0
+    private var refreshTasks: [Task<Void, Never>] = []
 
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Self.height) }
@@ -65,13 +70,19 @@ final class WorkspacePaneShapeView: NSView {
     // MARK: Pictures
 
     /// Asks for each tile's newest picture now and keeps asking while the card shows (the card calls this on each
-    /// show). The last pictures draw meanwhile.
+    /// show). The last pictures draw meanwhile. Cancels any stale refresh tasks from a previous workspace.
     func refreshThumbnails() {
         guard let shape, thumbnails.provider != nil else { return stopRefreshing() }
+        cancelThumbnailTasks()
+        let generation = refreshGeneration
         for tab in shape.tabs {
-            Task { [weak self, thumbnails] in  // task-owner: one bounded picture request; a closed card ignores it
-                if await thumbnails.refresh(tab, maxPixelSize: Self.pictureSize) { self?.needsDisplay = true }
+            let task = Task { [weak self, thumbnails] in  // task-owner: cancelled on retarget/hide via `refreshTasks`
+                guard !Task.isCancelled else { return }
+                let updated = await thumbnails.refresh(tab, maxPixelSize: Self.pictureSize)
+                guard !Task.isCancelled, let self, self.refreshGeneration == generation else { return }
+                if updated { self.needsDisplay = true }
             }
+            refreshTasks.append(task)
         }
         // hover-timing: picture refresh cadence while the card shows, not a delay
         refreshTimer.scheduleIfIdle(after: thumbnails.refreshInterval) { @MainActor [weak self] in self?.refreshTick() }
@@ -111,7 +122,16 @@ final class WorkspacePaneShapeView: NSView {
         refreshThumbnails()
     }
 
-    private func stopRefreshing() { refreshTimer.cancel() }
+    private func cancelThumbnailTasks() {
+        refreshGeneration &+= 1
+        for task in refreshTasks { task.cancel() }
+        refreshTasks.removeAll(keepingCapacity: true)
+    }
+
+    private func stopRefreshing() {
+        cancelThumbnailTasks()
+        refreshTimer.cancel()
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
