@@ -384,10 +384,13 @@ fn codex_a_written_steer_is_not_delivered_until_acknowledged() {
     running(&mut h, "original");
     h.say("user_local", "pending correction");
     h.agents.wait_steers(1);
+    let received = h
+        .log()
+        .iter()
+        .any(|(_, line)| line.contains("pending correction"));
     assert!(
-        !h.log()
-            .iter()
-            .any(|(_, line)| line.contains("pending correction"))
+        !received,
+        "a transport write is not a steering acknowledgement"
     );
     h.agents.hold(false);
     h.settle_posts();

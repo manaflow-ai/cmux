@@ -224,18 +224,22 @@ async fn external_codex_refusal_after_stop_does_not_start_a_fallback_turn() {
         })
     };
     let running = send("external codex", false);
-    let correction = tokio::time::timeout(WAIT, async {
+    tokio::time::timeout(WAIT, async {
         loop {
             let event = events.recv().await.unwrap();
             if event.record.msg["params"]["update"]["content"]["text"] == "turn: external codex" {
                 break;
             }
         }
-        let correction = send("reject after stop", true);
+    })
+    .await
+    .unwrap();
+    let correction = send("reject after stop", true);
+    tokio::time::timeout(WAIT, async {
         loop {
             let event = events.recv().await.unwrap();
             if event.record.msg["params"]["update"]["content"]["text"] == "waiting for stop" {
-                return correction;
+                break;
             }
         }
     })

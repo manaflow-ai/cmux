@@ -53,6 +53,8 @@ impl Hub {
         // (`steer_answered_unread`).
         self.scope.spawn_until_cancelled("unread-steer", async move {
             let answer = if codex {
+                // timeout: after adoption, give the adapter the same window to confirm injection.
+                // A missing receipt cannot prove that replaying the correction would be safe.
                 let Ok(answer) = tokio::time::timeout(std::time::Duration::from_secs(15), answer).await else { return };
                 answer
             } else {

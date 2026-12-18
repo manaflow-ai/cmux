@@ -416,7 +416,6 @@ pub mod method {
     pub const SESSION_CLOSE: &str = "session/close";
     pub const SESSION_DELETE: &str = "session/delete";
     pub const SESSION_PROMPT: &str = "session/prompt";
-    pub const CODEX_STEERING: &str = "_session/steering";
     pub const SESSION_CANCEL: &str = "session/cancel";
     /// Each named session's dot glyph, a pure function of its id (`server/requests/signature.rs`):
     /// `{sessionIds}` (at most 512) to `{signatures: {<id>: Glyph}}`.

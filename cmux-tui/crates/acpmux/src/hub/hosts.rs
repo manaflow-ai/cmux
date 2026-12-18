@@ -19,6 +19,9 @@ mod hosted_spawn;
 mod journal;
 mod permission_reask;
 mod pipeline;
+mod turn_answer;
+
+use turn_answer::{logged_response, response_result, steer_answer_ends_turn, turn_answer};
 
 /// How long adoption waits for the next replayed entry of one host to be logged before it recovers
 /// from the log as it is (`REPLAY_STALL`), and the most one host's replay may hold adoption and
@@ -1496,73 +1499,6 @@ async fn pause_replayed_answer(var: &str) {
 
 /// The `session/request_permission` result for a logged outcome, shaped as
 /// `handle_permission` shapes it (`_meta` lifted out of the outcome).
-/// Whether a logged steer answer (a JSON-RPC response) ended its turn: any
-/// stop reason but Claude Code's `steered` (`steer_end.rs`).
-fn steer_answer_ends_turn(msg: &Value) -> bool {
-    msg.pointer("/result/stopReason").and_then(Value::as_str).is_some_and(|r| r != "steered")
-}
-
-fn logged_response(msg: &Value) -> tokio::sync::oneshot::Receiver<Result<Value, RpcError>> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let _ = tx.send(response_result(msg));
-    rx
-}
-
-/// The answer that settles a recovered turn: its own prompt's, the first
-/// steer answer that ends the turn (`steered` answers do not), or the end
-/// acpmux forces on turn `turn_id` (`ended`: Stop past its grace, `cancel.rs`;
-/// a stalled turn, `stalled_turn.rs`). Without that last one Stop never ended
-/// a turn an adopted host ran whose agent did not answer the cancel.
-async fn turn_answer(
-    own: tokio::sync::oneshot::Receiver<Result<Value, RpcError>>,
-    steers: Vec<tokio::sync::oneshot::Receiver<Result<Value, RpcError>>>,
-    mut ended: tokio::sync::watch::Receiver<Option<(String, Value)>>,
-    turn_id: &str,
-    slots: Vec<super::steer_end::HandoffSlot>,
-) -> Result<Value, RpcError> {
-    use futures::StreamExt;
-    let prompts = async move {
-        if !slots.is_empty() {
-            return super::steer_end::adopted_handoff_answer(slots, own, steers).await;
-        }
-        let mut ending = steers
-            .into_iter()
-            .map(|rx| async move {
-                match rx.await {
-                    Ok(Ok(v)) if v.get("stopReason").and_then(Value::as_str) != Some("steered") => {
-                        Some(Ok(v))
-                    }
-                    _ => None,
-                }
-            })
-            .collect::<futures::stream::FuturesUnordered<_>>()
-            .filter_map(std::future::ready);
-        tokio::select! {
-            r = own => r.unwrap_or_else(|_| Err(RpcError::internal("agent response channel dropped"))),
-            Some(r) = ending.next() => r,
-        }
-    };
-    // acpmux ended this turn itself: Stop past its grace, or a stalled turn.
-    // The end may have come already, before this task ran.
-    let forced = async {
-        loop {
-            if let Some((turn, answer)) = ended.borrow_and_update().clone()
-                && turn == turn_id
-            {
-                return answer;
-            }
-            if ended.changed().await.is_err() {
-                return std::future::pending().await;
-            }
-        }
-    };
-    tokio::select! {
-        biased;
-        answer = forced => Ok(answer),
-        result = prompts => result,
-    }
-}
-
 pub(super) fn permission_answer(mut outcome: Value) -> Value {
     // Who answered is audit only (`ANSWERED_BY_SLOT`), never sent to the agent.
     if let Some(o) = outcome.as_object_mut() {
@@ -1576,16 +1512,6 @@ pub(super) fn permission_answer(mut outcome: Value) -> Value {
         }
     }
     out
-}
-
-fn response_result(msg: &Value) -> Result<Value, RpcError> {
-    match msg.get("error") {
-        Some(e) if !e.is_null() => {
-            Err(serde_json::from_value(e.clone())
-                .unwrap_or_else(|_| RpcError::internal("agent error")))
-        }
-        _ => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
-    }
 }
 
 #[cfg(test)]
