@@ -1,0 +1,69 @@
+{
+  "title": "Session Info context section default expanded",
+  "fakeHarness": {
+    "id": "fake",
+    "env": {
+      "FAKE_USAGE_UPDATES": "[0.01]",
+      "FAKE_STABLE_IDS": "session-info-context"
+    }
+  },
+  "steps": [
+    {
+      "title": "Enable Session Info",
+      "cmux": [
+        "settings",
+        "set",
+        "agent.sessionInfo",
+        "true"
+      ]
+    },
+    {
+      "title": "Open an agent chat",
+      "cmux": [
+        "action",
+        "run",
+        "palette.newAgentChat",
+        "--focus"
+      ],
+      "wait": 2
+    },
+    {
+      "title": "Start fake agent harness",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "new_chat",
+          "harness": "fake"
+        }
+      },
+      "wait": 2
+    },
+    {
+      "title": "Seed context usage",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "send_prompt",
+          "text": "Reply with exactly PONG"
+        }
+      },
+      "wait": 3
+    },
+    {
+      "title": "Open Session Info on the agent pane",
+      "cmux": [
+        "action",
+        "run",
+        "agentPane.toggleSessionInfo",
+        "--target",
+        "{pane}",
+        "--focus"
+      ],
+      "wait": 3
+    },
+    {
+      "title": "Capture expanded context section",
+      "shot": "context-expanded"
+    }
+  ]
+}
