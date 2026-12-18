@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import Foundation
 
 /// cmux 2.0's onboarding (the immersive walk, ``ImmersiveOnboardingController``) at a person's first launch of 2.0,
@@ -16,6 +17,8 @@ public struct FirstLaunchOnboarding {
     /// UserDefaults: set once the walk ended this channel, finished or skipped. Unset after a quit or crash
     /// mid-walk, so the next launch shows it again.
     public static let finishedKey = "onboarding.v2.finished"
+    public static let classicUpgradeKey = "onboarding.v2.classicUpgrade"
+    public static let classicRestoredKey = "onboarding.v2.classicRestored"
 
     /// What a launch reads before it decides.
     public struct Facts: Sendable, Equatable {
@@ -34,23 +37,66 @@ public struct FirstLaunchOnboarding {
         /// VoiceOver on: the walk's WebKit pages cannot be pressed with it (manaflow-ai/cmux#37809), so the launch
         /// does not lock the screen behind it; a later launch without VoiceOver shows it.
         public var screenReader: Bool
+        public var classicUser: Bool
 
         public init(finished: Bool, shipping: Bool, steps: OnboardingWindowPresenter.LaunchSteps, noActivate: Bool = false,
-                    testWindow: Bool = false, relaunchBehind: Bool = false, secondCopy: Bool = false, screenReader: Bool = false) {
+                    testWindow: Bool = false, relaunchBehind: Bool = false, secondCopy: Bool = false, screenReader: Bool = false,
+                    classicUser: Bool = false) {
             (self.finished, self.shipping, self.steps) = (finished, shipping, steps)
             (self.noActivate, self.testWindow, self.relaunchBehind, self.secondCopy, self.screenReader) =
                 (noActivate, testWindow, relaunchBehind, secondCopy, screenReader)
+            self.classicUser = classicUser
         }
     }
 
     /// Whether this launch opens the walk.
     public static func opensAtLaunch(_ facts: Facts) -> Bool {
-        guard !facts.finished, facts.steps != .none else { return false }
+        guard !facts.finished, facts.steps != .none, !facts.classicUser else { return false }
         guard !facts.noActivate, !facts.testWindow, !facts.relaunchBehind, !facts.secondCopy, !facts.screenReader else { return false }
         return facts.shipping || facts.steps == .firstRun
     }
 
     public var isFinished: Bool { defaults.bool(forKey: Self.finishedKey) }
+
+    public var isClassicUpgrade: Bool { defaults.bool(forKey: Self.classicUpgradeKey) }
+
+    public static func isShippingChannel(_ build: BuildIdentity, isDebugBuild: Bool = false) -> Bool {
+        guard !isDebugBuild, let bundleID = build.bundleID, !build.needsBuildSpace,
+              !OtherAppContainers.isSideInstance(bundleID: bundleID), build.key == bundleID else { return false }
+        return switch build.kind {
+        case .release, .rc, .staging: build.bundleID != nil
+        case .nightly: bundleID == BuildIdentity.nightlyBundleID || BuildIdentity.stableBundleIDs.contains(bundleID)
+        case .dev, .unbundled: false
+        }
+    }
+
+    public func classicUpgrade(steps: OnboardingWindowPresenter.LaunchSteps, classicSessions: URL?) -> Bool {
+        if !isFinished, let classicSessions, Self.classicSessionExists(in: classicSessions) { recordClassicUpgrade() }
+        return isClassicUpgrade
+    }
+
+    public var classicRestorePending: Bool { isClassicUpgrade && !defaults.bool(forKey: Self.classicRestoredKey) }
+    public func recordClassicRestored() { defaults.set(true, forKey: Self.classicRestoredKey) }
+    public func recordClassicUpgrade() { defaults.set(true, forKey: Self.classicUpgradeKey); markFinished() }
+
+    public static func classicSessionExists(in directory: URL) -> Bool {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        if names.contains(where: { name in
+            guard name.hasPrefix("session-") else { return false }
+            guard name.hasSuffix(".json") else { return false }
+            let bundle = String(name.dropFirst(8).dropLast(5)).replacingOccurrences(of: "-previous", with: "")
+            return BuildIdentity.isClassicSessionBundleID(bundle)
+        }) { return true }
+        guard names.contains("session-history") else { return false }
+        let history = directory.appendingPathComponent("session-history", isDirectory: true)
+        let archives = (try? FileManager.default.contentsOfDirectory(atPath: history.path)) ?? []
+        return archives.contains { name in
+            guard name.hasPrefix("session-"), name.hasSuffix(".json") else { return false }
+            let body = name.dropFirst(8).dropLast(5)
+            guard let separator = body.firstIndex(of: "-") else { return false }
+            return BuildIdentity.isClassicSessionBundleID(String(body[..<separator]))
+        }
+    }
 
     /// The walk ended (finished or skipped): later launches go straight to the person's work.
     public func markFinished() {

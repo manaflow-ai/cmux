@@ -104,6 +104,32 @@ struct FirstLaunchOnboardingTests {
         }
     }
 
+    @Test func classicUpgradeSkipsOnboardingAndMarksRestorePending() async throws {
+        try await withTempDefaults("classic-upgrade") { defaults in
+            let onboarding = FirstLaunchOnboarding(defaults: defaults)
+            let base = FirstLaunchOnboarding.Facts(finished: false, shipping: true, steps: .standard)
+            #expect(FirstLaunchOnboarding.opensAtLaunch(base))
+            var upgrade = base
+            upgrade.classicUser = true
+            #expect(!FirstLaunchOnboarding.opensAtLaunch(upgrade))
+
+            onboarding.recordClassicUpgrade()
+            #expect(onboarding.isClassicUpgrade)
+            #expect(onboarding.isFinished)
+            #expect(onboarding.classicRestorePending)
+            onboarding.recordClassicRestored()
+            #expect(!onboarding.classicRestorePending)
+        }
+    }
+
+    @Test func classicSessionProbeRecognizesStableSave() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data().write(to: directory.appendingPathComponent("session-com.cmuxterm.app.json"))
+        #expect(FirstLaunchOnboarding.classicSessionExists(in: directory))
+    }
+
     @Test func finishingImmersiveOnboardingMarksV2DoneAndWakesWaiters() async throws {
         try await withTempDefaults("finish") { defaults in
             let services = AppServices(environment: AppEnvironment.current([:], arguments: ["cmux"]))

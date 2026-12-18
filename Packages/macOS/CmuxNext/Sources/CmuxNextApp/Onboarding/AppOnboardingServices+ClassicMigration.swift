@@ -41,11 +41,22 @@ extension AppOnboardingServices {
     /// it is said in a toast with Import Again (before, only the log knew). `firstWorkspace`: the workspace launch landed on for an
     /// empty tree: a New Tab page workspace, closed when the migration brought workspaces into its window, or Home, which stays.
     func migrateClassicAtLaunch(firstWorkspace: String?) async {
-        guard classicMigrationRunsAtLaunch else { return owner.setup.classicSettled() }
+        let onboarding = FirstLaunchOnboarding(defaults: owner.firstLaunchDefaults)
+        let unasked = classicMigrationRunsAtLaunch && (services.environment.classicUpgrade || onboarding.classicRestorePending)
+        if await runLaunchMigration(firstWorkspace: firstWorkspace, asks: !unasked), unasked { onboarding.recordClassicRestored() }
+    }
+
+    @discardableResult
+    private func runLaunchMigration(firstWorkspace: String?, asks: Bool) async -> Bool {
+        guard classicMigrationRunsAtLaunch else { owner.setup.classicSettled(); return false }
         var restoringToast: CmuxToastHandle?
         let notice: String
+        var done = false
         do {
-            let outcome = try await owner.setup.classicMigration(seam: owner.classicMigrationConfirmation, offer: { $0.setupOffer }, dialog: { self.services.daemon.logger.notice("first run: classic import asks by its dialog (card shows=\(self.owner.setup.shows, privacy: .public))"); return await self.confirmClassicImport($0, atLaunch: true) },
+            let accept: @MainActor (ClassicImportPreview) async -> ClassicImportAnswer = { _ in .accepted }
+            let seam = owner.classicMigrationConfirmation ?? (asks ? nil : accept)
+            let outcome = try await owner.setup.classicMigration(seam: seam, offer: { $0.setupOffer },
+                                                                 dialog: { await self.confirmClassicImport($0) },
                                                                  imported: { !$0.opened.isEmpty }) {
                 try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0) { [weak self] fraction in
                     guard fraction < 1, restoringToast == nil, let self else { return }
@@ -53,15 +64,18 @@ extension AppOnboardingServices {
                 }
             }
             restoringToast?.dismiss()
-            guard owner.setup.classicAnswer != .declined, let said = outcome.opened.isEmpty ? outcome.notice : owner.classicImportNotice else { return }
+            let ended = outcome.failures.isEmpty && outcome.decision?.reason != "classic_running"
+            guard owner.setup.classicAnswer != .declined, let said = outcome.opened.isEmpty ? outcome.notice : (asks ? owner.classicImportNotice : nil) else { return ended }
             notice = said
+            done = ended
         } catch {
             restoringToast?.dismiss()
             services.daemon.logger.error("classic migration failed: \(String(describing: error), privacy: .public)")
-            guard await ClassicDockSnapshot.hasSavedSession(in: owner.classicSessionsDirectory, work: services.work) else { return }
+            guard await ClassicDockSnapshot.hasSavedSession(in: owner.classicSessionsDirectory, work: services.work) else { return false }
             (notice, owner.classicImportNotice) = (ClassicImportStrings.failed, ClassicImportStrings.failed)
         }
         ClassicImportStrings.toast(notice, in: services.windows.active?.window, importAgain: [ClassicImportPreviewStrings.notImported, ClassicImportStrings.failed].contains(notice) ? { [registry = services.registry] in _ = registry.perform("workspace.importClassic") } : nil)
+        return done
     }
 
     /// One migration run. Runs never overlap: a second one waits for the first. `progress`
