@@ -1,6 +1,6 @@
 import { type ReactNode } from "react";
-import { useT } from "../i18n";
-import { Clock, GitHubMark } from "./icons";
+import { ScheduledTasksLink } from "./ScheduledTasksLink";
+import { GitHubMark } from "./icons";
 import { UrlChip } from "../chips/LinkChips";
 import { linkedText } from "../chips/linkedText";
 import { softBreakNodes } from "./softBreaksModel";
@@ -77,15 +77,6 @@ function linkedGithubText(
   });
   if (at < text.length) out.push(...linkedText(text.slice(at), `${key}-after`));
   return out;
-}
-
-function ScheduledTasksLink() {
-  const t = useT();
-  return (
-    <UrlChip href="https://chatgpt.com/scheduled" icon={<Clock size={14} className="cv-chip__icon" />}>
-      ChatGPT · {t("customizeBar.part.automations")}
-    </UrlChip>
-  );
 }
 
 // The provider sends a request for the signed-in user's list, without any task rows.
