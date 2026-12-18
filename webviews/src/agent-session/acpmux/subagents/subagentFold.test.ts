@@ -1377,3 +1377,74 @@ test("a resumed subagent drops its last run's result", () => {
   feed(fold, update, { subagents: [{ id: "r", parent: null, state: "running" }] });
   expect(fold.all().find((one) => one.id === "r")?.result).toBeUndefined();
 });
+
+test("Antigravity invoke_subagent reads Model/Workspace and send_message wakes child without hiding the message row", () => {
+  const fold = new SubagentFold();
+  const hiddenInvoke = feed(
+    fold,
+    {
+      sessionUpdate: "tool_call",
+      toolCallId: "call_agy_1",
+      name: "invoke_subagent",
+      status: "in_progress",
+      rawInput: {
+        TypeName: "self",
+        Role: "UI Auditor",
+        Model: "pro",
+        Workspace: "branch",
+        Prompt: "Audit subagent UI",
+      },
+    },
+    {
+      subagents: [
+        {
+          id: "call_agy_1",
+          parent: null,
+          kind: "self",
+          task: "UI Auditor",
+          model: "pro",
+          toolCallId: "call_agy_1",
+          state: "running",
+        },
+      ],
+    },
+  );
+  expect(hiddenInvoke).toBe(true);
+  const agent = fold.all().find((one) => one.id === "call_agy_1")!;
+  expect(agent.isolated).toBe(true);
+  expect(agent.spawnModel).toBe("pro");
+  expect(agent.model).toBe("pro");
+
+  feed(
+    fold,
+    { sessionUpdate: "subagent_state_update" },
+    { subagents: [{ id: "call_agy_1", parent: null, state: "completed", agentId: "conv-123" }] },
+  );
+  expect(fold.all().find((one) => one.id === "call_agy_1")?.state).toBe("completed");
+
+  const hiddenSend = feed(
+    fold,
+    {
+      sessionUpdate: "tool_call",
+      toolCallId: "call_send_1",
+      name: "send_message",
+      status: "in_progress",
+      rawInput: { Recipient: "conv-123", Message: "Re-check workflows" },
+    },
+    {
+      recipient: "UI Auditor",
+      subagents: [
+        {
+          id: "call_agy_1",
+          parent: null,
+          state: "running",
+          agentId: "conv-123",
+          action: "Re-check workflows",
+        },
+      ],
+    },
+  );
+  expect(hiddenSend).toBe(false);
+  expect(fold.all().find((one) => one.id === "call_agy_1")?.state).toBe("running");
+  expect(fold.all().find((one) => one.id === "call_agy_1")?.action).toBe("Re-check workflows");
+});

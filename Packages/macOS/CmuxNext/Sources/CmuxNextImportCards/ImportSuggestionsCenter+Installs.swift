@@ -16,16 +16,20 @@ extension ImportSuggestionsCenter {
     /// --json` for each) when none was read in the last ``rescanInterval``. Settings › Import's list
     /// calls it, so the launch and activation scan never starts the CLI.
     func readInstallsIfStale() {
-        guard installRead == nil, let host else { return }
+        guard installRead == nil else { return }
+        guard let host else { installsWanted = true; return }
+        installsWanted = false
         if let at = installsReadAt, now().timeIntervalSince(at) < Self.rescanInterval { return }
-        installsReadAt = now()
-        let cli = host.cli
+        let cli = host.cli, startedAt = now()
         // task-owner: ImportSuggestionsCenter.installRead (one read at a time; it ends with its last dry run)
         installRead = Task { [weak self] in
-            var found: [ImportFinding] = []
+            var found: [ImportFinding]?
             if let url = await cli() { found = await Self.readInstalls(at: url) }
             guard let self else { return }
             installRead = nil
+            // A read whose `cmux` did not resolve or run is not fresh: the next listing asks again.
+            guard let found else { return }
+            installsReadAt = startedAt
             installs = found
             icons.load(found.compactMap(\.bundleID))
         }
@@ -153,9 +157,10 @@ extension ImportSuggestionsCenter {
     }
 
     /// The other installs with something to bring or to replace, each with its dry run's counts.
-    @concurrent nonisolated static func readInstalls(at cli: URL) async -> [ImportFinding] {
+    /// nil when `cmux import --json` did not run or answer.
+    @concurrent nonisolated static func readInstalls(at cli: URL) async -> [ImportFinding]? {
         guard let list = await importCLI(cli, ["import", "--json"]).flatMap({ decodeReply(InstallList.self, $0) })
-        else { return [] }
+        else { return nil }
         var found: [ImportFinding] = []
         for install in list.installs where install.this != true {
             guard let reply = await importCLI(cli, ["import", "--from", install.key, "--json"])

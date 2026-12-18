@@ -296,6 +296,7 @@ dependencies = [
  "syntect",
  "tokio",
  "unicode-width",
+ "url",
  "uuid",
 ]
 

@@ -18,10 +18,10 @@ public struct CEFChatRendererRecycle {
     /// The environment variable that turns recycling off (`0`; anything else, or unset, leaves it on).
     public static let environmentKey = "CMUX_NEXT_CHAT_RENDERER_RECYCLE"
     /// The least growth worth rebuilding the shown chats.
-    public static let growthFloorBytes = 256 << 20
+    public static let growthFloorBytes = 128 << 20
     /// A fresh chat renderer's resident size, the most a renderer first seen at a check is assumed to have
-    /// started at (the bench's fresh renderers: 120-190 MB).
-    public static let freshBytes = 192 << 20
+    /// started at (recycles once resident reaches 256 MB).
+    public static let freshBytes = 128 << 20
     /// The least time between two recycles.
     public static let cooldown: Duration = .seconds(600)
     /// The least time before another try once a page stopped one after its captures began (each try thaws every chat).
