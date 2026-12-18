@@ -392,6 +392,7 @@ import {
 import {
   OpenBackgroundTasks,
   requestBackgroundFocus,
+  syncBackgroundFocus,
   useBackgroundFocus,
   type BackgroundTaskTarget,
 } from "./backgroundTasks/openBackgroundTasks";
@@ -832,6 +833,13 @@ import { supportsBtwGuest } from "./btwCapability";
 import { OfferDefaultsContext, offerDefaults } from "./offer/offerChoice";
 import { queueingOn, setQueueing } from "./queueing";
 import { NO_MENTIONS, StartedMentionsContext, type StartedMentions } from "./started/startedSessionCardModel";
+import {
+  buildHelperLinks,
+  descendantSessions,
+  findSessionByConversationId,
+  helperLinksKey,
+  type HelperLinkIndex,
+} from "./conversation/helperLinks";
 import { type SessionHover, SessionHoverContext } from "./started/sessionHoverCardModel";
 import { SessionHoverStore, withSessionIds } from "./started/sessionHover";
 import { pageChatStore, setPageChats } from "./chips/cmuxLinkResolve";
@@ -2038,6 +2046,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const agent = revealedSubagent(value);
     if (agent === undefined) return void revealTurnWhenShown(value);
     if (isBackgroundPane(agent)) {
+      syncBackgroundFocus();
       setOwnBackgroundPane(true);
       return;
     }
@@ -3420,6 +3429,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           canLoadNewer: snapshot.canLoadNewer,
           clockOffsetMs: snapshot.clockOffsetMs,
           turnStartedAtMs: snapshot.turnStartedAtMs,
+          turnModelHeardAtMs: snapshot.turnModelHeardAtMs,
           summary: { family: snapshot.summary?.family },
           waitingSteers: snapshot.waitingSteers,
           heldFromAt: snapshot.heldFromAt,
@@ -3444,6 +3454,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       snapshot.canLoadNewer,
       snapshot.clockOffsetMs,
       snapshot.turnStartedAtMs,
+      snapshot.turnModelHeardAtMs,
       snapshot.summary?.family,
       snapshot.waitingSteers,
       supersededReplyIds,
@@ -6705,6 +6716,26 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       open: (id: string) => showSubagent(id),
     }),
     [chatAgents, showSubagent],
+  );
+  // Child helpers/subagents and child subsessions this chat can link inline (full UUID, short
+  // prefix, or `conversation://<id>`), taking priority over bare GitHub commit SHA auto-linking.
+  const helperChildSessions = useMemo(
+    () => descendantSessions(snapshot.sessions, shownSessionId),
+    [snapshot.sessions, shownSessionId],
+  );
+  const chatHelpersKey = helperLinksKey(chatAgents, helperChildSessions, chatMark);
+  const chatHelperLinks = useMemo<HelperLinkIndex>(
+    () =>
+      buildHelperLinks({
+        agents: chatAgents,
+        childSessions: helperChildSessions,
+        openSubagent: showSubagent,
+        openSession: openOfferChat,
+        fallbackHarness: chatMark,
+        resolveListedSession: (id) => findSessionByConversationId(subsessions.store.senderEntries().values(), id),
+      }),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on helper identity/labels, not progress ticks
+    [chatHelpersKey, showSubagent, subsessions],
   );
   const freshWaiting = useMemo(
     () => (chatAgents.some(running) ? waitingSubagents(askedToolCalls, snapshot.subagentViews) : new Set<string>()),
@@ -11785,6 +11816,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                       <SubsessionNamesProvider
                                                         subsessions={subsessions}
                                                         started={subsessionNames}
+                                                        helpers={chatHelperLinks}
                                                       >
                                                         <StartedMentionsContext.Provider value={startedMentions}>
                                                           <FailedSendsContext.Provider value={failedSends}>
