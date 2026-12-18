@@ -589,22 +589,44 @@ async fn verify_path(
     probe: &Path,
 ) -> anyhow::Result<Vec<UnixStream>> {
     let mut early = Vec::new();
-    let client = tokio::net::UnixSocket::new_stream()?;
-    client.bind(probe)?;
-    // Free room for the probe in a full queue. Serve these clients normally after startup.
-    if let Ok((stream, _)) = listener.accept() {
-        early.push(stream);
-    }
-    let _probe = tokio::time::timeout(SIDE_WITHIN, client.connect(socket)).await??;
+    let deadline = tokio::time::Instant::now() + SIDE_WITHIN;
+    let mut connected = None;
+    let mut busy = None;
     for _ in 0..MAX_ACCEPTS {
         match listener.accept() {
             Ok((stream, address))
-                if address.as_pathname() == Some(probe)
+                if connected.is_some()
+                    && address.as_pathname() == Some(probe)
                     && peer_pid(&stream) == Some(std::process::id()) =>
             {
                 return Ok(early);
             }
-            Ok((stream, _)) => early.push(stream),
+            Ok((stream, _)) => {
+                early.push(stream);
+                busy = None;
+            }
+            // Drain the queue before connecting. A racing dialer can fill it again.
+            // Retry a busy probe only if this listener has since yielded another client.
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && connected.is_none() => {
+                if let Some(e) = busy {
+                    return Err(e);
+                }
+                let client = tokio::net::UnixSocket::new_stream()?;
+                client.bind(probe)?;
+                match tokio::time::timeout_at(deadline, client.connect(socket)).await? {
+                    Ok(stream) => connected = Some(stream),
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::WouldBlock | io::ErrorKind::ConnectionRefused
+                        ) =>
+                    {
+                        crate::home_fs::remove_file(probe)?;
+                        busy = Some(e.into());
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
             Err(e)
                 if matches!(
@@ -635,6 +657,9 @@ pub(super) async fn activate(
     if let Some(listener) = received {
         match usable(listener, socket) {
             Ok(old) => {
+                if !cfg!(any(target_os = "linux", target_os = "android", target_os = "macos")) {
+                    return Ok((tokio::net::UnixListener::from_std(old)?, None));
+                }
                 if let Some(stage) = crate::server::replace_daemon_unix(socket)? {
                     let early = verify_path(&old, socket, &stage.probe()).await?;
                     return Ok((stage.publish()?, Some(Backlog { early, listener: old })));

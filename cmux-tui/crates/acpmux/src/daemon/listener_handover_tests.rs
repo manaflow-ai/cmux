@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
 #[tokio::test]
 async fn fresh_dials_never_go_to_a_retained_copy_and_the_old_queue_is_served() {
     use std::os::unix::fs::PermissionsExt;
@@ -26,6 +27,37 @@ async fn fresh_dials_never_go_to_a_retained_copy_and_the_old_queue_is_served() {
     assert_eq!(&byte, b"F");
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn a_full_queue_is_served_before_the_ownership_probe() {
+    let dir = cmux_unix_socket::short_test_dir("lhf");
+    let path = dir.path().join("s.sock");
+    let socket = tokio::net::UnixSocket::new_stream().unwrap();
+    socket.bind(&path).unwrap();
+    let listener = socket.listen(1).unwrap().into_std().unwrap();
+    let mut clients = Vec::new();
+    for _ in 0..16 {
+        let client = tokio::net::UnixSocket::new_stream().unwrap();
+        match client.connect(&path).await {
+            Ok(stream) => clients.push(stream),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                break;
+            }
+            Err(e) => panic!("filling listener backlog: {e}"),
+        }
+    }
+    assert!(!clients.is_empty() && clients.len() < 16);
+    let (_new, pending) = activate(&path, None, Some(listener)).await.unwrap();
+    let mut drained = Vec::new();
+    drain(pending.unwrap(), |s| drained.push(s));
+    assert_eq!(drained.len(), clients.len());
+}
+
 #[tokio::test]
 async fn a_path_too_long_to_stage_never_loses_the_handed_listener() {
     let dir = cmux_unix_socket::short_test_dir("lhp");
@@ -43,6 +75,7 @@ async fn a_path_too_long_to_stage_never_loses_the_handed_listener() {
     listener.accept().unwrap();
 }
 
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
 #[tokio::test]
 async fn a_handed_descriptor_cannot_replace_another_live_socket() {
     use std::io::Read;
@@ -76,6 +109,7 @@ async fn a_handed_descriptor_cannot_replace_another_live_socket() {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
 #[tokio::test]
 async fn a_replaced_socket_path_is_never_overwritten_by_a_handover() {
     let dir = cmux_unix_socket::short_test_dir("lhg");
