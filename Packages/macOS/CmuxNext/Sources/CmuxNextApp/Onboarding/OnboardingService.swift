@@ -268,7 +268,7 @@ final class OnboardingService {
         if immersiveController == nil, !immersiveFinishedThisLaunch { showImmersiveOnboarding() }
         immersivePostRestoreTask?.cancel(); immersivePostRestoreTask = Task {
             await untilImmersiveOnboardingFinished(); await ImmersiveTourSettingsStore(defaults: firstLaunchDefaults).restorePending(into: services.settings)
-            await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
+            await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace); await onboarding.offerInstallImportAtLaunch()
             prior.reselect(now: windowSelections(), exists: { services.workspace(id: $0) != nil }) { window, id in if let shown = services.windows.controllers.first(where: { $0.state.id == window }) { services.windows.select(id, in: shown.state) } }
             await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
         }

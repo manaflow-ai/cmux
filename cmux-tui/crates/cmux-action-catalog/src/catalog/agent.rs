@@ -150,7 +150,7 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "palette.newCloudChat",
         group: GROUP,
-        title: t("ActionCatalog", "action.palette.newCloudChat", "New Cloud Chat"),
+        title: t("ActionCatalog", "action.palette.newCloudChat", "New Cloud Chat Tab"),
         keywords: &["agent", "chat", "new", "cloud", "vm", "remote", "machine", "sleep"],
         category: "agents",
         symbol: "cloud",

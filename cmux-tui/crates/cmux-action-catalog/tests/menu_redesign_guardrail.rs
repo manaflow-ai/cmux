@@ -46,7 +46,9 @@ fn redesigned_menus_have_no_more_dumpster_and_stay_concise() {
         ("sidebarSection", 7),
         ("terminalSelection", 8),
         ("workspaceGroup", 11),
-        ("sidebarBackground", 5),
+        // sidebarBackground: seven rows, + New Workspace Group, classic's New Empty Workspace Group (the empty
+        // sidebar's own way to make a group with no workspace in it).
+        ("sidebarBackground", 8),
         ("browserPage", 12),
     ];
 
@@ -294,6 +296,7 @@ fn sidebar_background_keeps_group_and_sort_together_then_chief_then_restore() {
         matches!(
             entries.as_slice(),
             [
+                Action("newWorkspaceGroup"),
                 Folder("group", _),
                 Folder("sort", _),
                 Separator,

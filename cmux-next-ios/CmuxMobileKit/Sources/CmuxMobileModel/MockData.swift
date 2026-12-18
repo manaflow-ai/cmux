@@ -266,6 +266,11 @@ extension AppStore {
                 WorkspaceLayout.Pane(id: 1, tabIDs: tabs.map(\.id), activeTabID: tabs[active].id, isFocused: true),
             ], root: .pane(1))])
         }
+        // CMUX_MOBILE_MOCK_STRIP_TITLE=TITLE: the workspace's name ("_" stands for a space), for the
+        // grid's top bar with a three-letter name and a sixty-character one (TabSelectBarUITests).
+        if let title = environment["CMUX_MOBILE_MOCK_STRIP_TITLE"], !title.isEmpty {
+            workspace.title = title.replacingOccurrences(of: "_", with: " ")
+        }
         return workspace
     }
 

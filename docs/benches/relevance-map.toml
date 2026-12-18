@@ -7037,6 +7037,10 @@ name = "cmux-next-ios:App"
 paths = ["cmux-next-ios/App/**"]
 
 [[unit]]
+name = "cmux-next-ios:AppIcons"
+paths = ["cmux-next-ios/AppIcons/**"]
+
+[[unit]]
 name = "cmux-next-ios:AppStoreReview"
 paths = ["cmux-next-ios/AppStoreReview/**"]
 
@@ -7051,6 +7055,10 @@ paths = ["cmux-next-ios/NotificationContent/**"]
 [[unit]]
 name = "cmux-next-ios:NotificationService"
 paths = ["cmux-next-ios/NotificationService/**"]
+
+[[unit]]
+name = "cmux-next-ios:Symbols"
+paths = ["cmux-next-ios/Symbols/**"]
 
 [[unit]]
 name = "cmux-next-ios:UITests"

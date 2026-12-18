@@ -190,23 +190,33 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var newTabZoom = NewTabZoom.plus
     /// A card tapped while the zoom headed to the grid: opened once it settles.
     @State private var queuedOpen: String?
+    /// A card opened from the grid whose live page was not mounted (any card but the active
+    /// tab's): its frozen card is what zooms, as Safari grows a tab's snapshot, and the live pages
+    /// swap once the zoom has landed (`LandingPage`).
+    @State private var landingPage = LandingPage()
     /// The active tab changed on the settled grid (its tab was closed): its
     /// grid card stands for it until the grid is left, so the live page
     /// never appears in the closed card's slot next to that card.
     @State private var activeChangedOnGrid = false
     /// The card a long press owns (lifted for its menu, or being dragged).
     @State private var pressedCard: String?
+    /// The grid is in Select Tabs (`TabOverview`).
+    @State private var selectingTabs = false
     /// On the settled grid the active card is drawn by the grid, not by the
     /// live page above it, whenever the grid must stack or animate it with
     /// the others: its tab changed, it is long-pressed, a card is being
     /// swiped (the flung card passed under the live page of its neighbour),
     /// or it is being closed (its removal fades and shrinks the card).
+    /// In Select Tabs too: the live page is drawn over the whole grid, so it
+    /// covered the open tab's mark, kept its close button there, and hid what
+    /// the grid drew near it; as a card of the grid the open tab is marked and
+    /// toggled like every other.
     private var gridDrawsActive: Bool {
         // The iPad detail can extend beneath the sidebar. Once the zoom lands,
         // use the grid's preview and selection badge for every card. A scaled
         // live chat lays out at window width and clips its leading text.
         UIDevice.current.userInterfaceIdiom == .pad || activeChangedOnGrid
-            || (pressedCard != nil && pressedCard == activeID) || !cardSwipes.raisedCards.isEmpty
+            || (pressedCard != nil && pressedCard == activeID) || !cardSwipes.raisedCards.isEmpty || selectingTabs
     }
     /// The pinch that drives the zoom (page -> grid, card -> page, or grabbing a running zoom).
     @State private var pinchSession = ZoomPinchSession()
@@ -330,6 +340,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     .transition(.opacity.animation(theme.motion.resolve(.easeInOut(duration: 0.1).delay(0.03))))
             }
 
+            // The row comes in with the landing's dissolve (`LandingPage.fade`), not in one frame under
+            // it: a chat's composer cut in on the frame its card became its page (2026-12-15). Only
+            // when the phase changed in the same update (a zoom landed); it still goes in one frame
+            // when the zoom starts, in the tap's own update, so no frame of the flight takes it down.
+            ZStack {
             if activeTab != nil, zoomState.phase == .page, !chrome.swiping || showsStrip, !chrome.editing {
                 // Above the toolbar, riding the keyboard while it is up; only on the settled page,
                 // gone when the zoom starts (#73905).
@@ -365,7 +380,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     .offset(x: livePageX(tab.id) + (livePagesOn && chrome.swiping ? chrome.swipeOffset : 0))
                     .allowsHitTesting(isActive && !(livePagesOn && chrome.swiping))
                 }
+                .transition(.asymmetric(insertion: .opacity, removal: .identity))
             }
+            }
+            .animation(.easeOut(duration: LandingPage.fade), value: zoomState.phase == .page)
 
             // Out of the hierarchy on the settled grid (invisible there, and
             // accessibility tools list hidden views too).
@@ -587,6 +605,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             }
             if opensAddress { beginEditing() }
             if zoomState.phase == .overview { activeChangedOnGrid = true }
+            landingPage.activeChanged(to: new)
             guard zoomState.phase == .overview, let new, new != staticCardID else { return }
             if let old, old == staticCardID { source.resumeLiveContent(old) }
             staticCardID = source.showStaticCard(for: new) ? new : nil
@@ -603,6 +622,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 if phase == .page {
                     zoomTabId = nil
                     queuedOpen = nil
+                    // The zoom has landed: the tab's live page takes its card's place, and the
+                    // card dissolves into it.
+                    if landingPage != LandingPage() {
+                        withAnimation(theme.motion.resolve(.easeOut(duration: LandingPage.fade))) { landingPage.landed() }
+                    }
                     // Already expanded when the zoom turned to the page
                     // (`onHeadingToPage`); this covers a pinch from the page
                     // that springs back.
@@ -621,7 +645,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // The page's toolbar comes back as the zoom turns toward the page,
             // so the page lands with the insets it keeps: expanding it after
             // landing moved the page's content under the finished zoom.
-            zoomDriver.onHeadingToPage = { chrome.expand(tap: true, theme) }
+            zoomDriver.onHeadingToPage = {
+                chrome.expand(tap: true, theme)
+                source.overviewLeavingChanged(true)
+            }
+            zoomDriver.onTurnedBackToOverview = { source.overviewLeavingChanged(false) }
+            // Reduce Motion: the screen as it was dissolves into the screen as it is.
+            zoomDriver.onReducedMotionCut = { ScreenDissolve.run(over: quickPreviews.screen) }
         }
         // Both closures hold this screen, and with it the `@State` that holds the driver: kept
         // past the screen, the driver, this screen's state (the dock's stills, its cards) and the
@@ -629,6 +659,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .onDisappear {
             zoomDriver.onSettle = nil
             zoomDriver.onHeadingToPage = nil
+            zoomDriver.onTurnedBackToOverview = nil
+            zoomDriver.onReducedMotionCut = nil
         }
         #if DEBUG
         // Screenshot harness: use the same action and menu as a toolbar tap, once the page has
@@ -705,7 +737,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // tab's title) does not re-run it (`DormantGate`).
         let hidden = zoomState.phase == .overview ? (staticCardID == activeID || gridDrawsActive ? nil : activeID) : (zoomTabId ?? activeID)
         DormantGate(dormant: !overviewVisible) {
-        TabOverview(source: source, layout: overviewLayout, shown: overviewShown, chrome: zoomDriver.chrome, swipes: cardSwipes,
+        TabOverview(source: source, selecting: $selectingTabs, layout: overviewLayout, shown: overviewShown, chrome: zoomDriver.chrome,
+                    swipes: cardSwipes,
                     // On phones the page layer normally draws the active
                     // tab's card live on the settled grid. On the
                     // page and in the zoom it is the page itself, so its
@@ -723,7 +756,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     onCloseAll: { confirmingCloseAll = CloseAllConfirmation(ids: tabs.map(\.id)) },
                     pending: newTabSlot?.showsPlaceholder(in: tabs.map(\.id)) == true ? pendingNewTab : nil,
                     onScrolling: { source.overviewScrollingChanged($0) },
-                    onQueueSelect: { queuedOpen = $0 },
+                    onQueueSelect: {
+                        // Opened when the page it leaves is on its card, not after the
+                        // zoom's settling tail (Safari opens a card tapped here at once).
+                        queuedOpen = $0
+                        zoomDriver.endOnArrival()
+                    },
                     onPressChanged: { pressedCard = $0 },
                     isVisible: overviewVisible,
                     isSettled: zoomState.phase == .overview,
@@ -806,7 +844,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let scale = span.width > 0 ? max(0.01, g.rect.width / span.width) : 1
         // The card's content anchor, moving with the zoom's scale.
         let anchor = overviewLayout.cardAnchorFraction(g.rect.width)
-        let contentOffset = anchor > 0 ? anchor * (activeID.map { source.cardContentOffset(for: $0, visibleHeight: overviewLayout.cardPageHeight) } ?? 0) : 0
+        let contentOffset = anchor > 0 ? anchor * (activeID.map { source.zoomContentOffset(for: $0, visibleHeight: overviewLayout.cardPageHeight) } ?? 0) : 0
         let close = phase == .overview ? zoomDriver.chrome.closeOpacity
             : CardChrome.zoomCloseOpacity(progress: zoomState.progress, headingToOverview: phase == .interactive || zoomState.headingToOverview)
         ZStack(alignment: .topLeading) {
@@ -814,31 +852,48 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // The active tab's page, and with the paged strip the live pages beside it
             // (`livePageTabs`), each at its own place in the row: one view per tab, kept as the
             // active tab changes, so landing on a page moves nothing in it.
-            ForEach(livePageTabs, id: \.viewID) { tab in
+            ForEach(pageLayerTabs, id: \.viewID) { tab in
                 let isActive = tab.id == activeID
+                // A card opened from the grid: its frozen card is the page until the zoom lands
+                // (`LandingPage`); the live page is not built in the flight.
+                let landing = landingPage.cardStandsIn(for: tab.id)
                 ZStack(alignment: .topLeading) {
-                    // Held still while the zoom moves (`DormantGate`): it gets
-                    // the zoom's first context (not interactive) once, instead
-                    // of re-running its body on every frame of the zoom.
-                    DormantGate(dormant: phase == .animating || phase == .interactive) {
-                        source.content(for: tab, context: contentContext(for: tab.id))
-                    }
-                    .equatable()
+                    if !landing {
+                        // Held still while the zoom moves (`DormantGate`): it gets
+                        // the zoom's first context (not interactive) once, instead
+                        // of re-running its body on every frame of the zoom.
+                        DormantGate(dormant: phase == .animating || phase == .interactive) {
+                            source.content(for: tab, context: contentContext(for: tab.id))
+                        }
+                        .equatable()
                         .offset(y: -contentOffset)
                         .modifier(StripProbeMount(id: tab.viewID))
+                        // At the landing it is whole under its card at once: the card is what fades.
+                        .transition(.identity)
+                    }
                     // Until the content is ready, and while a new tab grows from
                     // the screen's centre, its card stands in (a web view that
                     // was just created draws nothing for about 300 ms).
-                    if !source.isContentReady(tab.id) || (newTabZoomID == tab.id && phase != .page) {
-                        ScaledContent(pageSize: size) { source.card(for: tab).offset(y: -contentOffset).environment(\.tabsKitCardPageSize, size) }
+                    if landing || (!landingPage.keepsUnseen(tab.id, active: activeID)
+                                   && (!source.isContentReady(tab.id) || (newTabZoomID == tab.id && phase != .page))) {
+                        ScaledContent(pageSize: size) {
+                            source.card(for: tab).environment(\.tabsKitCardAnchored, true).offset(y: -contentOffset)
+                                .environment(\.tabsKitCardPageSize, size)
+                                .environment(\.tabsKitCardOpening, !(phase == .overview || phase == .interactive || zoomState.headingToOverview))
+                        }
                             .allowsHitTesting(false)
                             // Safari's new start page sharpens as it grows.
                             .blur(radius: newTabZoomID == tab.id && newTabZoom.blurs && phase != .page
                                   ? 8 * min(1, max(0, zoomState.progress)) : 0)
+                            // The landing dissolves it into the live page (`LandingPage.fade`);
+                            // every other way out is a cut, as before.
+                            .transition(.opacity)
                     }
                 }
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
                 .offset(x: livePageX(tab.id))
+                // The page kept until the zoom lands (`LandingPage.departing`) is not drawn.
+                .opacity(landingPage.keepsUnseen(tab.id, active: activeID) ? 0 : 1)
                 .allowsHitTesting(isActive)
                 .accessibilityHidden(!isActive)
             }
@@ -866,7 +921,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // Not on a settled page: it is invisible there (opacity 0) and
             // its `accessibilityHidden` did not keep it out of the page's
             // accessibility tree (full verify 2026-10-19 D7, T-TABS-14).
-            if zoomTabId != TabsScreenSpace.newTabMarker || phase == .overview, !settled, let id = activeID {
+            // Nor in Select Tabs: a card has the mode's mark there, and no close button.
+            if zoomTabId != TabsScreenSpace.newTabMarker || phase == .overview, !settled, !selectingTabs, let id = activeID {
                 Button {
                     if !UIAccessibility.isReduceMotionEnabled { cardSwipes.holdCountForTapClose(max(1, tabs.count)) }
                     Task { _ = await closeFromGrid(id) }
@@ -1153,6 +1209,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 }
                 return
             }
+            landingPage.open(tabId, active: activeID, reduceMotion: UIAccessibility.isReduceMotionEnabled)
             if tabId != activeID { source.activate(tabId) }
             zoomTabId = tabId
         }
@@ -1272,6 +1329,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             }
             if sample.scale >= ZoomPinchSession.engageOut {
                 // The page layer shows the active tab: make the pinched card's tab active.
+                landingPage.open(id, active: activeID, reduceMotion: false)
                 if id != activeID { source.activate(id) }
                 zoomTabId = id
                 session.startRect = zoomEndpoint()
@@ -1609,6 +1667,15 @@ struct TabsScreen<Source: TabsDataSource>: View {
             if case .tab(let tab) = entries[i] { tab } else { nil }
         }
         return live.contains { $0.id == active.id } ? live : [active] + live
+    }
+
+    /// The page layer's tabs: the live pages, and the page kept unseen while a card opened from
+    /// the grid zooms in its place (`LandingPage.departing`), so the tap's frame takes no page down.
+    private var pageLayerTabs: [TabsKitTab] {
+        let live = livePageTabs
+        guard let kept = landingPage.departing, !live.contains(where: { $0.id == kept }),
+              let tab = tabs.first(where: { $0.id == kept }) else { return live }
+        return live + [tab]
     }
 
     /// Where a live page sits in the row, from the active page (one page width per entry).
