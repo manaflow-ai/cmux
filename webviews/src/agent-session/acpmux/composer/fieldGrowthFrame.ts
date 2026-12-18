@@ -15,8 +15,9 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
   let releaseToken = 0;
   // ResizeObserver callbacks run before paint. Cross the next frame and then a task so transcript
   // work cannot execute before that frame paints. WebKit's zero-delay timers can miss several
-  // frames under load, so use a posted task there. Chromium uses the browser's prioritized task
-  // queue when available, which keeps a growth render from waiting behind unrelated work.
+  // frames under load, so use a short post-growth timer there. Chromium uses the browser's
+  // prioritized task queue when available, which keeps a growth render from waiting behind
+  // unrelated work.
   const userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent;
   const webKit = /AppleWebKit/.test(userAgent) && !/(Chrome|Chromium|CriOS|Edg)/.test(userAgent);
   const afterPaintTask = (done: () => void) => {
@@ -31,17 +32,11 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
       }
       return;
     }
-    const idle = (
-      globalThis as { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }
-    ).requestIdleCallback;
-    if (typeof idle === "function") {
-      idle(done, { timeout: 100 });
+    if (typeof setTimeout === "function") {
+      setTimeout(done, 80);
       return;
     }
-    if (typeof MessageChannel === "undefined") {
-      setTimeout(done, 0);
-      return;
-    }
+    if (typeof MessageChannel === "undefined") return;
     const channel = new MessageChannel();
     channel.port1.onmessage = () => {
       channel.port1.close();
