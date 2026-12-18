@@ -736,10 +736,10 @@ impl Hub {
     /// (so a queued prompt's row shows it before it runs), as `{mimeType, data}` (base64). Only
     /// an image the session's own log names is read.
     ///
-    /// The log is read newest first, only the records that can name an image are parsed, and the
-    /// read stops at the first that names it; an image never kept is refused without reading the
-    /// log. Reading every record from the first took 16.7 s for one image of a 701 MB chat, and
-    /// the bubble showed an empty box meanwhile (Leo, 2026-10-21).
+    /// [`NAMING_KINDS`] are all in `events-index/` (`store::kind_index::INDEXED_KINDS`), so this
+    /// reads via `scan_back_indexed` instead of scanning multi-segment raw NDJSON logs, and caches
+    /// the session's named image ids under its `log_stamp` (`PromptImageNames`) so scrolling up
+    /// past dozens of image bubbles answers in O(1) after one indexed pass.
     ///
     /// Its `mimeType` is the type its bytes are (`sniffed_type`), so it does not depend on which
     /// record the read finds: one id is one set of bytes, though two prompts may have labelled
@@ -750,38 +750,174 @@ impl Hub {
         if !valid_id(id) || !path.is_file() {
             return Err(missing());
         }
-        let filter = EventFilter::parse(Some(&json!(NAMING_KINDS)))?;
-        let skip = |dir: &[u8], kind: &[u8]| filter.surely_skips(dir, kind);
-        let mut named = None;
-        self.store
-            .scan_back(session, 0, u64::MAX, &skip, &mut |rec| {
-                if !filter.matches(&rec) {
-                    return true;
-                }
-                named = rec
-                    .msg
-                    .get("images")
-                    .and_then(Value::as_array)
-                    .and_then(|images| {
-                        images
-                            .iter()
-                            .find(|image| image.get("id").and_then(Value::as_str) == Some(id))
-                    })
-                    .cloned();
-                named.is_none()
-            })
-            .map_err(|e| RpcError::internal(e.to_string()))?;
-        let named = named.ok_or_else(missing)?;
+        let logged_mime = self.lookup_prompt_image_mime(session, id)?.ok_or_else(missing)?;
         let bytes = std::fs::read(path).map_err(|_| missing())?;
         use base64::Engine;
         let mime = sniffed_type(&bytes)
             .map(|known| json!(known))
-            .or_else(|| named.get("mimeType").cloned())
+            .or(logged_mime)
             .unwrap_or_else(|| json!("image/png"));
         Ok(json!({
             "mimeType": mime,
             "data": base64::engine::general_purpose::STANDARD.encode(bytes),
         }))
+    }
+
+    /// Returns `Some(logged_mime)` if `session`'s log names prompt image `id`, or `None` if not.
+    fn lookup_prompt_image_mime(
+        &self,
+        session: &str,
+        id: &str,
+    ) -> Result<Option<Option<Value>>, RpcError> {
+        let stamp = self.store.log_stamp(session).ok();
+        let after = match stamp {
+            Some(stamp) => match self.page_replies.prompt_images.lookup_or_plan(session, stamp, id)
+            {
+                PromptImageLookup::Hit(mime) => return Ok(Some(mime)),
+                PromptImageLookup::ScanAfter(after) => after,
+            },
+            None => 0,
+        };
+        let filter = EventFilter::parse(Some(&json!(NAMING_KINDS)))?;
+        let skip = |dir: &[u8], kind: &[u8]| filter.surely_skips(dir, kind);
+        let mut found: Option<Option<Value>> = None;
+        let mut scanned: HashMap<String, Option<Value>> = HashMap::new();
+        let mut max_seq = after;
+        let mut overflowed = false;
+        self.store
+            .scan_back_indexed(session, after, u64::MAX, &skip, &mut |rec| {
+                if !filter.matches(&rec) {
+                    return true;
+                }
+                max_seq = max_seq.max(rec.seq);
+                if let Some(images) = rec.msg.get("images").and_then(Value::as_array) {
+                    for image in images {
+                        let Some(img_id) = image.get("id").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        let mime = image.get("mimeType").cloned();
+                        if found.is_none() && img_id == id {
+                            found = Some(mime.clone());
+                        }
+                        if stamp.is_some() && !scanned.contains_key(img_id) {
+                            if scanned.len() < PROMPT_IMAGE_CACHE_PER_SESSION {
+                                scanned.insert(img_id.to_owned(), mime);
+                            } else {
+                                overflowed = true;
+                            }
+                        }
+                    }
+                }
+                if (stamp.is_none() || overflowed) && found.is_some() {
+                    return false;
+                }
+                true
+            })
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        if let Some(stamp) = stamp
+            && self.store.log_stamp(session).ok() == Some(stamp)
+        {
+            self.page_replies.prompt_images.merge(
+                session,
+                stamp,
+                after,
+                max_seq,
+                !overflowed,
+                scanned,
+            );
+        }
+        Ok(found)
+    }
+}
+
+/// Maximum sessions retained in [`PromptImageNames`].
+const PROMPT_IMAGE_CACHE_SESSIONS: usize = 64;
+/// Maximum image ids retained per session in [`PromptImageNames`].
+const PROMPT_IMAGE_CACHE_PER_SESSION: usize = 4096;
+
+#[derive(Default)]
+struct SessionPromptImages {
+    stamp: u64,
+    through_seq: u64,
+    complete: bool,
+    images: HashMap<String, Option<Value>>,
+}
+
+enum PromptImageLookup {
+    Hit(Option<Value>),
+    ScanAfter(u64),
+}
+
+/// Bounded per-session cache of prompt image ids named in a chat's log, keyed by `log_stamp`.
+#[derive(Default)]
+pub(crate) struct PromptImageNames {
+    sessions: std::sync::Mutex<HashMap<String, SessionPromptImages>>,
+}
+
+impl PromptImageNames {
+    fn lookup_or_plan(&self, session: &str, stamp: u64, id: &str) -> PromptImageLookup {
+        let map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = map.get(session) else {
+            return PromptImageLookup::ScanAfter(0);
+        };
+        if entry.stamp != stamp {
+            return PromptImageLookup::ScanAfter(0);
+        }
+        if let Some(mime) = entry.images.get(id) {
+            return PromptImageLookup::Hit(mime.clone());
+        }
+        if entry.complete {
+            PromptImageLookup::ScanAfter(entry.through_seq)
+        } else {
+            PromptImageLookup::ScanAfter(0)
+        }
+    }
+
+    fn merge(
+        &self,
+        session: &str,
+        stamp: u64,
+        after: u64,
+        max_seq: u64,
+        within_cap: bool,
+        scanned: HashMap<String, Option<Value>>,
+    ) {
+        let mut map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= PROMPT_IMAGE_CACHE_SESSIONS && !map.contains_key(session) {
+            map.clear();
+        }
+        if let Some(entry) = map.get_mut(session)
+            && entry.stamp == stamp
+        {
+            for (img_id, mime) in scanned {
+                if entry.images.contains_key(&img_id)
+                    || entry.images.len() < PROMPT_IMAGE_CACHE_PER_SESSION
+                {
+                    entry.images.insert(img_id, mime);
+                } else {
+                    entry.complete = false;
+                }
+            }
+            entry.through_seq = entry.through_seq.max(max_seq);
+            if after == 0 && within_cap {
+                entry.complete = true;
+            } else if !within_cap {
+                entry.complete = false;
+            }
+            return;
+        }
+        if after != 0 {
+            return;
+        }
+        map.insert(
+            session.to_owned(),
+            SessionPromptImages {
+                stamp,
+                through_seq: max_seq,
+                complete: within_cap,
+                images: scanned,
+            },
+        );
     }
 }
 
