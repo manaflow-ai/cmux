@@ -70,8 +70,8 @@ struct WorkspaceCloseDialog: ViewModifier {
     }
 }
 
-/// The questions the tab grid's More asks about the workspace (`WorkspaceTabsSource.runWorkspaceAction`), over
-/// the workspace's screen: the grid stays under them, and Rename works with the grid shown.
+/// The questions the tab grid's More asks about the workspace (`WorkspaceTabsSource.runWorkspaceAction`), and
+/// its icon picker, over the workspace's screen: the grid stays under them, and Rename works with the grid shown.
 struct WorkspaceMenuQuestions: ViewModifier {
     let source: WorkspaceTabsSource
     /// More's side: the bar's own item under a host bar, else the kit's circle (`overviewTopControl`).
@@ -92,6 +92,10 @@ struct WorkspaceMenuQuestions: ViewModifier {
                                            text: $renameText) { ws, text in source.renameWorkspace(ws, to: text) })
             .modifier(WorkspaceNewGroupAlert(workspace: Binding(get: { source.groupingWorkspace }, set: { source.groupingWorkspace = $0 }),
                                              name: $groupName) { ws, name in source.moveWorkspaceToNewGroup(ws, name: name) })
+            // Set Icon…: the Workspaces row's picker.
+            .sheet(item: Binding(get: { source.choosingWorkspaceIcon }, set: { source.choosingWorkspaceIcon = $0 })) { ws in
+                WorkspaceIconPicker(workspace: ws) { icon in source.creator?.setIcon(ws, icon) }
+            }
             // Asked where More is, so the question points at the control that opened it: the top
             // row's trailing end, 20 pt in and 4 pt down (the kit's top row and the bar's item).
             .overlay(alignment: .topTrailing) {

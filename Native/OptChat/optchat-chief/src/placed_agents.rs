@@ -210,6 +210,16 @@ impl AgentPort for PlacedPort {
         self.port(session)
             .start_prompt(session, blocks, prompt_id, signals)
     }
+    fn start_turn_prompt(
+        &self,
+        session: &str,
+        blocks: Vec<Value>,
+        prompt_id: &str,
+        signals: Sender<TurnSignal>,
+    ) -> Result<(), String> {
+        self.port(session)
+            .start_turn_prompt(session, blocks, prompt_id, signals)
+    }
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         self.port(session).events(session, after)
     }

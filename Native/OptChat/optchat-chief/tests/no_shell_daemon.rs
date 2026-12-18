@@ -215,13 +215,28 @@ fn a_new_subagent_workspace_has_its_chat_and_no_shell() {
 
     // The user can still open a shell there.
     let workspace = daemon.workspace(&key).unwrap()["id"].clone();
-    let placed = daemon.request(json!({"cmd": "create-terminal", "workspace": workspace}));
+    // Some daemons keep PTYs in process or start them on first use. Prove
+    // that a shell really ran by reading its output, independently of host files.
+    let placed = daemon.request(json!({"cmd":"create-terminal", "workspace":workspace,
+        "argv":["/bin/sh", "-c", "printf 'CHIEF-%s' 8316; exec cat"]}));
     assert!(placed["surface"].is_u64(), "{placed}");
     let deadline = Instant::now() + Duration::from_secs(20);
-    while daemon.terminals().1 <= before.1 {
-        assert!(Instant::now() < deadline, "the user's shell never started");
+    loop {
+        let read = daemon.request(json!({"cmd":"read-screen", "surface":placed["surface"]}));
+        if read["text"]
+            .as_str()
+            .is_some_and(|s| s.contains("CHIEF-8316"))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no shell output: {read}");
         std::thread::sleep(Duration::from_millis(50));
     }
+    assert_eq!(daemon.terminals().0, before.0 + 1);
+    assert!(
+        !workspaces(&daemon).close_idle(&key).unwrap(),
+        "busy shell closed"
+    );
     assert!(daemon.tab_kinds(&key).contains(&"pty".to_owned()));
 }
 

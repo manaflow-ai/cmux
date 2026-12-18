@@ -620,6 +620,7 @@ home.chiefPanel.seesScreen
 home.chiefPanel.style
 home.chiefPetEnabled
 home.chiefPetMascot
+home.chiefZoom
 home.clipboardHistory
 home.feedInChief
 home.server
