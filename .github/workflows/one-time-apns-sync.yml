@@ -22,6 +22,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: one-time-apns-sync
+  cancel-in-progress: false
+
 env:
   VERCEL_ORG_ID: team_KndpHsJ15gO2OoAP2SO0thYn
   CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
