@@ -338,3 +338,32 @@ fn parked_failures_do_not_create_a_worker_for_every_ready_parent() {
         .iter()
         .any(|item| matches!(item,Work::Free{node,..} if node.i==short)));
 }
+
+#[test]
+fn a_parked_leaf_leaves_room_for_a_new_one_and_yields_on_retry() {
+    let mut log = Log::default();
+    let mut memory = Memory::default();
+    let mut leaves = Vec::new();
+    for step in 0..3 {
+        let index = log.push(
+            &mut memory,
+            Kind::User,
+            format!("{step} {}", "fresh".repeat(500)),
+        );
+        let id = NodeId::new(0, index);
+        if step == 2 {
+            assert_eq!(memory.busy().count(), 2);
+            assert!(memory.pump_limited(&log, 1).is_empty());
+            memory.fail(leaves[0]);
+        }
+        let work = memory.pump_limited(&log, 1);
+        assert!(
+            work.iter()
+                .any(|w| matches!(w, Work::Model { node } if *node == id)),
+            "step {step}"
+        );
+        memory.park(id);
+        leaves.push(id);
+    }
+    assert_eq!(memory.busy().count(), 2);
+}
