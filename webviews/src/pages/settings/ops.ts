@@ -469,6 +469,19 @@ export type PreviousBuild = {
   refusal: string | null;
 };
 
+/**
+ * Updates > App Update's Switch to cmux Classic (`cmux.settings.app_update.classic`, read when the card shows):
+ * cmux NEXT took Classic's place, and this row puts Classic's last release back. Text is the host's;
+ * `refusal` is why it would not run (null: it would). Null when this app did not replace Classic.
+ */
+export type ClassicSwitch = {
+  version: string;
+  title: string;
+  detail: string;
+  action: string;
+  refusal: string | null;
+};
+
 /** A button of the App Update card (Swift `SettingsUpdateAction`). */
 export type AppUpdateAction = "check" | "update" | "cancel_download" | "retry" | "install";
 
@@ -2944,6 +2957,10 @@ export type SettingsOps = {
   "cmux.settings.app_update.previous": [Record<string, never>, PreviousBuild | null];
   /** Native: Go Back: restarts once into the kept build via the one rollback path (person's gesture only). */
   "cmux.settings.app_update.rollback": [{ build: string }, Record<string, never>];
+  /** Native: Switch to cmux Classic row, read on demand (null: this app did not replace Classic). */
+  "cmux.settings.app_update.classic": [Record<string, never>, ClassicSwitch | null];
+  /** Native: Switch to Classic: asks in a native dialog, then replaces the app and quits (person's gesture only). */
+  "cmux.settings.app_update.switch_classic": [Record<string, never>, { cancelled?: boolean }];
   /** Native: Updates > Web UI's Check Now (updates.web.check); host lists follow. */
   "cmux.settings.web_updates.check": [Record<string, never>, Record<string, never>];
   /** Native: Updates > Web UI's Roll Back (updates.web.rollback), from the next safe point. */
