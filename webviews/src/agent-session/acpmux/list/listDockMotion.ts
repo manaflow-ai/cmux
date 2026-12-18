@@ -374,7 +374,7 @@ export function watchDockMotion(
     playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
     return true;
   };
-  const growthFrames = deferFieldGrowth(({ target, detail }) => {
+  const runDeferredGrowth = ({ target, detail }: { target: HTMLElement; detail: FieldGrowthDetail }) => {
     const rows = thread();
     if (!rows || growth?.field !== target) return;
     if (riseNow(rows, detail)) return;
@@ -398,6 +398,11 @@ export function watchDockMotion(
     // The field's animation has already advanced while transcript work waited past paint. Scale the
     // remaining row move so it keeps the field's original clock instead of replaying from its start.
     playRise(rows, detail, growthTranslate(detail, delta / (1 - done)), "none");
+  };
+  const growthFrames = deferFieldGrowth((growth) => {
+    // Let the field's short motion finish before the transcript's room render. The render then
+    // cannot consume a frame in the motion itself, while the field height is already at `detail.to`.
+    setTimeout(() => runDeferredGrowth(growth), Math.max(0, growth.detail.duration + 16));
   }, resized);
   const grew = (event: Event) => {
     const { detail, target } = event as FieldGrowthEvent;
