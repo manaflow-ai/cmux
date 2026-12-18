@@ -1511,9 +1511,20 @@ struct WorkspacesToolbar: View, Equatable {
         var x = a.model, y = b.model
         guard Set(x.recents) == Set(y.recents), x.recents.count == y.recents.count,
               x.tap?.start == y.tap?.start,
-              x.agentDestinations.map(\.menuKey) == y.agentDestinations.map(\.menuKey) else { return false }
+              x.agentDestinations.map(\.menuKey) == y.agentDestinations.map(\.menuKey) else {
+            #if DEBUG
+            MainActor.assumeIsolated { NewWorkspaceMenuProbe.layers["eq.guard", default: 0] += 1 }
+            #endif
+            return false
+        }
         (x.recents, x.tap, x.agentDestinations) = (y.recents, y.tap, y.agentDestinations)
+        #if DEBUG
+        let same = x == y
+        MainActor.assumeIsolated { NewWorkspaceMenuProbe.layers["eq.\(same)", default: 0] += 1 }
+        return same
+        #else
         return x == y
+        #endif
     }
 
     var body: some View {
