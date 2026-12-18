@@ -293,19 +293,21 @@ def nightly_slot_reason(label: str) -> str | None:
     """Why CI_NIGHTLY_NEXT_BUILD_RUNNER is not allowed, or None when it is fine.
 
     The nightly slot: glaeda's one runner per mini whose hook admits only nightly jobs, labelled
-    glaeda-nightly-<class>-xcode-<version>. nightly.yml's decide and the scheduled nightly-next canary and
-    launch smoke take it whole as runs-on behind a startsWith('glaeda-nightly-') bound, and their failure jobs
+    glaeda-nightly-<class>-xcode-<version> or its plain mac-nightly form. The scheduled canary and
+    launch smoke take it whole as runs-on behind a nightly label bound, and their failure jobs
     hold Actions and issues write tokens, so any other owned or self-hosted label is refused here. Empty is
     fine (those jobs take Blacksmith).
     """
     if not label:
+        return None
+    if label in ("mac-nightly", "mac-nightly-xl", "mac-nightly-light"):
         return None
     if label.startswith(NIGHTLY_SLOT_PREFIX) and _owned_pattern().fullmatch(
         "glaeda-" + label[len(NIGHTLY_SLOT_PREFIX):]
     ):
         return None
     return (f"`{label}` is not a nightly slot label "
-            f"({NIGHTLY_SLOT_PREFIX}<class>-xcode-<version>)")
+            f"(mac-nightly, mac-nightly-xl, mac-nightly-light or {NIGHTLY_SLOT_PREFIX}<class>-xcode-<version>)")
 
 
 NIGHTLY_RUNNER_VARIABLE = "CI_NIGHTLY_TRUSTED_RUNNER"
@@ -413,6 +415,8 @@ def drifted_runner_variables(
             if not GATEWAY_VARIABLE.fullmatch(name) or value.strip() == GATEWAY_MAC_LABEL:
                 continue
             reason = gateway_reason(value.strip())
+        elif name == "MACOS_RUNNER_IOS" and value.strip() == "mac-ios-sim":
+            reason = None
         elif name.startswith(MACOS_RUNNER_PREFIX) and OWNED_MAC_LABEL.fullmatch(value.strip()):
             # Owned Macs first is the settled routing (Leo, 2026-11-19: Linux first, then owned Macs; the cloud
             # is an overflow switch nothing depends on). A signing job's variable is still held to an ephemeral
