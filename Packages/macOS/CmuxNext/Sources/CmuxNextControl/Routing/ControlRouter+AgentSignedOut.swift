@@ -1,9 +1,10 @@
+import CmuxNextSettings
 import Foundation
 
-/// `browser.agents.openSignedOut` on `action.run` (``BrowserAgentSignedOut``): an agent's run that opens a
-/// browser opens it in the Agents profile, and one that would open or act on a tab of a person's profile is
-/// refused before it runs.
-extension ControlRouter {
+/// `browser.agents.openSignedOut` on `action.run`, `browser.page.new_tab`, and `browser.page.right`:
+/// an agent's run that opens a browser opens it in the Agents profile, and one that would open or act on
+/// a tab of a person's profile is refused before it runs.
+extension BrowserAgentSignedOut {
     /// The actions that open a browser tab in a profile the agent does not choose: the profile of the tab or
     /// pane they start from (a link's Open in New Tab, a split's browser, a bookmark), or the one they name
     /// (the `browserProfile.*` tab and window verbs, including moving or duplicating a tab into a profile, which reloads the
@@ -15,7 +16,7 @@ extension ControlRouter {
          "browserProfile.duplicateTab", "reopenClosedBrowser", "newBrowserWorkspace", "bookmark.open"].contains { id.hasPrefix($0) }
     }
 
-    /// The actions that act on an existing browser tab (what ``aimBrowserActionAtCaller(_:action:topology:)`` aims).
+    /// The actions that act on an existing browser tab (what `ControlRouter.aimBrowserActionAtCaller(_:action:topology:)` aims).
     /// Inspectors and Edit Source have no focus requirement, but still act on an existing browser.
     static func actsOnBrowser(_ action: ControlActionInfo) -> Bool {
         action.requires.contains("browserFocused")
@@ -25,17 +26,18 @@ extension ControlRouter {
 
     /// `request` (its targets resolved) as `browser.agents.openSignedOut` lets the agent `call` comes from run
     /// it; unchanged when the setting is off or no agent sent it.
-    static func signOutAgentBrowser(_ request: inout ControlActionRequest, action: ControlActionInfo, call: ControlCall) throws {
-        guard let standing = BrowserAgentSignedOut(call) else { return }
-        if opensBrowser(action.id) {
+    static func signOutAction(_ request: ControlActionRequest, action: ControlActionInfo, call: ControlCall) throws -> ControlActionRequest {
+        guard let standing = Self(call) else { return request }
+        if ControlRouter.opensBrowser(action.id) {
+            var request = request
             var named: String?
             if case .string(let text)? = request.arguments["profile"] { named = text }
             request.arguments["profile"] = .string(try standing.agentTabProfile(named))
-            return
+            return request
         }
         if opensPersonBrowser(action.id) {
             if action.id.hasPrefix("browserProfile."), let profile = Self.namedProfile(request.arguments["browserProfile"]),
-               BrowserAgentSignedOut.isAgentsProfile(profile) { return }
+               Self.isAgentsProfile(profile) { return request }
             throw standing.refusal(ControlStrings.format(
                 "control.error.agentSignedOutAction",
                 "browser.agents.openSignedOut is on: %@ would use your signed-in profile; open an Agents tab with `cmux browser open <url>`",
@@ -44,8 +46,31 @@ extension ControlRouter {
         // No target: the action runs on the focused tab (an MCP run is never aimed at its caller).
         let topology = call.snapshot.topology
         let target = request.target ?? topology.focus.tabID.map { ControlTargetRef(kind: "tab", id: $0) }
-        guard actsOnBrowser(action), let tab = browserTab(target, in: topology) else { return }
+        guard actsOnBrowser(action), let tab = browserTab(target, in: topology) else { return request }
         try standing.check(profile: tab.browserProfileID, tab: tab.id)
+        return request
+    }
+
+    /// `browser.page.new_tab` arguments with the Agents profile while `browser.agents.openSignedOut` is on
+    /// (the derived run names no agent when it opens beside a terminal).
+    static func tabArguments(_ args: [String: JSONValue], method name: String, call: ControlCall) throws -> [String: JSONValue] {
+        guard name == "new_tab", let standing = Self(call) else { return args }
+        return try standing.agentTabArguments(args)
+    }
+
+    /// Tabs eligible for `browser.page.right` lease reuse: only Agents-profile tabs while
+    /// `browser.agents.openSignedOut` is on.
+    static func rightHeldPool(_ call: ControlCall, usable: Set<String>, candidates: [ControlTabInfo]) -> [String] {
+        Self(call) != nil ? Array(usable) : candidates.map(\.id)
+    }
+
+    /// Refuses `browser.page.right` on a shown person-profile tab for `take` or non-tab-only verbs while
+    /// `browser.agents.openSignedOut` is on.
+    static func checkRightShown(_ shown: ControlTabInfo, take: Bool, verb: String?, call: ControlCall) throws {
+        guard let standing = Self(call), !BrowserPageService.isAgentProfile(shown.browserProfileID) else { return }
+        if take || verb.map({ !tabOnlyPageMethods.contains($0) }) ?? true {
+            try standing.check(profile: shown.browserProfileID, tab: shown.id)
+        }
     }
 
     /// The profile a `browserProfile` argument names: a `browser-profile` target's id (how the catalog

@@ -159,7 +159,7 @@ extension ControlRouter {
     /// no caller is left as it is.
     static func aimBrowserActionAtCaller(_ request: inout ControlActionRequest, action: ControlActionInfo,
                                          topology: ControlTopology) throws {
-        guard request.target == nil, actsOnBrowser(action),
+        guard request.target == nil, BrowserAgentSignedOut.actsOnBrowser(action),
               request.callerAgentSession != nil || request.callerTerminal != nil || request.callerHomeChat else { return }
         let caller = ControlCaller(agentSession: request.callerAgentSession, terminalID: request.callerTerminal,
                                    homeChat: request.callerHomeChat, workspaceKey: request.callerWorkspace)

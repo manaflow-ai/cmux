@@ -104,29 +104,20 @@ extension BrowserPageService {
                 if let holder = await leases.acquire(own, for: agent) { throw held(holder, own) }
                 return answer(own, created: false, navigated: false)
             }
-            let standing = BrowserAgentSignedOut(call)
-            // A tab it already drives stays its own, even once another tab is shown (only Agents-profile tabs
-            // while `browser.agents.openSignedOut` is on).
-            let heldPool = standing != nil ? Array(usable) : candidates.map(\.id)
-            if url == nil, let kept = await leases.heldTab(of: agent, among: heldPool) {
+            // A tab it already drives stays its own, even once another tab is shown.
+            if url == nil, let kept = await leases.heldTab(of: agent, among: BrowserAgentSignedOut.rightHeldPool(call, usable: usable, candidates: candidates)) {
                 _ = await leases.acquire(kept, for: agent)
                 return answer(kept, created: false, navigated: false)
             }
             if url == nil, column.pane != nil, let shown = column.shownBrowserTab {
-                if let standing, !Self.isAgentProfile(shown.browserProfileID) {
-                    let verb = Self.optionalString(call, "verb")
-                    if take || verb.map({ !BrowserAgentSignedOut.tabOnlyPageMethods.contains($0) }) ?? true {
-                        try standing.check(profile: shown.browserProfileID, tab: shown.id)
-                    }
-                }
+                try BrowserAgentSignedOut.checkRightShown(shown, take: take, verb: Self.optionalString(call, "verb"), call: call)
                 if take {
                     if let holder = await leases.acquire(shown.id, for: agent) { throw held(holder, shown.id) }
                     return answer(shown.id, created: false, navigated: false)
                 }
                 if reads { return answer(shown.id, created: false, navigated: false, shared: true) }
-                throw ControlError(code: "user_tab",
-                                   message: ControlStrings.text("control.error.rightUserTab",
-                                                                "The shown tab is the person's: read it, or open your own with `cmux browser right navigate <url>`"),
+                throw ControlError(code: "user_tab", message: ControlStrings.text("control.error.rightUserTab",
+                                   "The shown tab is the person's: read it, or open your own with `cmux browser right navigate <url>`"),
                                    data: ["tab": .string(shown.id), "url": .string(shown.url ?? "about:blank")])
             }
             // No URL and no tab to run the verb on: a new tab would be a blank New Tab page nobody asked
