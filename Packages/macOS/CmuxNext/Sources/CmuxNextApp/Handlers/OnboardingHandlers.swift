@@ -158,11 +158,12 @@ enum ClassicImportStrings {
                defaultValue: "Restoring workspaces from classic cmux…", bundle: .module.inAppLanguage)
     }
 
-    @MainActor static func restoringToast(in window: NSWindow?, fraction: Double? = nil) -> CmuxToastHandle? {
-        guard let window = window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
-        return CmuxToastCenter.shared.show(
-            CmuxToast(id: "classicImport", message: fraction.map(restoringProgress) ?? restoring, duration: CmuxToast.untilClosed,
-                      working: true, cause: .person), in: window)
+    @MainActor static func restoringToast(in window: NSWindow?, fraction: Double? = nil) -> ClassicRestoreProgressHandle? {
+        guard let host = window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
+        let handle = ClassicRestoreProgressHandle(host: host)
+        handle.update(fraction ?? 0)
+        handle.show()
+        return handle
     }
 
     /// The classic app that saves under `bundle` (a classic bundle id), as its Dock names it.
@@ -210,5 +211,83 @@ enum ClassicImportStrings {
     @MainActor static func toast(_ message: String, in window: NSWindow?, importAgain: (() -> Void)? = nil) {
         guard let window = window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return }
         CmuxToastCenter.shared.showClassicImport(message, in: window, importAgain: importAgain)
+    }
+}
+
+/// A centered, non-interactive progress overlay shown while the one-time Classic restore is running.
+/// It deliberately lives above the app window so a slow import never looks like a blank or hung launch.
+@MainActor
+final class ClassicRestoreProgressHandle {
+    private let panel: NSPanel
+    private let label: NSTextField
+    private let progress: NSProgressIndicator
+    private weak var host: NSWindow?
+
+    init(host: NSWindow) {
+        self.host = host
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 118),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        label = NSTextField(labelWithString: ClassicImportStrings.restoring)
+        progress = NSProgressIndicator()
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .floating
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.fullScreenAuxiliary, .transient, .ignoresCycle]
+
+        let card = NSVisualEffectView(frame: .zero)
+        card.material = .hudWindow
+        card.state = .active
+        card.wantsLayer = true
+        card.layer?.cornerRadius = 12
+        card.translatesAutoresizingMaskIntoConstraints = false
+        panel.contentView = card
+
+        label.font = .systemFont(ofSize: 14, weight: .medium)
+        label.alignment = .center
+        label.textColor = .labelColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        progress.style = .bar
+        progress.isIndeterminate = false
+        progress.minValue = 0
+        progress.maxValue = 1
+        progress.controlSize = .regular
+        progress.translatesAutoresizingMaskIntoConstraints = false
+
+        card.addSubview(label)
+        card.addSubview(progress)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 22),
+            label.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -22),
+            label.topAnchor.constraint(equalTo: card.topAnchor, constant: 22),
+            progress.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 22),
+            progress.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -22),
+            progress.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 16),
+            progress.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -22)
+        ])
+    }
+
+    func show() {
+        guard let host else { return }
+        if panel.parent != host { host.addChildWindow(panel, ordered: .above) }
+        let frame = host.frame
+        panel.setFrameOrigin(NSPoint(x: frame.midX - panel.frame.width / 2,
+                                     y: frame.midY - panel.frame.height / 2))
+        panel.orderFrontRegardless()
+    }
+
+    func update(_ fraction: Double) {
+        let clamped = min(max(fraction, 0), 1)
+        progress.doubleValue = clamped
+        label.stringValue = ClassicImportStrings.restoringProgress(clamped)
+    }
+
+    func dismiss() {
+        panel.orderOut(nil)
+        host?.removeChildWindow(panel)
     }
 }
