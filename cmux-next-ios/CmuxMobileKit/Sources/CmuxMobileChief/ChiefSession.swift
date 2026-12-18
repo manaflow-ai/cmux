@@ -230,6 +230,10 @@ public final class ChiefSession {
     @ObservationIgnored private var foregroundObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var backgroundObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var seenObservers: [any NSObjectProtocol] = []
+    #if DEBUG
+    /// The `chief-relink` demo's foreground observer (ChiefRelinkDemo.swift).
+    @ObservationIgnored var relinkDemoObserver: (any NSObjectProtocol)?
+    #endif
 
     /// The bench Chief drives itself in this launch (`CMUX_MOBILE_CHIEF_BENCH=...,pressure=2`):
     /// it stays this session's Chief and the Chief tab's conversation, on a signed-in phone too.
