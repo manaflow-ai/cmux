@@ -4,8 +4,8 @@
   "steps": [
     {"title": "Enable Labs", "cmux": ["settings", "set", "labs.previewFeatures", "true"]},
     {"title": "Wait for Labs", "wait": 1},
-    {"title": "Open a chat", "cmux": ["agent", "new-chat", "--cwd", "/tmp"]},
-    {"title": "Wait for chat", "wait": 6},
+    {"title": "Open a chat", "chat": {"prompt": "Reply with exactly PONG", "expect": "PONG", "harness": "fake", "cwd": "Projects/session-info", "show": true, "timeout": 30}},
+    {"title": "Wait for chat", "wait": 2},
     {"title": "Save chat pane", "rpc": "snapshot.get", "save": {"pane": "agent_pane"}},
     {"title": "Open Session Info", "action": "agentPane.toggleSessionInfo", "target": "pane:${saved:pane}"},
     {"title": "Wait for panel", "wait": 3},

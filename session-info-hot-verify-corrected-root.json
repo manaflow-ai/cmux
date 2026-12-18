@@ -1,0 +1,15 @@
+{
+  "title": "Session Info context section default expanded",
+  "tunables": {"agent.inspector": true},
+  "steps": [
+    {"title": "Enable Labs", "cmux": ["settings", "set", "labs.previewFeatures", "true"]},
+    {"title": "Wait for Labs", "wait": 1},
+    {"title": "Enable Session Info", "cmux": ["settings", "set", "agent.sessionInfo", "true"]},
+    {"title": "Wait for Session Info", "wait": 1},
+    {"title": "Open a chat", "chat": {"prompt": "Reply with exactly PONG", "expect": "PONG", "harness": "fake", "cwd": "Projects/session-info", "show": true, "timeout": 30}},
+    {"title": "Wait for chat", "wait": 2},
+    {"title": "Open Session Info", "cmux": ["agent", "toggle-session-info"]},
+    {"title": "Wait for panel", "wait": 2},
+    {"title": "Capture expanded context section", "shot": "context-expanded"}
+  ]
+}
