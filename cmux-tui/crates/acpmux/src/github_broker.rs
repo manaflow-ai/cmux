@@ -106,7 +106,7 @@ pub struct OwnerPermit {
 pub fn is_read(params: &Value) -> bool {
     !matches!(
         params.get("action").and_then(Value::as_str),
-        Some("token" | "issue" | "comment" | "draft_pr" | "pr_create")
+        Some("token" | "issue" | "comment" | "draft_pr" | "pr_create" | "land")
     )
 }
 
@@ -160,6 +160,7 @@ impl GithubAction {
             Self::Comment => "comment",
             Self::DraftPr => "draft_pr",
             Self::PrCreate => "pr_create",
+            Self::Land => "land",
             Self::Token => "token",
         }
     }
@@ -694,6 +695,7 @@ pub async fn serve_owner(
             | GithubAction::Comment
             | GithubAction::DraftPr
             | GithubAction::PrCreate
+            | GithubAction::Land
     ) {
         let args = gh_args(&request);
         let mut guard = crate::server::github_write_leaks::Guard {
