@@ -421,7 +421,7 @@ impl Hub {
         let sid = session.read_meta(|m| m.agent_session_id.clone());
         if delivered.is_none()
             && let Some(sid) = sid.as_deref()
-            && Self::cancel_main_only(&session, &child, sid).await
+            && self.cancel_main_only(&session, &child, sid).await
         {
             Self::record_cancel_delivered(&session, &current, CancelKind::MainOnly);
             self.spare_stopped_agent(&session, &turn, &current, "main_only");
@@ -853,7 +853,7 @@ impl Hub {
             });
         let sent = if unwritten || already_main_only {
             Ok(())
-        } else if !compacting && Self::cancel_main_only(session, &child, &sid).await {
+        } else if !compacting && self.cancel_main_only(session, &child, &sid).await {
             // Antigravity: its main agent stops, its subagents run on (`antigravity_stop.rs`).
             if let Some(turn) = turn.as_ref() {
                 Self::record_cancel_delivered(session, turn, CancelKind::MainOnly);

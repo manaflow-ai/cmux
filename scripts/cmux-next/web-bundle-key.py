@@ -10,7 +10,7 @@ version of bun on PATH. A changed input, an edited or deleted output or
 another bun therefore makes it differ. `--verify-stamp` prints the first two
 fields only: the Xcode verify phase runs with a PATH that may lack bun.
 
-`--inputs` prints the pathspecs the source key hashes, one per line. `--routed` prints the
+`--inputs` prints the checkout pathspecs, one per line. `--routed` prints the
 pathspecs a change to which runs the web CI checks (routed_inputs below); `--checked` adds the paths a webviews
 file reads by name (checked_inputs).
 
@@ -42,6 +42,7 @@ import sys
 # sparse checkout given these inputs had no file for it, 2026-11-22); the acpmux protocol IR is what
 # webviews' postinstall and gen-strings.mjs generate the pane's protocol types from (#50853);
 # .node-version is the Node the builds run on (toolchain_identity keys its value too; listing it routes a pin-only bump).
+HIGHLIGHT_GLOB = ":(glob)release-notes/next/highlights/*.md"
 INPUTS = [
     "webviews",
     "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
@@ -49,7 +50,7 @@ INPUTS = [
     "schemas/design-scale/design-scale.json",
     "schemas/type-scale/type-scale.json",
     "schemas/motion-scale/motion-scale.json",
-    ":(glob)release-notes/next/highlights/*.md",
+    HIGHLIGHT_GLOB,
     "Resources/markdown-viewer/marked.min.js",
     "scripts/build-webviews-app.sh",
     "scripts/check-webviews-bun-version.sh",
@@ -63,8 +64,7 @@ INPUTS = [
     ".node-version",
     ":(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
 ]
-# The key hashes every CmuxNext catalog (a superset is safe for a cache key); the web CI routing
-# narrows it to the catalogs gen-strings.mjs names (gen_strings_catalogs below).
+# Check out every CmuxNext catalog. Hash and route only the catalogs gen-strings.mjs reads.
 CATALOG_GLOB = ":(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings"
 GEN_STRINGS = "webviews/scripts/pages/gen-strings.mjs"
 # A catalog is a file or a one-file-per-key directory (`<Table>.xcstrings.d`, scripts/cmux-next/string_catalogs.py);
@@ -515,7 +515,11 @@ def gen_strings_catalogs_in(text):
     """gen_strings_catalogs over gen-strings.mjs's TEXT (hot-apply.py reads it from a commit, not a checkout)."""
     consts = dict(GEN_STRINGS_CONST.findall(text))
     found = set()
-    for m in GEN_STRINGS_FILE.finditer(text):
+    # A single dynamic catalog alongside literal entries must keep the full glob.
+    entries = list(GEN_STRINGS_FILE.finditer(text))
+    if len(entries) != len(re.findall(r"\bfile\s*:", text)):
+        return None
+    for m in entries:
         path = re.sub(r"\$\{(\w+)\}", lambda g: consts.get(g.group(1), g.group(0)), m.group(1))
         if "${" in path:
             return None
@@ -526,7 +530,7 @@ def gen_strings_catalogs_in(text):
 
 def routed_inputs(root):
     """Pathspecs whose change runs the web CI checks (scripts/ci/detect_ci_change_areas.py's web
-    area and scripts/ci/web_subareas.py's react-apps subarea): the source key's inputs, with the
+    area and scripts/ci/web_subareas.py's react-apps subarea): the checkout inputs, with the
     catalog glob narrowed to the catalogs gen-strings.mjs reads, so a string edit in a Swift
     catalog no web page shows does not wake the web checks. Unresolvable catalogs keep the glob."""
     inputs = source_inputs(root)
@@ -584,11 +588,67 @@ def read_inputs(root):
     return out
 
 
+def possible_tip(data):
+    # gen-feature-tips.mjs lowercases the trimmed key before comparing it to "tip".
+    # Keep any occurrence, even in prose, so malformed tips still reach validation.
+    return b"tip" in data.lower()
+
+
+def tip_inputs(root, base, head):
+    """Keep both sides of deletions and renames. Missing history keeps the broad route."""
+    if not base or not head:
+        return None
+    directory = "release-notes/next/highlights"
+    blobs = {}
+    for rev in (base, head):
+        tree = subprocess.run(
+            ["git", "ls-tree", "-z", "--end-of-options", rev, "--", directory + "/"],
+            cwd=root, capture_output=True,
+        )
+        if tree.returncode or not tree.stdout:
+            return None
+        for entry in tree.stdout.rstrip(b"\0").split(b"\0"):
+            info, path = entry.split(b"\t", 1)
+            if not path.endswith(b".md"):
+                continue
+            mode, kind, oid = info.split()
+            if kind != b"blob" or not mode.startswith(b"100"):
+                return None
+            blobs.setdefault(oid, set()).add(os.fsdecode(path))
+    result = subprocess.run(
+        ["git", "cat-file", "--batch"], cwd=root, capture_output=True,
+        input=b"".join(oid + b"\n" for oid in blobs),
+        env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+    )
+    if result.returncode:
+        return None
+    tips = set()
+    pos = 0
+    for oid, paths in blobs.items():
+        end = result.stdout.find(b"\n", pos)
+        header = result.stdout[pos:end].split()
+        if len(header) != 3 or header[:2] != [oid, b"blob"]:
+            return None
+        pos = end + 1 + int(header[2])
+        if result.stdout[pos:pos + 1] != b"\n":
+            return None
+        if possible_tip(result.stdout[end + 1:pos]):
+            tips.update(paths)
+        pos += 1
+    return sorted(tips)
+
+
 def checked_inputs(root):
     """Pathspecs whose change runs the web checks that test webviews (the web area, react-apps-check): routed_inputs
     and the paths a webviews file reads by name (read_inputs). Not compile_preflight's bundle check: a test-only read
     rebuilds no bundle."""
-    return routed_inputs(root) + sorted(read_inputs(root))
+    inputs = routed_inputs(root)
+    base = os.environ.get("CMUX_WEB_DIFF_BASE")
+    if base and HIGHLIGHT_GLOB in inputs:
+        tips = tip_inputs(root, base, "HEAD")
+        if tips is not None:
+            inputs = [p for p in inputs if p != HIGHLIGHT_GLOB] + tips
+    return inputs + sorted(read_inputs(root))
 
 
 def _glob_regex(pattern):
@@ -782,7 +842,8 @@ def source_key(root):
     h.update(b"web-bundle-toolchain\0" + toolchain_identity(root).encode())
     DIGESTS.bind(root)
     seen = set()
-    for rel in git_files(root, source_inputs(root)):
+    highlight = pathspec_matcher([HIGHLIGHT_GLOB])
+    for rel in git_files(root, routed_inputs(root)):
         path = os.path.join(root, rel)
         # A tracked file deleted in the worktree is listed but absent.
         try:
@@ -790,6 +851,10 @@ def source_key(root):
         except OSError:
             continue
         if stat.S_ISREG(st.st_mode):
+            if highlight(rel):
+                with open(path, "rb") as f:
+                    if not possible_tip(f.read()):
+                        continue
             seen.add(os.path.abspath(path))
             h.update(os.fsencode(rel) + b"\0" + file_digest(path, st).encode() + b"\n")
     DIGESTS.save(seen)

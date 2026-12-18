@@ -20,7 +20,9 @@ extension AppOnboardingServices {
     /// with its window, group, color and pin. `progress` hears the share of classic workspaces
     /// handled, 0...1. See ``migrateClassic(_:firstWorkspace:confirmation:progress:)``.
     func importClassicSessions(progress: (@MainActor (Double) -> Void)? = nil) async throws -> ClassicImportSummary? {
-        let outcome = try await migrateClassic(.manual, confirmation: { await self.confirmClassicImport($0) }, progress: progress)
+        let outcome = try await migrateClassic(.manual, confirmation: { await self.confirmClassicImport($0) }, progress: { update in
+            progress?(update.fraction)
+        })
         return outcome.confirmed ? outcome.summary : nil
     }
 
@@ -296,9 +298,9 @@ extension AppOnboardingServices {
         }
         guard let made else { return }
         if let controller = services.windows.controller(for: target) {
-            controller.frameDockWhenReported(made, at: .right, hidden: true)
+            controller.frameDockWhenReported(made, at: .right, hidden: true, isSidebarPanel: true)
         } else if let state = services.windows.states[target] {
-            state.docks.dock(made, at: .right, hidden: true)
+            state.docks.dock(made, at: .right, hidden: true, isSidebarPanel: true)
             services.windows.recordSaver.stateDidChange(state)
         }
         try await client.record(.workspace(key: saved.key, stage: .done, nextWorkspace: made, resumes: resumes))

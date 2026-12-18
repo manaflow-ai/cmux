@@ -791,6 +791,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if renamingWorkspace != nil { renamingWorkspace = nil }
         if groupingWorkspace != nil { groupingWorkspace = nil }
         if closingWorkspace != nil { closingWorkspace = nil }
+        if choosingWorkspaceIcon != nil { choosingWorkspaceIcon = nil }
         // The close's question waits on the person's answer: answered "no", the tab stays.
         resolvePendingClose(false)
         if forkingTab != nil { forkingTab = nil }
@@ -2009,6 +2010,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
     var renamingWorkspace: Workspace?
     var groupingWorkspace: Workspace?
     var closingWorkspace: Workspace?
+    /// The grid's More's Set Icon…: the Workspaces row's icon picker, over the screen.
+    var choosingWorkspaceIcon: Workspace?
+    /// The grid's More asked for one of the kit's own steps (New Tab, Select Tabs, Close All
+    /// Tabs): `TabsView`'s `overviewRequest`, which takes it and sets it back to nil.
+    public var overviewRequest: TabsKitOverviewRequest?
+    /// Where Copy Link puts its text: the system pasteboard (tests read what was copied here).
+    @ObservationIgnored var copyText: (String) -> Void = { UIPasteboard.general.string = $0 }
     /// The titles tabs had before this phone named them (Rename Tab…), by tab: what Clear Tab Name
     /// shows again until the Mac's list arrives.
     @ObservationIgnored private var titlesBeforeNaming: [String: String] = [:]

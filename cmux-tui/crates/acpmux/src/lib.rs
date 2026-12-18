@@ -59,6 +59,7 @@ pub(crate) mod acp_key_auth;
 pub mod acpmux_mcp;
 pub mod acpmux_mcp_names;
 pub mod adopt;
+pub mod adopt_antigravity;
 pub mod adopt_live;
 pub mod adopt_replay;
 pub mod adopt_subagents;

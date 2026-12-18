@@ -6812,6 +6812,7 @@ a.cv-sha:focus-visible {
    the tooltip says why. They are drawn, not invisible boxes, so the row's last glyph ends on the
    bubble's edge (https://github.com/manaflow-ai/cmux/issues/74115). */
 .cv-iconbtn.cv-fork-button[data-fork-state="unavailable"],
+.cv-iconbtn.cv-fork-button[data-fork-state="pending"],
 .cv-iconbtn.cv-message-edit[data-edit-state="unavailable"] {
   opacity: 0.5;
   cursor: default;
@@ -8389,6 +8390,10 @@ a.cv-sha:focus-visible {
   position: absolute;
   top: var(--find-pill-inset, 10px);
   right: calc(var(--find-pill-inset, 10px) + var(--acpmux-session-info-clear, 0px));
+  width: min(
+    var(--find-pill-width, 360px),
+    calc(100% - 2 * var(--find-pill-inset, 10px) - var(--acpmux-session-info-clear, 0px))
+  );
   max-width: calc(100% - 2 * var(--find-pill-inset, 10px) - var(--acpmux-session-info-clear, 0px));
 }
 /* Find matches: the theme's highlight (the yellow is only for an unthemed preview). */

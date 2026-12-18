@@ -41,9 +41,10 @@ export function agentMessage(tool: Tool): AgentMessage | undefined {
     if (typeof args.id === "string" && args.id.trim() && typeof args.message === "string")
       return { channel: "agent", to: args.id, text: args.message };
   }
-  // Claude Code's `SendMessage` and Antigravity's `send_message`, by exact name: an MCP tool
-  // such as `mcp__gmail__send_message` is not a message to an agent.
-  if (input && /^send[ _]?message$/i.test(tool.title.trim())) {
+  // Claude Code's `SendMessage` and Antigravity's `send_message` (whose live ACP title is
+  // `Run send_message`), by exact name: an MCP tool such as `mcp__gmail__send_message` is not a
+  // message to an agent.
+  if (input && /^(?:run\s+)?send[ _]?message$/i.test(tool.title.trim())) {
     const to =
       typeof input.to === "string"
         ? input.to

@@ -182,6 +182,17 @@ const SUPERVISED_WAIT: Duration = Duration::from_secs(30);
 /// by then was ended.
 pub const HANDOFF_WAIT: Duration = Duration::from_secs(20);
 
+/// A client can wait 15 s for exit, then 8 s for startup. Allow the
+/// socket to appear even on the last poll. Idle hosts and explicit
+/// shutdown keep their existing limits.
+pub(crate) const ACTIVE_HANDOFF_WAIT: Duration = Duration::from_secs(25);
+
+/// Finding the socket is only the first step. Before a prompt may use
+/// it, the new connection must pass the peer check, initialize and finish
+/// subscribing. A socket found on the last poll needs that time too.
+pub(crate) const ACTIVE_LINK_WAIT: Duration =
+    ACTIVE_HANDOFF_WAIT.saturating_add(Duration::from_secs(2));
+
 /// Whether a daemon answers on `socket` within `wait`; never starts one
 /// (the next daemon of a handoff is its starter's, cx-ebm.54).
 pub fn await_next(socket: &Path, wait: Duration) -> bool {

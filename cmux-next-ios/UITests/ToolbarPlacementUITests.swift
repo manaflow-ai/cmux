@@ -88,11 +88,9 @@ final class ToolbarPlacementUITests: XCTestCase {
         shot(app, "\(p)-2-grid")
         assertGridControls(app, p)
         app.buttons["tabs.overview.more"].tap()
-        XCTAssertTrue(app.buttons["Close All Tabs"].firstMatch.waitForExistence(timeout: 5), "\(p): More's menu")
         pause(0.6)
         shot(app, "\(p)-3-grid-more")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
-        pause(0.8)
+        assertCloseAllInMore(app, p)
         // New's menu, where it is.
         let new = app.buttons.matching(NSPredicate(format: "label == 'New' OR label == 'New Tab'")).allElementsBoundByIndex
             .first { $0.isHittable }
@@ -258,6 +256,26 @@ final class ToolbarPlacementUITests: XCTestCase {
             .allElementsBoundByIndex.first { $0.exists && $0.isHittable }
         if field == nil { print("CMUX_TOOLBAR_PLACEMENT no composer field") }
         return field
+    }
+
+    /// More's menu hangs from More and holds the workspace's rows, Close All Tabs last; at the largest
+    /// text it scrolls, so a swipe inside it brings that row up. It closes with a tap below it: the
+    /// grid's middle sits under the menu now, so a tap there would choose a row.
+    @MainActor
+    private func assertCloseAllInMore(_ app: XCUIApplication, _ p: String) {
+        let closeAll = app.buttons["Close All Tabs"].firstMatch
+        XCTAssertTrue(app.buttons["Select Tabs"].firstMatch.waitForExistence(timeout: 5), "\(p): More's menu\n\(app.debugDescription)")
+        for _ in 0..<6 where !(closeAll.exists && closeAll.isHittable) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.55))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.2)))
+            pause(0.5)
+        }
+        XCTAssertTrue(closeAll.exists && closeAll.isHittable, "\(p): Close All Tabs in More's menu\n\(app.debugDescription)")
+        shot(app, "\(p)-3b-grid-more-end")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.84)).tap()
+        _ = app.buttons["Select Tabs"].firstMatch.waitForNonExistence(timeout: 3)
+        XCTAssertFalse(app.buttons["Select Tabs"].firstMatch.exists, "\(p): More's menu closed\n\(app.debugDescription)")
+        pause(0.5)
     }
 
     private func pause(_ seconds: TimeInterval) {

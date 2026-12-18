@@ -4505,6 +4505,42 @@ class BaseLinuxShards(unittest.TestCase):
 
     ALONE_LEG_CAP_S = 4 * 3600  # one leg held 653 min of alone-step bounds before the split
 
+    def test_budget_skips_are_never_passes_or_flakes(self) -> None:
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text())
+        script = next(s["run"] for s in wf["jobs"]["linux"]["steps"]
+                      if s.get("name", "").startswith("Run the routed"))
+        skip = "::notice title=Step table::step tui skipped: 168 s of the job's budget left (a later run takes its turn)"
+        cut = "::warning title=Step table::step tui was cut at the job's budget after 601 s (no verdict)"
+        red = "::error title=TUI::step tui exited 1; see its log group"
+        mixed = red.replace("step tui", "step lint") + "\n" + skip
+        for first, second, status, flaky in [(mixed, skip, 1, False), (mixed, "", 0, True),
+                                             (red, skip, 1, False), (red, cut, 1, False),
+                                             (skip, "", 0, False), (cut, skip, 1, False),
+                                             (red, "", 0, True), (red, red, 1, False)]:
+            with self.subTest(first=first, second=second), tempfile.TemporaryDirectory() as tmp:
+                runner = Path(tmp, "ci/run")
+                runner.parent.mkdir()
+                runner.write_text('''#!/bin/bash
+echo "$*" >> calls
+if [[ -e started ]]; then
+    echo "$SECOND"
+    exit "$SECOND_CODE"
+fi
+touch started
+echo "$FIRST"
+exit "$FIRST_CODE"
+''')
+                runner.chmod(0o755)
+                env = dict(os.environ, TABLE_JOB="linux", RUNNER_TEMP=tmp, GITHUB_STEP_SUMMARY=f"{tmp}/summary",
+                           FIRST=first, SECOND=second, FIRST_CODE=str(int(first in (red, mixed))),
+                           SECOND_CODE=str(int(second == red)), PATHS_FILE="")
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=tmp, env=env,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertEqual("Flaky on the base" in result.stdout, flaky)
+                self.assertEqual(Path(tmp, "calls").read_text().splitlines(),
+                                 ["run --job linux", "run --job linux --only " + ("lint,tui" if first == mixed else "tui")])
+
     def legs(self) -> list[dict]:
         wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text())
         return [leg for leg in wf["jobs"]["linux"]["strategy"]["matrix"]["include"] if leg["job"] == "linux"]

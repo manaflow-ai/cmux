@@ -82,7 +82,11 @@ fn classic_prefill(agent: &cmux_classic_import::model::Agent, enabled: bool) -> 
         TerminalResume::Native => resume_command(&agent.harness, id, Some(&launch))?,
         TerminalResume::Prefix(prefix) => format!("{prefix} {id}"),
     };
-    Some(Prefill { kind: Prefilled::Harness, text, run: enabled && agent.auto_resume, note: None })
+    // Classic import has already been explicitly accepted by the person. Once the
+    // global resume setting allows agent restores, every imported session should
+    // continue automatically. Classic's per-tab flag describes whether Classic
+    // would resume it, and must not leave a migrated command waiting at a prompt.
+    Some(Prefill { kind: Prefilled::Harness, text, run: enabled, note: None })
 }
 
 impl Mux {
