@@ -59,7 +59,8 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    private var labelText: String? {
+    /// The text beside the icon, as drawn (nil: the icon alone).
+    var labelText: String? {
         switch indicator.label {
         case .notSecure: PageInfoStrings.notSecure
         case .dangerous: PageInfoStrings.dangerous

@@ -75,6 +75,13 @@ public nonisolated struct PageInfoIndicator: Hashable, Sendable {
         }
     }
 
+    /// The omnibar's button for its state and the page's security, as the bar draws it. A New
+    /// Tab page (`chrome://newtab/`, `about:blank`) shows the search icon alone, as Chrome's: never
+    /// the internal page's terminal icon and "cmux" (https://github.com/manaflow-ai/cmux/issues/66268).
+    public static func omnibar(_ state: OmnibarState, security: BrowserSecurityState) -> PageInfoIndicator {
+        resolve(site: PageInfoSite(url: state.pageURL, security: security), chip: OmnibarPresentation(state).chip)
+    }
+
     private static func pageIndicator(for site: PageInfoSite) -> PageInfoIndicator {
         switch site.kind {
         case .empty:
