@@ -29,6 +29,14 @@ use super::*;
 /// The least idle period of a chat whose background task will bring its end to the chat.
 pub(super) const BG_TASK_IDLE: std::time::Duration = std::time::Duration::from_secs(420);
 
+/// A resume/wake duration (ms) at or above which 2-minute hibernation causes noticeable cold-start
+/// stalls on every follow-up turn (e.g. large ACP sessions reloading 5–23 s on `session/resume`).
+pub(super) const SLOW_RESUME_THRESHOLD_MS: u64 = 2_000;
+
+/// The least idle period of a chat whose last resume/wake took at least
+/// [`SLOW_RESUME_THRESHOLD_MS`]: 10 minutes warm before hibernating again.
+pub(super) const SLOW_RESUME_IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 /// A continuation due further away than this lets its chat sleep (`Hub::continuation_waits_far`).
 pub(super) const FAR_RESUME: std::time::Duration = std::time::Duration::from_secs(420);
 
@@ -40,6 +48,8 @@ pub(super) const FAR_RESUME_IDLE: std::time::Duration = std::time::Duration::fro
 pub(super) enum NextEvent {
     /// A background task runs that will bring its end to the chat.
     BgTask,
+    /// Its latest resume/wake took at least [`SLOW_RESUME_THRESHOLD_MS`].
+    SlowResume,
     /// Its continuation waits until further away than [`FAR_RESUME`].
     FarResume,
     /// Nothing known.
@@ -50,6 +60,7 @@ pub(super) enum NextEvent {
 pub(super) fn period_for(next: NextEvent, idle: std::time::Duration) -> std::time::Duration {
     match next {
         NextEvent::BgTask => idle.max(BG_TASK_IDLE),
+        NextEvent::SlowResume => idle.max(SLOW_RESUME_IDLE),
         NextEvent::FarResume => idle.min(FAR_RESUME_IDLE),
         NextEvent::Unknown => idle,
     }
@@ -89,6 +100,8 @@ impl Hub {
     pub(super) fn next_event(&self, session: &Session) -> NextEvent {
         if self.continuation_waits_far(session, FAR_RESUME) {
             NextEvent::FarResume
+        } else if session.last_resume_ms.load(Ordering::Relaxed) >= SLOW_RESUME_THRESHOLD_MS {
+            NextEvent::SlowResume
         } else if self.bg_notifying_count(session) > 0 {
             NextEvent::BgTask
         } else {

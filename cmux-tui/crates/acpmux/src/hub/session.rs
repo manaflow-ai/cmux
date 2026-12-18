@@ -623,6 +623,10 @@ pub struct Session {
     /// What asked for the agent the next wake starts (`idle.rs` `wake_cause`): `typing`, `prompt`,
     /// else a request that needs the agent.
     pub(super) wake_cause: StdMutex<Option<&'static str>>,
+    /// How long (ms) this session's latest successful wake/resume took (`lifecycle.rs`), or 0 before
+    /// any. A session whose resume took at least `idle_governor::SLOW_RESUME_THRESHOLD_MS` stays
+    /// warm for `SLOW_RESUME_IDLE` before hibernating again.
+    pub(super) last_resume_ms: AtomicU64,
     /// Whom the agent's next start is for (`host_level.rs` `for_a_person`): 0 not known (the
     /// chat's creator decides), 1 a person (their prompt, typing or open), 2 no person (another
     /// agent's message or acpmux's own prompt). A start for no person asks Claude Code for no
