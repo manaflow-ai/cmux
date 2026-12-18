@@ -754,6 +754,10 @@ impl Inner {
         let fields = raw_fields(&image)?;
         let hashes = field_hashes(&fields);
         let digest = image_digest(&fields, &hashes);
+        // The overlay's copy, made before the lock; what it replaces is freed after the lock
+        // (a chat's whole metadata: the clone and the free under it were 170 of the samples
+        // blocked in this function at 2,000 chats, job 0435248a).
+        let owned = meta.clone();
         let mut order = self.order.lock_or_recover();
         drop(self.local.writable()?);
         // Reserved before the folder is made: a refused save makes nothing, and the record is
@@ -786,11 +790,14 @@ impl Inner {
             // Nothing changed: no record. A reply that waits for this save waits for the record
             // that holds this image; the overlay keeps the fields no image holds.
             shown.fetch_max(last.lsn, std::sync::atomic::Ordering::SeqCst);
-            if let Some(pending) = order.metas.get_mut(&meta.id)
-                && pending.folder == folder
-            {
-                pending.meta = meta.clone();
-            }
+            let replaced = match order.metas.get_mut(&meta.id) {
+                Some(pending) if pending.folder == folder => {
+                    Some(std::mem::replace(&mut pending.meta, owned))
+                }
+                _ => None,
+            };
+            drop(order);
+            drop(replaced);
             return Ok(digest);
         }
         let (kind, payload) = match (base, patch) {
@@ -820,14 +827,15 @@ impl Inner {
         shown.fetch_max(lsn, std::sync::atomic::Ordering::SeqCst);
         order.applied = order.applied.max(lsn);
         order.bytes = order.bytes.saturating_add(u64::try_from(payload.len()).unwrap_or(u64::MAX));
-        order.metas.insert(meta.id.clone(), Pending { lsn, meta: meta.clone(), folder });
+        let replaced = order.metas.insert(meta.id.clone(), Pending { lsn, meta: owned, folder });
         let (names, hashes) = shape(&fields, &hashes, order.images.get(&meta.id));
-        order.images.insert(
+        let last = order.images.insert(
             meta.id.clone(),
             LastImage { lsn, folder, names, hashes, saw, whole_next: false },
         );
         let full = order.bytes > CHECKPOINT_BYTES && !order.frozen;
         drop(order);
+        drop((replaced, last));
         if parts.is_none()
             && let Err(error) = self.local.parts.write(&dir, meta)
         {

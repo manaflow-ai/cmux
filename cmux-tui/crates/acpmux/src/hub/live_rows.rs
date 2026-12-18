@@ -50,18 +50,31 @@ fn current<T: Clone>(
     (form.inputs == *inputs).then(|| form.kept.clone())
 }
 
+/// Keeps `kept` as `id`'s form; returns the form it replaces, for the caller to drop once the
+/// cache's lock is released.
+#[must_use = "drop the replaced form after the cache's lock is released"]
 fn store<T>(
     entries: &mut HashMap<String, Entry<T>>,
     id: &str,
     with_tools: bool,
     inputs: RowInputs,
     kept: T,
-) {
+) -> Option<Box<Form<T>>> {
     let entry = match entries.get_mut(id) {
         Some(entry) => entry,
         None => entries.entry(id.to_owned()).or_default(),
     };
-    *entry.form_mut(with_tools) = Some(Box::new(Form { inputs, kept }));
+    entry.form_mut(with_tools).replace(Box::new(Form { inputs, kept }))
+}
+
+/// What leaves the cache under its lock, freed after the lock is released: a row's value is a
+/// whole session summary (maps of JSON values), and freeing one held every list, attach and
+/// metadata save behind the lock (374 waits and about 300 samples of the free itself under
+/// `remove_live_row` at 2,000 chats, job 0435248a).
+#[must_use = "drop it after the cache's lock is released"]
+pub(super) struct Gone {
+    _entries: Option<Entry<Arc<str>>>,
+    _values: Option<Entry<Arc<Value>>>,
 }
 
 /// Every live session's last rendered rows: the list page's bytes, and the row value every
@@ -83,13 +96,18 @@ impl LiveRows {
         current(&mut self.entries, id, with_tools, inputs)
     }
 
-    fn store(&mut self, id: &str, with_tools: bool, inputs: RowInputs, bytes: Arc<str>) {
-        store(&mut self.entries, id, with_tools, inputs, bytes);
+    fn store(
+        &mut self,
+        id: &str,
+        with_tools: bool,
+        inputs: RowInputs,
+        bytes: Arc<str>,
+    ) -> Option<Box<Form<Arc<str>>>> {
+        store(&mut self.entries, id, with_tools, inputs, bytes)
     }
 
-    pub(super) fn remove(&mut self, id: &str) {
-        self.entries.remove(id);
-        self.values.remove(id);
+    pub(super) fn remove(&mut self, id: &str) -> Gone {
+        Gone { _entries: self.entries.remove(id), _values: self.values.remove(id) }
     }
 }
 
@@ -112,9 +130,11 @@ impl Hub {
         let mut cache = self.live_row_cache.lock().unwrap_or_else(|e| e.into_inner());
         // A row built while purge or close was dropping the entry: recheck under the cache lock
         // so a late reader does not keep a row nothing removes again.
-        if !session.purged.load(Ordering::SeqCst) && session.status() != SessionStatus::Closed {
-            cache.store(&session.id, with_tools, inputs, bytes.clone());
-        }
+        let replaced = (!session.purged.load(Ordering::SeqCst)
+            && session.status() != SessionStatus::Closed)
+            .then(|| cache.store(&session.id, with_tools, inputs, bytes.clone()));
+        drop(cache);
+        drop(replaced);
         bytes
     }
 
@@ -142,12 +162,15 @@ impl Hub {
         if super::session_state::host_unreachable(&row) {
             return row;
         }
+        let kept = Arc::new(row.clone());
         let mut cache = self.live_row_cache.lock().unwrap_or_else(|e| e.into_inner());
         // As `live_row_text`: recheck under the cache lock, so a row built while purge or close
         // was dropping the entry is not kept where nothing removes it again.
-        if !session.purged.load(Ordering::SeqCst) && session.status() != SessionStatus::Closed {
-            store(&mut cache.values, &session.id, with_tools, inputs, Arc::new(row.clone()));
-        }
+        let replaced = (!session.purged.load(Ordering::SeqCst)
+            && session.status() != SessionStatus::Closed)
+            .then(|| store(&mut cache.values, &session.id, with_tools, inputs, kept));
+        drop(cache);
+        drop(replaced);
         row
     }
 
@@ -158,7 +181,9 @@ impl Hub {
     }
 
     pub(super) fn remove_live_row(&self, id: &str) {
-        self.live_row_cache.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        // The statement's guard is released before `gone` is dropped.
+        let gone = self.live_row_cache.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        drop(gone);
     }
 }
 
