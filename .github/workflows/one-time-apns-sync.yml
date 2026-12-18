@@ -185,16 +185,24 @@ jobs:
             let value = String(raw ?? '').trim()
             value = value.replace(/^base64(?:url)?[:=]/i, '').trim()
             value = value.replace(/\\r?\\n/g, '\n').replace(/\\r/g, '\n')
-            const beginMarker = `-----${['BEGIN', 'PRIVATE', 'KEY'].join(' ')}-----`
-            const endMarker = `-----${['END', 'PRIVATE', 'KEY'].join(' ')}-----`
             const canonical = (candidate) => {
-              const begin = candidate.indexOf(beginMarker)
-              const end = candidate.indexOf(endMarker)
-              if (begin < 0 || end < begin) return null
-              const body = candidate.slice(begin + beginMarker.length, end).replace(/[^A-Za-z0-9+/=_-]/g, '')
+              const pem = candidate.match(/-----BEGIN ((?:[A-Z0-9]+ )?PRIVATE KEY)-----([\s\S]*?)-----END \1-----/)
+              if (!pem) return null
+              const label = pem[1]
+              const body = pem[2].replace(/[^A-Za-z0-9+/=_-]/g, '')
               if (!body) return null
               const normalizedBody = body.replace(/-/g, '+').replace(/_/g, '/')
-              return `${beginMarker}\n${normalizedBody}\n${endMarker}\n`
+              const normalized = `-----BEGIN ${label}-----\n${normalizedBody}\n-----END ${label}-----\n`
+              if (label === 'PRIVATE KEY') return normalized
+              if (label !== 'EC PRIVATE KEY') return null
+              // Apple exports can use SEC1 EC PEM. The Worker expects the
+              // PKCS#8 form, so convert only in memory and never persist the
+              // source representation.
+              try {
+                return crypto.createPrivateKey({ key: normalized, format: 'pem', type: 'sec1' })
+                  .export({ format: 'pem', type: 'pkcs8' }).toString()
+              } catch {}
+              return null
             }
             const direct = canonical(value)
             if (direct) return direct
@@ -206,15 +214,20 @@ jobs:
                   const decoded = bytes.toString('utf8')
                   const result = canonical(decoded)
                   if (result) return result
-                  // Some secret managers export PKCS#8 DER bytes directly.
-                  const derPem = crypto.createPrivateKey({ key: bytes, format: 'der', type: 'pkcs8' })
-                    .export({ format: 'pem', type: 'pkcs8' }).toString()
-                  const derResult = canonical(derPem)
-                  if (derResult) return derResult
+                  // Some secret managers export DER bytes directly. Try both
+                  // PKCS#8 and SEC1 forms before rejecting the value.
+                  for (const type of ['pkcs8', 'sec1']) {
+                    try {
+                      const derPem = crypto.createPrivateKey({ key: bytes, format: 'der', type })
+                        .export({ format: 'pem', type: 'pkcs8' }).toString()
+                      const derResult = canonical(derPem)
+                      if (derResult) return derResult
+                    } catch {}
+                  }
                 } catch {}
               }
             }
-            throw new Error('Vercel APNS key is not a supported PKCS#8 PEM or base64 PEM')
+            throw new Error('Vercel APNS key is not a supported PKCS#8/SEC1 PEM or base64/DER value')
           }
           values.APNS_KEY_ID = values.APNS_KEY_ID.replace(/[^A-Za-z0-9_-]/g, '')
           values.APNS_TEAM_ID = values.APNS_TEAM_ID.replace(/[^A-Za-z0-9_-]/g, '')
