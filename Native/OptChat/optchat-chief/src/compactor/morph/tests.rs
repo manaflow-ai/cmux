@@ -229,12 +229,25 @@ fn probe_leaf_size_retry_and_merge_use_only_the_compaction_contract() {
     );
     // Reasoning is part of the 390 output tokens above. Never count it twice.
     assert_eq!(retry["reasoning_tokens"], 314);
-    assert_eq!(nodes[0]["reasoning_tokens"], 0);
-    assert!(nodes[2]["reasoning_tokens"].is_null());
+    let probe = nodes.iter().find(|v| v["node"] == "probe").unwrap();
+    assert_eq!(probe["reasoning_tokens"], 0);
+    let merge = nodes.iter().find(|v| v["node"] == "0+2").unwrap();
+    assert!(merge["reasoning_tokens"].is_null());
     assert!(!format!("{events:?}").contains("private"));
     assert_eq!(retry["transport"], "chat.completions");
     assert_eq!(retry["timing"]["session_start_ms"], 0);
     assert!(!format!("{events:?}").contains("test-credential"));
+}
+
+#[test]
+fn invalid_reasoning_cannot_change_the_output_budget() {
+    let mut usage = response("summary")["usage"].take();
+    for value in [json!(-1), json!(196), json!("unreported"), Value::Null] {
+        usage["completion_tokens_details"] = json!({"reasoning_tokens": value});
+        let charge = counts(&usage).unwrap();
+        assert_eq!(charge.total.output, 195);
+        assert!(charge.reasoning.is_none());
+    }
 }
 
 #[test]

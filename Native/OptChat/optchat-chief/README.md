@@ -1132,7 +1132,9 @@ input and output. When the provider throttles calls, workers share its
 retry delay and one request checks for recovery. A long wait parks the
 node so other routes can use the worker. The `node` trace records
 `transport` as `chat.completions`, with token counts summed across size
-retries.
+retries. For providers that report it on every attempt, `reasoning_tokens`
+is the part of `usage.output` spent on reasoning. A null value means the
+breakdown is unavailable. Chief saves no reasoning text.
 
 ### Claude and other routes
 

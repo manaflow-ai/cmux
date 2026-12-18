@@ -66,11 +66,19 @@ pub(super) struct Morph {
     nodes: Mutex<HashMap<NodeId, Stats>>,
 }
 
+struct Charge {
+    total: Usage,
+    // A subset of total.output when reported by the provider. Never add
+    // this field to the budget, or log the reasoning text.
+    reasoning: Option<u64>,
+}
+
 struct Stats {
     opened: Instant,
     wait: Duration,
     prompts: u32,
     usage: Option<Usage>,
+    reasoning: Option<u64>,
     error: Option<String>,
 }
 
@@ -138,7 +146,7 @@ impl Morph {
             + followups.last().map_or(0, |last| last.retry.len());
         let permit = self.budget.acquire(bytes, request.imported);
         let wait = opened.elapsed();
-        let mut usage = None;
+        let mut charge = None;
         let mut sent = false;
         // Recheck the daemon and resolve the key and endpoint together
         // after queueing. Never keep a revoked provider alive across nodes.
@@ -156,7 +164,7 @@ impl Morph {
                 Ok(mut permit) => {
                     let body = messages(&self.model, request, followups);
                     sent = true;
-                    self.send(provider, body, &mut permit, &mut usage)
+                    self.send(provider, body, &mut permit, &mut charge)
                 }
             },
         };
@@ -180,12 +188,18 @@ impl Morph {
             wait: Duration::ZERO,
             prompts: 0,
             usage: None,
+            reasoning: Some(0),
             error: None,
         });
         stats.wait += wait;
         stats.prompts += u32::from(sent);
         stats.error = result.as_ref().err().map(|e| e.message.clone());
-        if let Some(usage) = usage {
+        // Only report a total if every attempt reported its share.
+        stats.reasoning = stats
+            .reasoning
+            .zip(charge.as_ref().and_then(|c| c.reasoning))
+            .map(|(a, b)| a.saturating_add(b));
+        if let Some(Charge { total: usage, .. }) = charge {
             let sum = stats.usage.get_or_insert_default();
             sum.input = sum.input.saturating_add(usage.input);
             sum.output = sum.output.saturating_add(usage.output);
@@ -199,7 +213,7 @@ impl Morph {
         provider: Provider,
         body: Value,
         permit: &mut budget::Permit<'_>,
-        usage: &mut Option<Usage>,
+        charge: &mut Option<Charge>,
     ) -> Result<Reply, ModelError> {
         // Neither error bodies nor transport errors (which can include
         // request URLs) belong in traces or the user's chat.
@@ -229,8 +243,8 @@ impl Morph {
         // have used the estimated tokens even if its usage never arrives.
         permit.received(None);
         let value = response_json(response.into_reader())?;
-        *usage = counts(&value["usage"]);
-        permit.received(*usage);
+        *charge = counts(&value["usage"]);
+        permit.received(charge.as_ref().map(|c| c.total));
         reply(&value)
     }
 
@@ -256,6 +270,7 @@ impl Morph {
             "ms": ms,
             "prompts": stats.prompts,
             "usage": stats.usage.as_ref().map(crate::trace::usage),
+            "reasoning_tokens": stats.reasoning,
             "cost_usd": null,
             "ok": stats.error.is_none(),
             "error": stats.error.as_deref().map(|e| owner.trace.text(e)),
@@ -350,18 +365,24 @@ fn retry_after(response: &ureq::Response) -> Option<Duration> {
         .ok()
 }
 
-fn counts(usage: &Value) -> Option<Usage> {
+fn counts(usage: &Value) -> Option<Charge> {
     let total = usage["prompt_tokens"].as_u64()?;
     let cached = usage["prompt_tokens_details"]["cached_tokens"]
         .as_u64()
         .or_else(|| usage["prompt_cache_hit_tokens"].as_u64())
         .unwrap_or(0)
         .min(total);
-    Some(Usage {
-        input: total - cached,
-        cache_read: cached,
-        output: usage["completion_tokens"].as_u64()?,
-        cache_write: 0,
+    let output = usage["completion_tokens"].as_u64()?;
+    Some(Charge {
+        total: Usage {
+            input: total - cached,
+            cache_read: cached,
+            output,
+            cache_write: 0,
+        },
+        reasoning: usage["completion_tokens_details"]["reasoning_tokens"]
+            .as_u64()
+            .filter(|&n| n <= output),
     })
 }
 
