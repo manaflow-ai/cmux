@@ -319,7 +319,7 @@ impl SubagentTree {
 }
 
 /// An id that names one folder or file and nothing else: ASCII letters, digits, `-` and `_`.
-fn is_plain_id(id: &str) -> bool {
+pub(crate) fn is_plain_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -346,7 +346,7 @@ fn message_action(message: &str) -> Option<String> {
 /// or `content`). Handles structured JSON objects, agy's prose-wrapped JSON output
 /// (`Created the following subagent:\n{"conversationId": "...", "logAbsoluteUri": "file://..."}`),
 /// plain `conversationId: <id>` text, and `logAbsoluteUri` paths.
-fn extract_conversation_id(update: &Value) -> Option<String> {
+pub(crate) fn extract_conversation_id(update: &Value) -> Option<String> {
     if let Some(raw) = update.get("rawOutput") {
         if let Some(cid) = conversation_id_from_value(raw) {
             return Some(cid);
@@ -428,6 +428,64 @@ fn conversation_id_from_uri(text: &str) -> Option<String> {
         return None;
     }
     is_plain_id(cid).then(|| cid.to_owned())
+}
+
+/// Extracts a local `transcript.jsonl` path from `logAbsoluteUri` / `log_absolute_uri` in an
+/// `invoke_subagent` tool result (`rawOutput` or `content`), if reported.
+pub(crate) fn extract_log_path(update: &Value) -> Option<std::path::PathBuf> {
+    if let Some(raw) = update.get("rawOutput") {
+        if let Some(path) = log_path_from_value(raw) {
+            return Some(path);
+        }
+        if let Some(s) = raw.as_str()
+            && let Some(path) = log_path_from_text(s)
+        {
+            return Some(path);
+        }
+    }
+    if let Some(parts) = update.get("content").and_then(Value::as_array) {
+        for part in parts {
+            let text = part
+                .pointer("/content/text")
+                .and_then(Value::as_str)
+                .or_else(|| part.get("text").and_then(Value::as_str));
+            if let Some(text) = text
+                && let Some(path) = log_path_from_text(text)
+            {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+fn log_path_from_value(value: &Value) -> Option<std::path::PathBuf> {
+    let uri = value
+        .get("logAbsoluteUri")
+        .or_else(|| value.get("log_absolute_uri"))
+        .and_then(Value::as_str)?;
+    parse_log_uri(uri)
+}
+
+fn log_path_from_text(text: &str) -> Option<std::path::PathBuf> {
+    for (idx, _) in text.match_indices('{') {
+        let Some(slice) = text.get(idx..) else { continue };
+        let mut de = serde_json::Deserializer::from_str(slice).into_iter::<Value>();
+        if let Some(Ok(val)) = de.next()
+            && let Some(path) = log_path_from_value(&val)
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn parse_log_uri(uri: &str) -> Option<std::path::PathBuf> {
+    let trimmed = uri.trim();
+    let path_str = trimmed.strip_prefix("file://").unwrap_or(trimmed);
+    let path = std::path::PathBuf::from(path_str);
+    (path.is_absolute() && path.file_name().is_some_and(|f| f == "transcript.jsonl"))
+        .then_some(path)
 }
 
 /// What a failed call said: its content's text, else its raw output.

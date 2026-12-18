@@ -1167,7 +1167,7 @@ fn truncate_last_message(text: &str) -> String {
 }
 
 #[path = "subagents_antigravity.rs"]
-mod antigravity;
+pub(crate) mod antigravity;
 #[path = "subagents_antigravity_workflow.rs"]
 mod antigravity_workflow;
 #[cfg(all(test, acpmux_tests_rest))]
