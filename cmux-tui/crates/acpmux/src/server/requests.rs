@@ -48,6 +48,9 @@ mod reopen_attach_bytes_tests;
 #[cfg(test)]
 #[path = "requests/session_load_newest_tests.rs"]
 mod session_load_newest_tests;
+#[cfg(test)]
+#[path = "requests/session_load_replay_budget_tests.rs"]
+mod session_load_replay_budget_tests;
 mod settled_attach;
 #[cfg(test)]
 #[path = "requests/settled_attach_tests.rs"]
