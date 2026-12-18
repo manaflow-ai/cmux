@@ -34,27 +34,21 @@ public struct ChiefAIProviders: Equatable, Sendable {
     /// The companies to name, in the order Chief uses them (its turns first). Empty when
     /// ``isKnown`` is false: then nothing is named.
     public let named: [Provider]
-    /// What an agreement covers (``ChiefAIConsent``): each named company's id when every one is
-    /// named; else, as the question named no company, each harness as `harness:<id>` (`unknown`
-    /// with no engine report at all). So a switch to another engine asks again, and an agreement
-    /// to the general question never covers a company it did not name.
-    public let keys: Set<String>
 
     /// Whether every service Chief sends to is named.
     public var isKnown: Bool { !named.isEmpty }
 
     /// Nobody known: no engine report from the Mac yet.
-    public static let unknown = ChiefAIProviders(named: [], keys: ["unknown"])
+    public static let unknown = ChiefAIProviders(named: [])
 
-    init(named: [Provider], keys: Set<String>) {
+    init(named: [Provider]) {
         self.named = named
-        self.keys = keys
     }
 
     /// The services of `report`'s engine; ``unknown`` without one.
     public init(_ report: ChiefEngineReport?) {
         guard let engine = report?.engine, let turn = Self.harness(engine.harness) else {
-            self.init(named: [], keys: Self.unknown.keys)
+            self.init(named: [])
             return
         }
         // Older reports omit the auxiliary harness. Keep the previous
@@ -66,15 +60,13 @@ public struct ChiefAIProviders: Equatable, Sendable {
         for harness in roles {
             guard let provider = Self.provider(of: harness) else {
                 // One service the phone cannot name makes the whole question generic: naming only
-                // the known ones would read as the full list. Its agreement covers these harnesses,
-                // not their companies: a cmux models Chief also compacts on Claude, yet agreeing to
-                // it must not let a later Claude Chief skip the question that names Anthropic.
-                self.init(named: [], keys: Set(roles.map { "harness:" + $0 }))
+                // the known ones would read as the full list.
+                self.init(named: [])
                 return
             }
             if !named.contains(provider) { named.append(provider) }
         }
-        self.init(named: named, keys: Set(named.map(\.rawValue)))
+        self.init(named: named)
     }
 
     /// The default harness: acpmux's Claude Code adapter on the person's own `claude` login
