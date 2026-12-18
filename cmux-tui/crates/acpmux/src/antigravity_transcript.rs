@@ -70,6 +70,11 @@ impl TranscriptTail {
         &self.snapshot
     }
 
+    /// Whether the last complete line reached EOF, including any intervening writes.
+    pub(crate) fn caught_up(&self, file: &std::fs::File) -> bool {
+        file.metadata().is_ok_and(|meta| self.offset == meta.len())
+    }
+
     /// Marks a previously settled child running again (e.g. after `send_message` woke it) while
     /// preserving `offset` past the already-read terminal entry so polling waits for new lines.
     pub fn mark_running(&mut self) {

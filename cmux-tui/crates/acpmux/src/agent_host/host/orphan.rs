@@ -127,24 +127,6 @@ struct AgySubagent {
     tail: TranscriptTail,
 }
 
-/// Snapshot of one active Antigravity subagent passed off-loop to inspect its `transcript.jsonl`.
-#[derive(Clone)]
-struct AgyProbe {
-    call_id: String,
-    conv_id: Option<String>,
-    log_path: Option<PathBuf>,
-    tail: TranscriptTail,
-}
-
-/// Result of polling one Antigravity child's `transcript.jsonl`.
-struct AgyProbeResult {
-    call_id: String,
-    conv_id: Option<String>,
-    log_path: Option<PathBuf>,
-    tail: TranscriptTail,
-    finished: bool,
-}
-
 /// A host's own end ([`OrphanExit`]), and what it tracks for it.
 #[derive(Default)]
 pub(super) struct Orphan {
@@ -222,6 +204,13 @@ impl Orphan {
     /// non-Claude harnesses (`track_subagents == true`) ACP subagent notifications and Antigravity
     /// subagent tool calls update the live in-process subagent set.
     pub(super) fn note_entry(&mut self, entry: &Entry, track_subagents: bool) {
+        // In-process children cannot outlive the harness. Even a missing transcript or
+        // lost final state must not strand this host waiting for a controller after exit.
+        if matches!(entry, Entry::Exit { .. }) {
+            self.active_subagents.clear();
+            self.agy_subagents.clear();
+            return;
+        }
         let Entry::In { msg } = entry else { return };
         if msg.get("method").is_none()
             && let Some(id) = msg.get("id")
@@ -260,10 +249,10 @@ impl Orphan {
                     .filter(|s| !s.is_empty())
                 {
                     let state = update.get("state").and_then(Value::as_str).unwrap_or("completed");
-                    if matches!(state, "running" | "in_progress" | "pending") {
-                        self.active_subagents.insert(id.to_owned());
-                    } else {
+                    if matches!(state, "completed" | "failed" | "cancelled" | "canceled") {
                         self.active_subagents.remove(id);
+                    } else if matches!(state, "running" | "in_progress" | "pending") {
+                        self.active_subagents.insert(id.to_owned());
                     }
                 }
             }
@@ -316,18 +305,14 @@ impl Orphan {
         if let Some(path) = log_path {
             entry.log_path = Some(path);
         }
-        let has_conv_id = entry.conv_id.is_some();
         if let Some(cid) = entry.conv_id.clone() {
-            let known_path = entry.log_path.clone();
-            let known_tail = entry.tail.clone();
             if self.agy_known.len() >= MAX_AGY_KNOWN && !self.agy_known.contains_key(&cid) {
                 self.agy_known.clear();
             }
-            self.agy_known.insert(cid, (call.to_owned(), known_path, known_tail));
-        }
-        // A completed `invoke_subagent` without a child `conversationId` ran synchronously in
-        // the foreground and is already done.
-        if status == Some("completed") && !has_conv_id {
+            self.agy_known
+                .insert(cid, (call.to_owned(), entry.log_path.clone(), entry.tail.clone()));
+        } else if status == Some("completed") {
+            // No conversationId means the foreground invocation already finished.
             self.agy_subagents.remove(call);
         }
     }
@@ -350,22 +335,17 @@ impl Orphan {
             active.tail.mark_running();
             return;
         }
-        if let Some((call_id, log_path, tail)) = self.agy_known.get(recipient).cloned() {
-            let mut tail = tail;
+        if let Some((cid, (call_id, log_path, tail))) = self
+            .agy_known
+            .get_key_value(recipient)
+            .or_else(|| self.agy_known.iter().find(|(_, (call, _, _))| call == recipient))
+        {
+            let mut tail = tail.clone();
             tail.mark_running();
             self.agy_subagents.insert(
-                call_id,
-                AgySubagent { conv_id: Some(recipient.to_owned()), log_path, tail },
+                call_id.clone(),
+                AgySubagent { conv_id: Some(cid.clone()), log_path: log_path.clone(), tail },
             );
-        } else if let Some((cid, (call_id, log_path, tail))) = self
-            .agy_known
-            .iter()
-            .find(|(_, (call, _, _))| call == recipient)
-            .map(|(c, v)| (c.clone(), v.clone()))
-        {
-            let mut tail = tail;
-            tail.mark_running();
-            self.agy_subagents.insert(call_id, AgySubagent { conv_id: Some(cid), log_path, tail });
         }
     }
 
@@ -420,28 +400,17 @@ impl Orphan {
         }
     }
 
-    fn agy_probes(&self) -> Vec<AgyProbe> {
-        self.agy_subagents
-            .iter()
-            .filter(|(_, sub)| sub.conv_id.is_some() || sub.log_path.is_some())
-            .map(|(call_id, sub)| AgyProbe {
-                call_id: call_id.clone(),
-                conv_id: sub.conv_id.clone(),
-                log_path: sub.log_path.clone(),
-                tail: sub.tail.clone(),
-            })
-            .collect()
-    }
-
-    fn apply_agy_probes(&mut self, results: Vec<AgyProbeResult>) {
-        for res in results {
-            if res.finished {
-                self.agy_subagents.remove(&res.call_id);
-                if let Some(cid) = res.conv_id {
-                    self.agy_known.insert(cid, (res.call_id, res.log_path, res.tail));
+    fn apply_agy_probes(&mut self, results: Vec<(String, AgySubagent, bool)>) {
+        for (call, sub, finished) in results {
+            if finished {
+                self.agy_subagents.remove(&call);
+                if let Some(cid) = sub.conv_id
+                    && let Some(known) = self.agy_known.get_mut(&cid)
+                {
+                    known.2 = sub.tail;
                 }
-            } else if let Some(entry) = self.agy_subagents.get_mut(&res.call_id) {
-                entry.tail = res.tail;
+            } else if let Some(entry) = self.agy_subagents.get_mut(&call) {
+                entry.tail = sub.tail;
             }
         }
     }
@@ -450,12 +419,7 @@ impl Orphan {
     /// `brain_dirs` and settles any that have completed, failed, or been cancelled on disk.
     #[cfg(test)]
     pub(super) fn reconcile_agy_with_dirs(&mut self, brain_dirs: &[PathBuf]) {
-        let probes = self.agy_probes();
-        if probes.is_empty() {
-            return;
-        }
-        let results = poll_agy_probes(probes, brain_dirs);
-        self.apply_agy_probes(results);
+        self.apply_agy_probes(poll_agy_probes(&self.agy_subagents, brain_dirs));
     }
 }
 
@@ -508,23 +472,22 @@ fn open_agy_transcript(
     None
 }
 
-fn poll_agy_probes(probes: Vec<AgyProbe>, brain_dirs: &[PathBuf]) -> Vec<AgyProbeResult> {
+fn poll_agy_probes(
+    probes: &HashMap<String, AgySubagent>,
+    brain_dirs: &[PathBuf],
+) -> Vec<(String, AgySubagent, bool)> {
     probes
-        .into_iter()
-        .map(|mut probe| {
-            if let Some(mut file) =
-                open_agy_transcript(probe.log_path.as_deref(), probe.conv_id.as_deref(), brain_dirs)
-            {
-                let _ = probe.tail.poll_file(&mut file, None);
-            }
-            let finished = !matches!(probe.tail.snapshot().state, ChildState::Running);
-            AgyProbeResult {
-                call_id: probe.call_id,
-                conv_id: probe.conv_id,
-                log_path: probe.log_path,
-                tail: probe.tail,
-                finished,
-            }
+        .iter()
+        .filter_map(|(call, sub)| {
+            let mut file =
+                open_agy_transcript(sub.log_path.as_deref(), sub.conv_id.as_deref(), brain_dirs)?;
+            let mut sub = sub.clone();
+            sub.tail.poll_file(&mut file, None).ok()?;
+            // A bounded read can end on an earlier turn's DONE while a newer turn is
+            // still unread, even if it is just a partially written next line.
+            let finished = !matches!(sub.tail.snapshot().state, ChildState::Running)
+                && sub.tail.caught_up(&file);
+            Some((call.clone(), sub, finished))
         })
         .collect()
 }
@@ -565,15 +528,13 @@ impl State {
     /// Reconciles active Antigravity subagents against their `transcript.jsonl` files off the
     /// event loop so settled children do not keep an orphaned host alive forever.
     async fn reconcile_agy_subagents(&mut self) {
-        let probes = self.orphan.agy_probes();
+        let probes = self.orphan.agy_subagents.clone();
         if probes.is_empty() {
             return;
         }
         let brain_dirs = agy_brain_dirs(&self.spec.env);
-        let results = blocking_or_inline(TREE_READ_WAIT, move || {
-            poll_agy_probes(probes.clone(), &brain_dirs)
-        })
-        .await;
+        let results =
+            blocking_or_inline(TREE_READ_WAIT, move || poll_agy_probes(&probes, &brain_dirs)).await;
         self.orphan.apply_agy_probes(results);
     }
 
