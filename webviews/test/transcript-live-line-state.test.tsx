@@ -10,7 +10,7 @@ import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/mode
 import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
 import { SUBAGENTS } from "../src/agent-session/acpmux/subagents/subagentFold";
 import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
-import { SILENT_MS } from "../src/agent-session/acpmux/conversation/thinkingModel";
+import { FIRST_REPLY_SILENT_MS, SILENT_MS } from "../src/agent-session/acpmux/conversation/thinkingModel";
 import { WorkingCountsContext } from "../src/agent-session/acpmux/conversation/workingForModel";
 import { THINKING, trayWaitAgents, turnView } from "../src/agent-session/acpmux/conversation/turns";
 import { withSubagentLines } from "../src/agent-session/acpmux/subagents/runningTray";
@@ -262,14 +262,17 @@ test("once the reply has stopped, the line's clock and token count stop with it"
 });
 
 // #62398 (Leo: "mango has been "thinking" for an inordinate amount of time. i think they're bugged and we need to fix
-// this bug"): a prompt with nothing heard yet reads Thinking for SILENT_MS, then names its wait on the model.
+// this bug"): a prompt with nothing heard yet reads Thinking for FIRST_REPLY_SILENT_MS, then names its wait on the model.
 test("before the turn's first output it reads Thinking, then names its wait on the model's first reply", () => {
   const user = row("u", "user");
   const line = codex([user]).at(-1)!;
   expect(line.turnTotal).toBe(true);
   expect(line.liveWait).toEqual({ kind: "prompt" });
   expect(drawn(line, user.at + 6_000)).toBe("Thinking 6s");
-  expect(drawn(line, user.at + 18_000)).toBe("Waiting on the model's first reply 18s · turn 18s");
+  expect(drawn(line, user.at + 24_000)).toBe("Thinking 24s");
+  expect(drawn(line, user.at + FIRST_REPLY_SILENT_MS + 2_000)).toBe(
+    `Waiting on the model's first reply ${(FIRST_REPLY_SILENT_MS + 2_000) / 1_000}s · turn ${(FIRST_REPLY_SILENT_MS + 2_000) / 1_000}s`,
+  );
 });
 
 test("the long-wait gallery entry's live line names the subagent wait and shows the turn's time", () => {

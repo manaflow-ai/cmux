@@ -68,7 +68,7 @@ import { isVisiblyEmptyMessage, isVisiblyEmptyText } from "./visibleMessage";
 import { agentCall } from "./agentCalls";
 import { hidesEveryCall } from "./mcpPresentation";
 import { hasThoughtHeading, isThought, isQuietThought, thoughtDuration } from "./thoughts";
-import { SILENT_MS } from "./thinkingModel";
+import { FIRST_REPLY_SILENT_MS, SILENT_MS } from "./thinkingModel";
 import {
   BACKGROUND_TURN,
   backgroundTurnRowId,
@@ -478,6 +478,8 @@ export function turnView(
     working?: boolean;
     clockOffset?: number;
     turnStartedAtMs?: number;
+    /** True while acpmux is waking or starting the local agent before `session/prompt`. */
+    wakingAgent?: boolean;
     /** The session's harness family; picks how a finished turn folds (turnFoldStyle.ts). */
     agentFamily?: string;
     /** The running turn's foreground subagents the running tray took out of `rows`. */
@@ -493,6 +495,7 @@ export type TurnView = {
   expanded: Folds;
   clockOffset: number;
   turnStartedAtMs?: number;
+  wakingAgent?: boolean;
   agentFamily?: string;
   working: boolean;
   messageBreaks: readonly number[];
@@ -673,6 +676,7 @@ export function turnViewFrom(
     working = false,
     clockOffset = 0,
     turnStartedAtMs,
+    wakingAgent,
     agentFamily,
     waitingSteers,
     messageBreaks = NO_MESSAGE_BREAKS,
@@ -684,6 +688,7 @@ export function turnViewFrom(
     working?: boolean;
     clockOffset?: number;
     turnStartedAtMs?: number;
+    wakingAgent?: boolean;
     agentFamily?: string;
     /// Steers the agent has not read (snapshot `waitingSteers`); one array while they hold.
     waitingSteers?: readonly string[];
@@ -708,6 +713,7 @@ export function turnViewFrom(
     previous.expanded === expanded &&
     previous.clockOffset === clockOffset &&
     previous.turnStartedAtMs === turnStartedAtMs &&
+    previous.wakingAgent === wakingAgent &&
     previous.agentFamily === agentFamily &&
     previous.messageBreaks === messageBreaks &&
     previous.working === working &&
@@ -726,6 +732,7 @@ export function turnViewFrom(
         working,
         clockOffset,
         turnStartedAtMs,
+        wakingAgent,
         agentFamily,
         waitingSteers,
         messageBreaks,
@@ -885,6 +892,7 @@ export function turnViewFrom(
     previous.expanded === expanded &&
     previous.clockOffset === clockOffset &&
     previous.turnStartedAtMs === turnStartedAtMs &&
+    previous.wakingAgent === wakingAgent &&
     previous.agentFamily === agentFamily &&
     previous.messageBreaks === messageBreaks &&
     previous.working === working &&
@@ -954,6 +962,7 @@ export function turnViewFrom(
       working,
       clockOffset,
       turnStartedAtMs,
+      wakingAgent,
       agentFamily,
       waitingSteers,
       messageBreaks,
@@ -971,6 +980,7 @@ export function turnViewFrom(
         working,
         clockOffset,
         turnStartedAtMs,
+        wakingAgent,
         agentFamily,
         waitingSteers,
         messageBreaks,
@@ -1068,6 +1078,7 @@ export function turnViewFrom(
       at === retryAt,
       live ? turnStartedAtMs : undefined,
       arms,
+      live && wakingAgent === true,
     );
     // Other sessions' messages the agent read stay as their own lines (IncomingMessageCard.tsx). An
     // unread one (a steer waiting for its step) goes to the end group of waiting messages
@@ -1221,6 +1232,7 @@ export function turnViewFrom(
     expanded,
     clockOffset,
     turnStartedAtMs,
+    wakingAgent,
     agentFamily,
     working,
     messageBreaks,
@@ -1710,6 +1722,7 @@ function shapedTurn(
   retryTarget = false,
   turnStartedAtMs?: number,
   { foldStyle, repliesArm, steeredArm, messagesArm, lineArm, compact }: TurnArms = turnArms(agentFamily),
+  wakingAgent = false,
 ): AcpmuxRow[] {
   const user = rows[start]!;
   // A running turn changes with every event: never cached, so it needs no open-fold key and a streamed token does no work for it.
@@ -1816,6 +1829,9 @@ function shapedTurn(
       trayAgents,
       endedBackgroundTurns(source),
       turnStartedAtMs,
+      undefined,
+      undefined,
+      wakingAgent,
     );
     // The `stacked` arm draws the person's steers right under the prompt, live and ended (turnFoldSteered.experiment.ts): they never move on fold.
     const stacked = steeredArm === "stacked" && foldStyle.conclusion;
@@ -2620,6 +2636,7 @@ function shapeTurn(
   concluding = false,
   // The pass is already noted as the running turn's shape (`notedLiveShape`): note no other.
   noted = false,
+  wakingAgent = false,
 ): AcpmuxRow[] {
   const end = turn.findIndex((row) => row.kind === "turnSummary");
   if (end < 0) {
@@ -2692,6 +2709,7 @@ function shapeTurn(
             turnStartedAtMs,
             turnFoldStyle(agentFamily).conclusion && isAgentPrompt(user),
             expanded.has(`${WORKED}-${user.id}`),
+            wakingAgent,
           ],
           drawnTurn(expanded, live),
         )
@@ -4002,10 +4020,11 @@ function liveTurn(
   turnStartedAtMs?: number,
   foldsPrompt = false,
   workOpen = false,
+  wakingAgent = false,
 ): AcpmuxRow[] {
   return withRetry(
     turn,
-    shapeLiveTurn(user, turn, clockOffset, trayAgents, turnStartedAtMs, foldsPrompt, workOpen),
+    shapeLiveTurn(user, turn, clockOffset, trayAgents, turnStartedAtMs, foldsPrompt, workOpen, wakingAgent),
     clockOffset,
   );
 }
@@ -4017,6 +4036,7 @@ type LiveTurnArgs = readonly [
   turnStartedAtMs: number | undefined,
   foldsPrompt: boolean,
   workOpen: boolean,
+  wakingAgent?: boolean,
 ];
 
 /// The running turn's rows as a `turnViewFrom` pass last shaped them (`shaped`, live line last), their
@@ -4191,6 +4211,7 @@ function shapeLiveTurn(
   turnStartedAtMs?: number,
   foldsPrompt = false,
   workOpen = false,
+  wakingAgent = false,
 ): AcpmuxRow[] {
   const all: AcpmuxRow[] = [];
   let worked = false;
@@ -4228,6 +4249,7 @@ function shapeLiveTurn(
     worked,
     workOpen,
     all,
+    wakingAgent,
   );
   if (!wrapUp) return shaped;
   const card: AcpmuxRow = {
@@ -4328,6 +4350,7 @@ function shapeLiveRows(
   worked = drawn.some((row) => row.kind === "activity" && row.inBackground === undefined),
   workOpen = false,
   clockRows: readonly AcpmuxRow[] = drawn,
+  wakingAgent = false,
 ): AcpmuxRow[] {
   // A started chat or render card is output, not the latest step. That step is read before the
   // Codex-style runs fold, since its call is what the live line names.
@@ -4362,7 +4385,7 @@ function shapeLiveRows(
     // A call still running before the latest run keeps its own row.
     const carried = lineOnly ? undefined : runningBeforeLastRun(drawn);
     const rows = codexRuns(drawn, named?.tool.id, lineOnly, carried, arm === "open");
-    return codexLiveTurn(user, drawn, rows, last, named, at, clockOffset, trayAgents, start);
+    return codexLiveTurn(user, drawn, rows, last, named, at, clockOffset, trayAgents, start, wakingAgent);
   };
   let shaped = shapeAs(chosen);
   // `folded` hides work only under a "Working for" that opens it: a turn with no such line
@@ -4739,6 +4762,7 @@ function codexLiveTurn(
   clockOffset: number,
   trayAgents = 0,
   start = user.at,
+  wakingAgent = false,
 ): AcpmuxRow[] {
   // A stretch already ended with its footer (an agent-run turn, reply buttons drawn) while the chat
   // still works: the line takes the footer's slot and the footer returns when the work ends, so nothing
@@ -4776,8 +4800,8 @@ function codexLiveTurn(
       // think they're bugged and we need to fix this bug").
       Object.assign(line, liveClock([user], start, clockOffset), {
         turnTotal: true,
-        heardKey: `0:${user.id}:${user.version}`,
-        liveWait: liveWait(drawn, user),
+        heardKey: `0:${user.id}:${user.version}${wakingAgent ? ":waking" : ""}`,
+        liveWait: wakingAgent ? { kind: "resuming" } : liveWait(drawn, user),
       });
     }
     return [...rows, line];
@@ -5448,7 +5472,8 @@ export function liveClock(
     for (let i = 0; i < afterStep.length; i += 1) {
       const span = afterStep[i]!;
       const from = Math.max(span.from, step);
-      if (from - last >= SILENT_MS) phase = from;
+      const quietLimit = step === start && last === start ? FIRST_REPLY_SILENT_MS : SILENT_MS;
+      if (from - last >= quietLimit) phase = from;
       if (span.to > last) last = span.to;
     }
   }

@@ -5,14 +5,16 @@
 // words are chosen here, next to the line's other labels (Thinking.tsx), not in the daemon.
 import type { Translate } from "../i18n";
 
-/// Past SILENT_MS with nothing heard (Thinking.tsx `silent`) the model is still working on the
-/// turn's next request; what it last heard says which one:
+/// Past `silentThresholdMs` with nothing heard (Thinking.tsx `silent`) the turn is still waiting
+/// on the agent or model; what it last heard says which one:
+/// - `resuming`: acpmux is waking or starting the local agent process before `session/prompt` goes out.
 /// - `prompt`: nothing from the model since the prompt (or a notice) set the turn going.
 /// - `step`: the call `step` names just returned, and the model reads its result.
 /// - `message`: another agent's message (`from`) just came in.
 /// - `queued`: the person's message waits in the turn for the agent to read it.
 /// - `next`: after a thought or a reply, the model's next step.
 export type LiveWait =
+  | { kind: "resuming" }
   | { kind: "prompt" }
   | { kind: "step"; step: string }
   | { kind: "message"; from: string }
@@ -34,6 +36,8 @@ export const sameLiveWait = (a: LiveWait | undefined, b: LiveWait | undefined): 
 /// The silent line's words: "Waiting on the model after Read App.tsx", never "Waiting".
 export function waitingLabel(t: Translate, wait: LiveWait | undefined): string {
   switch (wait?.kind) {
+    case "resuming":
+      return t("turn.live.waitingAgentResume");
     case "prompt":
       return t("turn.live.waitingFirstReply");
     case "step":

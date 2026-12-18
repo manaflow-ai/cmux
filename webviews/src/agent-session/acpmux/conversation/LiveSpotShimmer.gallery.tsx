@@ -22,6 +22,7 @@ const wait = (waiting: WaitingOn, node: ReactNode) => <WaitingOnContext value={w
 // that goes in there write more detailed things than just waiting").
 const WAITS: [string, LiveWait | undefined][] = [
   ["Waiting: after a step", { kind: "step", step: "Ran bun test" }],
+  ["Waiting: agent resuming", { kind: "resuming" }],
   ["Waiting: first reply", { kind: "prompt" }],
   ["Waiting: a message", { kind: "message", from: "picker" }],
   ["Waiting: queued", { kind: "queued" }],

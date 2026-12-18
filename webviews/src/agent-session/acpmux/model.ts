@@ -1645,6 +1645,9 @@ export type AcpmuxSnapshot = {
   isWorking: boolean;
   /// Current turn's daemon start time, session clock. Unset when no turn runs.
   turnStartedAtMs?: number;
+  /// True while a prompt opened the turn and acpmux is still waking or starting the local agent
+  /// process before `turn_started` / `session/prompt` (so the live line never blames the model).
+  wakingAgent?: true;
   /**
    * Agent's guess at the next prompt (acpmux `prompt_suggestion`, Claude Code's prompt
    * suggestions), for composer ghost text: set only between turns, with no newer prompt or turn

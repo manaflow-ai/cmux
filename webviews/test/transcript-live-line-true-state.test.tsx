@@ -15,7 +15,9 @@ import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { Thinking } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/Thinking"));
-const { SILENT_MS } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/thinkingModel"));
+const { FIRST_REPLY_SILENT_MS, SILENT_MS } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/thinkingModel"),
+);
 const { continuationStart, liveClock, THINKING, turnView } = await importWithDom(
   () => import("../src/agent-session/acpmux/conversation/turns"),
 );
@@ -218,10 +220,13 @@ test("a notice that set the agent going again after its reply starts the turn's 
   expect(continuationStart([prompt, reply, followUp], T0)).toBe(T0);
   const line = liveLine([prompt, reply, notice]);
   expect(line.at).toBe(notice.at);
-  // Nothing heard since the notice: past SILENT_MS the line names its wait on the model (#62398), on the
-  // notice's clock.
+  // Nothing heard since the notice: stays Thinking during normal initial prefill, then past
+  // FIRST_REPLY_SILENT_MS names its wait on the model (#62398), on the notice's clock.
   expect(drawn(line, notice.at + 6_000)).toBe("Thinking 6s");
-  expect(drawn(line, notice.at + 24_000)).toBe("Waiting on the model's first reply 24s · turn 24s");
+  expect(drawn(line, notice.at + 24_000)).toBe("Thinking 24s");
+  expect(drawn(line, notice.at + FIRST_REPLY_SILENT_MS + 2_000)).toBe(
+    `Waiting on the model's first reply ${(FIRST_REPLY_SILENT_MS + 2_000) / 1_000}s · turn ${(FIRST_REPLY_SILENT_MS + 2_000) / 1_000}s`,
+  );
   // A call after the reply: the agent was still at work, so a notice steered in then (acpmux
   // who-else) set nothing going and the clock keeps the prompt's start. A thought is not a call.
   const ran = activity("r", T0 + 61_000, [shell("bun run typecheck", "completed", T0 + 61_000, T0 + 70_000)]);

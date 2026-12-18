@@ -1,5 +1,6 @@
 import type { AcpmuxTurnRetry } from "../model";
 import type { Translate } from "../i18n";
+import type { LiveWait } from "./liveWait";
 
 /// A rate limit or an overloaded model, for an acpmux older than `line` (hub/turn_retry.rs
 /// `retry_line` makes the same test): the model answered and is busy, not out of reach.
@@ -62,6 +63,19 @@ export const WRITING_MS = 5000;
 /// 2026-11-12, on a frozen "Thinking 683ms": "the whatever ms gets stuck and becomes false really
 /// quickly.... or else gets stale?"). Past WRITING_MS, so a paused reply reads Thinking first.
 export const SILENT_MS = 10_000;
+
+/// How long a turn awaiting the model's first reply (`prompt` / `message`) stays calm "Thinking"
+/// before saying "Waiting on the model's first reply". Reasoning models and buffered ACP harnesses
+/// routinely spend 15–28 s on initial prefill and thinking before streaming their first chunk;
+/// flipping at SILENT_MS (10 s) made normal initial reasoning look stalled.
+export const FIRST_REPLY_SILENT_MS = 30_000;
+
+/// Silence threshold before the live line names its wait (`Thinking.tsx`): initial model prefill
+/// gets FIRST_REPLY_SILENT_MS, while mid-turn waits and local agent resumes stay responsive at
+/// SILENT_MS.
+export function silentThresholdMs(wait: LiveWait | undefined): number {
+  return wait?.kind === "prompt" || wait?.kind === "message" ? FIRST_REPLY_SILENT_MS : SILENT_MS;
+}
 
 /// The live line's words split as Claude Code words them: the action ("Using repo", "Running",
 /// "Sending"), then the rest (": repo grep", " bun test"), both in the line's one muted tone
