@@ -38,13 +38,14 @@ extension AgentPaneCloudMachines {
                 try await services.cloud.appOps("cloud.plan.get", .object([:]), nil, .script)
             } ?? .unknown
             let listed = await read
-            let classicInventory = CloudClassicMigrationStatus.inventory(await readClassic ?? [], status: await migration)
+            let classicListed = await readClassic
+            let classicInventory = CloudClassicMigrationStatus.inventory(classicListed ?? [], status: await migration)
             return Inventory(
                 signedIn: true,
                 loaded: true,
                 machines: (listed ?? []).map(Machine.init(v2:)) + classicInventory.machines,
                 account: services.cloud.account,
-                complete: listed != nil && readClassic != nil,
+                complete: listed != nil && classicListed != nil,
                 team: TeamRowText.paneTeam(services.cloud.auth),
                 teams: TeamRowText.paneTeams(services.cloud.auth),
                 plan: plan,
