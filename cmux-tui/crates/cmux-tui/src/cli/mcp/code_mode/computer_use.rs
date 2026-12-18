@@ -22,17 +22,30 @@ use super::{COMPUTER_USE_FAMILY, DOCS_MAX_LIMIT, EXEC, MAX_IMAGE_BYTES, MAX_IMAG
 pub(in crate::cli::mcp) const TERMINAL_AGENT_ENV: &str = "CMUX_MCP_TERMINAL_AGENT";
 
 /// What `cmux_exec` says when the chat has computer use.
-pub(in crate::cli::mcp) const COMPUTER_USE_NOTE: &str = " Built-in cmux Computer Use (`cu_*`) drives \
-    desktop apps in the background; `cmux.docs(\"cu\")` lists its tools, safety rules, and examples.";
+pub(in crate::cli::mcp) const COMPUTER_USE_NOTE: &str = " It includes cmux Computer Use, built into cmux \
+    (nothing to install; prefer it over any other computer-use driver): the cu_* tools see \
+    and use the apps on this computer and on the person's other machines (`machine`, \
+    list_machines), in the background, without taking their focus. Use them for any task in \
+    a desktop app, never osascript, AppleScript or xdotool keystrokes; `cmux.docs(\"cu\")` \
+    lists them with their rules and example scripts. Never type into a terminal or script tool, \
+    never copy app data out of the app unless the person asked, and stop before a payment, a \
+    password, sending a message or deleting that they did not ask for, and say what is left.";
 /// The same for a client with its own Computer Use (Codex): cmux's is the
 /// second choice (acpmux `computer_use::mcp::DEFER_INSTRUCTIONS`).
-pub(in crate::cli::mcp) const COMPUTER_USE_DEFER_NOTE: &str = " Built-in cmux Computer Use (`cu_*`) is \
-    a second option alongside this client's own Computer Use; `cmux.docs(\"cu\")` lists its tools, \
-    safety rules, and examples.";
+pub(in crate::cli::mcp) const COMPUTER_USE_DEFER_NOTE: &str = " It includes cmux Computer Use (the cu_* \
+    tools), a second option: you have your own Computer Use, so use cu_* only when the person \
+    asks for cmux Computer Use or names these tools, never by default; `cmux.docs(\"cu\")` \
+    lists them with their rules and example scripts. Never type into a terminal or script tool, \
+    never copy app data out of the app unless the person asked, and stop before a payment, a \
+    password, sending a message or deleting that they did not ask for, and say what is left.";
 /// How a script drives Computer Use, in `cmux_exec`'s description.
-pub(in crate::cli::mcp) const COMPUTER_USE_SCRIPTING: &str = " In scripts, `cu.<tool>` aliases \
-    `cmux.cu_<tool>` (e.g. `cu.get_ui_tree`, `cu.click`); acting calls default to `observe: false`, \
-    and returning `{type: \"image\", image: N}` placeholders returns those images.";
+pub(in crate::cli::mcp) const COMPUTER_USE_SCRIPTING: &str = " Script Computer Use as one cmux_exec call: \
+    `cu.get_ui_tree({window_id})` (title or app name), `cu.click({window_id, \
+    element_id})`, `cu.type_text`, `cu.press_key`, `cu.wait`, ... (cu.<tool> is \
+    cmux.cu_<tool>), with loops and conditions between them. In a script an acting call skips \
+    its after-action screenshot unless you pass observe: true. A result's images come back as \
+    {type: \"image\", image: N} in its `images`; return the ones you want to see (a \
+    cu.screenshot result, or r.images) and they reach you as images.";
 
 /// The cu_* acting tools whose result carries the window after acting
 /// (`cmux_computer_use::tools::OBSERVES`): inside a script they default to

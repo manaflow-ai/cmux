@@ -365,6 +365,7 @@ async fn chats_list_their_tools_and_claude_turns_mcp_servers_off() {
             row("skill:cmux:cmux-ui-preview", "cmux", "cmux", true, false),
             row("skill:cmux:cmux-rich-output", "cmux", "cmux", true, false),
             row("skill:cmux:agents", "cmux", "cmux", true, false),
+            row("skill:cmux:cmux-chat", "cmux", "cmux", true, false),
             row("skill:cmux:cmux-quota", "cmux", "cmux", true, false),
             // No cmux-sudo: it is listed only with the cmux-secrets server
             // (#39122), and this test runs without ACPMUX_SECRET_TOOLS.

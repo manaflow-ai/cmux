@@ -6,17 +6,53 @@ fn skill(root: &Path, dir: &str, text: &str) {
 }
 
 #[test]
-fn builtin_behavioral_guidance_is_empty_for_all_families() {
-    assert!(CLAUDE_GUIDANCE.is_empty());
-    assert!(AGENT_GUIDANCE.is_empty());
+fn families_get_their_own_guidance() {
     let on = Switches { claude: true, codex: true, other: true, user_skills: true };
-    for family in [Family::Claude, Family::Codex, Family::Other] {
-        assert_eq!(first_turn_text(family, &on, &[]), None);
+    // Claude Code: the rules a cut skill listing would hide, then the skill for the rest.
+    let claude = first_turn_text(Family::Claude, &on, &[]).unwrap();
+    assert!(claude.contains("cmux:cmux-chat") && claude.contains("first reads"), "{claude}");
+    for rule in ["background", "HOST/NAME", "acpmux_wrap_up", "cmux:cmux-ui-preview"] {
+        assert!(claude.contains(rule), "{rule} missing: {claude}");
     }
+    assert!(claude.len() < AGENT_GUIDANCE.len(), "stays under Codex's: {} bytes", claude.len());
+    let codex = first_turn_text(Family::Codex, &on, &[]).unwrap();
+    for tool in [
+        "cmux.subsessions_start_session",
+        "cmux.sessions_offer_session",
+        "cmux.sessions_suggest_tasks",
+        "acpmux_wrap_up",
+        "inline code",
+    ] {
+        assert!(codex.contains(tool), "{tool} missing: {codex}");
+    }
+    // Built-in chat guidance does not force a closing recap.
+    for text in [&claude, &codex] {
+        assert!(!text.contains("recap"), "{text}");
+    }
+    // cmux shows no agent to-do list, so no guidance asks for one.
+    for text in [&claude, &codex] {
+        for tool in ["TaskCreate", "TaskUpdate", "TodoWrite", "update_plan", "checklist"] {
+            assert!(!text.contains(tool), "{tool} named: {text}");
+        }
+    }
+    assert!(codex.contains("skip this when they are not"), "{codex}");
+    // How to wait on CI, kill processes or ride out a rate limit is the person's (or their
+    // own instructions') call, not cmux's (Leo, 2026-11-26: "identify all the weird
+    // opinoinated fleet things we shipped into the app and remove them").
+    for text in [&claude, &codex] {
+        for rule in ["gh pr checks", "gh run view", "rate limit", "by PID"] {
+            assert!(!text.contains(rule), "{rule} named: {text}");
+        }
+    }
+    // Every chat pays these bytes on every request (Leo, 2026-11-25: "Well we obviously need to
+    // really compress this and other docs and instructions"). A new rule replaces
+    // words, it does not add a paragraph: 1,215 -> 846 and 1,939 -> 1,462 bytes on 11-25.
+    assert!(CLAUDE_GUIDANCE.len() <= 900, "CLAUDE_GUIDANCE is {} bytes", CLAUDE_GUIDANCE.len());
+    assert!(AGENT_GUIDANCE.len() <= 1_500, "AGENT_GUIDANCE is {} bytes", AGENT_GUIDANCE.len());
 }
 
 #[test]
-fn switches_preserve_backward_compatible_parsing_and_user_skills_default() {
+fn switches_default_off_for_builtin_guidance_and_on_for_user_skills() {
     let defaults = Switches::default();
     assert!(!defaults.claude && !defaults.codex && !defaults.other && defaults.user_skills);
     assert_eq!(Switches::from_settings_text(None), defaults);
@@ -28,7 +64,7 @@ fn switches_preserve_backward_compatible_parsing_and_user_skills_default() {
         r#"{"agents": {"guidance": {"codex": true}}, "agents.guidance.userSkills": false}"#,
     ));
     assert!(!sw.claude && sw.codex && !sw.other && !sw.user_skills);
-    assert_eq!(first_turn_text(Family::Codex, &sw, &[]), None);
+    assert!(first_turn_text(Family::Codex, &sw, &[]).is_some());
     assert_eq!(first_turn_text(Family::Other, &sw, &[]), None);
 }
 
@@ -51,11 +87,8 @@ fn user_skills_are_read_validated_and_indexed_for_codex_only() {
     let codex = first_turn_text(Family::Codex, &on, &skills).unwrap();
     assert!(codex.contains("- deploy: Ship the app to staging. ("), "{codex}");
     assert!(codex.contains("deploy/SKILL.md"), "{codex}");
-    assert_eq!(
-        first_turn_text(Family::Claude, &on, &skills),
-        None,
-        "Claude gets user skills as a plugin"
-    );
+    let claude = first_turn_text(Family::Claude, &on, &skills).unwrap();
+    assert!(!claude.contains("Ship the app"), "Claude gets them as a plugin: {claude}");
     let off = Switches::default();
     let only_index = first_turn_text(Family::Codex, &off, &skills).unwrap();
     assert!(only_index.starts_with("The person's own skills"), "{only_index}");
