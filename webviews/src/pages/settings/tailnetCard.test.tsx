@@ -39,9 +39,9 @@ test("view: each acpmux state maps to one row, and only an https sign-in page is
     kind: "needsLogin",
     url: null,
   });
-  expect(tailnetView({ state: "running", dns_name: "mac.ts.net", ips: ["fd7a::1", "100.64.0.9"] })).toEqual({
+  expect(tailnetView({ state: "running", dns_name: "mac.tail1234.ts.net", ips: ["fd7a::1", "100.64.0.9"] })).toEqual({
     kind: "signedIn",
-    address: "mac.ts.net · 100.64.0.9",
+    address: "mac.tail1234.ts.net · 100.64.0.9",
   });
   expect(tailnetView({ state: "error", error: "boom" })).toEqual({ kind: "error", message: "boom" });
 });
@@ -76,11 +76,11 @@ test("a sign-in waiting on the browser is read again when the window comes back"
     p.tailnet = { state: "needs_login", browse_to_url: "https://login.tailscale.com/a/1" };
   });
   expect(card()!.dataset.tailnetState).toBe("needsLogin");
-  provider.tailnet = { state: "running", dns_name: "studio.ts.net", ips: ["100.64.0.2"] };
+  provider.tailnet = { state: "running", dns_name: "studio.tail1234.ts.net", ips: ["100.64.0.2"] };
   globalThis.window.dispatchEvent(new globalThis.window.Event("focus"));
   await settle();
   expect(card()!.dataset.tailnetState).toBe("signedIn");
-  expect(card()!.textContent).toContain("studio.ts.net · 100.64.0.2");
+  expect(card()!.textContent).toContain("studio.tail1234.ts.net · 100.64.0.2");
   expect(card()!.querySelector('[data-tailnet-action="logout"]')).not.toBeNull();
 });
 
@@ -121,7 +121,7 @@ test("Sign Out with no answer says so instead of showing the old state", async (
   let provider!: MockSettingsProvider;
   await open((p) => {
     provider = p;
-    p.tailnet = { state: "running", dns_name: "studio.ts.net", ips: ["100.64.0.2"] };
+    p.tailnet = { state: "running", dns_name: "studio.tail1234.ts.net", ips: ["100.64.0.2"] };
   });
   provider.tailnetRefuses = true;
   provider.tailnet = { state: "stopped" };

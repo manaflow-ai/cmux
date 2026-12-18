@@ -23,7 +23,7 @@ import Testing
         #expect(throws: CmxLegacyTailscaleAuthorizationEvidenceError.invalidMacDeviceID) {
             _ = try CmxLegacyTailscaleAuthorizationEvidence(
                 macDeviceID: " mac-1",
-                host: "100.71.210.41",
+                host: "100.64.0.234",
                 port: 58_465
             )
         }
@@ -44,7 +44,7 @@ import Testing
         #expect(throws: CmxLegacyTailscaleAuthorizationEvidenceError.invalidPort(0)) {
             _ = try CmxLegacyTailscaleAuthorizationEvidence(
                 macDeviceID: "mac-1",
-                host: "100.71.210.41",
+                host: "100.64.0.234",
                 port: 0
             )
         }
@@ -53,28 +53,28 @@ import Testing
     @Test func authorizesOnlyExactCanonicalBinding() throws {
         let evidence = try CmxLegacyTailscaleAuthorizationEvidence(
             macDeviceID: "mac-1",
-            host: "100.71.210.41",
+            host: "100.64.0.234",
             port: 58_465
         )
 
         #expect(evidence.authorizes(
             macDeviceID: "mac-1",
-            host: "100.71.210.41",
+            host: "100.64.0.234",
             port: 58_465
         ))
         #expect(!evidence.authorizes(
             macDeviceID: "mac-2",
-            host: "100.71.210.41",
+            host: "100.64.0.234",
             port: 58_465
         ))
         #expect(!evidence.authorizes(
             macDeviceID: "mac-1",
-            host: "100.71.210.42",
+            host: "100.64.0.235",
             port: 58_465
         ))
         #expect(!evidence.authorizes(
             macDeviceID: "mac-1",
-            host: "100.71.210.41",
+            host: "100.64.0.234",
             port: 58_466
         ))
     }

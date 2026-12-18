@@ -771,8 +771,8 @@ fn next_connection(config: &config::Config) -> Option<bool> {
         tags: vec![],
         shared: false,
     };
-    let peer: std::net::IpAddr = "100.80.2.2".parse().unwrap();
-    let self_ip: std::net::IpAddr = "100.70.1.1".parse().unwrap();
+    let peer: std::net::IpAddr = "100.64.0.237".parse().unwrap();
+    let self_ip: std::net::IpAddr = "100.64.0.231".parse().unwrap();
     match crate::remote_host::admit::decide(config, &[self_ip], peer, Ok(identity)) {
         crate::remote_host::admit::Decision::Guest(_, scopes) => {
             Some(crate::remote_host::serve::proxied(config, Some(TEAMMATE), Some(&scopes)))

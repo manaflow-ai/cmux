@@ -51,11 +51,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "ci"))
+sys.path.insert(0, str(HERE.parent / "lib"))
 
 import bench_memory  # noqa: E402  (scripts/cmux-next: process table, rusage, the app's CLI, test chats)
 import fresh_home_launch_smoke as smoke  # noqa: E402  (scripts/ci: the first-install launch)
+import fleet_controller  # noqa: E402  (scripts/lib: the controller from env or fleet config, else a loud stop)
 
-CONTROLLER = os.environ.get("CMUX_CI_CONTROLLER") or "http://100.89.225.106:18765"
 # The processes the verdict judges: the daemons that must rest. The app and its helpers are reported too.
 # optchat-chief is the Chief host, a daemon that runs while the app does (row 9 of perf-lead.md, 2026-11-21:
 # 3.49 wakeups/s at idle passed unjudged because no pattern named it).
@@ -525,6 +526,10 @@ def fetch_app(digest: str, cache_root: Path) -> Path:
     shutil.rmtree(folder, ignore_errors=True)
     (folder / "x").mkdir(parents=True)
     archive = folder / "app.zip"
+    try:  # CMUX_CI_CONTROLLER, else this host's fleet config; neither: stop and say what to set
+        CONTROLLER = fleet_controller.controller()
+    except fleet_controller.NoController as error:
+        raise SystemExit(f"idle-cpu: {error}") from None
     url = ""
     try:
         with urllib.request.urlopen(f"{CONTROLLER}/v1/artifacts/sha256:{hexd}/url", timeout=60) as reply:

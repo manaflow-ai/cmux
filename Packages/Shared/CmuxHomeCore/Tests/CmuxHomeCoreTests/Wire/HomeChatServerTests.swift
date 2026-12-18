@@ -9,7 +9,7 @@ import Testing
         ("mini.tail1234.ts.net", "http://mini.tail1234.ts.net:7320"),
         ("http://mini.tail1234.ts.net:7320", "http://mini.tail1234.ts.net:7320"),
         ("https://Mini.Tail1234.ts.net", "https://mini.tail1234.ts.net"),
-        ("100.89.225.106", "http://100.89.225.106:7320"),
+        ("100.64.0.246", "http://100.64.0.246:7320"),
         ("http://100.64.0.1:8080/", "http://100.64.0.1:8080"),
         ("[fd7a:115c:a1e0::1]:7320", "http://[fd7a:115c:a1e0::1]:7320"),
     ])

@@ -34,7 +34,7 @@ export const CLAUDE_STDIO = "claude-stdio";
 export const TEAM_SUBROUTER_URLS = [
   "http://cmux-lawrences-mac-mini:31415",
   ...(process.env.CMUX_TEAM_SUBROUTER_TAILNET_URL?.startsWith("http://") ? [process.env.CMUX_TEAM_SUBROUTER_TAILNET_URL] : []),
-  "http://100.89.225.106:31415",
+  "http://100.64.0.246:31415",
 ];
 
 export interface Admission {

@@ -447,7 +447,7 @@ mod tests {
     fn labels_name_where_a_direct_path_goes() {
         assert_eq!(path_label(LinkPath::Direct, ip("172.20.21.225")), PathLabel::DirectLan);
         assert_eq!(path_label(LinkPath::Direct, ip("192.168.1.4")), PathLabel::DirectLan);
-        assert_eq!(path_label(LinkPath::Direct, ip("100.70.231.80")), PathLabel::DirectTailnet);
+        assert_eq!(path_label(LinkPath::Direct, ip("100.64.0.233")), PathLabel::DirectTailnet);
         assert_eq!(path_label(LinkPath::Direct, ip("203.0.113.7")), PathLabel::DirectInternet);
         assert_eq!(path_label(LinkPath::Direct, None), PathLabel::DirectInternet);
         assert_eq!(path_label(LinkPath::Turn, ip("192.168.1.4")), PathLabel::Turn);
@@ -489,7 +489,7 @@ mod tests {
         let host = CandidatePair { local: Some(CandidateKind::Host), remote: Some(CandidateKind::Host) };
         assert_eq!(implied_candidates(LinkPath::Direct, ip("10.0.0.2")), host);
         assert_eq!(
-            implied_candidates(LinkPath::Direct, ip("100.64.1.1")).remote,
+            implied_candidates(LinkPath::Direct, ip("100.64.0.215")).remote,
             Some(CandidateKind::Tailnet)
         );
         assert_eq!(

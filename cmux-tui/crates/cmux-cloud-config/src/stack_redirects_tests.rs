@@ -116,7 +116,7 @@ fn every_fresh_build_signs_in_on_a_trusted_address() {
         ),
         (
             "tagged dev build pinned to its tag's backend",
-            "https://cmux-dev-backend-1.tail137216.ts.net:4123",
+            "https://cmux-dev-backend-1.tail1234.ts.net:4123",
             tagged_bundle.as_str(),
             Some(tag),
             DEV_PROJECT_TRUSTS_STAGING,
@@ -167,7 +167,7 @@ fn stack_compares_scheme_host_and_port_only() {
             "https://cmux.com".to_owned(),
             "https://*.preview.cmux.dev".to_owned(),
             "https://**.deep.cmux.dev".to_owned(),
-            "https://host.ts.net:*".to_owned(),
+            "https://host.tail1234.ts.net:*".to_owned(),
             "http://lan.test:8080".to_owned(),
         ],
     };
@@ -181,8 +181,8 @@ fn stack_compares_scheme_host_and_port_only() {
         ("https://a.b.preview.cmux.dev/handler/sign-in", false),
         ("https://pr-1.preview.cmux.dev:8443/handler/sign-in", false),
         ("https://a.b.deep.cmux.dev/x", true),
-        ("https://host.ts.net:4123/handler/sign-in", true),
-        ("https://host.ts.net/handler/sign-in", true),
+        ("https://host.tail1234.ts.net:4123/handler/sign-in", true),
+        ("https://host.tail1234.ts.net/handler/sign-in", true),
         ("https://other.ts.net:4123/handler/sign-in", false),
         ("http://lan.test:8080/x", true),
         ("http://lan.test/x", false),
@@ -220,9 +220,9 @@ fn a_refused_url_reads_as_its_origin() {
         Some("https://cmux-staging.vercel.app")
     );
     assert_eq!(
-        rejected_origin("https://cmux-dev-backend-1.tail137216.ts.net:4123/handler/sign-in")
+        rejected_origin("https://cmux-dev-backend-1.tail1234.ts.net:4123/handler/sign-in")
             .as_deref(),
-        Some("https://cmux-dev-backend-1.tail137216.ts.net:4123")
+        Some("https://cmux-dev-backend-1.tail1234.ts.net:4123")
     );
     assert_eq!(rejected_origin("http://[::1]:9000/x").as_deref(), Some("http://[::1]:9000"));
     assert_eq!(rejected_origin("garbage"), None);

@@ -10,7 +10,7 @@ import Testing
 /// VNC compatibility hosts in the remote view pane (remote-desktop.md 12).
 struct RemoteViewVNCRecordTests {
     @Test func vncRecordRoundTrips() throws {
-        let record = try #require(RemoteViewTabRecord(host: "cmux10s-mac-mini", mode: .control, vncPort: 5901))
+        let record = try #require(RemoteViewTabRecord(host: "office-mac-mini", mode: .control, vncPort: 5901))
         let parsed = try #require(RemoteViewTabRecord(url: record.url))
         #expect(parsed == record)
         #expect(record.url.absoluteString.contains("via=vnc&port=5901"))
@@ -43,8 +43,8 @@ struct RemoteViewVNCRecordTests {
 struct RemoteViewVNCPolicyTests {
     let policy = RemoteViewTabPolicy()
 
-    @Test(arguments: ["mock", "127.0.0.1", "100.70.231.80", "100.127.0.1", "10.0.0.5", "172.20.21.138", "192.168.1.2",
-                      "mini.tail137216.ts.net", "studio.local", "cmux10s-mac-mini"])
+    @Test(arguments: ["mock", "127.0.0.1", "100.64.0.233", "100.64.0.209", "10.0.0.5", "172.20.21.138", "192.168.1.2",
+                      "mini.tail1234.ts.net", "studio.local", "office-mac-mini"])
     func privateHostsConnect(_ host: String) throws {
         let record = try #require(RemoteViewTabRecord(host: host, vncPort: 5900))
         #expect(policy.decide(record: record, source: .person, paneAvailable: true) == .connect(record))

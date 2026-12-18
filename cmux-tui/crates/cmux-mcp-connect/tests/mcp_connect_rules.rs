@@ -142,7 +142,7 @@ fn mcp_connect_metadata_and_private_ips_refused() {
         "https://10.0.0.5/mcp",
         "https://172.16.3.4/mcp",
         "https://192.168.1.1/mcp",
-        "https://100.89.225.106:18765/mcp",
+        "https://100.64.0.246:18765/mcp",
         "https://0.0.0.0/mcp",
         "https://[fd00::1]/mcp",
         "https://[fe80::1]/mcp",

@@ -120,7 +120,7 @@ const FULL: [&str; 4] = [
 #[test]
 fn a_failed_tool_list_says_why() {
     let cli = FakeCli::new();
-    cli.fail("cmux mcp: cannot reach the Mac gate at http://100.82.214.112:7420");
+    cli.fail("cmux mcp: cannot reach the Mac gate at http://100.64.0.241:7420");
     let err = cmux_tool_names(&cli.env()).unwrap_err();
     assert!(err.contains("cannot reach the Mac gate"), "{err}");
 }

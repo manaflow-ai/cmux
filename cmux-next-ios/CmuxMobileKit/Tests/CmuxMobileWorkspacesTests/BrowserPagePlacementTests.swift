@@ -52,7 +52,7 @@ import WebKit
         ("http://localhost:3000/", .automatic, true, .phone, .forwardedLocalhost),
         ("http://localhost:3000/", .automatic, false, .stream, .localhostNotForwarded),
         ("http://studio.local:5000", .automatic, true, .stream, .privateNetwork),
-        ("http://mac-mini.tail137216.ts.net:3000", .automatic, true, .stream, .privateNetwork),
+        ("http://mac-mini.tail1234.ts.net:3000", .automatic, true, .stream, .privateNetwork),
         ("file:///Users/me/shot.png", .automatic, true, .stream, .macOnly),
         ("view-source:https://example.com", .automatic, true, .stream, .macOnly),
         ("about:blank", .automatic, true, .stream, .blank),

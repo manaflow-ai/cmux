@@ -11,7 +11,7 @@
 #     [--arg=model=claude-opus-5-5] [--arg=effort=high] [--arg=only=trivial,burst2] \
 #     [--arg=idle=360] [--arg=env=KEY=VALUE ...] [--arg=claude=2.1.325] --timeout 14400
 # base_url= is a Claude route that needs no credential (a router that signs
-# requests itself, SR2 http://100.120.48.119:4016); Claude Code gets only that
+# requests itself, SR2 http://100.64.0.208:4016); Claude Code gets only that
 # base URL and a placeholder key, so no credential reaches the worker.
 # harness= is the Chief's engine harness (an acpmux harness name: claude,
 # codex, or another brain acpmux knows); model= and effort= its turn engine.

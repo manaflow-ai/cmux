@@ -28,7 +28,7 @@ fn nodes() -> Vec<NetworkNode> {
         NetworkNode {
             name: "mini-7".into(),
             dns_name: "mini-7.tail1234.ts.net".into(),
-            ips: vec![ip("100.70.0.7")],
+            ips: vec![ip("100.64.0.228")],
             os: "macOS".into(),
             online: true,
             mine: true,
@@ -36,7 +36,7 @@ fn nodes() -> Vec<NetworkNode> {
         NetworkNode {
             name: "build-box".into(),
             dns_name: "build-box.tail1234.ts.net".into(),
-            ips: vec![ip("100.70.0.9")],
+            ips: vec![ip("100.64.0.230")],
             os: "linux".into(),
             online: true,
             mine: false,
@@ -44,7 +44,7 @@ fn nodes() -> Vec<NetworkNode> {
         NetworkNode {
             name: "old-air".into(),
             dns_name: "old-air.tail1234.ts.net".into(),
-            ips: vec![ip("100.70.0.3")],
+            ips: vec![ip("100.64.0.226")],
             os: "macOS".into(),
             online: false,
             mine: true,
@@ -52,7 +52,7 @@ fn nodes() -> Vec<NetworkNode> {
         NetworkNode {
             name: "lawrence-iphone".into(),
             dns_name: "lawrence-iphone.tail1234.ts.net".into(),
-            ips: vec![ip("100.70.0.4")],
+            ips: vec![ip("100.64.0.227")],
             os: "iOS".into(),
             online: true,
             mine: true,
@@ -341,7 +341,7 @@ fn available_lists_online_network_computers_that_are_not_devices_mine_first() {
     more.push(NetworkNode {
         name: "studio".into(),
         dns_name: "studio.tail1234.ts.net".into(),
-        ips: vec![ip("100.70.0.11")],
+        ips: vec![ip("100.64.0.224")],
         os: "macOS".into(),
         online: true,
         mine: true,
@@ -362,7 +362,7 @@ fn a_device_with_no_address_takes_its_network_node_by_name() {
         more.push(NetworkNode {
             name: name.into(),
             dns_name: format!("{name}.tail1234.ts.net"),
-            ips: vec![ip("100.70.0.20")],
+            ips: vec![ip("100.64.0.225")],
             os: "linux".into(),
             online: true,
             mine: true,
@@ -461,7 +461,7 @@ fn a_network_computer_the_ssh_config_names_is_offered_by_its_alias() {
         address(vec![host("build-box", None), host("bb", Some("build-box.tail1234.ts.net"))]),
         "bb"
     );
-    assert_eq!(address(vec![host("bb", Some("100.70.0.9"))]), "bb");
+    assert_eq!(address(vec![host("bb", Some("100.64.0.230"))]), "bb");
     assert_eq!(address(vec![host("BB", Some("Build-Box"))]), "BB");
     // An alias named as the node that goes elsewhere is not it.
     assert_eq!(address(vec![host("build-box", Some("10.9.9.9"))]), "build-box.tail1234.ts.net");
@@ -515,7 +515,7 @@ fn find_takes_an_id_a_name_or_a_network_address() {
         model::find(&listing, "mini-7.tail1234.ts.net").map(|d| d.id.as_str()),
         Some("peer:mini-7")
     );
-    assert_eq!(model::find(&listing, "100.70.0.7").map(|d| d.id.as_str()), Some("peer:mini-7"));
+    assert_eq!(model::find(&listing, "100.64.0.228").map(|d| d.id.as_str()), Some("peer:mini-7"));
     assert_eq!(model::find(&listing, "leo-mbp").map(|d| d.id.as_str()), Some("paired:dv_leo"));
     assert!(model::find(&listing, "nobody").is_none());
 }
@@ -545,12 +545,12 @@ fn tailscale_reports_this_device_and_marks_my_nodes() {
     let raw = br#"{
       "BackendState": "Running",
       "Self": {"HostName": "Lawrence-MBP", "DNSName": "lawrence-mbp.tail1234.ts.net.", "OS": "macOS",
-               "UserID": 1, "TailscaleIPs": ["100.70.0.1"], "Online": true},
+               "UserID": 1, "TailscaleIPs": ["100.64.0.223"], "Online": true},
       "Peer": {
         "a": {"HostName": "mini-7", "DNSName": "mini-7.tail1234.ts.net.", "OS": "macOS", "UserID": 1,
-              "TailscaleIPs": ["100.70.0.7"], "Online": true},
+              "TailscaleIPs": ["100.64.0.228"], "Online": true},
         "b": {"HostName": "ci", "DNSName": "ci.tail1234.ts.net.", "OS": "linux", "UserID": 9,
-              "Tags": ["tag:ci"], "TailscaleIPs": ["100.70.0.8"], "Online": true}
+              "Tags": ["tag:ci"], "TailscaleIPs": ["100.64.0.229"], "Online": true}
       },
       "User": {"1": {"ID": 1, "LoginName": "lawrence@manaflow.ai"}, "9": {"ID": 9, "LoginName": "tagged-devices"}}
     }"#;

@@ -141,7 +141,7 @@ import Testing
         let rig = rig()
         rig.sentry.launch(build(.testFlight, dsn: dsn))
         rig.connectivity.record(.link, "dial_failed", outcome: .failure,
-                                fields: ["transport": .code("wireguard"), "attempt": .number(3), "error": .text("udp 100.70.1.2 refused")])
+                                fields: ["transport": .code("wireguard"), "attempt": .number(3), "error": .text("udp 100.64.0.232 refused")])
         await rig.connectivity.flush()
         let crumbs = rig.runtime.snapshot.breadcrumbs
         #expect(crumbs.count == 1)

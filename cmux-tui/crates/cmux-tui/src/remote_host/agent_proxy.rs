@@ -303,7 +303,7 @@ mod tests {
                     tags: vec![],
                     shared: false,
                 },
-                "100.80.2.2".parse().unwrap(),
+                "100.64.0.237".parse().unwrap(),
                 || Ok(config.clone()),
             )
         });

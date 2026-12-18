@@ -55,7 +55,7 @@ nonisolated struct CloudBrowserEgressTests {
     }
 
     @Test func automaticNeverReachesThisMacsNetworks() {
-        for text in ["10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "100.127.1.1",
+        for text in ["10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "100.64.0.210",
                      "198.18.0.1", "198.19.255.1", "192.0.0.1", "127.0.0.1", "0.0.0.0", "224.0.0.1"] {
             #expect(ProxyConnection.isPrivateNetwork(.ipv4(IPv4Address(text)!)), "\(text)")
         }

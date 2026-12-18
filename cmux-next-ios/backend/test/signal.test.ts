@@ -203,7 +203,7 @@ describe("TeamHub signaling", () => {
     p.send({ type: "signal", to: mac, from: phone, sessionId, payload: init })
     await m.until((s) => s.frames.some((f) => f.type === "signal"))
     expect(m.frames.find((f) => f.type === "signal")).toMatchObject({ from: phone, sessionId, payload: init })
-    const resp = { kind: "tailnet-resp", endpoints: ["100.101.102.103:49152"], lanes: ["input"] }
+    const resp = { kind: "tailnet-resp", endpoints: ["100.64.0.201:49152"], lanes: ["input"] }
     m.send({ type: "signal", to: phone, from: mac, sessionId, payload: resp })
     await p.until((s) => s.frames.some((f) => f.type === "signal"))
     expect(p.frames.find((f) => f.type === "signal")).toMatchObject({ from: mac, sessionId, payload: resp })

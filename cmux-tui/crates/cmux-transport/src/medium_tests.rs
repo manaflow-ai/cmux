@@ -12,7 +12,7 @@ fn studio() -> Vec<LocalNetwork> {
         net("en0", "172.20.22.22", 22),
         net("en1", "172.20.22.23", 22),
         net("bridge0", "10.254.2.1", 30),
-        net("utun4", "100.103.118.14", 32),
+        net("utun4", "100.64.0.205", 32),
         net("en0", "fe80::1", 64),
     ]
 }
@@ -35,7 +35,7 @@ fn an_on_link_office_address_is_lan() {
 
 #[test]
 fn tailnet_and_off_link_addresses_are_routed() {
-    assert_eq!(medium("100.87.226.47"), Medium::Routed, "tailnet overlay");
+    assert_eq!(medium("100.64.0.243"), Medium::Routed, "tailnet overlay");
     assert_eq!(medium("fd7a:115c:a1e0::1"), Medium::Routed);
     assert_eq!(medium("8.8.8.8"), Medium::Routed, "no on-link interface");
     assert_eq!(medium("10.254.3.2"), Medium::Routed, "outside the bridge's /30");

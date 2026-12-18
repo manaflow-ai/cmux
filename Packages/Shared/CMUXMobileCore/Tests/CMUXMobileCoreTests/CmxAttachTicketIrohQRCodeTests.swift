@@ -16,12 +16,12 @@ private func compactIrohQRHostPortRoute() throws -> CmxAttachRoute {
     try CmxAttachRoute(
         id: "tailscale",
         kind: .tailscale,
-        endpoint: .hostPort(host: "100.64.1.2", port: 49831)
+        endpoint: .hostPort(host: "100.64.0.216", port: 49831)
     )
 }
 
 @Test func identityOnlyQRModeUsesPlainEndpointIDAndRejectsTicketsWithoutIt() throws {
-    let privateAddress = "100.64.1.2:49152"
+    let privateAddress = "100.64.0.216:49152"
     let relayURL = "https://relay.attacker.example/"
     let websocketURL = "wss://private.example/connect?token=secret"
     let iroh = try CmxAttachRoute(

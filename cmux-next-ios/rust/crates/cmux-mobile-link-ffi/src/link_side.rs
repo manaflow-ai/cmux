@@ -172,7 +172,7 @@ mod tests {
             ("http://0.0.0.0:3000", Mac),
             ("http://172.16.4.2/", Mac),
             ("http://169.254.1.1/", Mac),
-            ("http://100.101.102.103:3000", Mac),
+            ("http://100.64.0.201:3000", Mac),
             ("http://my-mac.local:3000", Mac),
             ("https://box.tail1234.ts.net/", Mac),
             ("http://[fd7a:115c:a1e0::1]:3000/", Mac),

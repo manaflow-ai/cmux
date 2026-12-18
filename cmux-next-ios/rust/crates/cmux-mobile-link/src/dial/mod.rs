@@ -809,9 +809,9 @@ mod tests {
         assert_eq!(peer_scope(ip("fe80::1")), "lan");
         assert_eq!(peer_scope(ip("::ffff:192.168.1.23")), "lan");
         // Tailscale (and a carrier's CGNAT), IPv4, IPv4-mapped and IPv6: never the LAN.
-        assert_eq!(peer_scope(ip("100.101.102.103")), "tailnet");
+        assert_eq!(peer_scope(ip("100.64.0.201")), "tailnet");
         assert_eq!(peer_scope(ip("100.64.0.1")), "tailnet");
-        assert_eq!(peer_scope(ip("::ffff:100.101.102.103")), "tailnet");
+        assert_eq!(peer_scope(ip("::ffff:100.64.0.201")), "tailnet");
         assert_eq!(peer_scope(ip("fd7a:115c:a1e0::1")), "tailnet");
         // A hole-punched public address.
         assert_eq!(peer_scope(ip("203.0.113.9")), "wan");

@@ -55,7 +55,7 @@ PAGE = "cmux.settings"
 DEVELOPMENT_API = "https://cmux-api-development.debussy.workers.dev"
 TAILNET_LABEL = re.compile(r"^[a-z0-9-]+$")
 PUBLIC_STACK = re.compile(r"api\.s[0-9]{1,3}\.wdev\.cmux\.dev")
-TEAM_TAILNET_SUFFIX = ".tail137216.ts.net"
+TEAM_TAILNET_SUFFIX = os.environ.get("CMUX_TEAM_TAILNET_SUFFIX", ".tail1234.ts.net")
 
 
 def backend_origin(value):

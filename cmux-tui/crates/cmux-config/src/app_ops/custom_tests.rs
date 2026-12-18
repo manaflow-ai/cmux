@@ -98,7 +98,7 @@ fn home_server_origins_are_normalised() {
     for (input, origin) in [
         ("http://mini.tail1234.ts.net:7320/", "http://mini.tail1234.ts.net:7320"),
         ("HTTPS://Mini.Tail1234.ts.net", "https://mini.tail1234.ts.net"),
-        ("http://100.101.102.103:7320", "http://100.101.102.103:7320"),
+        ("http://100.64.0.201:7320", "http://100.64.0.201:7320"),
     ] {
         let answer = read("home_server", json!({"home": {"server": {"selfHosted": input}}}));
         assert_eq!(answer["values"]["server"]["url"], origin, "{input}");

@@ -32,7 +32,7 @@ test("a choice or a self-hosted origin is valid", () => {
     "hosted",
     { selfHosted: "http://mini.tail1234.ts.net:7320" },
     { selfHosted: "http://mini.tail1234.ts.net:7320/" },
-    { selfHosted: "https://100.101.102.103" },
+    { selfHosted: "https://100.64.0.201" },
   ])
     expect(validate(row, value)).toBeNull();
 });

@@ -32,7 +32,7 @@ private func hostPortRoute(priority: Int = 0) throws -> CmxAttachRoute {
     try CmxAttachRoute(
         id: "tailscale",
         kind: .tailscale,
-        endpoint: .hostPort(host: "100.64.1.2", port: 49831),
+        endpoint: .hostPort(host: "100.64.0.216", port: 49831),
         priority: priority
     )
 }
@@ -187,7 +187,7 @@ private func legacyDecoder() -> JSONDecoder {
 
 @Test func compactDecodeKeepsLegacyEmailPayloadsWorking() throws {
     let legacyEmailPayload = """
-    {"v":1,"d":"mac-1","u":"user@example.com","r":[{"k":"tailscale","e":{"h":"100.64.1.2","p":49831}}]}
+    {"v":1,"d":"mac-1","u":"user@example.com","r":[{"k":"tailscale","e":{"h":"100.64.0.216","p":49831}}]}
     """
 
     let decoded = try compactCoder.decode(Data(legacyEmailPayload.utf8))
@@ -244,12 +244,12 @@ private func legacyDecoder() -> JSONDecoder {
         try CmxAttachRoute(
             id: "tailscale_2",
             kind: .tailscale,
-            endpoint: .hostPort(host: "100.64.1.3", port: 49832)
+            endpoint: .hostPort(host: "100.64.0.217", port: 49832)
         ),
         try CmxAttachRoute(
             id: "vpn-backup",
             kind: .tailscale,
-            endpoint: .hostPort(host: "100.64.1.4", port: 49833)
+            endpoint: .hostPort(host: "100.64.0.218", port: 49833)
         ),
     ]
     let ticket = try CmxAttachTicket(
@@ -280,7 +280,7 @@ private func legacyDecoder() -> JSONDecoder {
     // endpoint type `t`. It must keep pairing: the stale expiry and the name
     // are dropped, the explicit ids and types are honored.
     let firstRevision = Data("""
-    {"d":"mac-1","e":1000,"n":"Studio","r":[{"e":{"h":"100.64.1.2","p":49831,"t":"host_port"},"i":"tailscale","k":"tailscale"}],"v":1}
+    {"d":"mac-1","e":1000,"n":"Studio","r":[{"e":{"h":"100.64.0.216","p":49831,"t":"host_port"},"i":"tailscale","k":"tailscale"}],"v":1}
     """.utf8)
 
     let decoded = try compactCoder.decode(firstRevision)
@@ -371,7 +371,7 @@ private func legacyDecoder() -> JSONDecoder {
     // revision that bumps the version has to fail loudly on today's phones,
     // not silently misdecode as a version-1 ticket.
     let futureVersion = Data("""
-    {"v":2,"d":"mac-1","r":[{"k":"tailscale","e":{"h":"100.64.1.2","p":49831}}]}
+    {"v":2,"d":"mac-1","r":[{"k":"tailscale","e":{"h":"100.64.0.216","p":49831}}]}
     """.utf8)
     #expect(throws: CmxAttachTicketError.unsupportedVersion(2)) {
         try compactCoder.decode(futureVersion)
@@ -380,7 +380,7 @@ private func legacyDecoder() -> JSONDecoder {
 
 @Test func compactDecodeRejectsUnknownRouteKindAndEndpointType() throws {
     let unknownKind = Data("""
-    {"v":1,"d":"mac-1","e":4000000000,"r":[{"i":"x","k":"carrier-pigeon","e":{"t":"host_port","h":"100.64.1.2","p":49831}}]}
+    {"v":1,"d":"mac-1","e":4000000000,"r":[{"i":"x","k":"carrier-pigeon","e":{"t":"host_port","h":"100.64.0.216","p":49831}}]}
     """.utf8)
     #expect(throws: DecodingError.self) {
         try compactCoder.decode(unknownKind)
@@ -408,7 +408,7 @@ private func legacyDecoder() -> JSONDecoder {
             try CmxAttachRoute(
                 id: "tailscale",
                 kind: .tailscale,
-                endpoint: .hostPort(host: "100.102.73.120", port: 49831)
+                endpoint: .hostPort(host: "100.64.0.204", port: 49831)
             ),
         ],
         expiresAt: wholeSecondFutureExpiry(),

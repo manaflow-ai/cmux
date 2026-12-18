@@ -34,8 +34,7 @@ APP = opts.app
 if opts.job and not APP:
     zip_path = os.path.join(opts.out, "app.zip")
     if not os.path.exists(zip_path):
-        subprocess.run([os.path.expanduser("~/.local/bin/cmux-ci"), "artifact", opts.job, zip_path], check=True,
-                       env=dict(os.environ, CMUX_CI_CONTROLLER="http://100.89.225.106:18765"))
+        subprocess.run([os.path.expanduser("~/.local/bin/cmux-ci"), "artifact", opts.job, zip_path], check=True)  # cmux-ci reads its own controller (CMUX_CI_CONTROLLER, else client.json)
     app_dir = os.path.join(opts.out, "app")
     if not os.path.isdir(app_dir):
         subprocess.run(["ditto", "-x", "-k", zip_path, app_dir], check=True)

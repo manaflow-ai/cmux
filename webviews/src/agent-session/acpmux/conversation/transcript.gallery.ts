@@ -3126,7 +3126,7 @@ export default agentPaneEntry({
         summary(5.5, {
           status: "failed",
           error:
-            "API Error: 503 no non-exhausted claude accounts available, next account frees up in 50m (retry after 2945s). This is a server-side issue, usually temporary. Try again in a moment. If it persists, check your inference gateway (100.89.225.106:31415).",
+            "API Error: 503 no non-exhausted claude accounts available, next account frees up in 50m (retry after 2945s). This is a server-side issue, usually temporary. Try again in a moment. If it persists, check your inference gateway (100.64.0.246:31415).",
         }),
       ]),
     },

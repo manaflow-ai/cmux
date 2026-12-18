@@ -717,7 +717,7 @@ fn vnc_records_need_a_private_network() {
         "172.16.0.1",
         "172.31.255.255",
         "100.64.0.1",
-        "100.127.1.1",
+        "100.64.0.210",
         "mini.local",
         "box.tail1.ts.net",
         "studio",

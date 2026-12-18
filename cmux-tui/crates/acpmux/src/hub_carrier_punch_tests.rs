@@ -6,7 +6,7 @@ fn candidates_are_lan_v4_global_v6_and_the_mapping_never_tailscale_or_link_local
     let no = [
         "127.0.0.1",
         "169.254.10.1",
-        "100.101.102.103",
+        "100.64.0.201",
         "fd7a:115c:a1e0::1",
         "fe80::1",
         "::1",
@@ -41,7 +41,7 @@ fn candidates_are_lan_v4_global_v6_and_the_mapping_never_tailscale_or_link_local
 /// they have access to our wifi/tailnet then they can communicate. simple".
 #[test]
 fn tailnet_addresses_are_offered_first_and_opened_toward() {
-    for ip in ["100.88.1.2", "100.127.255.1", "fd7a:115c:a1e0::9d36:c942"] {
+    for ip in ["100.64.0.244", "100.64.0.213", "fd7a:115c:a1e0::9d36:c942"] {
         assert!(tailnet_ip(ip.parse().unwrap()), "{ip}");
         assert!(
             !candidate_ip(ip.parse().unwrap()),
@@ -53,15 +53,15 @@ fn tailnet_addresses_are_offered_first_and_opened_toward() {
     }
     let mut addresses: Vec<IpAddr> = vec!["203.0.113.9".parse().unwrap()];
     addresses.extend((0..15).map(|i| format!("fd01:cafe:{i:x}::1").parse::<IpAddr>().unwrap()));
-    addresses.push("100.88.1.2".parse().unwrap());
+    addresses.push("100.64.0.244".parse().unwrap());
     addresses.push("fd7a:115c:a1e0::5".parse().unwrap());
     let offered = local_candidates(47791, addresses, None::<SocketAddr>);
     assert_eq!(offered.len(), MAX_CANDIDATES);
-    assert_eq!(offered[0], "100.88.1.2:47791".parse().unwrap());
+    assert_eq!(offered[0], "100.64.0.244:47791".parse().unwrap());
     assert_eq!(offered[1], "[fd7a:115c:a1e0::5]:47791".parse().unwrap());
     let toward = usable_toward_from(&offered, |_| false);
     assert_eq!(&toward[..2], &offered[..2], "the far side opens toward the tailnet first");
-    let own: IpAddr = "100.88.1.2".parse().unwrap();
+    let own: IpAddr = "100.64.0.244".parse().unwrap();
     assert!(!usable_toward_from(&offered, |ip| ip == own).contains(&offered[0]), "never our own");
 }
 

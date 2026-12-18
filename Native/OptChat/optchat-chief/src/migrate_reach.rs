@@ -12,8 +12,38 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-/// The fleet controller (the `cmux-ci` client's default).
-pub const FLEET_CONTROLLER: &str = "http://100.89.225.106:18765";
+/// What to set when nothing names the fleet controller: cmux is public, so no
+/// address is written here (cmux#85273), and a placeholder would answer nothing.
+pub const NO_FLEET_CONTROLLER: &str = "no fleet controller is configured on this machine: set CMUX_CI_CONTROLLER (or CMUX_FLEET_CONTROLLER) to its URL, or install the cmux fleet client (cmux-ci), which writes ~/.local/share/cmux-fleet-client/client.json";
+
+/// The fleet controller the `cmux-ci` client uses: `CMUX_CI_CONTROLLER` or
+/// `CMUX_FLEET_CONTROLLER`, else the client's `client.json` under `home`;
+/// `None` when neither names one.
+pub fn fleet_controller_from(
+    env: impl Fn(&str) -> Option<String>,
+    home: Option<&Path>,
+) -> Option<String> {
+    let url = |s: String| {
+        let s = s.trim().trim_end_matches('/').to_owned();
+        (s.starts_with("http://") || s.starts_with("https://")).then_some(s)
+    };
+    ["CMUX_CI_CONTROLLER", "CMUX_FLEET_CONTROLLER"]
+        .iter()
+        .find_map(|k| env(k).and_then(url))
+        .or_else(|| {
+            let text =
+                std::fs::read_to_string(home?.join(".local/share/cmux-fleet-client/client.json"))
+                    .ok()?;
+            let v: Value = serde_json::from_str(&text).ok()?;
+            url(v["controller"].as_str()?.to_owned())
+        })
+}
+
+/// This machine's fleet controller (`fleet_controller_from` with the process
+/// environment and `HOME`).
+pub fn fleet_controller() -> Option<String> {
+    fleet_controller_from(crate::cli::env, user_home().as_deref())
+}
 
 fn user_home() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME").map(std::path::PathBuf::from)
@@ -143,7 +173,7 @@ pub fn collect() -> Value {
     json!({
         "ssh_hosts": ssh,
         "tailnet": tailnet(),
-        "fleet": {"controller": FLEET_CONTROLLER, "client": has(".local/bin/cmux-ci")},
+        "fleet": {"controller": fleet_controller(), "client": has(".local/bin/cmux-ci")},
         "model_route": model_route,
         // Kinds only: never a value, never a file's contents.
         "credentials": {
@@ -215,9 +245,11 @@ pub fn probe(home: &Path) -> Result<Value, String> {
     let here = tailnet();
     let fleet = reach["fleet"]["controller"]
         .as_str()
-        .unwrap_or(FLEET_CONTROLLER)
-        .to_owned();
-    let fleet_ok = http_ok(&format!("{fleet}/status"));
+        .map(str::to_owned)
+        .or_else(fleet_controller);
+    let fleet_ok = fleet
+        .as_deref()
+        .is_some_and(|f| http_ok(&format!("{f}/status")));
     let route = reach["model_route"].as_str().map(str::to_owned);
     let route_ok = route.as_deref().map(http_ok);
     let mut blockers = Vec::new();
@@ -230,10 +262,12 @@ pub fn probe(home: &Path) -> Result<Value, String> {
     if here["available"] != true {
         blockers.push("this machine is not on the tailnet (tailscale status failed)".into());
     }
-    if !fleet_ok {
-        blockers.push(format!(
-            "the fleet controller {fleet} does not answer from here"
-        ));
+    match &fleet {
+        None => blockers.push(NO_FLEET_CONTROLLER.into()),
+        Some(f) if !fleet_ok => blockers.push(format!(
+            "the fleet controller {f} does not answer from here"
+        )),
+        Some(_) => {}
     }
     if route_ok == Some(false) {
         blockers.push(format!(
@@ -270,5 +304,35 @@ mod tests {
         assert_eq!(hosts[2], json!({"name": "vm", "hostname": "10.0.0.9"}));
         let text = serde_json::to_string(&hosts).unwrap();
         assert!(!text.contains("secret_key") && !text.contains("IdentityFile"));
+    }
+
+    // cmux#85273: no address is the default. Nothing set: None (probe says what to set), never a placeholder.
+    #[test]
+    fn fleet_controller_comes_from_env_then_client_config_and_is_none_without_them() {
+        let none = |_: &str| None;
+        let dir = std::env::temp_dir().join(format!("migrate-reach-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(fleet_controller_from(none, Some(&dir)), None);
+        assert_eq!(fleet_controller_from(none, None), None);
+        let config = dir.join(".local/share/cmux-fleet-client");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(
+            config.join("client.json"),
+            r#"{"controller": "https://ctl.example/"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            fleet_controller_from(none, Some(&dir)).as_deref(),
+            Some("https://ctl.example")
+        );
+        let env = |k: &str| (k == "CMUX_FLEET_CONTROLLER").then(|| "http://env.example".to_owned());
+        assert_eq!(
+            fleet_controller_from(env, Some(&dir)).as_deref(),
+            Some("http://env.example")
+        );
+        let junk = |_: &str| Some("not a url".to_owned());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(fleet_controller_from(junk, Some(&dir)), None);
+        assert!(NO_FLEET_CONTROLLER.contains("CMUX_CI_CONTROLLER"));
     }
 }

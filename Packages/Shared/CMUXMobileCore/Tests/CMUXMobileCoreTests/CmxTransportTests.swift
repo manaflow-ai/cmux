@@ -22,7 +22,7 @@ private func profile(
     let tailscale = try CmxAttachRoute(
         id: "tailscale",
         kind: .tailscale,
-        endpoint: .hostPort(host: "100.64.1.2", port: 49831),
+        endpoint: .hostPort(host: "100.64.0.216", port: 49831),
         priority: 10
     )
     let ticket = try CmxAttachTicket(
@@ -46,7 +46,7 @@ private func profile(
         CmxAttachRoute(
             id: "tailscale",
             kind: .tailscale,
-            endpoint: .hostPort(host: "100.64.1.2", port: 49831)
+            endpoint: .hostPort(host: "100.64.0.216", port: 49831)
         ),
         CmxAttachRoute(
             id: "iroh",
@@ -56,7 +56,7 @@ private func profile(
                 pathHints: [
                     try CmxIrohPathHint(
                         kind: .directAddress,
-                        value: "100.64.1.2:49152",
+                        value: "100.64.0.216:49152",
                         source: .tailscale,
                         privacyScope: .privateNetwork,
                         observedAt: privateHintExpiry.addingTimeInterval(-60),
@@ -103,7 +103,7 @@ private func profile(
     let route = try CmxAttachRoute(
         id: "tailscale",
         kind: .tailscale,
-        endpoint: .hostPort(host: "100.64.1.2", port: 49831)
+        endpoint: .hostPort(host: "100.64.0.216", port: 49831)
     )
 
     #expect(throws: CmxAttachTicketError.emptyAuthToken) {
@@ -126,7 +126,7 @@ private func profile(
     let route = try CmxAttachRoute(
         id: "tailscale",
         kind: .tailscale,
-        endpoint: .hostPort(host: "100.64.1.2", port: 49831)
+        endpoint: .hostPort(host: "100.64.0.216", port: 49831)
     )
 
     let ticket = try CmxAttachTicket(
@@ -145,7 +145,7 @@ private func profile(
     let route = try CmxAttachRoute(
         id: "tailscale",
         kind: .tailscale,
-        endpoint: .hostPort(host: "100.64.1.2", port: 49831)
+        endpoint: .hostPort(host: "100.64.0.216", port: 49831)
     )
 
     let ticket = try CmxAttachTicket(
@@ -167,7 +167,7 @@ private func profile(
       "endpoint": {
         "type": "peer",
         "id": "\(canonicalEndpointID)",
-        "direct_addrs": ["192.168.1.20:49152", "100.64.1.2:49152"],
+        "direct_addrs": ["192.168.1.20:49152", "100.64.0.216:49152"],
         "relay_url": "https://relay.example.test"
       },
       "priority": 20
@@ -187,7 +187,7 @@ private func profile(
     #expect(pathHints.filter { $0.kind == .relayIdentifier }.isEmpty)
     #expect(pathHints.filter { $0.kind == .directAddress }.map(\.value) == [
         "192.168.1.20:49152",
-        "100.64.1.2:49152",
+        "100.64.0.216:49152",
     ])
     #expect(pathHints.first { $0.kind == .relayURL }?.value == "https://relay.example.test")
     #expect(pathHints.filter { $0.kind == .directAddress }.allSatisfy {
@@ -228,7 +228,7 @@ private func profile(
       "kind": "tailscale",
       "endpoint": {
         "type": "host_port",
-        "host": "100.64.1.2",
+        "host": "100.64.0.216",
         "port": 49831
       }
     }
@@ -237,19 +237,19 @@ private func profile(
     let route = try JSONDecoder().decode(CmxAttachRoute.self, from: data)
 
     #expect(route.kind == .tailscale)
-    #expect(route.endpoint == .hostPort(host: "100.64.1.2", port: 49831))
+    #expect(route.endpoint == .hostPort(host: "100.64.0.216", port: 49831))
     #expect(route.priority == 0)
 }
 
 @Test func attachRouteRejectsMismatchedEndpointKind() throws {
     #expect(throws: CmxAttachRouteError.endpointMismatch(
         kind: .iroh,
-        endpoint: .hostPort(host: "100.64.1.2", port: 49831)
+        endpoint: .hostPort(host: "100.64.0.216", port: 49831)
     )) {
         _ = try CmxAttachRoute(
             id: "bad",
             kind: .iroh,
-            endpoint: .hostPort(host: "100.64.1.2", port: 49831)
+            endpoint: .hostPort(host: "100.64.0.216", port: 49831)
         )
     }
 }
@@ -261,7 +261,7 @@ private func profile(
       "kind": "iroh",
       "endpoint": {
         "type": "host_port",
-        "host": "100.64.1.2",
+        "host": "100.64.0.216",
         "port": 49831
       },
       "priority": 0
@@ -270,7 +270,7 @@ private func profile(
 
     #expect(throws: CmxAttachRouteError.endpointMismatch(
         kind: .iroh,
-        endpoint: .hostPort(host: "100.64.1.2", port: 49831)
+        endpoint: .hostPort(host: "100.64.0.216", port: 49831)
     )) {
         _ = try JSONDecoder().decode(CmxAttachRoute.self, from: data)
     }
@@ -313,7 +313,7 @@ private func profile(
           "kind": "tailscale",
           "endpoint": {
             "type": "host_port",
-            "host": "100.64.1.2",
+            "host": "100.64.0.216",
             "port": 49831
           },
           "priority": 0
@@ -344,7 +344,7 @@ private func profile(
           "kind": "tailscale",
           "endpoint": {
             "type": "host_port",
-            "host": "100.64.1.2",
+            "host": "100.64.0.216",
             "port": 49831
           },
           "priority": 0
@@ -374,7 +374,7 @@ private func profile(
           "kind": "iroh",
           "endpoint": {
             "type": "host_port",
-            "host": "100.64.1.2",
+            "host": "100.64.0.216",
             "port": 49831
           },
           "priority": 0
@@ -388,7 +388,7 @@ private func profile(
 
     #expect(throws: CmxAttachRouteError.endpointMismatch(
         kind: .iroh,
-        endpoint: .hostPort(host: "100.64.1.2", port: 49831)
+        endpoint: .hostPort(host: "100.64.0.216", port: 49831)
     )) {
         _ = try decoder.decode(CmxAttachTicket.self, from: data)
     }
@@ -408,7 +408,7 @@ private func profile(
     let tailscaleRoute = try CmxAttachRoute(
         id: "tailscale",
         kind: .tailscale,
-        endpoint: .hostPort(host: "100.64.1.2", port: 49831)
+        endpoint: .hostPort(host: "100.64.0.216", port: 49831)
     )
     let irohRoute = try CmxAttachRoute(
         id: "iroh",

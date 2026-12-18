@@ -8,7 +8,7 @@ import Testing
 /// `Host`, so a page of another site that pointed its own name at the phone's address (DNS
 /// rebinding) was same-origin with it: it could read the numbers and start the bench.
 @Suite struct PerfServerGuardTests {
-    @Test(arguments: ["192.168.1.20:17355", "100.101.102.103:17356", "10.0.0.4", "localhost:17355", "[fd7a:115c:a1e0::1]:17355",
+    @Test(arguments: ["192.168.1.20:17355", "100.64.0.201:17356", "10.0.0.4", "localhost:17355", "[fd7a:115c:a1e0::1]:17355",
                       "my-iphone:17355", "my-iphone.local:17355", "my-iphone.tail0000.ts.net:17355"])
     func aHostThatNamesThePhoneIsTaken(host: String) {
         #expect(PerfServer.isOwnName(host))
@@ -21,7 +21,7 @@ import Testing
     }
 
     @Test func onlyPrivatePeersAreAnswered() {
-        for address in ["10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.0.9", "100.64.0.1", "100.127.0.1", "127.0.0.1", "169.254.3.4"] {
+        for address in ["10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.0.9", "100.64.0.1", "100.64.0.209", "127.0.0.1", "169.254.3.4"] {
             #expect(PerfServer.isPrivate(.hostPort(host: .ipv4(IPv4Address(address)!), port: 1)), "\(address)")
         }
         for address in ["8.8.8.8", "172.32.0.1", "100.128.0.1", "192.169.0.1", "11.0.0.1"] {

@@ -40,7 +40,7 @@ import Testing
         // A record built by the recorder has none of these; a hand-made one must not get through either.
         let crumb = try #require(record(
             fields: [
-                "error": .text("udp 100.70.1.2:4101 refused for aziz@manaflow.ai"),
+                "error": .text("udp 100.64.0.232:4101 refused for aziz@manaflow.ai"),
                 "transport": .code("Connection to Azizs-MacBook-Pro.local failed"),
                 "Bad Key": .code("wireguard"),
                 "path": .code("/Users/alice/secret"),
@@ -66,10 +66,10 @@ import Testing
         let long = String(repeating: "x", count: 500)
         let crumb = try #require(record(
             audience: .team,
-            fields: ["error": .text("udp 100.70.1.2:4101 refused"), "attempt": .number(1)],
+            fields: ["error": .text("udp 100.64.0.232:4101 refused"), "attempt": .number(1)],
             detail: long
         ).breadcrumb)
-        #expect(crumb.data["error"] == "udp 100.70.1.2:4101 refused")
+        #expect(crumb.data["error"] == "udp 100.64.0.232:4101 refused")
         #expect(crumb.data["detail"]?.count == MobileSentryEventGate.maxDetailLength)
         #expect(crumb.data["attempt"] == "1")
     }

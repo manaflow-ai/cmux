@@ -241,9 +241,9 @@ import Testing
         let json = """
         {"network":{"kind":"tailscale","up":true,"this":"lawrence-mbp"},
          "devices":[{"id":"peer:mini-7","name":"mini-7","kind":"computer","roles":["runs-agents"],"state":"connected",
-                     "os":"macOS","reach":{"network":"tailscale","address":"mini-7.ts.net","ips":[],"online":true},
+                     "os":"macOS","reach":{"network":"tailscale","address":"mini-7.tail1234.ts.net","ips":[],"online":true},
                      "via":[{"store":"peer","name":"mini-7"}],"added_at":"2026-10-22T07:12:00Z"}],
-         "available":[{"name":"studio","address":"studio.ts.net","os":"macOS","mine":true},
+         "available":[{"name":"studio","address":"studio.tail1234.ts.net","os":"macOS","mine":true},
                       {"name":"devbox","address":"devbox","os":"","mine":true,"found":"ssh-config"}],
          "invites":[{"id":"tk_1","role":"client","label":null,"expires_at":"2026-10-22T08:00:00Z"}],
          "notes":[]}
@@ -263,7 +263,7 @@ import Testing
          "devices":[{"id":"peer:old-box","name":"old-box","kind":"computer","roles":["runs-agents"],"state":"offline",
                      "via":[{"store":"peer","name":"old-box"}],"parked":true,
                      "detail":"Not reachable for over a day; tried again hourly."}],
-         "available":[{"name":"studio","address":"studio.ts.net","os":"macOS","mine":true}],
+         "available":[{"name":"studio","address":"studio.tail1234.ts.net","os":"macOS","mine":true}],
          "pools":[{"stem":"ci-linux-pool","count":3}],
          "invites":[]}
         """

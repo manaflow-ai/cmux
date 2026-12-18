@@ -54,7 +54,8 @@ env:
   # once (ios-e2e secrets CMUX_E2E_TLS_CERT/KEY); no node carries the name,
   # and each runner maps it in /etc/hosts to this run's backend
   # (docs/ci/ios-e2e.md#tls).
-  CMUX_E2E_BACKEND_NAME: cmux-e2e-backend.tail137216.ts.net
+  # The name lives in the repository variable, not in this public file.
+  CMUX_E2E_BACKEND_NAME: ${{ vars.CMUX_E2E_BACKEND_NAME }}
   # Released by the macOS job over Tailscale SSH (no GitHub API polling).
   CMUX_E2E_BACKEND_DONE_FILE: /tmp/e2e-backend-done-${{ github.run_id }}-${{ github.run_attempt }}
   # iroh-relay release the backend serves: the version manaflow-ai/cmux-relay
@@ -220,6 +221,12 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - name: Require the CMUX_E2E_BACKEND_NAME repository variable
+        run: |
+          if [ -z "${CMUX_E2E_BACKEND_NAME:-}" ]; then
+            echo "::error title=CMUX_E2E_BACKEND_NAME is not set::The repository variable CMUX_E2E_BACKEND_NAME is empty. Set it to the backend origins' certificate host (docs/ci/ios-e2e.md#tls) in ${GITHUB_REPOSITORY:-this repository}: Settings > Secrets and variables > Actions > Variables."
+            exit 1
+          fi
       # Only what the backend runs: a full checkout of this repository is the
       # slowest step otherwise.
       - name: Checkout backend sources
@@ -456,6 +463,12 @@ jobs:
       # alone, so every run failed at preflight with "Tagged cmux CLI not found" (run 49066222404).
       CMUX_DERIVED_DATA: ${{ github.workspace }}/.ci-reload-derived-data
     steps:
+      - name: Require the CMUX_E2E_BACKEND_NAME repository variable
+        run: |
+          if [ -z "${CMUX_E2E_BACKEND_NAME:-}" ]; then
+            echo "::error title=CMUX_E2E_BACKEND_NAME is not set::The repository variable CMUX_E2E_BACKEND_NAME is empty. Set it to the backend origins' certificate host (docs/ci/ios-e2e.md#tls) in ${GITHUB_REPOSITORY:-this repository}: Settings > Secrets and variables > Actions > Variables."
+            exit 1
+          fi
       - name: Checkout cmux
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 45

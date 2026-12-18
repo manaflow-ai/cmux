@@ -41,7 +41,7 @@
       "accept": [
         {"$sample": "choices"},
         {"$url_key": "http://mini.tail1234.ts.net:7320"},
-        {"$url_key": "https://100.101.102.103/"}
+        {"$url_key": "https://100.64.0.201/"}
       ],
       "refuse": [
         "__not_a_choice__",

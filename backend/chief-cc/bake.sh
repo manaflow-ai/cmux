@@ -17,7 +17,7 @@
 set -euo pipefail
 slug="${1:?snapshot slug, e.g. cmuxnp-chiefcc-v1}"
 base="${2:-sh-8d6654a2debb485da9d58da06291e7bd}" # cmuxnp-stg-hand-v4: claude 2.1.302, node 24
-upstream="${3:-http://100.120.48.119:4016}"
+upstream="${3:-http://100.64.0.208:4016}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 api="${CLOUD_FREESTYLE_API_URL:-https://api.freestyle.sh}"
 keyfile="${FREESTYLE_KEY_FILE:?FREESTYLE_KEY_FILE}"

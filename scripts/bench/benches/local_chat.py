@@ -24,7 +24,7 @@ from benchlib.bench import Bench, BenchError, Context
 
 HARNESS = "scripts/measure/local-chat-first-reply.sh"
 ARTIFACT = "artifacts/local-chat-first-reply.json"
-SR2 = "http://100.120.48.119:4016"
+SR2 = "http://100.64.0.208:4016"
 PASS_THROUGH = ("base_url", "build", "rounds", "model", "claude")
 MARK = "LOCAL-CHAT-FIRST-REPLY "
 

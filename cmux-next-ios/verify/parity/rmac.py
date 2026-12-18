@@ -32,7 +32,7 @@ rig_mac.REPO = os.path.join(BASE, "repo")
 # so a terminal whose host is lost stays dead for the Restart Shell check).
 EXTRA_ENV = json.loads(os.environ.get("PQ_RIG_ENV", "{}"))
 AGENT_ENV = {
-    "ANTHROPIC_BASE_URL": os.environ.get("PQ_ANTHROPIC_BASE_URL", "http://100.120.48.119:4016"),
+    "ANTHROPIC_BASE_URL": os.environ.get("PQ_ANTHROPIC_BASE_URL", "http://100.64.0.208:4016"),
     "ANTHROPIC_API_KEY": "sr-local",
 }
 

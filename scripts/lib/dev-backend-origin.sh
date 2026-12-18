@@ -36,14 +36,16 @@ cmux_resolve_tagged_backend() {
     "$checkout/scripts/dev-backend.sh" start --tag "$tag" --checkout "$checkout" --transport direct >&2 || return 1
     url="$("$checkout/scripts/dev-backend.sh" url --tag "$tag")" || return 1
   fi
+  # The shared backend's tailnet name comes from the environment; this public file holds only a placeholder.
+  local host="${CMUX_DEV_BACKEND_TAILSCALE_HOST:-cmux-dev-backend-1.tail1234.ts.net}"
   case "$url" in
-    https://cmux-dev-backend-1.tail137216.ts.net:*) ;;
+    "https://$host:"*) ;;
     *) echo 'Development API URLs must use the shared Tailscale backend.' >&2; return 1 ;;
   esac
-  local port="${url#https://cmux-dev-backend-1.tail137216.ts.net:}"
+  local port="${url#"https://$host:"}"
   port="${port%/}"
   [[ "$port" =~ ^[0-9]{4}$ && "$port" -ge 3800 && "$port" -le 4799 ]] || {
     echo 'Development backend URL has an invalid port or path.' >&2; return 1;
   }
-  printf 'https://cmux-dev-backend-1.tail137216.ts.net:%s/\n' "$port"
+  printf 'https://%s:%s/\n' "$host" "$port"
 }

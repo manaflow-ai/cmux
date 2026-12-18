@@ -5,8 +5,8 @@ fn http_is_taken_only_on_loopback_or_the_tailnet() {
     for ok in [
         "https://sessions.example.com",
         "http://127.0.0.1:8080",
-        "http://100.89.225.106:18765",
-        "http://100.89.225.106:18765/v1",
+        "http://100.64.0.246:18765",
+        "http://100.64.0.246:18765/v1",
         "http://100.64.0.1",
         "http://100.127.255.254:1",
     ] {
@@ -17,10 +17,10 @@ fn http_is_taken_only_on_loopback_or_the_tailnet() {
         "http://100.128.0.1",
         "http://100.63.255.255",
         "http://127.0.0.1.evil.com",
-        "http://100.89.225.106.evil.com:80",
-        "http://user@100.89.225.106",
+        "http://100.64.0.246.evil.com:80",
+        "http://user@100.64.0.246",
         "http://example.com",
-        "ftp://100.89.225.106",
+        "ftp://100.64.0.246",
     ] {
         assert!(!http_store_allowed(no), "{no}");
     }

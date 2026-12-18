@@ -131,7 +131,7 @@ private func profile(
         pathHints: [
             try CmxIrohPathHint(
                 kind: .directAddress,
-                value: "100.64.1.2:49152",
+                value: "100.64.0.216:49152",
                 source: .tailscale,
                 privacyScope: .privateNetwork,
                 observedAt: expiry.addingTimeInterval(-60),
@@ -175,7 +175,7 @@ private func profile(
     )
     let currentPrivate = try CmxIrohPathHint(
         kind: .directAddress,
-        value: "100.64.1.2:49152",
+        value: "100.64.0.216:49152",
         source: .tailscale,
         privacyScope: .privateNetwork,
         observedAt: now,
@@ -246,7 +246,7 @@ private func profile(
     let networkProfile = try profile(.tailscale, "production")
     let toleratedClockSkewHint = try CmxIrohPathHint(
         kind: .directAddress,
-        value: "100.64.1.3:49152",
+        value: "100.64.0.217:49152",
         source: .tailscale,
         privacyScope: .privateNetwork,
         observedAt: now.addingTimeInterval(
@@ -257,7 +257,7 @@ private func profile(
     )
     let futureHint = try CmxIrohPathHint(
         kind: .directAddress,
-        value: "100.64.1.2:49152",
+        value: "100.64.0.216:49152",
         source: .tailscale,
         privacyScope: .privateNetwork,
         observedAt: now.addingTimeInterval(2 * 60 * 60),
@@ -368,7 +368,7 @@ private func profile(
         CmxAttachRoute(
             id: "tailscale",
             kind: .tailscale,
-            endpoint: .hostPort(host: "100.64.1.2", port: 49152)
+            endpoint: .hostPort(host: "100.64.0.216", port: 49152)
         ),
         CmxAttachRoute(
             id: "debug",

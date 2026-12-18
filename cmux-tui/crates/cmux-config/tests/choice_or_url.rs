@@ -32,7 +32,7 @@ fn a_choice_or_a_self_hosted_origin_is_accepted() {
         json!("hosted"),
         json!({"selfHosted": "http://mini.tail1234.ts.net:7320"}),
         json!({"selfHosted": "http://mini.tail1234.ts.net:7320/"}),
-        json!({"selfHosted": "https://100.101.102.103"}),
+        json!({"selfHosted": "https://100.64.0.201"}),
     ] {
         assert!(accepted(value.clone()), "{value}");
     }
