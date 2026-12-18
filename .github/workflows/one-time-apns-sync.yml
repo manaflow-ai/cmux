@@ -107,7 +107,7 @@ jobs:
             [ -n "$env_id" ] || continue
             curl --fail --silent --show-error --retry 2 \
               -H "Authorization: Bearer $VERCEL_TOKEN" \
-              "https://api.vercel.com/v1/projects/$project_id/env/$env_id?teamId=$VERCEL_ORG_ID" \
+              "https://api.vercel.com/v1/projects/$project_id/env/$env_id?teamId=$VERCEL_ORG_ID&decrypt=true" \
               -o "$apns_detail_dir/$env_id.json" \
               -w '%{http_code}' > "$apns_detail_dir/$env_id.status" || true
           done < "$apns_detail_ids"
