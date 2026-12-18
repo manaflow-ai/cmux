@@ -49786,127 +49786,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Folder…"
+            "value": "Open Folder in New Workspace…"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "フォルダを開く…"
+            "value": "フォルダを新規ワークスペースで開く…"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "فتح مجلد…"
+            "value": "فتح مجلد في مساحة عمل جديدة…"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Otvori folder…"
+            "value": "Otvori folder u novom radnom prostoru…"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Åbn mappe…"
+            "value": "Åbn mappe i nyt arbejdsområde…"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ordner öffnen …"
+            "value": "Ordner in neuem Arbeitsbereich öffnen …"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Abrir carpeta…"
+            "value": "Abrir carpeta en un nuevo espacio de trabajo…"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ouvrir un dossier…"
+            "value": "Ouvrir un dossier dans un nouvel espace de travail…"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apri cartella…"
+            "value": "Apri cartella in un nuovo spazio di lavoro…"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "បើកថត…"
+            "value": "បើកថតក្នុងកន្លែងធ្វើការថ្មី…"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "폴더 열기…"
+            "value": "새 워크스페이스에서 폴더 열기…"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Åpne mappe …"
+            "value": "Åpne mappe i nytt arbeidsområde …"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Otwórz folder…"
+            "value": "Otwórz folder w nowym obszarze roboczym…"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Abrir Pasta…"
+            "value": "Abrir Pasta em Novo Espaço de Trabalho…"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Открыть папку…"
+            "value": "Открыть папку в новом рабочем пространстве…"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เปิดโฟลเดอร์…"
+            "value": "เปิดโฟลเดอร์ในเวิร์กสเปซใหม่…"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Klasör Aç…"
+            "value": "Klasörü Yeni Çalışma Alanında Aç…"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Відкрити теку…"
+            "value": "Відкрити теку в новому робочому просторі…"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Mở thư mục…"
+            "value": "Mở thư mục trong không gian làm việc mới…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开文件夹…"
+            "value": "在新工作区中打开文件夹…"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "開啟資料夾…"
+            "value": "在新增工作區中開啟資料夾…"
           }
         }
       }
@@ -115328,127 +115328,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "New Cloud Chat"
+            "value": "New Cloud Chat Tab"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Neuer Cloud-Chat"
+            "value": "Neuer Cloud-Chat-Tab"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nouvelle discussion Cloud"
+            "value": "Nouvel onglet de discussion Cloud"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "محادثة Cloud جديدة"
+            "value": "علامة تبويب محادثة Cloud جديدة"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nuevo chat en Cloud"
+            "value": "Nueva pestaña de chat en Cloud"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "新增 Cloud 對話"
+            "value": "新增 Cloud 對話標籤頁"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "新建 Cloud 对话"
+            "value": "新建 Cloud 对话标签页"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "새 Cloud 채팅"
+            "value": "새 Cloud 채팅 탭"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "新規 Cloud チャット"
+            "value": "新規 Cloud チャットタブ"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Novi Cloud razgovor"
+            "value": "Novi tab Cloud razgovora"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ny Cloud-chat"
+            "value": "Ny Cloud-chatfane"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nuova chat Cloud"
+            "value": "Nuova scheda chat Cloud"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ការជជែក Cloud ថ្មី"
+            "value": "ថេបជជែក Cloud ថ្មី"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ny Cloud-chat"
+            "value": "Ny Cloud-chatfane"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nowy czat w Cloud"
+            "value": "Nowa karta czatu w Cloud"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nova conversa no Cloud"
+            "value": "Nova Aba de Conversa no Cloud"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Новый чат в Cloud"
+            "value": "Новая вкладка чата в Cloud"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "แชท Cloud ใหม่"
+            "value": "แท็บแชท Cloud ใหม่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Yeni Cloud sohbeti"
+            "value": "Yeni Cloud Sohbet Sekmesi"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Новий чат у Cloud"
+            "value": "Нова вкладка чату в Cloud"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cuộc trò chuyện Cloud mới"
+            "value": "Tab trò chuyện Cloud mới"
           }
         }
       }

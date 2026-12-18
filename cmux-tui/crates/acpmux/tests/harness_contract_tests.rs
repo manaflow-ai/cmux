@@ -382,8 +382,16 @@ fn native_folder_instruction_files_never_double_inject() {
 #[test]
 fn prompt_injection_size_and_prefix_stability_ratchet() {
     // Hard byte-size ratchets preventing accidental prompt bloat across harnesses.
-    assert!(CLAUDE_GUIDANCE.len() <= 900, "CLAUDE_GUIDANCE bloated: {} B", CLAUDE_GUIDANCE.len());
-    assert!(AGENT_GUIDANCE.len() <= 1_500, "AGENT_GUIDANCE bloated: {} B", AGENT_GUIDANCE.len());
+    assert!(
+        CLAUDE_GUIDANCE.is_empty(),
+        "CLAUDE_GUIDANCE should stay empty: {} B",
+        CLAUDE_GUIDANCE.len()
+    );
+    assert!(
+        AGENT_GUIDANCE.is_empty(),
+        "AGENT_GUIDANCE should stay empty: {} B",
+        AGENT_GUIDANCE.len()
+    );
     assert!(
         CONCURRENT_WORK_RULE.len() <= 400,
         "CONCURRENT_WORK_RULE bloated: {} B",

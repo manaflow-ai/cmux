@@ -212,9 +212,7 @@ final class DaemonCredentialPageProvider: PageProvider {
 extension HomeService {
     /// A conversation row's menu, as the native list and the Messages page draw it.
     var conversationMenu: HomeConversationMenu {
-        let usage = services.registry.unavailableReason(for: ChiefUsagePageTab.actionID) == nil
-        return HomeConversationMenu(registry: services.registry, directory: directory, groupActions: groupActions,
-                                    deletableChief: { [weak self] in self?.deletableChief(of: $0)?.id },
-                                    usage: usage ? (ChiefUsagePageTab.actionID, ChiefUsagePageTab.menuTitle) : nil)
+        HomeConversationMenu(registry: services.registry, directory: directory, groupActions: groupActions,
+                                    deletableChief: { [weak self] in self?.deletableChief(of: $0)?.id })
     }
 }

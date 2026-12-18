@@ -201,3 +201,39 @@ fn no_text_key_or_url_from_the_params_reaches_an_event() {
         }
     }
 }
+
+/// `locator.dragTo` sends the whole path as one `input.drag` (runtime-core.js): the
+/// cursor glides from the grab to the drop, and a later wheel lands at the drop.
+#[test]
+fn a_drag_call_is_a_drag_event_from_its_first_point_to_its_last() {
+    let (emitter, seen) = recorder();
+    let path = json!([{"x": 10, "y": 20}, {"x": 60, "y": 45}, {"x": 110, "y": 70}]);
+    emit(&emitter, "input.drag", json!({"targetId": "T", "path": path, "button": "left"}));
+    emit(&emitter, "input.drag", json!({"targetId": "T", "path": []}));
+    emit(&emitter, "input.mouse", json!({"targetId": "T", "type": "wheel", "deltaY": 120}));
+
+    let seen = seen.lock().unwrap();
+    let kinds: Vec<&str> = seen.iter().map(|e| e["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, vec!["drag", "scroll"], "an empty path draws nothing");
+    let drag = decode(&seen[0]).unwrap_or_else(|e| panic!("{}: {e}", seen[0]));
+    assert_eq!(drag.point, Some(Point { x: 10.0, y: 20.0 }));
+    assert_eq!(drag.to, Some(Point { x: 110.0, y: 70.0 }));
+    assert_eq!(seen[1]["point"], json!({"x": 110.0, "y": 70.0}), "the pointer rests at the drop");
+}
+
+/// `locator.selectOption` (a page-agent `selectOptions`) is an input the cursor shows.
+#[test]
+fn a_page_agent_select_is_a_type_event() {
+    let (emitter, seen) = recorder();
+    let select = json!({"targetId": "T", "world": "agent", "source": "(m, ...a) => x[m](...a)",
+        "args": ["selectOptions", "h1", [{"valueOrLabel": "blue"}, {"label": "Large"}]]});
+    emit(&emitter, "frame.evaluate", select.clone());
+    let mut read = select;
+    read["args"][0] = json!("read");
+    emit(&emitter, "frame.evaluate", read);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1, "a read is not an input");
+    assert_eq!(seen[0]["kind"], "type");
+    let chosen = json!({"args": ["selectOptions", "h1", [{"value": "b"}, {"label": "L"}]]});
+    assert_eq!(selected_text(&chosen), Some("b, L".to_owned()));
+}

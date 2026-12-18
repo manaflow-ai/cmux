@@ -1464,8 +1464,8 @@
       },
       "palette_suggested" : null,
       "title" : "Open Folder…",
-      "title_key" : "action.openFolder",
-      "title_table" : "ActionCatalog"
+      "title_key" : null,
+      "title_table" : null
     },
     {
       "args" : [
@@ -31217,8 +31217,8 @@
       },
       "palette_suggested" : null,
       "title" : "New Cloud Chat",
-      "title_key" : "action.palette.newCloudChat",
-      "title_table" : "ActionCatalog"
+      "title_key" : null,
+      "title_table" : null
     },
     {
       "args" : [

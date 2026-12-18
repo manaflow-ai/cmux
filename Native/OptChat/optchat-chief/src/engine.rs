@@ -693,7 +693,8 @@ pub fn run(flags: &crate::cli::Flags) -> Result<String, String> {
                 out.push_str(&format!(
                     "last turn: {} model {} effort {}: {} in {} ms, {} tool call(s) ({} failed), cache hit {}, cost {}\n",
                     end["harness"].as_str().unwrap_or("?"),
-                    end["model"].as_str().unwrap_or("default"),
+                    // What answered, else (an older trace) what was asked for.
+                    end["served_model"].as_str().or(end["model"].as_str()).unwrap_or("default"),
                     end["effort"].as_str().unwrap_or("default"),
                     end["status"].as_str().unwrap_or("?"),
                     end["ms"],
