@@ -786,7 +786,8 @@ pub(in crate::cli) fn new(
     let send_prompt = || {
         chat.prompt.as_ref().map(|prompt| {
             let id = uuid::Uuid::new_v4().to_string();
-            let sent = chat::acp::prompt(&session, prompt, &id, from.as_deref(), &attachments, socket);
+            let sent =
+                chat::acp::prompt(&session, prompt, &id, from.as_deref(), &attachments, socket);
             let mut answer = match sent {
                 Ok(_) => json!({"state": "accepted", "prompt_id": id}),
                 Err(error) => json!({"state": "failed", "prompt_id": id, "error": error}),

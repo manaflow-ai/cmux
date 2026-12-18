@@ -447,10 +447,9 @@ pub(crate) fn with_daemon_sender_token(
     if !named || prompt.sender_token.is_some() {
         return params;
     }
-    if let (Some(token), Some(mux)) = (
-        client.sender_token(),
-        params.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut),
-    ) {
+    if let (Some(token), Some(mux)) =
+        (client.sender_token(), params.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut))
+    {
         mux.insert(crate::sender_token::META_KEY.to_owned(), token.to_value());
     }
     params

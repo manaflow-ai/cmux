@@ -289,8 +289,9 @@ pub fn label(mut provenance: Value, matched: bool) -> Value {
     }
     // A `cmux agent message`'s `from` is its sender's cmux address (`acp:<id>`, `cli`), not
     // `fromAgent`: its name is what the token vouches for, as `--from`'s is.
-    let named = matches!(field("kind"), Some("agent_message" | crate::provenance_keys::NOTICE_KIND))
-        && field("fromName").is_some_and(|name| !name.trim().is_empty());
+    let named =
+        matches!(field("kind"), Some("agent_message" | crate::provenance_keys::NOTICE_KIND))
+            && field("fromName").is_some_and(|name| !name.trim().is_empty());
     if let (true, Some(fields)) = (named, provenance.as_object_mut()) {
         fields.insert(crate::provenance_keys::VERIFIED.into(), json!(true));
         fields.insert(VERIFIED_BY_KEY.into(), json!(VERIFIED_BY));

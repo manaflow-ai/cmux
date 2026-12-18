@@ -170,9 +170,8 @@ impl crate::mux::Mux {
             link.close();
             return Handover::Unreachable;
         }
-        let meta = with_sender_token(meta, socket.phone().is_none(), || {
-            link.sender_token(INFO_TIMEOUT)
-        });
+        let meta =
+            with_sender_token(meta, socket.phone().is_none(), || link.sender_token(INFO_TIMEOUT));
         let params = json!({
             "sessionId": session,
             "prompt": [{"type": "text", "text": text}],
