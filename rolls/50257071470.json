@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50257071470",
+  "recorded_at": "2026-12-18T08:39:03Z",
+  "reason": "cmux-tui 70a2f39eabb9 changes the image's cmux-tui (pinned 13092c6c5b9a)",
+  "dry_run": false,
+  "cmux_tui": "70a2f39eabb936db3dd62eaa249bff8f872109fc",
+  "fixes": [
+    {
+      "sha": "70a2f39eabb936db3dd62eaa249bff8f872109fc",
+      "mergedAt": "2026-12-18T08:12:13Z",
+      "subject": "fix(acpmux): use isolated Antigravity homes for stop and subagent reconciliation (#86452)"
+    },
+    {
+      "sha": "59803843f24937e5dd4a090016fc12debc34866e",
+      "mergedAt": "2026-12-17T23:53:47-08:00",
+      "subject": "fix(acpmux): keep slow-resuming sessions warm for 10m before hibernating (#86435)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T08:39:03Z",
+    "snapshot_id": "sh-9e172d2293924377a7d2434be5e79433",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50257071470): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f9d27d1e1c19386535355f2f636454772531b732",
+    "image": "cloud-native-auto-70a2f39e-50257071470-1",
+    "revision": "ci-50257071470-1",
+    "at": "2026-12-18T08:39:03Z"
+  },
+  "rolled_back": false
+}
