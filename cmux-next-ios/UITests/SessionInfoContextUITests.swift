@@ -43,7 +43,9 @@ final class SessionInfoContextUITests: XCTestCase {
         let title = named.allElementsBoundByIndex.filter { $0.isHittable }.min { $0.frame.minY < $1.frame.minY }
         guard let title else { return XCTFail("the chat title is not on screen\n\(app.debugDescription)") }
         title.tap()
-        let item = app.buttons["Session Info"].firstMatch
+        // A chat in a workspace tab opens the tab's drawer, whose row is `tabs.tabMenu.chat.sessionInfo`;
+        // a chat pushed on its own opens its title menu, whose row is named Session Info.
+        let item = app.buttons.matching(NSPredicate(format: "label == 'Session Info' OR identifier ENDSWITH 'chat.sessionInfo'")).firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 10), "the title menu has Session Info\n\(app.debugDescription)")
         item.tap()
         XCTAssertTrue(app.navigationBars["Session Info"].waitForExistence(timeout: 15), "Session Info opens\n\(app.debugDescription)")
