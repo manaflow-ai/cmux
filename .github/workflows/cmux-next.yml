@@ -4004,12 +4004,21 @@ jobs:
         run: bash -e scripts/ci/cmux-next-steps/swift-test-reuse-that-pass.sh
       # Why: 2026-11-24-swift-test-3.md, note-223, note-385
       - name: Keep Swift package builds on this owned Mac
+        id: spm-root
         if: ${{ ((runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) || contains(runner.name, '-cv2-')) && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           # Why: 2026-11-26-mac-github-403.md
           GH_TOKEN: ${{ github.token }}
-        run: bash -e scripts/ci/cmux-next-steps/swift-test-keep-swift-package-builds-on-this-owned-mac.sh
+          SHARE: ${{ (vars.CI_SWIFT_TEST_SHARED_ROOT || '1') != '0' && env.SWIFT_TARGETS != '' && env.CMUX_NEXT_FOLD_GENERATED != 'true' && env.CMUX_OVERMAC_EXEC != '1' && runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-') }}
+        run: |
+          if [[ "$SHARE" == true ]]; then
+            CMUX_FAST_TIER_OWNED_SEED=0 python3 scripts/ci/owned_spm_scratch.py lease "$GITHUB_WORKSPACE"
+            python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
+            python3 scripts/ci/github_fetch_auth.py || true
+          else
+            bash -e scripts/ci/cmux-next-steps/swift-test-keep-swift-package-builds-on-this-owned-mac.sh
+          fi
       # Why: note-374
       - name: Compute the fast-tier seed keys
         id: seed-key
@@ -4161,16 +4170,18 @@ jobs:
 
       - name: Install the restored web bundles
         if: &web-bundle-restore-present ${{ (steps.web-bundle-r2.outputs.cache-hit == 'true' || steps.web-bundle-cache.outputs.cache-hit == 'true' || steps.web-bundle-artifact.outcome == 'success') && steps.reuse.outputs.hit != 'true' }}
-        run: scripts/cmux-next/build-web-bundles.sh --from web-bundles-out
+        working-directory: &swift-test-root ${{ steps.spm-root.outputs.root || github.workspace }}
+        run: scripts/cmux-next/build-web-bundles.sh --from "$GITHUB_WORKSPACE/web-bundles-out"
 
       - name: Build the web bundles
         if: &web-bundle-build-on-miss ${{ (github.event_name != 'pull_request' || needs.web-bundles.result == 'skipped') && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
+        working-directory: *swift-test-root
         run: scripts/cmux-next/build-web-bundles.sh
 
       - name: Build package and tests
         id: build-tests
         if: ${{ (env.SWIFT_TARGETS != '') && steps.reuse.outputs.hit != 'true' }}
-        working-directory: Packages/macOS/CmuxNext
+        working-directory: &swift-test-package ${{ steps.spm-root.outputs.root || github.workspace }}/Packages/macOS/CmuxNext
         env:
           CMUX_METRICS_WEB_CACHE_OUTCOME: ${{ steps.web-bundle-cache.outcome }}
           CMUX_METRICS_WEB_CACHE_HIT: ${{ steps.web-bundle-r2.outputs.cache-hit == 'true' && 'true' || steps.web-bundle-cache.outputs.cache-hit }}
@@ -4194,7 +4205,7 @@ jobs:
         id: actions
         if: ${{ env.CMUX_NEXT_FOLD_GENERATED == 'true' && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
-        working-directory: Packages/macOS/CmuxNext
+        working-directory: *swift-test-package
         env:
           CMUX_ACTION_SURFACES_SKIP_BUILD: "1"
           CMUX_NEXT_JOB_BUILT: plain
@@ -4210,12 +4221,13 @@ jobs:
 
       - name: Compile string catalogs into the resource bundles
         if: ${{ (env.SWIFT_TARGETS != '') && steps.reuse.outputs.hit != 'true' }}
-        working-directory: Packages/macOS/CmuxNext
+        working-directory: *swift-test-package
         run: ../../../scripts/cmux-next/compile-string-catalogs.sh
 
       # Why: note-51
       - name: Find the main-thread-heavy suites
         if: ${{ (env.SWIFT_TARGETS != '') && steps.reuse.outputs.hit != 'true' }}
+        working-directory: *swift-test-root
         run: bash -e scripts/ci/cmux-next-steps/swift-test-find-the-main-thread-heavy-suites.sh
 
       # Why: 2026-11-24-swift-test-6.md, note-231
@@ -4223,7 +4235,7 @@ jobs:
         id: broad-tests
         if: ${{ (env.SWIFT_TARGETS != '') && steps.reuse.outputs.hit != 'true' }}
         timeout-minutes: 40
-        working-directory: Packages/macOS/CmuxNext
+        working-directory: *swift-test-package
         env:
           # Why: note-362
           CMUX_NEXT_TEST_HANG_SECONDS: "1500"
@@ -4235,7 +4247,7 @@ jobs:
       - name: Run package test shards the broad pass spilled
         if: ${{ (!cancelled() && (steps.broad-tests.outcome == 'success' || steps.broad-tests.outcome == 'failure')) && steps.reuse.outputs.hit != 'true' }}
         timeout-minutes: 30
-        working-directory: Packages/macOS/CmuxNext
+        working-directory: *swift-test-package
         env:
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "1"
         run: |
@@ -4248,7 +4260,7 @@ jobs:
       - name: Run the commit-boundary audit in its own process
         if: ${{ (!cancelled() && steps.build-tests.outcome == 'success' && (env.SWIFT_TARGETS == 'all' || contains(env.SWIFT_TARGETS, 'CmuxNextAppTests'))) && steps.reuse.outputs.hit != 'true' }}
         timeout-minutes: 10
-        working-directory: Packages/macOS/CmuxNext
+        working-directory: *swift-test-package
         env:
           CMUX_NEXT_TEST_HANG_SECONDS: "300"
         run: ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel --filter CommitBoundaryAppKitTests
@@ -4257,14 +4269,14 @@ jobs:
       - name: Run main-thread-heavy suites in their own process
         if: ${{ (!cancelled() && steps.build-tests.outcome == 'success' && env.CMUX_NEXT_MAIN_THREAD_HEAVY != '') && steps.reuse.outputs.hit != 'true' }}
         timeout-minutes: 60
-        working-directory: Packages/macOS/CmuxNext
+        working-directory: *swift-test-package
         run: bash -e ../../../scripts/ci/cmux-next-steps/swift-test-run-main-thread-heavy-suites-in-their-own-process.sh
 
       # Why: 2026-11-24-swift-test-11.md, note-53
       - name: Run control package tests and callback regressions
         if: ${{ (!cancelled() && steps.build-tests.outcome == 'success' && (env.SWIFT_TARGETS == 'all' || contains(env.SWIFT_TARGETS, 'CmuxNextControlTests') || contains(env.SWIFT_TARGETS, 'CmuxNextAppTests'))) && steps.reuse.outputs.hit != 'true' }}
         timeout-minutes: 20
-        working-directory: Packages/macOS/CmuxNext
+        working-directory: *swift-test-package
         env:
           CMUX_NEXT_TEST_HANG_SECONDS: "900"
           MAIN_THREAD_HOLDERS: 'CmuxNextControlTests\.(MainThreadWatchdogPolicyTests|MainThreadWatchdogTests|MainThreadWatchdogTaskWakeTests|MainTaskBoardSpanTests|ActionBudgetSpanTests|ControlLaneTests|MainFrameBudgetTests|MainActorWorkQueueTests|HangEpisode[A-Za-z]*Tests|ActionBatchTests|ActionRunCreatedTests|TerminalStartDeadlineTests)\b'
@@ -4274,7 +4286,7 @@ jobs:
       - name: Run CLI parity tests
         if: ${{ (!cancelled() && steps.build-tests.outcome == 'success' && (env.SWIFT_TARGETS == 'all' || contains(env.SWIFT_TARGETS, 'CmuxNextControlTests') || contains(env.SWIFT_TARGETS, 'CmuxNextAppTests'))) && steps.reuse.outputs.hit != 'true' }}
         timeout-minutes: 10
-        working-directory: Packages/macOS/CmuxNext
+        working-directory: *swift-test-package
         env:
           CMUX_NEXT_TEST_HANG_SECONDS: "480"
         run: ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel --filter CLISurfaceParityTests
@@ -4283,7 +4295,7 @@ jobs:
       - name: Run state-resource regressions
         if: ${{ (!cancelled() && steps.build-tests.outcome == 'success' && (env.SWIFT_TARGETS == 'all' || contains(env.SWIFT_TARGETS, 'CmuxNextDaemonTests'))) && steps.reuse.outputs.hit != 'true' }}
         timeout-minutes: 10
-        working-directory: Packages/macOS/CmuxNext
+        working-directory: *swift-test-package
         env:
           CMUX_NEXT_TEST_HANG_SECONDS: "480"
         run: ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel --filter BranchStateResourcesTests
