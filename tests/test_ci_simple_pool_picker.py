@@ -371,6 +371,7 @@ class ConfiguredPoolTests(unittest.TestCase):
     def test_invalid_slot_counts_cannot_select_pools_or_roles(self):
         root = picker.role_label_of(STD, "root")
         gui = picker.role_label_of(STD, "gui")
+        self.assertEqual(picker._slots(json.dumps({STD: 3, root: 1, gui: 1})), {STD: 3})
         online = [runner("mini", [STD], busy=False)]
         for invalid in (True, 1.5, "2", 0, -1, None):
             with self.subTest(count=invalid):
