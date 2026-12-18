@@ -152,7 +152,7 @@ public struct ChiefEngineReport: Decodable, Sendable, Equatable {
         public var model: String?
         public var name: String
         public var particle: Bool?
-        public var catalogEmpty: Bool?
+        public var catalogPending: Bool?
 
         public init(harness: String, model: String? = nil, name: String, particle: Bool? = nil) {
             self.particle = particle

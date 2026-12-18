@@ -114,6 +114,7 @@ public final class HomeChiefSettingsView: NSView {
     var engineReadID = UUID()
     /// Apply picks in click order. Only the last write can update the controls.
     var summaryRead: Task<Void, Never>?
+    var pendingSummaryRead = false
     var engineWrite: Task<Void, Never>?
     var engineWriteID = UUID()
     var engineSourceID = UUID()

@@ -26,11 +26,11 @@ import SwiftUI
     @Test @MainActor func coldSummaryModelsArriveOnceAndNeverReplaceANewerChoice() async throws {
         let cold = try report("""
         {"engine":{"harness":"claude"},"choice":{"compactor_harness":"pi"},
-         "offered":{"compactors":[{"harness":"pi","name":"Pi","catalogEmpty":true},
+         "offered":{"compactors":[{"harness":"pi","name":"Pi","catalogPending":true},
            {"harness":"pi","model":"direct:morph-ultra/morph-kimik31","name":"Direct"}]}}
         """)
         var ready = cold
-        ready.offered.compactors[0].catalogEmpty = nil
+        ready.offered.compactors[0].catalogPending = nil
         ready.offered.compactors.append(.init(harness: "pi", model: "provider/worker", name: "Worker"))
         var reads = 0
         let rows = await cold.refreshedSummaryOptions(clock: ImmediateClock()) {

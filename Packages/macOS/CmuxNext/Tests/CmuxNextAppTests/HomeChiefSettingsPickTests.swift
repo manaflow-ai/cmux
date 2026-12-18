@@ -41,15 +41,16 @@ import Testing
         #expect(view.shownEngine?.model == snapshot.model)
     }
 
-    @Test func aColdSummaryPickGetsTheAgentsModelsWithoutAnotherWrite() async throws {
+    @Test(arguments: [false, true])
+    func aColdSummaryPickGetsTheAgentsModelsWithoutAnotherSummaryWrite(changingEffort: Bool) async throws {
         let (writes, continuation) = AsyncStream.makeStream(of: [String: String?].self)
         var cold = RecordingChief.start
         cold.compactorHarness = "pi"
         var pi = ChiefEngineReport.Compactor(harness: "pi", name: "Pi")
-        pi.catalogEmpty = true
+        pi.catalogPending = true
         cold.compactors = [pi, .init(harness: "pi", model: "direct:morph-ultra/morph-kimik31", name: "API")]
         var ready = cold
-        ready.compactors[0].catalogEmpty = nil
+        ready.compactors[0].catalogPending = nil
         ready.compactors.append(.init(harness: "pi", model: "provider/worker", name: "Worker"))
         ready.model = "unrelated"
         let source = RecordingChief(writes: continuation, accepted: cold, refreshed: ready)
@@ -59,7 +60,9 @@ import Testing
         view.show(initial)
         view.compactor.selectItem(at: 1)
         let write = try #require(view.pickCompactor())
+        let effort = changingEffort ? view.pick("effort", "low") : nil
         await write.value
+        await effort?.value
         #expect(view.engineWrite == nil)
         await view.summaryRead?.value
         #expect(view.compactor.itemTitles.contains("Worker"))
@@ -68,6 +71,10 @@ import Testing
         continuation.finish()
         var received = writes.makeAsyncIterator()
         let first = await received.next()
+        if changingEffort {
+            let second = await received.next()
+            #expect(second == ["effort": "low"])
+        }
         let extra = await received.next()
         #expect(first?["compactor_harness"] == "pi")
         #expect(extra == nil)

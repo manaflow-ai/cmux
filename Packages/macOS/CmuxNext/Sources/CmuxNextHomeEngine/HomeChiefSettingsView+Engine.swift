@@ -15,6 +15,7 @@ extension HomeChiefSettingsView {
     @discardableResult
     public func use(_ source: any HomeChiefEngineSource) -> Task<Void, Never> {
         summaryRead?.cancel()
+        pendingSummaryRead = false
         self.source = source
         engineSourceID = UUID()
         engineWrite = nil
@@ -83,6 +84,8 @@ extension HomeChiefSettingsView {
         engineReadID = UUID()
         let sourceID = engineSourceID
         summaryRead?.cancel()
+        // Keep an outstanding request through an unrelated, serialized write.
+        if fields.keys.contains("compactor_harness") { pendingSummaryRead = true }
         let previous = engineWrite
         let writeID = UUID()
         engineWriteID = writeID
@@ -102,14 +105,15 @@ extension HomeChiefSettingsView {
             case .success(let snapshot):
                 // Keep the last accepted pick for rollback without moving the controls mid-write.
                 if latest { show(snapshot) } else { shownEngine = snapshot }
-                if latest, fields.keys.contains("compactor_harness") {
-                    summaryRead = HomeChiefPickerMenu.refreshSummaryModels(in: self, after: snapshot)
-                }
                 onEngineChanged()
             case .failure(let error):
                 guard latest else { return }
                 if let shownEngine { show(shownEngine) }
                 say(error, readable: true)
+            }
+            if latest, pendingSummaryRead, let shownEngine {
+                summaryRead = HomeChiefPickerMenu.refreshSummaryModels(in: self, after: shownEngine)
+                pendingSummaryRead = summaryRead != nil
             }
         }
         engineWrite = write
@@ -148,6 +152,7 @@ extension HomeChiefSettingsView {
     /// picture's note, set after its open panel closed the card, waits for the next open.
     func cardClosed() {
         summaryRead?.cancel()
+        pendingSummaryRead = false
         vault.close()
         connections.close()
         guard changeFailed else { return }
