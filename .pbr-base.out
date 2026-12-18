@@ -1,2 +1,70 @@
 lane-gh ci: https://github.com/manaflow-ai/cmux/actions/workflows/fast-checks.yml (job 558d2a654dfb4fc3abc03edbaec03d59, head 3028671cf8a46ed0bb80fe866c404e56e7e637d7)
 lane-gh ci: following https://github.com/manaflow-ai/cmux/actions/runs/50165756397 (job 558d2a654dfb4fc3abc03edbaec03d59)
+  FAST_CHECKS_SOURCE: 03da89423ed4e44a513cf9219db7ffd65a02a384
+lane-gh ci: warning: this run's exit code is not the test's, so its verdict does not say whether the test passed: cmux-ci does not follow a `for` in a shell string, so it cannot tell whether the run's exit is the test's (cmuxterm-hq docs/handbook/green-that-judged-nothing.md)
+  FAST_CHECKS_OUT: /home/runner/_work/_temp/fast-checks-out
+##[endgroup]
+(fail) the Unii Chief harness is absent from an ordinary chat picker [406.03ms]
+(fail) another profile of the chat's own family is a switch target too, and a pick of it is held [45.36ms]
+lane-gh ci: whole log: gh api repos/manaflow-ai/cmux/actions/runs/50165756397/logs > run-50165756397-logs.zip; artifacts: gh api repos/manaflow-ai/cmux/actions/runs/50165756397/artifacts --jq '.artifacts[]|[.id,.name,.size_in_bytes]', then gh api repos/manaflow-ai/cmux/actions/artifacts/ID/zip > ID.zip
+lane-gh ci: exit 1, not passed: failed: job 'checks' failed at step 27 'Run fast checks'
+(fail) launch configurations are named rail entries and never a Profile submenu [213.06ms]
+(fail) a started chat holds the launch profile claude-work from its Account route [54.14ms]
+(fail) a started chat holds the launch profile claude-sr from its Account route [38.68ms]
+(fail) a new chat starts a named harness entry from one of its own models [268.94ms]
+(fail) a new chat still launches a named harness entry that lists no models from its tab [37.36ms]
+(fail) a send with a held pick forks the chat in place onto it, and the fork takes the message [0.59ms]
+(fail) holding a folded launch route names it on the chip and its fork tooltip [38.30ms]
+(fail) a folded family holds the exact claude-sr launch entry [35.53ms]
+(fail) a folded family holds the exact claude_work launch entry [36.56ms]
+(fail) duplicate configured names distinguish claude-work and claude-sr [27.08ms]
+(fail) duplicate configured names distinguish work and personal [35.76ms]
+(fail) duplicate configured names distinguish claude-work and work [32.48ms]
+(fail) a configured suffix collision keeps every launch profile readable [37.46ms]
+(fail) when no other harness can take the chat, the composer offers no Fork to and sends nothing [53.01ms]
+(fail) a custom Claude-marked harness is a route of the Claude tab and lists its models (running claude-sr2) [51.95ms]
+(fail) a custom Claude-marked harness is a route of the Claude tab and lists its models (running claude) [68.21ms]
+(fail) a second launch entry of a family lists its own models and starts itself [40.20ms]
+(fail) a new chat still launches a named harness entry whose probe failed from its tab [40.92ms]
+(fail) a failed probe's launch tab shows no rows when reached with the arrows, and search finds none of them [70.19ms]
+(fail) a launch-only tab reached with the arrow keys starts nothing, and a click starts it [35.19ms]
+(fail) a started chat still lists uninstalled and probe-failed harnesses grayed out on the rail [32.85ms]
+(fail) an expired default claude auth verdict does not bleed onto claude-sr2 [49.13ms]
+(fail) Add account on a one-login harness renders inline in the picker and runs terminal login on submit [70.27ms]
+(fail) the Unii Chief harness is absent from an ordinary chat picker [406.03ms]
+(fail) another profile of the chat's own family is a switch target too, and a pick of it is held [45.36ms]
+(fail) launch configurations are named rail entries and never a Profile submenu [213.06ms]
+(fail) a started chat holds the launch profile claude-work from its Account route [54.14ms]
+(fail) a started chat holds the launch profile claude-sr from its Account route [38.68ms]
+(fail) a new chat starts a named harness entry from one of its own models [268.94ms]
+(fail) a new chat still launches a named harness entry that lists no models from its tab [37.36ms]
+(fail) a send with a held pick forks the chat in place onto it, and the fork takes the message [0.59ms]
+(fail) holding a folded launch route names it on the chip and its fork tooltip [38.30ms]
+(fail) a folded family holds the exact claude-sr launch entry [35.53ms]
+(fail) a folded family holds the exact claude_work launch entry [36.56ms]
+(fail) duplicate configured names distinguish claude-work and claude-sr [27.08ms]
+(fail) duplicate configured names distinguish work and personal [35.76ms]
+(fail) duplicate configured names distinguish claude-work and work [32.48ms]
+(fail) a configured suffix collision keeps every launch profile readable [37.46ms]
+(fail) when no other harness can take the chat, the composer offers no Fork to and sends nothing [53.01ms]
+(fail) a custom Claude-marked harness is a route of the Claude tab and lists its models (running claude-sr2) [51.95ms]
+(fail) a custom Claude-marked harness is a route of the Claude tab and lists its models (running claude) [68.21ms]
+(fail) a second launch entry of a family lists its own models and starts itself [40.20ms]
+(fail) a new chat still launches a named harness entry whose probe failed from its tab [40.92ms]
+(fail) a failed probe's launch tab shows no rows when reached with the arrows, and search finds none of them [70.19ms]
+(fail) a launch-only tab reached with the arrow keys starts nothing, and a click starts it [35.19ms]
+(fail) a started chat still lists uninstalled and probe-failed harnesses grayed out on the rail [32.85ms]
+(fail) an expired default claude auth verdict does not bleed onto claude-sr2 [49.13ms]
+(fail) Add account on a one-login harness renders inline in the picker and runs terminal login on submit [70.27ms]
+ 193 pass
+ 25 fail
+Ran 219 tests across 3 files. [17.99s]
+done
+fast checks: the test run `bun test src/agent-session/acpmux/QuickModelColumns.test.tsx src/agent-session/acpmux/QuickModelMenu.test.tsx test/model-menu-started-chat-fork.test.tsx` exited 1, but the command exited 0 (an `exit 0`, `; echo`, `|| true` or `| tail` after it): this run fails. End the command on the test, or put FAST_CHECKS_EXPECT_FAIL=1 on a run whose failure is the point
+FAST_CHECKS_RECEIPT={"source_sha": "03da89423ed4e44a513cf9219db7ffd65a02a384", "source_tree": "6c87bd91e211b4ba9b6688941996c64fa43c3a8c", "head_after": "03da89423ed4e44a513cf9219db7ffd65a02a384", "command_started_at": 1797544232.4080493, "command_seconds": 19.767, "exit_code": 1, "hidden_test_exits": [["1", "bun test src/agent-session/acpmux/QuickModelColumns.test.tsx src/agent-session/acpmux/Quic
+##[error]Process completed with exit code 1.
+lane-gh ci: FAILURE https://github.com/manaflow-ai/cmux/actions/runs/50165756397 receipt={"source_sha": "03da89423ed4e44a513cf9219db7ffd65a02a384", "source_tree": "6c87bd91e211b4ba9b6688941996c64fa43c3a8c", "head_after": "03da89423ed4e44a513cf9219db7ffd65a02a384", "command_started_at": 1797544232.4080493, "command_seconds": 19.767, "exit_code": 1, "hidden_test_exits": [["1", "bun test src/agent-session/acpmux/QuickModelColumns.test.tsx src/agent-session/acpmux/QuickModelMenu.test.tsx test/model-menu-started-chat-fork.test.tsx"]], "command_pgid": 11247, "run_id": "50165756397", "cpu_count": 8, "command_sha256": "354aeccdf456c8a911c18ad04b96d8a621833469bc29184097b839fab93b8926", "tested_sha": "3028671cf8a46ed0bb80fe866c404e56e7e637d7", "snapshot_sha": "03da89423ed4e44a513cf9219db7ffd65a02a384", "exit_from_runner": null, "exit_hidden_by": ["cmux-ci does not follow a `for` in a shell string, so it cannot tell whether the run's exit is the test's"]} job=558d2a654dfb4fc3abc03edbaec03d59
+lane-gh ci: cause, from the job log:
+  ##[error]Process completed with exit code 1.
+lane-gh ci: tested 3028671cf8a46ed0bb80fe866c404e56e7e637d7; the run checked out 03da89423ed4e44a513cf9219db7ffd65a02a384, its snapshot (only parent 3028671cf8a4, tree 6c87bd91e211)
+cmux-ci test: route=actions exit=1
