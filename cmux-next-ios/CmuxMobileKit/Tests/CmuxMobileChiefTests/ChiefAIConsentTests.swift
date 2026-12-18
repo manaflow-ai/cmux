@@ -1,39 +1,48 @@
 #if os(iOS)
+import CmuxMobileModel
 import Foundation
 import XCTest
 @testable import CmuxMobileChief
 
 /// App Review 5.1.2(i): Chief's AI question names the company that gets what the person sends,
-/// from the Mac's engine report, and "Agree and Send" covers only what it named.
+/// from the Mac's engine report, and "Agree and Send" agrees before the first send.
 ///
-/// The question used to name "Anthropic (Claude) and OpenAI" whatever engine Chief ran on, so a
-/// Chief on Gemini or on an endpoint the person added (cmux models, a local model server) was
-/// sent to a company the question never named. Each engine now names its own company, an engine
-/// the phone cannot vouch for asks in general words, and a move to another company asks again.
+/// The question is asked once per installation of the app (2026-12-17). It used to be asked again
+/// for every engine whose companies an earlier agreement had not named: another Mac whose Chief
+/// ran Codex or Gemini, an endpoint the person added, or a Mac whose engine the phone had not read
+/// yet. So it came up again and again. Now one agreement on the install covers every account, Mac,
+/// Chief and engine, survives sign-out, relaunch and update, and only a reinstall asks again.
 ///
 /// "Agree and Send" must also hold when a launch argument seeded the answer. The App Review gate
 /// launches with `-cmuxMobile.chief.aiSharingConsent NO`; that value sits in UserDefaults'
 /// argument domain, which shadows the YES the alert stores, so the send gate asked again after
 /// every Agree and the draft never went (run 45334322455,
 /// testChiefOpensAndAMessageSendsWithAReply: "the sent message must show; app alert: Chief Uses AI").
+@MainActor
 final class ChiefAIConsentTests: XCTestCase {
     private var savedArguments: [String: Any] = [:]
+    private let suite = "ChiefAIConsentTests"
+    private var defaults: UserDefaults!
 
     override func setUp() {
         super.setUp()
         savedArguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
-        UserDefaults.standard.removeObject(forKey: ChiefAIConsent.key)
-        UserDefaults.standard.removeObject(forKey: ChiefAIConsent.providersKey)
+        UserDefaults().removePersistentDomain(forName: suite)
+        defaults = UserDefaults(suiteName: suite)
+        ChiefAIConsent.defaults = defaults
         ChiefAIConsent.forgetAnswerForTesting()
     }
 
     override func tearDown() {
         UserDefaults.standard.setVolatileDomain(savedArguments, forName: UserDefaults.argumentDomain)
-        UserDefaults.standard.removeObject(forKey: ChiefAIConsent.key)
-        UserDefaults.standard.removeObject(forKey: ChiefAIConsent.providersKey)
+        ChiefAIConsent.defaults = .standard
         ChiefAIConsent.forgetAnswerForTesting()
+        UserDefaults().removePersistentDomain(forName: suite)
         super.tearDown()
     }
+
+    /// A new launch: this process's answer is gone, UserDefaults decides.
+    private func relaunch() { ChiefAIConsent.forgetAnswerForTesting() }
 
     /// The services of a Chief whose Mac reports `harness` (and the optional compactor and
     /// reaction-judge harnesses), as `chief.engine.get` answers.
@@ -117,91 +126,124 @@ final class ChiefAIConsentTests: XCTestCase {
         XCTAssertEqual(ChiefAIProviders(report).named, [.openai, .anthropic, .google])
     }
 
-    // MARK: An agreement covers what it named
+    // MARK: Asked once per installation
 
-    func testAnotherCompanyAsksAgain() {
-        ChiefAIConsent.agree(to: providers("claude"))
-        XCTAssertTrue(ChiefAIConsent.isGranted(for: providers("claude")))
-        XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("codex")), "Codex sends to OpenAI, which Claude's question never named")
-
-        ChiefAIConsent.agree(to: providers("codex"))
-        XCTAssertTrue(ChiefAIConsent.isGranted(for: providers("codex")))
-        XCTAssertTrue(ChiefAIConsent.isGranted(for: providers("claude")), "agreeing to Codex keeps Claude's agreement")
-        XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("gemini")))
-        XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("cmux-models")))
+    /// A fresh install has no answer: the first send asks.
+    func testAFreshInstallAsks() {
+        XCTAssertNil(defaults.object(forKey: ChiefAIConsent.key))
+        XCTAssertFalse(ChiefAIConsent.isGranted, "nothing agreed on this install yet")
     }
 
-    /// The general question names no company, so its agreement covers no company: a cmux models
-    /// Chief compacts on Claude too, yet a later Claude Chief must still ask, naming Anthropic.
-    /// (Recording `anthropic` for it let a Claude Chief skip the question: ios-live run
-    /// 20261205T085144Z-22505.)
-    func testAnUnnamedEngineAsksForItself() {
-        XCTAssertEqual(providers("cmux-models").keys, ["harness:cmux-models", "harness:claude"])
-        ChiefAIConsent.agree(to: providers("cmux-models"))
-        XCTAssertTrue(ChiefAIConsent.isGranted(for: providers("cmux-models")))
-        XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("local-models")), "another endpoint may send anywhere else")
-        XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("claude")), "the general question named no company")
-        XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("codex")), "the general question named no company")
+    /// Agreed once: another Mac (whose Chief runs another engine, or whose engine the phone has
+    /// not read yet), another account, a sign-out and sign-in, a relaunch: never asked again.
+    func testOneAgreementCoversEveryAccountMacAndEngine() {
+        let accounts = AccountPreferences(defaults: defaults)
+        let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
+        accounts.activate(userID: "user-a")
+        defaults.set("mac-1", forKey: "cmuxMobile.live.mac.team-a")
+        XCTAssertFalse(ChiefAIConsent.isGranted)
+
+        ChiefAIConsent.agree()
+        XCTAssertTrue(ChiefAIConsent.isGranted)
+
+        // Another Mac: its Chief's engine names other companies, an endpoint, or nothing yet.
+        defaults.set("mac-2", forKey: "cmuxMobile.live.mac.team-a")
+        for engine in [providers("codex"), providers("gemini"), providers("cmux-models"), .unknown] {
+            XCTAssertNotNil(ChiefAIConsent.message(for: engine))
+            XCTAssertTrue(ChiefAIConsent.isGranted, "another Mac's Chief must not ask again")
+        }
+
+        // Sign out, as the app does: the account's preferences are put away and the live ones cleared.
+        accounts.stash(userID: "user-a")
+        store.resetForSignOut(defaults: defaults)
+        relaunch()
+        XCTAssertTrue(ChiefAIConsent.isGranted, "signing out keeps the install's answer")
+
+        // Another account signs in, then the first one again.
+        accounts.activate(userID: "user-b")
+        relaunch()
+        XCTAssertTrue(ChiefAIConsent.isGranted, "another account on this install is not asked")
+        accounts.stash(userID: "user-b")
+        accounts.activate(userID: "user-a")
+        relaunch()
+        XCTAssertTrue(ChiefAIConsent.isGranted, "signing in again is not asked")
+
+        // An account deleted: its record goes, the install's answer stays.
+        accounts.stash(userID: "user-a")
+        accounts.forget(userID: "user-a")
+        relaunch()
+        XCTAssertTrue(ChiefAIConsent.isGranted)
+        XCTAssertEqual(defaults.object(forKey: ChiefAIConsent.key) as? Bool, true)
     }
 
-    /// A YES saved before the question named the engine's company: that question named
-    /// Anthropic (Claude) and OpenAI, so it still covers a Claude or a Codex Chief, and only those.
-    func testAYesFromTheFixedQuestionStillCoversClaudeAndCodex() {
-        UserDefaults.standard.set(true, forKey: ChiefAIConsent.key)
-        XCTAssertTrue(ChiefAIConsent.isGranted(for: providers("claude")))
-        XCTAssertTrue(ChiefAIConsent.isGranted(for: providers("codex")))
-        XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("gemini")))
-        XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("cmux-models")))
-        XCTAssertFalse(ChiefAIConsent.isGranted(for: .unknown))
-
-        ChiefAIConsent.agree(to: providers("gemini"))
-        XCTAssertTrue(ChiefAIConsent.isGranted(for: providers("codex")), "a new agreement keeps the old one")
-        XCTAssertTrue(ChiefAIConsent.isGranted(for: providers("gemini")))
+    /// The answer is a device setting, never one of an account's: nothing that moves or clears
+    /// an account's preferences touches it.
+    func testTheAnswerIsNoAccountPreference() {
+        XCTAssertFalse(AppStore.isAccountPreference(ChiefAIConsent.key))
+        XCTAssertFalse(AccountPreferences.moves(ChiefAIConsent.key))
     }
 
-    func testTurningSharingOffEndsEveryAgreement() {
-        ChiefAIConsent.agree(to: providers("codex"))
+    // MARK: Migration from the answer per engine
+
+    /// Builds before this kept, beside the YES, the companies each agreement named, and asked
+    /// again for any other. Any YES they stored counts now, whatever it listed.
+    func testAYesFromTheAnswerPerEngineCoversEverything() {
+        for listed in [["anthropic"], ["openai"], ["harness:cmux-models", "harness:claude"], ["unknown"]] {
+            defaults.set(true, forKey: ChiefAIConsent.key)
+            defaults.set(listed, forKey: ChiefAIConsent.legacyProvidersKey)
+            relaunch()
+            XCTAssertTrue(ChiefAIConsent.isGranted, "agreed before for \(listed): not asked again")
+        }
+        // The oldest YES, from the fixed question, listed nothing.
+        defaults.removeObject(forKey: ChiefAIConsent.legacyProvidersKey)
+        relaunch()
+        XCTAssertTrue(ChiefAIConsent.isGranted)
+    }
+
+    /// The next answer drops the old list; it no longer means anything.
+    func testTheNextAnswerDropsTheOldList() {
+        defaults.set(true, forKey: ChiefAIConsent.key)
+        defaults.set(["anthropic"], forKey: ChiefAIConsent.legacyProvidersKey)
+        ChiefAIConsent.agree()
+        XCTAssertNil(defaults.object(forKey: ChiefAIConsent.legacyProvidersKey))
+    }
+
+    /// A NO stored by the info page's switch stays a NO after the move.
+    func testSharingTurnedOffBeforeStillAsks() {
+        defaults.set(false, forKey: ChiefAIConsent.key)
+        defaults.set([String](), forKey: ChiefAIConsent.legacyProvidersKey)
+        relaunch()
+        XCTAssertFalse(ChiefAIConsent.isGranted)
+    }
+
+    // MARK: Turning sharing off
+
+    func testTurningSharingOffAsksAgainAndOnCoversEverything() {
+        ChiefAIConsent.agree()
         ChiefAIConsent.withdraw()
-        XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("claude")))
-        XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("codex")))
+        XCTAssertFalse(ChiefAIConsent.isGranted, "the person turned sharing off: the next send asks")
+        relaunch()
+        XCTAssertFalse(ChiefAIConsent.isGranted)
 
-        ChiefAIConsent.agree(to: providers("claude"))
-        XCTAssertTrue(ChiefAIConsent.isGranted(for: providers("claude")))
-        XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("codex")), "turning it on again covers only what it names now")
+        ChiefAIConsent.agree()
+        relaunch()
+        XCTAssertTrue(ChiefAIConsent.isGranted)
     }
 
     func testAgreeingHoldsOverALaunchArgumentThatSaidNo() {
+        ChiefAIConsent.defaults = .standard
+        defer { UserDefaults.standard.removeObject(forKey: ChiefAIConsent.key) }
+        UserDefaults.standard.removeObject(forKey: ChiefAIConsent.key)
         var arguments = savedArguments
         arguments[ChiefAIConsent.key] = false
         UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
-        XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("claude")), "the launch argument asks before the first send")
+        XCTAssertFalse(ChiefAIConsent.isGranted, "the launch argument asks before the first send")
 
-        ChiefAIConsent.agree(to: providers("claude"))
-        XCTAssertTrue(ChiefAIConsent.isGranted(for: providers("claude")), "after Agree and Send, the send goes; it must not ask again")
+        ChiefAIConsent.agree()
+        XCTAssertTrue(ChiefAIConsent.isGranted, "after Agree and Send, the send goes; it must not ask again")
 
         ChiefAIConsent.withdraw()
-        XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("claude")), "turning sharing off in Chief's info asks again")
-    }
-    // MARK: Asked once per installation (red against the answer per engine)
-
-    func testOnceForTheInstallAFreshInstallAsks() {
-        XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("claude")))
-    }
-
-    func testOnceForTheInstallCoversEveryMacAndEngine() {
-        ChiefAIConsent.agree(to: providers("claude"))
-        for (label, engine) in [("codex", providers("codex")), ("gemini", providers("gemini")),
-                                ("cmux-models", providers("cmux-models")), ("unknown", ChiefAIProviders.unknown)] {
-            ChiefAIConsent.forgetAnswerForTesting()
-            XCTAssertTrue(ChiefAIConsent.isGranted(for: engine), "another Mac's Chief on \(label) must not ask again")
-        }
-    }
-
-    func testOnceForTheInstallMigratesAYesForOneEngine() {
-        UserDefaults.standard.set(true, forKey: ChiefAIConsent.key)
-        UserDefaults.standard.set(["anthropic"], forKey: ChiefAIConsent.providersKey)
-        XCTAssertTrue(ChiefAIConsent.isGranted(for: providers("codex")), "agreed before: not asked again")
-        XCTAssertTrue(ChiefAIConsent.isGranted(for: .unknown), "agreed before: not asked again")
+        XCTAssertFalse(ChiefAIConsent.isGranted, "turning sharing off in Chief's info asks again")
     }
 }
 #endif
