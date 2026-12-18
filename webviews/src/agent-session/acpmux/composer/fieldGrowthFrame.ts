@@ -35,7 +35,7 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
       globalThis as { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }
     ).requestIdleCallback;
     if (typeof idle === "function") {
-      idle(done, { timeout: 32 });
+      idle(done, { timeout: 100 });
       return;
     }
     if (typeof MessageChannel === "undefined") {
