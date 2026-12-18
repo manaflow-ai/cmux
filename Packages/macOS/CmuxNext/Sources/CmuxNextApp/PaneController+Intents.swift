@@ -485,7 +485,7 @@ extension PaneController {
     private func appendForkDestinationRows(to menu: NSMenu, tab: TabModel?, id: String) {
         guard let tab,
               (services.agentTabs.existingView(tab.id) != nil && !services.agentTabs.isNewTabPage(tab.id))
-                || (tab.kind == .pty && tab.agent != nil) else { return }
+                || (tab.kind == .pty && AgentHandlers.terminalFork(tab, daemon: daemon.store).isForkable) else { return }
         let target = ActionTargetRef(kind: .tab, id: id)
         menu.addItem(.separator())
         menu.addItem(AgentForkMenu.item { [weak self] destination in
