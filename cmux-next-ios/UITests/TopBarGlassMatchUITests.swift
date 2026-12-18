@@ -37,14 +37,23 @@ final class TopBarGlassMatchUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let tabs = app.navigationBars.buttons["workspace.tabs"]
+        // The navigation bar's items; on iOS 26, where the bar keeps the window's glass, the strip's own
+        // pair while the page's light or dark differs from the window's (`WorkspaceScreen.stripOwnsButtons`).
+        let tabs = app.buttons["workspace.tabs"].firstMatch
         XCTAssertTrue(tabs.wait(for: \.isHittable, toEqual: true, timeout: 30), "\(name): Tabs\n\(app.debugDescription)")
-        let back = app.navigationBars.buttons.element(boundBy: 0)
-        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 10), "\(name): Back")
         let chip = app.descendants(matching: .any)["tabs.strip.chip.t-zsh"].firstMatch
         XCTAssertTrue(chip.wait(for: \.isSelected, toEqual: true, timeout: 15), "\(name): the terminal's chip\n\(app.debugDescription)")
         // The theme comes from the mock Mac a moment after the page shows; let the bar settle on it.
         Thread.sleep(forTimeInterval: 2.5)
+        let stripBack = app.buttons["workspace.back"].firstMatch
+        let back = stripBack.exists ? stripBack : app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 10), "\(name): Back\n\(app.debugDescription)")
+        // One Back and one Tabs: never the bar's and the strip's both.
+        XCTAssertEqual(app.buttons.matching(identifier: "workspace.tabs").allElementsBoundByIndex.filter(\.isHittable).count, 1,
+                       "\(name): two Tabs\n\(app.debugDescription)")
+        if stripBack.exists {
+            XCTAssertFalse(app.navigationBars.buttons["BackButton"].exists, "\(name): the bar's Back beside the strip's")
+        }
 
         let screen = XCUIScreen.main.screenshot()
         let pixels = RowPixels(screen.image)
@@ -62,7 +71,7 @@ final class TopBarGlassMatchUITests: XCTestCase {
         let backGlass = median(center(back.frame))
         let tabsGlass = median(center(tabs.frame))
         let chipGlass = median(chip.frame.insetBy(dx: 6, dy: 6))
-        let reading = "back \(Int(backGlass)) tabs \(Int(tabsGlass)) chip \(Int(chipGlass)) (back \(back.frame), tabs \(tabs.frame), chip \(chip.frame))"
+        let reading = "\(stripBack.exists ? "strip" : "bar") back \(Int(backGlass)) tabs \(Int(tabsGlass)) chip \(Int(chipGlass)) (back \(back.frame), tabs \(tabs.frame), chip \(chip.frame))"
         let shot = XCTAttachment(screenshot: screen)
         shot.name = "top-bar-\(name) \(reading)"
         shot.lifetime = .keepAlways

@@ -124,11 +124,13 @@ public struct WorkspaceScreen: View {
 
     @Environment(\.colorScheme) private var appearance
 
-    // On iPadOS 26 the navigation bar changes its symbols, but keeps the window's
-    // glass. Put both controls beside the strip when the page needs different glass.
+    // On iOS 26 the navigation bar keeps the window's glass whatever appearance it is given (on
+    // iPhone its symbols too): a dark terminal theme in light mode drew pale Back and Tabs beside
+    // the strip's dark capsule. Put both controls beside the strip when the page needs different
+    // glass, on iPhone as on iPad. iOS 27's bar takes the page's appearance (`HostNavigationBarAlpha`).
     private var stripOwnsButtons: Bool {
         if #available(iOS 27.0, *) { return false }
-        guard UIDevice.current.userInterfaceIdiom == .pad, splitDetail != nil, horizontalTabs, !showsGrid,
+        guard hostBar, horizontalTabs, !showsGrid,
               let id = source.activeTabID,
               let tab = source.tabs.first(where: { $0.id == id }),
               let scheme = tab.toolbarColorScheme(in: appearance) else { return false }
@@ -145,12 +147,12 @@ public struct WorkspaceScreen: View {
             theme.metrics.exitSymbol = WorkspaceSplitDetail.toggleSymbol
             theme.metrics.exitLabel = splitDetail.toggleLabel
             theme.metrics.exitHint = ""
-            if stripOwnsButtons {
-                theme.metrics.stripButtonIDs = (exit: "workspace.sidebarToggle", tabs: "workspace.tabs")
-            }
             // The list, on its own opaque ground, covers the page's leading inset while it shows:
             // the zoom and the dock's landing run from the page past it.
             theme.metrics.leadingInsetCovered = splitDetail.listShown.wrappedValue
+        }
+        if stripOwnsButtons {
+            theme.metrics.stripButtonIDs = (exit: splitDetail == nil ? "workspace.back" : "workspace.sidebarToggle", tabs: "workspace.tabs")
         }
         // A swipe on the page pages between tabs, never from the back swipe's strip (`WorkspaceBackSwipe`).
         theme.metrics.pageSwipeEdge = EdgeBackSwipe.stripWidth
@@ -488,7 +490,7 @@ struct WorkspaceHostBar: ViewModifier {
                 // The strip, and the grid's More, sit in the bar's row: the bar keeps only its own
                 // controls' touches while this page is on top (`NavigationBarPassThrough`).
                 .background(NavigationBarPassThroughMarker())
-                .navigationBarBackButtonHidden(showsGrid && source.isSelectingTabs)
+                .navigationBarBackButtonHidden((showsGrid && source.isSelectingTabs) || stripOwnsButtons)
                 .toolbar {
                     // The split's detail is its stack's root, so it has no Back: the list's toggle
                     // takes Back's place, on the page and in the grid, as Safari's sidebar button does.
