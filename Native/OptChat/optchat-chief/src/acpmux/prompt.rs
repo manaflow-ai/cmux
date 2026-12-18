@@ -8,24 +8,22 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 
-pub(crate) const UNCONFIRMED: &str = "I lost the connection and couldn’t confirm whether the work finished. I haven’t repeated it. Send “continue” to check the result and pick up where I left off.";
+/// No automatic retry is safe once an action might have reached the harness.
+pub const UNCONFIRMED: &str = "I lost the connection and couldn’t confirm whether the work finished. I haven’t repeated it. Send “continue” to check the result and pick up where I left off.";
 
 type Answer = Receiver<Result<Value, RpcError>>;
-type Link = Option<Weak<RpcClient>>;
+type Link = Weak<RpcClient>;
 
 impl Acpmux {
     /// The request waiter receives the same disconnect from the RPC reader.
-    /// Keep the stream route only while that waiter can follow this prompt.
+    /// Keep Chief's stream even after the original prompt has answered. A
+    /// carried Claude turn can still be producing events on the same route.
     pub(super) fn link_down(&self) {
         self.turns
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|_, route| {
-                if route
-                    .follow
-                    .as_ref()
-                    .is_some_and(|tx| tx.send(None).is_ok())
-                {
+                if route.follow.is_some() {
                     return true;
                 }
                 let _ = route.tx.send(TurnSignal::Lost);
@@ -36,7 +34,7 @@ impl Acpmux {
     /// Publish only a fully initialized, watched client. Serialize registration
     /// with this snapshot so a new prompt never waits on its own connection.
     pub(super) fn link_up(&self, client: Arc<RpcClient>) {
-        let routes = self
+        let mut routes = self
             .turns
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -45,11 +43,17 @@ impl Acpmux {
             .client
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(client);
-        for route in routes.values() {
+        routes.retain(|_, route| {
             if let Some(tx) = &route.follow {
-                let _ = tx.send(Some(next.clone()));
+                // Resume from the stream cursor, including events written
+                // during the gap, even if no more notifications arrive.
+                if route.tx.send(TurnSignal::Noted).is_err() {
+                    return false;
+                }
+                let _ = tx.send(next.clone());
             }
-        }
+            true
+        });
     }
 
     pub(super) fn prompt(
@@ -61,6 +65,21 @@ impl Acpmux {
         follow: bool,
     ) -> Result<(), String> {
         let (tx, links) = channel();
+        // A start error on a kept session permits a fresh start. Allocate
+        // the waiter before writing anything that could execute a tool.
+        let (submit, pending) = channel::<Answer>();
+        let id = session.to_owned();
+        let key = prompt_id.to_owned();
+        let stream = signals.clone();
+        std::thread::Builder::new()
+            .name("acpmux-prompt".into())
+            .spawn(move || {
+                if let Ok(answer) = pending.recv() {
+                    let done = outcome(answer, &id, &key, follow.then_some(links));
+                    let _ = stream.send(done);
+                }
+            })
+            .map_err(|e| e.to_string())?;
         let client = {
             let mut routes = self
                 .turns
@@ -81,28 +100,15 @@ impl Acpmux {
             "session/prompt",
             json!({"sessionId":session,"prompt":blocks,"_meta":{"acpmux":{"promptId":prompt_id}}}),
         );
-        let session = session.to_owned();
-        let prompt_id = prompt_id.to_owned();
-        std::thread::Builder::new()
-            .name("acpmux-prompt".into())
-            .spawn(move || {
-                let done = outcome(
-                    answer,
-                    &signals,
-                    &session,
-                    &prompt_id,
-                    follow.then_some(links),
-                );
-                let _ = signals.send(done);
-            })
-            .map_err(|e| e.to_string())?;
+        if submit.send(answer).is_err() {
+            let _ = signals.send(TurnSignal::Done(Err(UNCONFIRMED.into())));
+        }
         Ok(())
     }
 }
 
 fn outcome(
     mut answer: Answer,
-    signals: &Sender<TurnSignal>,
     session: &str,
     prompt_id: &str,
     links: Option<Receiver<Link>>,
@@ -137,20 +143,14 @@ fn outcome(
         let until = Instant::now() + crate::acpmux_daemon::HANDOFF_WAIT;
         let client = loop {
             match links.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Ok(Some(next)) => {
+                Ok(next) => {
                     if let Some(client) = next.upgrade().filter(|c| !c.is_closed()) {
                         break client;
                     }
                 }
-                Ok(None) => {}
                 Err(_) => return unknown(),
             }
         };
-        // The last event might already have arrived on the replacement.
-        // The normal fold resumes from its cursor, including partial text.
-        if signals.send(TurnSignal::Noted).is_err() {
-            return unknown();
-        }
         reading = true;
         answer = client.start(
             "_acpmux/wait",

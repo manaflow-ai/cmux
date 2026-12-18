@@ -978,14 +978,14 @@ pub fn without_tools_list(args: &[Value]) -> Option<Vec<Value>> {
 }
 
 mod prompt;
-pub(crate) use prompt::UNCONFIRMED;
+pub use prompt::UNCONFIRMED;
 
 /// A running prompt's signals.
 struct TurnRoute {
     tx: Sender<TurnSignal>,
     /// The harness streamed output in this prompt already.
     spoke: bool,
-    follow: Option<Sender<Option<std::sync::Weak<RpcClient>>>>,
+    follow: Option<Sender<std::sync::Weak<RpcClient>>>,
 }
 
 /// The first streamed output of a prompt: its response has started (the

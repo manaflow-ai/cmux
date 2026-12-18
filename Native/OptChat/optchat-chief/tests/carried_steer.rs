@@ -157,3 +157,42 @@ fn a_turn_with_no_carry_ends_at_its_turn_end_as_before() {
     assert!(all.contains("answer 0"), "{all}");
     let _ = Duration::from_millis(0);
 }
+
+/// A saved promptOutcome can omit the live answer's Claude metadata. The
+/// event log still proves there is a second reply in progress.
+#[test]
+fn a_saved_receipt_waits_for_an_already_started_carried_turn() {
+    let mut h = Harness::new(default_script());
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "what is 19 times 21?");
+    while !h
+        .agents
+        .inner
+        .lock()
+        .unwrap()
+        .events
+        .get("s1")
+        .is_some_and(|v| v.iter().any(|e| e.kind == "turn_end"))
+    {
+        h.poll_step();
+    }
+    let mut events = carried_events();
+    let later = events.split_off(2);
+    h.agents.append_events("s1", events);
+    h.agents.hold(false);
+    while h.agents.inner.lock().unwrap().answered_turns == 0 {
+        h.poll_step();
+    }
+    // Deliver the carried answer after the original receipt.
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(160);
+    while std::time::Instant::now() < end && !h.brain.is_idle() {
+        h.poll_step();
+    }
+    assert!(!h.brain.is_idle());
+    h.agents.push_events("s1", later);
+    h.settle_posts();
+    let all = posts(&h).join(" ");
+    assert!(all.contains("Corrected: 418."), "{all}");
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+}

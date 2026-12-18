@@ -15,7 +15,7 @@ use optchat_host::{NewMessage, OptChat};
 use serde_json::Value;
 
 use crate::acpmux::{AgentPort, SessionSpec, TurnSignal};
-use crate::fold::{Entry, TurnFold, Usage, answer_usage, is_cancelled, stop_error};
+use crate::fold::{Entry, TurnFold, Usage, answer_usage, is_cancelled};
 use crate::harness_gate::Admitted;
 use crate::trace::Trace;
 
@@ -26,7 +26,9 @@ pub const CANCEL_RESEND: Duration = Duration::from_secs(1);
 
 /// How long a turn whose `turn_end` is folded waits for the prompt's answer,
 /// which acpmux sends after it and which alone carries the token use.
-pub const ANSWER_WAIT: Duration = Duration::from_secs(10);
+/// Allow a replacement daemon to take the socket and return the receipt.
+pub const ANSWER_WAIT: Duration =
+    crate::acpmux_daemon::HANDOFF_WAIT.saturating_add(Duration::from_secs(2));
 
 /// A human message arrived during the turn (decision 2026-10-04: interrupt
 /// at once, even mid-thinking; a running tool call finishes first). The
@@ -259,23 +261,8 @@ impl Interrupt {
     }
 }
 
-/// Whether a prompt's answer ended its turn while Claude Code runs on into
-/// a carried turn with a message steered in after its last answer
-/// (`_meta.claude.carried`, acpmux `carried_turn.rs`).
-fn carried(answer: &Value) -> bool {
-    answer
-        .pointer("/_meta/claude/carried")
-        .is_some_and(|c| !c.is_null())
-}
-
-/// Whether a prompt's answer is the end acpmux gave a turn itself
-/// (`hub/cancel.rs` `forced_answer`: `cancelForced`, `restarted`).
-fn acpmux_forced_end(answer: &Value) -> bool {
-    let mux = answer.pointer("/_meta/acpmux");
-    ["cancelForced", "restarted"]
-        .iter()
-        .any(|k| mux.and_then(|m| m.get(*k)) == Some(&Value::Bool(true)))
-}
+mod receipt;
+use receipt::{acpmux_forced_end, carried};
 
 /// Everything a turn needs, decided by the brain.
 #[derive(Clone, Debug, Default)]
@@ -1009,6 +996,7 @@ pub fn run_with_drafts(
     // The prompt's answer was an error (even one after the fold ended on
     // `turn_end`): the session is not kept.
     let mut answer_failed = false;
+    let mut unconfirmed = false;
     // When the fold ended on `turn_end` with the prompt's answer still to
     // come: the answer says whether Claude Code runs on into a carried turn
     // (a message steered in after its last answer), which this turn folds.
@@ -1167,20 +1155,19 @@ pub fn run_with_drafts(
                 answered = true;
                 answer_failed = answer.is_err();
                 forced_end |= answer.as_ref().is_ok_and(acpmux_forced_end);
+                totals = answer.as_ref().ok().and_then(answer_usage);
+                cost = answer.as_ref().ok().and_then(answer_cost);
+                let fetched = fetch(&mut fold);
                 if answer.as_ref().is_ok_and(carried) {
-                    // The prompt's answer came at the end of its first turn;
-                    // the carried turn sends none: its own `turn_end` (and
-                    // `turn_result`) end this. Also under a stop: acpmux moves
-                    // the stop to the carried turn, which ends cancelled.
-                    totals = answer.as_ref().ok().and_then(answer_usage);
-                    cost = answer.as_ref().ok().and_then(answer_cost);
-                    if let Err(e) = fetch(&mut fold) {
-                        log(&format!("turn {}: {e}", start.key));
-                    }
                     fold.expect_carry();
-                    if fold.settled(answered) {
-                        break;
-                    }
+                }
+                // A saved outcome may omit Claude's carried metadata. Its
+                // turn_result and the carried turn_started are durable too.
+                if answer.is_ok()
+                    && fetched.is_ok()
+                    && (fold.expects_carry() || fold.carries() > 0)
+                    && !fold.settled(true)
+                {
                     // Bounded: a carried turn that never starts or ends.
                     ended_at = fold.ended().map(|_| Instant::now());
                     log(&format!(
@@ -1189,16 +1176,12 @@ pub fn run_with_drafts(
                     ));
                     continue;
                 }
-                totals = answer.as_ref().ok().and_then(answer_usage);
-                cost = answer.as_ref().ok().and_then(answer_cost);
-                let stopped = answer
-                    .as_ref()
-                    .ok()
-                    .and_then(|v| v.get("stopReason"))
-                    .and_then(Value::as_str)
-                    .and_then(stop_error);
-                let fetched = fetch(&mut fold);
-                let error = answer.err().or_else(|| fetched.err()).or(stopped);
+                if let Err(e) = &fetched {
+                    log(&format!("turn {}: {e}", start.key));
+                }
+                let error = receipt::error(answer, fetched);
+                unconfirmed = error.as_deref() == Some(crate::acpmux::UNCONFIRMED);
+                answer_failed |= unconfirmed;
                 let seq = fold.seq();
                 append_at(fold.finish(error), seq);
                 break;
@@ -1282,7 +1265,13 @@ pub fn run_with_drafts(
             }
         },
     };
-    let error = fold.ended().and_then(|e| e.error.clone());
+    // finish() preserves an earlier turn_error. That diagnostic can be
+    // retryable, but a missing receipt takes precedence over it.
+    let error = if unconfirmed {
+        Some(crate::acpmux::UNCONFIRMED.to_owned())
+    } else {
+        fold.ended().and_then(|e| e.error.clone())
+    };
     let cancelled = is_cancelled(error.as_deref());
     // A clean end keeps the session, and so does a cancel at a point the
     // next turn goes on from (the Chief's own stop or sleep, a person's newer
@@ -1348,13 +1337,16 @@ pub fn run_with_drafts(
     );
     let refused = moved.is_some();
     let error = match (error, moved) {
+        (Some(e), _) if unconfirmed => Some(e),
         (Some(e), Some(m)) => Some(format!("{e}; {m}")),
         (e, m) => e.or(m),
     };
     // Keep the cancellation for session retirement and supersession. A
     // restricted Codex turn can end at a denial without a final answer.
     // Its earlier progress text is not a reply and must not be replayed.
-    let (reply, error) = if !refused && orphan.is_none() {
+    let (reply, error) = if unconfirmed {
+        ((!refused).then(|| fold.final_text()).flatten(), error)
+    } else if !refused && orphan.is_none() {
         turn_reply(&fold, admitted.family, interrupt, error)
     } else {
         (fold.final_text(), error)

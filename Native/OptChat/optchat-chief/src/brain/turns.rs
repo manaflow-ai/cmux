@@ -1550,6 +1550,7 @@ impl Brain {
             self.settings.brains.mark_ran(&harness);
         }
         if outcome.cancelled
+            || outcome.error.as_deref() == Some(crate::acpmux::UNCONFIRMED)
             || outcome.reply.is_some()
             || outcome.orphan.is_some()
             || matches!(cut, Some(Cut::Link | Cut::Network))
@@ -1583,6 +1584,28 @@ impl Brain {
                 .and_then(|_| self.settings.brains.model.clone())
         });
         outcome.stats.cost = model.and_then(|m| crate::turn_price::price(&m, usage));
+    }
+
+    /// The host exits with its daemon. If the handoff expires before the
+    /// prompt waiter can report back, close the action in the durable reply
+    /// ledger now. A pending turn would be resubmitted on the next Home open.
+    pub(super) fn daemon_ended(&mut self) {
+        self.agents_up = false;
+        if self.phase == Phase::Running
+            && matches!(self.settings.engine, Engine::Acpmux)
+            && let Some(turn) = &self.state.turn
+            && turn.session_id.is_some()
+        {
+            let key = turn.key.clone();
+            self.turn_ended(
+                &key,
+                TurnOutcome {
+                    error: Some(crate::acpmux::UNCONFIRMED.into()),
+                    ..TurnOutcome::default()
+                },
+            );
+        }
+        self.fatal = Some("the acpmux daemon ended (sessions were ended); the host stops".into());
     }
 
     pub(super) fn turn_ended(&mut self, key: &str, mut outcome: TurnOutcome) {
@@ -2084,7 +2107,7 @@ pub(super) fn cut_kind(outcome: &TurnOutcome) -> Option<Cut> {
     if outcome.orphan.is_some() {
         return (error == crate::turn::CONNECTION_LOST).then_some(Cut::Link);
     }
-    if outcome.refused || outcome.cancelled {
+    if outcome.refused || outcome.cancelled || error == crate::acpmux::UNCONFIRMED {
         return None;
     }
     // Its prompt never reached a harness (`TurnOutcome::unstarted`) and its
@@ -2518,11 +2541,11 @@ fn ended_turn_text(
 ) -> String {
     match (reply, error, refused) {
         _ if quiet => String::new(),
-        (None, Some(error), Some((asked, in_row))) => {
-            crate::harness_gate::refused_reply(&error, asked, in_row)
-        }
         (reply, Some(error), _) if error == crate::acpmux::UNCONFIRMED => {
             reply.map_or_else(|| error.clone(), |text| format!("{text}\n\n{error}"))
+        }
+        (None, Some(error), Some((asked, in_row))) => {
+            crate::harness_gate::refused_reply(&error, asked, in_row)
         }
         (Some(reply), Some(error), _) => format!("{reply}\n\n({failed}: {error})"),
         (Some(reply), None, _) => reply,
