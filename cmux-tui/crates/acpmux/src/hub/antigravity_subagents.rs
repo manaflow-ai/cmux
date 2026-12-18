@@ -28,6 +28,9 @@ const POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// Maximum `TranscriptTail::poll_file` chunks drained during one reconciliation pass.
 const MAX_RECONCILE_CHUNKS: usize = 64;
 
+/// Maximum tail bytes read from a parent `transcript.jsonl` when resolving omitted `conversationId`s.
+const TAIL_BYTES: u64 = 128 * 1024;
+
 /// Maximum poll ticks spent solely waiting to discover a `conversationId` for unlinked foreground
 /// Antigravity subagents when no linked child is running.
 const MAX_UNLINKED_POLL_TICKS: u32 = 15;
