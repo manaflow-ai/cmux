@@ -1716,7 +1716,7 @@ struct WorkspaceListRow: View, Equatable {
                 Button("Close") { host.confirmClose(current()) }
             }
         }
-        .accessibilityIdentifier("workspace.row.\(ws.id)")
+        .accessibilityIdentifier("MobileWorkspaceRow-\(ws.id)")
     }
 }
 
