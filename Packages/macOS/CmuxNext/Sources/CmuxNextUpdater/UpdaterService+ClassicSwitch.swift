@@ -317,7 +317,7 @@ nonisolated extension UpdaterStrings {
         format("updater.classic.detail", "Replaces this app with cmux Classic %@. Your Classic workspaces come back as you left them.", version)
     }
     static func classicLabel(_ version: String) -> String { format("updater.classic.label", "cmux Classic %@", version) }
-    static var classicAction: String { text("updater.classic.action", "Switch to cmux Classic") }
+    static var classicAction: String { text("updater.classic.action", "Switch to Classic cmux") }
     static var classicDialogTitle: String { text("updater.classic.dialog.title", "Switch to cmux Classic?") }
     static func classicDialogDownload(_ version: String) -> String {
         format("updater.classic.dialog.download", "cmux downloads Classic %@, puts it in place of this app and reopens.", version)
