@@ -1,0 +1,10 @@
+{
+  "title": "Match System Glass: open overlay repaints when the setting changes",
+  "steps": [
+    {"title": "Launch", "wait": 3, "shot": false},
+    {"title": "Open the command palette overlay", "cmux": ["action", "run", "commandPalette"], "wait": 2, "shot": false},
+    {"title": "Tinted glass with Match System Glass off", "cmux": ["settings", "set", "appearance.matchSystemGlass", "false"], "wait": 2, "shot": {"name": "match-system-glass-off", "dismiss": false}},
+    {"title": "System glass with Match System Glass on, same overlay still open", "cmux": ["settings", "set", "appearance.matchSystemGlass", "true"], "wait": 2, "shot": {"name": "match-system-glass-on", "dismiss": false}},
+    {"title": "Close overlay", "cmux": ["action", "run", "commandPalette"], "wait": 1, "shot": false}
+  ]
+}
