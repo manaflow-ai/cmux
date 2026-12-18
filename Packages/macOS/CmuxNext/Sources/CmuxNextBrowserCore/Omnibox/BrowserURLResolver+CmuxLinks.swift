@@ -5,7 +5,7 @@ extension BrowserURLResolver {
     // The existing Mac Screen and Stashed Tabs pages retain their own browser routes.
     // Keep the New Tab field's newTabIntent.ts in sync. Only link.open parses IDs.
     private nonisolated static let localLink = try? NSRegularExpression(
-        pattern: #"\b(?:cmux:(?!//(?:mac-screen|stashed)(?:[/?#]|$))|cmux-(?:nightly|dev(?:-[a-z0-9.-]+)?):|https://(?:www\.)?cmux\.com(?::[0-9]*)?/deeplink/artifact(?:[/?#]|$))"#,
+        pattern: #"\b(?:cmux:(?!//(?:mac-screen|stashed)(?:[/?#]|$))|cmux-(?:nightly|dev(?:-[a-z0-9.-]+)?):|https://(?:www\.)?cmux\.com(?::[0-9]*)?/(?:[a-z]{2}(?:-[a-z]{2})?/)?deeplink/artifact(?:[/?#]|$))"#,
         options: .caseInsensitive
     )
 
@@ -32,7 +32,7 @@ extension BrowserURLResolver {
               url.user == nil, url.password == nil, url.port == nil,
               let host = url.host()?.lowercased() else { return nil }
         if url.scheme?.lowercased() == "https" {
-            guard url.path == "/deeplink/artifact",
+            guard url.path.range(of: #"^/(?:[a-z]{2}(?:-[A-Z]{2})?/)?deeplink/artifact/?$"#, options: .regularExpression) != nil,
                   URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: {
                       $0.name == "id" && $0.value?.isEmpty == false
                   }) == true else { return nil }

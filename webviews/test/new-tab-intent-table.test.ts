@@ -42,6 +42,8 @@ test("a cmux link offers only a local open, including before the host validates 
     "cmux://unknown",
     "cmux://tab/%",
     "https://www.cmux.com/deeplink/artifact?id=demo",
+    "https://cmux.com/ja/deeplink/artifact?id=demo",
+    "https://cmux.com/zh-CN/deeplink/artifact/?id=demo",
   ]) {
     expect(screenRows(`  ${text} `, context)).toEqual([{ type: "open", url: text, text }]);
     expect(isAddress(text)).toBe(true);

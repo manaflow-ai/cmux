@@ -12,7 +12,9 @@ struct OmnibarCmuxLinkTests {
         "cmux-dev-preview://workspace/ws_example",
         "cmux://session/example?turn=2",
         "cmux://artifact/art_example",
-        "https://cmux.com/deeplink/artifact?id=art_example"
+        "https://cmux.com/deeplink/artifact?id=art_example",
+        "https://cmux.com/ja/deeplink/artifact?id=art_example",
+        "https://cmux.com/zh-CN/deeplink/artifact/?id=art_example"
     ])
     func returnAndPasteKeepTheOriginalPage(_ text: String) {
         let resolver = OmniboxResolver()
