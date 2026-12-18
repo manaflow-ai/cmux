@@ -28,9 +28,13 @@ import {
   type SessionInfoAnswer,
   type SpaceRow,
 } from "./teamDirectoryModel";
+import { SlackHandoffCard, TeamSettingsPanel } from "./teamSettings/TeamSettingsPanel";
+import type { SlackMessage } from "./teamSettings/teamSettingsModel";
 import "./teamDirectory.css";
 
-export type DirectoryMethod = "navigator" | "pick" | "session_info";
+/// The reads and writes People sends: phase 1's directory and phase 4's settings (customization,
+/// customize, handoff; teamSettings/TeamSettingsPanel.tsx).
+export type DirectoryMethod = "navigator" | "pick" | "session_info" | "customization" | "customize" | "handoff";
 /// One `_acpmux/team/<method>` read (direct.ts `teamDirectory`).
 export type DirectoryLoad = (method: DirectoryMethod, params: Record<string, unknown>) => Promise<unknown>;
 
@@ -46,6 +50,10 @@ type Props = {
   initialPickQuery?: string;
   /// A session's links start open (the gallery).
   initialSessionId?: string;
+  /// Customize starts open (the gallery).
+  initialCustomize?: boolean;
+  /// A Slack message handed over with `Open in cmux`: its card shows what acpmux's handoff answers.
+  handoff?: SlackMessage;
 };
 
 const REASON_KEY: Record<DirectoryReason, StringKey> = {
@@ -336,12 +344,15 @@ export function TeamDirectoryScreen({
   initialQuery = "",
   initialPickQuery = "",
   initialSessionId,
+  initialCustomize = false,
+  handoff,
 }: Props) {
   const t = useT();
   const [query, setQuery] = useState(initialQuery);
   const [pickQuery, setPickQuery] = useState(initialPickQuery);
   const [teamId, setTeamId] = useState<string | undefined>(undefined);
   const [sessionId, setSessionId] = useState<string | undefined>(initialSessionId);
+  const [customize, setCustomize] = useState(initialCustomize);
   const teamParam = teamId ? { teamId } : {};
   const nav = useDirectoryRead<Navigator>(load, "navigator", { query, ...teamParam }, readNavigator);
   const pick = useDirectoryRead<Picked>(load, "pick", { query: pickQuery, ...teamParam }, readPicked);
@@ -365,6 +376,9 @@ export function TeamDirectoryScreen({
           aria-label={t("teamDirectory.search")}
           onChange={(event) => setQuery(event.currentTarget.value)}
         />
+        <Button size="sm" variant="ghost" aria-pressed={customize} onClick={() => setCustomize((c) => !c)}>
+          {t("teamDirectory.custom.open")}
+        </Button>
       </div>
       {nav.result?.kind === "none" ? (
         <Status reason={nav.result.reason} />
@@ -425,6 +439,10 @@ export function TeamDirectoryScreen({
             )}
           </div>
           <div className="tdir-side">
+            {handoff && <SlackHandoffCard load={load} message={handoff} {...(openRef ? { openRef } : {})} />}
+            {customize && (
+              <TeamSettingsPanel load={load} {...(teamId ? { teamId } : {})} onClose={() => setCustomize(false)} />
+            )}
             {sessionId &&
               (session.result?.kind === "ready" ? (
                 <SessionLinks
