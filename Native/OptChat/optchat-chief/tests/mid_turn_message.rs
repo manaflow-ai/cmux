@@ -329,9 +329,14 @@ fn family_harness(name: &str, family: &str) -> Harness {
     );
     let mut inner = h.agents.inner.lock().unwrap();
     inner.system_prompts = true;
+    let kind = if family == "claude" {
+        "claude-stdio"
+    } else {
+        "acp"
+    };
     inner.catalog = Some(serde_json::json!({
         "defaultHarness": name, "harnesses": {
-            (name): {"kind": "acp", "family": family, "argv": [format!("/usr/bin/{name}")]}
+            (name): {"kind": kind, "family": family, "argv": [format!("/usr/bin/{name}")]}
         }
     }));
     drop(inner);
