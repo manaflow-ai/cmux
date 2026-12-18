@@ -1169,9 +1169,38 @@ private struct HarnessMenuLabel: View {
                 }
             }
         } icon: {
-            AgentBrandMark(agent: harness, size: iconSize, style: .brand)
+            HarnessMenuIcon(harness: harness, size: iconSize)
         }
         .labelStyle(.titleAndIcon)
+    }
+}
+
+/// SwiftUI menus retain an `Image` icon, while dropping custom Canvas content from a label.
+/// Render the shared brand spec once into a regular image so the mark survives menu extraction.
+private struct HarnessMenuIcon: View {
+    let harness: String
+    let size: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        if let spec = AgentBrandCatalog.spec(forAgent: harness, pointSize: Double(size)),
+           let cgImage = AgentBrandRenderer.image(
+               spec,
+               pixelSize: max(1, Int((size * 3).rounded())),
+               style: .brand,
+               dark: colorScheme == .dark
+           ) {
+            Image(decorative: cgImage, scale: 3, orientation: .up)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: "terminal")
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
     }
 }
 
