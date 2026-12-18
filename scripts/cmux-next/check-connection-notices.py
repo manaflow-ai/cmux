@@ -884,7 +884,7 @@ def check(root: Path, base: str | None, *, list_all: bool = False, out=sys.stdou
 # the entire thing is somehow grayed out and I can't interact with anything at all." The same class as above, one
 # step worse: the screen does not only say a connection state, it takes the person's input away (disabled, no hit
 # testing, dimmed or grayed) until the link is back. This pass reports each place a control or a screen is disabled
-# or dimmed on a connection condition. It reports; it does not fail a run (a blocking check needs Leo's word).
+# or dimmed on a connection condition. It reports; it does not fail a run (making it blocking is its own PR).
 # A finding is fixed when input is accepted while the link comes back (queued or sent when it is up) and the screen
 # stays as drawn; one that must stay (a send that cannot be queued) says why with an action.
 

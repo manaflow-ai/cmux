@@ -75,14 +75,15 @@ struct ChiefPendingRemoveTests {
     }
 
     /// An edit of the pending Chief (its label on a line) waits for its echo: the item menu does not offer it, and the
-    /// edit is refused (nothing is sent), never sent and lost or drawn from a stale record. The echo brings it back.
-    @Test func anEditOfThePendingChiefIsNotOfferedUntilItsEcho() async throws {
+    /// edit is refused (nothing is sent), never sent and lost or drawn from a stale record. A visible Chief label stays out of the menu after the echo.
+    @Test func aChiefDoesNotOfferHideLabelBeforeOrAfterItsEcho() async throws {
         let (services, store) = try await Self.pending()
         let bridge = try Self.bridge(services)
         try store.sendChecked(ops: Self.addChief, title: "Add", undoable: false)
         let chief = try #require(Self.drawn(store).first { $0.ref == .builtIn(.chief) }, "the pending Chief is not drawn")
         #expect(!Self.offersLabel(bridge, chief.id), "the menu offers Show/Hide Label on the pending Chief")
-        #expect(Self.offersLabel(bridge, LayoutItemID("itm_home")), "a confirmed item lost its label edit")
+        #expect(!Self.offersLabel(bridge, LayoutItemID("itm_home")), "Home also opens Chief")
+        #expect(Self.offersLabel(bridge, LayoutItemID("itm_app_store")), "another item lost its label edit")
         try Self.expectNoLabelEdit(store, chief)
 
         // The daemon's echo: its key in the `sidebar_doc` marker, as session.events sends it.
@@ -93,7 +94,7 @@ struct ChiefPendingRemoveTests {
                       "value": {"id": "itm_chief", "section": "sec_top", "order": "c", "body": {"type": "builtin", "id": "chief"}}}]}
         """.utf8))
         #expect(!store.isPending(chief.id), "the echoed Chief still counts as pending")
-        #expect(Self.offersLabel(bridge, chief.id), "the echoed Chief's menu still leaves its label edit out")
+        #expect(!Self.offersLabel(bridge, chief.id), "the echoed Chief offers Hide Label")
     }
 
     /// A confirmed Chief with its label hidden, removed and added again (label shown) before either echo: the drawn

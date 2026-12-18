@@ -33,12 +33,11 @@ public final class HomeDirectory {
     public let chiefArchive: HomeChiefArchive
     /// This Mac's deleted Chiefs (the owner's `chief.profile.list` `deleted`), read with their engines.
     public var deletedLocalChiefs: Set<String> = []
-    /// Each of this Mac's Chiefs' own avatar for its list tile, by participant id, the one
-    /// its header shows: read by `HomeService.refreshChiefAvatars()` (again after the
-    /// header's avatar picker). A Chief not listed draws the bundled default.
+    /// Local Chief pictures and text shared by the Home list, conversation and settings.
     public var chiefAvatars: [String: HomeChiefAvatar] = [:]
-    /// The latest ``readChiefAvatars(_:with:)``: a newer read cancels it, so an older answer never lands last.
-    @ObservationIgnored private var chiefAvatarRead: Task<Void, Never>?
+    var avatarRevision = UUID()
+    @ObservationIgnored var avatarWatch: Task<Void, Never>?
+    @ObservationIgnored var avatarRead: Task<Void, Never>?
     /// The engine each of this Mac's Chiefs runs on, by participant id (a Chief on the brain's
     /// own default is not listed), for the Home list's badges: read by `HomeService.refreshChiefHarnesses()`.
     public var chiefHarnesses: [String: String] = [:]
@@ -88,6 +87,12 @@ public final class HomeDirectory {
     }
 
     @ObservationIgnored private var sessionWatch: Task<Void, Never>?
+
+    nonisolated deinit {
+        avatarWatch?.cancel()
+        avatarRead?.cancel()
+        sessionWatch?.cancel()
+    }
 
     /// Reads the team members and the Chiefs again; a read that fails keeps
     /// the last list (signed out, offline). A read that lands after the active team changed is
@@ -299,17 +304,5 @@ public final class HomeDirectory {
         if done["rethrow"] != nil { throw error ?? FeedServiceError.badReply }
         if done["badReply"] != nil { throw FeedServiceError.badReply }
         return done
-    }
-
-    /// Reads `chiefs`' own avatars (participant ids) with `reader` into ``chiefAvatars``, replacing any read
-    /// still running, so the faces shown are always the latest read's.
-    public func readChiefAvatars(_ chiefs: Set<String>, with reader: HomeChiefAvatars) {
-        chiefAvatarRead?.cancel()
-        // task-owner: one read of a few small files off the main actor; ends when it is set, or a newer read cancels it
-        chiefAvatarRead = Task { [weak self] in
-            let avatars = await reader.read(chiefs: chiefs)
-            guard let self, !Task.isCancelled, chiefAvatars != avatars else { return }
-            chiefAvatars = avatars
-        }
     }
 }

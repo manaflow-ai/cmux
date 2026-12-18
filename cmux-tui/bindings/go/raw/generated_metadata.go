@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "632d5cf8541732698ba417c21ce5dd1d79685f188343c3178e76c922684a7ea1"
+	SDKIRSHA256        = "90e9d2639bff46393e8e2ce482f98068ed4487a932290509b25b8363356451a2"
 )
 
 type Authority string
@@ -307,7 +307,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"select-screen":                      {Name: "select-screen", GoMethod: "SelectScreen", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"select-tab":                         {Name: "select-tab", GoMethod: "SelectTab", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"select-workspace":                   {Name: "select-workspace", GoMethod: "SelectWorkspace", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"send":                               {Name: "send", GoMethod: "Send", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"paste": 7}, FieldCapabilities: map[string]string{"expect_agent": "send-expect-agent-v1", "expect_foreground": "send-expect-foreground-v1", "key": "send-key-v1", "submit": "send-expect-agent-v1", "terminal_id": "terminal-input-while-creating-v1"}},
+	"send":                               {Name: "send", GoMethod: "Send", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"paste": 7}, FieldCapabilities: map[string]string{"expect_agent": "send-expect-agent-v1", "expect_foreground": "send-expect-foreground-v1", "input_id": "send-input-id-v1", "submit": "send-expect-agent-v1", "terminal_id": "terminal-input-while-creating-v1"}},
 	"send-key":                           {Name: "send-key", GoMethod: "SendKey", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"server-stats":                       {Name: "server-stats", GoMethod: "ServerStats", Authority: AuthorityLocalAdmin, Since: 12, Capability: "server-stats-v1", Stream: "", FieldSince: map[string]uint32{"restore_progress": 12}, FieldCapabilities: nil},
 	"set-attach-visibility":              {Name: "set-attach-visibility", GoMethod: "SetAttachVisibility", Authority: AuthorityFrontend, Since: 12, Capability: "attach-visibility-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},

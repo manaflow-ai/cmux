@@ -728,7 +728,7 @@ public final class AgentPaneView: NSView {
         if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
         // Parked or back in a pane, in the same window (no window move tells the probe or the page): the socket hears whether anyone sees it
         // (``AgentPaneFramePacer/parkedAway(_:)``), Chromium whether it shows (a drawn-away chat must not stay hidden).
-        transportPacer?.visibilityChanged(); if let page { PageWebView.syncChromiumVisibility(in: page) }
+        sightMayHaveChanged(); if let page { PageWebView.syncChromiumVisibility(in: page) }
         onNativeToolOwnerChange?()
     }
 

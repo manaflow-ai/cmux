@@ -5,7 +5,7 @@ name: transcript-replay perf report
 # per record), merge base against head, measured on one runner in one job (webviews/bench/transcript-replay-ab.sh runs
 # both panes with the head's bench), written to the job summary by scripts/ci/transcript_replay_report.py. It never
 # fails the pull request: not on a regression, and not when the bench itself crashes (the summary says so). Perf never
-# blocks push, merge or nightly; a gate needs Leo's say-so.
+# blocks push, merge or nightly; making it a gate is its own pull request.
 # Goal long-chat-frame-p95: a regression in one record kind (a thought or a tool call redrawing the whole pane) shows
 # on the pull request that makes it, not a week later in NOW's row. With stress-ng on the runner, each side also takes
 # one duress reading (scripts/measure/replay-under-load.sh --cores 2); without it the summary says so.

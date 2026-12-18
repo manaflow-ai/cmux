@@ -277,13 +277,14 @@ final class HomeService {
         // task-owner: lives as long as the service; event-driven (Observation)
         homeStore.start()
         keepHomeListForLaunch()
+        followChiefAvatars()
         availability = Task { [weak self] in
             for await connection in ObservationStream({ chief.supports(DaemonCapability.localConversations.rawValue) ? chief.connection : nil }) {
                 guard let self else { continue }
                 homeSource.connectionChanged(connection, chiefHome: chief.home)
                 homeInbox.connectionChanged(connection)
                 guard let connection else { continue }; DebugTimings.markLaunch("home.chief_owner_connected")
-                reloadList(connection); refreshChiefAvatars()  // read with no owner at launch, the faces were profile.json's
+                reloadList(connection)
                 // Home opened before the owner answered, or the owner came back after a stop: start the host now if it does
                 // not run. Without Home, adopt and watch a host that runs or ran here, so one an update hands off restarts.
                 if homeWasOpened { homeDidOpen(asked: false) } else { brain.ownerConnected(homeOpened: false) }
@@ -379,9 +380,7 @@ final class HomeService {
         case .cloudConversations(let event):
             handleCloud(event)
         case .unknown(name: "chief-changed", let payload):
-            refreshChiefAvatars()  // any change: a picture set in Settings > Chief, a tool or the CLI
-            // A Chief made by a Chief's chiefs tool or `cmux chief new` has no conversation yet:
-            // the list read again opens its direct message (openChiefDirectMessages).
+            directory.refreshChiefAvatars()
             if payload["change"]?.stringValue == "created", let connection { reloadList(connection) }
         default:
             break
