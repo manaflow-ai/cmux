@@ -585,12 +585,26 @@ impl Hub {
             self.touch(&session);
             return;
         }
-        if !self.hibernate_held(&session, link_lost, Some(seen), None).await {
-            return;
+        // Arm daemon-owned replacement waits BEFORE ending the harness so a crash or restart while
+        // the harness is stopping cannot lose them (`wait_handoff.rs`). If arming fails or
+        // hibernation aborts, cancel the armed waits quietly and keep the harness running.
+        match self
+            .hibernate_with_handoffs(
+                &session,
+                ready.unwrap_or_default(),
+                link_lost,
+                Some(seen),
+                None,
+            )
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(()) => {
+                self.touch(&session);
+                return;
+            }
         }
-        // Its waits run on in the daemon, started once the harness is gone: their ends prompt the
-        // chat, which wakes it (`wait_handoff.rs`).
-        self.start_handoffs(&session, ready.unwrap_or_default()).await;
         if moving {
             self.host_move_settled(&session);
         }
@@ -615,6 +629,32 @@ impl Hub {
              servers running under it; the harness and its MCP servers exited and the session \
              wakes on its next prompt"
         );
+    }
+
+    /// Arms `handoffs` as daemon-owned notify tasks before ending `session`'s harness via
+    /// [`Self::hibernate_held`]. Returns `Ok(true)` when hibernated, `Ok(false)` when hibernation
+    /// aborted after arming (cancelling the armed tasks quietly), and `Err(())` when starting a
+    /// handoff failed (rolling back any earlier armed tasks and leaving the harness untouched).
+    pub(super) async fn hibernate_with_handoffs(
+        &self,
+        session: &Arc<Session>,
+        handoffs: Vec<super::wait_handoff::Handoff>,
+        link_lost: bool,
+        seen: Option<u64>,
+        firing_retry: Option<u64>,
+    ) -> Result<bool, ()> {
+        let armed = match self.start_handoffs(session, handoffs).await {
+            Ok(armed) => armed,
+            Err(started) => {
+                self.cancel_handoffs(session, &started).await;
+                return Err(());
+            }
+        };
+        if !self.hibernate_held(session, link_lost, seen, firing_retry).await {
+            self.cancel_handoffs(session, &armed).await;
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     /// Ends `session`'s harness as a hibernation, under the `turn_lock`, `harness_use` and

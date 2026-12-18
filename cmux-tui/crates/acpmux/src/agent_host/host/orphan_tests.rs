@@ -1,4 +1,4 @@
-use super::{Entry, OrphanStep, Pending, TapDir, hello_waits, needs_a_daemon, orphan_step};
+use super::{Entry, Message, Orphan, OrphanStep, Pending, TapDir, hello_waits, needs_a_daemon, orphan_step};
 use std::time::Duration;
 
 /// A host with no controller looks at its agent only once its whole wait passed, ends it
@@ -19,6 +19,7 @@ fn an_orphaned_host_ends_only_an_idle_agent_after_its_wait() {
         Pending { unwritten: 1, ..idle },
         Pending { unlogged: 1, ..idle },
         Pending { translator: true, ..idle },
+        Pending { subagents: 1, ..idle },
         Pending { connections: 1, ..idle },
     ] {
         assert_eq!(orphan_step(wait, wait * 5, busy), OrphanStep::Wait(wait), "{busy:?}");
@@ -86,4 +87,279 @@ fn work_runs_on_a_free_blocking_thread() {
         std::thread::current().id()
     }));
     assert_ne!(ran_on, main, "a free blocking thread takes the work off the event loop");
+}
+
+fn session_update_entry(update: serde_json::Value) -> Entry {
+    Entry::In {
+        msg: serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {"sessionId": "s1", "update": update},
+        }),
+    }
+}
+
+fn response_entry(id: i64) -> Entry {
+    Entry::In {
+        msg: serde_json::json!({"jsonrpc": "2.0", "id": id, "result": {}}),
+    }
+}
+
+#[test]
+fn native_acp_subagents_keep_non_claude_orphan_alive_until_terminal_state() {
+    let mut orphan = Orphan::default();
+    let spawn_a = session_update_entry(serde_json::json!({
+        "sessionUpdate": "subagent_spawned",
+        "subagentSessionId": "s1/child-a",
+        "background": true,
+    }));
+    let spawn_b = session_update_entry(serde_json::json!({
+        "sessionUpdate": "subagent_spawned",
+        "subagentSessionId": "s1/child-b",
+        "background": true,
+    }));
+
+    // Claude translator path (`track_subagents = false`) leaves background tracking to Translator.
+    orphan.note_entry(&spawn_a, false);
+    assert_eq!(orphan.active_subagent_count(), 0);
+
+    // Non-Claude ACP harness (`codex-acp`, `codex app-server`, etc.) tracks live subagents.
+    orphan.note_entry(&spawn_a, true);
+    orphan.note_entry(&spawn_b, true);
+    assert_eq!(orphan.active_subagent_count(), 2);
+
+    // Running state updates keep the subagent active.
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "subagent_state_update",
+            "subagentSessionId": "s1/child-a",
+            "state": "running",
+        })),
+        true,
+    );
+    assert_eq!(orphan.active_subagent_count(), 2);
+
+    // Terminal states remove the finished subagent while leaving siblings active.
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "subagent_state_update",
+            "subagentSessionId": "s1/child-a",
+            "state": "completed",
+        })),
+        true,
+    );
+    assert_eq!(orphan.active_subagent_count(), 1);
+
+    // Omitted state defaults to terminal ("completed").
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "subagent_state_update",
+            "subagentSessionId": "s1/child-b",
+        })),
+        true,
+    );
+    assert_eq!(orphan.active_subagent_count(), 0);
+}
+
+#[test]
+fn replayed_subagent_updates_during_session_load_do_not_hold_orphan_alive() {
+    let mut orphan = Orphan::default();
+    orphan.note_request(&Message::Request {
+        id: serde_json::json!(1),
+        method: "session/load".into(),
+        params: Some(serde_json::json!({"sessionId": "s1", "mcpServers": []})),
+    });
+
+    // Historical updates replayed during session/load must be ignored.
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "subagent_spawned",
+            "subagentSessionId": "s1/old-child",
+        })),
+        true,
+    );
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_old",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "rawOutput": {"conversationId": "old-conv-1"},
+        })),
+        true,
+    );
+    assert_eq!(orphan.active_subagent_count(), 0);
+
+    // Once session/load completes, live subagents are tracked normally.
+    orphan.note_entry(&response_entry(1), true);
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "subagent_spawned",
+            "subagentSessionId": "s1/live-child",
+        })),
+        true,
+    );
+    assert_eq!(orphan.active_subagent_count(), 1);
+}
+
+#[test]
+fn antigravity_invoke_subagent_outlives_parent_turn_and_settles_via_transcript_or_kill() {
+    let dir = cmux_unix_socket::short_test_dir("orphan-agy");
+    let cid = "7d937ffe-46a3-4a30-a067-e04b3951b29d";
+    let log_dir = dir.join("brain").join(cid).join(".system_generated/logs");
+    std::fs::create_dir_all(&log_dir).unwrap();
+    let transcript = log_dir.join("transcript.jsonl");
+    let log_uri = format!("file://{}", transcript.display());
+
+    let mut orphan = Orphan::default();
+    // Parent starts a prompt turn.
+    orphan.note_request(&Message::Request {
+        id: serde_json::json!(10),
+        method: "session/prompt".into(),
+        params: Some(serde_json::json!({})),
+    });
+
+    // 1. Background `invoke_subagent` with `conversationId` + `logAbsoluteUri`.
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_bg",
+            "name": "invoke_subagent",
+            "status": "in_progress",
+            "rawInput": {"Role": "Auditor", "Prompt": "Audit orphan exit"},
+        })),
+        true,
+    );
+    // Follow-up update omits `name` and reports `conversationId` + `logAbsoluteUri`.
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_bg",
+            "status": "completed",
+            "rawOutput": format!(
+                "Created the following subagent:\n{{\"conversationId\": \"{cid}\", \"logAbsoluteUri\": \"{log_uri}\"}}"
+            ),
+        })),
+        true,
+    );
+
+    // 2. Foreground `invoke_subagent` that completes without a `conversationId` ends immediately.
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_fg_done",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "rawOutput": "done inline",
+        })),
+        true,
+    );
+
+    // 3. In-progress `invoke_subagent` without a `conversationId` is pruned when parent turn ends.
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_fg_cut",
+            "name": "invoke_subagent",
+            "status": "in_progress",
+        })),
+        true,
+    );
+    assert_eq!(orphan.active_subagent_count(), 2);
+
+    // Parent turn completes: `open` becomes empty, foreground call is pruned, background child stays!
+    orphan.note_entry(&response_entry(10), true);
+    assert_eq!(orphan.active_subagent_count(), 1);
+
+    // Reconcile before transcript exists: child still running.
+    let brain_dirs = vec![dir.join("brain")];
+    orphan.reconcile_agy_with_dirs(&brain_dirs);
+    assert_eq!(orphan.active_subagent_count(), 1);
+
+    // Write active steps (still running): child remains active.
+    std::fs::write(
+        &transcript,
+        concat!(
+            "{\"type\":\"SYSTEM_MESSAGE\",\"status\":\"DONE\",\"content\":\"Start\"}\n",
+            "{\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"tool_calls\":[{\"name\":\"read_file\"}]}\n"
+        ),
+    )
+    .unwrap();
+    orphan.reconcile_agy_with_dirs(&brain_dirs);
+    assert_eq!(orphan.active_subagent_count(), 1);
+
+    // Append final DONE response with no tool_calls: child settles to 0.
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(&transcript).unwrap();
+        writeln!(
+            f,
+            "{{\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"content\":\"All done.\"}}"
+        )
+        .unwrap();
+    }
+    orphan.reconcile_agy_with_dirs(&brain_dirs);
+    assert_eq!(orphan.active_subagent_count(), 0);
+
+    // Follow-up `send_message` targeting `cid` re-activates the child without tripping on old DONE.
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_msg",
+            "name": "send_message",
+            "status": "completed",
+            "rawInput": {"Recipient": cid, "Message": "One more check"},
+        })),
+        true,
+    );
+    assert_eq!(orphan.active_subagent_count(), 1);
+    orphan.reconcile_agy_with_dirs(&brain_dirs);
+    assert_eq!(orphan.active_subagent_count(), 1, "must not settle on already-read DONE");
+
+    // `manage_subagents` kill settles the targeted child.
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_kill",
+            "name": "manage_subagents",
+            "status": "in_progress",
+            "rawInput": {"Action": "kill", "ConversationIds": [cid]},
+        })),
+        true,
+    );
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_kill",
+            "status": "completed",
+        })),
+        true,
+    );
+    assert_eq!(orphan.active_subagent_count(), 0);
+
+    // `manage_subagents` kill_all clears every active Antigravity child.
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_bg_2",
+            "name": "invoke_subagent",
+            "status": "completed",
+            "rawOutput": {"conversationId": "235de8d4-e99f-432c-bd00-b727d6e9a828"},
+        })),
+        true,
+    );
+    assert_eq!(orphan.active_subagent_count(), 1);
+    orphan.note_entry(
+        &session_update_entry(serde_json::json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_kill_all",
+            "name": "manage_subagents",
+            "status": "completed",
+            "rawInput": {"Action": "kill_all"},
+        })),
+        true,
+    );
+    assert_eq!(orphan.active_subagent_count(), 0);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

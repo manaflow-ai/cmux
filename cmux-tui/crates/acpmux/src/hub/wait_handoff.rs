@@ -307,12 +307,26 @@ impl Hub {
             .collect()
     }
 
-    /// Starts each of `handoffs` as a notify task of `session`, once its harness hibernated.
-    pub(super) async fn start_handoffs(&self, session: &Arc<Session>, handoffs: Vec<Handoff>) {
+    /// Arms each of `handoffs` as a daemon-owned notify task of `session` before its harness
+    /// hibernates. Returns `Ok(task_ids)` when every replacement wait started, or `Err(started)`
+    /// with the ids of any tasks already started before a failure so the caller can cancel them
+    /// quietly and keep the harness running.
+    pub(super) async fn start_handoffs(
+        &self,
+        session: &Arc<Session>,
+        handoffs: Vec<Handoff>,
+    ) -> Result<Vec<String>, Vec<String>> {
         if handoffs.is_empty() {
-            return;
+            return Ok(Vec::new());
         }
-        let Some(hub) = self.hub_ref.get().and_then(std::sync::Weak::upgrade) else { return };
+        let Some(hub) = self.hub_ref.get().and_then(std::sync::Weak::upgrade) else {
+            tracing::warn!(
+                session = %session.id,
+                "cannot hand off harness waits: hub handle unavailable"
+            );
+            return Err(Vec::new());
+        };
+        let mut started = Vec::with_capacity(handoffs.len());
         for h in handoffs {
             let description =
                 Some(h.description.unwrap_or_else(|| "a wait its harness ran".into()));
@@ -332,14 +346,50 @@ impl Hub {
                 )
                 .await
             {
-                Ok(_) => tracing::info!(
-                    session = %session.id, command = %h.command,
-                    "handed a harness wait to the daemon: it notifies the chat when it ends"
-                ),
-                Err(e) => tracing::warn!(
-                    session = %session.id, command = %h.command, error = %e.message,
-                    "a harness wait could not be handed to the daemon"
-                ),
+                Ok(view) => {
+                    if let Some(id) = view.get("id").and_then(Value::as_str) {
+                        started.push(id.to_owned());
+                        tracing::info!(
+                            session = %session.id, task = %id, command = %h.command,
+                            "armed daemon replacement wait before hibernation: it notifies the chat when it ends"
+                        );
+                    } else {
+                        tracing::warn!(
+                            session = %session.id, command = %h.command,
+                            "armed harness wait returned no task id; aborting handoff"
+                        );
+                        return Err(started);
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        session = %session.id, command = %h.command, error = %e.message,
+                        "a harness wait could not be handed to the daemon; rolling back armed waits"
+                    );
+                    return Err(started);
+                }
+            }
+        }
+        Ok(started)
+    }
+
+    /// Quietly cancels daemon-owned handoff tasks that were armed before an aborted hibernation
+    /// or partial handoff failure: marks each notified and strips any queued wakeup prompt before
+    /// stopping the runner so cancelling a duplicate wait never wakes the still-running harness.
+    pub(super) async fn cancel_handoffs(&self, session: &Arc<Session>, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        let dir = self.bg_dir(session);
+        for id in ids {
+            self.bg_end_told(session, &dir, id);
+            if let Some(record) = crate::bg_run::read_record(&dir, id)
+                && crate::bg_run::request_stop(&dir, id, &record.generation)
+            {
+                super::bg_tasks::bg_wait_gone(&dir, id).await;
+            }
+            if let Some(record) = crate::bg_run::read_record(&dir, id) {
+                self.bg_publish(session, &dir, &record);
             }
         }
     }

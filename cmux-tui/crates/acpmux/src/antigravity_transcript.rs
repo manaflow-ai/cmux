@@ -70,6 +70,14 @@ impl TranscriptTail {
         &self.snapshot
     }
 
+    /// Marks a previously settled child running again (e.g. after `send_message` woke it) while
+    /// preserving `offset` past the already-read terminal entry so polling waits for new lines.
+    pub fn mark_running(&mut self) {
+        self.sent_to_parent = false;
+        self.used_async_waiter = false;
+        self.snapshot.state = ChildState::Running;
+    }
+
     /// Reads any complete newly appended JSONL lines from `file`, updating state incrementally.
     /// Returns `true` when at least one new line was processed.
     pub fn poll_file(
