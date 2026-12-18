@@ -18,9 +18,9 @@ export function menuChoices(
   if (row.key === WORK_STYLE_KEY) {
     return {
       selected: value === "terminal" ? "terminal" : COMPOSER,
-      options: (row.choices ?? []).map(({ value }) => ({
-        value,
-        label: value === "terminal" ? t("settings.section.terminal") : t("newTab.template.composer"),
+      options: (row.choices ?? []).map((choice) => ({
+        value: choice.value,
+        label: choice.value === COMPOSER ? t("newTab.template.composer") : text(choice.title),
       })),
     };
   }

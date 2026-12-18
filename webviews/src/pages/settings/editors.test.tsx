@@ -385,7 +385,7 @@ describe("editors", () => {
     }
   });
 
-  test("Work style thumbnails save Terminal or restore Composer", async () => {
+  test("Work style thumbnails save Terminals or restore Composer", async () => {
     const key = "tabs.newTabTemplate";
     page = await renderPage({ path: "/settings/general" });
     const row = rowElement(page.container, key);
