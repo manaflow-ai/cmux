@@ -15,8 +15,10 @@ fn open_turn() -> Script {
 }
 
 fn check(h: &mut Harness) {
-    let end = Instant::now() + Duration::from_secs(3);
-    while !h.brain.is_idle() && Instant::now() < end {
+    let end = Instant::now() + WAIT;
+    while !h.brain.is_idle() && h.brain.state().resumes.is_empty() {
+        assert!(Instant::now() < end, "the turn did not finish");
+        assert!(h.agents.inner.lock().unwrap().prompts.len() <= 1);
         h.poll_step();
         if h.brain.next_timer().is_some_and(|t| t <= Instant::now()) {
             h.brain.on_timer();
@@ -35,6 +37,86 @@ fn check(h: &mut Harness) {
         posts[0].1.contains("confirm") && !posts[0].1.contains("turn failed"),
         "{posts:?}"
     );
+}
+
+#[test]
+fn an_idle_deadline_during_an_outage_never_starts_a_capacity_retry() {
+    for failed_cancel in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = settings(dir.path());
+        cfg.turn_idle_limit = Some(Duration::from_millis(60));
+        let owner = Arc::new(Mutex::new(Owner {
+            summary: Some(summary()),
+            ..Owner::default()
+        }));
+        let mut h = Harness::configured(dir, open_turn(), owner, cfg, Arc::new(|_| {}));
+        h.connect();
+        {
+            let mut agents = h.agents.inner.lock().unwrap();
+            agents.answer_never = true;
+            if failed_cancel {
+                agents
+                    .cancel_errors_once
+                    .push_back("connection closed".into());
+            } else {
+                agents.events_error = Some("connection closed".into());
+            }
+        }
+        h.say("user_local", "do the command once");
+        check(&mut h);
+    }
+}
+
+#[test]
+fn the_receipt_can_outlive_the_idle_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = settings(dir.path());
+    cfg.turn_idle_limit = Some(Duration::from_millis(180));
+    let owner = Arc::new(Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Owner::default()
+    }));
+    let mut h = Harness::configured(dir, open_turn(), owner, cfg, Arc::new(|_| {}));
+    h.connect();
+    h.agents.hold(true);
+    h.say("user_local", "do the command once");
+    h.step_to_prompts(1);
+    h.agents.inner.lock().unwrap().signals["s1"]
+        .send(optchat_chief::acpmux::TurnSignal::Handoff)
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    h.agents.append_events(
+        "s1",
+        vec![
+            update(
+                "agent_message_chunk",
+                json!({"content":{"type":"text","text":"done once"}}),
+            ),
+            json!({"dir":"mux","kind":"turn_end","msg":{}}),
+        ],
+    );
+    h.agents.hold(false);
+    h.settle_posts();
+    let agents = h.agents.inner.lock().unwrap();
+    assert!(agents.cancels.is_empty());
+    assert_eq!(agents.prompts.len(), 1);
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].1, "done once");
+}
+
+#[test]
+fn a_retryable_event_without_a_receipt_cannot_replay_at_the_answer_deadline() {
+    let mut h = Harness::new(open_turn());
+    h.connect();
+    h.agents.inner.lock().unwrap().answer_never = true;
+    h.say("user_local", "do the command once");
+    h.step_to_prompts(1);
+    h.agents.push_events(
+        "s1",
+        vec![json!({"dir":"mux","kind":"turn_error","msg":{"error":"connection closed"}})],
+    );
+    check(&mut h);
 }
 
 #[test]

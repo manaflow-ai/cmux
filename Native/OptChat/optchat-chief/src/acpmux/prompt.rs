@@ -24,7 +24,7 @@ impl Acpmux {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|_, route| {
                 if route.follow.is_some() {
-                    return true;
+                    return route.tx.send(TurnSignal::Handoff).is_ok();
                 }
                 let _ = route.tx.send(TurnSignal::Lost);
                 false

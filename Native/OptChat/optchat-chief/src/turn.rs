@@ -26,9 +26,7 @@ pub const CANCEL_RESEND: Duration = Duration::from_secs(1);
 
 /// How long a turn whose `turn_end` is folded waits for the prompt's answer,
 /// which acpmux sends after it and which alone carries the token use.
-/// Allow a replacement daemon to take the socket and return the receipt.
-pub const ANSWER_WAIT: Duration =
-    crate::acpmux_daemon::HANDOFF_WAIT.saturating_add(Duration::from_secs(2));
+pub const ANSWER_WAIT: Duration = Duration::from_secs(10);
 
 /// A human message arrived during the turn (decision 2026-10-04: interrupt
 /// at once, even mid-thinking; a running tool call finishes first). The
@@ -997,6 +995,7 @@ pub fn run_with_drafts(
     // `turn_end`): the session is not kept.
     let mut answer_failed = false;
     let mut unconfirmed = false;
+    let mut handoff_until = None;
     // When the fold ended on `turn_end` with the prompt's answer still to
     // come: the answer says whether Claude Code runs on into a carried turn
     // (a message steered in after its last answer), which this turn folds.
@@ -1043,18 +1042,20 @@ pub fn run_with_drafts(
                     && last_cancel.is_none()
                     && fold.ended().is_none()
             })
-            .map(|limit| last_event + limit);
+            .map(|limit| (last_event + limit).max(handoff_until.unwrap_or(last_event)));
         if idle_at.is_some_and(|at| Instant::now() >= at) {
-            answered = true;
-            let _ = agents.cancel(&session);
-            let _ = fetch(&mut fold);
+            let cancelled = agents.cancel(&session);
+            let fetched = fetch(&mut fold);
+            // An idle retry gets a fresh prompt id. Never issue it after
+            // a handoff, or if cancellation or the final read was lost.
+            unconfirmed = handoff_until.is_some() || cancelled.is_err() || fetched.is_err();
             let limit = start.idle_limit.unwrap_or_default();
             log(&format!("turn {}: {}", start.key, idle_error(limit)));
             let seq = fold.seq();
             append_at(fold.finish(Some(idle_error(limit))), seq);
             break;
         }
-        let answer_by = ended_at.map(|t| t + ANSWER_WAIT);
+        let answer_by = ended_at.map(|t| (t + ANSWER_WAIT).max(handoff_until.unwrap_or(t)));
         let wake = [deadline, resend, stream_due, idle_at, answer_by]
             .into_iter()
             .flatten()
@@ -1068,19 +1069,20 @@ pub fn run_with_drafts(
                 {
                     TurnSignal::Noted
                 }
-                // The fold ended and no answer came: the wait below has
-                // used its time already.
+                // Do not fall back to a retryable turn_error when the
+                // authoritative answer never arrives.
                 Err(RecvTimeoutError::Timeout)
                     if answer_by.is_some_and(|by| Instant::now() >= by) =>
                 {
-                    break;
+                    TurnSignal::Done(Err(crate::acpmux::UNCONFIRMED.into()))
                 }
                 Err(RecvTimeoutError::Timeout) if deadline.is_none_or(|d| Instant::now() < d) => {
                     continue;
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    answered = true;
-                    let _ = fetch(&mut fold);
+                    let fetched = fetch(&mut fold);
+                    unconfirmed =
+                        fetched.is_err() || handoff_until.is_some() || fold.ended().is_some();
                     let limit = start.limit.unwrap_or_default();
                     let seq = fold.seq();
                     append_at(
@@ -1135,6 +1137,13 @@ pub fn run_with_drafts(
             other => other,
         };
         match signal {
+            TurnSignal::Handoff => {
+                // A new daemon has a full handoff window for each real
+                // disconnect. Failed dial attempts cannot extend the wait.
+                handoff_until = Some(
+                    Instant::now() + crate::acpmux_daemon::HANDOFF_WAIT + Duration::from_secs(2),
+                );
+            }
             TurnSignal::Streamed => {}
             TurnSignal::Changed | TurnSignal::Noted => {
                 stream_due = None;
@@ -1189,12 +1198,10 @@ pub fn run_with_drafts(
             // The connection closed after the turn ended: as before, only
             // its answer is missing.
             TurnSignal::Lost if fold.settled(true) => {
-                answered = true;
                 answer_failed = true;
                 break;
             }
             TurnSignal::Lost => {
-                answered = true;
                 // The session may still run and act: it cannot be ended now
                 // (no connection), so the brain keeps it as an orphan. What
                 // can still be read is folded now (a fetch fails harmlessly
@@ -1217,24 +1224,6 @@ pub fn run_with_drafts(
     fold.close_run_steps();
     publish(&mut fold);
     let done_draft = Some(drafter.borrow_mut().done());
-    // The fold ended on `turn_end`: the answer with the token use follows.
-    let until = ended_at.unwrap_or_else(Instant::now) + ANSWER_WAIT;
-    while !answered {
-        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            Ok(TurnSignal::Changed | TurnSignal::Noted | TurnSignal::Streamed) => {}
-            Ok(TurnSignal::Done(answer)) => {
-                forced_end |= answer.as_ref().is_ok_and(acpmux_forced_end);
-                totals = answer.as_ref().ok().and_then(answer_usage);
-                cost = answer.as_ref().ok().and_then(answer_cost);
-                answer_failed = answer.is_err();
-                answered = true;
-            }
-            Ok(TurnSignal::Lost) | Err(_) => {
-                answer_failed = true;
-                answered = true;
-            }
-        }
-    }
     interrupt.wake_with(None);
     log(&usage_line(&start.key, fold.first_usage(), totals));
     crate::trace::tools(trace, &scope, fold.take_tool_traces());

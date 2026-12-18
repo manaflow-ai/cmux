@@ -111,8 +111,10 @@ fn exercise(typed: bool, drops: usize, finish: Finish) {
     )
     .unwrap();
     let mut caught_up = false;
+    let mut handoffs = 0;
     let outcome = loop {
         match rx.recv_timeout(common::WAIT).unwrap() {
+            TurnSignal::Handoff => handoffs += 1,
             TurnSignal::Noted => caught_up = true,
             TurnSignal::Done(result) => break result,
             TurnSignal::Lost => panic!("a lost reply would start a new turn for the same request"),
@@ -120,6 +122,7 @@ fn exercise(typed: bool, drops: usize, finish: Finish) {
         }
     };
     assert_eq!(observed.recv_timeout(common::WAIT).unwrap(), (1, drops + 1));
+    assert_eq!(handoffs, drops + 1);
     assert!(
         caught_up,
         "read the intervening events even if no new ones arrive"

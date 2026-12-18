@@ -227,6 +227,8 @@ pub enum TurnSignal {
     /// prompt or steer we sent, its status), or a timer: fetch them, but
     /// they are no progress of the turn (the idle watchdog, `turn.rs`).
     Noted,
+    /// The Chief's prompt is following its receipt across a lost connection.
+    Handoff,
     /// The prompt's answer: the turn ended (or never started, on an error).
     Done(Result<Value, String>),
     /// The acpmux connection ended during the turn.
@@ -823,11 +825,15 @@ impl Acpmux {
                             last_error = e;
                         }
                     }
-                    *this
+                    let disconnected = this
                         .client
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                    this.link_down();
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .take()
+                        .is_some();
+                    if disconnected {
+                        this.link_down();
+                    }
                     sink(AgentEvent::Down);
                     // A joining link (Acpmux::joining) owns no sessions: a
                     // daemon that went away may come back, so it retries.
