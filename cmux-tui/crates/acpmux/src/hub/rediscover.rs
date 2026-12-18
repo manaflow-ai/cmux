@@ -3,6 +3,9 @@
 //! PATH discovery adds once its program is installed (`claude`, `codex`, ...), reads the login
 //! PATH again when it was never imported and reloads the catalog (sessions kept), then resolves.
 //!
+//! The same holds for a discovered harness whose program path is gone (`stale_discovered`): an
+//! uninstalled or moved CLI is read again rather than spawned at its old path.
+//!
 //! hq#12175: a Cloud machine's daemon started before Claude was on its PATH (the image's store
 //! bin is on PATH only through a login profile, and the 3 s login shell read can fail), so its
 //! catalog had no `claude` and every `ensure -m claude` was refused in 13 ms for the life of the
@@ -14,6 +17,19 @@ use super::*;
 /// Login shell reads asked for by a start (`refresh_login_path`) at most this often: a host whose
 /// shell never answers does not run one for every start.
 const LOGIN_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// A harness discovery put in the catalog whose program, an absolute path read at load, is no
+/// longer an executable file: the CLI was uninstalled, or moved (an npm Claude Code replaced by
+/// the native installer, an `agy` reinstalled elsewhere). Its starts would fail with ENOENT for
+/// the life of the daemon while the CLI sits on PATH (Leo, 2026-11-30: "there's prob a lot more
+/// lifecycle flows we need to audit and just have down pat for everybody").
+pub(super) fn stale_discovered(cfg: &Config, name: &str) -> bool {
+    cfg.discovered.contains(name)
+        && cfg.harnesses.get(name).and_then(|p| p.argv.first()).is_some_and(|program| {
+            let path = std::path::Path::new(program);
+            path.is_absolute() && !crate::harness_install::is_executable(path)
+        })
+}
 
 impl Hub {
     /// Before a new session resolves `harness`/`preset` (`resolve_new`): when its head names a
@@ -30,8 +46,8 @@ impl Hub {
                 .map(str::to_owned)
                 .or_else(|| preset.and_then(|p| cfg.presets.get(p)).map(|p| p.harness.clone()))
                 .or_else(|| cfg.default_harness.clone())?;
-            (cfg.resolve_harness(&head).is_err() && crate::config::discoverable(&head))
-                .then_some(head)
+            let gone = cfg.resolve_harness(&head).map_or(true, |name| stale_discovered(cfg, &name));
+            (gone && crate::config::discoverable(&head)).then_some(head)
         };
         let Some(head) = missing(&*self.config.read().await) else { return };
         let Some(hub) = self.hub_ref.get().and_then(std::sync::Weak::upgrade) else { return };
@@ -47,7 +63,11 @@ impl Hub {
         })
         .await;
         let Ok(probe) = found else { return };
-        if probe.resolve_harness(&head).is_err() {
+        // A stale entry with nothing on PATH any more still reloads: the catalog then drops the
+        // uninstalled harness, so its start refuses with the Install step rather than a spawn
+        // error, and no picker or pool keeps offering it.
+        let stale_now = self.config.read().await.resolve_harness(&head).is_ok();
+        if probe.resolve_harness(&head).is_err() && !stale_now {
             return;
         }
         // Another start may have reloaded meanwhile.
@@ -106,3 +126,7 @@ impl Hub {
         }
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "rediscover_tests.rs"]
+mod tests;
