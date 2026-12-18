@@ -109,7 +109,8 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
         let selection = summarySelection
         guard selection.harness != nil, selection.model == nil,
               offered.compactors.contains(where: { $0.selection == selection && $0.catalogPending == true }) else { return nil }
-        for seconds in [1, 2, 4] {
+        // The final read covers acpmux’s first probe retry after 10 seconds.
+        for seconds in [1, 2, 4, 8] {
             do { try await clock.sleep(for: .seconds(seconds)) } catch { return nil }
             guard !Task.isCancelled else { return nil }
             guard let fresh = try? await read() else { continue }
