@@ -226,7 +226,7 @@ public nonisolated struct ImportSuggestionStrings: Sendable {
     }
     /// Replace Differing…'s question.
     public static func replaceTitle(_ name: String) -> String {
-        String(localized: "importSuggestions.replace.title", defaultValue: "Replace differing values with those from \(name)?",
+        String(localized: "importSuggestions.replace.title", defaultValue: "Use differing values from \(name)?",
                table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static func replaceDetail(_ name: String) -> String {
