@@ -766,7 +766,7 @@ export function filesFrom(transfer: DataTransfer | null): File[] {
   const files = [...transfer.files];
   if (files.length) return files;
   return [...(transfer.items ?? [])].flatMap((item) => {
-    if (item.kind !== "file") return [];
+    if (item.kind !== "file" || typeof item.getAsFile !== "function") return [];
     const file = item.getAsFile();
     return file ? [file] : [];
   });

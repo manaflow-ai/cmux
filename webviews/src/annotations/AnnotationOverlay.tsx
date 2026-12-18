@@ -1261,7 +1261,7 @@ function extractTransferFiles(transfer: DataTransfer | null | undefined): File[]
   const direct = Array.from(transfer.files ?? []);
   if (direct.length) return direct;
   return Array.from(transfer.items ?? []).flatMap((item) => {
-    if (item.kind !== "file") return [];
+    if (item.kind !== "file" || typeof item.getAsFile !== "function") return [];
     const file = item.getAsFile();
     return file ? [file] : [];
   });
