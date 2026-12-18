@@ -257,36 +257,44 @@ struct WorkspaceComposeButton: View, Equatable {
     /// The options at their natural height, measured so the panel grows to it; past its tallest (a
     /// row opened in place, a short screen, Accessibility sizes) they scroll, with no indicator (Aziz,
     /// 2026-12-10: "ideally no scroll knob"), and a row that opens scrolls up to show its choices.
-    @ViewBuilder private func optionsList(scrolls: Bool, height: CGFloat) -> some View {
+    ///
+    /// Always one scroll view, scrolling or not. It used to be the bare stack until the options passed
+    /// the panel's tallest and a scroll view after, two views: opening Open Recent crossed that line
+    /// mid-animation, so SwiftUI faded the bare stack (pinned to the panel's bottom) out and a new
+    /// copy in the scroll view (pinned to its top) in, then scrolled that copy up. For a moment the
+    /// panel showed two halves of its options, one sliding up (Aziz, 2026-12-17); closing the row
+    /// crossed back the same way.
+    private func optionsList(scrolls: Bool, height: CGFloat) -> some View {
         #if DEBUG
-        let _ = WorkspaceComposeProbe.scrolled = WorkspaceComposeProbe.scrolled || scrolls
+        WorkspaceComposeProbe.scrolled = WorkspaceComposeProbe.scrolled || scrolls
         #endif
-        let options = optionsStack
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                // A row opening in place grows the panel with it; the first measure (closed) lands at once.
-                if isOpen {
-                    withAnimation(Self.openAnimation.unlessReduceMotion) { optionsHeight = height }
-                } else {
-                    optionsHeight = height
-                }
-            }
-            #if DEBUG
-            .onAppear { WorkspaceComposeProbe.optionsAppeared += 1 }
-            #endif
-        if scrolls {
-            ScrollViewReader { reader in
-                ScrollView { options }
-                    .scrollIndicators(.hidden)
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(height: height)
-                    .onChange(of: expanded) { _, section in
-                        guard let section else { return }
-                        withAnimation(Self.openAnimation.unlessReduceMotion) { reader.scrollTo(section, anchor: .top) }
+        return ScrollViewReader { reader in
+            ScrollView {
+                optionsStack
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        // A row opening in place grows the panel with it; the first measure (closed) lands at once.
+                        if isOpen {
+                            withAnimation(Self.openAnimation.unlessReduceMotion) { optionsHeight = height }
+                        } else {
+                            optionsHeight = height
+                        }
                     }
+                    #if DEBUG
+                    .onAppear { WorkspaceComposeProbe.optionsAppeared += 1 }
+                    #endif
             }
-        } else {
-            options
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            // Until the options pass the panel's tallest there is nothing to scroll, the frame of a
+            // row opening in place before the panel has grown to it included.
+            .scrollDisabled(!scrolls)
+            .frame(height: height)
+            // A row that opened scrolls up to show its choices, once its height is known and only
+            // when the options scroll; otherwise the panel grows to show them.
+            .onChange(of: optionsHeight) {
+                guard scrolls, let section = expanded else { return }
+                withAnimation(Self.openAnimation.unlessReduceMotion) { reader.scrollTo(section, anchor: .top) }
+            }
         }
     }
 
