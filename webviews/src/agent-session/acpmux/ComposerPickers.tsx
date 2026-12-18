@@ -29,6 +29,7 @@ import {
   isDefaultChoice,
   loadResolvedAlias,
   loadResolvedDefaults,
+  heldModelName,
   modelIdName,
   ownModelName,
   rememberResolvedAlias,
@@ -1865,7 +1866,14 @@ export function ComposerPickers({
   const heldListed = held?.model ? heldEntry?.models.find((choice) => choice.id === held.model) : undefined;
   const heldName = held
     ? held.model
-      ? (heldRow?.name ?? heldListed?.name ?? modelIdName(held.model, t))
+      ? heldModelName(
+          held.model,
+          t,
+          heldRow?.name,
+          heldListed?.name,
+          snapshot.catalog.find((entry) => entry.id === held.harness)?.models.find((row) => row.id === held.model)
+            ?.name,
+        )
       : (held.name ?? heldEntry?.name ?? held.harness)
     : undefined;
   const heldEffort = held?.effort ?? (held?.model ? heldRow?.defaultEffort : undefined);
