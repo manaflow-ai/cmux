@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50222495751",
+  "recorded_at": "2026-12-18T04:19:26Z",
+  "reason": "cmux-tui bbaf103fcbe5 changes the image's cmux-tui (pinned da9fe88f8a8f)",
+  "dry_run": false,
+  "cmux_tui": "bbaf103fcbe5045a4bad91cf29688ab26d5770ae",
+  "fixes": [
+    {
+      "sha": "bbaf103fcbe5045a4bad91cf29688ab26d5770ae",
+      "mergedAt": "2026-12-17T19:56:09-08:00",
+      "subject": "cmux-next: agents' links and browser tools stay signed out under browser.agents.openSignedOut (#86087)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-18T04:19:26Z",
+    "snapshot_id": "sh-21ac85e23cf84d33bce56b5d2898fcef",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50222495751): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c055f07590c34d77f634b3529fbf89a04cb77743",
+    "image": "cloud-native-auto-bbaf103f-50222495751-1",
+    "revision": "ci-50222495751-1",
+    "at": "2026-12-18T04:19:26Z"
+  },
+  "rolled_back": false
+}
