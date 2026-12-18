@@ -1,24 +1,27 @@
-import CmuxNextOnboarding
-import Foundation
+package import Foundation
 
 /// Strings of the guided CSV import (table Passwords).
-nonisolated enum PasswordCSVGuideStrings {
-    private static func t(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, table: "Passwords", bundle: .module.inAppLanguage)
+nonisolated package struct PasswordCSVGuideStrings {
+    private let bundle: Bundle
+
+    package init(bundle: Bundle) { self.bundle = bundle }
+
+    private func t(_ key: StaticString, _ value: String.LocalizationValue) -> String {
+        String(localized: key, defaultValue: value, table: "Passwords", bundle: bundle)
     }
 
-    static var sourceTitle: String { t("passwords.csv.guide.title", "Import Passwords from CSV") }
-    static var sourceMessage: String {
+    package var sourceTitle: String { t("passwords.csv.guide.title", "Import Passwords from CSV") }
+    package var sourceMessage: String {
         t("passwords.csv.guide.message", "cmux imports a CSV file that the app with your passwords exports. Where are your passwords now?")
     }
-    static var sourceLabel: String { t("passwords.csv.guide.source", "Passwords from:") }
-    static var continueTitle: String { t("passwords.csv.guide.continue", "Continue") }
-    static var cancel: String { t("passwords.csv.guide.cancel", "Cancel") }
-    static var openPasswords: String { t("passwords.csv.guide.openPasswords", "Open Passwords") }
-    static var chooseFile: String { t("passwords.csv.guide.chooseFile", "Choose File…") }
+    package var sourceLabel: String { t("passwords.csv.guide.source", "Passwords from:") }
+    package var continueTitle: String { t("passwords.csv.guide.continue", "Continue") }
+    package var cancel: String { t("passwords.csv.guide.cancel", "Cancel") }
+    package var openPasswords: String { t("passwords.csv.guide.openPasswords", "Open Passwords") }
+    package var chooseFile: String { t("passwords.csv.guide.chooseFile", "Choose File…") }
 
     /// Product names are not translated; "other" is.
-    static func name(_ source: PasswordCSVSource) -> String {
+    package func name(_ source: PasswordCSVSource) -> String {
         switch source {
         case .apple: t("passwords.csv.guide.name.apple", "Safari or Apple Passwords")
         case .onePassword: "1Password"
@@ -27,11 +30,11 @@ nonisolated enum PasswordCSVGuideStrings {
         }
     }
 
-    static func stepsTitle(_ source: PasswordCSVSource) -> String {
+    package func stepsTitle(_ source: PasswordCSVSource) -> String {
         String(format: t("passwords.csv.guide.stepsTitle", "Export Your Passwords from %@"), name(source))
     }
 
-    static func steps(_ source: PasswordCSVSource) -> [String] {
+    package func steps(_ source: PasswordCSVSource) -> [String] {
         switch source {
         case .apple:
             [t("passwords.csv.guide.apple.1", "1. Open the Passwords app (on macOS 14 or earlier, open Safari)."),
