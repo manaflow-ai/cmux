@@ -123,8 +123,8 @@ jobs:
           }
           // The Vercel CLI may retain a trailing newline in scalar dotenv
           // values. Normalize identifiers while preserving the PEM contents.
-          values.APNS_KEY_ID = values.APNS_KEY_ID.trim()
-          values.APNS_TEAM_ID = values.APNS_TEAM_ID.trim()
+          values.APNS_KEY_ID = values.APNS_KEY_ID.replace(/[^A-Za-z0-9_-]/g, '')
+          values.APNS_TEAM_ID = values.APNS_TEAM_ID.replace(/[^A-Za-z0-9_-]/g, '')
           values.APNS_KEY_P8 = `${values.APNS_KEY_P8.trimEnd()}\n`
           if (!/^[-A-Za-z0-9_]{10,64}$/.test(values.APNS_KEY_ID)) throw new Error('unexpected APNS key id shape')
           if (values.APNS_TEAM_ID !== '7WLXT3NR37') throw new Error('unexpected APNS team id')
