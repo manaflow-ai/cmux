@@ -18,7 +18,6 @@ use super::{
     ready_catalog,
 };
 use crate::mux::Mux;
-use crate::server::cmd_sizing::MuxCmdSizingExt;
 use crate::state::conversation_tabs_store::{ConversationTabRecord, validate_harness};
 
 /// `_meta.acpmux` of a chat opened for the person (acpmux `session_new.rs` `OPENED_FOR_PERSON`).
@@ -169,8 +168,9 @@ pub(super) fn start_app_tab(
             Err((refusal, data)) => return refuse_or_data(writer, id, refusal, data),
         };
     params.cwd = Some(cwd);
-    // Read here, before the worker: a phone that leaves mid-start does not change whose chat it is.
-    let phone = mux.is_phone_lane(client);
+    // A paired phone's daemon lane only (the link names the phone to acpmux, which serves it by
+    // that phone's own Full access); never another machine's remote connection or a script's.
+    let phone = socket.names_phone();
     let Some(slot) = AgentSessionStarts::reserve(mux, params.surface) else {
         return refuse(writer, id, Refusal::Limit);
     };

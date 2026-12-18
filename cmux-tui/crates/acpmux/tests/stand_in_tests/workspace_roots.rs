@@ -171,12 +171,20 @@ async fn the_apps_last_new_chat_picks_reach_a_remote_device() {
     assert!(app.call("_acpmux/new_chat_picks_set", bad).await.get("error").is_some());
     let bad = json!({"folders": [{"folder": "proj", "harness": "claude", "model": "m"}]});
     assert!(app.call("_acpmux/new_chat_picks_set", bad).await.get("error").is_some());
-    let bad = json!({"startedFolder": "proj"});
-    assert!(app.call("_acpmux/new_chat_picks_set", bad).await.get("error").is_some());
-    let bad = json!({"modes": [{"harness": "claude"}]});
-    assert!(app.call("_acpmux/new_chat_picks_set", bad).await.get("error").is_some());
+
     let kept = web.call("_acpmux/harnesses", json!({})).await;
     assert_eq!(kept["result"]["lastPicks"], picks, "{kept}");
+    // A relative started folder or a mode naming no mode is dropped alone; the picks stay.
+    let mut partly = picks.clone();
+    partly["startedFolder"] = json!("proj");
+    partly["modes"] = json!([{"harness": "claude"}, {"harness": "codex", "mode": "agent"}]);
+    let r = app.call("_acpmux/new_chat_picks_set", partly).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let after = web.call("_acpmux/harnesses", json!({})).await;
+    let shown = &after["result"]["lastPicks"];
+    assert!(shown.get("startedFolder").is_none(), "{shown}");
+    assert_eq!(shown["modes"], json!([{"harness": "codex", "mode": "agent"}]), "{shown}");
+    assert_eq!(shown["global"], picks["global"], "{shown}");
 }
 
 /// Saved prompts are the person's library: a Web client or an agent on the unix socket may list

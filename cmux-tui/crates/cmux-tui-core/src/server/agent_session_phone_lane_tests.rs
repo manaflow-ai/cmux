@@ -471,13 +471,9 @@ fn a_connection_never_marked_a_phones_lane_names_no_phone() {
         assert!(lanes(&frames).is_empty(), "{frames:?}");
         let new = named(&frames, "session/new");
         assert!(new[0].get("_lane").is_none(), "{new:?}");
-        // A script's or an agent's start on this Mac is not the person's chat.
-        if !remote {
-            assert!(
-                new[0]["params"]["_meta"]["acpmux"].get("openedForPerson").is_none(),
-                "{new:?}"
-            );
-        }
+        // A script's start on this Mac, or another machine's remote connection, is not the
+        // person's chat.
+        assert!(new[0]["params"]["_meta"]["acpmux"].get("openedForPerson").is_none(), "{new:?}");
     }
 }
 

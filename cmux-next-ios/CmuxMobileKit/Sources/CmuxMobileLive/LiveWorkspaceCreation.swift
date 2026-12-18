@@ -38,9 +38,18 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// Every whole catalog this Mac answered (``agentCatalog(on:)``: New Task, the agent chooser, a
     /// new chat's picker): the coordinator keeps the last one, so a new chat's picker shows it at once.
     var catalogRead: (@MainActor (_ macID: String, _ catalog: AgentCatalog) -> Void)?
-    /// What each Mac's New Tab picked last, from its newest catalog read (acpmux `lastPicks`): New
-    /// Agent Chat's plain tap opens in its last started folder (``options(on:)``).
-    var lastPicks: [String: AgentLastPicks] = [:]
+    /// Each Mac's newest catalog this connection read (``agentCatalog(on:models:)``), which carries what
+    /// its New Tab picked last (acpmux `lastPicks`): New Agent Chat's plain tap opens in its last started
+    /// folder (``options(on:)``) and a start fills what nobody picked from it (``macsLastCatalog(_:)``).
+    var lastCatalogs: [String: AgentCatalog] = [:]
+    /// The catalog this phone kept for a Mac (``AgentCatalogCache``): read until this connection reads one,
+    /// so the first New Agent Chat after a relaunch opens where the Mac's last did.
+    var keptCatalog: (@MainActor (_ macID: String) -> AgentCatalog?)?
+
+    /// The Mac's newest catalog: this connection's read, else the one this phone kept.
+    func macsLastCatalog(_ macID: String) -> AgentCatalog? {
+        lastCatalogs[macID] ?? keptCatalog?(macID)
+    }
     /// Creates whose answers were lost with the link, by creation key: the workspace key the Mac
     /// may hold with no tab (LiveKeyedCreation.swift `settleLater`). A Retry claims its entry.
     var unsettledCreations: [String: String] = [:]
@@ -104,7 +113,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         WorkspaceCreationOptions(directories: true, agents: canStartAgents ? [""] : [], browser: true,
                                  cloneFromGit: false, tapUsesLastDirectory: false,
                                  agentsInAnyFolder: canStartAgents && supportsAppTabStart(on: macID),
-                                 lastChatFolder: lastPicks[macID]?.startedFolder)
+                                 lastChatFolder: macsLastCatalog(macID)?.lastPicks?.startedFolder)
     }
 
     /// The Mac's New Agent Chat over Home: a new workspace whose only tab is the
@@ -541,7 +550,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         }
         let models = await modelsReply
         let catalog = AgentCatalog(harnesses: harnesses, models: models)
-        lastPicks[macID] = catalog.lastPicks
+        lastCatalogs[macID] = catalog
         if models != nil { catalogRead?(macID, catalog) }
         return catalog
     }
@@ -751,6 +760,11 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     func startAgentSession(_ start: AgentChatStart, cwd: String, macID: String) async throws -> (harness: String, session: String) {
         guard let acpmux = await readyAgents() else { throw WorkspaceCreationError(Self.agentsAway, isForPerson: true) }
         let catalog = try await agentCatalog(on: macID, models: start.model != nil)
+        // The mode nobody picked: the Mac's last for the agent, set quietly (``startsInMode``).
+        let filledMode = catalog.resolve(start, folder: cwd).flatMap { resolved in
+            AgentChatStart(harness: resolved.harness.id, model: resolved.model, mode: start.mode)
+                .fillingMacsLastPicks(catalog: catalog, folder: cwd).mode
+        }
         guard let (choice, model) = catalog.resolve(start, folder: cwd) else {
             if let id = start.harness, let reason = catalog.harness(id)?.unavailableReason {
                 throw WorkspaceCreationError(reason, isForPerson: true)
@@ -812,6 +826,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
             _ = try await acpmux.request(method, params, timeout: .seconds(20))
         }
         refused += settingsRefused
+        if let filledMode { await Self.startsInMode(filledMode, session: session, acpmux: acpmux) }
         acpmux.noteStartedHere(session)
         acpmux.noteRefusedPicks(refused, session: session)
         return (choice.id, session)
@@ -1704,11 +1719,21 @@ extension LiveWorkspaceCreationBackend {
         guard canManage(on: macID), let client = sync.daemon, let surface = sync.tree?.surfaces[tabID] else { return .offline }
         if Self.predatesAppTabStart(daemonCapabilities(macID)) { return .unsupported }
         let pending = pendingTabStarts[tabID]
-        let start = Self.merged(picks, over: pending?.start)
         let folder = pending?.cwd ?? Self.absoluteFolder(cwd) ?? sync.tree?.directories[tabID]
         // The Mac's own record of the tab's agent, never the phone's stand-in name for a tab with
         // none ("agent", DaemonTree), which no harness is called.
-        let harness = start?.harness ?? sync.tree?.agentTabs[tabID]?.harness
+        let tabHarness = sync.tree?.agentTabs[tabID]?.harness
+        // What nobody picked (the composer, the New Tab) comes from the Mac's last New Tab picks, as the
+        // picker showed them; the mode filled so is set quietly (``startsInMode``).
+        var start = Self.merged(picks, over: pending?.start)
+        var filledMode: String?
+        if macsLastCatalog(macID)?.lastPicks != nil {
+            let filled = (start ?? AgentChatStart()).fillingMacsLastPicks(catalog: macsLastCatalog(macID), folder: folder,
+                                                                          tabHarness: tabHarness)
+            if filled.start != AgentChatStart() { start = filled.start }
+            filledMode = filled.mode
+        }
+        let harness = start?.harness ?? tabHarness
         let model = start?.model
         TabLaunchTrace.shared.mark(tabID, "start_asked")
         let reply: Data
@@ -1753,9 +1778,18 @@ extension LiveWorkspaceCreationBackend {
                 }
                 acpmux.noteRefusedPicks(refused, session: session)
             }
+            if let filledMode, let acpmux { await Self.startsInMode(filledMode, session: session, acpmux: acpmux) }
             acpmux?.noteStartedHere(session)
         }
         return result
+    }
+
+    /// Moves a new chat to `mode`, the Mac's last pick for its agent that nobody picked here, before its
+    /// first prompt. A refusal (a phone whose Full access is off may not set every mode) leaves the
+    /// Mac's own start mode and says nothing on the chat: the person asked for nothing.
+    static func startsInMode(_ mode: String, session: String, acpmux: AcpmuxHub) async {
+        _ = try? await acpmux.request("session/set_mode", .object(["sessionId": .string(session), "modeId": .string(mode)]),
+                                      timeout: .seconds(20))
     }
 
     /// The daemon's `timings_ms` of an `agent-session-start` answer, as one JSON line (nil: none).

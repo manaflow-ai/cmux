@@ -17,7 +17,8 @@ impl PersonGate {
     /// (the person only; `harnesses`: the model last picked on each harness,
     /// oldest first, so a phone's chat on a harness starts on it, cmux#74125;
     /// `startedFolder`: the folder of the chat the app last started; `modes`: the
-    /// permission mode the app's next new chat on each harness starts in): replaces the
+    /// permission mode the app's next new chat on each harness starts in; a malformed one of these
+    /// two is dropped alone): replaces the
     /// app's last picks. Short identifiers and absolute folders only; a
     /// malformed entry refuses the whole set.
     pub fn set_new_chat_picks(&self, params: &Value) -> Result<Value, RpcError> {
@@ -70,26 +71,26 @@ impl PersonGate {
         if !harnesses.is_empty() {
             out.insert("harnesses".into(), Value::Array(harnesses));
         }
-        if let Some(started) = params.get("startedFolder").filter(|v| !v.is_null()) {
-            let folder = ident(Some(started), 4096)
-                .filter(|p| p.starts_with('/'))
-                .ok_or_else(|| bad("startedFolder is absolute"))?;
+        // The folder and modes are extras a phone opens on: a malformed one is dropped by itself, never
+        // the agent and model picks with it.
+        if let Some(folder) =
+            ident(params.get("startedFolder"), 4096).filter(|p| p.starts_with('/'))
+        {
             out.insert("startedFolder".into(), folder.into());
         }
-        let modes = params.get("modes").and_then(Value::as_array).cloned().unwrap_or_default();
-        if modes.len() > MAX_PICK_HARNESSES {
-            return Err(bad(&format!("at most {MAX_PICK_HARNESSES} modes")));
-        }
-        let modes = modes
-            .iter()
-            .map(|m| {
+        let modes: Vec<Value> = params
+            .get("modes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
                 Some(serde_json::json!({
                     "harness": ident(m.get("harness"), 128)?,
                     "mode": ident(m.get("mode"), 128)?,
                 }))
             })
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| bad("each mode names a harness and a mode"))?;
+            .take(MAX_PICK_HARNESSES)
+            .collect();
         if !modes.is_empty() {
             out.insert("modes".into(), Value::Array(modes));
         }

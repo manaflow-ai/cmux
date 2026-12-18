@@ -129,15 +129,14 @@ public struct AgentNewChatChoices: Hashable, Sendable {
     /// not one the Mac would pair with another model.
     public func start(_ picks: AgentChatStart) -> AgentChatStart {
         let picked = picks.model != nil || picks.effort != nil || picks.mode != nil || !picks.options.isEmpty
-        // Nothing picked here: what the composer shows, the Mac's last agent, model and mode for a
-        // new chat (the daemon's start of a tab that names none runs its default agent, not the Mac's
-        // last pick); with no last picks, the Mac's own start.
-        guard picked else {
-            guard lastPicks != nil else { return picks }
-            return AgentChatStart(harness: harness.id, model: lastModel, mode: lastMode)
-        }
+        // Nothing picked here: no picks of the phone's, so a New Tab's own picks stand; the start fills
+        // what nobody picked from the Mac's last picks, as shown here (``AgentChatStart/fillingMacsLastPicks``).
+        guard picked else { return picks }
         var start = picks
         start.harness = picks.harness ?? harness.id
+        // What the picker shows for what was not picked: an effort picked alone runs on the model shown.
+        start.model = picks.model ?? lastModel
+        start.mode = picks.mode ?? lastMode
         if picks.model != nil || picks.effort != nil { start.effort = effort(picks) }
         return start
     }

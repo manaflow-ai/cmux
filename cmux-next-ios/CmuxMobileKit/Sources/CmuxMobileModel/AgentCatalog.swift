@@ -25,6 +25,28 @@ public struct AgentChatStart: Hashable, Sendable, Codable {
 
     /// The Mac's default agent and model.
     public static let macDefault = AgentChatStart()
+
+    /// This start with what nobody picked filled from the Mac's last New Tab picks in `folder`
+    /// (`catalog.lastPicks`), as the Mac's composer opens on them and the phone's picker shows them
+    /// (``AgentNewChatChoices``): the agent (after `tabHarness`, the agent the tab itself names), that
+    /// agent's last model, and its last mode when the agent still reports it. The filled mode comes
+    /// back apart (`mode`), since nobody picked it: a Mac that refuses it says nothing on the chat.
+    /// The start itself when the catalog holds no last picks.
+    public func fillingMacsLastPicks(catalog: AgentCatalog?, folder: String?, tabHarness: String? = nil)
+        -> (start: AgentChatStart, mode: String?) {
+        guard let catalog, let last = catalog.lastPicks else { return (self, nil) }
+        var start = self
+        if start.harness == nil, let tabHarness, !tabHarness.isEmpty { start.harness = tabHarness }
+        if start.harness == nil, start.model == nil, let picked = catalog.resolve(.macDefault, folder: folder) {
+            start.harness = picked.harness.id
+            start.model = picked.model
+        } else if start.model == nil, let id = start.harness, let picked = catalog.resolve(AgentChatStart(harness: id), folder: folder) {
+            start.model = picked.model
+        }
+        guard start.mode == nil, let id = start.harness, let mode = last.modes[id],
+              catalog.harness(id)?.reportedModes.contains(where: { $0.id == mode }) == true else { return (start, nil) }
+        return (start, mode)
+    }
 }
 
 /// One model of an agent, as the Mac's model picker lists it.

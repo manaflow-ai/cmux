@@ -277,7 +277,8 @@ import Testing
     }
 
     /// A new chat opens on the Mac's last New Tab picks (acpmux `lastPicks`): its agent, that agent's
-    /// model and its permission mode show before any message, and the first message starts with them.
+    /// model and its permission mode show before any message. Nothing picked, the start carries no pick
+    /// of the phone's (so a New Tab's own picks stand); the start fills them (`fillingMacsLastPicks`).
     @Test func aNewChatOpensOnTheMacsLastAgentModelAndMode() async throws {
         var catalog = try Self.macCatalog()
         catalog.lastPicks = AgentLastPicks(global: .init(harness: "codex", model: "gpt-6.2-sol"),
@@ -290,7 +291,23 @@ import Testing
         #expect(store.currentModeID == "agent-full-access")
         source.send(prompt("hi", "p1"))
         try await waitUntil { mac.starts.count == 1 }
-        #expect(mac.starts.first == AgentChatStart(harness: "codex", model: "gpt-6.2-sol", mode: "agent-full-access"))
+        #expect(mac.starts.first == AgentChatStart())
+    }
+
+    /// An effort picked alone runs on the model and mode the picker showed, the Mac's last ones.
+    @Test func anEffortPickedAloneKeepsTheMacsLastModelAndMode() async throws {
+        var catalog = try Self.macCatalog()
+        catalog.lastPicks = AgentLastPicks(global: .init(harness: "claude", model: "claude-sonnet-5-5"),
+                                           modes: ["claude": "bypassPermissions"])
+        let mac = Mac(catalog: catalog, harness: "claude")
+        let (source, store) = chat(mac, harness: "claude")
+        try await waitUntil { store.currentModelID == "claude-sonnet-5-5" && !store.modes.isEmpty }
+        store.setConfig("effort", value: "high")
+        try await waitUntil { store.effortOption?.currentValue == "high" }
+        source.send(prompt("go", "p1"))
+        try await waitUntil { mac.starts.count == 1 }
+        #expect(mac.starts.first == AgentChatStart(harness: "claude", model: "claude-sonnet-5-5", effort: "high",
+                                                   mode: "bypassPermissions"))
     }
 
     /// A last pick the agent no longer offers (a model it dropped, a mode it does not report) is not shown.
