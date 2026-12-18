@@ -6,7 +6,7 @@
 
 /// What the profile menu holds, laid out as a concise account-and-app menu: the signed-in person's row
 /// (clicking opens Settings > Accounts), New Workspace and New Window with their shortcuts, Settings…,
-/// Cloud, Usage (when available), Appearance › (Match System / Light / Dark), Send Feedback, Help › and
+/// Cloud, Appearance › (Match System / Light / Dark), Send Feedback, Help › and
 /// Check for Updates… (the app menu's own updater action, one click away), then at the foot Switch Team ›
 /// (team switcher plus bound team management actions) and destructive red Sign Out (or plain Sign In when
 /// signed out). Signed out, no placeholder "Default" profile row is shown above the actions. A row or action
@@ -30,16 +30,10 @@ public nonisolated struct ProfileMenuSpec: Sendable {
     /// Settings…: the one settings area. How cmux looks is its Appearance page;
     /// the menu has no second Personalization… row (David Beyer 2026-11-20).
     public var settings: Row
-    /// cmux Cloud, alongside Settings… and Usage (PRIORITIES 1.14).
+    /// cmux Cloud, alongside Settings… (PRIORITIES 1.14). No Usage row (#77827, #86137): Leo, 2026-12-07,
+    /// "the bottom left menu the usage should be directing to the more encompassing model usage/cloud billing maybe."
+    /// Leo reversed that direction on 2026-12-17: "a lot is no longer an ask!" Nothing opens a Usage & Billing tab.
     public var cloud: Row
-    /// Usage & Billing, alongside Settings… and Cloud (and under Settings in `sidebar.profileMenu.style:
-    /// "account"`): the one page for the plan, model usage (the Chief's ledger one of its sections) and
-    /// Cloud usage (`usage.open`). Leo, 2026-12-07: "the bottom left menu the usage should be directing to
-    /// the more encompassing model usage/cloud billing maybe."
-    public var usage: Row
-    /// The same page through the Chief's own action, for an app whose action catalog (the pinned app FFI)
-    /// does not have `usage.open` yet; left out, as before, where that build has no local Chief.
-    public var usageFallback: Row
     /// Appearance ›: quick Match System / Light / Dark mode switcher right in the footer menu.
     public var appearance: [Row]
     /// Accounts…: what clicking the signed-in person row runs.
@@ -63,8 +57,6 @@ public nonisolated struct ProfileMenuSpec: Sendable {
         ]
         settings = Row(action: "openSettings", title: nil, symbol: "gear")
         cloud = Row(action: "palette.openCloudPane", title: Self.text("menu.profile.cloud", "Cloud"), symbol: "cloud")
-        usage = Row(action: "usage.open", title: Self.text("menu.profile.usage", "Usage"), symbol: "chart.bar")
-        usageFallback = Row(action: "chief.openUsage", title: Self.text("menu.profile.usage", "Usage"), symbol: "chart.bar")
         appearance = [
             Row(action: "appearance.mode.system", title: Self.text("menu.profile.appearance.system", "Match System"), symbol: "circle.lefthalf.filled"),
             Row(action: "appearance.mode.light", title: Self.text("menu.profile.appearance.light", "Light"), symbol: "sun.max"),
