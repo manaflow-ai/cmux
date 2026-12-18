@@ -1234,6 +1234,7 @@ export type AcpmuxPermission = {
 export type AcpmuxCatalogModel = {
   id: string;
   name?: string;
+  isDefault?: boolean;
   /** Daemon catalog metadata is not proof the account reported this model. */
   curated?: boolean;
   declared?: boolean;
@@ -1773,7 +1774,12 @@ export type AcpmuxSnapshot = {
       effortUnfit?: { effort: string; model: string };
       /** New Tab's own start model when it differs from `model`: same chain without the saved default a chat
        * pick rewrites (Leo 2026-11-27: "it should purely just be new tab"). Empty when nothing names one. */
-      newTab?: { model?: string; modelSource?: StartSource };
+      newTab?: {
+        model?: string;
+        modelSource?: StartSource;
+        effort?: string;
+        effortUnfit?: { effort: string; model: string };
+      };
     };
     /** Profile from the chat's folder (`<folder>/.cmux/harnesses/<id>.toml`) and its state: enabled, awaiting
      * Enable, awaiting Trust, or broken (`diagnostic`: first problem). Global harnesses have none. */
@@ -5345,4 +5351,4 @@ export function paneHeader(
 }
 
 /** Source of acpmux's start model or effort: `saved` (acpmux defaults or the person's pick), `profile` (harness profile), `catalog` (model catalog default). */
-export type StartSource = "saved" | "profile" | "catalog";
+export type StartSource = "saved" | "profile" | "harness" | "catalog";
