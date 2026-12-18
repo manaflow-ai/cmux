@@ -470,7 +470,11 @@ def prompt_text(params):
     # Who wrote it (hub/prompt_attribution.rs): fixtures match the prompt, opt in to the marks.
     if os.environ.get("FAKE_ECHO_ATTRIBUTION") != "1":
         blocks = [unwrapped(b) for b in blocks if not is_attribution(b)]
-    return unwrap_product_wrappers("".join(b.get("text", "") for b in blocks))
+    text = "".join(b.get("text", "") for b in blocks)
+    # A test of the delivery envelope itself must see it on the wire.
+    if os.environ.get("FAKE_ECHO_WRAPPERS") == "1":
+        return text
+    return unwrap_product_wrappers(text)
 
 
 def product_wrapper_markers():
