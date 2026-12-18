@@ -1614,3 +1614,22 @@ fn a_child_reads_its_parents_audit_session_and_a_gone_pid_reads_none() {
     gone.wait().unwrap();
     assert_eq!(audit_session_of(pid), None);
 }
+
+#[tokio::test]
+async fn codex_recovery_keeps_the_prompt_id_and_classifies_the_extension_as_a_steer() {
+    let mut log = hosted_log_of(0, 0);
+    let extension = json!({"jsonrpc":"2.0", "id":78, "method":"_session/steering", "params":{
+        "sessionId":"own", "_meta":{"steer":true,"promptId":"p-correction","steering":{"idleBehavior":"promptRequired"}}
+    }});
+    log.push("out", "_session/steering", extension, true);
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    let work = hub.open_work(&session, "inc");
+    let prompt = work.steer_prompts.get("78").cloned();
+    let waiting = work.steers.contains(&(json!(78), None));
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(prompt.as_deref(), Some("p-correction"));
+    assert!(waiting);
+    assert_ne!(work.prompt_request, Some(json!(78)));
+}

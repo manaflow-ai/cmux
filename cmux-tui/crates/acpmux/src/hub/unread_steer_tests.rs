@@ -61,3 +61,30 @@ async fn a_cancelled_watch_leaves_the_steer_for_the_next_daemon() {
     hub.steer_answered_unread(&session, Some("p-1"), &steered);
     assert_eq!(queued(&hub, &session), 1);
 }
+
+#[tokio::test]
+async fn codex_recovery_restores_a_logged_prompt_required_once() {
+    let (hub, session) = hub_with_a_steer();
+    let logged = json!({"jsonrpc":"2.0","id":7,"result":{"outcome":"promptRequired"}});
+    for _ in 0..2 {
+        hub.steer_answered_unread(&session, Some("p-1"), &logged);
+    }
+    assert_eq!(queued(&hub, &session), 1);
+}
+
+#[tokio::test]
+async fn codex_recovery_does_not_end_the_turn_on_a_late_receipt() {
+    for (outcome, retry) in [("promptRequired", true), ("injected", false)] {
+        let (hub, session) = hub_with_a_steer();
+        let (agent, answer) = tokio::sync::oneshot::channel();
+        let watched = hub.unread_steer_runs_next(&session, Some("p-1".into()), answer);
+        agent.send(Ok(json!({"outcome":outcome}))).unwrap();
+        let result = watched.await.unwrap();
+        assert_eq!(queued(&hub, &session), usize::from(retry));
+        if retry {
+            assert!(result.is_err());
+        } else {
+            assert_eq!(result.unwrap()["stopReason"], "steered");
+        }
+    }
+}

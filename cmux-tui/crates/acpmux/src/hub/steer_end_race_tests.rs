@@ -199,3 +199,16 @@ async fn antigravity_stop_after_handoff_survives_the_newer_request_being_dropped
     drop(newer);
     assert_eq!(*session.steer_end.borrow(), Some(("turn".to_owned(), stopped)));
 }
+
+#[tokio::test]
+async fn antigravity_stale_handoff_cannot_overwrite_a_later_turns_stop() {
+    let (_hub, session) = codex_session("fake", "0").await;
+    let old = HandoffSlot::new(&session, "old");
+    old.enter(false);
+    let next = HandoffSlot::new(&session, "next");
+    next.enter(false);
+    let stopped = super::super::cancel::forced_answer(false);
+    session.steer_end.send_replace(Some(("next".to_owned(), stopped.clone())));
+    old.publish(json!({"stopReason":"end_turn"}));
+    assert_eq!(*session.steer_end.borrow(), Some(("next".to_owned(), stopped)));
+}
