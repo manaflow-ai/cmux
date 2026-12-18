@@ -84,6 +84,45 @@ enum PageImageBackground {
         return context.makeImage() ?? page
     }
 
+    /// Whether `page` itself holds visible painted pixels (non-transparent UI over a clear page, or non-flat
+    /// luminance detail on an opaque page). Checked before laying a page capture over the window's wallpaper,
+    /// so an unpainted/clear Chromium capture never turns into a bare wallpaper thumbnail that fools blank detection.
+    nonisolated static func hasVisibleContent(_ page: CGImage) -> Bool {
+        guard page.width > 0, page.height > 0 else { return false }
+        let side = 64
+        let count = side * side
+        var rgba = [UInt8](repeating: 0, count: count * 4)
+        let drawn = rgba.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
+                                          bytesPerRow: side * 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.clear(CGRect(x: 0, y: 0, width: side, height: side))
+            context.interpolationQuality = .high
+            context.draw(page, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else { return false }
+        var visible = 0
+        for index in stride(from: 0, to: rgba.count, by: 4) where rgba[index + 3] > 8 {
+            visible += 1
+        }
+        // Fewer than 6 visible cells: an unpainted transparent page.
+        guard visible >= 6 else { return false }
+        // Clear background with drawn UI over it: painted content is present.
+        if visible < (count * 95) / 100 { return true }
+        // Mostly opaque capture: require real luminance detail (same delta as ThumbnailStats).
+        var luma = [UInt8]()
+        luma.reserveCapacity(count)
+        for index in stride(from: 0, to: rgba.count, by: 4) {
+            let y = (Int(rgba[index]) * 77 + Int(rgba[index + 1]) * 150 + Int(rgba[index + 2]) * 29) >> 8
+            luma.append(UInt8(clamping: y))
+        }
+        let ground = Int(luma.sorted()[count / 2])
+        let detail = luma.reduce(0) { $0 + (abs(Int($1) - ground) > 12 ? 1 : 0) }
+        return detail >= 6
+    }
+
     /// `image` drawn into a bitmap of its own at its pixel size: over `color` when `color` is opaque (the page's clear
     /// pixels take it), its clear pixels kept when the page is transparent (`color` with alpha below 1; the window's
     /// backdrop shows through, as it does through the live page). `onMain` says whether the main thread drew it.

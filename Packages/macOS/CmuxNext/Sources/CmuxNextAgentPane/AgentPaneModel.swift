@@ -672,7 +672,7 @@ public final class AgentPaneModel {
                 paintedSettled = settled
                 pageReportedPaint = true
             }
-            markPainted()
+            noteContentPainted(settled: settled); markPainted()
             onPaintReport?()
             let reloadWaiters = reloadPaintWaiters
             for waiter in reloadWaiters { waiter(fromKeptTail || settled) }
@@ -969,7 +969,7 @@ public final class AgentPaneModel {
     }
 
     /// Leaves the New Tab page in place (e.g. onboarding replay promoting the composer into a chat).
-    public func leaveNewTab() { newTab = nil }
+    public func leaveNewTab() { let was = newTab != nil; newTab = nil; if was { noteChatTransition() } }
 
     /// The page's chat became session `id` (it started, or the quick panel moved it); no longer a new tab page.
     func adoptSession(_ id: String) {
@@ -977,7 +977,7 @@ public final class AgentPaneModel {
         if sessionId != nil { droppedPaths.clearForSessionChange() }
         bootPaint.reset()
         sessionId = id
-        newTab = nil
+        newTab = nil; noteChatTransition()
         onQuestionKeySessionChange?()
         onSessionChange?(id)
     }

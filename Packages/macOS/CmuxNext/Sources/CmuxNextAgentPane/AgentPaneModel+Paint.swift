@@ -16,6 +16,8 @@
 @MainActor
 final class AgentPaneBootPaint {
     private(set) var painted = false
+    var contentPaintRevision = 0
+    var awaitingChatPaint = false
     /// A complete picture stands under the page and its boot frame has not shown: that frame is not put over it.
     private(set) var covered = false
     private var waiters: [(shown: Bool, body: () -> Void)] = []
@@ -76,6 +78,16 @@ final class AgentPaneBootPaint {
 extension AgentPaneModel {
     /// Whether the prerendered New Tab boot frame has painted.
     public var hasBootPainted: Bool { bootPaint.painted }
+    /// Bumps on each content paint and New Tab <-> chat transition so hover-card captures refresh once the transcript renders.
+    var contentPaintRevision: Int {
+        get { bootPaint.contentPaintRevision }
+        set { bootPaint.contentPaintRevision = newValue }
+    }
+    /// True after transitioning from a New Tab or another session until the new chat reports its own paint.
+    var awaitingChatPaint: Bool {
+        get { bootPaint.awaitingChatPaint }
+        set { bootPaint.awaitingChatPaint = newValue }
+    }
     /// Runs `body` once the page has drawn its first frame: now if it has.
     public func whenPainted(_ body: @escaping () -> Void) { if hasPainted { body() } else { paintWaiters.append(body) } }
     /// Runs `body` once the prerendered New Tab boot frame or the full page has painted: now if either has.
@@ -95,9 +107,24 @@ extension AgentPaneModel {
         onHandshake = { [weak self] in self?.onHandshake = nil; previous?(); body() }
     }
 
+    /// Records a paint report so hover-card captures refresh once the chat transcript settles or renders live.
+    func noteContentPainted(settled: Bool) {
+        if settled, newTab == nil { paintedSettled = true }
+        if newTab == nil { awaitingChatPaint = false }
+        contentPaintRevision += 1
+    }
+
+    /// Marks an in-place transition into a chat so hover-card captures wait for the chat's own paint.
+    func noteChatTransition() {
+        awaitingChatPaint = true
+        contentPaintRevision += 1
+    }
+
     func markPainted() {
         guard !hasPainted else { return }
         hasPainted = true
+        if newTab == nil { awaitingChatPaint = false }
+        contentPaintRevision += 1
         bootPaint.markWhole()
         openWaits.paint(chat: sessionId != nil, fromKeptTail: paintedFromKeptTail)
         let waiters = paintWaiters; paintWaiters = []

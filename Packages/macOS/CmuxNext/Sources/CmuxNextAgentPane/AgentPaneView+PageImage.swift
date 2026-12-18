@@ -41,8 +41,12 @@ extension AgentPaneView {
             shot = await pageSnapshot()?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         }
         guard let shot else { return nil }
-        if let under, let background = await under.value {
-            return await Task.detached(priority: .userInitiated) { PageImageBackground.laid(shot, over: background) }.value
+        if let under {
+            let hasContent = await Task.detached(priority: .userInitiated) { PageImageBackground.hasVisibleContent(shot) }.value
+            guard hasContent else { return nil }
+            if let background = await under.value {
+                return await Task.detached(priority: .userInitiated) { PageImageBackground.laid(shot, over: background) }.value
+            }
         }
         return PageImageBackground.flattened(shot, over: ground)
     }
