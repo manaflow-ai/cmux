@@ -91,7 +91,7 @@ pub fn group_web(url: &str) -> Option<DeepLink> {
 
 /// A cmux.com locale segment (`en`, `zh-CN`): ICU's `^[a-z]{2}(-[A-Z]{2})?$`, whose `$` also
 /// matches before a final line terminator.
-fn is_locale(segment: &str) -> bool {
+pub(super) fn is_locale(segment: &str) -> bool {
     let body = ["\r\n", "\n", "\r", "\u{85}", "\u{2028}", "\u{2029}"]
         .iter()
         .find_map(|end| segment.strip_suffix(end))

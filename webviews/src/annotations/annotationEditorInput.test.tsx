@@ -137,7 +137,18 @@ afterEach(async () => {
   saved.clear();
 });
 
-function mountEditor(doc: Document, initialComment = "", scrollHeightForValue?: (value: string) => number) {
+function mountEditor(
+  doc: Document,
+  initialComment = "",
+  scrollHeightForValue?: (value: string) => number,
+  options?: {
+    selectionY?: number;
+    clip?: { top: number; bottom: number };
+    mode?: "create" | "edit";
+    keeps?: (target: Element) => boolean;
+    extraAnnotations?: OverlayAnnotation[];
+  },
+) {
   const scroller = doc.createElement("div");
   scroller.className = "acpmux-scroll";
   scroller.style.position = "relative";
@@ -153,7 +164,13 @@ function mountEditor(doc: Document, initialComment = "", scrollHeightForValue?: 
   const range = doc.createRange();
   range.setStart(textNode, 0);
   range.setEnd(textNode, 9);
-  const rect = new DOMRect(40, 200, 100, 20);
+  const rect = new DOMRect(40, options?.selectionY ?? 200, 100, 20);
+  const RangeProto = doc.defaultView!.Range.prototype as unknown as {
+    getClientRects?: () => DOMRectList;
+    getBoundingClientRect?: () => DOMRect;
+  };
+  RangeProto.getClientRects = () => [rect] as unknown as DOMRectList;
+  RangeProto.getBoundingClientRect = () => rect;
   range.getClientRects = () => [rect] as unknown as DOMRectList;
   range.getBoundingClientRect = () => rect;
 
@@ -167,26 +184,47 @@ function mountEditor(doc: Document, initialComment = "", scrollHeightForValue?: 
   }
 
   const annotation: OverlayAnnotation = { id: "a1", annotation: initialComment, number: 1 };
+  const annotations = [annotation, ...(options?.extraAnnotations ?? [])];
+  const calls = {
+    setComment: [] as Array<{ id: string; comment: string }>,
+    remove: [] as string[],
+    open: [] as Array<{ id: string; mode: "create" | "edit" } | undefined>,
+    closed: 0,
+    focus: 0,
+  };
   const surface: AnnotationSurface<OverlayAnnotation, OverlayCandidate> = {
     candidate: () => undefined,
     range: () => range,
-    clip: () => ({ top: 0, bottom: 600 }),
+    clip: () => options?.clip ?? { top: 0, bottom: 600 },
     bounds: () => ({ left: 0, right: 800 }),
     watched: () => ({ root: scroller }),
-    keeps: () => true,
+    keeps: options?.keeps ?? (() => true),
     scroller: () => scroller,
   };
   const store: AnnotationOverlayStore<OverlayAnnotation, OverlayCandidate> = {
-    draft: { annotations: [annotation], editing: { id: "a1", mode: "create" } },
+    draft: { annotations, editing: { id: "a1", mode: options?.mode ?? "create" } },
     add: () => {},
-    setComment: () => {},
-    remove: () => {},
-    open: () => {},
-    focus: () => {},
+    setComment: (id, comment) => {
+      calls.setComment.push({ id, comment });
+    },
+    remove: (id) => {
+      calls.remove.push(id);
+    },
+    open: (next) => {
+      calls.open.push(next);
+    },
+    focus: () => {
+      calls.focus++;
+    },
+    closed: () => {
+      calls.closed++;
+    },
   };
 
   root = createRoot(doc.getElementById("host")!);
   return {
+    scroller,
+    calls,
     render: async () => {
       await act(async () => {
         root!.render(<AnnotationOverlay doc={doc} enabled surface={surface} store={store} labels={LABELS} />);
@@ -311,12 +349,18 @@ test("scroll-only thumb CSS hides the thumb at rest and reveals it only while sc
   expect(SCROLL_ONLY_THUMB_CSS).toContain(`[${SCROLL_ONLY_THUMB_ATTRIBUTE}]::-webkit-scrollbar-thumb:active`);
 
   const annotationsCss = readFileSync(join(import.meta.dir, "annotations.css"), "utf8");
-  const multilineBlock = annotationsCss.match(/\.cv-annotation-editor__field\[data-multiline\]\s*\{([^}]*)\}/);
-  expect(multilineBlock).not.toBeNull();
-  expect(multilineBlock![1]).not.toContain("overflow-y: auto");
+  const fieldBlock = annotationsCss.match(/\.cv-annotation-editor__field\s*\{([^}]*)\}/);
+  expect(fieldBlock).not.toBeNull();
+  expect(fieldBlock![1]).toContain("white-space: pre-wrap");
+  expect(fieldBlock![1]).toContain("overflow-wrap: break-word");
+  expect(fieldBlock![1]).toContain("overflow: hidden");
+  expect(fieldBlock![1]).not.toContain("overflow-y: auto");
+  expect(fieldBlock![1]).not.toContain("inset:");
   const overflowingBlock = annotationsCss.match(/\.cv-annotation-editor__field\[data-overflowing\]\s*\{([^}]*)\}/);
   expect(overflowingBlock).not.toBeNull();
   expect(overflowingBlock![1]).toContain("overflow-y: auto");
+  expect(annotationsCss).toContain("overflow: clip;");
+  expect(annotationsCss).toContain("translate: 0 -100%;");
 });
 
 test("annotation editor shares the composer & Session Info floating surface tokens across all themes", async () => {
@@ -363,4 +407,218 @@ test("annotation editor shares the composer & Session Info floating surface toke
   expect(editorThemeCss).toContain(
     "--ui-surface-stroke: var(--acpmux-composer-edge, var(--composer-material-edge, var(--surface-popover-stroke)));",
   );
+});
+
+test("above-placed editor stays bottom-anchored with constant top and clears transient scrollTop/scrollLeft on Shift+Enter, soft-wrap, and deletion", async () => {
+  const doc = installDom();
+  const linesHeight = (value: string) => {
+    const hard = value.split("\n");
+    const wrapped = hard.reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 22)), 0);
+    return Math.max(1, wrapped) * 24;
+  };
+  const { render } = mountEditor(doc, "", linesHeight, { selectionY: 200 });
+  await render();
+
+  const editor = doc.querySelector<HTMLElement>(".cv-annotation-editor")!;
+  const field = doc.querySelector<HTMLTextAreaElement>(".cv-annotation-editor__field")!;
+  expect(editor.dataset.anchor).toBe("bottom");
+  const initialTop = editor.style.top;
+  expect(editor.style.height).toBe("44px");
+  expect(field.style.height).toBe("24px");
+
+  const setInput = async (next: string, preScrollTop = 0, preScrollLeft = 0) => {
+    const setter = Object.getOwnPropertyDescriptor(doc.defaultView!.HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      field.scrollTop = preScrollTop;
+      field.scrollLeft = preScrollLeft;
+      setter.call(field, next);
+      field.dispatchEvent(new doc.defaultView!.Event("input", { bubbles: true }));
+    });
+  };
+
+  // Shift+Enter multiline growth keeps bottom edge stationary and clears pre-resize scrollTop.
+  await setInput("hello\nworld", 24, 0);
+  expect(editor.hasAttribute("data-resize-ready")).toBe(true);
+  expect(editor.dataset.anchor).toBe("bottom");
+  expect(editor.style.top).toBe(initialTop);
+  expect(editor.style.height).toBe("68px");
+  expect(field.style.height).toBe("48px");
+  expect(field.scrollTop).toBe(0);
+  expect(field.scrollLeft).toBe(0);
+
+  // Soft-wrapped continuous text clears horizontal scrollLeft and grows cleanly without jolting top.
+  await setInput("abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklm", 24, 18);
+  expect(editor.dataset.anchor).toBe("bottom");
+  expect(editor.style.top).toBe(initialTop);
+  expect(editor.style.height).toBe("92px");
+  expect(field.style.height).toBe("72px");
+  expect(field.scrollTop).toBe(0);
+  expect(field.scrollLeft).toBe(0);
+
+  // Past the 4-line cap, user scrollTop is preserved; shrinking back within 4 lines resets scrollTop to 0.
+  await setInput("1\n2\n3\n4\n5", 24, 0);
+  expect(editor.style.height).toBe("116px");
+  expect(field.style.height).toBe("96px");
+  expect(field.scrollTop).toBe(24);
+
+  await setInput("back to one line", 24, 10);
+  expect(editor.style.top).toBe(initialTop);
+  expect(editor.style.height).toBe("44px");
+  expect(field.style.height).toBe("24px");
+  expect(field.scrollTop).toBe(0);
+  expect(field.scrollLeft).toBe(0);
+});
+
+test("below-placed editor stays top-anchored when unclamped and glides without flipping anchor when hitting bottom clip", async () => {
+  const doc = installDom();
+  const linesHeight = (value: string) => Math.max(1, value.split("\n").length) * 24;
+  // Near top of clip so editor is placed below selection, with tight bottom clip to test clamping on growth.
+  const { render } = mountEditor(doc, "", linesHeight, { selectionY: 20, clip: { top: 0, bottom: 112 } });
+  await render();
+
+  const editor = doc.querySelector<HTMLElement>(".cv-annotation-editor")!;
+  const field = doc.querySelector<HTMLTextAreaElement>(".cv-annotation-editor__field")!;
+  expect(editor.dataset.anchor).toBe("top");
+  expect(editor.style.top).toBe("48px");
+  expect(editor.style.height).toBe("44px");
+
+  const setter = Object.getOwnPropertyDescriptor(doc.defaultView!.HTMLTextAreaElement.prototype, "value")!.set!;
+  await act(async () => {
+    setter.call(field, "line 1\nline 2");
+    field.dispatchEvent(new doc.defaultView!.Event("input", { bubbles: true }));
+  });
+
+  // Anchor stays "top" (never teleports translate: 0 -100%), while data-nudge-transition glides top + height together.
+  expect(editor.dataset.anchor).toBe("top");
+  expect(editor.hasAttribute("data-nudge-transition")).toBe(true);
+  expect(editor.style.height).toBe("68px");
+  expect(editor.style.top).toBe("36px");
+});
+
+test("clicking outside dismisses empty create popover and removes empty annotation", async () => {
+  const doc = installDom();
+  const { calls, render } = mountEditor(doc, "", undefined, { keeps: () => false });
+  await render();
+  const bg = doc.createElement("div");
+  doc.body.appendChild(bg);
+  await act(async () => {
+    bg.dispatchEvent(new doc.defaultView!.MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+  });
+  expect(calls.remove).toEqual(["a1"]);
+  expect(doc.querySelector(".cv-annotation-editor")?.hasAttribute("data-shake")).toBe(false);
+});
+
+test("clicking outside dismisses drafted create popover without shaking or swallowing the click", async () => {
+  const doc = installDom();
+  const { calls, render } = mountEditor(doc, "", undefined, { keeps: () => false });
+  await render();
+  const field = doc.querySelector<HTMLTextAreaElement>(".cv-annotation-editor__field")!;
+  const setter = Object.getOwnPropertyDescriptor(doc.defaultView!.HTMLTextAreaElement.prototype, "value")!.set!;
+  await act(async () => {
+    setter.call(field, "fff\n");
+    field.dispatchEvent(new doc.defaultView!.Event("input", { bubbles: true }));
+  });
+
+  const bg = doc.createElement("button");
+  let bgClicked = false;
+  bg.addEventListener("click", () => {
+    bgClicked = true;
+  });
+  doc.body.appendChild(bg);
+
+  await act(async () => {
+    bg.dispatchEvent(new doc.defaultView!.MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    bg.click();
+  });
+  expect(calls.setComment).toEqual([{ id: "a1", comment: "fff\n" }]);
+  expect(calls.open).toEqual([undefined]);
+  expect(bgClicked).toBe(true);
+  expect(doc.querySelector(".cv-annotation-editor")?.hasAttribute("data-shake")).toBe(false);
+});
+
+test("clicking Annotation chip × works immediately while drafted popover is open", async () => {
+  const doc = installDom();
+  const { calls, render } = mountEditor(doc, "", undefined, { keeps: () => true });
+  await render();
+  const field = doc.querySelector<HTMLTextAreaElement>(".cv-annotation-editor__field")!;
+  const setter = Object.getOwnPropertyDescriptor(doc.defaultView!.HTMLTextAreaElement.prototype, "value")!.set!;
+  await act(async () => {
+    setter.call(field, "fff\n");
+    field.dispatchEvent(new doc.defaultView!.Event("input", { bubbles: true }));
+  });
+
+  const chip = doc.createElement("div");
+  chip.className = "cv-annotation-chip";
+  const removeBtn = doc.createElement("button");
+  removeBtn.className = "cv-annotation-chip__remove";
+  let removedAll = false;
+  removeBtn.addEventListener("click", () => {
+    removedAll = true;
+  });
+  chip.appendChild(removeBtn);
+  doc.body.appendChild(chip);
+
+  await act(async () => {
+    removeBtn.dispatchEvent(new doc.defaultView!.MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    removeBtn.click();
+  });
+  expect(removedAll).toBe(true);
+  expect(calls.open).toEqual([undefined]);
+  expect(calls.setComment).toEqual([]);
+});
+
+test("clicking preview card 🗑️ works immediately while drafted popover is open", async () => {
+  const doc = installDom();
+  const { calls, render } = mountEditor(doc, "", undefined, { keeps: () => false });
+  await render();
+  const field = doc.querySelector<HTMLTextAreaElement>(".cv-annotation-editor__field")!;
+  const setter = Object.getOwnPropertyDescriptor(doc.defaultView!.HTMLTextAreaElement.prototype, "value")!.set!;
+  await act(async () => {
+    setter.call(field, "fff\n");
+    field.dispatchEvent(new doc.defaultView!.Event("input", { bubbles: true }));
+  });
+
+  const list = doc.createElement("div");
+  list.className = "cv-annotation-list";
+  const trashBtn = doc.createElement("button");
+  trashBtn.className = "cv-annotation-list__action";
+  trashBtn.dataset.action = "delete";
+  trashBtn.dataset.annotationId = "a1";
+  let deletedOne = false;
+  trashBtn.addEventListener("click", () => {
+    deletedOne = true;
+  });
+  list.appendChild(trashBtn);
+  doc.body.appendChild(list);
+
+  await act(async () => {
+    trashBtn.dispatchEvent(new doc.defaultView!.MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    trashBtn.click();
+  });
+  expect(deletedOne).toBe(true);
+  expect(calls.open).toEqual([undefined]);
+  expect(calls.setComment).toEqual([]);
+});
+
+test("Escape cancels and removes annotation in create mode", async () => {
+  const doc = installDom();
+  const { calls, render } = mountEditor(doc, "draft", undefined, { mode: "create" });
+  await render();
+  await act(async () => {
+    doc.dispatchEvent(new doc.defaultView!.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(calls.remove).toEqual(["a1"]);
+  expect(calls.closed).toBe(1);
+});
+
+test("Escape closes cleanly without deleting in edit mode", async () => {
+  const doc = installDom();
+  const { calls, render } = mountEditor(doc, "saved", undefined, { mode: "edit" });
+  await render();
+  await act(async () => {
+    doc.dispatchEvent(new doc.defaultView!.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(calls.remove).toEqual([]);
+  expect(calls.open).toEqual([undefined]);
+  expect(calls.closed).toBe(1);
 });
