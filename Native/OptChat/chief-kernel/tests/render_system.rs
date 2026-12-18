@@ -307,6 +307,7 @@ fn every_local_chief_knows_how_to_send_agents_and_drive_workspaces() {
             "Never edit the Ghostty config or cmux.json by hand",
             "- Questions about you and cmux: a first hello",
             "⌘I shows or hides this chat",
+            "`cmux tab <tab_…> close`",
             "- Verify: say a thing is sent, done or fixed only after you saw it",
             "diagnosis is a claim: check it against real data",
             "One agent per task",
