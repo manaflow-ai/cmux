@@ -1726,7 +1726,8 @@ function Columns({
         apiKey: choice.kind === "direct-api-key",
       };
     }
-    const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : (ownerFallbackName ?? t("picker.harnessLogin")));
+    const defaultBuiltin =
+      email || signIn || (hasOtherRoutes && owner ? owner.name : (ownerFallbackName ?? t("picker.harnessLogin")));
     const name = custom || defaultBuiltin;
     const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
     const signInDiffers = !!signIn && name.trim().toLowerCase() !== signIn.trim().toLowerCase();
@@ -1779,7 +1780,10 @@ function Columns({
         ? activeGroupInfo.name
         : showAccountsForOwner && activeAccount
           ? (fallbackActiveLabel ?? activeAccount.name)
-          : (customBuiltinLabel ?? builtinEmail ?? signIn ?? (hasOtherRoutes && owner ? owner.name : (ownerFallbackName ?? login)));
+          : (customBuiltinLabel ??
+            builtinEmail ??
+            signIn ??
+            (hasOtherRoutes && owner ? owner.name : (ownerFallbackName ?? login)));
   const activeKind = activeGroupInfo
     ? activeGroupInfo.kind
     : showAccountsForOwner && activeAccount

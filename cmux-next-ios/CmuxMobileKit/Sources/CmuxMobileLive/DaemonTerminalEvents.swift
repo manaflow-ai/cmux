@@ -18,8 +18,12 @@ enum DaemonTerminalInbound: Sendable, Equatable {
     /// and re-entering it (that off/on flicker resized the PTY back and forth,
     /// design/terminal R2-1).
     case resetMirror(alternate: Bool)
-    /// The daemon ended the surface.
-    case detached(reason: String?)
+    /// The daemon detached this view (`detached`): `reason` is the wire value
+    /// (cmux-terminal-sizing `detach_reason`: `network`, `disconnected-by`,
+    /// `host-shutdown`, `superseded`; none when the surface's stream ended), and
+    /// `by` names who disconnected it (`by.device_name`, else `by.display_name`).
+    /// What the phone does with it: ``DaemonTerminalDetach``.
+    case detached(reason: String?, by: String? = nil)
     /// A `resized` at the grid the mirror already holds: kept, not replayed.
     case sameGridResize(columns: Int, rows: Int)
     /// The terminal's shared size state changed (`size-state`, shared-sizing-v1).
@@ -140,7 +144,10 @@ struct DaemonTerminalEventParser: Sendable {
                   let frame = lean.decode(bytes) else { return fallBack("an unreadable agent-cli-lean") }
             accept(frame, into: &out)
         case "detached":
-            out.append(.detached(reason: object["reason"] as? String))
+            let by = object["by"] as? [String: Any]
+            let name = [by?["device_name"], by?["display_name"]]
+                .compactMap { ($0 as? String).flatMap { $0.isEmpty ? nil : $0 } }.first
+            out.append(.detached(reason: object["reason"] as? String, by: name))
         case "overflow":
             out.append(.streamFellBehind)
         case "size-state":
