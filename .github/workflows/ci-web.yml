@@ -2656,6 +2656,46 @@ jobs:
     # One job joins every head shard after the parallel head and early-base work.
     name: react-apps-base-check
     steps:
+      # Each head shard's artifact in a folder of its own name (no merge-multiple: every shard has the same file names).
+      - name: Download head webview results
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: react-apps-head-results-shard*
+          path: ${{ runner.temp }}/head-shards
+
+      # A hint for materialization only. The join below still checks the exact
+      # matrix and the parent still decides replay. A lone artifact can unpack
+      # directly into head-shards. Avoid a second fetch on a known red.
+      - name: Plan the replay checkout
+        id: plan
+        run: |
+          python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["RUNNER_TEMP"]) / "head-shards"
+          name = "webviews-head-results.json"
+          maps = list(root.glob("react-apps-head-results-shard*/" + name))
+          if (root / name).is_file():
+              maps.append(root / name)
+          for path in maps:
+              try:
+                  results = json.loads(path.read_bytes())
+              except (OSError, ValueError, RecursionError):
+                  break
+              if not isinstance(results, dict) or any(v is not True for v in results.values()):
+                  break
+          else:
+              if maps:
+                  print("paths<<END")
+                  print("/.github/actions/")
+                  print("/.node-version")
+                  print("/scripts/ci/")
+                  print("/webviews/package.json")
+                  print("END")
+          PY
+
       # The base is the merge commit's first parent, the commit the head shards
       # were merged onto (their prScope diff is HEAD^1 too). pull_request.base.sha
       # lags it once the base moves: #27045's replay ran on a base 12 commits
@@ -2666,23 +2706,10 @@ jobs:
         timeout-minutes: 20
         with:
           fetch-depth: 2
-          # Green heads only join results and compare in webviews/. Keep both
-          # commits and fetch the rest of the base only for a possible replay.
-          filter: blob:none
+          filter: ${{ steps.plan.outputs.paths && 'blob:none' || '' }}
           sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /.github/actions/
-            /.node-version
-            /scripts/ci/
-            /webviews/package.json
+          sparse-checkout: ${{ steps.plan.outputs.paths }}
           persist-credentials: false
-
-      # Each head shard's artifact in a folder of its own name (no merge-multiple: every shard has the same file names).
-      - name: Download head webview results
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
-        with:
-          pattern: react-apps-head-results-shard*
-          path: ${{ runner.temp }}/head-shards
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
@@ -2694,15 +2721,6 @@ jobs:
           # react-apps-check-shard's matrix: the shards this pull request ran (tests/test_webviews_test_history.py).
           HEAD_SHARDS: ${{ needs.web-subarea-scope.outputs.react_shards }}
         run: python3 scripts/ci/webviews_test_history.py heads "$RUNNER_TEMP/head-shards" --matrix "$HEAD_SHARDS" --out "$RUNNER_TEMP/head-results"
-
-      # Every early shard's verdicts (react-apps-base-early): any shard's head reds may be any early shard's files.
-      - name: Download the early base results
-        continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
-        with:
-          pattern: react-apps-base-early-shard*
-          merge-multiple: true
-          path: ${{ runner.temp }}/base-early
 
       - name: Download the head bundles from R2
         if: ${{ needs.react-apps-head-bundles.outputs.web_bundle_transport == 'r2' }}
@@ -2763,6 +2781,16 @@ jobs:
           fi
           echo "head shard reds: $reds"
           echo "reds=$reds" >> "${GITHUB_OUTPUT:-/dev/null}"
+
+      # Every early shard's verdicts (react-apps-base-early): any shard's head reds may be any early shard's files.
+      - name: Download the early base results
+        if: ${{ steps.head.outputs.reds != '0' }}
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: react-apps-base-early-shard*
+          merge-multiple: true
+          path: ${{ runner.temp }}/base-early
 
       # The base's recent push verdicts (the webviews-test-history artifact its newest push
       # uploaded). A test whose verdict flipped by itself there passed this replay by chance
@@ -3154,7 +3182,9 @@ jobs:
       # two); the base replay passed every one. A change with more than 25 is not flaking.
       - name: Check out the head again
         if: ${{ steps.base.outputs.rerun == 'true' }}
-        run: git checkout -q --detach "$GITHUB_SHA"
+        run: |
+          git sparse-checkout disable
+          git checkout -q --detach "$GITHUB_SHA"
 
       - name: Use the head's bun
         if: ${{ steps.base.outputs.rerun == 'true' }}
