@@ -1,0 +1,245 @@
+#if os(iOS)
+import CmuxMobileDesign
+import SwiftUI
+
+extension JoystickDirection {
+    var heading: JoystickHeading {
+        switch self {
+        case .up: .up
+        case .down: .down
+        case .left: .left
+        case .right: .right
+        }
+    }
+}
+
+/// What a joystick look draws from: the engine's state, or a pinned pose for captures.
+struct JoystickPose: Equatable {
+    var touching = false
+    var gear = 0
+    var heading: JoystickHeading?
+    /// The thumb is drawn above the key row (`JoystickThumbOverlay`), so the face hides its own.
+    var thumbFloats = false
+}
+
+/// The marks inside the joystick's 28 pt glass circle, one look per `JoystickLook`. Ink is
+/// `.primary` like the key caps' labels, so the marks follow the row's light or dark glass; thumbs
+/// and caps are white with a hairline edge so they read on both.
+struct JoystickFace: View {
+    let look: JoystickLook
+    let pose: JoystickPose
+
+    private static let size = JoystickGeometry.circle
+    private var spring: Animation? { Animation.spring(response: 0.28, dampingFraction: 0.7).unlessReduceMotion }
+
+    var body: some View {
+        ZStack {
+            switch look {
+            case .dot: dotFace
+            case .chevrons: chevronsFace
+            case .dial: dialFace
+            case .knurl: knurlFace
+            case .dpad: dpadFace
+            case .stick: stickFace
+            case .bloom: bloomFace
+            }
+        }
+        .frame(width: Self.size, height: Self.size)
+        // Today's dot hides at once when its thumb lifts off, as it always has.
+        .animation(look == .dot ? nil : spring, value: pose)
+    }
+
+    // MARK: Looks
+
+    private var dotFace: some View {
+        JoystickThumb(diameter: 12, edge: false)
+            .opacity(pose.thumbFloats ? 0 : 1)
+    }
+
+    private var chevronsFace: some View {
+        ZStack {
+            ForEach(JoystickHeading.allCases, id: \.self) { heading in
+                let lit = JoystickLook.emphasis(angle: heading.angle, direction: pose.heading)
+                Chevron()
+                    .stroke(Color.primary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                    .frame(width: 3.2, height: 5.8)
+                    .opacity(pose.heading == nil ? (pose.touching ? 0.85 : 0.6) : 0.22 + 0.78 * lit)
+                    .placed(angle: heading.angle, radius: 10 + lit * 1.2)
+            }
+            JoystickThumb(diameter: 9).opacity(pose.thumbFloats ? 0 : 1)
+        }
+    }
+
+    private var dialFace: some View {
+        let ticks = 12
+        let reach = [0.0, 0.99, 0.66, 0.33][min(pose.gear, 3)]
+        return ZStack {
+            // visible-only: 12 fixed tick marks on a 28 pt dial, not a list.
+            ForEach(0..<ticks, id: \.self) { index in
+                let angle = Double(index) / Double(ticks) * 2 * .pi
+                let cardinal = index % 3 == 0
+                let lit = pose.gear > 0 && JoystickLook.emphasis(angle: angle, direction: pose.heading) >= reach
+                Capsule()
+                    .fill(Color.primary)
+                    .frame(width: cardinal ? 3.2 : 2.2, height: cardinal ? 1.3 : 1)
+                    .opacity(lit ? 1 : (cardinal ? 0.5 : 0.28))
+                    .placed(angle: angle, radius: 12.3)
+            }
+            ZStack {
+                JoystickThumb(diameter: 17)
+                Capsule()
+                    .fill(Color.black.opacity(0.55))
+                    .frame(width: 1.6, height: 5)
+                    .offset(y: -4.6)
+            }
+            .rotationEffect(.radians(Self.notchTurn(pose.heading)))
+            .scaleEffect(pose.touching && pose.gear == 0 ? 0.92 : 1)
+        }
+    }
+
+    private var knurlFace: some View {
+        let ridges = 24
+        return ZStack {
+            // visible-only: 24 fixed ridges on a 28 pt ring, not a list.
+            ForEach(0..<ridges, id: \.self) { index in
+                let angle = Double(index) / Double(ridges) * 2 * .pi
+                let lit = JoystickLook.emphasis(angle: angle, direction: pose.heading)
+                Capsule()
+                    .fill(Color.primary)
+                    .frame(width: 3.4, height: 1)
+                    .opacity((pose.touching ? 0.45 : 0.32) + 0.6 * lit)
+                    .placed(angle: angle, radius: 11.4)
+            }
+            JoystickThumb(diameter: 9).opacity(pose.thumbFloats ? 0 : 1)
+        }
+    }
+
+    private var dpadFace: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 2, style: .continuous).fill(Color.primary.opacity(0.16)).frame(width: 7, height: 21)
+            RoundedRectangle(cornerRadius: 2, style: .continuous).fill(Color.primary.opacity(0.16)).frame(width: 21, height: 7)
+            if let heading = pose.heading {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(Color.primary.opacity(0.28))
+                    .frame(width: 10.5, height: 7)
+                    .placed(angle: heading.angle, radius: 5.25)
+            }
+            ForEach(JoystickHeading.allCases, id: \.self) { heading in
+                let lit = JoystickLook.emphasis(angle: heading.angle, direction: pose.heading)
+                Arrowhead()
+                    .fill(Color.primary)
+                    .frame(width: 2.8, height: 4)
+                    .opacity(pose.heading == nil ? 0.7 : 0.35 + 0.65 * lit)
+                    .placed(angle: heading.angle, radius: 7.6)
+            }
+            JoystickThumb(diameter: 5, edge: false).opacity(pose.thumbFloats ? 0 : 1)
+        }
+    }
+
+    private var stickFace: some View {
+        ZStack {
+            // The well the stick sits in.
+            Circle()
+                .fill(Color.primary.opacity(pose.touching ? 0.2 : 0.13))
+                .frame(width: 23, height: 23)
+            StickCap()
+                .scaleEffect(pose.touching ? 0.94 : 1)
+                .opacity(pose.thumbFloats ? 0 : 1)
+        }
+    }
+
+    private var bloomFace: some View {
+        ZStack {
+            ForEach(JoystickHeading.allCases, id: \.self) { heading in
+                let lit = JoystickLook.emphasis(angle: heading.angle, direction: pose.heading)
+                ZStack {
+                    Circle()
+                        .fill(Color.primary)
+                        .frame(width: 2, height: 2)
+                        .opacity(pose.touching ? 0 : 0.5)
+                    Chevron()
+                        .stroke(Color.primary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                        .frame(width: 3.2, height: 5.8)
+                        .scaleEffect(pose.touching ? 1 : 0.2)
+                        .opacity(pose.touching ? (pose.heading == nil ? 0.9 : 0.3 + 0.7 * lit) : 0)
+                }
+                .placed(angle: heading.angle, radius: pose.touching ? 10.5 + lit : 11.6)
+            }
+            JoystickThumb(diameter: 12, edge: false).opacity(pose.thumbFloats ? 0 : 1)
+        }
+    }
+
+    /// The dial's notch, up at rest, turned to the drag.
+    static func notchTurn(_ heading: JoystickHeading?) -> Double {
+        guard let heading else { return 0 }
+        // Right a quarter turn, down a half, left a quarter back: never the long way round.
+        let turn = heading.angle + .pi / 2
+        return turn > .pi + 0.01 ? turn - 2 * .pi : turn
+    }
+}
+
+/// The white dot or cap that rides under the finger.
+struct JoystickThumb: View {
+    let diameter: CGFloat
+    /// A hairline edge so a white thumb reads on light glass.
+    var edge = true
+
+    var body: some View {
+        Circle()
+            .fill(Color.white.opacity(0.9))
+            .overlay(Circle().strokeBorder(Color.black.opacity(edge ? 0.16 : 0), lineWidth: 0.5))
+            .frame(width: diameter, height: diameter)
+    }
+}
+
+/// The thumbstick's domed, dished cap.
+struct StickCap: View {
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(RadialGradient(colors: [.white, Color(white: 0.8)], center: UnitPoint(x: 0.38, y: 0.32),
+                                     startRadius: 0, endRadius: 11))
+            Circle()
+                .strokeBorder(Color.black.opacity(0.18), lineWidth: 0.5)
+            // The dish a thumb rests in.
+            Circle()
+                .fill(LinearGradient(colors: [Color.black.opacity(0.12), .clear], startPoint: .top, endPoint: .bottom))
+                .overlay(Circle().strokeBorder(Color.black.opacity(0.1), lineWidth: 0.6))
+                .frame(width: 11, height: 11)
+        }
+        .frame(width: 18, height: 18)
+        .shadow(color: .black.opacity(0.3), radius: 1.5, y: 1)
+    }
+}
+
+/// A chevron pointing right in its rect.
+struct Chevron: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        return path
+    }
+}
+
+/// A filled arrowhead pointing right in its rect.
+struct Arrowhead: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private extension View {
+    /// Turns a mark drawn pointing right to `angle` and moves it `radius` out from the center.
+    func placed(angle: Double, radius: CGFloat) -> some View {
+        rotationEffect(.radians(angle))
+            .offset(x: cos(angle) * radius, y: sin(angle) * radius)
+    }
+}
+#endif
