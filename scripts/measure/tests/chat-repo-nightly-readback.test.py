@@ -17,6 +17,7 @@ class ChatRepoReadbackSetup(unittest.TestCase):
         self.assertIn('CMUX_NEXT_STATE_ROOT="$CMUX_SIDE_ROOT/state"', script)
         self.assertIn('mkdir -m 700 "$CMUX_NEXT_STATE_ROOT"', script)
         self.assertIn('--bundle-env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT"', script)
+        self.assertIn('launch "$name" --env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT"', script)
 
 
 if __name__ == "__main__":

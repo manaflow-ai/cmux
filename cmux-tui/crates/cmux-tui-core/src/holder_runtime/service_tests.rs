@@ -141,7 +141,8 @@ fn a_reattach_reads_the_listed_ring_as_replay_and_later_output_as_live() {
         let attach = next_frame(&stream, &mut reader, "ATTACH");
         assert_eq!((attach.kind, attach.chan), (Kind::Attach as u16, 1));
         // The ring, then output the shell wrote after the listing.
-        let replayed: Vec<u8> = Out::default().u64(0).0.into_iter().chain(ring.iter().copied()).collect();
+        let replayed: Vec<u8> =
+            Out::default().u64(0).0.into_iter().chain(ring.iter().copied()).collect();
         wire::send_all(fd, &wire::encode(Kind::Data, 1, &replayed), &[]).unwrap();
         let live: Vec<u8> = Out::default().u64(end).0.into_iter().chain(*b"\x1b[5n").collect();
         wire::send_all(fd, &wire::encode(Kind::Data, 1, &live), &[]).unwrap();
