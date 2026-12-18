@@ -251,6 +251,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var glide: BottomGlide?
     /// What the dock shows (key row, composer) and the soft keyboard's state.
     private var dock = TerminalDockVisibility()
+    /// The dock while the tab zoom has the page (`TerminalZoomDock`).
+    private var zoomDock = TerminalZoomDock()
+    /// The dock came back while the page was in no window: it fades in when the page is shown.
+    private var dockReturnsWhenShown = false
     /// The old grid's rows, kept on the composer until the Mac's replay at
     /// the page's new rows is in (`TerminalTUIGridHold`): the soft keyboard
     /// or a chrome change.
@@ -786,6 +790,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         bottomFade.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bottomFade)
         view.addSubview(bottomStack)
+        // Made while the tab zoom has the page: the dock comes in as a fade (`zoomDock(_:)`).
+        if zoomDock.away || dockReturnsWhenShown { bottomStack.alpha = 0 }
         #if DEBUG
         // UI tests read every page's dock as it is laid out (`-cmux-dock-probe`, TerminalTabDockUITests).
         TerminalDockProbe.register(self)
@@ -1127,6 +1133,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         registerEdgeEffectScrollView()
+        // The first still of a launch finds its image context made (`TerminalPresentedCopy.warm`).
+        TerminalPresentedCopy.warm()
+        if dockReturnsWhenShown { fadeDock() }
         #if DEBUG
         frameLog.start()
         TerminalDockProbe.install(in: view.window)
@@ -1248,6 +1257,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // The cover ends where the page's chrome begins, as the page's overlay did.
         coverBottom?.constant = -insets.bottom
         view.setNeedsLayout()
+    }
+
+    /// The tab grid's card shape (its height over its width): the card's text held over the page
+    /// shows the rows the card showed (`TerminalCardTextHold`).
+    func setCardAspect(_ aspect: CGFloat) {
+        if coverLayout.cardAspect != aspect { coverLayout.cardAspect = aspect }
     }
 
     /// Top of the content area (under the navigation bar or the status bar).
@@ -1553,6 +1568,35 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// A still of the page for the tab grid (the render server's copy of
     /// what is on screen, so the Metal surface is included). Cheap: no
     /// second Ghostty surface; taken when the grid opens or the page leaves.
+    /// The tab zoom took the page or gave it back (`TerminalZoomDock`): the dock fades out as
+    /// the page starts to shrink into its card, whose still has no dock, and in as it starts to
+    /// grow. A fade on the render server: no frame of the zoom waits for it. A page in no window
+    /// (its card's still zooms in its place, or it is kept unseen) loses its dock at once and
+    /// gets it back as a fade when it is shown (`viewIsAppearing`), not whole in the frame the
+    /// page takes its card's place.
+    func zoomDock(_ event: TerminalZoomDock.Event) {
+        if zoomDock.take(event) {
+            guard isViewLoaded, view.window != nil else {
+                dockReturnsWhenShown = !zoomDock.away
+                if isViewLoaded { bottomStack.alpha = 0 }
+                return
+            }
+            fadeDock()
+        } else if event == .takesInput, dockReturnsWhenShown, isViewLoaded, view.window != nil {
+            // A settled page has its dock, whatever became of its appearance.
+            fadeDock()
+        }
+    }
+
+    private func fadeDock() {
+        dockReturnsWhenShown = false
+        let alpha: CGFloat = zoomDock.away ? 0 : 1
+        UIView.animate(withDuration: TerminalZoomDock.fade(away: zoomDock.away), delay: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
+            self.bottomStack.alpha = alpha
+        }
+    }
+
     func snapshot(hidingCursor: Bool = false) -> UIImage? {
         capture(hidingCursor: hidingCursor)?.render()
     }
@@ -1585,6 +1629,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                                           surfaceClip: rows.isNull ? .zero : rows, surfaceFrame: .null, cursor: cursor,
                                           background: terminalBackground)
         guard !rows.isNull, !rows.isEmpty, surface.isDescendant(of: host) else { return capture }
+        // Where a page puts its rows with the keyboard down: a frame drawn without a page is
+        // composed the same way (`TerminalPreviewCapture`).
+        if !model.keyboardVisible {
+            TerminalPageGeometry.last = TerminalPageGeometry(bounds: view.bounds, rows: rows,
+                                                             surfaceMinX: surface.convert(surface.bounds, to: view).minX,
+                                                             surfaceWidth: surface.bounds.width)
+        }
         let clip = view.convert(rows, to: surface)
         if let copy = surface.presentedCopy(clip: clip) {
             // The surface drawn from the frame Ghostty presented: the render
@@ -1603,7 +1654,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         return capture
     }
 
-    private static let snapshotScale: CGFloat = 2
+    static let snapshotScale: CGFloat = 2
 
     // MARK: Files and links (embedded)
 
@@ -1701,6 +1752,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if coverLayout.topInset != chromeTop { coverLayout.topInset = chromeTop }
+        // The page's side insets as its grid card has them (leading and trailing).
+        let mirrored = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let sides = mirrored ? (embeddedInsets.right, embeddedInsets.left) : (embeddedInsets.left, embeddedInsets.right)
+        if coverLayout.leading != sides.0 { coverLayout.leading = sides.0 }
+        if coverLayout.trailing != sides.1 { coverLayout.trailing = sides.1 }
         keyboardDock.refresh()
         measured("layout-terminal") { layoutTerminal() }
         startSession()
@@ -1713,6 +1769,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private func startSession() {
         guard !started, surface.surface != nil, cell.height > 0, resizeSettle.pending == nil else { return }
         started = true
+        model.pageSessionStarts()
         model.session.start { [weak self] event in
             guard let self else { return }
             self.measured("session-event") { self.sessionEvent(event) }
@@ -3775,6 +3832,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     // perf-hot: 3ms ios-terminal-scroll (every presented frame: one per display frame while output streams)
     private func surfacePresented() {
         latencyMeter.framePresented()
+        // The card's text held over the page goes with the first frame of the Mac's rows.
+        model.framePresented()
         #if DEBUG
         if TerminalLatencyTrace.shared.isTraced(model.session) { TerminalLatencyTrace.hit(.present) }
         #endif

@@ -470,6 +470,12 @@ pub struct TurnStats {
     /// The first request's time to its `message_start`
     /// (`fold::Request::headers_ms`): the model route's share of `ttft_ms`.
     pub headers_ms: Option<u64>,
+    /// The model that answered the turn's last request, as the harness
+    /// reported it (Claude Code's `message.model`): what actually ran, which
+    /// can differ from the engine asked for (a harness default the catalog
+    /// guesses, an account's own default, a plan's fallback). None when the
+    /// harness did not say.
+    pub served_model: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1374,6 +1380,7 @@ pub fn run_with_drafts(
             start_ms,
             ttft_ms: requests.first().and_then(|r| r.ttft_ms),
             headers_ms: requests.first().and_then(|r| r.headers_ms),
+            served_model: requests.iter().rev().find_map(|r| r.model.clone()),
         },
     }
 }
