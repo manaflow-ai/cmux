@@ -1473,11 +1473,8 @@ impl Hub {
         // model switch (`detach_child`) that ended the turn is no connection error.
         let agent_error = result.as_ref().err().map(|e| e.message.clone());
         let detached = session.turn().is_none_or(|t| t.turn_id != turn_id);
-        // Its agent ended the turn and runs on with steers it read after: the next turn starts
-        // as this one ends (`carried_turn.rs`). Boxed: this future stays small.
-        let carried = self.next_carried(session, &turn_id, &result);
-        let mut result = self
-            .finish_turn(
+        let (mut result, carried) = self
+            .finish_prompt_turn(
                 session,
                 &child,
                 result,
@@ -1485,9 +1482,8 @@ impl Hub {
                 &turn_id,
                 turn_seq,
                 deferred_codex_busy,
-                Some(joined),
+                joined,
                 crate::prompt_provenance::is_trigger(run.provenance.as_ref()),
-                carried.as_deref(),
             )
             .await;
 
