@@ -28,6 +28,7 @@ const STEER_KINDS: &[&str] = &[
     "steer_returned",
     "queue_removed",
     "prompt_refused",
+    "turn_result",
 ];
 
 impl Hub {
@@ -60,10 +61,9 @@ impl Hub {
             let Ok(answer) = answer else { return };
             let answer = if codex { answer.and_then(super::steer_end::codex_steer_result) } else { answer };
             if let Some(prompt_id) = prompt_id
-                && session.cancels.load(std::sync::atomic::Ordering::SeqCst) == cancels
                 && matches!(&answer, Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
             {
-                hub.requeue_unread_steer(&session, &prompt_id);
+                hub.requeue_unread_steer(&session, &prompt_id, Some(cancels));
             }
             let _ = tx.send(answer);
         });
@@ -82,24 +82,40 @@ impl Hub {
     ) {
         let Some(prompt_id) = prompt_id.filter(|id| !id.is_empty()) else { return };
         if refused(logged, codex) {
-            self.requeue_unread_steer(session, prompt_id);
+            self.requeue_unread_steer(session, prompt_id, None);
         }
     }
 
     /// Puts steer `prompt_id` back at the head of the queue and runs it after the turn, when its
     /// `user_message` is the last record about it and it is a steer that runs as the next turn.
-    fn requeue_unread_steer(self: &Arc<Self>, session: &Arc<Session>, prompt_id: &str) {
+    fn requeue_unread_steer(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        prompt_id: &str,
+        cancels: Option<u64>,
+    ) {
         if session.read_meta(|m| m.status) == SessionStatus::Closed {
             return;
         }
         let mut steer: Option<EventRecord> = None;
+        let mut stopped = false;
         // Unindexed kinds: the whole log, off the runtime's workers (`qos::off_worker`).
         let scanned = crate::qos::off_worker(|| {
             self.scan_for_rebuild(session, STEER_KINDS, &mut |e: EventRecord| {
-                if e.dir == "mux"
+                if e.dir == "mux" && e.kind == "turn_result" {
+                    if let Some(active) = &steer
+                        && active.msg.get("turnId").is_some()
+                        && active.msg.get("turnId") == e.msg.get("turnId")
+                    {
+                        stopped |= e.msg.get("stopReason").and_then(Value::as_str)
+                            == Some("cancelled")
+                            || e.msg.get("status").and_then(Value::as_str) == Some("cancelled");
+                    }
+                } else if e.dir == "mux"
                     && e.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id)
                 {
                     // Queued, run, read, taken back, returned or refused since: settled.
+                    stopped = false;
                     steer = (e.kind == "user_message"
                         && e.msg.get("steer") == Some(&Value::Bool(true)))
                     .then_some(e);
@@ -108,17 +124,43 @@ impl Hub {
             })
         });
         let Some(steer) = steer.filter(|_| scanned.is_ok()) else { return };
-        if !runs_next(&steer.msg) {
+        let provenance = crate::prompt_provenance::recorded(&steer.msg);
+        let declared = steer.msg.get("fromAgent").and_then(Value::as_str);
+        let agent = steer.msg.get("sendNow") != Some(&Value::Bool(true))
+            && super::digest::agent_sender(provenance.as_ref(), declared).is_some();
+        stopped |= cancels.is_some_and(|before| {
+            before != session.cancels.load(std::sync::atomic::Ordering::SeqCst)
+        });
+        if !runs_next(&steer.msg) || (stopped && !agent) {
+            self.append(
+                session,
+                "mux",
+                "steer_withdrawn",
+                json!({"promptId":prompt_id, "turnId":steer.msg.get("turnId")}),
+            );
             return;
         }
         let turn_id = uuid::Uuid::now_v7().to_string();
-        let Some(queued) = self.queued_copy_of(session, &steer, &turn_id) else {
+        let Some(mut queued) = self.queued_copy_of(session, &steer, &turn_id) else {
             tracing::warn!(session = %session.id, prompt = %prompt_id, "an unread steer cannot be rebuilt; a resend runs it");
             return;
         };
+        if let Some(name) = declared.filter(|_| agent) {
+            crate::no_panic::JsonExt::set(&mut queued, "fromAgent", json!(name));
+        }
         let (_, stored) = self.append_logged(session, "mux", "queued", queued, None);
         if !stored {
             return;
+        }
+        if agent && session.stop_hold.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+            self.append(
+                session,
+                "mux",
+                "queue_paused",
+                json!({
+                    "stoppedTurnId":steer.msg.get("turnId"), "held":[prompt_id], "reason":"stop"
+                }),
+            );
         }
         self.restore_queue_only(session, Some(prompt_id));
         let _ = self.move_queued(session, prompt_id, 0, None);

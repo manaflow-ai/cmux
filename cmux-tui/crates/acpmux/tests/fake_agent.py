@@ -618,6 +618,7 @@ def update(sid, upd):
 
 # FAKE_CODEX_STEER: the running turn's prompt ids per session.
 codex_turns = {}
+held_steering = {}
 
 
 def codex_prompt(rid, params):
@@ -632,7 +633,7 @@ def codex_prompt(rid, params):
             return
         codex_turns[sid] = [rid]
     update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "turn: " + text}})
-    if text == "ordinary follow-up":
+    if text in ("ordinary follow-up", "reject after stop"):
         with lock:
             codex_turns.pop(sid)
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
@@ -3372,6 +3373,10 @@ def main():
             if meta.get("steering") != {"idleBehavior": "promptRequired"} or not meta.get("promptId") or not meta.get("steer"):
                 send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "unsafe idle fallback"}})
             else:
+                if prompt_text(params) == "reject after stop":
+                    held_steering[params["sessionId"]] = rid
+                    update(params["sessionId"], {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "waiting for stop"}})
+                    continue
                 if prompt_text(params) == "ordinary follow-up":
                     with lock:
                         original = codex_turns.pop(params["sessionId"])[0]
@@ -3386,6 +3391,9 @@ def main():
                 with open(path, "a") as f:
                     f.write(json.dumps(params) + "\n")
         elif m == "session/cancel":
+            held = held_steering.pop(params.get("sessionId"), None)
+            if held is not None:
+                send({"jsonrpc": "2.0", "id": held, "result": {"outcome": "promptRequired"}})
             cancelled.add(params.get("sessionId"))
         elif m == "_acpmux/steer_withdraw" and os.environ.get("FAKE_CLAUDE_STEER") == "1":
             # A steer still unread is dropped; one read already (or none) stays.

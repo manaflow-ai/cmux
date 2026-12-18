@@ -838,12 +838,17 @@ impl Acpmux {
                 }
                 // Claude Code: `steered` at its echo; codex-acp: its own answer.
                 Ok(Ok(_)) => Ok(()),
-                Ok(Err(RpcError::Remote { kind, message, .. }))
-                    if !matches!(
-                        kind.as_deref(),
-                        Some(DAEMON_RESTARTING | "steer.receipt_unknown")
-                    ) && !message.contains("agent process closed")
-                        && !message.contains("agent response channel dropped") =>
+                // Only an admission refusal proves non-delivery. A daemon
+                // error can be synthesised after the agent already ran the
+                // request (a lost journal write or an oversized answer).
+                Ok(Err(RpcError::Remote {
+                    code: Some(INVALID_PARAMS),
+                    kind,
+                    message,
+                })) if !matches!(
+                    kind.as_deref(),
+                    Some(DAEMON_RESTARTING | "steer.receipt_unknown")
+                ) =>
                 {
                     Err(format!("steer: {message}"))
                 }

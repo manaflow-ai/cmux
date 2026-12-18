@@ -635,6 +635,12 @@ impl Hub {
         if opts.steer_only {
             crate::no_panic::JsonExt::set(&mut msg, "steerOnly", json!(true));
         }
+        if let Some(sender) = opts.agent.as_ref() {
+            crate::no_panic::JsonExt::set(&mut msg, "fromAgent", json!(sender));
+        }
+        if opts.send_now {
+            crate::no_panic::JsonExt::set(&mut msg, "sendNow", json!(true));
+        }
         let msg = crate::prompt_provenance::marked(msg, opts.provenance.as_ref());
         self.append_prompt(session, msg, &blocks, opts.display_parts.as_ref());
         let mut accepted = json!({"sessionId": session.id, "promptId": prompt_id, "turnId": turn_id, "queued": false, "state": "steered", "steer": true});
@@ -930,9 +936,7 @@ impl Hub {
                 self.inbox_notice_unwritten(session, &prompt_id);
             }
             Err(stopped_steer_refused())
-        } else if (stop_held.load(std::sync::atomic::Ordering::SeqCst)
-            || (!from_agent
-                && session.cancels.load(std::sync::atomic::Ordering::SeqCst) != cancels))
+        } else if stop_held.load(std::sync::atomic::Ordering::SeqCst)
             && matches!(&answer, Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
         {
             Err(stopped_steer_refused())
@@ -941,6 +945,19 @@ impl Hub {
         };
         let mut r = match answer {
             Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN) => {
+                // A refusal can arrive after Stop. Re-entering run_prompt
+                // would sample the new epoch and start the stopped input.
+                if !from_agent
+                    && session.cancels.load(std::sync::atomic::Ordering::SeqCst) != cancels
+                {
+                    self.append(
+                        session,
+                        "mux",
+                        "steer_withdrawn",
+                        json!({"promptId":prompt_id, "turnId":turn_id}),
+                    );
+                    return Err(super::turns::stopped_before_prompt());
+                }
                 let Some(blocks) = fallback else {
                     // Logged above, it never went: the log says so (the turn cap's notice or an
                     // inbox notice whose turn ended or that a waiting prompt held, a steer-only

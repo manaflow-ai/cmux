@@ -739,11 +739,8 @@ impl WorkFold {
                 }
             }
             ("mux", "turn_result") => {
-                if e.msg.get("stopReason").and_then(Value::as_str) == Some("cancelled")
-                    || e.msg.get("status").and_then(Value::as_str) == Some("cancelled")
-                {
-                    work.late_codex.retain(|id, _| !work.codex_steers.contains(id));
-                }
+                // An unread delegated message survives Stop. The fallback
+                // checks its author and the matching turn's cancellation.
                 work.carry_next = e.msg.get("carriedTo").filter(|c| !c.is_null()).map(|c| {
                     let from = work.turn.as_ref().map(|t| t.1.clone());
                     let from = from

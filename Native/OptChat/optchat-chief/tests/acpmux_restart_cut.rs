@@ -32,6 +32,15 @@ fn serve(listener: UnixListener) {
                         "session/prompt" if req["params"]["prompt"][0]["text"] == "disconnect" => {
                             return;
                         }
+                        "session/prompt" if req["params"]["prompt"][0]["text"] == "large" => {
+                            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32603,"message":"agent answer was over the size limit"}})
+                        }
+                        "session/prompt" if req["params"]["prompt"][0]["text"] == "journal" => {
+                            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32603,"message":"reply could not be logged","data":{"errorKind":"disk.full"}}})
+                        }
+                        "session/prompt" if req["params"]["prompt"][0]["text"] == "no-turn" => {
+                            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"steer: no turn is running"}})
+                        }
                         "session/prompt" if req["params"]["prompt"][0]["text"] == "refuse" => {
                             json!({
                                 "jsonrpc": "2.0", "id": id,
@@ -126,7 +135,14 @@ fn any_other_error_still_ends_the_turn_as_failed() {
 
 #[test]
 fn a_steer_lost_after_the_socket_write_is_not_proof_of_refusal() {
-    for (text, unknown) in [("disconnect", true), ("upgrade", true), ("refuse", false)] {
+    for (text, unknown) in [
+        ("disconnect", true),
+        ("upgrade", true),
+        ("large", true),
+        ("journal", true),
+        ("no-turn", false),
+        ("refuse", true),
+    ] {
         let (_dir, acpmux) = linked();
         let reason = acpmux
             .steer("s-1", vec![json!({"type":"text","text":text})], "p-1")
