@@ -64,7 +64,9 @@ public struct CloudClassicActions {
                 if status == 403, code?.hasSuffix("plan.required") == true || code?.hasSuffix("plan_required") == true {
                     return .init(code: "cloud.plan.required", message: CloudClassicStrings.needsPaidPlan)
                 }
-                if code == CloudClassicStrings.daemonIncompatibleCode { return .init(code: code!, message: CloudClassicStrings.olderCmux) }
+                if let code, code == CloudClassicStrings.daemonIncompatibleCode {
+                    return .init(code: code, message: CloudClassicStrings.olderCmux)
+                }
                 return .init(code: code ?? "cloud.classic.failed", message: message ?? api.localizedDescription)
             default: break
             }
