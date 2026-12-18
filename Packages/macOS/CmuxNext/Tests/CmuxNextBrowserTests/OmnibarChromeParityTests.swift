@@ -275,7 +275,7 @@ struct OmnibarChromeParityTests {
         let searchURL = try #require(URL(string: "https://www.google.com/search?q=r"))
 
         let reddit = BrowserSuggestion(kind: .history, title: "reddit: the front page of the internet", detail: "", url: redditURL, score: 3)
-        let search = BrowserSuggestion(kind: .search, title: "r", detail: "Google Search", url: searchURL, score: 2, isWhatYouTyped: true)
+        let search = BrowserSuggestion(kind: .search, title: "r", detail: "Google Search", url: searchURL, score: 2)
         let chatgpt = BrowserSuggestion(kind: .history, title: "ChatGPT", detail: "", url: chatgptURL, score: 1)
         let unknown = BrowserSuggestion(kind: .navigate, title: "unknown.example", detail: "", url: unknownURL, score: 0)
 
