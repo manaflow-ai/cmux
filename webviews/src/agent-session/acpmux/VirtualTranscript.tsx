@@ -2252,8 +2252,18 @@ function TranscriptView({
       // frames. Waiting on this exact animation also coalesces a retarget: a later growth advances
       // the token, so a cancelled/finished earlier animation cannot render stale room state.
       const animation = detail.animation;
+      const afterMotion = () => {
+        if (token !== fallbackToken) return;
+        // `finished` settles before the animation's final paint in WebKit. Cross one more frame
+        // and a task so the landed field is visible before the room's React render can run.
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => setTimeout(renderFallback, 0));
+        } else {
+          setTimeout(renderFallback, 0);
+        }
+      };
       if (animation.playState === "running" || animation.playState === "pending") {
-        void animation.finished.then(renderFallback, renderFallback);
+        void animation.finished.then(afterMotion, afterMotion);
       } else {
         renderFallback();
       }
