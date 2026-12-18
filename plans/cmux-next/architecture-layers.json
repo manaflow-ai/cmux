@@ -4,6 +4,7 @@
   "targets": {
     "CCmuxAppFFI": {"layer": "core"},
     "CCmuxScreenshots": {"layer": "core"},
+    "CCmuxChatMarkdown": {"layer": "core", "note": "C ABI of the cmux-chat-markdown crate"},
     "CmuxEgress": {"layer": "core"},
     "CmuxNextCompat": {"layer": "core"},
     "CmuxNextFirstPartyPages": {"layer": "core"},
