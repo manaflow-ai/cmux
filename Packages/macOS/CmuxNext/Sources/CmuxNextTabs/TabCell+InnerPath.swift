@@ -103,7 +103,7 @@ extension TabCell {
         var clip: CALayer?
         // The parts that draw the tab's shape follow its width (made by now, the feet too); an opening tab's
         // content holds its rest layout.
-        let shapeParts = Set(([backgroundLayer, separatorLayer, cornerFeetLayer, needsYouGlowLayer] as [CALayer?]).compactMap { $0.map(ObjectIdentifier.init) })
+        let shapeParts = Set(([backgroundLayer, separatorLayer, cornerFeetLayer] as [CALayer?]).compactMap { $0.map(ObjectIdentifier.init) })
         // Where the parts change form (the x or the title shows or hides, the content centers, the title
         // starts to clip), they jump at the next sample's time as a relayout per frame does; between, they
         // move with the width. An opening tab's content never changes form.

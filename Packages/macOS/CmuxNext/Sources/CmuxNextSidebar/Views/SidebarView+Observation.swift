@@ -75,9 +75,7 @@ extension SidebarViewComponents {
         var busyUnreadMark: SidebarBusyUnreadMark
         /// The Sidebar Row Tuner's overrides (`SidebarRowTuning`): a change lays every row out again, live.
         var rowTuning: [String]
-        /// A waiting row's badge or glow (`notifications.attention.mark`) and whether the glow breathes (loops on):
-        /// a change draws every row again (WorkspaceRowView+NeedsYouGlow).
-        var needsYouMark: AttentionMarkLook
+        /// Whether loops run (Reduce Motion, speed off): a change draws every row again.
         var animatesLoops: Bool
         /// `appearance.tabShape`: a row's corners (rounded), and whether the selected row runs into the card
         /// (``CornerFlush/sidebarRowFlows``): every row lays out again and reports to the window's chrome.
@@ -140,7 +138,6 @@ extension SidebarViewComponents {
             pinnedRowLeading = SidebarPinnedRowLeading.tunable.value
             busyUnreadMark = SidebarBusyUnreadMark.tunable.value
             rowTuning = SidebarRowTuning.signature
-            needsYouMark = design.attention.mark
             animatesLoops = Motion.indicators.animatesLoops
             tabShape = design.tabShape
             rowFlows = CornerFlush.sidebarRowFlows
@@ -214,7 +211,7 @@ extension SidebarViewComponents {
             || lastState?.titlebarHeight != state.titlebarHeight || lastState?.leadingColumn != state.leadingColumn
             || lastState?.pinnedRowLeading != state.pinnedRowLeading || lastState?.busyUnreadMark != state.busyUnreadMark
             || lastState?.rowTuning != state.rowTuning
-            || lastState?.needsYouMark != state.needsYouMark || lastState?.animatesLoops != state.animatesLoops
+            || lastState?.animatesLoops != state.animatesLoops
             || lastState?.tabShape != state.tabShape || lastState?.rowFlows != state.rowFlows
         if lastState?.titlebarRow != state.titlebarRow {
             // The window root sets the reserve from the toolbar band, whose width follows the same tokens.

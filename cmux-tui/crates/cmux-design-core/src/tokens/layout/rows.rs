@@ -5,7 +5,7 @@
 //!
 //! Ops (after `layout_`): `row_element`, `row_second_line`, `row_layout_for`, `enums`.
 
-use super::attention::{AttentionMarkLook, AttentionStyle, FocusRingStyle};
+use super::attention::{AttentionStyle, FocusRingStyle};
 use super::chrome::{
     AgentBadgesExperiment, TabBarOrder, TabBarPosition, TabShellIconTheme, TerminalCellBackgrounds,
     ToolbarPosition,
@@ -166,7 +166,6 @@ struct LayoutForRequest {
 pub fn enums() -> Value {
     json!({
         "AttentionStyle": AttentionStyle::raw_values(),
-        "AttentionMarkLook": AttentionMarkLook::raw_values(),
         "FocusRingStyle": FocusRingStyle::raw_values(),
         "TabShellIconTheme": TabShellIconTheme::raw_values(),
         "TerminalCellBackgrounds": TerminalCellBackgrounds::raw_values(),

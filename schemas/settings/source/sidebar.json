@@ -2276,55 +2276,6 @@
           }
         },
         {
-          "key": "sidebar.stepping",
-          "title": {
-            "key": "settings.sidebar.stepping",
-            "text": "Next and Previous Item"
-          },
-          "help": {
-            "key": "settings.sidebar.stepping.help",
-            "text": "What Command-Control-] and Command-Control-[ step through."
-          },
-          "summary": {
-            "key": "settings.sidebar.stepping.summary",
-            "text": "What Command-Control-] and [ step through"
-          },
-          "kind": "choice",
-          "choices": [
-            {
-              "value": "allItems",
-              "title": {
-                "key": "settings.sidebar.scope.allItems",
-                "text": "Every Item"
-              }
-            },
-            {
-              "value": "workspacesOnly",
-              "title": {
-                "key": "settings.sidebar.scope.workspacesOnly",
-                "text": "Workspaces Only"
-              }
-            }
-          ],
-          "default": "allItems",
-          "keywords": [
-            "sidebar",
-            "next",
-            "previous",
-            "step",
-            "shortcut"
-          ],
-          "swift_enum": {
-            "name": "SidebarNavigationSettings.Scope",
-            "generated": false,
-            "module": "CmuxNextDesign"
-          },
-          "swift_owner": {
-            "type": "SidebarNavigationSetting",
-            "prefixed": true
-          }
-        },
-        {
           "key": "sidebar.steppingWraps",
           "title": {
             "key": "settings.sidebar.steppingWraps",

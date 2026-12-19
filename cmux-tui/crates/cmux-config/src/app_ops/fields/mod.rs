@@ -134,9 +134,7 @@ fn attention(root: &Value) -> (Value, Vec<Value>) {
         for key in ["persist", "flash", "flashOnTyping", "showOnTab", "showOnSidebar"] {
             r.bool(key);
         }
-        r.choice("mark", &["badge", "glow"]);
         r.bool("moveToTop");
-        r.bool("moveToTopOnAgentFinish");
     }
     finish(
         reader,
@@ -155,9 +153,7 @@ fn attention(root: &Value) -> (Value, Vec<Value>) {
             "flashOnTyping",
             "showOnTab",
             "showOnSidebar",
-            "mark",
             "moveToTop",
-            "moveToTopOnAgentFinish",
         ],
         "notifications.attention",
     )

@@ -68,7 +68,8 @@ name, a syntax example). A row:
                  Swift gets it as the owner's <name>Shape (or `shape`) constant
   default        required; the value an absent key means, or null when it is derived at run time
                  (then name it in default_label)
-  aliases        {old value: choice value}: older values a generated enum reads (legacyValues)
+  aliases        {old value: choice value}: older values that read as a choice (a generated enum's
+                 legacyValues; a hand-written enum's parser maps them itself)
   keywords       extra words the Settings search matches
   consumers      apps that read the key, ["cmux-next"] when absent (e.g. ["cmux-browser", "cmux-next"])
   page_hidden    reason: kept off the Settings page and the palette (hiddenFromSettingsPage)
@@ -562,8 +563,10 @@ def check_row(src, row, seen_keys, idents):
     elif any(no_case(choice) for choice in row.get("choices", [])):
         fail(src, "%s: swift_case null belongs to rows with a hand-written swift_enum" % key)
     if "aliases" in row:
-        if kind != "choice" or not enum or not enum.get("generated", True):
-            fail(src, "%s: only choice rows with a generated swift_enum have aliases" % key)
+        # A hand-written enum reads its old values in its own parser (the daemon's alias table
+        # reads them for every row); a generated one gets them as `legacyValues`.
+        if kind != "choice" or not enum:
+            fail(src, "%s: only choice rows with a swift_enum have aliases" % key)
         for old, new in row["aliases"].items():
             if new not in values or old in values:
                 fail(src, "%s: alias %r -> %r must map an old value to a choice" % (key, old, new))

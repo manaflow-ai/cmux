@@ -16,7 +16,17 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `notifications.dismissal` and each source's: when attention clears on its own.
-pub const DISMISSALS: [&str; 6] = ["focus", "keystroke", "click", "explicit", "timeout", "never"];
+pub const DISMISSALS: [&str; 3] = ["focus", "keystroke", "never"];
+/// The dismissal values Settings no longer offers, and what each reads as
+/// (`aliases` on the rows in schemas/settings/source/notifications.json; Leo
+/// approved the Keyboard and Notifications settings proposal, 2026-12-08: "Go").
+pub const DISMISSAL_ALIASES: [(&str, &str); 3] =
+    [("click", "keystroke"), ("explicit", "focus"), ("timeout", "focus")];
+
+/// A stored dismissal value as it reads now: an old one maps to its replacement.
+pub fn dismissal_reads_as(value: &str) -> &str {
+    DISMISSAL_ALIASES.iter().find(|(old, _)| *old == value).map_or(value, |(_, new)| new)
+}
 /// `notifications.desktop`: when a system banner posts.
 pub const DESKTOP_MODES: [&str; 4] = ["unlessFocused", "always", "whenInactive", "never"];
 /// `notifications.dockBounce`.
@@ -381,6 +391,11 @@ impl<'a> Reader<'a> {
 
     fn choice(&mut self, key: &str, cases: &[&str]) -> Option<String> {
         let value = self.members.get(key)?;
+        // An old dismissal value reads as its replacement without a diagnostic.
+        let value = match value.as_str() {
+            Some(text) if key == "dismissal" => Value::from(dismissal_reads_as(text)),
+            _ => value.clone(),
+        };
         match value.as_str().filter(|text| cases.contains(text)) {
             Some(text) => Some(text.to_owned()),
             None => {
