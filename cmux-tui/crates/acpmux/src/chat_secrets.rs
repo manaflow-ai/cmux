@@ -270,13 +270,28 @@ fn values(session: &str) -> Vec<(String, Zeroizing<String>)> {
         .unwrap_or_default()
 }
 
-/// Gives the chat's own live secrets to the agent `cmd` starts for `session`; nothing for a
-/// command that is no session's.
-pub(crate) fn apply(cmd: &mut tokio::process::Command, session: Option<&str>) {
-    let Some(session) = session else { return };
-    for (name, value) in values(session) {
+/// Resolve and validate one snapshot. A concurrent secret update
+/// applies on the next launch, never between checking and applying.
+pub(crate) fn apply_checked(
+    cmd: &mut tokio::process::Command,
+    session: Option<&str>,
+    chief: Option<&crate::config::HarnessProfile>,
+) -> anyhow::Result<()> {
+    let Some(session) = session else { return Ok(()) };
+    let secrets = values(session);
+    if let Some(profile) = chief
+        && profile.env.contains_key(crate::byo_endpoint::CMUX_HELPER_TTL_ENV)
+        && profile.env.contains_key(crate::byo_endpoint::OWN_ENDPOINT_KEY)
+        && secrets.iter().any(|(k, _)| crate::config::chief_builtins::cloud::reserved_model_key(k))
+    {
+        anyhow::bail!(
+            "Chief cmux models cannot combine app authentication with provider overrides in chat secrets"
+        );
+    }
+    for (name, value) in secrets {
         cmd.env(name, value.as_str());
     }
+    Ok(())
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

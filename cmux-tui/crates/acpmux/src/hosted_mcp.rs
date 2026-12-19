@@ -308,7 +308,36 @@ pub(crate) async fn signed_in_platform(cmux: &std::ffi::OsStr) -> Result<String,
 
 /// Run `cmux --json auth token` and read its answer.
 async fn mint(cmux: &std::ffi::OsStr, origin: Option<&str>) -> Result<Minted, String> {
-    let mut child = tokio::process::Command::new(cmux)
+    let mut command = tokio::process::Command::new(cmux);
+    // The selected CLI can predate Chief's fail-closed socket routing.
+    // Pass the pin it already supports when the app is relaunching.
+    command.args(crate::tool_env::chief_app_args());
+    if let Some(app) = crate::config::chief_builtins::cloud::App::from_env(crate::tool_env::var) {
+        for &key in crate::config::chief_builtins::cloud::LAUNCHER_KEYS {
+            command.env_remove(key);
+        }
+        if let Some(space) = app.space()? {
+            command.env(cmux_build_space::ENV, space.as_str());
+        }
+    }
+    command
+        // A gateway serves many chats from one process. The mint
+        // belongs to this chat's app, not the one that restarted us.
+        .envs(
+            crate::tool_env::scoped().into_iter().filter(|(key, _)| {
+                crate::config::chief_builtins::ROUTE_KEYS.contains(&key.as_str())
+            }),
+        );
+    run_mint(command, |answer| parse_minted(answer, origin, Instant::now())).await
+}
+
+/// Shared CLI transport for hosted tools and Chief's bundled bridge.
+/// Parse in place while the short-lived secret is held in a wiping buffer.
+pub(crate) async fn run_mint<T>(
+    mut command: tokio::process::Command,
+    read: impl FnOnce(&[u8]) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut child = command
         .args(["--json", "auth", "token"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -352,7 +381,7 @@ async fn mint(cmux: &std::ffi::OsStr, origin: Option<&str>) -> Result<Minted, St
     if !status.success() || len > MAX_MINT_OUTPUT {
         return Err(refusal_text(error_code(&stderr).as_deref()));
     }
-    parse_minted(stdout.get(..len).unwrap_or_default(), origin, Instant::now())
+    read(stdout.get(..len).unwrap_or_default())
 }
 
 /// The reply to request `id` in a hosted server's answer, a JSON body (one message or a batch)
@@ -373,14 +402,13 @@ enum Sent {
 /// The gateway makes a chat's servers at each connect and again after an idle stop; a client
 /// made there (its TLS roots read, its resolver and pool set up) was most of a connect's cost,
 /// spent for every chat although most never call a hosted tool (`benches/icount.rs`
-/// `mcp_connect`, 3.7x its baseline). Its settings are the process's own (the build space is
-/// read once per process), so one client serves every bridge and shares its connections.
+/// `mcp_connect`, 3.7x its baseline). The HTTP pool is shared. Each bridge attaches
+/// the build space of the app that supplied its token to the request.
 fn http() -> Result<&'static reqwest::Client, String> {
     static HTTP: std::sync::OnceLock<Result<reqwest::Client, String>> = std::sync::OnceLock::new();
     HTTP.get_or_init(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();
         crate::happy_dial::http_client()
-            .default_headers(cmux_build_space::headers().map_err(|e| e.to_string())?)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(CALL_TIMEOUT)
@@ -394,6 +422,8 @@ fn http() -> Result<&'static reqwest::Client, String> {
 
 /// The bridge: the held token and the hosted server's session.
 pub struct Bridge {
+    owner: Option<crate::config::chief_builtins::cloud::App>,
+    space: Option<cmux_build_space::BuildSpace>,
     cmux: std::ffi::OsString,
     origin: Option<String>,
     held: Option<Minted>,
@@ -413,8 +443,18 @@ pub struct Bridge {
 impl Bridge {
     pub fn new(cmux: std::ffi::OsString, origin: Option<String>) -> Result<Self, String> {
         // A process that must not call the cloud has no bridge, as before the client was shared.
-        cmux_build_space::process().map_err(|e| e.to_string())?;
-        Ok(Self {
+        let space = cmux_build_space::process().map_err(|e| e.to_string())?.cloned();
+        Ok(Self::for_space(cmux, origin, space))
+    }
+
+    fn for_space(
+        cmux: std::ffi::OsString,
+        origin: Option<String>,
+        space: Option<cmux_build_space::BuildSpace>,
+    ) -> Self {
+        Self {
+            owner: None,
+            space,
             cmux,
             origin,
             held: None,
@@ -424,7 +464,7 @@ impl Bridge {
             session: None,
             selection: None,
             allowed: None,
-        })
+        }
     }
 
     /// Only the tools of the chat's chosen hosted MCP servers (`hosted_mcp_select.rs`).
@@ -451,7 +491,15 @@ impl Bridge {
         let selection = crate::hosted_mcp_select::Selection::parse(
             crate::tool_env::var(crate::hosted_mcp_select::SESSION_SERVERS_ENV).as_deref(),
         );
-        let bridge = if let Some(socket) = cloud_socket() {
+        let app = crate::config::chief_builtins::cloud::App::from_env(crate::tool_env::var);
+        let bridge = if let Some(app) = app {
+            // Neither a launcher's Cloud relay nor its loopback
+            // override may receive this app's minted credential.
+            let cmux = crate::login_env::cmux_cli_or(crate::tool_env::var(CMUX_BIN_ENV));
+            let mut bridge = Self::for_space(cmux, None, app.space()?);
+            bridge.owner = Some(app);
+            bridge
+        } else if let Some(socket) = cloud_socket() {
             Self::cloud(socket)?
         } else {
             let cmux = crate::login_env::cmux_cli_or(crate::tool_env::var(CMUX_BIN_ENV));
@@ -484,7 +532,21 @@ impl Bridge {
         Ok(reply)
     }
 
+    /// Never pair a cached partition with another owner's token, even
+    /// if a gateway stayed alive across a transfer of the Chief home.
+    fn check_owner(&self) -> Result<(), String> {
+        if let Some(owner) = &self.owner
+            && (crate::config::chief_builtins::cloud::App::from_env(crate::tool_env::var).as_ref()
+                != Some(owner)
+                || owner.space()? != self.space)
+        {
+            return Err("Chief changed apps or build spaces. Reconnect the hosted tools.".into());
+        }
+        Ok(())
+    }
+
     async fn token(&mut self, fresh: bool) -> Result<(Arc<Zeroizing<String>>, String), String> {
+        self.check_owner()?;
         if fresh || self.held.as_ref().is_none_or(|h| Instant::now() >= h.refresh_at) {
             self.held = None;
             self.ready = false;
@@ -496,6 +558,7 @@ impl Bridge {
             }
             match mint(&self.cmux, self.origin.as_deref()).await {
                 Ok(minted) => {
+                    self.check_owner()?;
                     self.refused = None;
                     self.held = Some(minted);
                 }
@@ -518,6 +581,7 @@ impl Bridge {
     ) -> Result<Sent, String> {
         let mut request = http()?
             .post(url)
+            .headers(cmux_build_space::headers_for(self.space.as_ref()))
             .bearer_auth(token)
             .header("accept", "application/json, text/event-stream")
             .header("content-type", "application/json")

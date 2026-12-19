@@ -800,6 +800,10 @@ fn start(
         .and_then(|p| p.canonicalize())
         .map_err(|e| format!("finding this executable: {e}"))?;
     let acpmux_socket = crate::acpmux_daemon::socket_path();
+    #[cfg(unix)]
+    if let Err(e) = crate::cmux_env::publish_owner(&paths.root, Path::new(daemon_socket)) {
+        log(format!("publishing Chief owner socket: {e}"));
+    }
     let session_env = session_env(home, daemon_socket, &acpmux_socket, &exe, &env);
     let pinned = crate::cmux_env::pinned_subset(&session_env);
     // Each turn reads the person's Home workspace with the CLI the turns use (home_view).

@@ -303,6 +303,10 @@ fn build_harness_command(
     // Internal projection marker, never profile-controlled. A hosted agent
     // reconstructs the command's complete environment from this removal.
     env.remove(REMOTE_ENV_CLEARED_KEY);
+    let compactor =
+        env.remove(crate::config::chief_builtins::COMPACTOR).is_some() && !remote_environment;
+    let chief_route =
+        env.remove(crate::config::chief_builtins::APP_ROUTE).is_some() && !remote_environment;
     // The Codex bridge runs the configured codex binary: `CODEX_PATH` of the
     // profile or its family (`defaults.codex.env`), as the ACP adapter does.
     // Decided on the profile's own program: a `CODEX_PATH` binary may be named anything (a fork,
@@ -357,20 +361,17 @@ fn build_harness_command(
         })
         .flatten()
         .flatten();
+    let session_id = session.map(|(id, _)| id);
     let mut cmd = match &pooled {
         Some((relay, words)) => {
-            let mut cmd = crate::session_scope::command(
-                relay,
-                session.map(|(id, _)| id),
-                &env,
-                remote_environment,
-            );
+            let mut cmd =
+                crate::session_scope::command(relay, session_id, &env, remote_environment);
             cmd.args(words);
             cmd
         }
         None => crate::session_scope::command(
             launcher.as_ref().map_or(program, |(launcher, _)| launcher),
-            session.map(|(id, _)| id),
+            session_id,
             &env,
             remote_environment,
         ),
@@ -389,6 +390,8 @@ fn build_harness_command(
     for k in crate::config::inherited_caller_scoped_keys() {
         cmd.env_remove(k);
     }
+    // The owner is a per-Chief permission marker, never the shared daemon's.
+    cmd.env_remove("CMUX_CHIEF_OWNER_SOCKET").env_remove("CMUX_CHIEF_HOME");
     // Startup files changed since the last read: refresh in the background.
     crate::login_env::refresh_if_changed();
     // The login shell's allow-list for this harness's family (login_env.rs).
@@ -621,7 +624,22 @@ fn build_harness_command(
     // `hub/workflow_runs.rs`), never a profile's: an agent's MCP servers would send as it.
     cmd.env_remove(crate::sender_env::SUBAGENT_ENV);
     // The profile's PATH first, never instead of the login PATH (login_env::with_agent_path).
-    if !remote_environment && let Some(own) = env.get("PATH").filter(|p| !p.is_empty()) {
+    if chief_route {
+        for &key in crate::config::chief_builtins::cloud::LAUNCHER_KEYS {
+            if !env.contains_key(key) {
+                cmd.env_remove(key);
+            }
+        }
+        // The launcher's bundled CLI can belong to a different app.
+        // Preserve the profile's tools, then append the plain login PATH.
+        let bin = env
+            .get(crate::login_env::BUNDLED_CLI_ENV)
+            .map(std::path::Path::new)
+            .filter(|p| p.is_absolute())
+            .and_then(|p| p.parent().map(|dir| dir.display().to_string()));
+        let own = env.get("PATH").map(String::as_str).unwrap_or_default();
+        cmd.env("PATH", crate::login_env::with_bundled_first(own, crate::login_env::path(), bin));
+    } else if !remote_environment && let Some(own) = env.get("PATH").filter(|p| !p.is_empty()) {
         cmd.env("PATH", crate::login_env::with_agent_path(own));
     }
     // The exec router's shims first (`placement/exec_router.rs`): on a Cloud machine with run
@@ -685,14 +703,35 @@ fn build_harness_command(
     crate::cwd_pin::CwdPin::pin(crate::cwd_pin::CwdPin::current(), &mut cmd);
     let before_credential = thread_env.is_some().then(|| explicit_env(cmd.as_std()));
     // Only its own session's credential: never acpmux's, a preset's or a Chief's.
-    crate::launch_credential::apply(&mut cmd, session.map(|(id, _)| id));
+    let chief_socket = chief_route.then(|| {
+        env.get(crate::launch_credential::SESSION_SOCKET_ENV)
+            .map(String::as_str)
+            .unwrap_or_default()
+    });
+    cmd.env_remove(crate::config::chief_builtins::APP_ROUTE);
+    cmd.env_remove(crate::config::chief_builtins::COMPACTOR);
+    let credential_session = if compactor {
+        // The daemon's launcher can belong to another app. Do not
+        // contact it to mint a credential, even to discard it later.
+        for &key in crate::config::chief_builtins::ROUTE_KEYS
+            .iter()
+            .chain(crate::config::chief_builtins::cloud::LAUNCHER_KEYS)
+        {
+            cmd.env_remove(key);
+        }
+        None
+    } else {
+        session_id
+    };
+    crate::launch_credential::apply(&mut cmd, credential_session, chief_socket);
     if let (Some(names), Some(before)) = (thread_env.as_mut(), before_credential) {
         names.extend(crate::codex_pool::changed_names(&before, &explicit_env(cmd.as_std())));
     }
     // And its own chat secrets, never another chat's (`chat_secrets.rs`). They stay in the
     // launch's env, not the thread's: a chat with secrets keys a shared server of its own, so
     // its MCP servers get them too and no other chat's process holds them (`codex_pool.rs`).
-    crate::chat_secrets::apply(&mut cmd, session.map(|(id, _)| id));
+    let chief = (chief_route || compactor).then_some(profile);
+    crate::chat_secrets::apply_checked(&mut cmd, session_id, chief)?;
     crate::harness_limits::lift_claude(&mut cmd, profile, session.is_some(), !remote_environment);
     // Never a background gateway priority in the env acpmux starts the agent with, whoever set
     // it (the hub, a profile, `agents.env`, the daemon's own env): every process the agent
@@ -948,46 +987,9 @@ pub(crate) fn resolved_profile_env(
     Ok(env)
 }
 
-/// The full environment `cmd` gives its child (inherited, then changed).
-pub(crate) fn command_env(cmd: &Command) -> Vec<(String, String)> {
-    command_env_with(cmd, true)
-}
-
-/// The full environment of an `env_clear` command, for a remote durable
-/// host's SpawnSpec. The caller owns the remote-origin fact; it is never
-/// inferred from profile-controlled environment edits.
-pub(crate) fn command_env_cleared(cmd: &Command) -> Vec<(String, String)> {
-    command_env_with(cmd, false)
-}
-
-pub(super) fn command_env_with(cmd: &Command, inherit_ambient: bool) -> Vec<(String, String)> {
-    let changes: Vec<(String, Option<String>)> = cmd
-        .as_std()
-        .get_envs()
-        .map(|(key, value)| {
-            (
-                key.to_string_lossy().into_owned(),
-                value.map(|value| value.to_string_lossy().into_owned()),
-            )
-        })
-        .collect();
-    let mut env: std::collections::BTreeMap<String, String> =
-        if inherit_ambient { std::env::vars().collect() } else { Default::default() };
-    for (k, v) in changes {
-        if k == REMOTE_ENV_CLEARED_KEY {
-            continue;
-        }
-        match v {
-            Some(v) => {
-                env.insert(k, v);
-            }
-            None => {
-                env.remove(&k);
-            }
-        }
-    }
-    env.into_iter().collect()
-}
+mod environment;
+pub(super) use environment::command_env_with;
+pub(crate) use environment::{command_env, command_env_cleared};
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "command_tests.rs"]

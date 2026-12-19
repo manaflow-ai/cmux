@@ -1,0 +1,300 @@
+//! Run MCP over the real CLI and verify which app supplies a move.
+
+use super::*;
+
+pub(super) fn mcp_command(
+    mut command: Command,
+    calls: &[(&str, Value)],
+) -> (Vec<Value>, Vec<Value>) {
+    let mut child = command
+        // The person said yes to cmux's tools for the agents cmux starts (`agents.cmuxMcp` on), as
+        // acpmux tells a chat it starts; without it `serve` is the off server (mcp.rs `refusal`).
+        .env("CMUX_AGENT_TOOLS_ANSWER", "on")
+        .args(["mcp", "serve", "--all-tools"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = vec![
+        json!({"jsonrpc": "2.0", "id": "init", "method": "initialize",
+               "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                          "clientInfo": {"name": "test", "version": "1"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": "list", "method": "tools/list"}),
+    ];
+    for (index, (name, arguments)) in calls.iter().enumerate() {
+        lines.push(json!({"jsonrpc": "2.0", "id": index, "method": "tools/call",
+                          "params": {"name": name, "arguments": arguments}}));
+    }
+    for line in lines {
+        writeln!(stdin, "{line}").unwrap();
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let replies: Vec<Value> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let tools = replies
+        .iter()
+        .find(|reply| reply["id"] == "list")
+        .and_then(|reply| reply["result"]["tools"].as_array().cloned())
+        .unwrap_or_default();
+    let results = (0..calls.len())
+        .map(|index| {
+            replies
+                .iter()
+                .find(|reply| reply["id"] == index)
+                .map(|reply| reply["result"].clone())
+                .unwrap_or_else(|| panic!("no answer to call {index}: {replies:?}"))
+        })
+        .collect();
+    (tools, results)
+}
+
+/// A command launched from an unrelated bundle must get its initial
+/// account, refreshes, endpoint and daemon from the explicit app.
+#[test]
+fn a_pinned_move_uses_one_app_for_the_daemon_seed_and_refresh() {
+    check_move(false, false);
+}
+
+#[test]
+fn a_pinned_move_in_a_chief_shell_needs_no_explicit_socket() {
+    check_move(true, false);
+}
+
+#[test]
+fn a_pinned_move_uses_its_owners_team_and_build_space() {
+    check_move(true, true);
+}
+
+fn fake_app(socket: &std::path::Path, target: &'static str) {
+    let listener = UnixListener::bind(socket).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut writer = stream;
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+                    line.clear();
+                    let result = match request["method"].as_str() {
+                        Some("system.ping") => json!({"pong":true}),
+                        Some("agent.acpmux") => {
+                            json!({"socket_path":format!("/{target}.sock")})
+                        }
+                        Some("auth.token") => {
+                            json!({"team":"test","api_origin":format!("https://{target}.invalid"),"access_token":target,"expires_in":3600})
+                        }
+                        _ => Value::Null,
+                    };
+                    let response = json!({"id":request["id"],"ok":true,"result":result});
+                    if writeln!(writer, "{response}").is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn a_pinned_move_cannot_renew_a_token_for_a_replaced_issuer() {
+    let root = tempfile::tempdir().unwrap();
+    let socket = root.path().join("app.sock");
+    let mint = || {
+        Command::new(bin())
+            .env("HOME", root.path())
+            .arg("--app-socket")
+            .arg(&socket)
+            .args(["--json", "auth", "token", "--expect-api-origin=https://owner.invalid"])
+            .output()
+            .unwrap()
+    };
+    assert!(!mint().status.success(), "socket has not been published");
+    fake_app(&socket, "owner");
+    let first = mint();
+    assert!(first.status.success(), "{first:?}");
+    let value: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(value["access_token"], "owner");
+    fs::remove_file(&socket).unwrap();
+    fake_app(&socket, "replacement");
+    let refused = mint();
+    assert!(!refused.status.success(), "{refused:?}");
+    for bytes in [&refused.stdout, &refused.stderr] {
+        assert!(!String::from_utf8_lossy(bytes).contains("replacement"));
+    }
+}
+
+#[test]
+fn a_pinned_move_keeps_the_owner_for_a_machine_destination() {
+    check_move_with(true, false, false, &["move", "adopted-123", "--machine", "cloud"]);
+}
+
+#[test]
+fn a_pinned_move_keeps_the_owner_for_a_leading_machine_destination() {
+    check_move_with(true, false, false, &["--machine", "cloud", "move", "adopted-123"]);
+}
+
+#[test]
+fn a_pinned_move_uses_an_explicit_socket_for_both_mints_and_the_destination() {
+    check_move_with(false, true, true, &["move", "adopted-123", "--to", "cloud"]);
+}
+
+fn check_move(in_chief: bool, pin: bool) {
+    check_move_with(in_chief, pin, false, &["move", "adopted-123", "--to", "cloud"]);
+}
+
+#[test]
+fn a_pinned_move_in_a_tagged_terminal_keeps_its_own_space_for_an_explicit_socket() {
+    check_target(false, true, false, &["move", "adopted-123", "--to", "cloud"], true);
+}
+
+fn check_move_with(in_chief: bool, pin: bool, socket: bool, args: &[&str]) {
+    check_target(in_chief, pin, socket, args, false);
+}
+
+fn check_target(in_chief: bool, pin: bool, socket: bool, args: &[&str], same: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let p = root.path();
+    fs::create_dir_all(p.join("state")).unwrap();
+    fs::create_dir_all(p.join("tui")).unwrap();
+    fs::write(p.join("tui/build-space"), "dev:owner").unwrap();
+    let owner = p.join("state/app.sock");
+    let unrelated = p.join("unrelated.sock");
+    fake_app(&owner, "owner");
+    fake_app(&unrelated, "unrelated");
+    let exe = p.join("cmux");
+    fs::copy(bin(), &exe).unwrap();
+    let bridge = p.join("cmux-cloud-v2-bridge");
+    fs::write(
+        &bridge,
+        r#"#!/usr/bin/env python3
+import json, os, subprocess
+env=os.environ
+seed=json.loads(env["CMUX_CLOUD_V2_TOKEN_SEED"])
+command=json.loads(env["CMUX_CLOUD_V2_TOKEN_COMMAND"])
+assert command[-1]=="--expect-api-origin=https://owner.invalid", "missing issuer guard"
+refresh=json.loads(subprocess.check_output(command))
+refresh=refresh.get("result",refresh)
+assert seed["access_token"]=="owner", "wrong app for initial credential"
+assert refresh["access_token"]=="owner", "wrong app for refresh"
+assert env["ACPMUX_SOCKET"]=="/owner.sock", "wrong daemon"
+assert env["CMUX_CLOUD_V2_URL"]=="https://owner.invalid/v1/cloud/v2", "wrong API"
+if env.get("CMUX_CHIEF_HOME"):
+    assert not env.get("CMUX_CLOUD_V2_TEAM"), "other team"
+    assert env.get("CMUX_BUILD_SPACE")=="dev:owner", "other space"
+    assert env.get("CMUX_MOBILE_BUILD_SPACE","dev:owner")=="dev:owner", "other mobile space"
+elif env.get("EXPECT_OWN_SPACE"):
+    assert env["CMUX_BUILD_SPACE"]=="dev:terminal","lost terminal space"
+else:
+    assert not env.get("CMUX_BUILD_SPACE"), "unrelated terminal space"
+    assert not env.get("CMUX_MOBILE_BUILD_SPACE"), "unrelated mobile space"
+print('{"status":"moved","place":"cloud"}')
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&bridge, <fs::Permissions as PermissionsExt>::from_mode(0o700)).unwrap();
+    let run = |control: &std::path::Path, require: bool| {
+        let mut cmd = Command::new(&exe);
+        cmd.env("HOME", p)
+            .env("CMUX_SOCKET_PATH", &unrelated)
+            .env("CMUX_CLOUD_V2_URL", "https://unrelated.invalid/v1/cloud/v2")
+            .env("ACPMUX_SOCKET", "/unrelated.sock")
+            .env_remove("CMUX_TUI_SOCKET")
+            .env_remove("CMUX_LAUNCH_CREDENTIAL")
+            .env_remove("CMUX_AGENT_SESSION")
+            .env_remove("CMUX_CHIEF_HOME")
+            .env_remove("CMUX_CHIEF_OWNER_SOCKET");
+        if in_chief {
+            cmd.env("CMUX_CHIEF_HOME", p)
+                .env("CMUX_CHIEF_OWNER_SOCKET", p.join("optchat/owner.sock"))
+                .env("CMUX_SOCKET_PATH", control)
+                .env("CMUX_CLOUD_V2_TEAM", "wrong")
+                .env("CMUX_BUILD_SPACE", "dev:other")
+                .env("CMUX_MOBILE_BUILD_SPACE", "dev:other");
+        }
+        if !in_chief {
+            cmd.env("CMUX_BUILD_SPACE", "dev:terminal")
+                .env("CMUX_MOBILE_BUILD_SPACE", "dev:terminal");
+        }
+        if same {
+            let alias = p.join("owner-alias");
+            if !alias.exists() && !alias.is_symlink() {
+                std::os::unix::fs::symlink(&owner, &alias).unwrap();
+            }
+            cmd.env("CMUX_SOCKET_PATH", alias).env("EXPECT_OWN_SPACE", "1");
+        }
+        if !in_chief || pin {
+            cmd.arg(if socket { "--socket" } else { "--app-socket" }).arg(control);
+        }
+        cmd.args(args).arg("--json");
+        if require {
+            cmd.arg("--require-app-socket");
+        }
+        cmd.output().unwrap()
+    };
+    for require in
+        [false, true].into_iter().filter(|require| !*require || (!socket && (!in_chief || pin)))
+    {
+        let out = run(&owner, require);
+        assert!(out.status.success(), "{out:?}");
+    }
+    if in_chief {
+        fs::remove_file(&owner).unwrap();
+        assert!(!run(&owner, pin).status.success());
+    } else {
+        assert!(!run(&p.join("missing.sock"), !socket).status.success());
+    }
+}
+
+#[test]
+fn a_pinned_machine_never_contacts_the_vm_api_when_its_owner_is_gone() {
+    let home = tempfile::tempdir().unwrap();
+    let app = home.path().join("gone.sock");
+    for required in [false, true] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let contacted = std::thread::spawn(move || {
+            loop {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let _ = stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    return true;
+                }
+                if rx.recv_timeout(std::time::Duration::from_millis(5)).is_ok() {
+                    return listener.accept().is_ok();
+                }
+            }
+        });
+        let mut cmd = Command::new(bin());
+        cmd.env("HOME", home.path())
+            .env("CMUX_CHIEF_OWNER_SOCKET", home.path().join("owner.sock"))
+            .env("CMUX_CHIEF_HOME", home.path())
+            .env("CMUX_SOCKET_PATH", &app)
+            .env("CMUX_VM_BASE_URL", endpoint)
+            .env("CMUX_VM_TEAM_ID", "wrong-launcher")
+            .env("CMUX_VM_API_KEY", "fixture")
+            .arg("--app-socket")
+            .arg(&app)
+            .arg("vm");
+        if required {
+            cmd.arg("--require-app-socket");
+        }
+        let result = cmd.args(["resume", "vm_lost", "--json"]).output().unwrap();
+        let _ = tx.send(());
+        assert!(!contacted.join().unwrap(), "unrelated VM API contacted");
+        let text = String::from_utf8_lossy(&result.stdout).to_string()
+            + &String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success()
+                && (text.contains("gone.sock") || text.contains("socket") || text.contains("app")),
+            "{text}"
+        );
+    }
+}

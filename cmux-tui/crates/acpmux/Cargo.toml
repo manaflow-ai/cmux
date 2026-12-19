@@ -108,6 +108,8 @@ mimalloc-v2 = ["mimalloc/v2", "mimalloc-gnu"]
 musl-malloc = []
 
 [target.'cfg(unix)'.dependencies]
+# Restored Chief sessions keep the host's app links and owner session.
+cmux-home-rules.workspace = true
 signal-hook-registry = "1.4"
 # `acpmux fork-run` (`src/cli/fork_run.rs`): cmux Cloud's fork runs, called with the caller's own
 # Cloud credential.
