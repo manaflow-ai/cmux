@@ -82,6 +82,12 @@ jobs:
     steps:
       - name: Dispatch the step on nightly-next
         run: |
+          # This job has no checkout. Keep one deadline for all attempts and
+          # reserve the same final reporting window as job_deadline.sh.
+          end=$(( $(date +%s) + 70 * 60 ))
+          if [[ ${JOB_END_EPOCH:-} =~ ^[0-9]+$ ]] && (( JOB_END_EPOCH < end )); then
+            end=$JOB_END_EPOCH
+          fi
           for try in 1 2 3; do
             if gh workflow run nightly-next-rollback-drill.yml -R "$GITHUB_REPOSITORY" --ref nightly-next -f step="$STEP"; then
               exit 0
@@ -89,14 +95,12 @@ jobs:
             [ "$try" = 3 ] && break
             reset=$(API_CALL_LOG_GH_PROBE=1 gh api rate_limit --jq '.resources.core.reset' 2>/dev/null || true)
             now=$(date +%s)
-            # Keep a rate-limit wait inside this job's own deadline. The runner does not
-            # export JOB_END_EPOCH, so derive the same bound from timeout-minutes here.
-            JOB_END_EPOCH=${JOB_END_EPOCH:-$((now + 70 * 60))}
             case $reset in "" | *[!0-9]*) wait=60 ;; *) wait=$((reset - now + 10)) ;; esac
             [ "$wait" -lt 10 ] && wait=10
-            remaining=$((JOB_END_EPOCH - now - 5))
-            [ "$remaining" -le 0 ] && break
-            [ "$wait" -gt "$remaining" ] && wait="$remaining"
+            if (( now + wait + 90 > end )); then
+              echo "::error::Cannot dispatch step $STEP again before the job deadline. The reset needs ${wait}s."
+              exit 1
+            fi
             echo "::warning::dispatch of step $STEP failed (try $try); waiting ${wait}s for the token's hour to reset"
             sleep "$wait"
           done
