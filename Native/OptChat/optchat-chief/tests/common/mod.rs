@@ -1403,6 +1403,7 @@ pub fn settings(dir: &Path) -> Settings {
         engine_file: None,
         families: Default::default(),
         codex_preset: None,
+        codex_default_model: None,
         other_preset: None,
         brains: Default::default(),
         settings_file: dir.join("settings.json"),
