@@ -1862,7 +1862,6 @@
         "CmuxNextCompat",
         "CmuxNextControl",
         "CmuxNextDaemon",
-        "CmuxNextNotifications",
         "CmuxNextPages",
         "CmuxNextSettings",
         "CmuxNextWakeups"
@@ -2061,7 +2060,7 @@
         "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextIcons",
-        "CmuxNextMobileHost",
+        "CmuxNextKeys",
         "CmuxNextSettings",
         "CmuxNextWakeups"
       ],

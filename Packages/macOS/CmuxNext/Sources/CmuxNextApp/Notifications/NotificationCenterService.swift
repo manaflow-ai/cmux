@@ -6,7 +6,6 @@ import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextFloating
 import CmuxNextKeys
-import CmuxNextMobileHost
 import CmuxNextNotifications
 import CmuxNextSettings
 import CmuxNextTerminal
@@ -715,3 +714,4 @@ extension NotificationCenterService: AttentionBannerHost {
         return services.windows.controllers.contains { ownsKey($0) && viewedTab($0) == tabID && $0.content?.daemon.machineID == machine }
     }
 }
+@MainActor func postKeyRequestBanners(_ requests: KeyRequests, on desktop: DesktopNotifier) -> KeyRequests { requests.postBanners(on: desktop) }

@@ -3,7 +3,6 @@ import CmuxNextAgentPane
 import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextDesign
-import CmuxNextMobileHost
 import CmuxNextWakeups
 import os
 package import UserNotifications
@@ -385,7 +384,7 @@ package final class DesktopNotifier: NSObject {
         // No blanket clear here: a relaunch's first use of the center (a click on a banner the earlier launch posted)
         // would race it and find nothing. A reused id is cleared at its own post (`replacesReusedBannerIDs`).
         center.setNotificationCategories(Set([Self.defaultBannerCategory(), Self.replyBannerCategory(), Self.attentionBannerCategory(),
-                                              IPhonePairNotices.notificationCategory()] + AgentApprovalBanners.notificationCategories()))
+                                              IPhonePairNotices.notificationCategory(reviewTitle: String(localized: "notifications.action.review", defaultValue: "Review", bundle: .localizedModule))] + AgentApprovalBanners.notificationCategories()))
         self.center = center
         return center
     }
