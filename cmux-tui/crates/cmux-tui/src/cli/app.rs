@@ -82,8 +82,6 @@ mod version;
 pub(super) mod wait;
 mod web_cas;
 mod web_pieces;
-pub(super) use helper::USAGE as HELPER_USAGE;
-pub(in crate::cli) use person_actions::waiting_run_timeout;
 pub(super) use caller::caller_from;
 use caller::{CALLER_METHODS, with_caller};
 pub(super) use helper::USAGE as HELPER_USAGE;
