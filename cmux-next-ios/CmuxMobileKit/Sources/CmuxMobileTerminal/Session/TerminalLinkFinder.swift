@@ -23,15 +23,23 @@ public struct TerminalLink: Equatable, Sendable {
         self.url = url
         self.segments = segments
     }
+
+    /// An `http(s)` page: a tap on it opens it. A file path opens from the selection's
+    /// menu only (a tap on a path in the shell is a tap on the terminal).
+    public var isWeb: Bool { ["http", "https"].contains(url.scheme?.lowercased() ?? "") }
 }
 
-/// Finds the `http(s)://` link under a cell of the terminal's rows, the way the Mac
-/// does for a Cmd-click: on the row itself, or across rows when a program broke the
-/// URL onto several rows (Claude Code and Codex wrap long text with their own line
-/// breaks): a row whose last word reaches the right edge goes on with the next row's
-/// first word (a port of the Mac's `TerminalWrappedLink`), and so does a URL a word
-/// wrapper broke after a `/` or `-` short of the edge because its next piece did not
-/// fit (Codex).
+/// Finds the link under a cell of the terminal's rows, the way the Mac does for a
+/// Cmd-click: on the row itself, or across rows when a program broke the URL onto
+/// several rows (Claude Code and Codex wrap long text with their own line breaks): a
+/// row whose last word reaches the right edge goes on with the next row's first word
+/// (a port of the Mac's `TerminalWrappedLink`), and so does a path a word wrapper broke
+/// after a `/` or `-` short of the edge because its next piece did not fit (Codex).
+///
+/// A link is an `http(s)://` or `file://` URL, a bare loopback address with a port
+/// (`localhost:3000/api`, read as `http://`), or an absolute path (`/Users/me/a.swift:12`,
+/// a `file://` URL without its line and column) or one under the home folder (`~/a.html`):
+/// what Ghostty's Cmd-click opens on the Mac.
 ///
 /// ```swift
 /// let finder = TerminalLinkFinder(rows: ["see https://cmux.com/docs now"], firstRow: 40, columns: 80)
@@ -90,9 +98,7 @@ public struct TerminalLinkFinder: Sendable {
         }
         let hitPiece = pieces.firstIndex { $0.index == index } ?? 0
         let hitOffset = offsets[hitPiece] + grid[index].characterOffset(of: column, in: hit)
-        let characters = Array(joined)
-        guard let range = Self.webURL(in: characters, covering: hitOffset),
-              let url = URL(string: String(characters[range])), url.host()?.isEmpty == false else { return nil }
+        guard let (range, url) = Self.matches(in: Array(joined)).first(where: { $0.range.contains(hitOffset) }) else { return nil }
 
         var segments: [TerminalLink.Segment] = []
         for (piece, offset) in zip(pieces, offsets) {
@@ -108,33 +114,124 @@ public struct TerminalLinkFinder: Sendable {
         return TerminalLink(url: url, segments: segments)
     }
 
-    /// The `http(s)://` URL in `characters` that covers `offset`, without trailing
-    /// sentence punctuation.
-    static func webURL(in characters: [Character], covering offset: Int) -> Range<Int>? {
-        var searchFrom = 0
-        while let start = schemeStart(in: characters, from: searchFrom) {
-            var end = start
-            while end < characters.count, isLinkCharacter(characters[end]) { end += 1 }
-            while end > start, ".,;:!?'\"".contains(characters[end - 1]) { end -= 1 }
-            if end > start, characters[end - 1] == ")",
-               characters[start..<end].filter({ $0 == "(" }).count < characters[start..<end].filter({ $0 == ")" }).count {
-                end -= 1
+    /// The links a selection touches (``links(touching:)``), at most this many rows: a
+    /// longer selection (Select All) is text to copy, not a link to open.
+    public static let selectionRowLimit = 12
+
+    /// Every distinct link a selection touches, in reading order: a link counts when any
+    /// selected cell is part of it, one character of a URL a program broke over several
+    /// rows included. `spans` are the selection's rows and column ranges
+    /// (``TerminalTextSelection/rowSpans(columns:)``); give the finder ``reach`` rows
+    /// around them so a broken link's other rows are in it. Empty past
+    /// ``selectionRowLimit`` rows.
+    public func links(touching spans: [(row: Int, columns: Range<Int>)]) -> [TerminalLink] {
+        guard spans.count <= Self.selectionRowLimit else { return [] }
+        var found: [TerminalLink] = []
+        var looked = Set<TerminalCellPoint>()
+        for span in spans {
+            let index = span.row - firstRow
+            guard grid.indices.contains(index) else { continue }
+            for column in span.columns {
+                let cell = TerminalCellPoint(row: span.row, column: column)
+                guard !looked.contains(cell), grid[index].word(at: column) != nil else { continue }
+                looked.insert(cell)
+                guard let link = link(row: span.row, column: column) else { continue }
+                // The link's other cells find the same link: look once.
+                for segment in link.segments {
+                    for column in segment.start...segment.end { looked.insert(TerminalCellPoint(row: segment.row, column: column)) }
+                }
+                if !found.contains(where: { $0.url == link.url }) { found.append(link) }
             }
-            if start <= offset, offset < end { return start..<end }
-            searchFrom = max(end, start + 1)
         }
-        return nil
+        return found
     }
 
-    private static func schemeStart(in characters: [Character], from: Int) -> Int? {
-        guard from < characters.count else { return nil }
-        for start in from..<characters.count where characters[start] == "h" || characters[start] == "H" {
-            for scheme in ["https://", "http://"] where start + scheme.count <= characters.count
-                && String(characters[start..<start + scheme.count]).lowercased() == scheme {
-                return start
+    /// Every link in `characters` (one word, or the words a program broke over rows), left
+    /// to right. A URL is read first, so its own path is never a file path too.
+    static func matches(in characters: [Character]) -> [(range: Range<Int>, url: URL)] {
+        var found: [(range: Range<Int>, url: URL)] = []
+        var index = 0
+        while index < characters.count {
+            if let match = schemeURL(in: characters, at: index) ?? loopback(in: characters, at: index) ?? path(in: characters, at: index) {
+                found.append(match)
+                index = match.range.upperBound
+            } else {
+                index += 1
             }
         }
-        return nil
+        return found
+    }
+
+    /// Where a link that starts at `start` ends: its link characters, less trailing
+    /// sentence punctuation and a closing parenthesis it did not open.
+    private static func linkEnd(in characters: [Character], from start: Int) -> Int {
+        var end = start
+        while end < characters.count, isLinkCharacter(characters[end]) { end += 1 }
+        while end > start, ".,;:!?'\"".contains(characters[end - 1]) { end -= 1 }
+        if end > start, characters[end - 1] == ")",
+           characters[start..<end].filter({ $0 == "(" }).count < characters[start..<end].filter({ $0 == ")" }).count {
+            end -= 1
+        }
+        return end
+    }
+
+    private static func hasPrefix(_ characters: [Character], at start: Int, _ prefix: String) -> Bool {
+        start + prefix.count <= characters.count && String(characters[start..<start + prefix.count]).lowercased() == prefix
+    }
+
+    /// `http://`, `https://` or `file://` at `start`, with a host (web) or a path (file).
+    private static func schemeURL(in characters: [Character], at start: Int) -> (range: Range<Int>, url: URL)? {
+        guard let scheme = ["https://", "http://", "file://"].first(where: { hasPrefix(characters, at: start, $0) }) else { return nil }
+        let end = linkEnd(in: characters, from: start)
+        guard end > start + scheme.count, let url = URL(string: String(characters[start..<end])) else { return nil }
+        if scheme == "file://" {
+            // `file://host/path` (ls --hyperlink's form): the path, on the terminal's Mac.
+            guard url.path.count > 1 else { return nil }
+            return (start..<end, URL(fileURLWithPath: url.path))
+        }
+        guard url.host()?.isEmpty == false else { return nil }
+        return (start..<end, url)
+    }
+
+    /// Hosts that are always the terminal's own Mac, printed bare by dev servers.
+    static let loopbackHosts = ["localhost:", "127.0.0.1:", "0.0.0.0:", "[::1]:"]
+
+    /// `localhost:3000/path` at `start` (a word's start, a port after the colon), as `http://`.
+    private static func loopback(in characters: [Character], at start: Int) -> (range: Range<Int>, url: URL)? {
+        guard start == 0 || !isHostCharacter(characters[start - 1]),
+              let host = loopbackHosts.first(where: { hasPrefix(characters, at: start, $0) }),
+              start + host.count < characters.count, characters[start + host.count].isNumber else { return nil }
+        let end = linkEnd(in: characters, from: start)
+        guard let url = URL(string: "http://" + String(characters[start..<end])), url.port != nil else { return nil }
+        return (start..<end, url)
+    }
+
+    /// An absolute path at `start`: a `/` that starts a word (or follows `(`, `=`, a quote),
+    /// with at least two parts (`/tmp/a`; not `and/or`, not `/s`), or a path under the home
+    /// folder, `~/` and at least one part (`~/Development/report.html`, as agents print paths;
+    /// ``TerminalSelectionLink/homeURL(_:)``). A trailing `:line` or `:line:column` stays in
+    /// the range but not in the URL.
+    private static func path(in characters: [Character], at start: Int) -> (range: Range<Int>, url: URL)? {
+        let home = characters[start] == "~"
+        let slash = home ? start + 1 : start
+        guard slash < characters.count, characters[slash] == "/", slash + 1 < characters.count, characters[slash + 1] != "/",
+              start == 0 || "([='\"".contains(characters[start - 1]) else { return nil }
+        let end = linkEnd(in: characters, from: start)
+        guard end > slash else { return nil }
+        var path = String(characters[slash..<end])
+        // `file.swift:12:5`: the editor's place, not part of the file's name.
+        while let colon = path.lastIndex(of: ":"), path.index(after: colon) < path.endIndex,
+              path[path.index(after: colon)...].allSatisfy(\.isNumber) {
+            path = String(path[..<colon])
+        }
+        let parts = path.split(separator: "/")
+        guard parts.count >= (home ? 1 : 2), parts.allSatisfy({ $0.contains { $0.isLetter || $0.isNumber } }) else { return nil }
+        return (start..<end, home ? TerminalSelectionLink.homeURL("~" + path) : URL(fileURLWithPath: path))
+    }
+
+    /// What may come right before a bare host and still be part of a longer name.
+    private static func isHostCharacter(_ character: Character) -> Bool {
+        character.isLetter || character.isNumber || ".-_".contains(character)
     }
 
     /// RFC 3986 characters plus `%`: what a printed URL is made of.
@@ -245,7 +342,7 @@ struct TerminalCellRow: Sendable {
             return true
         }
         let tail = next.reversed().drop(while: { ".,;:!?'\"".contains($0) })
-        // The `(` may open its own word on the row (`(see https://…/`): count the row up to the word.
+        // The `(` may open its own word on the row (`(in /Users/…/`): count the row up to the word.
         let before = characters[..<word.characters.upperBound]
         let closes = tail.first == ")" && before.filter({ $0 == "(" }).count > before.filter({ $0 == ")" }).count
         let body = tail.drop(while: { $0 == ")" })

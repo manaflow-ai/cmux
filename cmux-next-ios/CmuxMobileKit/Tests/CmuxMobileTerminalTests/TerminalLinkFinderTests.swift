@@ -35,9 +35,12 @@ import Testing
     }
 
     @Test func onlyWebLinksAndWideCharactersKeepTheirCells() {
-        // A file URL or a bare host is not a web link; a wide character before a link
-        // shifts its cells by two.
-        #expect(TerminalLinkFinder(rows: ["file:///etc/passwd"], firstRow: 0, columns: 80).link(row: 0, column: 5) == nil)
+        // A file URL is a link but not a web one (a tap leaves it; the selection's menu opens it);
+        // a wide character before a link shifts its cells by two.
+        let file = TerminalLinkFinder(rows: ["file:///etc/passwd"], firstRow: 0, columns: 80).link(row: 0, column: 5)
+        #expect(file?.url == URL(fileURLWithPath: "/etc/passwd"))
+        #expect(file?.isWeb == false)
+        #expect(TerminalLinkFinder(rows: ["see cmux.com"], firstRow: 0, columns: 80).link(row: 0, column: 6) == nil)
         let finder = TerminalLinkFinder(rows: ["日本 http://a.io/x"], firstRow: 0, columns: 80)
         let link = finder.link(row: 0, column: 6)
         #expect(link?.url.absoluteString == "http://a.io/x")
@@ -45,51 +48,91 @@ import Testing
         #expect(finder.link(row: 0, column: 1) == nil)
     }
 
-    /// Codex's plain (non-TUI) reply on a 58-column phone: its word wrapper broke each URL
-    /// after a `/` or `-` where the next piece did not fit, short of the right edge, and
-    /// hung the rest under the bullet's text.
+    /// Codex's plain (non-TUI) reply as it reached a 58-column phone, a home folder renamed:
+    /// its word wrapper broke each path after a `/` or `-` where the next piece did not fit,
+    /// short of the right edge, and hung the rest under the bullet's text.
     static let codexReply = [
-        "  • Self-contained HTML proof (https://cmux.example.com/",
-        "    reports/cmux-v2-record-club/world/proof.html)",
+        "• The revised campaign is open in your right pane.",
         "",
-        "  • The PR (https://github.com/manaflow-ai/cmux/pull/",
-        "    85248)",
+        "  • 20-second launch film (/Users/exampleuser/Development/",
+        "    cmux-v2-record-club/world/cmux-v2.mp4)",
         "",
-        "  • Release notes (https://cmux.example.com/notes/cmux-v2-",
-        "    release-candidate.html), then more",
+        "  • 14-second vertical cut (/Users/exampleuser/",
+        "    Development/cmux-v2-record-club/world/cmux-v2-",
+        "    iphone.mp4)",
+        "",
+        "  • Interactive gallery and X previews (/Users/",
+        "    exampleuser/Development/cmux-v2-record-club/world/",
+        "    index.html)",
+        "",
+        "  • Editable production files (/Users/exampleuser/",
+        "    Development/cmux-v2-record-club/world/session.zip)",
+        "",
+        "  • Self-contained HTML proof (/Users/exampleuser/",
+        "    Development/cmux-v2-record-club/world/proof.html)",
         "",
         "  The CD, MacBooks and iPhones now share one continuous 30",
     ]
 
-    @Test func aURLCodexWrappedShortOfTheEdgeIsFoundWhole() {
-        let cases = [(0, "https://cmux.example.com/reports/cmux-v2-record-club/world/proof.html"),
-                     (3, "https://github.com/manaflow-ai/cmux/pull/85248"),
-                     (6, "https://cmux.example.com/notes/cmux-v2-release-candidate.html")]
+    @Test func aPathCodexWrappedShortOfTheEdgeIsFoundWhole() {
+        let world = "/Users/exampleuser/Development/cmux-v2-record-club/world/"
+        // (row of the path's first piece, its rows, the file): every cell of each path, on
+        // the phone's 58 columns and on a wider grid than Codex wrapped for.
+        let paths = [(2, 2, "cmux-v2.mp4"), (5, 3, "cmux-v2-iphone.mp4"), (9, 3, "index.html"),
+                     (13, 2, "session.zip"), (16, 2, "proof.html")]
         for columns in [58, 60] {
             let finder = TerminalLinkFinder(rows: Self.codexReply, firstRow: 100, columns: columns)
-            for (first, url) in cases {
-                let head = Self.codexReply[first]
-                let start = head.firstIndex(of: "(").map { head.distance(from: head.startIndex, to: $0) + 1 } ?? 0
-                for (row, column) in [(first, start + 2), (first, head.count - 2), (first + 1, 5)] {
-                    let link = finder.link(row: 100 + row, column: column)
-                    #expect(link?.url.absoluteString == url, "\(columns) cols, row \(row) col \(column)")
-                    #expect(link?.segments.count == 2, "\(url)")
+            for (first, count, file) in paths {
+                for row in first..<(first + count) {
+                    let text = Self.codexReply[row]
+                    let start = row == first ? (text.firstIndex(of: "(").map { text.distance(from: text.startIndex, to: $0) + 1 } ?? 0) : 4
+                    let end = text.count - (row == first + count - 1 ? 2 : 1)
+                    for column in [start, (start + end) / 2, end] {
+                        let link = finder.link(row: 100 + row, column: column)
+                        #expect(link?.url == URL(fileURLWithPath: world + file), "\(columns) cols, row \(row) col \(column)")
+                        #expect(link?.segments.count == count, "\(file) spans \(count) rows")
+                    }
                 }
             }
-            // The closing parenthesis and the prose after it are not the link.
-            #expect(finder.link(row: 101, column: 48) == nil)
-            #expect(finder.link(row: 109, column: 6) == nil)
+            // The closing parenthesis and the prose after it are not the path.
+            #expect(finder.link(row: 117, column: 52) == nil)
+            #expect(finder.link(row: 119, column: 6) == nil)
+        }
+    }
+
+    @Test func wrappedPathsAndURLsWithDashesDotsAndParenthesesAreJoined() {
+        let cases: [([String], Int, String)] = [
+            // A wrapper's break after `-` inside a name, then a dotted file.
+            (["  see /tmp/my-very-", "    long.name-v1.2.html done"], 28, "file:///tmp/my-very-long.name-v1.2.html"),
+            // A web page broken after `/`, with a parenthesis it opened, then a full stop.
+            (["  docs: https://en.wikipedia.org/", "    wiki/Swift_(language)."], 37, "https://en.wikipedia.org/wiki/Swift_(language)"),
+            // A file URL, then a comma.
+            (["  wrote file:///Users/me/reports/", "    results/index.html, open it"], 38, "file:///Users/me/reports/results/index.html"),
+            // A pull request broken before its number; a folder closed by the `(` before it.
+            (["  PR: https://github.com/manaflow-ai/cmux/pull/", "    85248."], 52, "https://github.com/manaflow-ai/cmux/pull/85248"),
+            (["  (in /Users/me/Development/", "    cmux-v2-record-club), done"], 32, "file:///Users/me/Development/cmux-v2-record-club"),
+            // Wrapped in parentheses, a line and column after it.
+            (["(at /Users/me/cmux/Sources/", "  App.swift:12:5)"], 32, "file:///Users/me/cmux/Sources/App.swift"),
+        ]
+        for (rows, columns, expected) in cases {
+            let finder = TerminalLinkFinder(rows: rows, firstRow: 0, columns: columns)
+            #expect(finder.link(row: 0, column: rows[0].count - 2)?.url.absoluteString == expected, "\(rows)")
+            #expect(finder.link(row: 1, column: 5)?.url.absoluteString == expected, "\(rows)")
         }
     }
 
     @Test func aRowThatEndsShortOfTheEdgeBeforeProseIsNotJoined() {
-        // The next word would have fit after the slash: a sentence went on.
-        let fits = TerminalLinkFinder(rows: ["  see https://a.io/out/", "  and more"], firstRow: 0, columns: 40)
+        // The next word would have fit after the slash: a sentence went on, not the path.
+        let fits = TerminalLinkFinder(rows: ["  see /tmp/out/", "  and more"], firstRow: 0, columns: 40)
         #expect(fits.link(row: 0, column: 8)?.segments.count == 1)
         #expect(fits.link(row: 1, column: 3) == nil)
         // It would not have fit, but it reads as prose (no slash, no extension).
         let prose = TerminalLinkFinder(rows: ["see https://cmux.com/", "  documentation."], firstRow: 0, columns: 24)
         #expect(prose.link(row: 0, column: 6)?.url.absoluteString == "https://cmux.com/")
         #expect(prose.link(row: 1, column: 4) == nil)
+        // A path broken after `-` before words that read as prose (no slash, no extension).
+        let words = TerminalLinkFinder(rows: ["see /tmp/a-", "well-known words"], firstRow: 0, columns: 16)
+        #expect(words.link(row: 0, column: 6)?.segments.count == 1)
+        #expect(words.link(row: 1, column: 2) == nil)
     }
 }

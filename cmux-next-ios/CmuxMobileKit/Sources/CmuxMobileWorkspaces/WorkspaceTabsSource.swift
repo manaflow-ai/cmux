@@ -1897,17 +1897,21 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Opens a web link on this iPhone (Safari) when there is no Mac to open it on; tests watch it.
     @ObservationIgnored public var openOnPhone: @MainActor (URL) async -> Void = { await UIApplication.shared.open($0) }
 
-    /// A terminal web link that opens on the Mac: one only the Mac reaches (its dev server on
-    /// `localhost`, a LAN or tailnet host), or any link through the link menu's Open on Mac.
-    /// The terminal decides which (`TerminalLinkRoute`, from the Rust `link_open_side`): a
-    /// public page tapped in the terminal opens on the phone and never comes here. The Mac's
-    /// Cmd-click: a cmux browser tab at `url` beside the terminal on the Mac, shown here once
-    /// the Mac lists it.
+    /// A terminal link that opens in the in-app browser: one the selection's Open Link picked
+    /// (any link, a file on the Mac included), or a tapped one only the Mac reaches (its dev
+    /// server on `localhost`, a LAN or tailnet host). The terminal decides which
+    /// (`TerminalLinkRoute`, from the Rust `link_open_side`): a public page tapped in the
+    /// terminal opens on the phone and never comes here. The Mac's Cmd-click: a cmux browser
+    /// tab at `url` beside the terminal on the Mac, shown here once the Mac lists it.
     public func openLink(_ url: URL, fromTab id: TabsKitTab.ID) async {
         // No Mac to open it on (the workspace went away, the Mac is offline or doesn't let
-        // this iPhone open tabs): Safari, never nothing.
+        // this iPhone open tabs): Safari, never nothing. A file is only on the Mac: it says so.
         guard canEditTabs, let workspace, let creator, let tab = workspaceTab(id) else {
-            await openOnPhone(url)
+            if url.isFileURL {
+                show("Connect to \(macName) to open \(url.lastPathComponent).")
+            } else {
+                await openOnPhone(url)
+            }
             return
         }
         if let pending = pendingTabTitle {

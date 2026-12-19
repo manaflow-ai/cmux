@@ -922,6 +922,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #if DEBUG
         frameLog.start()
         TerminalDockProbe.install(in: view.window)
+        TerminalLinkDemo.start(on: self)
         #endif
         startBlankWatch()
         // Back on screen (a tab switch, the grid): output that arrived while
@@ -2200,6 +2201,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             if model.isTUI { finder.rowsReplaced() }
         case .bell:
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .hoverLink:
+            // The surface keeps it for its own probe (`hyperlinks(at:)`).
+            break
         }
     }
 
@@ -3466,26 +3470,60 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// The web link under `point` (scroll view content) on the shell's rows: the tapped
     /// cell's row and the rows a program may have broken the link across.
     private func shellLink(at point: CGPoint) -> URL? {
-        guard let document, let cell = selection.cellAt(point),
+        guard let cell = selection.cellAt(point),
               selection.rectFor(cell).insetBy(dx: -2, dy: -2).contains(point) else { return nil }
+        return shellTextLink(at: cell).flatMap { $0.isWeb ? $0.url : nil }
+    }
+
+    /// The link of any kind (a page, a file) that covers `cell` on the shell's rows: the cell's
+    /// row and the rows a program may have broken the link across.
+    private func shellTextLink(at cell: TerminalCellPoint) -> TerminalLink? {
+        guard let document else { return nil }
         let first = max(document.originRow, cell.row - TerminalLinkFinder.reach)
         let last = min(document.endRow - 1, cell.row + TerminalLinkFinder.reach)
-        guard last >= first else { return nil }
+        guard last >= first, (first...last).contains(cell.row) else { return nil }
         let reader = rowReader
         let rows = (first...last).map { reader.text(TerminalAbsoluteRow($0)) ?? "" }
         return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-            .link(row: cell.row, column: cell.column)?.url
+            .link(row: cell.row, column: cell.column)
     }
 
     /// The web link under `point` (TUI host) on a full-screen app's screen.
     private func tuiLink(at point: CGPoint) -> URL? {
         guard let cell = tuiSelection.cellAt(point), tuiSelection.rectFor(cell).insetBy(dx: -2, dy: -2).contains(point) else { return nil }
+        return tuiTextLink(at: cell).flatMap { $0.isWeb ? $0.url : nil }
+    }
+
+    /// The link of any kind that covers `cell` (a viewport row) on a full-screen app's screen.
+    private func tuiTextLink(at cell: TerminalCellPoint) -> TerminalLink? {
         let first = max(0, cell.row - TerminalLinkFinder.reach)
         let last = min(surface.grid.rows - 1, cell.row + TerminalLinkFinder.reach)
-        guard last >= first else { return nil }
+        guard last >= first, (first...last).contains(cell.row) else { return nil }
         let rows = (first...last).map { tuiSelection.rowText($0) ?? "" }
         return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-            .link(row: cell.row, column: cell.column)?.url
+            .link(row: cell.row, column: cell.column)
+    }
+
+    /// The one link `selection` touches (``TerminalSelectionLink``): a link in the text of
+    /// its rows (with ``TerminalLinkFinder/reach`` rows around them, for a URL a program
+    /// broke over rows), or an OSC 8 link under one of its cells that Ghostty's viewport
+    /// shows. `rows` are the rows there are; `viewportRow` maps a selection row to
+    /// Ghostty's viewport (nil off it).
+    private func selectionLink(in selection: TerminalTextSelection, rows: Range<Int>, rowText: (Int) -> String?,
+                      viewportRow: (Int) -> Int?) -> URL? {
+        let columns = max(1, surface.grid.columns)
+        let spans = selection.rowSpans(columns: columns)
+        guard spans.count <= TerminalLinkFinder.selectionRowLimit, !rows.isEmpty else { return nil }
+        let first = max(rows.lowerBound, selection.start.row - TerminalLinkFinder.reach)
+        let last = min(rows.upperBound - 1, selection.end.row + TerminalLinkFinder.reach)
+        guard last >= first else { return nil }
+        let text = (first...last).map { rowText($0) ?? "" }
+        let textLinks = TerminalLinkFinder(rows: text, firstRow: first, columns: columns).links(touching: spans)
+        let cells = spans.flatMap { span -> [TerminalCellPoint] in
+            guard let row = viewportRow(span.row) else { return [] }
+            return span.columns.map { TerminalCellPoint(row: row, column: $0) }
+        }
+        return TerminalSelectionLink.resolve(hyperlinks: surface.hyperlinks(at: cells), textLinks: textLinks)
     }
 
     // MARK: Find
@@ -3777,18 +3815,16 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             scroll.began()
         }
         selection.autoscrollEnded = { [weak self] in self?.settleScroll() }
-        selection.linkAt = { [weak self] cell in
+        selection.linkIn = { [weak self] current in
             guard let self, let document else { return nil }
-            let first = max(document.originRow, cell.row - TerminalLinkFinder.reach)
-            let last = min(document.endRow - 1, cell.row + TerminalLinkFinder.reach)
-            guard last >= first else { return nil }
             let reader = rowReader
-            let rows = (first...last).map { reader.text(TerminalAbsoluteRow($0)) ?? "" }
-            return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-                .link(row: cell.row, column: cell.column)?.url
+            return selectionLink(in: current, rows: document.originRow..<document.endRow,
+                        rowText: { reader.text(TerminalAbsoluteRow($0)) },
+                        viewportRow: { reader.space.viewport(TerminalAbsoluteRow($0))?.index })
         }
+        selection.linkAt = { [weak self] cell in self?.shellTextLink(at: cell) }
+        selection.linkMenu = { [weak self] url in self?.model.linkMenu(url) ?? [] }
         selection.openLink = { [weak self] url, action in self?.model.openLink(url, action: action) }
-        selection.otherLinkDevice = { [weak self] url in self?.model.otherLinkDevice(url) }
         selection.install(in: scrollView)
         if let press = selection.longPress {
             press.addTarget(self, action: #selector(selectionPressChanged(_:)))
@@ -3820,17 +3856,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             return surface.viewportText(from: TerminalCellPoint(row: row, column: 0), to: TerminalCellPoint(row: row, column: last))
         }
         tuiSelection.text = { [weak self] start, end in self?.surface.viewportText(from: start, to: end) }
-        tuiSelection.linkAt = { [weak self] cell in
+        tuiSelection.linkIn = { [weak self] current in
             guard let self else { return nil }
-            let first = max(0, cell.row - TerminalLinkFinder.reach)
-            let last = min(surface.grid.rows - 1, cell.row + TerminalLinkFinder.reach)
-            guard last >= first else { return nil }
-            let rows = (first...last).map { self.tuiSelection.rowText($0) ?? "" }
-            return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-                .link(row: cell.row, column: cell.column)?.url
+            // The alternate screen's rows are Ghostty's viewport rows.
+            return selectionLink(in: current, rows: 0..<max(0, surface.grid.rows), rowText: { self.tuiSelection.rowText($0) },
+                        viewportRow: { $0 })
         }
+        tuiSelection.linkAt = { [weak self] cell in self?.tuiTextLink(at: cell) }
+        tuiSelection.linkMenu = { [weak self] url in self?.model.linkMenu(url) ?? [] }
         tuiSelection.openLink = { [weak self] url, action in self?.model.openLink(url, action: action) }
-        tuiSelection.otherLinkDevice = { [weak self] url in self?.model.otherLinkDevice(url) }
         tuiSelection.install(in: tuiHost)
     }
 
