@@ -592,7 +592,7 @@ SYNCHRONIZATION_IMPORT_M = re.compile(SYNCHRONIZATION_IMPORT.pattern, re.M)
 ISOLATED_DEINIT_M = re.compile(ISOLATED_DEINIT.pattern, re.M)
 PLAIN_DEINIT_M = re.compile(PLAIN_DEINIT.pattern, re.M)
 UNOWNED_TASK_M = re.compile(UNOWNED_TASK.pattern, re.M)
-CLASS_DECL_M = re.compile(swift_scope.CLASS_DECL.pattern, re.M)
+CLASS_DECL_M = re.compile(r"(?:^|[\s)])(?:final\s+)?class\s+(?!(?:func|var|let|subscript|init|deinit|override)\b)[A-Za-z_]\w*", re.M)
 # The everywhere rules that name a call that blocks the thread it runs on (not a lock, a timer or a buffer).
 CALLER_NOT_BLOCKING = ("DispatchSemaphore", "DispatchGroup", "NSLock", "os_unfair_lock", "asyncAfter", "unbounded")
 caller_blocking = [re.compile(rx) for name, rx in EVERYWHERE if not name.startswith(CALLER_NOT_BLOCKING)]
