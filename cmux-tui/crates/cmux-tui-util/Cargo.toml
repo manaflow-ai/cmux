@@ -11,6 +11,14 @@ description = "Small cmux-tui daemon primitives without daemon state: accept bac
 workspace = true
 
 [features]
+default = ["rusqlite", "user-settings"]
+# SQLite commit-hook span tracing (`debug_spans::traced`). Callers that only
+# need `retry`, `backoff`, `published`, or `user_settings` disable this to avoid
+# compiling bundled SQLite3 (`libsqlite3-sys`).
+rusqlite = ["dep:rusqlite"]
+# Settings-file reads (`user_settings`), which pull `cmux-config` (`plist`,
+# `quick-xml`, `notify`, `chrono-tz`, `regex`) and `cmux-tui-platform`.
+user-settings = ["dep:cmux-config", "dep:cmux-json", "dep:cmux-tui-platform"]
 # Test seams (the scoped new-workspace placement, published-value holds and poison), for dev-dependencies only.
 test-support = []
 # `Patience::run_async`, waiting on the tokio timer.
@@ -18,13 +26,13 @@ tokio = ["dep:tokio"]
 
 [dependencies]
 arc-swap.workspace = true
-cmux-config.workspace = true
+cmux-config = { workspace = true, optional = true }
 # strip_jsonc, shared with the phone host (cmux-next-ios cmux-mobile-host).
-cmux-json.workspace = true
-cmux-tui-platform.workspace = true
+cmux-json = { workspace = true, optional = true }
+cmux-tui-platform = { workspace = true, optional = true }
 getrandom.workspace = true
 libc.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, optional = true }
 serde_json.workspace = true
 tokio = { workspace = true, optional = true }
 

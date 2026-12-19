@@ -27,7 +27,7 @@ cmux-supervise-core.workspace = true
 cmux-vault-e2e.workspace = true
 cmux-json.workspace = true
 # Patience: Cloud reads retried through a transient outage (`cloud/client.rs`).
-cmux-tui-util.workspace = true
+cmux-tui-util = { path = "../cmux-tui-util", default-features = false }
 base64.workspace = true
 cmux-link.workspace = true
 cmux-unix-socket.workspace = true
