@@ -16,10 +16,10 @@ doctest = false
 default = ["http"]
 # The app server uses only scoped lifecycle requests; credentials and HTTP
 # remain in its existing host relay. Default clients retain their HTTP API.
-http = ["dep:bytes", "dep:cmux-build-space", "dep:cmux-cloud-environment", "dep:futures", "dep:getrandom", "dep:progenitor-client", "dep:regress", "dep:reqwest", "dep:tokio", "dep:openapiv3", "dep:prettyplease", "dep:progenitor", "dep:syn"]
+http = ["cmux-egress/http", "dep:bytes", "dep:cmux-build-space", "dep:cmux-cloud-environment", "dep:futures", "dep:getrandom", "dep:progenitor-client", "dep:regress", "dep:reqwest", "dep:tokio", "dep:openapiv3", "dep:prettyplease", "dep:progenitor", "dep:syn"]
 
 [dependencies]
-cmux-egress.workspace = true
+cmux-egress = { path = "../cmux-egress", default-features = false }
 url.workspace = true
 bytes = { workspace = true, optional = true }
 cmux-build-space = { workspace = true, optional = true }
@@ -49,7 +49,7 @@ syn = { version = "=3.0.6", features = ["full"], optional = true }
 
 [dev-dependencies]
 # Seeded-secret tests: gated clients send to a local capture server.
-cmux-egress = { workspace = true, features = ["capture"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 cmux-build-space = { workspace = true, features = ["testing"] }
 cmux-cloud-config.workspace = true
 rustls.workspace = true

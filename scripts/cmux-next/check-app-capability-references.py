@@ -272,6 +272,24 @@ def _walk_sorted_ext(base: Path, suffix: str) -> list[Path]:
     return found
 
 
+def _walk_sorted_ext_rel(base: Path, repo: Path, suffix: str) -> list[tuple[str, str]]:
+    if not base.is_dir():
+        return []
+    repo_prefix = str(repo).rstrip(os.sep) + os.sep
+    prefix_len = len(repo_prefix)
+    found: list[tuple[str, str]] = []
+    for dirpath, _, names in os.walk(str(base)):
+        for name in names:
+            if name.endswith(suffix):
+                full = os.path.join(dirpath, name)
+                rel = full[prefix_len:] if full.startswith(repo_prefix) else os.path.relpath(full, str(repo))
+                if os.sep != "/":
+                    rel = rel.replace(os.sep, "/")
+                found.append((full, rel))
+    found.sort(key=lambda item: item[0])
+    return found
+
+
 def _needed_key(expr: str, owner: str | None) -> tuple[str, str] | None:
     """Return the `(owner, name)` key that `resolve` would query in `by_type`, or None."""
     if _EXPR_LITERAL.fullmatch(expr):
@@ -316,11 +334,11 @@ class SwiftFile:
 
 
 def collect(repo: Path):
-    swift_paths = _walk_sorted_ext(repo / SWIFT_ROOT, ".swift")
+    swift_paths = _walk_sorted_ext_rel(repo / SWIFT_ROOT, repo, ".swift")
     catalog = fresh.gen.read_text(repo, None)
     parsed: dict[int, SwiftFile] = {}
     catalog_only: dict[int, tuple[str, str]] = {}
-    deferred: dict[int, tuple[Path, str, bytes]] = {}
+    deferred: dict[int, tuple[str, str, bytes]] = {}
     call_sites: dict[int, list[tuple[str, int, str, str | None]]] = {}
     needed_keys: set[tuple[str, str]] = set()
     endpoint: SwiftFile | None = None
@@ -328,9 +346,9 @@ def collect(repo: Path):
     # Pass 1: parse only files with capability calls, `*Capability` constants, or the endpoint catalog.
     # Files that only might contribute a cross-file `Type.constant` stay unmasked until Pass 2 proves
     # a call site actually references that `(Type, constant)`.
-    for idx, p in enumerate(swift_paths):
-        rel = str(p.relative_to(repo))
-        raw = p.read_bytes()
+    for idx, (full, rel) in enumerate(swift_paths):
+        with open(full, "rb") as handle:
+            raw = handle.read()
         has_call = any(needle in raw for needle in _CALL_BYTES) and bool(_CALL_BYTES_RE.search(raw))
         has_cap_const = (
             b"let" in raw
@@ -341,7 +359,7 @@ def collect(repo: Path):
         has_catalog = b"DaemonCapability" in raw
         is_endpoint = catalog is None and rel == ENDPOINT
         if has_call or has_cap_const or is_endpoint:
-            f = SwiftFile(p, rel, text=_decode_utf8(raw))
+            f = SwiftFile(Path(full), rel, text=_decode_utf8(raw))
             parsed[idx] = f
             if is_endpoint:
                 endpoint = f
@@ -364,7 +382,7 @@ def collect(repo: Path):
             if has_catalog:
                 catalog_only[idx] = (rel, _decode_utf8(raw))
             if b"let" in raw and b'"' in raw:
-                deferred[idx] = (p, rel, raw)
+                deferred[idx] = (full, rel, raw)
 
     # Pass 2: parse only deferred files that actually declare `let <name> = "..."` for a needed `(owner, name)` key.
     if needed_keys and deferred:
@@ -376,9 +394,9 @@ def collect(repo: Path):
                 + b"|".join(re.escape(n.encode("utf-8")) for n in needed_names)
                 + rb')\s*(?::\s*String\s*)?=\s*"'
             )
-            for idx, (p, rel, raw) in deferred.items():
+            for idx, (full, rel, raw) in deferred.items():
                 if needed_const_re.search(raw) and any(ob in raw and nb in raw for ob, nb in needed_bytes):
-                    parsed[idx] = SwiftFile(p, rel, text=_decode_utf8(raw))
+                    parsed[idx] = SwiftFile(Path(full), rel, text=_decode_utf8(raw))
                     catalog_only.pop(idx, None)
 
     by_type: dict[tuple[str, str], str] = {}
@@ -467,9 +485,9 @@ _RUST_LIST_PAT = re.compile(r'"([a-z][a-z0-9.-]*)"')
 def rust_capabilities(repo: Path) -> dict[str, str]:
     found: dict[str, str] = {}
     for root in daemon_source_roots(repo):
-        for path in _walk_sorted_ext(root, ".rs"):
-            rel = str(path.relative_to(repo))
-            raw = path.read_bytes()
+        for full, rel in _walk_sorted_ext_rel(root, repo, ".rs"):
+            with open(full, "rb") as handle:
+                raw = handle.read()
             if rel != RUST_LIST and b"CAPABILIT" not in raw:
                 continue
             text = raw.decode("utf-8", errors="replace")
@@ -486,27 +504,32 @@ def rust_capabilities(repo: Path) -> dict[str, str]:
 RUST_CHAR = re.compile(r"'(\\.[^']*|[^\\'])'")
 
 
+_RUST_TOKEN = re.compile(r'"(?:\\[\s\S]|[^"\\])*(?:"|\\|$)|\'(?:\\.[^\']*|[^\\\'])\'|//[^\n]*|/\*')
+_NOT_NL = re.compile(r"[^\n]")
+
+
 def rust_without_comments(text: str) -> str:
     """`text` with every Rust comment (line, block, nested block) blanked to spaces, newlines kept so line
     numbers hold; string and char literals stay as they are, and a comment marker inside one is not one."""
-    out = list(text)
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if c == '"':
-            i += 1
-            while i < n and text[i] != '"':
-                i += 2 if text[i] == "\\" else 1
-            i += 1
-        elif c == "'" and (char := RUST_CHAR.match(text, i)):
-            i = char.end()
-        elif text.startswith("//", i):
-            end = text.find("\n", i)
-            end = n if end < 0 else end
-            out[i:end] = " " * (end - i)
-            i = end
-        elif text.startswith("/*", i):
-            depth, j = 1, i + 2
+    if "//" not in text and "/*" not in text:
+        return text
+    out: list[str] = []
+    pos = 0
+    n = len(text)
+    while pos < n:
+        m = _RUST_TOKEN.search(text, pos)
+        if m is None:
+            out.append(text[pos:])
+            break
+        start = m.start()
+        if start > pos:
+            out.append(text[pos:start])
+        tok = m.group(0)
+        if tok.startswith("//"):
+            out.append(" " * len(tok))
+            pos = m.end()
+        elif tok == "/*":
+            depth, j = 1, m.end()
             while j < n and depth:
                 if text.startswith("/*", j):
                     depth, j = depth + 1, j + 2
@@ -514,10 +537,12 @@ def rust_without_comments(text: str) -> str:
                     depth, j = depth - 1, j + 2
                 else:
                     j += 1
-            out[i:j] = [ch if ch == "\n" else " " for ch in text[i:j]]
-            i = j
+            chunk = text[start:j]
+            out.append(" " * len(chunk) if "\n" not in chunk else _NOT_NL.sub(" ", chunk))
+            pos = j
         else:
-            i += 1
+            out.append(tok)
+            pos = m.end()
     return "".join(out)
 
 

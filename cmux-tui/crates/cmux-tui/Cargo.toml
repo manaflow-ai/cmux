@@ -260,7 +260,7 @@ cmux-signed-bundle.workspace = true
 plist = "1.10"
 cmux-host-budget.workspace = true
 cmux-proxy.workspace = true
-cmux-remote.workspace = true
+cmux-remote = { workspace = true, features = ["workspace", "ssh-artifacts"] }
 cmux-braid-path.workspace = true
 cmux-remote-protocol.workspace = true
 cmux-wg.workspace = true

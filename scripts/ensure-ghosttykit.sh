@@ -307,17 +307,30 @@ else
   TMP_DIR="$(mktemp -d "$CACHE_ROOT/.ghosttykit-tmp.XXXXXX")"
   mkdir -p "$CACHE_DIR"
   cp -R "$LOCAL_XCFRAMEWORK" "$TMP_DIR/GhosttyKit.xcframework"
-  rm -rf "$CACHE_XCFRAMEWORK"
+  rm -rf "$CACHE_XCFRAMEWORK" "$CACHE_DIR/.ranlib-stamp"
   mv "$TMP_DIR/GhosttyKit.xcframework" "$CACHE_XCFRAMEWORK"
   rmdir "$TMP_DIR"
   echo "==> Cached GhosttyKit.xcframework at $CACHE_XCFRAMEWORK"
 fi
 
+ranlib_state_sig() {
+  python3 -I - "$1" "$2" <<'PYSTAT'
+import os, sys
+tool, archive = sys.argv[1], sys.argv[2]
+ts = os.stat(tool)
+as_ = os.stat(archive)
+print(f"{tool}|{ts.st_size}:{ts.st_mtime_ns}|{as_.st_size}:{as_.st_mtime_ns}")
+PYSTAT
+}
+
 MACOS_ARCHIVE="$CACHE_XCFRAMEWORK/macos-arm64_x86_64/libghostty.a"
+RANLIB_STAMP="$CACHE_DIR/.ranlib-stamp"
 if [[ -f "$MACOS_ARCHIVE" ]]; then
   # Xcode 26 can fail to resolve symbols from Ghostty's universal static archive
-  # until its ranlib index is refreshed after reuse or copy.
-  echo "==> Refreshing libghostty archive index..."
+  # until its ranlib index is refreshed after build or copy. Record a stamp for
+  # (ranlib binary, archive size+mtime) so warm reuses skip in-place ranlib:
+  # avoiding unnecessary archive mtime bumps (which force Xcode to relink) and
+  # concurrent ranlib-vs-linker races across worktrees sharing this cache.
   if ! command -v xcrun >/dev/null 2>&1; then
     echo "error: xcrun is required to refresh libghostty archive index." >&2
     exit 1
@@ -326,7 +339,16 @@ if [[ -f "$MACOS_ARCHIVE" ]]; then
     echo "error: could not locate ranlib via xcrun." >&2
     exit 1
   fi
-  "$XCODE_RANLIB" "$MACOS_ARCHIVE"
+  ranlib_sig="$(ranlib_state_sig "$XCODE_RANLIB" "$MACOS_ARCHIVE")"
+  if [[ -f "$RANLIB_STAMP" && "$(cat "$RANLIB_STAMP")" == "$ranlib_sig" ]]; then
+    echo "==> Reusing indexed libghostty archive"
+  else
+    echo "==> Refreshing libghostty archive index..."
+    "$XCODE_RANLIB" "$MACOS_ARCHIVE"
+    updated_ranlib_sig="$(ranlib_state_sig "$XCODE_RANLIB" "$MACOS_ARCHIVE")"
+    printf '%s\n' "$updated_ranlib_sig" > "$RANLIB_STAMP.tmp.$$"
+    mv -f "$RANLIB_STAMP.tmp.$$" "$RANLIB_STAMP"
+  fi
 fi
 
 # Re-linking an unchanged target gives the link and the checkout root new mtimes, and Xcode then
