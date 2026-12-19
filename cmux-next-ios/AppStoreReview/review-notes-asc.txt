@@ -4,7 +4,7 @@
 ## Every double-quoted label must be a string the release app shows (tests/test_asc_review_package.py).
 The demo account is already paired with a demo Mac named MacBook Pro. You can review cmux without a Mac or VPN. The demo terminal and Chief use scripted replies. The demo browser loads pages on the device. On a wide iPad, the workspace list stays beside the selected workspace.
 
-Version 1.0.3 contains bug fixes and improvements. There are no purchases or subscriptions.
+Version 1.0.4 adds app icon choices under Settings → Appearance → App Icon and improves workspace navigation. There are no purchases or subscriptions.
 
 For regular accounts, cmux connects to the user's own Macs signed in to the same cmux account (4.2.7). It is not a remote desktop or cloud thin client. Commands and coding agents run on the Mac. The app draws terminals, workspaces and chats on the device. Browser and simulator tabs can stream their own views from the Mac. The connection is direct or encrypted through a relay. No VPN or full screen sharing is involved.
 
@@ -27,7 +27,7 @@ Review path (no Mac needed):
 4. Go back to the main tabs. Open "Chief" and ask how to open a browser tab.
 ## REVIEW DEMO STEPS: END
 
-The demo Chief answers on the device without sending messages to AI services. For other accounts, Chief uses the coding agent configured on the Mac. "Chief Uses AI" identifies the providers. The user taps "Agree and Send" before sharing with a new provider. Tap Chief's name to find "Share Messages with AI" and "Report a Response…".
+The demo Chief answers on the device without sending messages to AI services. For regular accounts, Chief uses the coding agent configured on the Mac. The Mac may use separate AI services to summarize earlier messages, describe attached images or classify reactions. When available, “Memory summaries” lets users choose the summary model. Before the first send, "Chief Uses AI" explains what is shared and names the AI services when known. Tapping "Agree and Send" gives permission for this installation, including later changes of account, Mac or provider. Tap Chief's name to turn off "Share Messages with AI" or choose "Report a Response…". With sharing off, Chief asks again before the next send.
 
 For regular App Store accounts, diagnostics and usage sharing is off by default. Updates preserve an explicit choice. To opt in or out, open "Settings" → "Privacy & Security" → "Share diagnostics". When sharing is on, cmux stores connection, performance and feature usage records with a random installation ID in Axiom for 30 days. Sentry receives crash and hang reports and may retain the IP address and derive an approximate location from it. See https://cmux.com/privacy-policy.
 
