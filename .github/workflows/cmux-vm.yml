@@ -277,10 +277,7 @@ jobs:
             /libs/vm-instance-identity/
             /images/cmux-vm/
             /web/scripts/cmux-vm-image/
-            /scripts/cmux-next/release/
-            /scripts/cmux-next/cloud-journey-ci.sh
-            /scripts/cmux-next/cloud-journey-proof-record.sh
-            /scripts/cmux-next/cloud-journey.ts
+            /scripts/cmux-next/
             /Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials/
             /tests/fixtures/model-stub/
       # An image roll or rollback commit (cloud-vm-image-roll.yml, image-roll-settle; the subject migrate-production

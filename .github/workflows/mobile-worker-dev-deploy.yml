@@ -91,6 +91,8 @@ jobs:
             /.github/actions/
             /scripts/ci/
             /backend/
+            /clients/ts/
+            /workers/cmux-vm/sdk/
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
