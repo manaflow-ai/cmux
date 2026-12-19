@@ -7,7 +7,8 @@ extension AuthCoordinator {
     /// - Returns: The current access and refresh tokens.
     /// - Throws: Cancellation on cancellation or session replacement, timedOut
     ///   at the deadline, networkError on a recoverable failure, or unauthorized
-    ///   when available storage has no recoverable session.
+    ///   when available storage has no recoverable session. A definitive failure
+    ///   of the current signed-in session clears its published auth state.
     public func currentTokens() async throws -> (accessToken: String, refreshToken: String) {
         try Task.checkCancellation()
         let deadline = clock.authTokenDeadline(after: timeouts.network)
@@ -23,12 +24,25 @@ extension AuthCoordinator {
         }
         try Task.checkCancellation()
         guard !deadline.hasExpired() else { throw AuthError.timedOut }
-        return try await runTokenTouchingPhase(
-            .accessToken,
-            timeout: deadline.remaining(),
-            deadline: deadline
-        ) {
-            return try await self.captureCloudTokens()
+        let generation = sessionGeneration
+        do {
+            return try await runTokenTouchingPhase(
+                .accessToken,
+                timeout: deadline.remaining(),
+                deadline: deadline
+            ) {
+                return try await self.captureCloudTokens()
+            }
+        } catch AuthError.unauthorized {
+            // Only the winning read may publish a sign-out. A late read must
+            // never clear a newer session or a transition-owned token store.
+            try Task.checkCancellation()
+            guard sessionGeneration == generation else { throw CancellationError() }
+            guard !sessionTokenTransitionIsActive else { throw AuthError.networkError }
+            if isAuthenticated && !launch.mockDataEnabled {
+                clearAuthState(reason: "cloud token read failed and no refresh token survives", preservePendingCode: true)
+            }
+            throw AuthError.unauthorized
         }
     }
 
