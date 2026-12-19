@@ -378,6 +378,8 @@ for (const presentation of ["messages", "transcript"] as const)
       presentation,
     );
     expect(container.querySelector(".cv-user__bubble")?.textContent).toContain(row.text);
+    expect(container.querySelector(".cv-user__text")?.classList.contains("selectable")).toBe(true);
+    expect(container.querySelector(".cv-user__typed")?.textContent).toContain(row.text);
     expect(container.querySelector(`button[aria-label="${translate("turn.copy")}"]`)).not.toBeNull();
     expect(container.querySelector(`button[aria-label="${translate("turn.retry")}"]`)).toBeNull();
     expect(container.querySelector(".cv-message-retry")).toBeNull();

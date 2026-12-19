@@ -149,6 +149,7 @@ function ChatHeaderToolsView({
   inboxRelevant = true,
   newButton,
   controls,
+  newTab = false,
   nativeRowTools,
   nativeNeedsYou,
   working = false,
@@ -209,6 +210,9 @@ function ChatHeaderToolsView({
   newButton?: { available: Partial<Record<NewKind, boolean>>; make: (kind: NewKind) => void };
   /// The layout when the gallery picks one; else the App's (`agentChat.headerControls`).
   controls?: HeaderControls;
+  /// New Tab keeps the ordinary header row. Consolidated top-right layouts animate their controls
+  /// leftward from the trailing ellipsis, which is not the New Tab's normal fade.
+  newTab?: boolean;
   /// Only the migrated icons; the host offers this while its native tab row is visible.
   nativeRowTools?: NativeRowToolsHost;
   /// Needs You's native menu data; the web inbox stays the source while native tools are off.
@@ -370,6 +374,7 @@ function ChatHeaderToolsView({
   // row never draws one, so it keeps the contextual style.
   const layoutPicked =
     topRightLayout !== "row" &&
+    !newTab &&
     nativeRowTools?.enabled !== true &&
     glassLook === "off" &&
     (controls ?? headerControls) !== "trio" &&

@@ -214,7 +214,7 @@ export function PromptText({
   }, [hit, reveal, long]);
   return (
     <>
-      <div ref={body} id={id} className={`cv-user__text${collapsed ? " is-clamped is-faded" : ""}`}>
+      <div ref={body} id={id} className={`cv-user__text selectable${collapsed ? " is-clamped is-faded" : ""}`}>
         <SentPromptFoldContext.Provider value={fold}>
           {children
             ? children(() => setOpen(true), head, collapsed)

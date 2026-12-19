@@ -175,14 +175,31 @@ await requireBrowserLane("retry-model-menu.test.ts", async () => {
         try {
           await page.mouse.move(4, 4);
           await eased(page);
+          const row = page.locator(".acpmux-turnSummary");
           const button = page.locator('button[aria-label="Retry with another model"]');
+          const painted = (selector: string) =>
+            page.locator(selector).evaluate((node) => {
+              const style = getComputedStyle(node);
+              const box = node.getBoundingClientRect();
+              return (
+                style.display !== "none" &&
+                style.visibility !== "hidden" &&
+                Number(style.opacity) > 0 &&
+                box.width > 0 &&
+                box.height > 0
+              );
+            });
+          expect(await row.getAttribute("data-popup-within")).toBe("");
           expect(await button.getAttribute("data-popup-open")).toBe("");
+          expect(await painted(".cv-turn-retry")).toBe(true);
+          expect(await painted('button[aria-label="Retry with another model"]')).toBe(true);
           expect(await page.locator(".cv-turn-actions").evaluate((node) => getComputedStyle(node).opacity)).toBe("1");
           // Retry and its chevron share one pill, lit while the menu is open (design/menus.md).
           const lit = () => page.locator(".cv-turn-retry").evaluate((node) => getComputedStyle(node).backgroundColor);
           expect(await lit()).not.toBe("rgba(0, 0, 0, 0)");
           await page.keyboard.press("Escape");
           await page.waitForFunction(() => !document.querySelector(".cv-turn-retry-menu[data-popup-open]"));
+          expect(await row.getAttribute("data-popup-within")).toBeNull();
           expect(await button.getAttribute("data-popup-open")).toBeNull();
           await eased(page);
           expect(await lit()).toBe("rgba(0, 0, 0, 0)");
