@@ -299,14 +299,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     /// Settings → Developer: always in DEBUG, else only for an account granted the session timeline.
     private var showsDeveloper: Bool { DeveloperPage.isAvailable }
 
-    /// Appearance's root value: the mode the cards pick.
-    private var appearanceValue: String {
-        switch settings.appearance {
-        case .light: String(localized: "Light")
-        case .dark: String(localized: "Dark")
-        case .system: String(localized: "Automatic")
-        }
-    }
+    /// Appearance's root value: the chosen card's own name. The row said "Automatic" for the card
+    /// named "System", so the page opened on a word the row had not used.
+    private var appearanceValue: String { settings.appearance.title }
 
     /// A root row with its tile.
     private func tileLabel(_ title: LocalizedStringResource, _ icon: (symbol: String, tint: SettingsTint),
