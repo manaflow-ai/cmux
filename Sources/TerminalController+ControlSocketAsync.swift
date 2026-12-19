@@ -189,7 +189,8 @@ extension TerminalController {
                         authorizedRequest
                     )
                 }
-                if authorizedRequest.method == "surface.sync_codex_native_title" {
+                if authorizedRequest.method == "surface.sync_codex_native_title"
+                    || authorizedRequest.method == "surface.sync_native_title" {
                     return try await self.v2MainAsync {
                         self.v2Result(
                             id: authorizedRequest.id?.foundationObject,
