@@ -228,7 +228,7 @@ extension RemoteLayerPanes {
                                                statedAccess: code.statedAccess)
             check.background = code.background
             return check
-        case .failure(let problem): RemoteLayerHelperCheck(problem: problem.description)
+        case .failure(let problem): return RemoteLayerHelperCheck(problem: problem.description)
         }
     }
 
