@@ -247,6 +247,9 @@ let uiLayerPreviewProducts: [Product] = [
         "CmuxNextSidebar",
         "CmuxNextTabs",
     ]),
+    // The app window's titlebar controls as a preview-only domain module. It keeps the shell host
+    // independent from CmuxNextApp while drawing the same public chrome controls.
+    .library(name: "CmuxNextUiWindowChromeModules", targets: ["CmuxNextWindowChrome"]),
     // The UI shell's HomeEngine host (Prototypes/UiLayerHost cmux-ui-home --shoot) draws HomeEngine's playgrounds
     // from an incremental build of HomeEngine and what it needs, without the app composition root.
     .library(name: "CmuxNextUiHomeModules", targets: ["CmuxNextHomeEngine"]),
@@ -292,6 +295,20 @@ let uiLayerPreviewTargets: [Target] = [
             "CmuxNextUiLayerPreview",
             .product(name: "CmuxTheme", package: "CmuxTheme"),
         ],
+        swiftSettings: uiSwiftSettings + uiLayerPreviewDefine
+    ),
+]
+
+// Debug-only window chrome playground consumed by Prototypes/UiLayerHost. The app's WindowRootView remains
+// the behavior owner, while this leaf gives the gallery a fixed, real titlebar surface without linking the app.
+let uiWindowChromePreviewTargets: [Target] = [
+    .target(
+        name: "CmuxNextWindowChrome",
+        dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+            "CmuxNextDesign",
+            "CmuxNextDesignTokens",
+        ],
+        path: "Sources/CmuxNextWindowChrome",
         swiftSettings: uiSwiftSettings + uiLayerPreviewDefine
     ),
 ]
@@ -365,7 +382,7 @@ let packageProducts: [Product] = [
     .library(name: "CmuxNextRemoteView", targets: ["CmuxNextRemoteView"]),
 ] + uiLayerPreviewProducts
 
-let packageTargets: [Target] = uiLayerPreviewTargets + [
+let packageTargets: [Target] = uiLayerPreviewTargets + uiWindowChromePreviewTargets + [
         .target(
             name: "CmuxNextCloudCredentials",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
