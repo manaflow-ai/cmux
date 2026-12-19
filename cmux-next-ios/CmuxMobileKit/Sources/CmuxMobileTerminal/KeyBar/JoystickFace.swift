@@ -53,7 +53,7 @@ struct JoystickFace: View {
 
     private var dotFace: some View {
         JoystickThumb(diameter: 12, edge: false)
-            .opacity(pose.thumbFloats ? 0 : 1)
+            .hiddenWhileFloating(pose.thumbFloats)
     }
 
     private var chevronsFace: some View {
@@ -66,7 +66,7 @@ struct JoystickFace: View {
                     .opacity(pose.heading == nil ? (pose.touching ? 0.85 : 0.6) : 0.22 + 0.78 * lit)
                     .placed(angle: heading.angle, radius: 10 + lit * 1.2)
             }
-            JoystickThumb(diameter: 9).opacity(pose.thumbFloats ? 0 : 1)
+            JoystickThumb(diameter: 9).hiddenWhileFloating(pose.thumbFloats)
         }
     }
 
@@ -110,7 +110,7 @@ struct JoystickFace: View {
                     .opacity((pose.touching ? 0.45 : 0.32) + 0.6 * lit)
                     .placed(angle: angle, radius: 11.4)
             }
-            JoystickThumb(diameter: 9).opacity(pose.thumbFloats ? 0 : 1)
+            JoystickThumb(diameter: 9).hiddenWhileFloating(pose.thumbFloats)
         }
     }
 
@@ -132,7 +132,7 @@ struct JoystickFace: View {
                     .opacity(pose.heading == nil ? 0.7 : 0.35 + 0.65 * lit)
                     .placed(angle: heading.angle, radius: 7.6)
             }
-            JoystickThumb(diameter: 5, edge: false).opacity(pose.thumbFloats ? 0 : 1)
+            JoystickThumb(diameter: 5, edge: false).hiddenWhileFloating(pose.thumbFloats)
         }
     }
 
@@ -144,7 +144,7 @@ struct JoystickFace: View {
                 .frame(width: 23, height: 23)
             StickCap()
                 .scaleEffect(pose.touching ? 0.94 : 1)
-                .opacity(pose.thumbFloats ? 0 : 1)
+                .hiddenWhileFloating(pose.thumbFloats)
         }
     }
 
@@ -165,7 +165,7 @@ struct JoystickFace: View {
                 }
                 .placed(angle: heading.angle, radius: pose.touching ? 10.5 + lit : 11.6)
             }
-            JoystickThumb(diameter: 12, edge: false).opacity(pose.thumbFloats ? 0 : 1)
+            JoystickThumb(diameter: 12, edge: false).hiddenWhileFloating(pose.thumbFloats)
         }
     }
 
@@ -236,6 +236,13 @@ struct Arrowhead: Shape {
 }
 
 private extension View {
+    /// Hides the face's thumb while `JoystickThumbOverlay` draws it, swapped at once: faded with
+    /// the face's spring, the circle sat empty for a moment after the floating thumb went (a
+    /// blink), and showed two thumbs on touch (Aziz, 2026-12-18).
+    func hiddenWhileFloating(_ floats: Bool) -> some View {
+        opacity(floats ? 0 : 1).animation(nil, value: floats)
+    }
+
     /// Turns a mark drawn pointing right to `angle` and moves it `radius` out from the center.
     func placed(angle: Double, radius: CGFloat) -> some View {
         rotationEffect(.radians(angle))

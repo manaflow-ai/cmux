@@ -107,6 +107,15 @@ final class JoystickEngine {
         }
     }
 
+    /// The drag ended without `onEnded`: SwiftUI drops it when the system cancels the gesture
+    /// (the keyboard toggles, the row scrolls, an edge swipe takes the touch) or the key bar goes
+    /// away mid-drag. Without this the floating thumb stayed where the drag left it, beside the
+    /// circle's own, and the held arrow kept repeating (Aziz, 2026-12-18).
+    func cancel() {
+        guard touching else { return }
+        release()
+    }
+
     /// The finger is on the joystick.
     var touching = false {
         didSet { if touching { returnTask?.cancel(); returning = false } }
@@ -187,6 +196,8 @@ struct Joystick: View {
     let engine: JoystickEngine
     /// Developer > Switches > Cursor Knob Look (`JoystickLook`).
     @AppStorage(JoystickLook.defaultsKey) private var lookSwitch = ""
+    /// True while the drag lives; SwiftUI resets it on a cancel too, where `onEnded` never runs.
+    @GestureState private var dragging = false
 
     var body: some View {
         // Classic cmux iOS's arrow nub: a 28 pt circle with a 12 pt dot, or one of the
@@ -214,6 +225,7 @@ struct Joystick: View {
         .contentShape(.rect)
         .gesture(
             DragGesture(minimumDistance: 0)
+                .updating($dragging) { _, state, _ in state = true }
                 .onChanged { value in
                     if !engine.touching { engine.touching = true }
                     engine.update(value.translation)
@@ -222,6 +234,10 @@ struct Joystick: View {
                     engine.release()
                 }
         )
+        .onChange(of: dragging) { _, live in
+            if !live { engine.cancel() }
+        }
+        .onDisappear { engine.cancel() }
         .accessibilityElement()
         .accessibilityLabel("Cursor joystick")
         .accessibilityHint("Drag to move the cursor; farther moves faster.")
