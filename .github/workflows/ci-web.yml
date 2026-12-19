@@ -3721,6 +3721,25 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
+          # diff-sidecar-check runs pure Rust checks (cargo fmt/clippy/test + generate_types diff
+          # against webviews/src/diff/generated/) and needs no Bun/Node install or unrelated trees.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.gitignore
+            /.github/actions/
+            /.cargo/
+            /scripts/ci/
+            /scripts/install-rust-ci.sh
+            /scripts/lib/rust-targets.sh
+            /scripts/run-diff-sidecar-cargo.sh
+            /scripts/generate-diff-sidecar-types.sh
+            /Native/DiffSidecar/
+            /cmux-tui/
+            /workers/cmux-vm/cli/
+            /first-party-apps/cloud/server/
+            /webviews/src/diff/generated/
 
       - name: Install Rust
         run: ./scripts/install-rust-ci.sh
@@ -3737,54 +3756,6 @@ jobs:
         shell: bash
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
-        shell: bash
-        continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-
-      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
-      - name: Is this runner's own Bun package cache warm
-        id: bun-warm
-        timeout-minutes: 1
-        shell: bash
-        run: |
-          d="${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}"
-          if [[ "${RESTORE_ON_WARM:-}" != 1 && -n "$(find "$d" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
-            echo "warm=true" >> "$GITHUB_OUTPUT"
-            echo "$d is already filled from this runner's earlier jobs; the cache archive is not unpacked over it"
-          fi
-        env:
-          RESTORE_ON_WARM: ${{ vars.CI_BUN_CACHE_RESTORE_WARM }}
-
-      - name: Cache Bun package cache
-        timeout-minutes: 3
-        continue-on-error: true
-        if: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/.bun/install/cache
-          key: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/bun.lock', 'webviews/bun.lock', 'cmux-tui/frontends/web/bun.lock', 'scripts/react-doctor/bun.lock', 'agent-chat/bun.lock', 'backend/bun.lock') }}
-          restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Cache Bun package cache (restore only off feat-cmux-next)
-        timeout-minutes: 3
-        continue-on-error: true
-        if: ${{ (github.ref != 'refs/heads/feat-cmux-next') && steps.bun-warm.outputs.warm != 'true' }}
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/.bun/install/cache
-          key: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/bun.lock', 'webviews/bun.lock', 'cmux-tui/frontends/web/bun.lock', 'scripts/react-doctor/bun.lock', 'agent-chat/bun.lock', 'backend/bun.lock') }}
-          restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Install webview dependencies
-        working-directory: webviews
-        run: bun install --frozen-lockfile
 
       # Format and clippy are gates: a miss is recorded and fails the job in the
       # last step, so it no longer hides the cargo tests and checks below.
