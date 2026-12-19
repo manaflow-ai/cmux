@@ -2547,7 +2547,7 @@ export function ContextRing({
   const t = useT();
   const planFraction = plan ? planUsedFraction(plan.limits) : undefined;
   const planShown = planFraction !== undefined;
-  const hover = useHoverCard(HOVER_INTENT.tooltipDelay);
+  const hover = useHoverCard(HOVER_INTENT.tooltipDelay, { dismissOnPress: false });
   const [pinned, setPinned] = useState(false);
   const wrapper = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
