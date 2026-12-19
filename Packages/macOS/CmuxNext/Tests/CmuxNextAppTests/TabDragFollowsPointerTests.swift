@@ -112,4 +112,44 @@ struct TabDragFollowsPointerTests {
         session.finishLanding()
         f.frame()
     }
+
+    /// A stationary hit-test (dwell, autoscroll or mouse-up) must not make old pointer motion recent again.
+    @Test func releaseVelocityExpiresWhilePointerRestsAndRestartsWithoutOldMomentum() async throws {
+        let f = try await Self.fixture(tabCount: 3)
+        defer { f.close() }
+        let source = try #require(f.controller.content?.panes.values.first)
+        let strip = source.view.stripView
+        let cell = try #require(strip.cells[CmuxNextTabs.TabID(source.pane.tabs[1].id)])
+        let frame = strip.tabsClip.convert(cell.frame, to: nil)
+        let start = NSPoint(x: frame.midX, y: frame.midY)
+        let session = f.services.dragSession
+        defer { session.finish(commit: false); session.finishLanding() }
+        strip.mouseDown(with: try f.event(.leftMouseDown, at: start))
+        for step in 1...10 {
+            let event = try f.event(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y - 12 * CGFloat(step)))
+            if session.drag != nil { _ = session.handle(event) } else { strip.mouseDragged(with: event) }
+            f.frame()
+        }
+        let drag = try #require(session.drag, "the tab never left its bar")
+        // A deterministic clock, independent of event dispatch and display scheduling.
+        drag.lastPointerSample = nil
+        drag.pointerVelocity = .zero
+        let p = CGPoint(x: 100, y: 100)
+        let q = CGPoint(x: 110, y: 100)
+        drag.samplePointer(p, at: 1)
+        drag.samplePointer(q, at: 1.01)
+        let moving = drag.releaseVelocity(at: 1.015)
+        #expect(moving.dx > 0)
+        // A prompt mouse-up at the last position keeps recent real motion.
+        drag.samplePointer(q, at: 1.02)
+        #expect(drag.releaseVelocity(at: 1.025) == moving)
+        // The pointer rests while a dwell or autoscroll hit-test runs.
+        drag.samplePointer(q, at: 1.08)
+        #expect(drag.releaseVelocity(at: 1.081) == .zero)
+        // Even a first changed sample after that pause must not inherit old momentum.
+        drag.samplePointer(CGPoint(x: 109, y: 100), at: 1.10)
+        #expect(drag.releaseVelocity(at: 1.101) == .zero)
+        drag.samplePointer(CGPoint(x: 108, y: 100), at: 1.11)
+        #expect(drag.releaseVelocity(at: 1.111).dx < 0)
+    }
 }

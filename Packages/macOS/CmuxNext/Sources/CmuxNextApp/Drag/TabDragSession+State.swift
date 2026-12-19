@@ -99,20 +99,30 @@ extension TabDragSession {
             self.point = point
         }
 
-        /// Records a pointer position for the release velocity.
+        /// Dwell, autoscroll and mouse-up can hit-test the same position again.
+        /// Only actual pointer movement refreshes the velocity's age.
         func samplePointer(_ point: CGPoint, at time: CFTimeInterval) {
-            if let last = lastPointerSample, time > last.time {
-                let dt = time - last.time
+            guard let last = lastPointerSample else {
+                lastPointerSample = (point, time)
+                return
+            }
+            guard time > last.time, point != last.point else { return }
+            let dt = time - last.time
+            if dt > Self.pointerIdleInterval {
+                pointerVelocity = .zero
+            } else {
                 let instant = CGVector(dx: (point.x - last.point.x) / dt, dy: (point.y - last.point.y) / dt)
                 pointerVelocity = CGVector(dx: pointerVelocity.dx * 0.4 + instant.dx * 0.6, dy: pointerVelocity.dy * 0.4 + instant.dy * 0.6)
             }
             lastPointerSample = (point, time)
         }
 
-        /// The velocity to carry into a release at `time`: zero when the
-        /// pointer had stopped (no sample in the last 50 ms).
+        private static let pointerIdleInterval: CFTimeInterval = 0.05
+
+        /// The velocity to carry into a release at `time`: zero after 50 ms
+        /// without pointer movement.
         func releaseVelocity(at time: CFTimeInterval) -> CGVector {
-            guard let last = lastPointerSample, time - last.time <= 0.05 else { return .zero }
+            guard let last = lastPointerSample, time >= last.time, time - last.time <= Self.pointerIdleInterval else { return .zero }
             return pointerVelocity
         }
     }
