@@ -1,5 +1,11 @@
 use super::*;
 
+#[cfg(feature = "http")]
+use std::sync::Arc;
+
+#[cfg(feature = "http")]
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+
 #[test]
 fn the_audit_keeps_allowed_and_refused_connections() {
     set_mode(Mode::Enforce);

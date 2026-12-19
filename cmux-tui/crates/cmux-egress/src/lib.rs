@@ -43,18 +43,25 @@
 
 #[cfg(feature = "capture")]
 pub mod capture;
+#[cfg(feature = "http")]
+mod http;
+
+#[cfg(feature = "blocking")]
+pub use http::blocking_client_builder;
+#[cfg(all(test, feature = "http"))]
+use http::{
+    Env, REFUSED_PROXY_HOST, gated_proxy, gated_proxy_matcher, install_crypto_provider,
+    refused_by_proxy, refused_proxy,
+};
+#[cfg(feature = "http")]
+pub use http::{Gate, client, client_builder, client_builder_with, get};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 use std::net::IpAddr;
-#[cfg(feature = "http")]
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
-
-#[cfg(feature = "http")]
-use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 
 /// The `connects` hosts of docs/privacy.md, one per line; `*` stands for one
 /// part of a name filled in at run time (`*.atlassian.net`).
@@ -557,61 +564,6 @@ pub fn unlisted() -> Vec<(String, &'static str)> {
     unlisted_log().lock().map(|seen| seen.iter().cloned().collect()).unwrap_or_default()
 }
 
-/// The resolver every gated client uses: [`check`], then the inner resolver's
-/// lookup (the system's, unless [`client_builder_with`] names another).
-#[cfg(feature = "http")]
-#[derive(Clone)]
-pub struct Gate {
-    site: &'static str,
-    inner: Option<Arc<dyn Resolve>>,
-}
-
-#[cfg(feature = "http")]
-impl fmt::Debug for Gate {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Gate").field("site", &self.site).finish_non_exhaustive()
-    }
-}
-
-#[cfg(feature = "http")]
-impl Gate {
-    pub fn new(site: &'static str) -> Gate {
-        Gate { site, inner: None }
-    }
-
-    /// The gate in front of `inner` (acpmux's IPv6-first resolver).
-    pub fn wrapping(site: &'static str, inner: impl Resolve + 'static) -> Gate {
-        Gate { site, inner: Some(Arc::new(inner)) }
-    }
-}
-
-#[cfg(feature = "http")]
-impl Resolve for Gate {
-    fn resolve(&self, name: Name) -> Resolving {
-        if let Some(host) = refused_by_proxy(name.as_str()) {
-            // The proxy [`gated_proxy`] picks for a refused request: refuse it here, naming
-            // the host that was refused, not the proxy.
-            let refused = Refused { host, site: self.site };
-            return Box::pin(async move { Err(Box::new(refused) as Box<dyn Error + Send + Sync>) });
-        }
-        if let Err(refused) = check(name.as_str(), self.site) {
-            return Box::pin(async move { Err(Box::new(refused) as Box<dyn Error + Send + Sync>) });
-        }
-        #[cfg(feature = "capture")]
-        if let Some(addr) = capture::redirect(name.as_str()) {
-            return Box::pin(async move { Ok(Box::new(std::iter::once(addr)) as Addrs) });
-        }
-        if let Some(inner) = &self.inner {
-            return inner.resolve(name);
-        }
-        let host = name.as_str().to_owned();
-        Box::pin(async move {
-            let addrs: Vec<_> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
-            Ok(Box::new(addrs.into_iter()) as Addrs)
-        })
-    }
-}
-
 /// Whether the seeded-secret capture is on (feature `capture`): a caller that
 /// sets its own TLS configuration keeps the builder's capture CA instead.
 pub fn capturing() -> bool {
@@ -620,178 +572,6 @@ pub fn capturing() -> bool {
         return true;
     }
     false
-}
-
-/// A builder with the capture CA trusted when capture is on (feature `capture`).
-#[cfg(feature = "http")]
-fn trusting_capture(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
-    #[cfg(feature = "capture")]
-    if let Some(root) = capture::root() {
-        return builder.add_root_certificate(root);
-    }
-    builder
-}
-
-/// The host of the proxy a refused request is sent to: [`Gate`] refuses it, so
-/// the request fails before a packet leaves even when another proxy is set.
-#[cfg(feature = "http")]
-const REFUSED_PROXY_HOST: &str = "egress-refused.cmux.invalid";
-
-/// The proxy URL for a refused request to `host`: `HOST.`[`REFUSED_PROXY_HOST`], so the
-/// resolver's refusal names the host (2026-11-29: `harness install claude` read only
-/// "egress-refused.cmux.invalid is not a host", hiding the unlisted `downloads.claude.ai`);
-/// a name too long for that gets the bare proxy host.
-#[cfg(feature = "http")]
-fn refused_proxy(host: &str) -> Option<reqwest::Url> {
-    reqwest::Url::parse(&format!("http://{host}.{REFUSED_PROXY_HOST}:9"))
-        .ok()
-        .filter(|url| url.host_str().is_some_and(|h| h.len() <= 253))
-        .or_else(|| reqwest::Url::parse(&format!("http://{REFUSED_PROXY_HOST}:9")).ok())
-}
-
-/// The refused host a [`refused_proxy`] name stands for, or None for any other name.
-#[cfg(feature = "http")]
-fn refused_by_proxy(name: &str) -> Option<String> {
-    if name == REFUSED_PROXY_HOST {
-        return Some(REFUSED_PROXY_HOST.to_owned());
-    }
-    name.strip_suffix(REFUSED_PROXY_HOST)
-        .and_then(|rest| rest.strip_suffix('.'))
-        .filter(|host| !host.is_empty())
-        .map(str::to_owned)
-}
-
-/// Reads one environment variable (the process's, or a test's).
-#[cfg(feature = "http")]
-type Env = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
-
-#[cfg(feature = "http")]
-fn process_env() -> Env {
-    Arc::new(|name| std::env::var(name).ok())
-}
-
-/// The proxy the environment names for `scheme` (`HTTPS_PROXY` for https,
-/// `HTTP_PROXY` for http, else `ALL_PROXY`; either case).
-#[cfg(feature = "http")]
-fn env_proxy(scheme: &str, env: &Env) -> Option<reqwest::Url> {
-    let names: [&str; 4] = if scheme == "https" {
-        ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
-    } else {
-        ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
-    };
-    let raw = names
-        .iter()
-        .find_map(|name| env(name).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()))?;
-    reqwest::Url::parse(&raw)
-        .ok()
-        .filter(|url| url.has_host())
-        .or_else(|| reqwest::Url::parse(&format!("http://{raw}")).ok())
-}
-
-/// Whether `NO_PROXY` (either case) sends `host` direct: `*`, the host, or a
-/// parent domain (`example.com` and `.example.com` both cover `a.example.com`).
-#[cfg(feature = "http")]
-fn no_proxy_covers(host: &str, env: &Env) -> bool {
-    let list = env("NO_PROXY").or_else(|| env("no_proxy")).unwrap_or_default();
-    list.split(',').map(str::trim).filter(|entry| !entry.is_empty()).any(|entry| {
-        if entry == "*" {
-            return true;
-        }
-        let entry = host_of(entry);
-        let domain = entry.trim_start_matches('.');
-        !domain.is_empty() && (host == domain || host.ends_with(&format!(".{domain}")))
-    })
-}
-
-/// The proxy for one request to `url` made for `site`: a refused host gets
-/// [`REFUSED_PROXY_HOST`] (whatever proxy is set), a passing one the
-/// environment's proxy unless `NO_PROXY` covers it, else none (direct, and
-/// the resolver checks the host again).
-#[cfg(feature = "http")]
-fn gated_proxy(url: &reqwest::Url, site: &'static str, env: &Env) -> Option<reqwest::Url> {
-    let host = host_of(url.host_str()?);
-    if check(&host, site).is_err() {
-        return refused_proxy(&host);
-    }
-    if no_proxy_covers(&host, env) {
-        return None;
-    }
-    env_proxy(url.scheme(), env)
-}
-
-/// reqwest's proxy for a gated client, in place of its own reading of the
-/// environment: [`gated_proxy`] for each connection.
-#[cfg(feature = "http")]
-fn gated_proxy_matcher(site: &'static str, env: Env) -> reqwest::Proxy {
-    reqwest::Proxy::custom(move |url| gated_proxy(url, site, &env))
-}
-
-#[cfg(feature = "http")]
-fn install_crypto_provider() {
-    // reqwest is built without a default rustls provider; a client built before one is installed panics.
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    // Every gated builder comes through here: the person's proxy is theirs to name.
-    allow_proxy_env();
-}
-
-/// A reqwest client builder whose every connection passes the gate. `site`
-/// names the caller (`"cmux_cloud_api::http"`) for the refusal line. The
-/// environment's proxy is picked by the gate after the target host passes; a
-/// proxy the caller adds comes after it, so it too sees only passing hosts.
-#[cfg(feature = "http")]
-pub fn client_builder(site: &'static str) -> reqwest::ClientBuilder {
-    install_crypto_provider();
-    trusting_capture(
-        reqwest::Client::builder()
-            .dns_resolver(Arc::new(Gate::new(site)))
-            .proxy(gated_proxy_matcher(site, process_env())),
-    )
-}
-
-/// [`client_builder`] with the gate in front of `resolver` instead of the
-/// system's lookup.
-#[cfg(feature = "http")]
-pub fn client_builder_with(
-    site: &'static str,
-    resolver: impl Resolve + 'static,
-) -> reqwest::ClientBuilder {
-    install_crypto_provider();
-    trusting_capture(
-        reqwest::Client::builder()
-            .dns_resolver(Arc::new(Gate::wrapping(site, resolver)))
-            .proxy(gated_proxy_matcher(site, process_env())),
-    )
-}
-
-/// [`client_builder`] for reqwest's blocking client (feature `blocking`).
-#[cfg(feature = "blocking")]
-pub fn blocking_client_builder(site: &'static str) -> reqwest::blocking::ClientBuilder {
-    install_crypto_provider();
-    let builder = reqwest::blocking::Client::builder()
-        .dns_resolver(Arc::new(Gate::new(site)))
-        .proxy(gated_proxy_matcher(site, process_env()));
-    #[cfg(feature = "capture")]
-    if let Some(root) = capture::root() {
-        return builder.add_root_certificate(root);
-    }
-    builder
-}
-
-/// A gated `reqwest::Client::new()`: a client with reqwest's defaults whose
-/// every connection passes the gate. Err where `Client::new()` would panic
-/// (no TLS backend).
-#[cfg(feature = "http")]
-pub fn client(site: &'static str) -> reqwest::Result<reqwest::Client> {
-    client_builder(site).build()
-}
-
-/// A gated `reqwest::get(url)`.
-#[cfg(feature = "http")]
-pub async fn get<U: reqwest::IntoUrl>(
-    url: U,
-    site: &'static str,
-) -> reqwest::Result<reqwest::Response> {
-    client(site)?.get(url).send().await
 }
 
 /// The WebSocket half of the gate: tokio-tungstenite's connects, the request's
