@@ -68,7 +68,7 @@ final class AgentPaneMetalSide {
     /// `debug.metal_transcript` `inject`: `items` as the daemon's records into the chat of the pane showing
     /// `session` (or the first pane with a Metal side), so the page and the Metal side draw the same records.
     /// Returns the pane's session and how many frames went in.
-    static func inject(_ items: [TranscriptItem], session: String?) -> (String, Int)? {
+    static func inject(_ items: [TranscriptItem], session: String?) -> (session: String, frames: Int)? {
         guard let pane = panes.allObjects.first(where: {
             side(of: $0, create: false) != nil && (session == nil || $0.model.sessionId == session)
         }), let id = pane.model.sessionId, let socket = pane.model.transport.socket,

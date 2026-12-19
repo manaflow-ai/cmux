@@ -32,26 +32,32 @@ nonisolated struct AgentPaneMetalInject {
                 put("mux", "turn_started", ["turnId": "t\(turn)"])
                 continue
             }
+            let next: [String: Any]
             switch item.kind {
-            case .text: update(["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": text]])
-            case .thought: update(["sessionUpdate": "agent_thought_chunk", "content": ["type": "text", "text": text]])
+            case .text: next = ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": text]]
+            case .thought: next = ["sessionUpdate": "agent_thought_chunk", "content": ["type": "text", "text": text]]
             case .tool:
                 let command = item.title.hasPrefix("Run `") ? String(item.title.dropFirst(5).dropLast()) : item.title
-                update(tool(item, kind: "execute", extra: ["rawInput": ["command": command],
-                                                           "content": [["type": "content", "content": ["type": "text", "text": text]]]]))
+                next = tool(item, kind: "execute", extra: [
+                    "rawInput": ["command": command],
+                    "content": [["type": "content", "content": ["type": "text", "text": text]] as [String: Any]],
+                ])
             case .diff:
-                let (path, old, new) = Self.sides(text)
-                update(tool(item, kind: "edit", extra: ["locations": [["path": path]], "rawInput": ["file_path": path],
-                                                        "content": [["type": "diff", "path": path, "oldText": old, "newText": new]]]))
+                let (path, before, after) = Self.sides(text)
+                next = tool(item, kind: "edit", extra: [
+                    "locations": [["path": path]], "rawInput": ["file_path": path],
+                    "content": [["type": "diff", "path": path, "oldText": before, "newText": after]],
+                ])
             case .image:
                 var image = item
                 image.title = "Read \(text)"
-                update(tool(image, kind: "read", extra: [
+                next = tool(image, kind: "read", extra: [
                     "locations": [["path": "/home/dev/cmux/\(text)"]],
                     "content": [["type": "content", "content": ["type": "image", "mimeType": "image/png",
-                                                                "data": Self.png(item.imageSize)]]],
-                ]))
+                                                                "data": Self.png(item.imageSize)]] as [String: Any]],
+                ])
             }
+            update(next)
         }
     }
 
@@ -69,7 +75,7 @@ nonisolated struct AgentPaneMetalInject {
 
     private mutating func update(_ update: [String: Any]) {
         put("in", update["sessionUpdate"] as? String ?? "", ["method": "session/update",
-                                                             "params": ["sessionId": session, "update": update]])
+                                                             "params": ["sessionId": session, "update": update] as [String: Any]])
     }
 
     private mutating func put(_ dir: String, _ kind: String, _ msg: [String: Any]) {
@@ -109,7 +115,7 @@ nonisolated struct AgentPaneMetalInject {
         context.fill(CGRect(x: 0, y: 0, width: width / 5, height: height - 28))
         guard let image = context.makeImage() else { return "" }
         let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return "" }
+        guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, UTType.png.identifier as CFString, 1, nil) else { return "" }
         CGImageDestinationAddImage(destination, image, nil)
         CGImageDestinationFinalize(destination)
         return (data as Data).base64EncodedString()

@@ -99,7 +99,7 @@ nonisolated final class AgentPaneMetalFeed: @unchecked Sendable {
             let meta = (params["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
             guard let seq = meta?["seq"] as? Int, let update = params["update"] as? [String: Any] else { return [] }
             return [["sessionId": params["sessionId"] ?? NSNull(), "seq": seq, "dir": "in",
-                     "kind": update["sessionUpdate"] ?? "", "msg": ["method": "session/update", "params": ["update": update]]]]
+                     "kind": update["sessionUpdate"] ?? "", "msg": ["method": "session/update", "params": ["update": update]] as [String: Any]]]
         case nil:
             // A reply to the page's `_acpmux/events` or `_acpmux/attach`: a page of the chat's records.
             let result = object["result"] as? [String: Any]

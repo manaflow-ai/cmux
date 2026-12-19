@@ -52,10 +52,11 @@ public struct AgentPaneMetalDebug {
         case "inject":
             let fixture = params["fixture"]?.stringValue ?? "mixed-40"
             let items = TranscriptFixtures.Set(name: fixture, size: params["size"]?.intValue).map { TranscriptFixtures.items($0) } ?? []
-            guard let (session, frames) = AgentPaneMetalSide.inject(items, session: params["session"]?.stringValue) else {
+            guard let sent = AgentPaneMetalSide.inject(items, session: params["session"]?.stringValue) else {
                 return .object(["error": .string("no agent chat pane with the Metal side (turn on `live` and open a chat)")])
             }
-            return .object(["session": .string(session), "frames": .number(Double(frames)), "items": .number(Double(items.count))])
+            return .object(["session": .string(sent.session), "frames": .number(Double(sent.frames)),
+                            "items": .number(Double(items.count))])
         case "live":
             AgentPaneMetalSide.setEnabled(params["enabled"]?.boolValue ?? !AgentPaneMetalSide.enabled)
             return state()
