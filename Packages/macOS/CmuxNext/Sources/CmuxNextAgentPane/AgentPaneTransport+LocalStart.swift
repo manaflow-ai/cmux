@@ -11,9 +11,13 @@ extension AgentPaneTransport {
         ".acpmux", ".cmux", ".claude", ".codex",
     ]
 
-    /// Mode / config values that always keep the harness asking (safe downgrades or read-only modes).
+    /// Mode / config values that always keep the harness asking (safe downgrades or read-only modes),
+    /// lowercased. Muse Code's `onRequest`, `promptUnmatched` and `denyUnmatched` ask or refuse
+    /// (its `allowAll` does not, and stays gated): without them a pick of Deny unmatched hit the
+    /// gesture rule and came back "Click the choice again to apply it." (cmux#83981).
     private nonisolated static let safeAskingModes: Set<String> = [
         "plan", "default", "read-only", "readonly", "ask", "normal",
+        "onrequest", "promptunmatched", "denyunmatched",
     ]
 
     /// Non-mode `session/set_config_option` IDs explicitly verified as non-escalating composer
