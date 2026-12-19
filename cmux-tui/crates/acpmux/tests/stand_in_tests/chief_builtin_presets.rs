@@ -402,9 +402,18 @@ async fn restarted_codex(tag: &str, nightly: bool) {
     std::fs::create_dir_all(mux.join("optchat")).unwrap();
     std::fs::set_permissions(&mux, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::set_permissions(mux.join("optchat"), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let profile_bin = user.join("profile-tools");
+    let foreign_bin = user.join("unrelated-bin");
+    let tool_bin = user.join("agent-tools");
+    for bin in [&tool_bin, &foreign_bin, &profile_bin] {
+        std::fs::create_dir_all(bin).unwrap();
+        let path = bin.join("cmux");
+        std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     std::fs::write(
         home.join("config.json"),
-        json!({"harnesses":{"fcodex":{"argv":["python3",FAKE],"family":"codex"},"fother":{"argv":["python3",FAKE],"family":"gemini"}}}).to_string(),
+        json!({"harnesses":{"fcodex":{"argv":["python3",FAKE],"family":"codex"},"fother":{"argv":["python3",FAKE],"family":"gemini","env":{"PATH":profile_bin}}}}).to_string(),
     )
     .unwrap();
     // A restart can be requested in a different build's terminal.
@@ -429,6 +438,8 @@ async fn restarted_codex(tag: &str, nightly: bool) {
             .env("HOME", &user)
             .env("ACPMUX_HOME", &home)
             .env("ACPMUX_SOCKET", &socket)
+            .env("CMUX_AGENT_TOOLS_BIN_DIR", &tool_bin)
+            .env("ACPMUX_AGENT_TOOLS", "1")
             .env_remove("ACPMUX_CHIEF_MUX_HOME")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
@@ -439,6 +450,8 @@ async fn restarted_codex(tag: &str, nightly: bool) {
             cmd.env("CMUX_TUI_SOCKET", user.join("unrelated.sock"))
                 .env("CMUX_BUNDLE_ID", "com.cmuxterm.app.debug.unrelated")
                 .env("CMUX_TAG", "unrelated")
+                .env("CMUX_BUNDLED_CLI_PATH", foreign_bin.join("cmux"))
+                .env("XDG_RUNTIME_DIR", user.join("wrong-runtime"))
                 .env("CMUX_CHIEF_OWNER_SOCKET", user.join("unrelated-owner.sock"));
         }
         let mut child = tokio::process::Command::from(cmd).kill_on_drop(true).spawn().unwrap();
@@ -463,7 +476,6 @@ async fn restarted_codex(tag: &str, nightly: bool) {
                 .call("_acpmux/presets", json!({"name":other,"set":{"harness":"fother"}}))
                 .await;
             assert!(install.get("error").is_none(), "{install}");
-            let owner = cmux_home_rules::chief_home::home::session_name(&mux.to_string_lossy());
             for (profile, preset) in
                 [("fother", Some(&other)), ("fother", None), ("fother", Some(&other))]
             {
@@ -491,11 +503,22 @@ async fn restarted_codex(tag: &str, nightly: bool) {
                     format!("CMUX_TUI_SOCKET={}", expected.display())
                 );
                 if preset.is_some() {
+                    let path = chief.prompt_text(session, "env: PATH").await;
+                    let dirs: Vec<_> =
+                        std::env::split_paths(path.strip_prefix("PATH=").unwrap()).collect();
+                    assert_ne!(dirs.first(), Some(&foreign_bin), "{dirs:?}");
+                    assert!(dirs.contains(&profile_bin), "{dirs:?}");
+                    let servers: Value =
+                        serde_json::from_str(&chief.prompt_text(session, "mcp").await).unwrap();
+                    let mcp = servers
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|s| s["name"] == "cmux")
+                        .expect("Chief's cmux server");
+                    let route = mcp["env"].as_array().unwrap();
                     for (k, v) in [
-                        (
-                            "CMUX_CHIEF_OWNER_SOCKET",
-                            cmux::raw::default_socket_path(&owner).display().to_string(),
-                        ),
+                        ("CMUX_CHIEF_OWNER_SOCKET", String::new()),
                         ("CMUX_CHIEF_HOME", mux.display().to_string()),
                         ("CMUX_SOCKET_PATH", control.display().to_string()),
                         ("CMUX_APP_DAEMON_SOCKET", daemon.display().to_string()),
@@ -506,6 +529,9 @@ async fn restarted_codex(tag: &str, nightly: bool) {
                             chief.prompt_text(session, &format!("env: {k}")).await,
                             format!("{k}={v}")
                         );
+                        let value =
+                            route.iter().find(|e| e["name"] == k).and_then(|e| e["value"].as_str());
+                        assert_eq!(value, Some(v.as_str()), "MCP {k}");
                     }
                 }
             }

@@ -242,37 +242,59 @@ fn chief_home() -> Option<PathBuf> {
     None
 }
 
+/// A launch-only marker. Never accept this from a profile or a client.
+pub(crate) const APP_ROUTE: &str = "ACPMUX_INTERNAL_CHIEF_APP_ROUTE";
+
+/// Only the built-in cmux server gets the app route. Its stdio
+/// launcher may discard everything outside the server's own env.
+pub(crate) const ROUTE_KEYS: &[&str] = &[
+    "CMUX_SOCKET_PATH",
+    "CMUX_APP_DAEMON_SOCKET",
+    "CMUX_TUI_SOCKET",
+    "CMUX_MUX_SOCKET",
+    "CMUX_CHIEF_OWNER_SOCKET",
+    "CMUX_CHIEF_HOME",
+    "CMUX_TAG",
+    "CMUX_BUNDLE_ID",
+    "CMUX_BUNDLED_CLI_PATH",
+    "CMUX_TUI_CLI",
+    "CMUX_BIN",
+];
+
 /// A neutral restart can run inside a terminal of another cmux build.
 /// Its CLI and sockets must not redirect a restored Chief's commands.
-/// Apply at spawn: stored presets can predate the daemon that adopted
-/// them. The short-lived binding supplies the home, never a client.
+/// Apply at spawn, including for presets installed before handoff.
 #[cfg(unix)]
 pub(crate) fn restore_app_route(name: &str, env: &mut BTreeMap<String, String>) {
     let Some(builtin) = parse(name) else { return };
     if !matches!(builtin.role, Role::Turn(_) | Role::Sub { .. }) {
         return;
     }
-    let Some(root) = handoff::restored() else { return };
     let ctx = Context::current();
+    let Some(root) = &ctx.chief_home else { return };
     let Ok(home) = ctx.chief(&builtin.home_id) else { return };
     if env.get("MUX_HOME").map(Path::new) != Some(home.as_path()) {
         return;
     }
-    // Use the same stable paths as ChiefAppLinks even if the app
-    // has temporarily removed a link during a relaunch. The CLI
-    // falls back to the Chief's own daemon while the app is away.
     let root = root.to_string_lossy();
     let links = cmux_home_rules::chief_home::acpmux::links(&root);
-    let session = cmux_home_rules::chief_home::home::session_name(&root);
-    let owner = cmux::raw::default_socket_path(&session);
+    let restored = handoff::restored().is_some();
+    // Persist the original host's verified app links in the MCP launch
+    // too. That launch can outlive the daemon. Keep standalone and
+    // explicitly configured custom socket routes unchanged.
+    if !restored && !links.host_environment.iter().all(|(k, v)| ctx.pinned.get(k) == Some(v)) {
+        return;
+    }
+    env.insert(APP_ROUTE.into(), "1".into());
     env.extend(links.host_environment);
     for key in ["CMUX_TUI_SOCKET", "CMUX_MUX_SOCKET"] {
         env.insert(key.to_owned(), links.daemon_link.clone());
     }
-    env.insert("CMUX_CHIEF_OWNER_SOCKET".into(), owner.display().to_string());
+    // With no trusted owner path, the CLI resolves the owner from
+    // this exact Chief home using its normal platform runtime rules.
+    let owner = if restored { None } else { ctx.pinned.get("CMUX_CHIEF_OWNER_SOCKET") };
+    env.insert("CMUX_CHIEF_OWNER_SOCKET".into(), owner.cloned().unwrap_or_default());
     env.insert("CMUX_CHIEF_HOME".into(), root.into_owned());
-    // Only a socket override leaves the executable's own build identity
-    // intact (cmux-tui app_identity). Never borrow the caller's build.
     for key in ["CMUX_BUNDLE_ID", "CMUX_TAG"] {
         env.insert(key.to_owned(), String::new());
     }
@@ -283,10 +305,9 @@ pub(crate) fn restore_app_route(name: &str, env: &mut BTreeMap<String, String>) 
         .filter(|cli| cli.is_file())
         .map(|cli| cli.display().to_string())
         .unwrap_or_default();
-    for key in ["CMUX_TUI_CLI", "CMUX_BUNDLED_CLI_PATH"] {
+    for key in ["CMUX_TUI_CLI", "CMUX_BUNDLED_CLI_PATH", "CMUX_BIN"] {
         env.insert(key.to_owned(), cli.clone());
     }
-    env.insert("PATH".into(), ctx.subagent_path());
 }
 
 /// What the definition reads from this daemon (never from a client).

@@ -296,12 +296,6 @@ impl Hub {
         for a in p.argv.iter_mut() {
             *a = expand_env_value(a, &meta.cwd, &home, &model);
         }
-        #[cfg(unix)]
-        if !meta.remote_origin
-            && let Some(name) = &meta.preset
-        {
-            crate::config::chief_builtins::restore_app_route(name, &mut p.env);
-        }
         // An adopted chat that no profile's store holds runs on its own store.
         meta.apply_chat_store(&mut p.env);
         // The session's own env last, over the preset, never expanded: its
@@ -318,6 +312,13 @@ impl Hub {
                 continue;
             }
             p.env.insert(k.clone(), v.clone());
+        }
+        p.env.remove(crate::config::chief_builtins::APP_ROUTE);
+        #[cfg(unix)]
+        if !meta.remote_origin
+            && let Some(name) = &meta.preset
+        {
+            crate::config::chief_builtins::restore_app_route(name, &mut p.env);
         }
         // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
         // here from who created it, after the session env: never a profile's or request's.

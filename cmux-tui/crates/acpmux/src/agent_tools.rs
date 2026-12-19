@@ -1518,6 +1518,17 @@ impl AgentTools {
             {
                 server.env.push((CHIEF_ENGINE_ENV.to_owned(), engine.clone()));
             }
+            if server.name == CMUX_SERVER
+                && session_env.contains_key(crate::config::chief_builtins::APP_ROUTE)
+            {
+                let keys = crate::config::chief_builtins::ROUTE_KEYS;
+                server.env.retain(|(key, _)| !keys.contains(&key.as_str()));
+                server.env.extend(
+                    keys.iter().filter_map(|&key| {
+                        session_env.get(key).map(|v| (key.to_owned(), v.clone()))
+                    }),
+                );
+            }
             // The `acpmux` server's `pr_state` runs the agent's own `gh`: it gets the agent's gh
             // sign-in, which a client that passes a stdio server only an allowlisted env (Codex)
             // leaves out.

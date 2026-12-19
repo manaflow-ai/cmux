@@ -153,6 +153,14 @@ impl AppIdentity {
     /// running" while NIGHTLY answered at `~/.local/state/cmux-next`
     /// (2026-11-27, NIGHTLY 1.0.0-nightly.4594117542401).
     pub(crate) fn control_socket(&self, home: &Path) -> PathBuf {
+        self.control_socket_for(home, |key| std::env::var_os(key))
+    }
+
+    fn control_socket_for(
+        &self,
+        home: &Path,
+        env: impl Fn(&str) -> Option<std::ffi::OsString>,
+    ) -> PathBuf {
         let own = self.own_control_socket(home);
         let Some(path) = &self.socket_override else {
             return own;
@@ -166,6 +174,15 @@ impl AppIdentity {
         // Chief's agents said "no cmux app is running" for two hours while NIGHTLY ran
         // (2026-12-03 22:25 to 00:41). The build is the app the Chief's environment names.
         if is_chief_app_link(path) && own.exists() {
+            // A daemon restored from another app's terminal knows the
+            // Chief home, but the executable may belong to that other
+            // app. Never substitute its socket for a missing link.
+            if env("CMUX_CHIEF_OWNER_SOCKET").is_some_and(|v| v.is_empty())
+                && env("CMUX_CHIEF_HOME")
+                    .is_some_and(|v| Path::new(&v).join("state/app.sock") == *path)
+            {
+                return path.clone();
+            }
             return own;
         }
         let pre_move_folder = path.parent().is_some_and(|parent| {

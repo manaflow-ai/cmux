@@ -793,7 +793,11 @@ pub fn with_agent_path(own: &str) -> String {
 }
 
 /// [`with_agent_path`] over explicit inputs.
-fn with_bundled_first(own: &str, login: Option<OsString>, bundled: Option<String>) -> String {
+pub(crate) fn with_bundled_first(
+    own: &str,
+    login: Option<OsString>,
+    bundled: Option<String>,
+) -> String {
     let login =
         login.iter().flat_map(std::env::split_paths).map(|p| p.to_string_lossy().into_owned());
     merge_paths(bundled.into_iter().chain(own.split(':').map(str::to_owned)).chain(login))

@@ -28,3 +28,25 @@ fn outside_a_chief_env_the_usual_resolution_applies() {
     let env = |key: &str| (key == APP_DAEMON_KEY).then(|| "/x/app-daemon.sock".to_owned());
     assert_eq!(daemon_socket(env, |_| true), None);
 }
+
+#[cfg(unix)]
+#[test]
+fn restored_links_only_fall_back_to_their_own_owner() {
+    let root = Path::new("/test/isolated-a");
+    let app = root.join("state/app-daemon.sock");
+    let control = root.join("state/app.sock");
+    let env = |key: &str| match key {
+        OWNER_KEY => Some(String::new()),
+        APP_CONTROL_KEY => Some(control.display().to_string()),
+        APP_DAEMON_KEY => Some(app.display().to_string()),
+        "CMUX_CHIEF_HOME" => Some(root.display().to_string()),
+        _ => None,
+    };
+    assert_eq!(daemon_socket(env, |_| true).as_ref(), Some(&app));
+    let owner = super::super::chief::owner_socket_for(root).unwrap();
+    assert_eq!(daemon_socket(env, |path| path != control), Some(owner.clone()));
+    assert_eq!(daemon_socket(env, |_| false), Some(owner));
+    let mismatch =
+        |key: &str| if key == "CMUX_CHIEF_HOME" { Some("/test/b".to_owned()) } else { env(key) };
+    assert_eq!(daemon_socket(mismatch, |_| true), None);
+}

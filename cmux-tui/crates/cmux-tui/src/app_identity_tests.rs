@@ -123,6 +123,16 @@ fn a_gone_chief_app_link_reaches_the_builds_own_app() {
     std::fs::create_dir_all(own.parent().unwrap()).unwrap();
     std::fs::write(&own, b"").unwrap();
     assert_eq!(nightly(&link).control_socket(home.path()), own, "gone link");
+    let restored = |key: &str| match key {
+        "CMUX_CHIEF_OWNER_SOCKET" => Some(std::ffi::OsString::new()),
+        "CMUX_CHIEF_HOME" => Some(state.parent().unwrap().as_os_str().to_owned()),
+        _ => None,
+    };
+    assert_eq!(
+        nightly(&link).control_socket_for(home.path(), restored),
+        link,
+        "no route to an unrelated build"
+    );
     std::os::unix::fs::symlink(home.path().join("gone/cmux-debug-x.sock"), &link).unwrap();
     assert_eq!(nightly(&link).control_socket(home.path()), own, "dangling link");
     std::fs::remove_file(&link).unwrap();

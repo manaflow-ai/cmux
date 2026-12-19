@@ -303,6 +303,8 @@ fn build_harness_command(
     // Internal projection marker, never profile-controlled. A hosted agent
     // reconstructs the command's complete environment from this removal.
     env.remove(REMOTE_ENV_CLEARED_KEY);
+    let chief_route =
+        env.remove(crate::config::chief_builtins::APP_ROUTE).is_some() && !remote_environment;
     // The Codex bridge runs the configured codex binary: `CODEX_PATH` of the
     // profile or its family (`defaults.codex.env`), as the ACP adapter does.
     // Decided on the profile's own program: a `CODEX_PATH` binary may be named anything (a fork,
@@ -621,7 +623,15 @@ fn build_harness_command(
     // `hub/workflow_runs.rs`), never a profile's: an agent's MCP servers would send as it.
     cmd.env_remove(crate::sender_env::SUBAGENT_ENV);
     // The profile's PATH first, never instead of the login PATH (login_env::with_agent_path).
-    if !remote_environment && let Some(own) = env.get("PATH").filter(|p| !p.is_empty()) {
+    if chief_route {
+        // The launcher's bundled CLI can belong to a different app.
+        // Preserve the profile's tools, then append the plain login PATH.
+        let bin = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|dir| dir.display().to_string()));
+        let own = env.get("PATH").map(String::as_str).unwrap_or_default();
+        cmd.env("PATH", crate::login_env::with_bundled_first(own, crate::login_env::path(), bin));
+    } else if !remote_environment && let Some(own) = env.get("PATH").filter(|p| !p.is_empty()) {
         cmd.env("PATH", crate::login_env::with_agent_path(own));
     }
     // The exec router's shims first (`placement/exec_router.rs`): on a Cloud machine with run
@@ -685,7 +695,12 @@ fn build_harness_command(
     crate::cwd_pin::CwdPin::pin(crate::cwd_pin::CwdPin::current(), &mut cmd);
     let before_credential = thread_env.is_some().then(|| explicit_env(cmd.as_std()));
     // Only its own session's credential: never acpmux's, a preset's or a Chief's.
-    crate::launch_credential::apply(&mut cmd, session.map(|(id, _)| id));
+    let chief_socket = chief_route.then(|| {
+        env.get(crate::launch_credential::SESSION_SOCKET_ENV)
+            .map(String::as_str)
+            .unwrap_or_default()
+    });
+    crate::launch_credential::apply(&mut cmd, session.map(|(id, _)| id), chief_socket);
     if let (Some(names), Some(before)) = (thread_env.as_mut(), before_credential) {
         names.extend(crate::codex_pool::changed_names(&before, &explicit_env(cmd.as_std())));
     }

@@ -23,7 +23,22 @@ pub(super) fn daemon_socket(
     is_socket: impl Fn(&Path) -> bool,
 ) -> Option<PathBuf> {
     let named = |key: &str| env(key).filter(|v| !v.trim().is_empty()).map(PathBuf::from);
-    let owner = named(OWNER_KEY)?;
+    let owner = named(OWNER_KEY);
+    #[cfg(unix)]
+    let owner = owner.or_else(|| {
+        // Only the explicitly empty owner plus the pair of stable
+        // links marks a home recovered by a neutral acpmux launcher.
+        let root = named("CMUX_CHIEF_HOME")?;
+        if env(OWNER_KEY).as_deref() != Some("")
+            || !root.is_absolute()
+            || named(APP_CONTROL_KEY)? != root.join("state/app.sock")
+            || named(APP_DAEMON_KEY)? != root.join("state/app-daemon.sock")
+        {
+            return None;
+        }
+        super::chief::owner_socket_for(&root)
+    });
+    let owner = owner?;
     if let (Some(control), Some(daemon)) = (named(APP_CONTROL_KEY), named(APP_DAEMON_KEY))
         && is_socket(&control)
         && is_socket(&daemon)
