@@ -3,7 +3,7 @@
 import { useTranslations } from "next-intl";
 import posthog from "posthog-js";
 import { useState } from "react";
-import { WaitlistDialog } from "./waitlist-dialog";
+import { LazyWaitlistDialog, preloadWaitlistDialog } from "./lazy-waitlist-dialog";
 
 const LOCATION = "faq";
 
@@ -23,6 +23,8 @@ export function FaqPlatformAnswer({ linkClass }: { linkClass: string }) {
           waitlist: (chunks) => (
             <button
               type="button"
+              onPointerEnter={() => void preloadWaitlistDialog()}
+              onFocus={() => void preloadWaitlistDialog()}
               onClick={() => {
                 posthog.capture("cmuxterm_waitlist_opened", {
                   location: LOCATION,
@@ -37,12 +39,14 @@ export function FaqPlatformAnswer({ linkClass }: { linkClass: string }) {
           ),
         })}
       </p>
-      <WaitlistDialog
-        target={open ? "any" : null}
-        open={open}
-        onOpenChange={setOpen}
-        location={LOCATION}
-      />
+      {open ? (
+        <LazyWaitlistDialog
+          target="any"
+          open={open}
+          onOpenChange={setOpen}
+          location={LOCATION}
+        />
+      ) : null}
     </>
   );
 }
