@@ -36,8 +36,8 @@ public final class RegistryPaletteProvider: PaletteProvider {
     public var argumentPreview: PaletteArgumentPreview?
     /// Swatch strips for suggested argument values (`PaletteSources.argumentSwatches`).
     public var argumentSwatches: PaletteArgumentSwatches?
-    /// Palette-internal actions that should not list themselves.
-    public var hiddenIDs: Set<ActionID> = ["commandPalette"]
+    /// The palette itself and the SSH menu action already covered by workspace.newOnMachine.
+    public var hiddenIDs: Set<ActionID> = ["commandPalette", "remote.newWorkspace"]
     /// Opens the shortcut recorder for an action (the Actions menu's Edit
     /// Keyboard Shortcut…); nil hides that command.
     public var editShortcut: (@MainActor (ActionID) -> Void)?

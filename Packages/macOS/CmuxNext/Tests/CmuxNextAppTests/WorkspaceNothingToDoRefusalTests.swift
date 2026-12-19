@@ -130,6 +130,21 @@ struct WorkspaceNothingToDoRefusalTests {
         }
     }
 
+    @Test func machinePickerAndPeerNameReachTheSameConnectedDaemon() async throws {
+        try await CrossMachineTabMoveTests.withMachines { world in
+            let services = world.services, remote = world.machine
+            let options = try PalettePickerSourcesTests.listed("workspace.newOnMachine", services)
+            #expect(options.contains { $0.title == remote.host.label })
+            let run = services.registry.capturingRun {
+                _ = services.registry.perform("workspace.newOnMachine", invocation: ActionInvocation(
+                    arguments: ["machine": .string(remote.host.destination.displayName)], origin: .cli))
+            }
+            let result = try #require(run.results.first)
+            let fields = try await result.value.get()
+            #expect(fields["machine_id"] == .string(remote.machineID))
+        }
+    }
+
     /// `cmux workspace new-on-machine --machine <id>` answers with the workspace it made: the CLI's
     /// run tracks the create (`action.run` lists it in `created`; it answered `created: []` before
     /// the create had even started) and its `result` names the workspace's public id, its name and

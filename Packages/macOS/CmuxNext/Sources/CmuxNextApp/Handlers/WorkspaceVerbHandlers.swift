@@ -41,8 +41,9 @@ enum WorkspaceVerbHandlers {
             }
         })
         registry.bind("workspace.newOnMachine", run: { invocation in
+            let machines = context.services.machines
             guard let machine = invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue,
-                  let daemon = context.services.machines.daemon(machine: machine) else {
+                  let daemon = machines.daemon(machine: machine) ?? machines.machineID(peer: machine).flatMap({ machines.daemon(machine: $0) }) else {
                 throw ActionFailure.invalidTarget(WorkspaceVerbStrings.noMachine)
             }
             guard daemon.connection != nil else { throw ActionFailure.invalidTarget(WorkspaceVerbStrings.machineNotConnected) }
