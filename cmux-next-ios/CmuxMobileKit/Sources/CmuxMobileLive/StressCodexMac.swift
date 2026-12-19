@@ -61,7 +61,7 @@ public actor StressCodexMac {
     }
 
     /// Whether opened chats run turns by themselves (`CMUX_MOBILE_STRESS_STREAM`).
-    public enum Stream: Sendable {
+    public enum Stream: Sendable, Equatable {
         /// As the stress fleet runs: a turn every 4 to 12 s in the last few chats opened.
         case normal
         /// No turn starts by itself (`0`).
@@ -77,6 +77,9 @@ public actor StressCodexMac {
         /// scroll bench's `giantstream` pass: what showing more of an answer costs as its last
         /// block grows).
         case giant
+        /// The shared `stream` fixture's text appended to one answer, one ~40-byte piece every `pauseMs`
+        /// (``StressTranscriptFixture``; the old-vs-Metal transcript baseline: 33.3 is 30 pieces a second).
+        case fixture(pauseMs: Double)
 
         public init(environment value: String?) {
             switch value {
@@ -152,7 +155,12 @@ public actor StressCodexMac {
     /// Starts or stops the opened chats' own turns (``streamNotification``). A running turn ends by itself.
     public func setStream(_ stream: Stream) {
         guard stream != self.stream else { return }
+        // The fixture stream's answer is long (minutes at 30 pieces a second): a change of rate or an off ends it now.
+        var endsTurn = false
+        if case .fixture = self.stream { endsTurn = true }
+        if case .fixture = stream { endsTurn = true }
         self.stream = stream
+        if endsTurn { for id in running { sessions[id]?.turn?.cancel() } }
         for id in running {
             sessions[id]?.auto?.cancel()
             sessions[id]?.auto = nil
@@ -197,9 +205,12 @@ public actor StressCodexMac {
         // journal before the phone asks: opening a chat measures the phone, not this mock writing it.
         if fixed {
             let began = Date()
+            let memBefore = StressTranscriptFixture.footprintMB()
             for id in order { writeHistory(id) }
             #if os(iOS)
             ChatBenchClock.mockSetupMs = Date().timeIntervalSince(began) * 1000
+            // What the journal itself holds (a fixture's is hundreds of MB): the app's own memory is the footprint less it.
+            ChatBenchClock.mockMemMB = StressTranscriptFixture.footprintMB() - memBefore
             #endif
         }
     }
@@ -378,6 +389,11 @@ public actor StressCodexMac {
         guard let session = sessions[sessionID], session.turn == nil, session.queue.isEmpty, session.ask == nil,
               !turns.isEmpty else { return }
         // One after another: only turns that end by themselves (an approval would wait for a person).
+        if case .fixture(let pauseMs) = stream {
+            let turn = StressTranscriptFixture.streamTurn(pauseMs: pauseMs)
+            start(turn, text: turn.prompt, promptID: nil, reply: nil, in: sessionID)
+            return
+        }
         if stream == .long || stream == .giant {
             let turn = stream == .giant ? Self.giantAnswer() : Self.longAnswer()
             start(turn, text: turn.prompt, promptID: nil, reply: nil, in: sessionID)
@@ -664,6 +680,10 @@ public actor StressCodexMac {
         let finished = turns.filter { !$0.asks && $0.result["status"]?.stringValue == "completed" }
         guard !finished.isEmpty else { return }
         let chat = order.firstIndex(of: sessionID) ?? 0
+        // `CMUX_MOBILE_STRESS_FIXTURE`: the bench's chat (the first) is a shared transcript fixture instead.
+        if fixed, chat == 0, let path = StressTranscriptFixture.historyPath {
+            return writeFixture(sessionID, path: path)
+        }
         let count = history ?? 2
         var pick = StressRandom(seed: 0xC0DE &+ UInt64(chat))
         var at = fixed ? Self.fixedEpoch : Date().addingTimeInterval(-3600).timeIntervalSince1970 * 1000
@@ -692,6 +712,28 @@ public actor StressCodexMac {
             at += 600_000
             sessions[sessionID]?.lastPrompt = text
         }
+    }
+
+    /// The fixture's turns as this chat's history, with the same ids and times each launch.
+    private func writeFixture(_ sessionID: String, path: String) {
+        guard let session = sessions[sessionID] else { return }
+        let turns = StressTranscriptFixture.turns(StressTranscriptFixture.load(path))
+        var at = Self.fixedEpoch
+        for (index, turn) in turns.enumerated() {
+            let turnID = Self.fixedTurnID(chat: 0, group: 0x8000, index: index)
+            let tag = "h\(index)"
+            append(sessionID, "mux", "user_message", .object(["turnId": .string(turnID), "text": .string(turn.prompt), "promptId": .string(turnID)]),
+                   at: at, notify: false)
+            append(sessionID, "mux", "turn_started", .object(["turnId": .string(turnID)]), at: at, notify: false)
+            for record in turn.records {
+                at += 400
+                append(sessionID, localize(record, tag: tag, cwd: session.cwd, sessionID: sessionID), at: at, notify: false)
+            }
+            append(sessionID, "mux", "turn_result", .object(["turnId": .string(turnID), "status": .string("completed")]), at: at, notify: false)
+            at += 60_000
+            sessions[sessionID]?.lastPrompt = turn.prompt
+        }
+        NSLog("%@", "CHATBENCH fixture \(path): \(turns.count) turns, \(sessions[sessionID]?.records.count ?? 0) records")
     }
 
     // MARK: The journal and the wire
@@ -833,7 +875,10 @@ public enum StressCodexLink {
             let on = note.userInfo?["on"] as? Bool ?? false
             let long = note.userInfo?["long"] as? Bool ?? false
             let giant = note.userInfo?["giant"] as? Bool ?? false
-            Task { @MainActor in await StressCodexLink.mac?.setStream(on ? (giant ? .giant : long ? .long : .continuous) : .off) }
+            let fixtureMs = note.userInfo?["fixtureMs"] as? Double
+            Task { @MainActor in
+                await StressCodexLink.mac?.setStream(on ? (fixtureMs.map { .fixture(pauseMs: $0) } ?? (giant ? .giant : long ? .long : .continuous)) : .off)
+            }
         }
         makeMac = {
             StressCodexMac.recorded(speed: speed, history: history, stream: stream) { tabID, activity in

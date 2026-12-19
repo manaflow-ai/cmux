@@ -40,6 +40,8 @@ import UIKit
 /// launch's time to rows can be told apart from it.
 public enum ChatBenchClock {
     nonisolated(unsafe) public static var mockSetupMs: Double = 0
+    /// The memory the stress Mac's journal took when it was written (a fixture's history), in MB.
+    nonisolated(unsafe) public static var mockMemMB: Double = 0
 }
 
 @MainActor
@@ -173,6 +175,9 @@ final class ChatScrollBench: NSObject {
         case streamLong
         /// The stress Mac streams one answer of giant blocks (`StressCodexMac.Stream.giant`).
         case streamGiant
+        /// The stress Mac appends the shared `stream` fixture to one answer, a piece every `pauseMs`
+        /// (`StressCodexMac.Stream.fixture`; the old-vs-Metal transcript baseline).
+        case streamFixture(pauseMs: Double)
         /// A finger beside a streaming answer: up at 2,400 pt/s for half a second, back down for
         /// 0.45 s, and again, a screen or two off the newest row (the `longstream` pass).
         case sway
@@ -236,6 +241,11 @@ final class ChatScrollBench: NSObject {
 
     private struct Stats {
         var frames = 0
+        /// Every frame's length and its main-thread CPU time, in ms (the baseline's percentiles and its raw lists).
+        var frameList: [Double] = []
+        var cpuList: [Double] = []
+        /// The display's refresh interval in the step (the link's `targetTimestamp - timestamp`), at its shortest.
+        var refreshMs = 0.0
         var seconds = 0.0
         var over20 = 0, over33 = 0, over100 = 0
         var worstFrameMs = 0.0
@@ -450,6 +460,8 @@ final class ChatScrollBench: NSObject {
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        // The display's top rate (120 Hz on ProMotion), as a finger's scroll runs it.
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         self.link = link
         startedAt = CACurrentMediaTime()
@@ -576,6 +588,37 @@ final class ChatScrollBench: NSObject {
                     Step(pass: name, name: "swayBesideFastStream", drive: .sway, seconds: 14),
                     Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
                 ]
+                continue
+            }
+            if name == "fixfling" {
+                // The old-vs-Metal transcript baseline (a shared fixture as the chat, `CMUX_MOBILE_STRESS_FIXTURE`):
+                // flings from the newest row to the chat's first and back, each at most `edgeSeconds`.
+                if index > 0 {
+                    steps.append(Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true))
+                    steps.append(Step(pass: name, name: "settle", drive: .rest, seconds: 1, quiet: true))
+                }
+                steps += [
+                    Step(pass: name, name: "flingUpToTop", drive: .flingToEdge(up: true), seconds: edgeSeconds),
+                    Step(pass: name, name: "pauseAtTop", drive: .rest, seconds: 1.5, quiet: true),
+                    Step(pass: name, name: "flingDownToBottom", drive: .flingToEdge(up: false), seconds: edgeSeconds),
+                ]
+                continue
+            }
+            if name == "fixstream" {
+                // The baseline's streaming: the `stream` fixture appended to a new answer at 30 pieces a second and
+                // as fast as the stress Mac sends (a piece a millisecond at most), the reader at the newest row
+                // (following) and then two screens up reading (`shift` says whether what they read moved).
+                let firehose = Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_FIREHOSE_MS"] ?? "") ?? 1
+                for (label, pauseMs) in [("stream30", 1000.0 / 30), ("firehose", firehose)] {
+                    steps += [
+                        Step(pass: name, name: "\(label)On", drive: .streamFixture(pauseMs: pauseMs), seconds: 20, quiet: true),
+                        Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                        Step(pass: name, name: "\(label)Follow", drive: .rest, seconds: 12),
+                        Step(pass: name, name: "dragUp", drive: .drag(velocity: -2 * screen / 3), seconds: 3, quiet: true),
+                        Step(pass: name, name: "\(label)Reading", drive: .rest, seconds: 12),
+                        Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 1, quiet: true),
+                    ]
+                }
                 continue
             }
             if name == "giantstream" {
@@ -1115,6 +1158,12 @@ final class ChatScrollBench: NSObject {
         if ms > 100 { stats.over100 += 1 }
         stats.worstFrameMs = max(stats.worstFrameMs, ms)
         let cpuMs = setupFrame ? 0 : (Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - frameCpuStart) * 1000
+        if stepFrames > 0 {
+            stats.frameList.append(ms)
+            stats.cpuList.append(cpuMs)
+        }
+        let refresh = (link.targetTimestamp - link.timestamp) * 1000
+        if refresh > 1 { stats.refreshMs = stats.refreshMs > 0 ? min(stats.refreshMs, refresh) : refresh }
         setupFrame = false
         let tickAt = CACurrentMediaTime()
         if cpuMs > 8 { stats.cpuOver8 += 1 }
@@ -1332,6 +1381,12 @@ final class ChatScrollBench: NSObject {
             checksAnchors = false
             if stepFrames == 0 {
                 NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": true, "long": true])
+            }
+            if store.isRunning, elapsed > 1 { done = true }
+        case .streamFixture(let pauseMs):
+            checksAnchors = false
+            if stepFrames == 0 {
+                NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": true, "fixtureMs": pauseMs])
             }
             if store.isRunning, elapsed > 1 { done = true }
         case .streamGiant:
@@ -1746,7 +1801,8 @@ final class ChatScrollBench: NSObject {
         }
         if openLastFrame > 0 { openWorstMs = max(openWorstMs, (now - openLastFrame) * 1000) }
         openLastFrame = now
-        if now - startedAt > 90 { return finish(error: "the transcript did not load in 90 s (turns \(store.turns.count))") }
+        let loadLimit = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_LOAD_S"].flatMap(Double.init) ?? 90
+        if now - startedAt > loadLimit { return finish(error: "the transcript did not load in \(Int(loadLimit)) s (turns \(store.turns.count))") }
         if loaded, firstLoadedAt == nil { firstLoadedAt = now }
         if Self.watchesMoves { watchMoves(scrollView, list, visibleRows(scrollView, list), now: now) }
         if let early = Self.earlyMs {
@@ -1773,6 +1829,7 @@ final class ChatScrollBench: NSObject {
             "openRowsMs": num(openRowsMs ?? 0, 0), "openWorstFrameMs": num(openWorstMs, 1),
             "launchToRowsMs": num(launchToRowsMs ?? 0, 0), "mockSetupMs": num(ChatBenchClock.mockSetupMs, 0),
             "launchToRowsAppMs": num(max(0, (launchToRowsMs ?? 0) - ChatBenchClock.mockSetupMs), 0),
+            "mockMemMB": num(ChatBenchClock.mockMemMB, 0),
         ]
         results.append(start)
         emit(Self.line(start))
@@ -2112,8 +2169,33 @@ final class ChatScrollBench: NSObject {
                 return frame
             }
         }
-        results.append(line)
+        line["memMB"] = num(Self.footprintMB(), 0)
+        line["mockMemMB"] = num(ChatBenchClock.mockMemMB, 0)
+        line["frameStats"] = Self.frameStats(stats.frameList, refreshMs: stats.refreshMs)
+        line["cpuStats"] = Self.frameStats(stats.cpuList, refreshMs: 0)
         emit(Self.line(line))
+        // The raw lists in the whole run's report only (a phase made of several steps is summed from them).
+        line["frameMsRaw"] = stats.frameList.map { num($0, 2) }
+        line["cpuMsRaw"] = stats.cpuList.map { num($0, 2) }
+        line["refreshMs"] = num(stats.refreshMs, 3)
+        results.append(line)
+    }
+
+    /// Percentiles of frame lengths (or CPU times), frames over a 120 Hz and a 60 Hz budget, and the hitch time
+    /// ratio: ms a second that frames came late by, a frame over 1.5 refreshes late by its length less one refresh.
+    static func frameStats(_ list: [Double], refreshMs: Double) -> [String: Any] {
+        guard !list.isEmpty else { return ["frames": 0] }
+        let sorted = list.sorted()
+        func pct(_ p: Double) -> NSNumber { num(sorted[min(sorted.count - 1, Int((p * Double(sorted.count - 1)).rounded()))], 2) }
+        var out: [String: Any] = ["frames": list.count, "p50": pct(0.5), "p95": pct(0.95), "p99": pct(0.99), "max": num(sorted.last!, 2),
+                                  "over8ms": list.filter { $0 > 8.34 }.count, "over16ms": list.filter { $0 > 16.7 }.count]
+        if refreshMs > 0 {
+            let seconds = list.reduce(0, +) / 1000
+            let late = list.filter { $0 > refreshMs * 1.5 }.reduce(0) { $0 + $1 - refreshMs }
+            out["hitchRatioMsPerS"] = num(seconds > 0 ? late / seconds : 0, 2)
+            out["refreshMs"] = num(refreshMs, 3)
+        }
+        return out
     }
 
     private func finish(error: String?) {
