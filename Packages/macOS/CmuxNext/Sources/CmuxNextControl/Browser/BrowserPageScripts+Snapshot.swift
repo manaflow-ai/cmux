@@ -18,10 +18,10 @@ extension BrowserPageScripts {
         const root = \#(root);
         if (!root) { return { error: 'Element not found' }; }
         const maxDepth = \#(max(1, maxDepth)), interactiveOnly = \#(interactiveOnly);
-        // Refs address the latest snapshot only, in every root they reach.
+        // A ref stays on its element across snapshots (the counter never restarts), so an agent's ref survives DOM changes;
+        // `window.__cmuxRefInfo` keeps role and name, which `find` re-resolves a ref from once its element left the page.
         const eachRoot = (r, fn, depth) => { if (depth > 8) return; fn(r); for (const n of r.querySelectorAll('*')) { if (n.shadowRoot) eachRoot(n.shadowRoot, fn, depth + 1);
           if (n.tagName === 'IFRAME' || n.tagName === 'FRAME') { let d = null; try { d = n.contentDocument; } catch (_) {} if (d) eachRoot(d, fn, depth + 1); } } };
-        eachRoot(document, (r) => r.querySelectorAll('[data-cmux-ref]').forEach((old) => old.removeAttribute('data-cmux-ref')), 0);
         const skipTags = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'HEAD', 'META', 'LINK']);
         const interactiveTags = new Set(['A', 'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'SUMMARY', 'OPTION']);
         const interactiveRoles = new Set(['button', 'link', 'checkbox', 'radio', 'switch', 'textbox', 'searchbox', 'combobox', 'listbox', 'option',
@@ -124,30 +124,31 @@ extension BrowserPageScripts {
         const offscreen = (el) => { try { const r = el.getBoundingClientRect(); if (!r.width && !r.height) return false; let ox = 0, oy = 0, w = el.ownerDocument.defaultView;
           while (w && w !== window && w.frameElement) { const f = w.frameElement.getBoundingClientRect(); ox += f.left; oy += f.top; w = w.parent; }
           const left = r.left + ox, top = r.top + oy; return top + r.height <= 0 || top >= window.innerHeight || left + r.width <= 0 || left >= window.innerWidth; } catch (_) { return false; } };
-        let next = 1; const refs = {}; const lines = [];
+        let next = window.__cmuxRefNext || 1; window.__cmuxRefInfo = window.__cmuxRefInfo || {}; const refs = {}; const lines = [];
+        const refOf = (el) => { const old = el.getAttribute('data-cmux-ref'); return old && /^e\d+$/.test(old) ? old : 'e' + (next++); };
         const emit = (el, role, depth, pointer) => {
-          const ref = 'e' + (next++);
+          const ref = refOf(el);
           el.setAttribute('data-cmux-ref', ref);
           const name = clip(nameOf(el, role));
           const info = { role, name };
           const marks = stateOf(el, role, info);
           const value = clip(valueOf(el, role));
           if (value) info.value = value;
-          Object.assign(refs, { [ref]: info });
+          Object.assign(refs, { [ref]: info }); window.__cmuxRefInfo[ref] = { role: info.role, name: info.name };
           lines.push('  '.repeat(depth) + '- ' + role + (name ? ' "' + name.replace(/"/g, "'") + '"' : '') + marks.map((m) => ' [' + m + ']').join('') + ' [ref=' + ref + ']'
             + (pointer ? ' [cursor=pointer]' : '') + (offscreen(el) ? ' [offscreen]' : '') + (value ? ': ' + value : ''));
         };
         const options = (el, depth) => {
           const all = Array.from(el.options || []);
           for (const o of all.slice(0, 20)) {
-            const ref = 'e' + (next++);
+            const ref = refOf(o);
             o.setAttribute('data-cmux-ref', ref);
             const name = clip(squash(o.label || o.textContent));
             const info = { role: 'option', name, value: o.value };
             const marks = [];
             if (o.selected) { info.selected = true; marks.push('selected'); }
             if (o.disabled) { info.disabled = true; marks.push('disabled'); }
-            Object.assign(refs, { [ref]: info });
+            Object.assign(refs, { [ref]: info }); window.__cmuxRefInfo[ref] = { role: info.role, name: info.name };
             lines.push('  '.repeat(depth) + '- option' + (name ? ' "' + name.replace(/"/g, "'") + '"' : '') + marks.map((m) => ' [' + m + ']').join('') + ' [ref=' + ref + ']'
               + (o.value !== name ? ': ' + clip(o.value) : ''));
           }
@@ -174,6 +175,7 @@ extension BrowserPageScripts {
           for (const child of kids) visit(child, below, level + 1);
         };
         visit(root, 0, 0);
+        window.__cmuxRefNext = next;
         return { snapshot: lines.join('\n'), refs, title: document.title, url: location.href,
                  ready_state: document.readyState, text: (document.body ? document.body.innerText : '').slice(0, 20000) };
         """#)
