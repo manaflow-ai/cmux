@@ -166,15 +166,35 @@ function rows() {
 }
 const heading = () => text(dom.window.document.querySelector(".acpmux-access-menu .acpmux-access-heading"));
 
-test("a Claude chat's menu is Claude Code's own Mode menu, in its order, with its keys", async () => {
+const ANTIGRAVITY_REPORTED: Mode[] = [
+  { id: "default", name: "Default", description: "Ask before edits and commands, per your permission settings." },
+  { id: "accept-edits", name: "Accept edits", description: "Approve file edits in the workspace without asking." },
+  { id: "auto", name: "Auto", description: "Approve edits and safe commands; ask before irreversible actions." },
+  { id: "plan", name: "Plan", description: "Plan carefully before executing a task." },
+  { id: "full-access", name: "Full access", description: "Run actions without asking." },
+];
+
+test("a Claude chat's menu keeps Claude's native order and keys with progressive icons and short copy", async () => {
   await render(summary("claude", "bypassPermissions", CLAUDE_REPORTED));
   expect(heading()).toBe("");
-  expect(rows().map(({ name, description, key, badge }) => ({ name, description, key, badge }))).toEqual([
-    { name: "Auto", description: "Claude handles permission decisions", key: "1", badge: "Recommended" },
-    { name: "Manual", description: "Always ask before making changes", key: "2", badge: "" },
-    { name: "Accept edits", description: "Automatically accept all file edits", key: "3", badge: "" },
-    { name: "Plan", description: "Create a plan before making changes", key: "4", badge: "" },
-    { name: "Bypass permissions", description: "Accepts all permissions", key: "5", badge: "" },
+  expect(rows().map(({ name, description, key, badge, icon }) => ({ name, description, key, badge, icon }))).toEqual([
+    {
+      name: "Auto",
+      description: "Auto-approve low-risk actions",
+      key: "1",
+      badge: "Recommended",
+      icon: "shield-check",
+    },
+    { name: "Manual", description: "Ask before edits & commands", key: "2", badge: "", icon: "lock" },
+    { name: "Accept edits", description: "Auto-approve file edits", key: "3", badge: "", icon: "file-edit" },
+    { name: "Plan", description: "Plan before editing", key: "4", badge: "", icon: "eye" },
+    {
+      name: "Bypass permissions",
+      description: "Run everything without asking",
+      key: "5",
+      badge: "",
+      icon: "shield-alert",
+    },
   ]);
   expect(rows().find((row) => row.checked)?.name).toBe("Bypass permissions");
   const all = dom.window.document.body.textContent ?? "";
@@ -182,25 +202,25 @@ test("a Claude chat's menu is Claude Code's own Mode menu, in its order, with it
   expect(all).not.toContain("Full access");
 });
 
-test("a Codex chat's menu is Codex's own approval menu, with its icons and descriptions", async () => {
+test("a Codex chat's menu shows its three native approval modes with crisp icons and short copy", async () => {
   await render(summary("codex", "agent-full-access", CODEX_REPORTED));
   expect(heading()).toBe("");
   expect(rows().map(({ name, description, icon, key }) => ({ name, description, icon, key }))).toEqual([
     {
       name: "Ask for approval",
-      description: "Always ask to edit external files and use the internet",
+      description: "Ask for external files & web",
       icon: "hand",
       key: "",
     },
     {
       name: "Approve for me",
-      description: "Only ask for actions detected as potentially unsafe",
+      description: "Ask only if risky",
       icon: "terminal-shield",
       key: "",
     },
     {
       name: "Full access",
-      description: "Unrestricted access to the internet and any file on your computer",
+      description: "Unrestricted files & web",
       icon: "shield-alert",
       key: "",
     },
@@ -211,8 +231,7 @@ test("a Codex chat's menu is Codex's own approval menu, with its icons and descr
   expect(all).not.toContain("Read Only");
 });
 
-test("a Codex chat on today's bridge (no auto review) shows Codex's rows it reports", async () => {
-  // The bridge's real four ids: ask and read-only are acpmux's policy modes, not Codex's menu.
+test("a Codex chat on an older adapter without auto-review shows the reported native rows", async () => {
   await render(
     summary(
       "codex",
@@ -226,6 +245,43 @@ test("a Codex chat on today's bridge (no auto review) shows Codex's rows it repo
     { name: "Full access", icon: "shield-alert", checked: false },
   ]);
   expect(dom.window.document.body.textContent ?? "").not.toContain("Approve for me");
+});
+
+test("an Antigravity chat's menu shows its four native modes with distinct icons and minimal copy", async () => {
+  await render(summary("antigravity", "full-access", ANTIGRAVITY_REPORTED));
+  expect(heading()).toBe("");
+  expect(
+    rows().map(({ name, description, icon, key, checked }) => ({ name, description, icon, key, checked })),
+  ).toEqual([
+    {
+      name: "Default",
+      description: "Ask before sensitive actions",
+      icon: "lock",
+      key: "",
+      checked: false,
+    },
+    {
+      name: "Accept edits",
+      description: "Auto-approve file edits",
+      icon: "file-edit",
+      key: "",
+      checked: false,
+    },
+    {
+      name: "Auto",
+      description: "Decide automatically",
+      icon: "shield-check",
+      key: "",
+      checked: false,
+    },
+    {
+      name: "Full access",
+      description: "Run without asking",
+      icon: "shield-alert",
+      key: "",
+      checked: true,
+    },
+  ]);
 });
 
 test("the mode button shows the mode's symbol and its label", async () => {

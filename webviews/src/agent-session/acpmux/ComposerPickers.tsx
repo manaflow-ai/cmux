@@ -207,7 +207,7 @@ import {
 } from "./composerPickerModel";
 import { openCodePolicy } from "./openCodePolicy";
 /// A permission mode row: a choice with the harness's own badge and icon (harnessModes.ts).
-type ModeChoice = Omit<Choice, "icon"> & Pick<ShownMode, "recommended" | "icon">;
+type ModeChoice = Omit<Choice, "icon"> & Pick<ShownMode, "recommended" | "badge" | "icon">;
 
 export type SettleTimer = (run: () => void, ms: number) => () => void;
 
@@ -1609,7 +1609,7 @@ export function ComposerPickers({
   const listedModeMenu = listedModeId ? harnessFamilyMenu(chipFamily, chipHarness) : undefined;
   const listedMode =
     listedModeMenu?.rows.find((row) => row.id === listedModeId) ??
-    (listedModeMenu && listedModeMenu.remoteStart.id === listedModeId
+    (listedModeMenu && listedModeMenu.remoteStart?.id === listedModeId
       ? remoteStartMode(chipFamily, chipHarness)
       : undefined);
   const pendingModeLabel = listedMode?.name ?? startModeName;
@@ -2055,9 +2055,7 @@ export function ComposerPickers({
             help={t(PICKER_LABELS.modeHelp)}
             refusedReason={t(PICKER_LABELS.modeRefused)}
             onMode={pickForkMode}
-            {...(forkAccess.menu
-              ? { heading: t(forkAccess.menu.heading ?? PICKER_LABELS.mode), numbered: forkAccess.menu.numbered }
-              : {})}
+            {...(forkAccess.menu ? { numbered: forkAccess.menu.numbered } : {})}
           />
         )
       ) : (
@@ -2083,11 +2081,7 @@ export function ComposerPickers({
               refusedReason={t(PICKER_LABELS.modeRefused)}
               approvesAll={summary?.enforcement?.policy === "approve-all"}
               onMode={(modeId) => onMode(modeId, chipHarness)}
-              {...(openCodeCurrent
-                ? { numbered: false }
-                : pendingMenu
-                  ? { heading: t(pendingMenu.heading ?? PICKER_LABELS.mode), numbered: pendingMenu.numbered }
-                  : {})}
+              {...(openCodeCurrent ? { numbered: false } : pendingMenu ? { numbered: pendingMenu.numbered } : {})}
             />
           )}
         </>
@@ -2182,7 +2176,6 @@ function AccessMenu({
   refusedReason,
   approvesAll = false,
   onMode,
-  heading,
   numbered = true,
   offMenu,
 }: {
@@ -2205,8 +2198,6 @@ function AccessMenu({
   /// without asking whatever its harness mode (cmux#27847).
   approvesAll?: boolean;
   onMode(modeId: string): void | Promise<unknown>;
-  /// The harness menu's mode supplies the icon layout; its heading is not drawn.
-  heading?: string;
   /// Rows show number keys, as Claude Code's mode menu does (keys pick either way).
   numbered?: boolean;
 }) {
@@ -2287,8 +2278,7 @@ function AccessMenu({
   const tooltip = answeredForYou
     ? `${label}: ${currentMode?.name ?? label}\n${t(PICKER_LABELS.approvesAllDetail, { mode: reportedMode.name })}\n${help}`
     : `${label}: ${currentMode?.name ?? label}\n${help}`;
-  // A numbered menu (Claude Code's) draws no icon column; the button keeps the mode's symbol.
-  const iconless = numbered && heading !== undefined;
+  // Every harness's mode menu draws its progressive trust icon column beside title and key.
   // Past MENU_WINDOW_AT modes only rows near the viewport draw (menuWindow.ts).
   const menu = useMenuWindow(
     open,
@@ -2303,7 +2293,7 @@ function AccessMenu({
       id={choice.id}
       name={choice.name}
       icon={choice.icon}
-      badge={choice.recommended ? badge : undefined}
+      badge={choice.badge ? t(choice.badge) : choice.recommended ? badge : undefined}
       detail={
         managed && unrestricted(choice.id)
           ? // Managed off outranks an earlier refusal.
@@ -2316,7 +2306,6 @@ function AccessMenu({
       }
       disabled={blocked(choice.id)}
       shortcut={numbered && !newTab && index < 9 ? String(index + 1) : undefined}
-      iconless={iconless}
       {...(size === undefined ? {} : { place: index + 1, size })}
     />
   );
@@ -2416,20 +2405,18 @@ const AccessModeRow = memo(function AccessModeRow({
   detail,
   disabled,
   shortcut,
-  iconless,
   place,
   size,
 }: {
   id: string;
   name: string;
   icon?: ModeIconName;
-  /// Claude Code's Recommended badge.
+  /// Subtle row badge (e.g. Recommended, Default).
   badge?: string;
   /// The line under the name: the disabled reason or the description.
   detail?: string;
   disabled: boolean;
   shortcut?: string;
-  iconless: boolean;
   /** In a windowed menu: the row's place among all modes, and their count. */
   place?: number;
   size?: number;
@@ -2439,14 +2426,12 @@ const AccessModeRow = memo(function AccessModeRow({
       value={id}
       disabled={disabled}
       shortcut={shortcut}
-      className={`acpmux-access-item${unrestricted(id) ? " acpmux-unrestricted" : ""}${iconless ? " acpmux-access-item-iconless" : ""}`}
+      className={`acpmux-access-item${unrestricted(id) ? " acpmux-unrestricted" : ""}`}
       {...(place === undefined ? {} : { "aria-posinset": place, "aria-setsize": size })}
     >
-      {!iconless && (
-        <span className="acpmux-access-item-icon" aria-hidden="true">
-          <ModeIcon modeId={id} icon={icon} />
-        </span>
-      )}
+      <span className="acpmux-access-item-icon" aria-hidden="true">
+        <ModeIcon modeId={id} icon={icon} />
+      </span>
       <span className="acpmux-menu-text">
         {badge !== undefined ? (
           // The name and Claude Code's Recommended badge on one line.
@@ -3128,55 +3113,65 @@ export const ShieldIcon = ({ shield, modeIcon }: { shield?: string; modeIcon?: M
     <circle cx="8" cy="10.9" r=".35" fill="currentColor" />
   </Icon>
 );
-/** Asks first (Claude default and plan, Codex read-only): shield with a check. */
-const ShieldCheckIcon = ({ shield }: { shield?: string }) => (
-  <Icon shield={shield}>
+/** Guarded auto / classifier-approved mode: shield with a check. */
+const ShieldCheckIcon = ({ shield, modeIcon }: { shield?: string; modeIcon?: ModeIconName }) => (
+  <Icon shield={shield} modeIcon={modeIcon}>
     <path d={SHIELD} />
     <path d="m5.9 8.1 1.5 1.5 2.8-2.9" />
   </Icon>
 );
-/** Acts without asking within limits (accept edits, Codex auto, Claude's don't
- * ask): plain shield. */
-const ShieldPlainIcon = ({ shield }: { shield?: string }) => (
-  <Icon shield={shield}>
-    <path d={SHIELD} />
+/** Read-only / Plan mode: outline eye. */
+const EyeIcon = () => (
+  <Icon shield="eye" modeIcon="eye">
+    <path d="M1.9 8s2.3-4.1 6.1-4.1S14.1 8 14.1 8s-2.3 4.1-6.1 4.1S1.9 8 1.9 8Z" />
+    <circle cx="8" cy="8" r="1.8" />
   </Icon>
 );
-/** One shield family for the permission mode, on trigger and menu: the inner mark carries the risk (compact-composer verdict, 2026-10-14). The svg carries data-shield with no wrapper, staying the trigger's first child so `.acpmux-icon:last-child` chevron rules never restyle it. */
+/** Strict ask mode (Default / Manual / Ask): padlock. */
+const LockIcon = () => (
+  <Icon shield="check" modeIcon="lock">
+    <rect x="3.5" y="7.1" width="9" height="6.4" rx="1.6" />
+    <path d="M5.5 7.1V5.2a2.5 2.5 0 0 1 5 0v1.9" />
+  </Icon>
+);
+/** Workspace file edits auto-approved (Accept edits): pencil on square. */
+const FileEditIcon = () => (
+  <Icon shield="plain" modeIcon="file-edit">
+    <path d="M8.5 2.8H4.2a1.4 1.4 0 0 0-1.4 1.4v7.6a1.4 1.4 0 0 0 1.4 1.4h7.6a1.4 1.4 0 0 0 1.4-1.4V7.5" />
+    <path d="M11.7 2.5a1.35 1.35 0 0 1 1.9 1.9l-5.3 5.3-2.5.6.6-2.5Z" />
+  </Icon>
+);
+/** Progressive trust icon fallback for unlisted harnesses, staying the trigger's first child with data-shield and data-mode-icon. */
 function ModeShield({ modeId }: { modeId?: unknown }) {
-  const kind =
-    typeof modeId !== "string"
-      ? "plain"
-      : unrestricted(modeId)
-        ? "alert"
-        : /accept|auto|dont[-_ ]?ask/i.test(modeId)
-          ? "plain"
-          : "check";
-  return kind === "alert" ? (
-    <ShieldIcon shield={kind} />
-  ) : kind === "check" ? (
-    <ShieldCheckIcon shield={kind} />
-  ) : (
-    <ShieldPlainIcon shield={kind} />
-  );
+  if (typeof modeId !== "string") return <LockIcon />;
+  if (unrestricted(modeId)) return <ShieldIcon shield="alert" modeIcon="shield-alert" />;
+  if (/(^|[-_ ])(plan|read[-_ ]?only)$/i.test(modeId)) return <EyeIcon />;
+  if (/accept[-_ ]?edits?/i.test(modeId)) return <FileEditIcon />;
+  if (/auto|dont[-_ ]?ask/i.test(modeId)) return <ShieldCheckIcon shield="check" modeIcon="shield-check" />;
+  return <LockIcon />;
 }
-/** Codex's approval icons: raised hand (Ask for approval), terminal prompt in a shield (Approve for me), shield with "!" (Full access). */
+/** Raised hand icon (OpenCode ask). */
 const HandIcon = () => (
-  <Icon modeIcon="hand">
+  <Icon shield="check" modeIcon="hand">
     <path d="M5.5 8.6V4.4a.9.9 0 0 1 1.8 0V8M7.3 7.6V3.3a.9.9 0 0 1 1.8 0v4.3M9.1 7.7V4a.9.9 0 0 1 1.8 0v4.6" />
     <path d="M10.9 7.4a.9.9 0 0 1 1.8 0v1.9a4.6 4.6 0 0 1-4.6 4.6h-.3a4 4 0 0 1-3-1.4L3.3 10.8a.9.9 0 0 1 1.3-1.2l.9.9" />
   </Icon>
 );
+/** Workspace auto / sandboxed execution: terminal prompt inside a shield. */
 const TerminalShieldIcon = () => (
-  <Icon modeIcon="terminal-shield">
+  <Icon shield="plain" modeIcon="terminal-shield">
     <path d={SHIELD} />
     <path d="m5.8 6.4 1.6 1.4-1.6 1.4M8.4 9.6h2" />
   </Icon>
 );
-/** A mode's symbol: the harness's own icon when its menu draws one, else the shield family. */
+/** A mode's progressive trust symbol across trigger and menu rows. */
 export function ModeIcon({ modeId, icon }: { modeId?: unknown; icon?: ModeIconName }) {
+  if (icon === "eye") return <EyeIcon />;
+  if (icon === "lock") return <LockIcon />;
+  if (icon === "file-edit") return <FileEditIcon />;
   if (icon === "hand") return <HandIcon />;
   if (icon === "terminal-shield") return <TerminalShieldIcon />;
+  if (icon === "shield-check") return <ShieldCheckIcon shield="check" modeIcon="shield-check" />;
   if (icon === "shield-alert") return <ShieldIcon shield="alert" modeIcon="shield-alert" />;
   return <ModeShield modeId={modeId} />;
 }

@@ -223,13 +223,13 @@ await requireBrowserLane("agent-pane-mode-keys.test.ts", async () => {
     await page.close();
   });
 
-  test("the trigger draws the mode's own shield; Claude Code's menu rows draw none", async () => {
+  test("the trigger and menu rows draw each mode's progressive trust icon", async () => {
     const page = await browser!.newPage({ viewport: { width: 900, height: 760 } });
     await page.goto(url(CHAT));
     await page.getByText("Retry added.").waitFor();
     const trigger = () =>
       page.locator(".acpmux-access-trigger [data-shield]").evaluate((node) => node.getAttribute("data-shield"));
-    // The chat starts in Claude's default mode: it asks first, so the shield carries a check.
+    // The chat starts in Claude's default mode (Manual): lock carries data-shield="check".
     expect(await trigger()).toBe("check");
     expect(await page.locator(".acpmux-access-trigger svg[data-shield]").count()).toBe(1);
     await page.locator(".acpmux-access-trigger").click();
@@ -240,16 +240,15 @@ await requireBrowserLane("agent-pane-mode-keys.test.ts", async () => {
       .evaluateAll((items) =>
         items.map((item) => [
           item.querySelector(".acpmux-menu-label")?.textContent,
-          item.querySelector("[data-shield]")?.getAttribute("data-shield"),
+          item.querySelector("[data-mode-icon]")?.getAttribute("data-mode-icon"),
         ]),
       );
-    // As Claude Code's own Mode menu: the name and description, no icon column.
     expect(rows).toEqual([
-      ["Auto", undefined],
-      ["Manual", undefined],
-      ["Accept edits", undefined],
-      ["Plan", undefined],
-      ["Bypass permissions", undefined],
+      ["Auto", "shield-check"],
+      ["Manual", "lock"],
+      ["Accept edits", "file-edit"],
+      ["Plan", "eye"],
+      ["Bypass permissions", "shield-alert"],
     ]);
     // Picking full access puts the warning shield on the trigger.
     await page.keyboard.press("5");
