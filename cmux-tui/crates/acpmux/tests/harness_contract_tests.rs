@@ -132,7 +132,13 @@ const CONTRACT_MATRIX: &[HarnessContract] = &[
         id: "pi",
         protocol: "acp",
         rules_channel: USER_CONTEXT,
-        native_instruction_files: &[],
+        native_instruction_files: &[
+            "AGENTS.md",
+            "AGENTS.MD",
+            "AGENTS.override.md",
+            "CLAUDE.md",
+            "CLAUDE.MD",
+        ],
         multi_account_home_var: None,
         steering: Support::Adapter,
         subagents: Support::Unsupported,
@@ -369,7 +375,7 @@ fn native_folder_instruction_files_never_double_inject() {
             .is_some_and(|t| t.contains("claude-only rules"))
     );
     let cursor_only = folder_with(&[(".cursorrules", "cursor-only rules\n")]);
-    for family in ["claude", "codex", "gemini", "opencode"] {
+    for family in ["claude", "codex", "gemini", "opencode", "pi"] {
         assert!(
             folder_instructions::part(family, cursor_only.path())
                 .and_then(|p| p.text)

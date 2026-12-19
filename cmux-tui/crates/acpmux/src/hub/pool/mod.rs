@@ -551,6 +551,15 @@ impl Hub {
         credentials.hash(&mut h);
         // The start's Claude auth choice keys it even where the spawn env drops it (a team route).
         draft.session_env.get(crate::claude_cloud_auth::AUTH).hash(&mut h);
+        #[cfg(unix)]
+        if !draft.remote_origin && crate::config::store_family(&draft.harness, profile) == "pi" {
+            let cwd = draft.cwd.clone();
+            tokio::task::spawn_blocking(move || crate::folder_instructions::pi_spare_context(&cwd))
+                .await
+                .map_err(|e| RpcError::internal(e.to_string()))?
+                .map_err(RpcError::internal)?
+                .hash(&mut h);
+        }
         // Codex's answer for the person's own `cmux` entry, asked once for this spec, off the
         // runtime.
         let answer = crate::agent_tools::CodexAnswer::default();

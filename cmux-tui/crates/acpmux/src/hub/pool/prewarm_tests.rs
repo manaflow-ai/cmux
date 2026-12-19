@@ -185,3 +185,44 @@ async fn a_claim_waiting_on_a_warming_entry_is_seen_by_its_warm_call() {
     assert!(!hub.pool_claim_waits(&a));
     assert!(lock(&hub.pool.claim_waits).is_empty());
 }
+
+#[tokio::test]
+async fn pi_spares_match_the_folder_instructions_loaded_at_session_start() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::store::LocalStore::new(root.path().join("sessions"), 64 * 1024).unwrap();
+    let hub = Hub::new(crate::config::Config::default(), Box::new(store));
+    let profile: HarnessProfile = serde_json::from_value(json!({"argv":["pi-acp"]})).unwrap();
+    let draft = super::super::resolve::draft_meta(super::super::resolve::Draft {
+        id: String::new(),
+        agent: "pi",
+        profile: &profile,
+        family: "pi",
+        preset: None,
+        model_request: None,
+        cwd: root.path().to_owned(),
+        agent_session_id: None,
+        policy: None,
+        remote: false,
+    });
+    let env = Default::default();
+    let spec = || hub.pool_spec_for(&draft, &profile, &env, None);
+    let before = spec().await.unwrap().key;
+    let file = root.path().join("AGENTS.md");
+    let prefix = "a".repeat(48_000);
+    std::fs::write(&file, format!("{prefix}1")).unwrap();
+    let first = spec().await.unwrap().key;
+    assert_ne!(before, first, "a new instruction file needs a new Pi process");
+    assert_eq!(first, spec().await.unwrap().key);
+    std::fs::write(&file, format!("{prefix}2")).unwrap();
+    assert_ne!(first, spec().await.unwrap().key, "same size edit beyond the fallback cap");
+    let personal = root.path().join("AGENTS.override.md");
+    std::fs::write(&personal, "personal rules").unwrap();
+    let overridden = spec().await.unwrap().key;
+    assert_ne!(first, overridden);
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(overridden, spec().await.unwrap().key);
+    std::fs::remove_file(&personal).unwrap();
+    assert_eq!(before, spec().await.unwrap().key);
+    std::os::unix::fs::symlink("missing", &file).unwrap();
+    assert!(spec().await.is_err(), "a linked file cannot prove it is the same folder");
+}

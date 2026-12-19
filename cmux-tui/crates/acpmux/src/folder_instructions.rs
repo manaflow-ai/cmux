@@ -24,7 +24,7 @@ pub const SOURCE: &str = "cmux-folder";
 
 /// The instruction file a harness `family` reads first, the one a new file is made as.
 pub(crate) fn own_file(family: &str) -> &'static str {
-    native(family).first().copied().unwrap_or("AGENTS.md")
+    native(family).iter().copied().find(|name| !name.contains(".override.")).unwrap_or("AGENTS.md")
 }
 
 /// The file a fact learned in a chat of `family` in `cwd` goes to (`memory_inbox.rs`): the
@@ -70,7 +70,7 @@ fn native(family: &str) -> &'static [&'static str] {
         // pi-acp launches Pi in RPC mode. Its project context already
         // contains the folder's instructions, including Chief's AGENTS.md.
         // Pasting a fallback would put a cut copy after the latest request.
-        "pi" => &["AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD", "AGENTS.override.md"],
+        "pi" => &["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"],
         _ => &[],
     }
 }
@@ -207,6 +207,20 @@ impl Meta {
 #[cfg(not(unix))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Stamp;
+
+/// Pi has already cached the working folder's native context when a
+/// prewarmed session is claimed. Key the spare on the file it selected,
+/// including bytes past the fallback cap. Unreadable, linked or unusually
+/// large files skip the pool and leave loading entirely to Pi.
+#[cfg(unix)]
+pub(crate) fn pi_spare_context(cwd: &Path) -> Result<Option<(&'static str, [u8; 32])>, String> {
+    for &name in native("pi") {
+        if let Some((_, stamp)) = read_whole_beneath(cwd, name, 1024 * 1024)? {
+            return Ok(Some((name, stamp.sha256)));
+        }
+    }
+    Ok(None)
+}
 
 /// The whole of `rel` beneath `root` and its [`Stamp`], for an edit: `None` only when there is
 /// no such file. Any other failure (no permission, a read error, a non-file, more than `max`
