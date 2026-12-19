@@ -5,6 +5,6 @@
   "why": "Managed browser policies must be enforced at cmux-owned action, keyboard, and engine boundaries so Chrome policy semantics apply to both WebKit and Chromium. The independent review required central guards for these paths.",
   "author": "Codex",
   "owner": "cmux-next browser policy maintainers",
-  "receipt": "Review (test_strategy): SHIP at 0c76557c32923e37fc5f050b0f48e7ed1269e320",
+  "receipt": "Review (test_strategy): initial bypass findings resolved in 5fc727218c97",
   "expiry": "2027-03-18"
 }
