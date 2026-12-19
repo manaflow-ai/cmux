@@ -489,7 +489,8 @@ jobs:
       - name: Read the Node pins
         id: node-pins
         run: bash scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
-      - name: Take a CI pool token over the routing App (decide-spare-token)
+      - &spare-pool
+        name: Take a CI pool token over the routing App (decide-spare-token)
         id: decide-spare-token-pool
         if: github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
@@ -505,7 +506,8 @@ jobs:
             if [ "${left:--1}" -gt "$POOL_FLOOR" ] && [ "$left" -gt "$most" ]; then best=$t; most=$left; fi
           done
           if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; echo "CI pool token: $most core calls left"; fi
-      - name: Mint a spare read token for decide
+      - &spare-mint
+        name: Mint a spare read token for decide
         id: decide-spare-token-mint
         if: ${{ (github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.decide-spare-token-pool.outputs.token == '' }}
         continue-on-error: true
@@ -516,7 +518,8 @@ jobs:
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-contents: read
           permission-actions: read
-      - name: Routing read token (decide-spare-token)
+      - &spare-token
+        name: Routing read token (decide-spare-token)
         id: decide-spare-token
         if: github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
         env:
@@ -2620,7 +2623,8 @@ jobs:
         uses: *a-setup-bun
         with: *bun-options
       - *restore-pinned-node
-      - uses: *a-setup-node
+      - &node-decide
+        uses: *a-setup-node
         with: *decide-node-version
       - *check-node
       - name: Webview checks on the build commit
@@ -2762,8 +2766,7 @@ jobs:
       - *restore-pinned-bun
       - *setup-pinned-bun
       - *restore-pinned-node
-      - uses: *a-setup-node
-        with: *decide-node-version
+      - *node-decide
       - *check-node
       - name: Webview checks on the tip commit
         id: checks
@@ -3894,10 +3897,13 @@ jobs:
           SNAPSHOT_TOKEN: ${{ github.token }}
           OWNED_LABELS: mac-trusted-signing
         run: python3 scripts/ci/signing_runner.py owned
+      - *spare-pool
+      - *spare-mint
+      - *spare-token
       - name: List newer pending nightly-next notarizations
         id: find
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: &rec-tok ${{ steps.decide-spare-token.outputs.token || github.token }}
           CHANNEL_RELEASE_TAG: *release-tag
           REQUIRED: &same-required-52 ${{ vars.NIGHTLY_LEGACY_REQUIRED_COMMITS }}
         run: bash scripts/ci/nightly-steps/recover-list-newer-pending.sh
@@ -3918,7 +3924,7 @@ jobs:
         id: stage
         if: *found
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: *rec-tok
           CANDIDATES: ${{ steps.find.outputs.candidates }}
           REQUIRED: *same-required-52
           CHANNEL: ${{ needs.decide.outputs.channel }}
@@ -6171,8 +6177,7 @@ jobs:
       - *restore-pinned-bun
       - *setup-pinned-bun
       - *restore-pinned-node
-      - uses: *a-setup-node
-        with: *decide-node-version
+      - *node-decide
       - *check-node
       - name: Webview checks on the build commit
         id: webview-checks
@@ -8007,7 +8012,8 @@ jobs:
     steps:
       - *github-token-for-git
       - *checkout-publication-tooling-a
-      - name: Download the live code overlay
+      - &live-code-overlay
+        name: Download the live code overlay
         uses: *a-download
         with: *live-code-download
       - name: Upload the module outputs beside Apple's wait
@@ -8037,9 +8043,7 @@ jobs:
         with:
           name: live-code-variant-signed-${{ env.BUILD }}
           path: live-code-variant
-      - name: Download the live code overlay
-        uses: *a-download
-        with: *live-code-download
+      - *live-code-overlay
       - name: Publish the variant and its module outputs
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
