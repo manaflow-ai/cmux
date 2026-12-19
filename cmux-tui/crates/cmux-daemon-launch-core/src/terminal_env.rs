@@ -7,6 +7,7 @@
 
 use crate::Env;
 use crate::fs::Fs;
+use crate::ghostty_launch::Launch;
 use crate::shell_integration::{BundledCli, Integration};
 
 /// Identity and terminal-session variables that never leak from the
@@ -197,8 +198,9 @@ pub fn ghostty(
 }
 
 /// One new terminal's `env`: the login environment filtered ([`terminal`]),
-/// the app's `overrides`, `TERM`, then Ghostty's shell integration and the
-/// bundled `cmux` layer.
+/// the app's `overrides`, `TERM`, the user's Ghostty `env` and `command`
+/// ([`Launch`]), then Ghostty's shell integration, the bundled `cmux` layer,
+/// and the launch keys of the resolved program and its `input`.
 ///
 /// `overrides` is the terminal environment the app chose, applied as given
 /// (the Swift provider did the same). It carries the app's socket and
@@ -214,17 +216,27 @@ pub fn spawn(
     term_value: &str,
     integration: Option<&Integration>,
     cli: Option<&BundledCli>,
+    launch: Option<&Launch>,
     home: &str,
     fs: &Fs,
 ) -> Env {
     let mut env = terminal(login, base);
     env.extend(overrides.iter().map(|(k, v)| (k.clone(), v.clone())));
     env.insert("TERM".into(), term_value.into());
+    // The user's Ghostty `env` and `command` (`ghostty_launch`): before the
+    // integration, so it integrates the configured shell, and before the
+    // bundled `cmux` layer, so cmux's `PATH` entry stays first.
+    let launch = launch.map(Launch::resolved);
+    let prepared = launch.as_ref().map(|launch| launch.prepare(&mut env, fs));
     if let Some(integration) = integration {
-        env = integration.apply(&env, None, home, fs);
+        let shell = prepared.as_ref().and_then(|prepared| prepared.integration_shell());
+        env = integration.apply(&env, shell, home, fs);
     }
     if let Some(cli) = cli {
         env = cli.apply(&env, fs);
+    }
+    if let (Some(launch), Some(prepared)) = (&launch, &prepared) {
+        launch.finish(&mut env, prepared, home);
     }
     env
 }

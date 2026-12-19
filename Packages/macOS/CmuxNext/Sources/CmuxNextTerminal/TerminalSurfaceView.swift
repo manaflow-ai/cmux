@@ -740,7 +740,7 @@ public final class TerminalSurfaceView: NSView {
         guard focused != lastFocus else { return }
         lastFocus = focused
         ghostty_surface_set_focus(surface, focused)
-        session?.model.isFocused = focused
+        session?.model.isFocused = focused; syncSecureInput(focused: focused)
         if focused { session?.surfaceDidGainFocus() }
     }
 

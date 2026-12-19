@@ -59,3 +59,11 @@ struct GhosttyConfigWorkingDirectoryTests {
         #expect(unset.uninheritedStart(.window, home: home) == home)
     }
 }
+
+/// The process keys apply in NEXT (GhosttyLaunch), so Settings' diagnostics no longer report them as "later".
+struct GhosttyProcessKeySupportTests {
+    @Test(arguments: ["command", "initial-command", "env", "input", "wait-after-command"])
+    func processKeysApply(key: String) {
+        #expect(GhosttyKeySupport.unsupported[key] == nil)
+    }
+}

@@ -145,6 +145,9 @@ public nonisolated enum TerminalIOEvent: Sendable, Equatable {
     /// The owner's idle screen digest at this point of the stream: the session compares the surface's own
     /// screen with it and asks for a snapshot when they differ (``TerminalScreenDigestCheck``).
     case screenDigest(TerminalScreenDigestScreen)
+    /// The terminal's program reads a password (its PTY in canonical mode with echo off: sudo,
+    /// ssh), or stopped. The owner of the PTY reads it; the mirror cannot (``TerminalPasswordInput``).
+    case passwordInput(Bool)
 }
 
 /// "Sized for <device> · cols×rows" over a terminal whose grid another view sets

@@ -102,6 +102,13 @@ pub enum MuxEvent {
         offset: u64,
         at_bottom: bool,
     },
+    /// The terminal's foreground program reads a password, or stopped: its PTY is in canonical mode
+    /// with echo off (sudo, ssh, passwd; `mux/password_input.rs`). Only that terminal's attach
+    /// streams carry it (`password-input`), no `subscribe` line.
+    PasswordInputChanged {
+        surface: SurfaceId,
+        active: bool,
+    },
     /// The workspace/screen/pane/tab tree changed (from any frontend or
     /// the control socket).
     TreeChanged,

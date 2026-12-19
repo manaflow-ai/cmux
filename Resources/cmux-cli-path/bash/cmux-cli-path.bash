@@ -40,6 +40,12 @@ fi
 if [[ -n "${CMUX_TUI_INCOGNITO-}" ]]; then
   HISTFILE=/dev/null
 fi
+# Each terminal's own history (CMUX_HISTORY_FILE, set by the daemon; none in
+# an incognito workspace), after the startup files. The daemon's own
+# integration carries the same file; whichever runs first registers the hook.
+if [[ "$-" == *i* && -n "${CMUX_HISTORY_FILE-}" && -z "${_cmux_tui_history_registered-}" ]]; then
+  builtin source "${BASH_SOURCE[0]%/*}/terminal-history.bash"
+fi
 if [[ "$-" == *i* && "${__cmux_replay_file%/*}" == */cmux-next-scrollback && -f "$__cmux_replay_file" ]]; then
   /bin/cat -- "$__cmux_replay_file" 2>/dev/null
   /bin/rm -f -- "$__cmux_replay_file" 2>/dev/null

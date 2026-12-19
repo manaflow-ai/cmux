@@ -38,8 +38,8 @@ public nonisolated struct GhosttyKeySupport: Sendable {
         for key in [
             // Pane chrome and splits.
             "split-divider-color", "split-preserve-zoom",
-            // Processes: the daemon spawns them with cmux's own rules.
-            "command", "initial-command", "env", "input", "wait-after-command", "abnormal-command-exit-runtime",
+            // `command`, `initial-command`, `env`, `input` and `wait-after-command` apply (CmuxNextDaemon GhosttyLaunch).
+            "abnormal-command-exit-runtime",
             // `working-directory` and the *-inherit-working-directory keys apply (GhosttyWorkingDirectoryInheritance).
             "notify-on-command-finish", "notify-on-command-finish-action", "notify-on-command-finish-after",
             // Terminal surface.
@@ -50,7 +50,8 @@ public nonisolated struct GhosttyKeySupport: Sendable {
             "maximize", "fullscreen", "window-height", "window-width", "window-position-x", "window-position-y",
             "window-save-state", "confirm-close-surface", "quit-after-last-window-closed",
             "quit-after-last-window-closed-delay", "command-palette-entry",
-            "macos-auto-secure-input", "macos-secure-input-indication", "window-new-tab-position",
+            // `macos-auto-secure-input` and `macos-secure-input-indication` apply (GhosttyRuntime+SecureInput).
+            "window-new-tab-position",
             // The quick terminal is its own slice.
             "quick-terminal-position", "quick-terminal-size", "quick-terminal-screen",
             "quick-terminal-animation-duration", "quick-terminal-autohide", "quick-terminal-space-behavior",

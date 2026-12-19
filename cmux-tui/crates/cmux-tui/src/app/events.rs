@@ -167,7 +167,8 @@ impl SessionEventSender {
             | MuxEvent::AgentChanged { surface, .. }
             | MuxEvent::AgentPresenceChanged { surface, .. }
             | MuxEvent::TitleChanged { surface, .. }
-            | MuxEvent::ScrollChanged { surface, .. } => *surface == filter,
+            | MuxEvent::ScrollChanged { surface, .. }
+            | MuxEvent::PasswordInputChanged { surface, .. } => *surface == filter,
             MuxEvent::Notification(notification) => {
                 notification.surface.is_none_or(|surface| surface == filter)
             }

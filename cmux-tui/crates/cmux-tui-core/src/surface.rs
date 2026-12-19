@@ -29,6 +29,7 @@ mod mirror_park;
 pub(crate) use mirror_park::{MirrorGuard, ParkedLook, TerminalMirror};
 mod mouse_input;
 mod options;
+mod password_input;
 mod pending_bells;
 mod program_resume;
 mod pty_surface;

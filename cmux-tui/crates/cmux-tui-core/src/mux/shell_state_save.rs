@@ -21,6 +21,17 @@ impl Mux {
         self.output_store.directory().and_then(Path::parent).map(crate::shell_state::directory_in)
     }
 
+    /// The session's terminal history directory (`crate::terminal_history`),
+    /// beside its output store; `None` without one.
+    pub(crate) fn terminal_history_dir(
+        &self,
+    ) -> Option<crate::terminal_history::TerminalHistoryDir> {
+        self.output_store
+            .directory()
+            .and_then(Path::parent)
+            .map(crate::terminal_history::directory_in)
+    }
+
     /// The prefix terminal `terminal`'s shell gets in
     /// [`crate::shell_state::SHELL_STATE_ENV`], given its launch
     /// environment `env`; `None` gives it none (it saves nothing). An

@@ -12,6 +12,7 @@ use super::paired_surface_size;
 use super::renderer_grant;
 use super::require_pty;
 use super::shell_argv;
+use super::split_respawn::take_frontend_argv;
 use super::terminal_history;
 use super::terminal_resources;
 use super::workspace_mutation;
@@ -371,6 +372,9 @@ pub(super) fn create_terminal(
 ) -> anyhow::Result<Value> {
     let mut env =
         env.as_ref().map(crate::mux::validate_terminal_env).transpose()?.unwrap_or_default();
+    // The frontend's resolved Ghostty program, taken out of `env` whatever the
+    // caller asked to run: an explicit argv or command wins over it.
+    let frontend_argv = take_frontend_argv(&mut env);
     if argv.is_some() && command.is_some() {
         anyhow::bail!("argv and command are mutually exclusive");
     }
@@ -383,7 +387,8 @@ pub(super) fn create_terminal(
             Some(vec![platform::default_shell(), "-lc".to_string(), command])
         }
         (None, None) => {
-            let argv = shell_argv(&env, shell_args, frontend_shell(mux, client));
+            let argv =
+                frontend_argv.or_else(|| shell_argv(&env, shell_args, frontend_shell(mux, client)));
             crate::login_shell::mark(&mut env, argv.as_deref());
             argv
         }

@@ -176,6 +176,8 @@ if [[ -n "${CMUX_TUI_SHELL_STATE-}" ]] \
     # lines already in the list count as read from a file and are not
     # appended again (the save appended them, as an exit does).
     if [[ -z "${CMUX_TUI_INCOGNITO-}" && -f "$CMUX_TUI_SHELL_STATE.restore-history" ]]; then
+      # The saved list holds the terminal's own history too (terminal-history.bash).
+      _cmux_tui_state_restored_history=1
       _cmux_tui_state_histfile_set=${HISTFILE+1}
       _cmux_tui_state_histfile=${HISTFILE-}
       HISTFILE=$CMUX_TUI_SHELL_STATE.restore-history

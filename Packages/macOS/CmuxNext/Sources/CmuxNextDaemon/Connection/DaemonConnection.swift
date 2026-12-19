@@ -192,7 +192,7 @@ public actor DaemonConnection {
             return try await self.request(request, timeout: configuration.requestTimeout)
         }
         do {
-            return try await self.request(withShellIntegration(request), timeout: configuration.spawnTimeout)
+            return try await spawning(withShellIntegration(request), timeout: configuration.spawnTimeout)
         } catch DaemonError.timedOut(let what) {
             // cmux-tui keeps starting the terminal after the client gave up.
             throw DaemonError.terminalStartTimedOut(what)
@@ -208,7 +208,7 @@ public actor DaemonConnection {
     /// watch restarts a stuck owner), and that restart's close ends this wait; a dead or bridged daemon's
     /// connection closes at the verdict itself (``ConnectionHeartbeat``).
     func requestAwaitingStart<R: TerminalSpawningRequest>(_ request: R) async throws -> R.Response {
-        try await self.request(withShellIntegration(request), timeout: nil)
+        try await spawning(withShellIntegration(request), timeout: nil) // with Ghostty's `input` (GhosttyLaunch)
     }
 
     /// `request` with Ghostty's shell-integration arguments when this daemon serves them.

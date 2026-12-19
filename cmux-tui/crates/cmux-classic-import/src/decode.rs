@@ -447,6 +447,9 @@ fn tab(panel: &Map<String, Value>, checkpoint: impl FnOnce() -> Option<String>) 
                 url: None,
                 agent,
                 scrollback: own.map(str::to_string).or_else(checkpoint),
+                panel_id: text(panel, &["id"])
+                    .filter(|id| id.len() <= MAX_KEY_BYTES)
+                    .map(str::to_string),
             })
         }
         "browser" => {
@@ -459,6 +462,7 @@ fn tab(panel: &Map<String, Value>, checkpoint: impl FnOnce() -> Option<String>) 
                 url: Some(url.to_string()),
                 agent: None,
                 scrollback: None,
+                panel_id: None,
             })
         }
         _ => None,

@@ -323,7 +323,17 @@ fn prepare(base: &Path, bashrc_extra: &str) -> (PathBuf, PathBuf, Vec<(String, S
     // No system rc files: a distribution's global zshrc can stop at an
     // interactive compinit question.
     fs::write(zdotdir.join(".zshenv"), "unsetopt global_rcs\n").unwrap();
-    fs::write(zdotdir.join(".zshrc"), format!("PS1='{prompt}'\nSAVEHIST=0\n")).unwrap();
+    // History kept in a file, so the terminal's own history hook
+    // (`terminal_history`) records every command and reads its file back at
+    // startup: both are part of the cost.
+    fs::write(
+        zdotdir.join(".zshrc"),
+        format!(
+            "PS1='{prompt}'\nHISTFILE='{}'\nHISTSIZE=100\nSAVEHIST=100\n",
+            base.join("zsh_history").display()
+        ),
+    )
+    .unwrap();
     fs::write(base.join(".bashrc"), format!("PS1='{prompt}'\n{bashrc_extra}")).unwrap();
     let fish = base.join("config/fish");
     fs::create_dir_all(&fish).unwrap();
@@ -337,6 +347,10 @@ fn prepare(base: &Path, bashrc_extra: &str) -> (PathBuf, PathBuf, Vec<(String, S
         ),
     )
     .unwrap();
+    // The terminal's own history file (`terminal_history`), with a line of a
+    // previous run, so the startup read is counted too.
+    let own_history = base.join("terminal.history");
+    fs::write(&own_history, "echo from-a-previous-run\n").unwrap();
     // The daemon's agent shim directory: its prompt hook is part of the cost.
     let shims = base.join("agent-shims");
     fs::create_dir_all(&shims).unwrap();
@@ -347,6 +361,10 @@ fn prepare(base: &Path, bashrc_extra: &str) -> (PathBuf, PathBuf, Vec<(String, S
         ("ZDOTDIR".to_string(), zdotdir.to_string_lossy().into_owned()),
         ("XDG_CONFIG_HOME".to_string(), base.join("config").to_string_lossy().into_owned()),
         (AGENT_SHIMS_ENV.to_string(), shims.to_string_lossy().into_owned()),
+        (
+            crate::terminal_history::HISTORY_FILE_ENV.to_string(),
+            own_history.to_string_lossy().into_owned(),
+        ),
     ];
     // bash 5.3's `${ }` captures through a file in TMPDIR on macOS.
     for key in ["USER", "LOGNAME", "TMPDIR"] {
