@@ -175,23 +175,27 @@ struct NewTerminalStartInheritanceTests {
 
     @Test func aFocusedTerminalWithoutALocalFolderDoesNotReviveTheWorkTrail() throws {
         let services = Self.services()
-        let focused = TabSnapshot(surface: 1, kind: .pty, title: "zsh", cwd: nil)
-        let previous = TabSnapshot(surface: 2, kind: .pty, title: "zsh", cwd: "/tmp")
-        services.daemon.store.apply(snapshot: DaemonTree(workspaces: [
-            WorkspaceSnapshot(id: 1, key: nil, name: "focused", screens: [
-                ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [focused])]),
-            ]),
-            WorkspaceSnapshot(id: 2, key: nil, name: "previous", screens: [
-                ScreenSnapshot(id: 2, layout: .leaf(2), panes: [PaneSnapshot(id: 2, tabs: [previous])]),
-            ]),
-        ]))
-        let focusedTab = try #require(services.daemon.store.tab(surface: 1))
-        let previousTab = try #require(services.daemon.store.tab(surface: 2))
-        let focusedPane = try #require(services.daemon.store.workspaces[0].screens[0].panes[0])
-        services.workContext.record(WorkContextTrail.Entry(tab: previousTab.id, workspace: services.daemon.store.workspaces[1].id, window: "win1", kind: .terminal))
-        focusedTab.setObservedCwd(nil)
-
-        #expect(NewTerminalStart.inherited(besides: focusedTab, in: focusedPane, services: services) == nil)
+        let store = services.daemon.store
+        func apply(_ cwd: String?) {
+            let previous = TabSnapshot(surface: 2, kind: .pty, title: "zsh", cwd: "/tmp")
+            let selected = TabSnapshot(surface: 1, kind: .pty, title: "zsh", cwd: cwd)
+            let pane = PaneSnapshot(id: 1, tabs: [previous, selected])
+            let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [pane])
+            store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "work", screens: [screen])]))
+        }
+        apply("/usr")
+        let workspace = try #require(store.workspaces.first)
+        let pane = try #require(workspace.screens.first?.panes.first)
+        let previous = try #require(store.tab(surface: 2))
+        services.workContext.record(WorkContextTrail.Entry(tab: previous.id, workspace: workspace.id, window: "win1", kind: .terminal))
+        func inherited() -> String? {
+            NewTerminalStart.inherited(besides: store.tab(surface: 1), in: pane, services: services)
+        }
+        #expect(inherited() == "/usr")
+        apply(nil)
+        #expect(inherited() == nil)
+        apply("/var")
+        #expect(inherited() == "/var")
     }
 
     @Test func firstPageNewTabPropagatesFolderFiltersHomeAndRespectsMountedAgentHome() async throws {

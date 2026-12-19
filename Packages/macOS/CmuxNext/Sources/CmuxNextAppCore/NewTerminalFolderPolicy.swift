@@ -28,16 +28,16 @@ public struct NewTerminalFolderPolicy {
 
     /// The folder a new terminal inherits from a tab or the window/workspace trail: an explicit
     /// agent-home pick stops inheritance (returns `nil`), otherwise the tab's own folder wins
-    /// before consulting the trail.
+    /// before consulting the trail. A cleared terminal cwd and Home use the
+    /// default folder instead of borrowing a previous project's directory.
     @MainActor public static func inheritedFolder(
-        focusedTerminal: Bool = false,
+        allowTrail: Bool,
         pickedAgentHome: Bool,
         tabFolder: () -> String?,
         trailFolder: () -> String?
     ) -> String? {
         guard !pickedAgentHome else { return nil }
-        let folder = tabFolder()
-        return focusedTerminal ? folder : folder ?? trailFolder()
+        return tabFolder() ?? (allowTrail ? trailFolder() : nil)
     }
 
     /// Filters a New Tab page's folder for terminal inheritance on this Mac: home (`~`), paths

@@ -1,29 +1,5 @@
 use super::*;
 
-#[test]
-fn terminal_cwd_for_spawn_rejects_missing_or_non_directory_paths() {
-    let directory = std::env::temp_dir().join(format!("cmux-spawn-cwd-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let directory = directory.to_string_lossy().into_owned();
-    let missing = format!("{directory}/gone");
-    let expected_default = default_terminal_cwd();
-
-    assert_eq!(terminal_cwd_for_spawn(Some(&directory)), Some(directory.clone()));
-    assert_eq!(terminal_cwd_for_spawn(Some(&missing)), expected_default);
-    std::fs::remove_dir(&directory).unwrap();
-}
-
-#[test]
-fn terminal_reports_keep_local_hosts_and_reject_foreign_hosts() {
-    let path = std::env::temp_dir().to_string_lossy().into_owned();
-    assert_eq!(local_terminal_pwd_to_local_path(&path), Some(PathBuf::from(&path)));
-    assert_eq!(local_terminal_pwd_to_local_path(&format!("file://remote.example{path}")), None);
-    assert_eq!(
-        terminal_pwd_to_local_path(&format!("kitty-shell-cwd://remote.example{path}")),
-        None
-    );
-}
-
 #[cfg(windows)]
 use std::ffi::OsString;
 #[cfg(windows)]

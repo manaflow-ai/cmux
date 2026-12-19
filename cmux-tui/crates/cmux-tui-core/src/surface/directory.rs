@@ -364,6 +364,9 @@ impl Surface {
                     platform::local_terminal_pwd_to_local_path(value)
                 }
             })
+            // Check outside both the parser and registry locks. A hostless
+            // CurrentDir from a nested shell need not exist on this machine.
+            .filter(|path| path.is_dir())
             .map(|path| path.to_string_lossy().into_owned());
         let Some(mux) = pty.mux.upgrade() else { return };
         match mux.publish_terminal_directory(self, &raw, directory) {
@@ -386,6 +389,15 @@ impl PtyTerminalRuntime {
     /// [`PtyTerminalRuntime::record_directory`] of `term`'s pwd, after an
     /// output chunk: the pwd is read into a `String` only when it changed.
     pub(super) fn record_terminal_directory(&self, term: &Terminal) {
+        let remote = {
+            let metadata =
+                self.terminal_metadata.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            metadata.remote_directory
+        };
+        if remote {
+            self.record_directory(None);
+            return;
+        }
         {
             let previous = self.pwd.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if term.pwd_is(previous.as_deref()) {

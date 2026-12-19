@@ -61,31 +61,21 @@ fn holder_children_identify_as_cmux() {
 }
 
 #[test]
-fn a_missing_requested_cwd_uses_the_daemon_default() {
-    let requested = format!("/definitely/missing/cmux-cwd-{}", std::process::id());
-    let opts = SurfaceOptions { cwd: Some(requested), ..SurfaceOptions::default() };
-    let command = holder_command(&opts);
-    assert_eq!(
-        command.cwd,
-        crate::platform::default_terminal_cwd().unwrap_or_else(|| "/".to_string())
-    );
-}
-
-#[test]
-fn a_missing_reported_cwd_does_not_publish_as_local() {
-    let mux = Mux::new_for_test("missing-reported-cwd", SurfaceOptions::default());
-    let fallback = std::env::temp_dir();
-    let surface = Surface::spawn_for_test(
-        2,
-        SurfaceOptions {
-            cwd: Some(fallback.to_string_lossy().into_owned()),
-            ..SurfaceOptions::default()
-        },
-        Arc::downgrade(&mux),
-    )
-    .unwrap();
-    surface.set_test_pwd(Some(format!("/definitely/missing/reported-cwd-{}", std::process::id())));
-    assert_eq!(surface.local_cwd(), Some(fallback.to_string_lossy().into_owned()));
+fn shell_launch_rechecks_the_directory_without_redirecting_a_program() {
+    let path = std::env::temp_dir().join(crate::workspace_registry::new_uuid_v4());
+    std::fs::create_dir(&path).unwrap();
+    let requested = path.to_string_lossy().into_owned();
+    let mut opts = SurfaceOptions { cwd: Some(requested.clone()), ..SurfaceOptions::default() };
+    assert_eq!(holder_command(&opts).cwd, requested);
+    std::fs::remove_dir(&path).unwrap();
+    let default = platform::default_terminal_cwd().unwrap_or_else(|| "/".into());
+    assert_eq!(holder_command(&opts).cwd, default);
+    opts.command = Some(vec!["/bin/zsh".into()]);
+    std::fs::File::create_new(&path).unwrap();
+    assert_eq!(holder_command(&opts).cwd, default);
+    std::fs::remove_file(&path).unwrap();
+    opts.command = Some(vec!["/bin/sh".into(), "-c".into(), "pwd".into()]);
+    assert_eq!(holder_command(&opts).cwd, requested);
 }
 
 /// Reattaching a holder terminal replays its prologue and ring tail through

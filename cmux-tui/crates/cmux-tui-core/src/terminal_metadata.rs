@@ -653,6 +653,8 @@ impl NotificationGate {
 #[derive(Debug, Default)]
 pub(crate) struct TerminalMetadata {
     osc: OscCollector,
+    /// iTerm2 sends the host separately from its plain CurrentDir paths.
+    pub(crate) remote_directory: bool,
     progress: String,
     /// The parsed progress last handed to the public graph.
     published_progress: Option<TerminalProgress>,
@@ -708,6 +710,7 @@ impl TerminalMetadata {
 
     fn split_osc(&mut self) -> (&mut OscCollector, OscBodySink<'_>) {
         let sink = OscBodySink {
+            remote_directory: &mut self.remote_directory,
             progress: &mut self.progress,
             kitty: &mut self.kitty,
             notifications: &mut self.notifications,
@@ -722,6 +725,7 @@ impl TerminalMetadata {
 
 /// What a finished OSC body updates in [`TerminalMetadata`].
 struct OscBodySink<'m> {
+    remote_directory: &'m mut bool,
     progress: &'m mut String,
     kitty: &'m mut KittyPending,
     notifications: &'m mut Vec<TerminalNotification>,
@@ -743,6 +747,19 @@ impl OscBodySink<'_> {
         };
         let data = &body[separator + 1..];
         let notification = match &body[..separator] {
+            b"1337" => {
+                if let Some(identity) = data.strip_prefix(b"RemoteHost=") {
+                    let host = identity.rsplit(|b| *b == b'@').next().unwrap_or_default();
+                    *self.remote_directory = !std::str::from_utf8(host)
+                        .is_ok_and(crate::platform::terminal_pwd_host_is_local);
+                }
+                None
+            }
+            b"7" => {
+                // OSC 7 carries its own authority, including on return from SSH.
+                *self.remote_directory = false;
+                None
+            }
             b"9" => {
                 *progress = String::from_utf8_lossy(data)
                     .chars()

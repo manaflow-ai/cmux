@@ -73,13 +73,11 @@ impl Surface {
             .pwd()
             .as_deref()
             .and_then(terminal_pwd_to_local_path)
-            .filter(|path| path.is_dir())
             .map(|path| path.to_string_lossy().into_owned());
         terminal_cwd.or_else(|| {
             self.spawn_cwd()
                 .as_deref()
                 .and_then(platform::spawn_cwd_to_local_path)
-                .filter(|path| path.is_dir())
                 .map(|path| path.to_string_lossy().into_owned())
         })
     }

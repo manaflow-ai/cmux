@@ -178,7 +178,6 @@ public final class DaemonStore: StateResourceQueries {
     /// The most surfaces whose presence is held for a tab not indexed yet.
     static let heldPresenceLimit = 256
     var heldPresenceCount: Int { heldPresence.count }
-    @ObservationIgnored var directories = TerminalDirectories()
     /// Pending typed intents shown on top of the confirmed mirror
     /// (DaemonStore+Intents.swift).
     @ObservationIgnored var intentLog = IntentLog()
@@ -303,11 +302,6 @@ public final class DaemonStore: StateResourceQueries {
     public var liveTabs: [TabModel] {
         _ = tabListRevision
         return Array(index.tabsByID.values)
-    }
-    /// The shell's reported folder (OSC 7); a remote terminal's is never a local cwd.
-    public func noteTerminalDirectory(_ directory: String?, surface: SurfaceID) {
-        guard let tab = index.tabsBySurface[surface], tab.kind != .remoteTerminal else { return }
-        tab.setObservedCwd(directories.note(directory, surface: surface))
     }
     /// The pane with public id or pane resource id `id`, in O(1) from the index. A miss reads
     /// `tabListRevision`, so a tracked caller hears a pane come.
@@ -445,7 +439,6 @@ public final class DaemonStore: StateResourceQueries {
     private var currentTabIDs: Set<String> { Set(index.tabsByID.keys) }
 
     private func applyTree(_ tree: DaemonTree) {
-        directories.follow(tree.generation)
         if let value = tree.generation, generation != value { generation = value }
         if let value = tree.registryID, registryID != value { registryID = value }
         if workspaceRevision != tree.workspaceRevision { workspaceRevision = tree.workspaceRevision }
@@ -530,7 +523,7 @@ public final class DaemonStore: StateResourceQueries {
     /// (`indexed(_:)`), and the sidebar once per batch (`sidebarNeedsRecompute`).
     func rebuildIndex(fresh: Bool = false) {
         index.rebuild(workspaces)
-        if !(fresh && savedOpenGroups.isEmpty && formerLocalHosts.isEmpty && agents.isEmpty && heldPresence.isEmpty && directories.isEmpty) {
+        if !(fresh && savedOpenGroups.isEmpty && formerLocalHosts.isEmpty && agents.isEmpty && heldPresence.isEmpty) {
             for workspace in workspaces { for screen in workspace.screens { for pane in screen.panes { prime(pane) } } }
         }
         recomputeSidebar()
@@ -585,9 +578,6 @@ public final class DaemonStore: StateResourceQueries {
         // By its terminal first: a tab a restore or reopen gave a new surface finds its agent (cmux#49392).
         if let agent = agents.status(for: tab) { tab.setAgent(agent) }
         if let presence = heldPresence.removeValue(forKey: tab.surface) { tab.setPresence(presence) }
-        if directories.hasReport(for: tab.surface) {
-            tab.setObservedCwd(directories.directory(for: tab.surface))
-        }
     }
 
     /// Publishes a tab list change once the visible state is complete.

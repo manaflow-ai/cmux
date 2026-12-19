@@ -6,7 +6,8 @@
 //! First match wins:
 //! 1. The caller's folder (an explicit `cwd`; the app sends one when the
 //!    person's Ghostty config turns inheritance off).
-//! 2. The target pane's terminal: its selected tab, else its other tabs; a
+//! 2. The target pane's terminal: its selected terminal, or for a
+//!    non-terminal selection its other tabs in order; a
 //!    terminal's folder is its OSC 7 report, else the folder it started in
 //!    (`Surface::local_cwd`).
 //! 3. The workspace's last focused terminal: its other panes by focus order,
@@ -54,6 +55,15 @@ fn new_terminal_cwd_candidates(
             .and_then(|workspace| workspace.active_screen_ref())
             .map(|screen| screen.active_pane)
     });
+    let lead = lead.and_then(|lead| state.panes.get(&lead));
+    // An unknown folder on the focused terminal means use the launch
+    // default. Never substitute a different terminal's project.
+    let active = lead.and_then(Pane::active_surface);
+    if let Some(selected) = active.and_then(|id| state.surfaces.get(&id))
+        && matches!(selected.kind(), SurfaceKind::Pty)
+    {
+        return vec![selected.clone()];
+    }
     let mut panes: Vec<&Pane> = Vec::new();
     if let Some(workspace) = workspace {
         let mut ids = Vec::new();
@@ -63,7 +73,7 @@ fn new_terminal_cwd_candidates(
         panes.extend(ids.iter().filter_map(|id| state.panes.get(id)));
         panes.sort_by_key(|pane| std::cmp::Reverse((pane.focused_at, pane.active_at)));
     }
-    if let Some(lead) = lead.and_then(|lead| state.panes.get(&lead)) {
+    if let Some(lead) = lead {
         panes.retain(|pane| pane.id != lead.id);
         panes.insert(0, lead);
     }

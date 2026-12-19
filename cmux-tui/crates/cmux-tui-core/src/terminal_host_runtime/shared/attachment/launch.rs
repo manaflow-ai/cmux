@@ -224,7 +224,7 @@ fn launch_terminal_host_seeded_in(
         rows: options.rows,
         cell_pixels,
         scrollback: HostLaunch::host_scrollback(options.scrollback),
-        cwd: crate::platform::terminal_cwd_for_spawn(options.cwd.as_deref()),
+        cwd: options.launch_cwd(),
         command,
         extra_env: shell_launch.env,
         default_colors,

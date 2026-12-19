@@ -1261,17 +1261,6 @@ pub fn default_terminal_cwd() -> Option<String> {
     default_terminal_cwd_from(launch.as_deref())
 }
 
-/// Choose a directory for a new local terminal. A cwd inherited from a tab is
-/// only usable while it still names a directory on this machine. Missing or
-/// non-directory paths fall back to the daemon's pinned launch directory, then
-/// the user's home directory.
-pub fn terminal_cwd_for_spawn(requested: Option<&str>) -> Option<String> {
-    requested
-        .filter(|cwd| Path::new(cwd).is_dir())
-        .map(ToOwned::to_owned)
-        .or_else(default_terminal_cwd)
-}
-
 fn default_terminal_cwd_from(launch: Option<&Path>) -> Option<String> {
     if let Some(dir) = launch
         && dir.parent().is_some()
@@ -1441,7 +1430,7 @@ fn windows_path_is_rooted_local_drive(path: &str) -> bool {
         && bytes.get(2).is_some_and(|separator| matches!(*separator, b'\\' | b'/'))
 }
 
-fn terminal_pwd_host_is_local(host: &str) -> bool {
+pub fn terminal_pwd_host_is_local(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
         || host == "127.0.0.1"
         || host == "::1"
