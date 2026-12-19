@@ -133,13 +133,9 @@ pub(super) fn plan_handoff_recovery(
             // Either a non-`end_turn` terminal stop reason (e.g. `cancelled` / `max_tokens`) on an
             // earlier prompt, or the newest prompt's terminal response: settles the turn.
             settled = Some(msg.clone());
-            fallback_msg = None;
+            break;
         } else if !has_newer && live.is_empty() {
-            if msg.get("error").is_some_and(|e| !e.is_null()) {
-                settled = Some(fallback_msg.take().unwrap_or_else(|| msg.clone()));
-            } else {
-                settled = Some(fallback_msg.take().unwrap_or_else(|| msg.clone()));
-            }
+            settled = Some(fallback_msg.take().unwrap_or_else(|| msg.clone()));
         }
     }
 

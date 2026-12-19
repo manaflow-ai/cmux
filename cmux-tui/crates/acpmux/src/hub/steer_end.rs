@@ -183,12 +183,7 @@ impl Drop for HandoffSlot<'_> {
             fallback
         };
         if let Some(fallback) = fallback
-            && !self
-                .session
-                .steer_end
-                .borrow()
-                .as_ref()
-                .is_some_and(|(turn, _)| turn == self.turn_id)
+            && self.session.steer_end.borrow().as_ref().is_none_or(|(turn, _)| turn != self.turn_id)
         {
             self.session.steer_end.send_replace(Some((self.turn_id.to_owned(), fallback)));
         }
