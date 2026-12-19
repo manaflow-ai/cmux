@@ -12,6 +12,7 @@ import {
   hostPushed,
   motionDuration,
   motionEasing,
+  pressScale,
   rootLevel,
   run,
   themeDerived,
@@ -112,13 +113,20 @@ test("a look sets the chat's motion within bounds, and animations off and Reduce
   expect(motionDuration("600ms")).toBe(true);
   expect(motionDuration("601ms")).toBe(false);
   expect(motionEasing("cubic-bezier(0.34, 1.3, 0.64, 1)")).toBe(true);
+  // A press is a plain number from 0.9 to 1, the depth the reference app's buttons press to (0.97).
+  expect(kinds(":root { --cmux-press-scale: 0.97; }")).toEqual([]);
+  expect(kinds(":root { --cmux-press-scale: 0.8; }")).toEqual(["motion-bounds"]);
+  expect(kinds(":root { --cmux-press-scale: 1.05; }")).toEqual(["motion-bounds"]);
+  expect(kinds(":root { --cmux-press-scale: 0.97 !important; }")).toEqual(["motion-bounds"]);
+  expect(pressScale("1")).toBe(true);
+  expect(pressScale("97%")).toBe(false);
   // The off and reduced roots put cmux's own values back, above a look's plain :root, in each
   // motion token's owner stylesheet (the scale's in desktop.css, the arrival step in conversation.css).
   const restoreIn = (owner: string) =>
     declarations(readFileSync(new URL(`../../${owner}`, import.meta.url), "utf8")).filter((decl) =>
       decl.selectors.some((sel) => sel.includes('data-cmux-motion="reduced"')),
     );
-  for (const token of contract.tokens.filter((t) => t.kind === "duration" || t.kind === "easing")) {
+  for (const token of contract.tokens.filter((t) => ["duration", "easing", "scale"].includes(t.kind))) {
     const restore = restoreIn(token.owner).filter((decl) => decl.name === token.name);
     expect(restore.map((decl) => decl.name)).toContain(token.name);
     for (const sel of ['data-agent-motion="off"', 'data-agent-motion="reduced"', 'data-cmux-motion="off"'])
