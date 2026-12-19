@@ -1,0 +1,162 @@
+import CoreGraphics
+import CoreText
+import Foundation
+
+/// How a transcript looks: one per platform. The renderer, the document, virtualization, anchoring, selection and
+/// accessibility are shared; a presenter decides every pixel of a block (fonts, sizes, spacing, colors, shapes).
+///
+/// The Mac's presenter reproduces the React agent pane exactly (Metal there is a rendering swap only); the phone's
+/// reproduces its own compact UIKit chat. The two designs stay separate (Aziz, 2026-12-19: "Do not unify the two
+/// designs; share only the renderer"). `DefaultTranscriptPresenter` is a neutral fallback for tests and benches.
+///
+/// `layout` and `estimate` run on any thread: a presenter keeps no mutable state.
+public protocol TranscriptPresenter: AnyObject, Sendable {
+    /// Lays out one block at `context.width`.
+    func layout(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> LaidBlock
+    /// The block's height before layout (close is enough: anchoring absorbs the difference).
+    func estimate(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> Double
+    /// Tool output lines shown before "N more lines" (Int.max: never fold).
+    var toolFoldLines: Int { get }
+    /// The colors `ColorIndex` values name, per appearance.
+    func palette(dark: Bool) -> TranscriptPalette
+}
+
+public extension TranscriptPresenter {
+    var toolFoldLines: Int { 12 }
+}
+
+/// CSS-style line height: a multiple of the font's ascent plus descent, or a fixed height in points. Half the
+/// difference goes above the text, half below (CSS's half-leading).
+public enum LineHeight: Sendable {
+    case multiple(CGFloat)
+    case fixed(CGFloat)
+
+    func height(ascent: CGFloat, descent: CGFloat) -> CGFloat {
+        switch self {
+        case .multiple(let factor): return ceil((ascent + descent) * factor)
+        case .fixed(let points): return points
+        }
+    }
+}
+
+/// Lines of laid-out text and their glyphs, in block coordinates.
+public struct TextLayout {
+    public var lines: [LaidLine] = []
+    public var glyphs: [PlacedGlyph] = []
+    /// Inline code backgrounds.
+    public var rects: [PlacedRect] = []
+    /// The bottom of the last line.
+    public var bottom: CGFloat
+    /// The widest line's width.
+    public var maxLineWidth: CGFloat = 0
+    public var string: NSAttributedString
+    public var links: [String]
+    public var linkRanges: [(NSRange, Int)] = []
+
+    /// Moves everything by (dx, dy) (right-aligned bubbles, centered captions).
+    public mutating func offset(dx: CGFloat, dy: CGFloat) {
+        guard dx != 0 || dy != 0 else { return }
+        for i in lines.indices {
+            lines[i].origin.x += dx; lines[i].origin.y += dy; lines[i].top += dy; lines[i].bottom += dy
+        }
+        for i in glyphs.indices { glyphs[i].x += Float(dx); glyphs[i].y += Float(dy) }
+        for i in rects.indices { rects[i].rect = rects[i].rect.offsetBy(dx: dx, dy: dy) }
+        bottom += dy
+    }
+}
+
+/// Inline code's background, as a presenter wants it.
+public struct InlineCodeStyle: Sendable {
+    public var background: ColorIndex
+    public var radius: CGFloat
+    public var padX: CGFloat
+    public var padY: CGFloat
+    public init(background: ColorIndex, radius: CGFloat = 4, padX: CGFloat = 3, padY: CGFloat = 2) {
+        self.background = background; self.radius = radius; self.padX = padX; self.padY = padY
+    }
+}
+
+public enum TextLayoutEngine {
+    /// Breaks `builder`'s string into lines of at most `width` (no wrapping: one line per newline), from `top`, and
+    /// reads back the glyphs CoreText chose (fallback fonts included). The shared text path of every presenter.
+    public static func layout(_ builder: DisplayBuilder, fonts: TranscriptFonts, left: CGFloat, top: CGFloat,
+                              width: CGFloat, lineHeight: LineHeight, wrap: Bool = true,
+                              inlineCode: InlineCodeStyle? = nil) -> TextLayout {
+        let attributed = builder.string as CFAttributedString
+        var result = TextLayout(bottom: top, string: builder.string, links: builder.links)
+        let length = CFAttributedStringGetLength(attributed)
+        guard length > 0 else { return result }
+        let typesetter = CTTypesetterCreateWithAttributedString(attributed)
+        var start = 0
+        var cursorY = top
+        while start < length {
+            let count = wrap ? CTTypesetterSuggestLineBreak(typesetter, start, Double(max(20, width)))
+                : BlockLayout.forcedBreak(builder.string.string as NSString, from: start)
+            let lineRange = CFRange(location: start, length: max(1, count))
+            let line = CTTypesetterCreateLine(typesetter, lineRange)
+            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+            let lineWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+                - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
+            let height = lineHeight.height(ascent: ascent, descent: descent)
+            let baseline = cursorY + (height - (ascent + descent)) / 2 + ascent
+            let laid = LaidLine(origin: CGPoint(x: left, y: baseline), ascent: ascent, descent: descent, top: cursorY,
+                                bottom: cursorY + height, line: line, range: NSRange(location: start, length: max(1, count)))
+            result.lines.append(laid)
+            result.maxLineWidth = max(result.maxLineWidth, lineWidth)
+            BlockLayout.appendGlyphs(of: line, origin: laid.origin, fonts: fonts, into: &result.glyphs,
+                                     rects: &result.rects, lineTop: cursorY, lineHeight: inlineCode == nil ? 0 : height,
+                                     inlineCode: inlineCode)
+            cursorY += height
+            start += max(1, count)
+        }
+        result.bottom = cursorY
+        if !builder.links.isEmpty {
+            builder.string.enumerateAttribute(TranscriptAttribute.link, in: NSRange(location: 0, length: length)) { value, range, _ in
+                if let number = value as? NSNumber { result.linkRanges.append((range, number.intValue)) }
+            }
+        }
+        return result
+    }
+
+    /// Lines a block of `bytes` characters takes at `columns` characters a line, plus its hard line breaks.
+    public static func estimatedLines(bytes: Int, newlines: Int, columns: Int) -> Int {
+        max(1, (bytes + max(1, columns) - 1) / max(1, columns)) + newlines
+    }
+
+    /// Hard line breaks inside a block.
+    public static func newlines(in block: Block, item: TranscriptItem) -> Int {
+        let start = Int(block.start)
+        let end = min(Int(block.end), item.text.count)
+        guard start < end else { return 0 }
+        return item.text.withUnsafeBufferPointer { buffer in
+            var count = 0
+            var offset = start
+            let slice = UnsafeBufferPointer(rebasing: buffer[0..<end])
+            while offset < end {
+                let next = BlockScanner.lineEnd(slice, from: offset)
+                if next < end { count += 1 }
+                offset = next + 1
+            }
+            return count
+        }
+    }
+
+    /// A font's ascent plus descent.
+    public static func naturalHeight(_ font: CTFont) -> CGFloat { CTFontGetAscent(font) + CTFontGetDescent(font) }
+}
+
+/// The neutral look the package started with: a fallback for tests and benches, not either app's design.
+public final class DefaultTranscriptPresenter: TranscriptPresenter, @unchecked Sendable {
+    public init() {}
+    public let toolFoldLines = 12
+
+    public func layout(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> LaidBlock {
+        BlockLayout.layoutDefault(block, item: item, context: context)
+    }
+
+    public func estimate(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> Double {
+        BlockLayout.estimateDefault(block, item: item, context: context)
+    }
+
+    public func palette(dark: Bool) -> TranscriptPalette { dark ? .dark : .light }
+}

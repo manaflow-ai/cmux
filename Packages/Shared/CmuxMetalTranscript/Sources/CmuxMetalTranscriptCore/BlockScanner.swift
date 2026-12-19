@@ -118,7 +118,7 @@ enum BlockScanner {
     static func lineEnd(_ buffer: UnsafeBufferPointer<UInt8>, from offset: Int) -> Int {
         guard offset < buffer.count, let base = buffer.baseAddress else { return buffer.count }
         if let hit = memchr(base + offset, 10, buffer.count - offset) {
-            return base.distance(to: hit.assumingMemoryBound(to: UInt8.self))
+            return UnsafeRawPointer(base).distance(to: UnsafeRawPointer(hit))
         }
         return buffer.count
     }
