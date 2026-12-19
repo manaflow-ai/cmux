@@ -16,8 +16,10 @@ public final class MetalTranscriptNSView: NSView {
     private var mouseDownPoint: CGPoint?
     private var accessibilityCache: [NSAccessibilityElement] = []
 
-    public init?(metrics: TranscriptMetrics = .mac) {
-        guard let surface = TranscriptSurface(metrics: metrics, scale: NSScreen.main?.backingScaleFactor ?? 2) else {
+    public init?(metrics: TranscriptMetrics = .mac, presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
+        GlyphAtlas.iconSource = GlyphAtlas.iconSource ?? symbolImage
+        guard let surface = TranscriptSurface(metrics: metrics, scale: NSScreen.main?.backingScaleFactor ?? 2,
+                                              presenter: presenter) else {
             return nil
         }
         self.surface = surface
@@ -115,7 +117,7 @@ public final class MetalTranscriptNSView: NSView {
 
     private func updatePalette() {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        surface.palette = dark ? .dark : .light
+        surface.setDark(dark)
         setNeedsRedraw()
     }
 
@@ -175,7 +177,7 @@ public final class MetalTranscriptNSView: NSView {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    override public func selectAll(_ sender: Any?) {
+    @objc public func selectAll(_ sender: Any?) {
         let count = surface.document.blockCount
         guard count > 0 else { return }
         let last = surface.document.displayText(count - 1) as NSString
@@ -209,5 +211,25 @@ public final class MetalTranscriptNSView: NSView {
         }
         return accessibilityCache
     }
+}
+
+/// An SF Symbol (or asset) as a mask image at a size in points, for the atlas.
+private func symbolImage(_ name: String, _ size: CGSize, _ scale: CGFloat) -> CGImage? {
+    let configuration = NSImage.SymbolConfiguration(pointSize: size.height * 0.9, weight: .regular)
+    guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+        .withSymbolConfiguration(configuration) ?? NSImage(named: name) else { return nil }
+    let pixels = CGSize(width: ceil(size.width * scale), height: ceil(size.height * scale))
+    var rect = CGRect(origin: .zero, size: pixels)
+    guard let context = CGContext(data: nil, width: Int(pixels.width), height: Int(pixels.height), bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                      | CGBitmapInfo.byteOrder32Little.rawValue),
+          let image = symbol.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
+    let aspect = CGFloat(image.width) / max(1, CGFloat(image.height))
+    var drawn = CGSize(width: pixels.height * aspect, height: pixels.height)
+    if drawn.width > pixels.width { drawn = CGSize(width: pixels.width, height: pixels.width / aspect) }
+    context.draw(image, in: CGRect(x: (pixels.width - drawn.width) / 2, y: (pixels.height - drawn.height) / 2,
+                                   width: drawn.width, height: drawn.height))
+    return context.makeImage()
 }
 #endif

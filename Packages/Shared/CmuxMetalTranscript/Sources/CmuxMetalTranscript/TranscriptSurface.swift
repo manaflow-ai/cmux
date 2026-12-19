@@ -22,11 +22,13 @@ public final class TranscriptSurface {
     /// How far past an edge the phone's scroll view is (its rubber band): the frame draws shifted by it.
     public var overscroll: Double = 0 { didSet { if overscroll != oldValue { needsDraw = true } } }
 
-    public init?(metrics: TranscriptMetrics, scale: CGFloat) {
-        let fonts = TranscriptFonts(metrics: metrics)
+    public init?(metrics: TranscriptMetrics, scale: CGFloat,
+                 presenter: TranscriptPresenter = DefaultTranscriptPresenter(), fonts: TranscriptFonts? = nil) {
+        let fonts = fonts ?? TranscriptFonts(metrics: metrics)
         guard let renderer = TranscriptRenderer(fonts: fonts, scale: scale) else { return nil }
         self.renderer = renderer
-        document = TranscriptDocument(metrics: metrics, fonts: fonts)
+        document = TranscriptDocument(metrics: metrics, fonts: fonts, presenter: presenter)
+        renderer.palette = presenter.palette(dark: false)
         viewport = TranscriptViewport(document: document)
         viewport.onBackgroundLayout = { [weak self] in self?.setNeedsDraw() }
     }
@@ -37,6 +39,9 @@ public final class TranscriptSurface {
         get { renderer.palette }
         set { renderer.palette = newValue; needsDraw = true }
     }
+
+    /// The presenter's palette for an appearance.
+    public func setDark(_ dark: Bool) { palette = document.presenter.palette(dark: dark) }
 
     // MARK: Content
 

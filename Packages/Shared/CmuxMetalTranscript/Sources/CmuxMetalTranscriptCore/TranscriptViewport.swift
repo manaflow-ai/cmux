@@ -104,7 +104,7 @@ public final class TranscriptViewport {
         // Layout changes heights, which changes what is visible: settle (estimates are close, so 1-3 passes).
         for _ in 0..<6 {
             let anchor = anchorBlock
-            let range = document.blocks(in: offset, height: height)
+            let range = document.blockRange(in: offset, height: height)
             var changed = false
             for index in range where !document.isLaidOut(index) {
                 let (_, delta) = document.laidBlock(index)
@@ -116,7 +116,7 @@ public final class TranscriptViewport {
             }
             if !changed { break }
         }
-        let range = document.blocks(in: offset, height: height)
+        let range = document.blockRange(in: offset, height: height)
         var visible: [VisibleBlock] = []
         visible.reserveCapacity(range.count)
         var y = document.top(of: range.lowerBound) - offset
@@ -135,7 +135,7 @@ public final class TranscriptViewport {
 
     private func prefetchAround(_ range: Range<Int>) {
         let margin = height * prefetchScreens
-        let wide = document.blocks(in: max(0, offset - margin), height: height + 2 * margin)
+        let wide = document.blockRange(in: max(0, offset - margin), height: height + 2 * margin)
         guard wide != lastPrefetch else { return }
         lastPrefetch = wide
         // Nearest first: below then above, outward.

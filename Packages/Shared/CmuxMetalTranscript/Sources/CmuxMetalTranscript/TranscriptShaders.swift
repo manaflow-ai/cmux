@@ -12,8 +12,9 @@ enum TranscriptShaders {
         float4 color;    // straight sRGB
         float radius;    // pixels
         uint corners;    // 1 TL, 2 TR, 4 BR, 8 BL
-        uint kind;       // 0 coverage glyph, 1 color glyph, 2 rect, 3 image
-        float pad;
+        uint kind;       // 0 coverage glyph, 1 color glyph, 2 rect, 3 image, 4 tinted mask (icons)
+        float stroke;    // pixels: a border inside the rect's edge
+        float4 strokeColor;
     };
 
     struct Uniforms {
@@ -29,6 +30,8 @@ enum TranscriptShaders {
         float radius;
         uint corners;
         uint kind;
+        float stroke;
+        float4 strokeColor;
     };
 
     vertex Fragment transcript_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
@@ -46,10 +49,12 @@ enum TranscriptShaders {
         out.radius = i.radius;
         out.corners = i.corners;
         out.kind = i.kind;
+        out.stroke = i.stroke;
+        out.strokeColor = i.strokeColor;
         return out;
     }
 
-    float rounded_coverage(float2 local, float2 size, float radius, uint corners) {
+    float rounded_distance(float2 local, float2 size, float radius, uint corners) {
         float2 center = size * 0.5;
         float2 p = local - center;
         bool right = p.x > 0;
@@ -57,8 +62,11 @@ enum TranscriptShaders {
         uint bit = bottom ? (right ? 4u : 8u) : (right ? 2u : 1u);
         float r = (corners & bit) != 0 ? min(radius, min(size.x, size.y) * 0.5) : 0.0;
         float2 q = abs(p) - (center - r);
-        float distance = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
-        return clamp(0.5 - distance, 0.0, 1.0);
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    }
+
+    float rounded_coverage(float2 local, float2 size, float radius, uint corners) {
+        return clamp(0.5 - rounded_distance(local, size, radius, corners), 0.0, 1.0);
     }
 
     fragment float4 transcript_fragment(Fragment in [[stage_in]],
@@ -76,9 +84,22 @@ enum TranscriptShaders {
         case 1: {
             return colorAtlas.sample(nearest, in.uv) * c.a;
         }
-        case 2: {
-            float coverage = rounded_coverage(in.local, in.size, in.radius, in.corners);
+        case 4: {
+            float coverage = colorAtlas.sample(nearest, in.uv).a;
             return float4(c.rgb * c.a * coverage, c.a * coverage);
+        }
+        case 2: {
+            float d = rounded_distance(in.local, in.size, in.radius, in.corners);
+            float outer = clamp(0.5 - d, 0.0, 1.0);
+            float4 fill = float4(c.rgb * c.a, c.a);
+            if (in.stroke > 0) {
+                float inner = clamp(0.5 - (d + in.stroke), 0.0, 1.0);
+                float4 s = float4(in.strokeColor.rgb * in.strokeColor.a, in.strokeColor.a);
+                // Fill inside the border, the border over it, all clipped to the outer edge.
+                float4 inside = fill * inner;
+                return (s * (1.0 - inner) + inside) * outer;
+            }
+            return fill * outer;
         }
         default: {
             float coverage = rounded_coverage(in.local, in.size, in.radius, in.corners);

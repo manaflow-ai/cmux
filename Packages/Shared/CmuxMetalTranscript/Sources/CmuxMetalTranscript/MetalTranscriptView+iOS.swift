@@ -27,8 +27,11 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMe
     private var editMenu: UIEditMenuInteraction?
     private var accessibilityCache: [UIAccessibilityElement]?
 
-    public init?(metrics: TranscriptMetrics = .phone) {
-        guard let surface = TranscriptSurface(metrics: metrics, scale: UIScreen.main.scale) else { return nil }
+    public init?(metrics: TranscriptMetrics = .phone, presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
+        GlyphAtlas.iconSource = GlyphAtlas.iconSource ?? symbolImage
+        guard let surface = TranscriptSurface(metrics: metrics, scale: UIScreen.main.scale, presenter: presenter) else {
+            return nil
+        }
         self.surface = surface
         super.init(frame: .zero)
         addSubview(metalView)
@@ -118,7 +121,7 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMe
     }
 
     private func updatePalette() {
-        surface.palette = traitCollection.userInterfaceStyle == .dark ? .dark : .light
+        surface.setDark(traitCollection.userInterfaceStyle == .dark)
         setNeedsRedraw()
     }
 
@@ -239,5 +242,24 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMe
         UIAccessibility.post(notification: .pageScrolled, argument: nil)
         return true
     }
+}
+
+/// An SF Symbol (or asset) as a mask image at a size in points, for the atlas.
+private func symbolImage(_ name: String, _ size: CGSize, _ scale: CGFloat) -> CGImage? {
+    let configuration = UIImage.SymbolConfiguration(pointSize: size.height * 0.9, weight: .regular)
+    guard let symbol = UIImage(systemName: name, withConfiguration: configuration) ?? UIImage(named: name) else {
+        return nil
+    }
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = scale
+    let rendered = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+        let aspect = symbol.size.width / max(1, symbol.size.height)
+        var drawn = CGSize(width: size.height * aspect, height: size.height)
+        if drawn.width > size.width { drawn = CGSize(width: size.width, height: size.width / aspect) }
+        symbol.withTintColor(.black).draw(in: CGRect(x: (size.width - drawn.width) / 2,
+                                                     y: (size.height - drawn.height) / 2,
+                                                     width: drawn.width, height: drawn.height))
+    }
+    return rendered.cgImage
 }
 #endif

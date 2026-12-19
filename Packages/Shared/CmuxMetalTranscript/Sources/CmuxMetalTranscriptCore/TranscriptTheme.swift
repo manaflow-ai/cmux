@@ -26,12 +26,26 @@ public enum ColorRole: UInt8, CaseIterable, Sendable {
     case background
 }
 
+/// A presenter's colors, indexed by `ColorIndex`. Index 255 is always clear (a stroked rectangle with no fill).
+/// `background` is what the renderer clears to.
 public struct TranscriptPalette: Sendable {
     public var colors: [RGBA]
+    public var background: RGBA
+    public static let clear: ColorIndex = 255
+
     public subscript(role: ColorRole) -> RGBA { colors[Int(role.rawValue)] }
+    public subscript(index: ColorIndex) -> RGBA {
+        Int(index) < colors.count ? colors[Int(index)] : RGBA(0, 0, 0, 0)
+    }
+
+    public init(colors: [RGBA], background: RGBA) {
+        self.colors = colors
+        self.background = background
+    }
 
     public init(_ table: [ColorRole: RGBA]) {
         colors = ColorRole.allCases.map { table[$0] ?? RGBA(1, 0, 1) }
+        background = table[.background] ?? RGBA(1, 1, 1)
     }
 
     public static let light = TranscriptPalette([
