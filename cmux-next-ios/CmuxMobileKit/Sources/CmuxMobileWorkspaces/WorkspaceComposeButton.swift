@@ -466,12 +466,14 @@ struct WorkspaceComposeButton: View, Equatable {
         }
     }
 
-    /// A row's choices fade in where they sit as the rows around them slide to make room (they used
-    /// to drop 8 pt as well, a second motion against the rows'). Closing, they fade out in about five
-    /// frames: the rows under them slide up over the room they leave, and a slower fade drew those
-    /// rows over the choices' words.
+    /// A row's choices stay where they sit and are uncovered from the top as the rows under them slide
+    /// down to make room: drawn only above the next row's top edge, on the rows' own curve, so no row
+    /// passes over a choice's words (a plain fade drew the sliding "Browse Folders…" through the
+    /// fading-in folders for about six frames; they used to drop 8 pt as well, a second motion against
+    /// the rows'). Closing, they fade out in about five frames: the rows under them slide up over the
+    /// room they leave, and a slower fade drew those rows over the choices' words.
     private static let expandTransition = AnyTransition.asymmetric(
-        insertion: .opacity,
+        insertion: .opacity.combined(with: .modifier(active: ComposeReveal(shown: 0), identity: ComposeReveal(shown: 1))),
         removal: .opacity.animation(.easeOut(duration: 0.08))
     )
 
@@ -928,6 +930,31 @@ private struct ComposeOptionStyle: ButtonStyle {
                     .opacity(configuration.isPressed ? 1 : 0)
                     .padding(.horizontal, 6)
             }
+    }
+}
+
+/// The top `shown` part of a row's choices, the part above the row sliding down under them
+/// (`expandTransition`). Fully shown, it draws everything, the press highlight's edges as well.
+private struct ComposeReveal: ViewModifier {
+    let shown: CGFloat
+
+    func body(content: Content) -> some View {
+        content.clipShape(RevealShape(shown: shown))
+    }
+
+    private struct RevealShape: Shape {
+        var shown: CGFloat
+        var animatableData: CGFloat {
+            get { shown }
+            set { shown = newValue }
+        }
+
+        func path(in rect: CGRect) -> Path {
+            let margin: CGFloat = 1000
+            let bottom = shown >= 1 ? rect.maxY + margin : rect.minY + rect.height * max(shown, 0)
+            return Path(CGRect(x: rect.minX - margin, y: rect.minY - margin,
+                               width: rect.width + 2 * margin, height: bottom - rect.minY + margin))
+        }
     }
 }
 
