@@ -284,7 +284,8 @@ pub fn local_candidates(
     mapped: impl IntoIterator<Item = SocketAddr>,
 ) -> Vec<SocketAddr> {
     let mut tailnet = Vec::new();
-    let mut v6 = Vec::new();
+    let mut v6_global = Vec::new();
+    let mut v6_ula = Vec::new();
     let mut v4 = Vec::new();
     for ip in addresses {
         if tailnet_ip(ip) && !ip.is_unspecified() {
@@ -295,12 +296,15 @@ pub fn local_candidates(
             continue;
         }
         match ip {
-            IpAddr::V6(_) => v6.push(SocketAddr::new(ip, port)),
+            IpAddr::V6(v6) if (v6.segments()[0] & 0xfe00) == 0xfc00 => {
+                v6_ula.push(SocketAddr::new(ip, port));
+            }
+            IpAddr::V6(_) => v6_global.push(SocketAddr::new(ip, port)),
             IpAddr::V4(_) => v4.push(SocketAddr::new(ip, port)),
         }
     }
     let mut out = Vec::new();
-    for candidate in tailnet.into_iter().chain(mapped).chain(v6).chain(v4) {
+    for candidate in tailnet.into_iter().chain(mapped).chain(v6_global).chain(v4).chain(v6_ula) {
         if !out.contains(&candidate) && out.len() < MAX_CANDIDATES {
             out.push(candidate);
         }
@@ -313,9 +317,9 @@ pub fn local_candidates(
 /// the same on every such host (Docker's 172.17.0.1), so no other machine reaches this one at
 /// it: offered, it sends the far side's punch into the far side's own bridge.
 pub fn host_bridge(name: &str) -> bool {
-    const PREFIXES: [&str; 11] = [
+    const PREFIXES: [&str; 15] = [
         "docker", "br-", "veth", "virbr", "lxdbr", "lxcbr", "podman", "cni", "flannel", "cali",
-        "vnet",
+        "vnet", "vmdh", "vhdrillb", "fc-", "tap",
     ];
     PREFIXES.iter().any(|p| name.starts_with(p))
 }

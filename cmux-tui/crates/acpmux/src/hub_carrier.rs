@@ -858,6 +858,8 @@ pub struct HubCarrier {
     slot_faults: Arc<slot_faults::SlotFaults>,
     /// A take-over's make-before-break (`hub_carrier_handover.rs`).
     handover: handover::Handover,
+    /// Shared per-(daemon, lane) relay capacity backoff (`hub_carrier_capacity.rs`).
+    capacity: capacity::CapacityCooldown,
 }
 
 impl std::fmt::Debug for HubCarrier {
@@ -906,6 +908,7 @@ impl HubCarrier {
             relay_hold: relay_hold::RelayHold::default(),
             slot_faults: Arc::default(),
             handover: handover::Handover::default(),
+            capacity: capacity::CapacityCooldown::default(),
         })
     }
 
@@ -952,6 +955,7 @@ impl HubCarrier {
             relay_hold: relay_hold::RelayHold::default(),
             slot_faults: Arc::default(),
             handover: handover::Handover::default(),
+            capacity: capacity::CapacityCooldown::default(),
         })
     }
 
