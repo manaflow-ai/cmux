@@ -166,6 +166,35 @@ Rules:
 - `Toggle` and `Slider` are two-way: keep the value in a `signal`, pass the
   signal, and set it in `onChange`.
 
+### Pane sizing and layered layouts
+
+A `ZStack` centers its children and paints them from back to front. Leave a
+child unpositioned so its measured width and height size the stack. This
+example uses the circle to give the stack a 96-point square. The label sits
+at its center and the dot sits three quarters of the way across.
+
+```ts
+ZStack([
+  Circle({ size: 96, fill: "hover" }),
+  Text("12").font("headline"),
+  Circle({ size: 8, fill: "accent" }).position({ x: 0.75, unit: "fraction" }),
+])
+```
+
+- `.position` places a layer's **center**. Leave out either axis to center it.
+  Points start at the top left. Fractions run from 0 to 1 and follow resizing.
+  Use `.offset` for a visual nudge that keeps the child's place in layout.
+- Positioned children and unframed `Particles` contribute no natural size.
+  If every layer is positioned, give the stack both dimensions with a frame
+  such as `.frame({ width: 240, height: 160 })`. A maximum alone only caps
+  the size. An unframed particle backdrop goes first.
+- Use nonnegative numeric dimensions. Keep fixed sizes within their minimum
+  and maximum. A shape needs a positive `size` or height. A `Line` takes
+  its height from its stroke.
+- Check the `design` array from `cmux ext dev --once --headless --json`.
+  A successful load can still report layout warnings. Check the actual pane
+  at narrow and wide widths in both themes, especially text near the edges.
+
 ### Template: a focus timer
 
 A sidebar pane built only from the kit: a `Panel` with the time, a `Slider`
