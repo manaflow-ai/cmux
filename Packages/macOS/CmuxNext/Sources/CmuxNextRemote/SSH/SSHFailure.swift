@@ -66,14 +66,14 @@ public enum SSHFailure: Error, Hashable, Sendable {
         let lines = stderr.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && seen.insert($0).inserted }
         guard !lines.isEmpty else { return failure }
-        if let inUse = lines.first(where: { $0.localizedCaseInsensitiveContains(sessionInUseNeedle) }) {
+        if let inUse = lines.first(where: { line in sessionInUseNeedles.contains { line.localizedCaseInsensitiveContains($0) } }) {
             return .sessionInUse(inUse.hasPrefix("cmux-tui: ") ? String(inUse.dropFirst("cmux-tui: ".count)) : inUse)
         }
         return .remoteFailed(lines.suffix(linkCauseLines).joined(separator: "\n"))
     }
 
     /// cmux-tui's words for a session another daemon owns (`remote_cli.rs` `exit_cause`).
-    static let sessionInUseNeedle = "in use by another cmux daemon"
+    static let sessionInUseNeedles = ["in use by another cmux daemon", "already owned by another daemon"]
     static let hostKeyNeedles = ["Host key verification failed", "REMOTE HOST IDENTIFICATION HAS CHANGED", "host key is known for",
                                  "No matching host key type", "Host key for", "has changed and you have requested strict checking"]
     static let authNeedles = ["Permission denied", "Too many authentication failures", "Authentication failed",
