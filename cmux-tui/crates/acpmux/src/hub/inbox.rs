@@ -446,9 +446,11 @@ pub(super) enum Unsend {
 /// the chat was busy, went in after that turn. Of 482 no-op wake turns in 48 h across the fleet
 /// (a turn that made no tool call), about 84 were single forwards sent with no class
 /// (cmuxterm-hq#15820).
-/// In the inbox, an unclassified one is an FYI that waits for the next notice; a block or a
-/// question still wakes the chat at once, and the session that started it or first gave it work
-/// still sends a prompt of its own (`Hub::inbox_route`).
+/// In the inbox, an unclassified one is a result (an action): it gets the result deadline and
+/// wakes at once only when it comes from the session that started the chat or first gave it work.
+/// A block or a question still wakes the chat at once, and an explicit FYI waits for the next
+/// notice. The session that started it or first gave it work still sends a prompt of its own
+/// (`Hub::inbox_route`).
 ///
 /// Nor a prompt whose caller gave its own provenance (`prompt_provenance::of`): a `cmux agent
 /// message` the cmux daemon's pump delivers (`agents_chat_send`, the app's reply in place). The
@@ -848,9 +850,9 @@ fn kind_of(class: PromptClass) -> &'static str {
     }
 }
 
-/// Unclassified notices are informational and can wait for the FYI flush window.
-fn default_notice_class(class: Option<PromptClass>) -> PromptClass {
-    class.unwrap_or(PromptClass::Fyi)
+/// An unclassified agent message is an action by default. Explicit FYIs retain their quiet class.
+fn default_message_class(class: Option<PromptClass>) -> PromptClass {
+    class.unwrap_or(PromptClass::Result)
 }
 
 /// The first line of `text`, cut to [`PREVIEW_CHARS`]: of the message inside a relay's label
@@ -1176,9 +1178,8 @@ fn ordinary_fyi(item: &Item) -> bool {
 
 /// [`wakes`] for a message of `class` from session `from` not in the inbox yet; `report` is a
 /// report of work this chat gave, `waited` a message that waited for this machine
-/// (`prompt_provenance::waited`). A waited message wakes the chat whatever its class, an FYI
-/// too: an idle chat takes no flush turn for what wakes nobody (#55196), so a message sent while
-/// the hub was down (an unclassed one files as an FYI) would otherwise never run.
+/// (`prompt_provenance::waited`). A waited message wakes the chat whatever its class, including an
+/// unclassified result sent while the hub was down (#55196).
 /// An FYI its sender named is never `waited` (`inbox_admit::notice_waited`): it wakes nobody.
 fn wakes_as(
     meta: &SessionMeta,

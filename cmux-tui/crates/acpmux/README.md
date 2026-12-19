@@ -284,6 +284,10 @@ Five everyday commands, three groups for the rest:
 | `daemon restart` | Stop and start the daemon, keeping hosted sessions so they resume after startup. |
 | `daemon shutdown [--end-agents]` (also `daemon stop`) | Stop the daemon; the user sessions' hosted agents keep running for the next daemon (a restart or an update), as with SIGTERM. `--end-agents` also ends every agent host it owns, exits 0 only when none is left, and names any host that survives SIGKILL. `--keep-agents` is accepted and changes nothing (a plain stop of builds before 2026-10-15 ended the agents). |
 
+An agent send without `--class` is stored as a `result` action. An unrelated idle chat is not
+woken immediately and gets the 15-minute result deadline, while `--class fyi` explicitly selects
+the quiet 60-minute FYI behavior.
+
 The older flat spellings (`acpmux kill NAME`, `acpmux status`) still work but are hidden from
 help, as do the old names for machines: `acpmux host` (and `hosts`, `peer`), `host place`
 (now `machine pick`), `host vm-host` (now `machine dedicated`) and the `--host` flag (now

@@ -172,6 +172,9 @@ the person's prompt. What the receiver gets depends on who you are to it:
 
 - `--class question` or `block` always wakes the receiver; `result` (an
   action, the `--no-wait` default) only from its starter; `fyi` never.
+- An agent send that omits `--class` is classified as `result` (action), with the
+  15-minute result deadline. Use `--class fyi` when the message should remain
+  quiet until the receiver's next notice.
 - A `--wait` send that would not wake an idle receiver (`--class result` from
   a session that did not start it) fails at once with exit 1,
   `send.not_woken`: nothing was delivered. `send --status` says `held in its

@@ -109,10 +109,11 @@ impl Hub {
         if controls(&session.meta(), sender_session(provenance).as_deref()) {
             return Route::Plain;
         }
-        // Whether the sender named the class, read before an unclassed message files as an FYI:
-        // only that default FYI wakes on a wait (`notice_waited`).
+        // Whether the sender named the class, read before an unclassed message files as a result.
+        // The default result gets the 15-minute deadline and wakes an idle chat only from its
+        // starter or delegator (`notice_waited` still handles a message that waited for a peer).
         let given = class.is_some();
-        let class = default_notice_class(class);
+        let class = default_message_class(class);
         Route::Inbox(agent, class, given)
     }
 
@@ -808,8 +809,8 @@ fn delivered(prompt_id: &str, held: bool) -> Value {
 /// (`prompt_provenance::waited`), which wakes the chat whatever its class (`wakes_as`). An FYI
 /// its sender named (`--class fyi`) never does: its sender said it wakes nobody, and a resend
 /// from a peer's outbox or an ssh carry does not change that. Those were 124 of 252 co-owner
-/// notes a day on one lane host, each waking an idle chat for nothing. An unclassed message,
-/// filed as an FYI by default, still wakes when it waited (#55196): it may be a question.
+/// notes a day on one lane host, each waking an idle chat for nothing. An unclassed result still
+/// wakes when it waited for the peer (#55196).
 pub(super) fn notice_waited(class: PromptClass, given: bool, provenance: Option<&Value>) -> bool {
     crate::prompt_provenance::waited(provenance) && !(given && class == PromptClass::Fyi)
 }

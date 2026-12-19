@@ -18,9 +18,8 @@ fn from_agent(id: &str, prompt_id: &str, agent: &str, text: &str, mux: Value) ->
     json!({"sessionId": id, "prompt": [{"type": "text", "text": text}], "_meta": {"acpmux": meta}})
 }
 
-/// The `_meta.acpmux` of an action (`--class result`). A message that names no class is an FYI
-/// (`inbox.rs` `default_notice_class`; Leo: "every non-actionable notice becomes fyi by default"),
-/// which waits for the flush window and steers into no turn.
+/// The `_meta.acpmux` of an action (`--class result`). A message that names no class defaults to
+/// this result/action behavior and waits for the flush window before steering into no turn.
 fn result() -> Value {
     json!({"class": "result"})
 }
@@ -598,8 +597,8 @@ async fn threads_are_read_whole_and_answered_into_the_senders_inbox() {
     );
     assert_eq!(rows[0]["from"], json!(["lane-a"]));
     assert_eq!(rows[0]["unread"], 1);
-    // Classless inbox messages default to FYI and stay digest-only.
-    assert_eq!(rows[0]["class"], "fyi");
+    // Classless inbox messages default to result/action behavior.
+    assert_eq!(rows[0]["class"], "result");
     assert_eq!(rows[0]["newestPreview"], "starting the next piece");
 
     // Another session's agent reads no other chat's inbox.
