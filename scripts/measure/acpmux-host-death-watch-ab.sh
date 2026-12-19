@@ -7,8 +7,8 @@
 # the medians per side. Runs on Linux and macOS.
 #
 # usage: scripts/measure/acpmux-host-death-watch-ab.sh base=SHA [n=60] [seconds=60] [rounds=2] [round_ms=1000]
-# CI:    cmux-ci run --os macos --class exclusive --measurement --label measure \
-#          --script scripts/measure/acpmux-host-death-watch-ab.sh --ref HEAD_SHA --arg base=BASE_SHA --arg n=60
+# CI:    cmux-ci run --os macos --class isolated --measurement --label measure \
+#          --script scripts/measure/acpmux-host-death-watch-ab.sh --ref PR_HEAD_SHA --arg base=BASE_SHA --arg n=60
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"; cd "$root"
 base=""; n=60; seconds=60; rounds=2; round_ms=1000
@@ -20,7 +20,11 @@ esac; done
 [ -n "$base" ] || { echo "DEATHWATCH-AB: base=SHA needed" >&2; exit 2; }
 command -v cargo >/dev/null || ./scripts/install-rust-ci.sh
 export PATH="$HOME/.cargo/bin:$PATH"
-git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-recurse-submodules -q origin "$base"
+# A CI step checkout is shallow and has no origin remote: fetch BASE from the public repo by URL then.
+if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+  remote=origin; git remote get-url origin >/dev/null 2>&1 || remote=https://github.com/manaflow-ai/cmux.git
+  git fetch --no-recurse-submodules -q --depth=1 "$remote" "$base"
+fi
 src=cmux-tui/crates/acpmux/src
 out="$(mktemp -d "${RUNNER_TEMP:-/tmp}/acpmux-deathwatch.XXXXXX")"
 patch="$out/after.patch"
