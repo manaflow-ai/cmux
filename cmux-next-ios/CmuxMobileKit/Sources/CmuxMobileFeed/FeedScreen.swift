@@ -213,14 +213,17 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             Button {
                 store.clearRefreshError()
             } label: {
-                Image(systemName: "xmark").font(.footnote.weight(.semibold)).frame(width: 28, height: 28)
+                // 44 pt (HIG), as tall as Retry beside it, so the row keeps its height: it was 28 pt.
+                Image(systemName: "xmark").font(.footnote.weight(.semibold)).frame(width: 44, height: 44)
             }
             .buttonStyle(.cmuxPressFill)
             .accessibilityLabel("Dismiss")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .accessibilityElement(children: .combine)
+        // `.contain`, not `.combine`: combined, the row was one element ("Not connected to your Mac., Retry")
+        // whose activation ran Retry, and VoiceOver had no way to reach Dismiss.
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder
