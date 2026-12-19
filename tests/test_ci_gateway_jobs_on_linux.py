@@ -65,6 +65,7 @@ GATEWAY_CLIENTS = frozenset({
     "screen-share-ultra-presented.yml#presented-fleet",
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
     "cmux-next-scale-fixture.yml#measure-fleet",  # #63279: same shape as split-table's measure-fleet
+    "cmux-next-app-stall-bench.yml#bench-fleet",
     "cmux-next-pane-transport-bench.yml#bench-fleet",
     "cmux-next-sidebar-bench.yml#bench-fleet",
     "cmux-next-split-table.yml#measure-fleet",
@@ -116,6 +117,7 @@ GATEWAY_CONTROL_JOBS = frozenset({
 MOVED = {
     "cmux-next-tab-switch.yml#frames": "CMUX_CI_CLIENT",
     "cmux-next-tip-test-compile.yml#compile-fleet": "scripts/ci/tip-test-compile.sh",
+    "cmux-next-app-stall-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-pane-transport-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-sidebar-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-ui-shells.yml#build-fleet": "CMUX_CI_CLIENT",
