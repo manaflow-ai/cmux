@@ -15,7 +15,8 @@ import Testing
     typealias Ahead = ChatPagesAheadLiveTests
 
     /// What the fake was asked on `_acpmux/events`: each read's `lean`, and whether it was the
-    /// one-record full-output read (`afterSeq`, `limit: 1`, no `kinds`).
+    /// one-record full-output read (`afterSeq`, `limit: 1`, no `kinds`). A turn's prompt read
+    /// (`kinds: ["user_message"]`) is neither: it has nothing lean leaves out.
     final class Asks: @unchecked Sendable {
         private let lock = NSLock()
         private var seen: [(lean: Bool?, full: Bool)] = []
@@ -45,10 +46,10 @@ import Testing
             case "_acpmux/events":
                 let lean = params?["lean"] as? Bool
                 let full = params?["kinds"] == nil && (params?["limit"] as? NSNumber)?.intValue == 1
-                asks.append(lean, full: full)
+                let onlyUser = (params?["kinds"] as? [String]) == ["user_message"]
+                if !onlyUser { asks.append(lean, full: full) }
                 let after = (params?["afterSeq"] as? NSNumber)?.intValue ?? 0
                 let before = (params?["beforeSeq"] as? NSNumber)?.intValue ?? Int.max
-                let onlyUser = (params?["kinds"] as? [String]) == ["user_message"]
                 let limit = full ? 1 : onlyUser ? (params?["limit"] as? NSNumber)?.intValue ?? 16 : Long.perPage
                 let below = zip(log, seqs).filter { $0.1 > after && $0.1 < before && (!onlyUser || Long.isUserMessage($0.0)) }.map(\.0)
                 let page = full ? Array(below.prefix(1)) : Array(below.suffix(limit))
