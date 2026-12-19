@@ -45,101 +45,94 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
   /// The pane's transcript as App.tsx draws it for a chat at a detail level. Plain JS (no JSX), so Vite
   /// serves it from memory with no React transform. `window.__completion.show(rows, working, sync)`.
   const HARNESS_SOURCE = `
-  import { createElement as h } from "react";
-  import { flushSync } from "react-dom";
-  import { createRoot } from "react-dom/client";
-  import { VirtualTranscript } from "/src/agent-session/acpmux/App.tsx";
-  import { turnViewFrom } from "/src/agent-session/acpmux/conversation/turns.ts";
-  import { viewFolds, NO_FOLD_TOGGLES } from "/src/agent-session/acpmux/conversation/viewFolds.ts";
-  import { shapeThoughts, withTurnEndKept } from "/src/agent-session/acpmux/conversation/thoughts.ts";
-  import { TurnEndKeep, withoutTurnEndHidden } from "/src/agent-session/acpmux/conversation/turnEndKeep.ts";
-  import { foldsToHold, withHeldFolds } from "/src/agent-session/acpmux/conversation/turnEndHold.ts";
-  const turnEndKeep = new TurnEndKeep();
-  let lastShown;
-  import { showsThoughts, transcriptViewOfDetail } from "/src/agent-session/acpmux/chatDetail.ts";
-  import { setChatDetail } from "/src/agent-session/acpmux/conversation/chatDetailChoice.ts";
-  import "/src/pages/shared/desktop.css";
-  import "/src/ui/popupSurface.css";
-  import "/src/agent-session/shared/styles.css";
-  import "/src/agent-session/acpmux/styles.css";
-  import "katex/dist/katex.min.css";
-  import "/src/agent-session/acpmux/conversation/conversation.css";
-  import "/src/agent-session/acpmux/chips/chips.css";
-  import "/src/agent-session/acpmux/previewCard/previewCard.css";
-  import "/src/agent-session/acpmux/changes/changes.css";
-  import "/src/agent-session/acpmux/turnChanges/turnChanges.css";
-  import "/src/agent-session/acpmux/summary/summary.css";
-  import "/src/agent-session/acpmux/subagents/subagents.css";
-  import "/src/agent-session/acpmux/composerControls.css";
-  import "/src/agent-session/acpmux/composerStates.css";
-  import "/src/agent-session/acpmux/bottomStack.css";
-  import "/src/agent-session/acpmux/markdownField.css";
+import { createElement as h } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { VirtualTranscript } from "/src/agent-session/acpmux/VirtualTranscript.tsx";
+import { turnViewFrom } from "/src/agent-session/acpmux/conversation/turns.ts";
+import { viewFolds, NO_FOLD_TOGGLES } from "/src/agent-session/acpmux/conversation/viewFolds.ts";
+import { shapeThoughts, withTurnEndKept } from "/src/agent-session/acpmux/conversation/thoughts.ts";
+import { TurnEndKeep, withoutTurnEndHidden } from "/src/agent-session/acpmux/conversation/turnEndKeep.ts";
+import { foldsToHold, withHeldFolds } from "/src/agent-session/acpmux/conversation/turnEndHold.ts";
+const turnEndKeep = new TurnEndKeep();
+/// The list fills it with the rows on screen (VirtualTranscript \`onScreenNow\`), as App.tsx passes it.
+const onScreenNow = { current: undefined };
+let lastShown;
+import { showsThoughts, transcriptViewOfDetail } from "/src/agent-session/acpmux/chatDetail.ts";
+import { setChatDetail } from "/src/agent-session/acpmux/conversation/chatDetailChoice.ts";
+import "/src/pages/shared/desktop.css";
+import "/src/ui/popupSurface.css";
+import "/src/agent-session/shared/styles.css";
+import "/src/agent-session/acpmux/styles.css";
+import "katex/dist/katex.min.css";
+import "/src/agent-session/acpmux/conversation/conversation.css";
+import "/src/agent-session/acpmux/chips/chips.css";
+import "/src/agent-session/acpmux/previewCard/previewCard.css";
+import "/src/agent-session/acpmux/changes/changes.css";
+import "/src/agent-session/acpmux/turnChanges/turnChanges.css";
+import "/src/agent-session/acpmux/summary/summary.css";
+import "/src/agent-session/acpmux/subagents/subagents.css";
+import "/src/agent-session/acpmux/composerControls.css";
+import "/src/agent-session/acpmux/composerStates.css";
+import "/src/agent-session/acpmux/bottomStack.css";
+import "/src/agent-session/acpmux/markdownField.css";
 
-  const SESSION = "session-1";
-  const root = document.getElementById("root");
-  document.documentElement.style.height = document.body.style.height = "100%";
-  document.body.style.margin = "0";
-  Object.assign(root.style, { height: "100%", display: "flex", flexDirection: "column" });
-  const view = createRoot(root);
-  const expanded = new Set();
-  let detail = "normal";
-  let folds = viewFolds(transcriptViewOfDetail(detail), expanded, NO_FOLD_TOGGLES);
-  window.__completion = {
-    detail(level) {
-      detail = level;
-      setChatDetail(SESSION, level);
-      folds = viewFolds(transcriptViewOfDetail(level), expanded, NO_FOLD_TOGGLES);
-    },
-    show(rows, working, sync) {
-      // As App.tsx shapes them: what the turn end would take off screen stays, and the work rows the
-      // live turn never drew stay undrawn (turnEndKeep.ts), read from the rows on screen now.
-      const onScreen = [...document.querySelectorAll(".acpmux-row[data-row-id]")]
-        .filter((node) => {
-          const box = node.getBoundingClientRect();
-          return box.bottom > 0 && box.top < window.innerHeight && box.height > 0;
-        })
-        .map((node) => node.getAttribute("data-row-id"));
-      const kept = turnEndKeep.keptFor(SESSION, working, rows, onScreen.length > 0 ? onScreen : undefined);
-      const shaped = shapeThoughts(
-        withTurnEndKept(withoutTurnEndHidden(rows, turnEndKeep.hidden), kept),
-        working,
-        showsThoughts(detail),
-      );
-      // The folds the end holds join the pane's, as useTurnActions heldOpen does.
-      let shown = turnViewFrom(shaped, withHeldFolds(folds, turnEndKeep.folds), { working });
-      // The pass that saw the turn end holds each fold it would close over rows on screen, as
-      // pane/useTurnActions.ts does for a reader at the latest row (VirtualTranscript \`onScreenNow\`).
-      if (turnEndKeep.takeEnded()) {
-        const screen = [...document.querySelectorAll(".acpmux-row[data-row-id]")]
-          .filter((node) => {
-            const box = node.getBoundingClientRect();
-            return box.bottom > 0 && box.top < window.innerHeight && box.height > 0;
-          })
-          .map((node) => node.getAttribute("data-row-id"));
-        const worked = new Set();
-        const held = foldsToHold(shaped, shown.rows, lastShown?.rows, shown.reusedRows, screen, folds, worked);
-        if (held.length > 0 || worked.size > 0) {
-          const drawn = new Set(shown.rows.map((each) => each.id));
-          turnEndKeep.hold([...held, ...worked], screen.filter((id) => !drawn.has(id)));
-          shown = turnViewFrom(shaped, withHeldFolds(folds, turnEndKeep.folds), { working });
-        }
+const SESSION = "session-1";
+const root = document.getElementById("root");
+document.documentElement.style.height = document.body.style.height = "100%";
+document.body.style.margin = "0";
+Object.assign(root.style, { height: "100%", display: "flex", flexDirection: "column" });
+const view = createRoot(root);
+const expanded = new Set();
+let detail = "normal";
+let folds = viewFolds(transcriptViewOfDetail(detail), expanded, NO_FOLD_TOGGLES);
+window.__completion = {
+  detail(level) {
+    detail = level;
+    setChatDetail(SESSION, level);
+    folds = viewFolds(transcriptViewOfDetail(level), expanded, NO_FOLD_TOGGLES);
+  },
+  show(rows, working, sync) {
+    // As App.tsx shapes them: what the turn end would take off screen stays, and the work rows the
+    // live turn never drew stay undrawn (turnEndKeep.ts), read from the rows the list reports on
+    // screen (its \`onScreenNow\`), as App.tsx reads them: a list that reports nothing keeps nothing.
+    const kept = turnEndKeep.keptFor(SESSION, working, rows, onScreenNow.current?.());
+    const shaped = shapeThoughts(
+      withTurnEndKept(withoutTurnEndHidden(rows, turnEndKeep.hidden, turnEndKeep.cut), kept),
+      working,
+      showsThoughts(detail),
+    );
+    // The folds the end holds join the pane's, as useTurnActions heldOpen does.
+    let shown = turnViewFrom(shaped, withHeldFolds(folds, turnEndKeep.folds), { working });
+    // The pass that saw the turn end holds each fold it would close over rows on screen, as
+    // pane/useTurnActions.ts does for a reader at the latest row (VirtualTranscript \`onScreenNow\`).
+    if (turnEndKeep.takeEnded() && (onScreenNow.current?.()?.length ?? 0) > 0) {
+      const screen = onScreenNow.current?.();
+      const worked = new Set();
+      const held = foldsToHold(shaped, shown.rows, lastShown?.rows, shown.reusedRows, screen, folds, worked);
+      if (held.length > 0 || worked.size > 0) {
+        const drawn = new Set(shown.rows.map((each) => each.id));
+        turnEndKeep.hold([...held, ...worked], screen.filter((id) => !drawn.has(id)));
+        shown = turnViewFrom(shaped, withHeldFolds(folds, turnEndKeep.folds), { working });
       }
-      lastShown = shown;
-      const element = h(VirtualTranscript, {
-        rows: shown.rows,
-        sessionId: SESSION,
-        working,
-        expanded: folds,
-        onToggleActivity: () => {},
-        sends: 0,
-        canLoadOlder: false,
-        onLoadOlder: () => new Promise(() => {}),
-      });
-      if (sync) flushSync(() => view.render(element));
-      else view.render(element);
-    },
-  };
-  `;
+    }
+    lastShown = shown;
+    const element = h(VirtualTranscript, {
+      rows: shown.rows,
+      sessionId: SESSION,
+      working,
+      expanded: folds,
+      onToggleActivity: () => {},
+      sends: 0,
+      onScreenNow,
+      canLoadOlder: false,
+      onLoadOlder: () => new Promise(() => {}),
+    });
+    if (sync) flushSync(() => view.render(element));
+    else view.render(element);
+  },
+};
+`;
 
   const harnessPlugin = (): Plugin => ({
     name: "completion-no-shift-harness",
@@ -197,6 +190,8 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
     // the browser down with it, failing every test after it).
     for (const [name] of engines) {
       const page = await browsers.get(name)!.newPage();
+      page.on("pageerror", (error) => console.error(name, error.message));
+      page.on("requestfailed", (request) => console.error(name, request.url(), request.failure()));
       await page.goto(`http://127.0.0.1:${(vite.httpServer!.address() as { port: number }).port}${PAGE}`);
       await page.waitForFunction(() => "__completion" in window, undefined, { timeout: 400_000 });
       await page.close();
@@ -257,6 +252,11 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
 
   const prompt = row(PROMPT, "user", START, { text: "Now fix the jump at the end of a turn" });
   const typing = row("typing", "typing", START + 100);
+  const AGENT_ASK = "Run the tests and tell me what fails";
+  const agentPrompt = row(PROMPT, "user", START, {
+    text: AGENT_ASK,
+    incoming: { kind: "message", message: { name: "cli", text: AGENT_ASK, raw: AGENT_ASK } },
+  });
   const reply = (text: string, streaming: boolean) =>
     row(REPLY_ID, "assistant", START + 10_000, { text, streaming, version: streaming ? 1 : 2 });
   const summary = (status: string, extra: Record<string, unknown> = {}) =>
@@ -300,6 +300,33 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
   });
   const daemonCall = { ...tool("c3", "Read turnEndKeep.ts", "cat turnEndKeep.ts", START + 1_000), foldId: 7 };
   const c2 = tool("c2", "apply patch", "apply_patch", START + 2_000);
+  /// The call a Stop cuts, as the daemon's row: running in the live line, then stopped.
+  const daemonRun = (status: string) => ({
+    ...tool("c4", "Run cargo test -p acpmux", "cargo test -p acpmux", START + 2_000, status),
+    foldId: 7,
+  });
+
+  /// A Stop mid-call as acpmux sends it to the live app (read off a running DEV build's transcript):
+  /// one activity row holds the turn's thought and the call it runs. The live line names the call, so
+  /// no row draws it while it runs; the Stop leaves the call in_progress (its record never ends) under
+  /// the cancelled turn end.
+  const stoppedTurn = (status: string) =>
+    row("a51", "activity", START + 500, {
+      items: [
+        { kind: "thought", text: THOUGHT },
+        {
+          kind: "tool",
+          text: "Run cargo test -p acpmux",
+          tool: {
+            id: "c5",
+            kind: "execute",
+            title: "Run cargo test -p acpmux",
+            command: "cargo test -p acpmux",
+            status,
+          },
+        },
+      ],
+    });
 
   /// Each completion: the live turn's rows (the turn still working) and the rows of the commit that
   /// ends it (the chat stops working in the same commit, as App's next snapshot does).
@@ -341,7 +368,35 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
     },
     cancelled: {
       live: [prompt, typing, c1, tool("c2", "bun test", "bun test", START + 2_000, "in_progress")],
-      end: [prompt, c1, tool("c2", "bun test", "bun test", START + 2_000, "failed"), summary("cancelled")],
+      // As acpmux ends it: the call the Stop cut keeps its in_progress record under the cancelled turn end.
+      end: [prompt, c1, tool("c2", "bun test", "bun test", START + 2_000, "in_progress"), summary("cancelled")],
+    },
+    // As the live app runs a Stop mid-call: the thought, then a call still running in the live line.
+    // The end brings the "You stopped" footer, and acpmux leaves the cut call in_progress (its record
+    // never gets an end), as the live app draws it.
+    "thinking-cancelled": {
+      live: [prompt, daemonThought, daemonRun("in_progress")],
+      end: [prompt, daemonThought, daemonRun("in_progress"), summary("cancelled")],
+    },
+    // The live app's Stop mid-call (`stoppedTurn`): the end drew the cut call, which grew the thought's
+    // row by a line at Thinking and added a row at Normal (32 and 43 px on a DEV build).
+    // Typed by the person: the turn's fold holds only its work.
+    "stop-mid-call": {
+      live: [prompt, stoppedTurn("in_progress")],
+      end: [prompt, stoppedTurn("in_progress"), summary("cancelled")],
+    },
+    // Sent by another agent (as `cmux agents chat send` does): the turn's "Working for" folds the
+    // message itself (turns.ts `foldsPrompt`).
+    "stop-mid-call-agent": {
+      live: [agentPrompt, stoppedTurn("in_progress")],
+      end: [agentPrompt, stoppedTurn("in_progress"), summary("cancelled")],
+    },
+    // The live app's Stop mid-call as it is drawn: the typing row (the turn's "Thinking" dots) under the
+    // prompt the whole turn, gone at the end. direct.ts keeps it under its prompt (typingBelowPrompt.test.ts);
+    // above it, the end moved every row over it (64 px live, Normal).
+    "stop-mid-call-typing": {
+      live: [prompt, typing, stoppedTurn("in_progress")],
+      end: [prompt, stoppedTurn("in_progress"), summary("cancelled")],
     },
     interrupt: {
       live: [prompt, c1, reply(CUT, true)],
@@ -580,22 +635,33 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
           await frames(page, 2);
           const report = measure(await stop(page));
           console.log(`COMPLETION-NO-SHIFT ${JSON.stringify({ engine: name, detail, kind, ...report })}`);
-          // Ends that bring news the live turn could not draw, under everything it drew: a failed turn's
-          // error card; a turn stopped mid-call at a level that shows calls, whose running call (drawn in
-          // the live line's slot while it ran) takes that slot as its own line and whose "You stopped"
-          // footer comes under it. The followed view keeps its end in view, so every row moves up
-          // together by what was added, as a streamed line moves them (Chromium counts no layout
-          // shift); nothing moves within, and nothing above it goes.
-          const appends = kind === "error";
-          if (appends) {
-            expect(report.heightDelta, "the end only adds under what was drawn").toBeGreaterThan(0);
-            const by = report.movers.map((mover) => Number(mover.split(" ").at(-1)));
-            for (const dy of by) expect(Math.abs(dy - report.heightDelta)).toBeLessThanOrEqual(SLACK_PX);
-            expect(report.cls).toBe(0);
-          } else {
-            expect(report.movers, `what the ${kind} completion moved (px)`).toEqual([]);
-            expect(report.maxDy).toBeLessThanOrEqual(SLACK_PX);
-          }
+          // Every end, the error's and the Stop's too, draws its news in the line the live turn held
+          // (the failure in the footer line, turn-error-card `line`): nothing on screen moves.
+          expect(report.movers, `what the ${kind} completion moved (px)`).toEqual([]);
+          expect(report.maxDy).toBeLessThanOrEqual(SLACK_PX);
           await page.close();
         });
+
+  // The error's footer line, each turn-error-card arm, as screenshots for the PR's gallery (CI's
+  // artifact folder, FAST_CHECKS_OUT): the end of a failed turn at Thinking.
+  const shots = process.env.FAST_CHECKS_OUT;
+  for (const [name] of engines)
+    for (const arm of ["card", "line", "line-tint", "line-quiet"])
+      test.skipIf(!shots)(`${name}: the error end's ${arm} look, a screenshot`, async () => {
+        const page = await open(name, "thinking");
+        await page.evaluate((chosen) => {
+          (globalThis as unknown as { cmuxExperiments: Record<string, string> }).cmuxExperiments = {
+            "turn-error-card": chosen,
+          };
+        }, arm);
+        const past = history(TURNS);
+        await show(page, [...past, ...KINDS.error!.live], true, true);
+        await settle(page);
+        await page.screenshot({ path: `${shots}/error-${arm}-${name}-live.png` });
+        await show(page, [...past, ...KINDS.error!.end], false, false);
+        await settle(page);
+        await frames(page, 4);
+        await page.screenshot({ path: `${shots}/error-${arm}-${name}.png` });
+        await page.close();
+      });
 });

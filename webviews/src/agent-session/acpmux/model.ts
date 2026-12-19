@@ -797,6 +797,10 @@ export type AcpmuxRow = {
   /// (conversation/turnEndKeep.ts, thoughts.ts `withTurnEndKept`): a thought row keeps its last
   /// thought, and a footer that would be empty (turns.ts isEmptyFooter) keeps the live line's slot.
   turnEndKept?: true;
+  /// An ended turn's work row the live turn never drew, held out of sight until the turn's end is off
+  /// screen (conversation/turnEndKeep.ts `withoutTurnEndHidden`): it stays in its turn, so the turn's
+  /// fold and its header stay, and it lays out and draws at zero height.
+  turnEndHidden?: true;
   /// A running turn's status line: the title of the call in flight (WorkingFor.tsx).
   doing?: string;
   /// Status line before the turn's first output: "Thinking" beside the turn's time (WorkingFor.tsx).
@@ -1994,7 +1998,8 @@ export const isLiveStep = (row: AcpmuxRow, prev: AcpmuxRow | undefined) =>
 /// The live line under a step row that ends on a thought (transcriptGrid.ts MARK_LIVE_THOUGHT): it stands the
 /// run gap the following reply stands, so the reply takes its place and nothing above it moves.
 export const isLiveThought = (row: AcpmuxRow, prev: AcpmuxRow | undefined) => {
-  if (prev?.kind !== "activity" || !isLiveStep(row, prev)) return false;
+  if (prev?.kind !== "activity") return false;
+  if (!isLiveStep(row, prev) && !(row.kind === "turnSummary" && row.turnEndKept && isStepRow(prev))) return false;
   const last = prev.items?.at(-1);
   return last !== undefined && isThought(last);
 };
@@ -2124,13 +2129,13 @@ const rowGridMark = (row: AcpmuxRow, prev: AcpmuxRow | undefined): number =>
       ? MARK_CARD
       : isStepRow(row)
         ? MARK_STEP
-        : isLiveStep(row, prev)
-          ? isLiveThought(row, prev)
-            ? MARK_LIVE_THOUGHT
-            : MARK_LIVE_STEP
-          : isStatusRow(row)
-            ? MARK_STATUS
-            : rowMark(row);
+        : isLiveThought(row, prev)
+          ? MARK_LIVE_THOUGHT
+          : isLiveStep(row, prev)
+            ? MARK_LIVE_STEP
+            : isStatusRow(row)
+              ? MARK_STATUS
+              : rowMark(row);
 const LIVE_STEP_EDGE = "+step";
 /// One-line activity rows sit one row apart top to top (design/chat-transcript.md "One-line row pitch", #29965),
 /// `--cv-tool-row-height`: the 22 line plus row air (transcriptGrid.ts ROW_AIR_LOOKS), per rowMetric.ts ROW_METRIC.
@@ -4861,6 +4866,8 @@ export function layoutConversation(
         if (entry) known!.set(row, entry);
       }
     }
+    // Held out of sight by a turn's end (turnEndKeep.ts): no height and no gap.
+    if (row.turnEndHidden) height = 0;
     if (carried)
       carried[index] =
         entry !== undefined && entry.height === height && !entry.older?.length && entry.width > 0 ? entry.width : 0;
