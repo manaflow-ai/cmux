@@ -6919,7 +6919,7 @@ jobs:
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'workflow_dispatch' && inputs.mac_live_only == true && !(startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') }}
     environment:
       name: artifacts
-      deployment: false
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     # It holds R2 credentials, so it takes publish's owned credentialed label, never an overflow vendor (RFD 0106).
     # It was blacksmith-8vcpu-ubuntu-2404, a label no runner of ours carries (tests/test_ci_runs_on_live_set.py).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # frozen-label: credentialed job (R2 publish)
