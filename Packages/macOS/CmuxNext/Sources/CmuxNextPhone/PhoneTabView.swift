@@ -12,10 +12,17 @@ public final class PhoneTabView: NSView {
     private(set) var deviceID: PhoneDeviceID?
     let picker = NSPopUpButton(frame: .zero, pullsDown: false)
     let bootButton = NSButton()
+    let homeButton = NSButton()
+    let lockButton = NSButton()
+    let switcherButton = NSButton()
     let shotButton = NSButton()
     let recordButton = NSButton()
     let sendButton = NSButton()
     let notesField = NSTextField()
+    /// The dock controls this phone and state call for; ``fitDock()`` shows as many as the pane fits.
+    var dockWanted: [NSView] = []
+    /// The hairline between the dock's hardware buttons and its capture buttons.
+    let dockDivider = PhoneTabChrome.divider()
     let screen = PhoneScreenView(frame: .zero)
     /// The simulator streaming into ``screen`` now, if any.
     private var liveUDID: String?
@@ -25,6 +32,17 @@ public final class PhoneTabView: NSView {
     private var androidStream: (id: PhoneDeviceID, stream: AndroidScreenStream)?
     /// Where and when a touch on a still frame began (sent as one tap or swipe when it ends).
     private var stillTouch: (point: CGPoint, time: ContinuousClock.Instant)?
+    /// The live simulator's finger, moved onto the bottom edge when it goes down in the bottom strip.
+    var edgeSnap = PhoneEdgeSnap()
+    /// The phone this tab is booting: its Boot stays off and its status says so until the boot ends.
+    var bootingID: PhoneDeviceID?
+    /// The tab closed: work that finishes later (a boot) starts nothing.
+    private(set) var closed = false
+    /// The last error the status line shows, so a screen that then works clears it.
+    private var shownError: String?
+    /// A wheel swipe is playing on the phone; notches meanwhile add up in ``wheelPending``.
+    private var wheelBusy = false
+    private var wheelPending: (from: CGPoint, to: CGPoint)?
     let status = NSTextField(labelWithString: "")
     private var observation: Task<Void, Never>?
     private var frameLoad: Task<Void, Never>?
@@ -52,10 +70,12 @@ public final class PhoneTabView: NSView {
 
     /// Stops observing; the App calls this when the tab closes.
     public func close() {
+        closed = true
         observation?.cancel()
         frameLoad?.cancel()
-        stopLive()
+        // The screen lifts a held finger or key first, while input still reaches the phone it showed.
         screen.close()
+        stopLive()
     }
 
     /// The phone this tab shows, as the tab's restore route (`sim:<udid>`).
@@ -90,19 +110,38 @@ public final class PhoneTabView: NSView {
         }
         let caps = selected.map(service.capabilities) ?? []
         let ready = selected?.state.isReady == true
+        let booting = bootingID != nil && bootingID == deviceID && !ready
         bootButton.isHidden = !caps.contains(.boot) || ready
+        bootButton.isEnabled = !booting
+        homeButton.isEnabled = ready
+        lockButton.isEnabled = ready
+        switcherButton.isEnabled = ready
         shotButton.isEnabled = ready && caps.contains(.screenshot)
         let recording = service.recording != nil
-        recordButton.title = recording ? PhoneStrings.stop : PhoneStrings.record
+        PhoneTabChrome.setSymbol(recordButton, recording ? "stop.circle.fill" : "record.circle",
+                                 title: recording ? PhoneStrings.stop : PhoneStrings.record)
+        recordButton.contentTintColor = recording ? .systemRed : .labelColor
         recordButton.isEnabled = (ready && caps.contains(.recordVideo)) || recording
-        sendButton.isEnabled = recording
-        notesField.isHidden = !recording
-        if recording { status.stringValue = PhoneStrings.recordingHint }
-        else if selected?.state == .shutdown { status.stringValue = PhoneStrings.shutDownHint }
-        else if ready, !caps.contains(.touch) { status.stringValue = PhoneStrings.stillFrameHint }
+        // A recording's notes and Send to Chief join the dock only while it records.
+        dockWanted = [shotButton, recordButton] + (caps.contains(.buttons) ? [homeButton, switcherButton, lockButton] : [])
+            + (recording ? [notesField, sendButton] : [])
+        fitDock()
+        // A hint says what is true now, so one that stopped being true leaves (a booted phone kept "shut down").
+        // A result or an error stays until the next one replaces it.
+        let hint = recording ? PhoneStrings.recordingHint
+            : booting ? PhoneStrings.booting
+            : selected?.state == .shutdown ? PhoneStrings.shutDownHint
+            : ready && !caps.contains(.touch) ? PhoneStrings.stillFrameHint : ""
+        if status.stringValue.isEmpty || PhoneStrings.hints.contains(status.stringValue) { status.stringValue = hint }
+    }
+
+    override public func layout() {
+        super.layout()
+        fitDock()
     }
 
     func reloadFrame() {
+        guard !closed else { return }
         guard let device = selected, device.state.isReady else {
             stopLive()
             screen.show(image: nil)
@@ -128,10 +167,18 @@ public final class PhoneTabView: NSView {
 
     func show(_ error: any Error) {
         status.stringValue = (error as? PhoneError)?.description ?? error.localizedDescription
+        shownError = status.stringValue
     }
 
     public func select(_ id: PhoneDeviceID) {
-        if id != deviceID { stopLive() }
+        if id != deviceID {
+            // The old phone's errors and hints are not this one's.
+            status.stringValue = ""
+            stopLive()
+            // The old phone's last frame never stands in for the new one: the outline shows until it draws.
+            screen.endVideo()
+            screen.show(image: nil)
+        }
         deviceID = id
         syncControls()
         reloadFrame()
@@ -148,10 +195,21 @@ extension PhoneTabView {
         screen.onTouch = { [weak self] phase, point in
             guard let self else { return }
             if let udid = self.liveUDID, let live = self.service.live {
+                let point = self.edgeSnap.apply(phase, point)
                 do { try live.touchNow(phase, x: point.x, y: point.y, udid: udid) } catch { self.show(error) }
                 return
             }
             self.stillFrameTouch(phase, point)
+        }
+        screen.onIdleClick = { [weak self] in
+            guard let self, !self.bootButton.isHidden, self.bootButton.isEnabled else { return }
+            self.bootButton.performClick(nil)
+        }
+        screen.onSwipe = { [weak self] from, to in self?.wheelSwipe(from: from, to: to) }
+        screen.onPaste = { [weak self] text in self?.paste(text) }
+        screen.canPaste = { [weak self] in
+            guard let self, let device = self.selected else { return false }
+            return device.state.isReady && self.service.capabilities(device).contains(.pasteboard)
         }
         screen.onKey = { [weak self] code, down in
             guard let self, let udid = self.liveUDID, let live = self.service.live,
@@ -170,10 +228,56 @@ extension PhoneTabView {
         do {
             liveWatch = try live.startScreen(device.id.raw) { [weak self] surface in self?.screen.show(surface: surface) }
             liveUDID = device.id.raw
+            // The screen works now: an error from before (a boot or a screen that did not start) no longer holds.
+            if let shownError, status.stringValue == shownError { status.stringValue = "" }
+            shownError = nil
             return true
         } catch {
             show(error)
             return false
+        }
+    }
+
+    /// A mouse wheel notch: one short swipe. Notches that come while one plays add up into the next,
+    /// so a spun wheel never queues gestures that cross each other on the phone.
+    private func wheelSwipe(from: CGPoint, to: CGPoint) {
+        guard let device = selected, device.state.isReady, service.capabilities(device).contains(.touch) else { return }
+        if wheelBusy {
+            let carried = wheelPending.map { CGPoint(x: $0.to.x + to.x - from.x, y: $0.to.y + to.y - from.y) } ?? to
+            wheelPending = (wheelPending?.from ?? from, CGPoint(x: min(max(carried.x, 0), 1), y: min(max(carried.y, 0), 1)))
+            return
+        }
+        wheelBusy = true
+        let id = device.id
+        Task { [weak self] in
+            guard let self else { return }
+            do { try await self.service.touch(from: from, to: to, seconds: 0.12, on: id) } catch { self.show(error) }
+            self.wheelBusy = false
+            if let next = self.wheelPending {
+                self.wheelPending = nil
+                self.wheelSwipe(from: next.from, to: next.to)
+            }
+        }
+    }
+
+    /// Command-V on the screen: the Mac's clipboard goes onto the phone's, then the phone pastes it
+    /// (Command-V on its hardware keyboard), so the text lands where the phone's caret is.
+    private func paste(_ text: String) {
+        guard let device = selected, device.state.isReady, service.capabilities(device).contains(.pasteboard) else { return }
+        let id = device.id
+        let udid = liveUDID
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.service.send(.pasteboard(text), to: id)
+                if let udid, let live = self.service.live {
+                    try await live.send(keys: [PhoneKeyStroke(usage: 0x19, command: true)], to: udid)
+                } else {
+                    try await self.service.send(.text(text), to: id)
+                }
+            } catch {
+                self.show(error)
+            }
         }
     }
 
@@ -197,6 +301,8 @@ extension PhoneTabView {
     }
 
     func stopLive() {
+        // Anything held on the phone is let go while it still goes to that phone.
+        screen.endInput()
         if let android = androidStream {
             android.stream.stop()
             androidStream = nil

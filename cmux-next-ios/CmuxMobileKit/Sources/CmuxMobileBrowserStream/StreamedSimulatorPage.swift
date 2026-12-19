@@ -8,16 +8,27 @@ import UIKit
 /// media lane and visibility handling): its frames shown whole, every finger
 /// on them a touch on the simulator at 0...1 of its screen (taps, drags,
 /// scrolls and long presses all are), the keyboard typing into it, and Home,
-/// Lock and the keyboard in an accessory bar.
+/// the App Switcher, Lock and the keyboard in an accessory bar. While the
+/// keyboard is up the screen shrinks, with the keyboard's own motion, into the
+/// space between the top and the accessory bar riding on the keyboard.
 public struct StreamedSimulatorPage: View {
     let model: StreamedBrowserModel
     var insets: EdgeInsets
+    /// The software keyboard's height from the screen's bottom (0 when hidden).
+    var keyboard: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public static let unavailableText = String(localized: "Simulators aren't available from this Mac.")
 
-    public init(model: StreamedBrowserModel, insets: EdgeInsets) {
+    public init(model: StreamedBrowserModel, insets: EdgeInsets, keyboard: CGFloat = 0) {
         self.model = model
         self.insets = insets
+        self.keyboard = keyboard
+    }
+
+    /// The page's bottom inset: the toolbar's, or with the keyboard up the keyboard and the accessory bar on it.
+    nonisolated static func bottomInset(rest: CGFloat, keyboard: CGFloat) -> CGFloat {
+        keyboard > 0 ? keyboard + StreamedSimulatorAccessory.height : rest
     }
 
     public var body: some View {
@@ -48,7 +59,10 @@ public struct StreamedSimulatorPage: View {
             }
         }
         .padding(.top, insets.top)
-        .padding(.bottom, insets.bottom)
+        .padding(.bottom, Self.bottomInset(rest: insets.bottom, keyboard: keyboard))
+        // The keyboard's value changes inside its own animation; this keeps the shrink smooth
+        // when it does not (a hardware keyboard detached, a size class change).
+        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: keyboard)
         // Between the screen's side insets (iPhone Duo's vertical bar); the black runs under it.
         .padding(.leading, insets.leading)
         .padding(.trailing, insets.trailing)
@@ -84,15 +98,19 @@ public struct StreamedSimulatorPage: View {
     }
 }
 
-/// The row above the toolbar on a simulator tab: Home, Lock and the keyboard.
+/// The row above the toolbar on a simulator tab: Home, the App Switcher, Lock and the keyboard.
 public struct StreamedSimulatorAccessory: View {
     let model: StreamedBrowserModel
+    /// The row's height: a 44 pt button and 6 pt above and below.
+    nonisolated public static let height: CGFloat = 56
 
     public init(model: StreamedBrowserModel) { self.model = model }
 
     public var body: some View {
         HStack(spacing: 12) {
             button("Home", "circle", "home") { model.pressButton("home") }
+            // The recent apps' cards (iOS has no button for it: the Mac presses Home twice).
+            button("App Switcher", "square.stack", "appSwitcher") { model.pressButton("app-switch") }
             button("Lock", "lock", "lock") { model.pressButton("lock") }
             button(model.wantsKeyboard ? "Hide Keyboard" : "Keyboard",
                    model.wantsKeyboard ? "keyboard.chevron.compact.down" : "keyboard", "keyboard") {
@@ -102,6 +120,8 @@ public struct StreamedSimulatorAccessory: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
+        // Nothing to press until the simulator streams: the buttons dim while it connects or failed.
+        .disabled(model.phase != .live)
     }
 
     private func button(_ title: String, _ symbol: String, _ id: String, action: @escaping () -> Void) -> some View {
@@ -160,8 +180,15 @@ final class SimulatorStreamView: UIView, UIKeyInput {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // Inside a UIKit animation (the keyboard's), the picture resizes with it; otherwise at once.
+        let duration = UIView.inheritedAnimationDuration
         CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        if duration > 0 {
+            CATransaction.setAnimationDuration(duration)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+        } else {
+            CATransaction.setDisableActions(true)
+        }
         video.frame = bounds
         CATransaction.commit()
         model.layout(points: bounds.size, screenScale: Double(window?.screen.scale ?? traitCollection.displayScale))
@@ -231,6 +258,8 @@ final class SimulatorStreamView: UIView, UIKeyInput {
         #if DEBUG
         EdgeSwipeProbe.count("simDown")
         #endif
+        // A finger in the home indicator's strip is moved onto the edge by the Mac (`PhoneEdgeSnap`), the
+        // whole touch at once, so a swipe up from it goes home and a tap there stays a tap.
         model.touch("down", at: normalized(point))
     }
 

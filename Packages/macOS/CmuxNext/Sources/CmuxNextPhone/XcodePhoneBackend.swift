@@ -10,11 +10,23 @@ public import Foundation
 public struct XcodePhoneBackend: PhoneBackend {
     private let runner: any PhoneCommandRunning
     private let hid: (any SimulatorHIDSending)?
+    /// The Xcode every `xcrun` here uses (`DEVELOPER_DIR`); nil: `xcode-select`'s.
+    private let developerDirectory: String?
 
-    /// - Parameter hid: the simulator input path; nil leaves touch, keys and buttons off.
-    public init(runner: any PhoneCommandRunning = PhoneProcessRunner(), hid: (any SimulatorHIDSending)? = nil) {
-        self.runner = runner
+    /// - Parameters:
+    ///   - runner: runs the commands; nil runs them under `xcrun` with `developerDirectory`.
+    ///   - developerDirectory: the Xcode to use (``SimulatorKitHID/selectedDeveloperDirectory(environment:)``).
+    ///   - hid: the simulator input path; nil leaves touch, keys and buttons off.
+    public init(runner: (any PhoneCommandRunning)? = nil, developerDirectory: String? = nil, hid: (any SimulatorHIDSending)? = nil) {
+        self.runner = runner ?? PhoneProcessRunner(developerDirectory: developerDirectory)
+        self.developerDirectory = developerDirectory
         self.hid = hid
+    }
+
+    /// The app's backend: input through `simulatorKit`, and every `xcrun` on the Xcode it loaded from. With
+    /// `xcode-select`'s choice instead, a Mac that selects the Command Line Tools listed no phones.
+    public init(simulatorKit: SimulatorKitHID) {
+        self.init(developerDirectory: simulatorKit.developerDirectory, hid: simulatorKit)
     }
 
     public func devices() async throws -> [PhoneDevice] {
@@ -35,10 +47,13 @@ public struct XcodePhoneBackend: PhoneBackend {
     public func boot(_ id: PhoneDeviceID) async throws {
         try requireSimulator(id, "boot")
         let result = try await runner.run(["simctl", "boot", id.raw], deadline: .seconds(120))
-        // Booting a booted simulator is success for us.
-        guard result.status == 0 || result.stderr.contains("current state: Booted") else {
+        // Booting a booted (or booting: another tab, the CLI) simulator is success for us; bootstatus waits for it.
+        guard result.status == 0 || result.stderr.contains("current state: Booted") || result.stderr.contains("current state: Booting") else {
             throw PhoneError.commandFailed(command: "simctl boot", status: result.status, stderr: result.stderr)
         }
+        // "Booted" comes before the phone draws its screen; a live screen watched before then stays black.
+        // `bootstatus` returns once it has finished starting. Best effort: an older Xcode without it boots as before.
+        _ = try? await runner.run(["simctl", "bootstatus", id.raw], deadline: .seconds(180))
     }
 
     public func shutdown(_ id: PhoneDeviceID) async throws {
@@ -122,6 +137,11 @@ public struct XcodePhoneBackend: PhoneBackend {
             }
         case .softwareKeyboard:
             try await requireHID(input).toggleSoftwareKeyboard(on: id.raw)
+        case .button(.appSwitch):
+            // iOS has no App Switcher button: Home pressed twice opens it, on every model (Simulator's
+            // Device > App Switcher does the same).
+            let hid = try requireHID(input)
+            for _ in 0..<2 { try await hid.press(page: 0x0C, usage: 0x40, on: id.raw) }
         case .button(let button):
             let hid = try requireHID(input)
             guard let usage = Self.consumerUsage(button) else {
@@ -148,7 +168,9 @@ public struct XcodePhoneBackend: PhoneBackend {
 
     public func logCommand(_ id: PhoneDeviceID) async throws -> [String] {
         guard id.mode == .simulator else { throw PhoneError.unsupported(mode: id.mode, what: "logs") }
-        return ["/usr/bin/xcrun", "simctl", "spawn", id.raw, "log", "stream", "--style", "compact", "--level", "info"]
+        let xcrun = ["/usr/bin/xcrun", "simctl", "spawn", id.raw, "log", "stream", "--style", "compact", "--level", "info"]
+        guard let developerDirectory else { return xcrun }
+        return ["/usr/bin/env", "DEVELOPER_DIR=\(developerDirectory)"] + xcrun
     }
 
     private func requireHID(_ input: PhoneInput) throws -> any SimulatorHIDSending {
@@ -162,7 +184,8 @@ public struct XcodePhoneBackend: PhoneBackend {
     }
 
     /// iOS hardware buttons as HID consumer-page usages (the Xcode 27 DTUHID
-    /// usages; the legacy Indigo path maps them back). Nil for Android-only buttons.
+    /// usages; the legacy Indigo path maps them back). Nil for Android's Back, and for App Switch, which
+    /// is Home twice.
     static func consumerUsage(_ button: PhoneButton) -> UInt32? {
         switch button {
         case .home: 0x40

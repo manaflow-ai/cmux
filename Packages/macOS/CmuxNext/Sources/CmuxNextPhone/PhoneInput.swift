@@ -10,7 +10,7 @@ public struct PhonePoint: Sendable, Hashable, Codable {
     }
 }
 
-/// A hardware button. `back` and `appSwitch` exist on Android only.
+/// A hardware button. `back` exists on Android only; `appSwitch` on iOS is Home pressed twice.
 public enum PhoneButton: String, Sendable, Hashable, Codable, CaseIterable {
     case home, lock, volumeUp = "volume-up", volumeDown = "volume-down", siri
     case back, appSwitch = "app-switch"
