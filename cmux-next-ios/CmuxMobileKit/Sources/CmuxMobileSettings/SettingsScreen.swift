@@ -201,7 +201,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         }
                     }
                 }
-                feedbackSection
+                feedbackSection(proxy)
                 Section {
                     // Help, Troubleshooting and Support, Diagnostics and Copy Logs: one nested page.
                     NavigationLink(value: SettingsRoute.help) {
@@ -221,7 +221,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
               } else {
                 let results = SettingsSearchIndex.results(searchText, in: SettingsSearchIndex.entries(searchAvailability))
                 // Show the same inline field for a matching search, with its current draft and status.
-                if results.contains(where: { $0.id == "feedback" }) { feedbackSection }
+                if results.contains(where: { $0.id == "feedback" }) { feedbackSection(proxy) }
                 let pages = results.filter { $0.id != "feedback" }
                 if !pages.isEmpty || results.isEmpty {
                     SettingsSearchResults(results: pages, query: searchText) { entry in
@@ -285,9 +285,14 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         .onChange(of: auth.user?.id) { feedback = FeedbackDraft() }
     }
 
-    private var feedbackSection: some View {
+    private func feedbackSection(_ proxy: ScrollViewProxy) -> some View {
         Section {
-            FeedbackComposer(draft: feedback, email: auth.user?.email)
+            FeedbackComposer(draft: feedback, email: auth.user?.email) {
+                withAnimation(theme.motion.gentle.animation.unlessReduceMotion) {
+                    proxy.scrollTo("feedback", anchor: .center)
+                }
+            }
+                .id("feedback")
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 .listRowBackground(Color.clear)
         } header: {

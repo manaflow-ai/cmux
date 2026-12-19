@@ -24,7 +24,7 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", appearance]
         app.launch()
         defer { app.terminate() }
-        app.passFirstRunSetup()
+        app.passFirstRunSetup(appearTimeout: 1)
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 30))
         let field = app.textViews["settings.feedback.field"].firstMatch
         let send = app.buttons["settings.feedback.send"].firstMatch

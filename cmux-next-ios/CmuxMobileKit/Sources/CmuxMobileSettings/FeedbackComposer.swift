@@ -2,6 +2,7 @@
 import CmuxSpinner
 import CmuxMobileDesign
 import CmuxMobileModel
+import Combine
 import SwiftUI
 import UIKit
 
@@ -69,7 +70,9 @@ final class FeedbackDraft {
 struct FeedbackComposer: View {
     @Bindable var draft: FeedbackDraft
     let email: String?
+    let reveal: () -> Void
     @State private var focused = false
+    @FocusState private var editingEmail: Bool
 
     private var accountEmail: String? {
         guard let email = email?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -85,6 +88,7 @@ struct FeedbackComposer: View {
             if accountEmail == nil {
                 TextField(FeedbackStrings.replyEmail, text: $draft.replyEmail)
                     .disabled(draft.sending)
+                    .focused($editingEmail)
                     .textContentType(.emailAddress)
                     .keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never)
@@ -122,6 +126,18 @@ struct FeedbackComposer: View {
             .cmuxMobileGlassEffect(.regular, in: RoundedRectangle(cornerRadius: FeedbackMetrics.cardRadius, style: .continuous))
 
             status
+                .padding(.horizontal, FeedbackMetrics.textInset)
+        }
+        // List follows the caret alone. Keep the whole row, including the arrow,
+        // visible when the keyboard changes the viewport or the draft grows.
+        .onChange(of: focused || editingEmail) { _, editing in
+            if editing { reveal() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+            if focused || editingEmail { reveal() }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { old, new in
+            if focused && new > old { reveal() }
         }
     }
 
@@ -163,6 +179,7 @@ struct FeedbackComposer: View {
     private func send() {
         guard canSend else { return }
         focused = false
+        editingEmail = false
         draft.enqueue(email: replyTo)
     }
 }
