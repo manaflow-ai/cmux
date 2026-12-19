@@ -566,21 +566,18 @@ jobs:
         id: cargo-cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          add-rust-environment-hash-key: false
+          cache-bin: false
           workspaces: cmux-tui -> target
-          # Share the workspace target cache across trusted branches. Cargo's
-          # fingerprints still invalidate changed crates. Only main saves this
-          # key; PRs restore the default-branch cache and cannot seed one for
-          # another PR.
-          shared-key: cmux-tui-${{ matrix.os }}
-          # Workspace crate outputs are only restored for the exact workspace
-          # source tree; Cargo's environment hash alone does not include .rs
-          # contents.
-          key: cmux-tui-source-${{ hashFiles('cmux-tui/**/*.rs', 'cmux-tui/**/Cargo.toml', 'cmux-tui/Cargo.lock') }}
+          # Share the dependency target cache across trusted branches keyed on the
+          # pinned toolchain and Cargo.lock (not every .rs file, which minted a new
+          # cache entry on every Rust edit). Cargo's fingerprints still invalidate
+          # changed crates.
+          shared-key: cmux-tui-${{ matrix.os }}-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock') }}
           cache-all-crates: true
-          cache-workspace-crates: true
-          # Only main dispatches save: a dispatch on another branch never restores
-          # its own save, so it would only push useful entries out of the cache store.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Only base-branch runs save: a run on another branch never restores
+          # its own save across PRs, so it would only push useful entries out of the cache store.
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' }}
 
       - name: Report cargo cache hit rate
         if: always()
