@@ -576,6 +576,27 @@ public struct AgentChatScreen: View {
     }
 
     public var body: some View {
+        #if DEBUG
+        if let scene = ProcessInfo.processInfo.environment["CMUX_FABLE_SCENE"], store.source is MockAgentSession {
+            Group {
+                if scene.hasPrefix("info") {
+                    SessionInfoScreen(store: store, surface: surface)
+                } else {
+                    SessionStatusSheet(store: store)
+                        .toolbar(.hidden, for: .navigationBar)
+                }
+            }
+            .frame(maxWidth: scene.hasSuffix("narrow") ? 320 : .infinity)
+            .dynamicTypeSize(scene.hasSuffix("large") ? .xxLarge : .large)
+        } else {
+            regularChat
+        }
+        #else
+        regularChat
+        #endif
+    }
+
+    private var regularChat: some View {
         // The transcript hosts the composer itself, docked to the keyboard
         // (ChatTranscriptController), instead of a SwiftUI safe-area inset.
         AgentChatTranscript(store: store, surface: surface, placement: .owned)

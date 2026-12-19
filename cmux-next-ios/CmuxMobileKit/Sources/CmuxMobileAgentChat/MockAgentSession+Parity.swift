@@ -6,6 +6,38 @@ import Foundation
 /// The mock session's history turn with subagents and artifacts, and its
 /// offline checkpoints and handoff (the acpmux shapes, local data).
 extension MockAgentSession {
+    // Simulator proof fixture for the offline disclosure chat.
+    public func sessionStatus() async throws -> AgentSessionStatus {
+        let scene = ProcessInfo.processInfo.environment["CMUX_FABLE_SCENE"] ?? ""
+        if scene.hasSuffix("error") { throw AgentFeatureUnavailable("Session unavailable.") }
+        if scene.hasSuffix("loading") {
+            try await Task.sleep(for: .seconds(30))
+        }
+        var readings = [("session", 90), ("weekly", 41)]
+        if !scene.hasSuffix("absent") {
+            readings.append(("weekly_fable", scene.hasSuffix("full") ? 100 : 73))
+        }
+        readings.append(("weekly_opus", 19))
+        let limits = readings.map { AgentSessionStatus.usageWindowName($0.0) + " " + String($0.1) + "%" }
+        return AgentSessionStatus(harness: "Claude", fields: [
+            .init(label: "Model", value: "Opus"),
+            .init(label: "Context", value: "25%"),
+            .init(label: AgentSessionStatus.usageLimitsLabel,
+                  value: scene.hasSuffix("empty") ? "Not reported" : limits.joined(separator: ", ")),
+        ])
+    }
+
+    public func sessionDetails() async throws -> AgentSessionDetails {
+        let status = try await sessionStatus()
+        return AgentSessionDetails(name: "Review", sessionID: "example", harnessSessionID: "demo",
+                                   cwd: "~/project", host: "Mac", status: status)
+    }
+
+    public func chatPermissions() async throws -> AgentChatPermissions {
+        AgentChatPermissions(allowedForChat: false, openGroups: 0)
+    }
+
+
     /// Two turns other agents' messages started, as acpmux records them: a lane VM's report the
     /// lane-gh broker relayed (its label left out of the card), then three that waited for the busy
     /// chat and went in as one digest (a stack). Read by the same parser the live chat uses.

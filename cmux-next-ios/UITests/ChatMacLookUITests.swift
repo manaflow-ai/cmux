@@ -60,3 +60,39 @@ final class ChatMacLookUITests: XCTestCase {
         abs(a.0 - b.0) <= tolerance && abs(a.1 - b.1) <= tolerance && abs(a.2 - b.2) <= tolerance
     }
 }
+
+/// Proof-only simulator pass on the offline agent fixture.
+final class FableProofUITests: XCTestCase {
+    @MainActor
+    func testUsageWindows() {
+        XCUIDevice.shared.orientation = .portrait
+        for style in ["light", "dark"] {
+            XCUIDevice.shared.appearance = style == "dark" ? .dark : .light
+            for part in ["status", "info"] {
+                for kind in ["plan", "narrow", "large", "full", "absent", "empty", "loading", "error"] {
+                    let scene = part + "-" + kind
+                    let app = XCUIApplication()
+                    app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+                    app.launchEnvironment["CMUX_FABLE_SCENE"] = scene
+                    app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "disclosure-chat"]
+                    app.launch()
+                    let key = part == "info" ? "chat.info.status.Usage limits" : "chat.status.Usage limits"
+                    let usage = app.descendants(matching: .any).matching(identifier: key).firstMatch
+                    if kind == "error" || kind == "loading" {
+                        _ = app.navigationBars.firstMatch.waitForExistence(timeout: 8)
+                    } else {
+                        if !usage.waitForExistence(timeout: 4) && part == "info" { app.swipeUp() }
+                        if !usage.waitForExistence(timeout: 3) { XCTFail("No usage row in " + scene) }
+                        if part == "info" && usage.exists && !usage.isHittable { app.swipeUp() }
+                    }
+                    _ = app.wait(for: .runningForeground, timeout: 3)
+                    let shot = XCTAttachment(screenshot: app.screenshot())
+                    shot.name = "fable-" + scene + "-" + style
+                    shot.lifetime = .keepAlways
+                    add(shot)
+                    app.terminate()
+                }
+            }
+        }
+    }
+}
