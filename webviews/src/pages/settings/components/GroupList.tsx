@@ -151,7 +151,14 @@ export function GroupList({
             {proposed.leadWidget === "textSize" && (
               <Card card="textSize" focus={null} workspace={null} reveal={false} embedded />
             )}
-            {proposed.leadWidget === "backgroundShelf" && <BackgroundShelf focus={focus} />}
+            {proposed.leadWidget === "backgroundShelf" && (
+              <>
+                <BackgroundShelf focus={focus} />
+                {/* What the shelf does not draw: Switch Automatically, Change Picture, Fill or Fit,
+                  each display's own background, Screen Saver and Your Images (lost in #71825). */}
+                <Card card="backdrops" focus={focus ?? null} workspace={null} reveal={false} embedded />
+              </>
+            )}
             {proposed.entries
               ? // visible-only-ok: bounded settings section rows
                 proposed.entries.map((entry) =>

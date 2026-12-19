@@ -547,3 +547,28 @@ for (const ending of ["the window's blur", "a move with no button down"] as cons
     });
     page.unmount();
   });
+
+test("Appearance > Background draws the options the shelf does not: Switch Automatically, Change Picture, each display", async () => {
+  // Leo, 2026-12-10: "on our sconsolidations, we lost a few options to customize the stuff" (#71825
+  // left the Background card off the page; #41237 hid the per-display rows).
+  const page = await renderPage({
+    path: "/settings/appearance",
+    mock: { values: { "appearance.background": "daily" } },
+  });
+  await settle();
+  const options = page.container.querySelector<HTMLElement>('[data-card="backdrop-options"]');
+  expect(options).not.toBeNull();
+  expect(options!.querySelector("[data-wallpaper-switch]")).not.toBeNull();
+  for (const key of [
+    "appearance.backgroundRotation",
+    "appearance.displayBackgrounds",
+    "appearance.displayBackgroundRotations",
+  ])
+    expect(page.container.querySelectorAll(`[data-row-key="${key}"]`).length).toBe(1);
+  // The shelf keeps None, Desktop and the rest: the options repeat none of its tiles.
+  expect(options!.querySelector('[aria-label="No wallpaper"]')).toBeNull();
+  // Opacity and Material stay the section's own rows, once each.
+  expect(page.container.querySelectorAll('[data-row-key="appearance.backgroundOpacity"]').length).toBe(1);
+  expect(page.container.querySelectorAll('[data-row-key="appearance.backgroundBlur"]').length).toBe(1);
+  page.unmount();
+});

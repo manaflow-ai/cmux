@@ -60,8 +60,8 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
   advancedActions: () =>
     import("./PlaceholderSection").then(({ PlaceholderSection }) => () => <PlaceholderSection section="advanced" />),
   backdrops: () =>
-    import("./HostCards").then(({ Backdrops }) => (focus, workspace) => (
-      <BackdropsSlot Backdrops={Backdrops} focus={focus} workspace={workspace} />
+    import("./HostCards").then(({ Backdrops }) => (focus, workspace, _reveal, embedded) => (
+      <BackdropsSlot Backdrops={Backdrops} focus={focus} workspace={workspace} options={embedded === true} />
     )),
   mobile: () =>
     import("./MobileCard").then(({ MobileCard }) => () => <MobileCard />),
@@ -160,15 +160,18 @@ function BackdropsSlot({
   Backdrops,
   focus,
   workspace,
+  options,
 }: {
   Backdrops: typeof import("./HostCards").Backdrops;
   focus: string | null;
   workspace: string | null;
+  /** Under the Background shelf: only the options the shelf does not draw. */
+  options: boolean;
 }) {
   const router = useSettingsRouter();
   const search = useRouterState({ router, select: (state) => state.location.searchStr });
   const open = new URLSearchParams(search).get("open");
-  return <Backdrops key={JSON.stringify([workspace, open])} focus={focus} workspace={workspace} />;
+  return <Backdrops key={JSON.stringify([workspace, open])} focus={focus} workspace={workspace} options={options} />;
 }
 
 /** Every card. */
