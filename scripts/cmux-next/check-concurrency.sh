@@ -701,6 +701,17 @@ if ONLY != "synchronization":
         print(f"concurrency: {finding}")
         failures += 1
 
+# Several variables under one @ObservationIgnored compile in Debug and fail the app's Release compile (2026-12-01:
+# two landings left feat-cmux-next with no NIGHTLY). check-observation-ignored-one-var.py is the one detector.
+if ONLY != "synchronization":
+    _spec = importlib.util.spec_from_file_location(
+        "check_observation_ignored_one_var", os.path.join(os.path.dirname(sys.argv[2]), "check-observation-ignored-one-var.py"))
+    check_observation_ignored_one_var = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(check_observation_ignored_one_var)
+    for finding in check_observation_ignored_one_var.check([root]):
+        print(f"concurrency: {finding}")
+        failures += 1
+
 # A pending file with fewer hits than its count (fixed, maybe by another PR) is a note, never a failure:
 # lower its count, or drop it at zero, in caller-isolated-blocking-pending.json.
 for key, count in sorted(CALLER_PENDING.items()) if not ONLY else []:
