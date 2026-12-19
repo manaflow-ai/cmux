@@ -1,6 +1,6 @@
 import CmuxNextWakeups
 public import CmuxRemoteLayerWire
-import Darwin
+public import Darwin
 import Foundation
 
 /// The transport used by a pane session. A v1 session gets a real channel. A
