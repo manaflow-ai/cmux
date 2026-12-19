@@ -1,6 +1,8 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextAppCore
 @testable import CmuxNextApp
+import CmuxNextApps
 import CmuxNextBrowser
 import CmuxNextDesign
 import CmuxNextHome
@@ -348,6 +350,48 @@ import WebKit
         phone.frame = NSRect(x: 8, y: 8, width: 80, height: 80)
         fixture.plain.addSubview(phone)
         #expect(ScreenshotMask.read(fixture.window, rules: .app).regions.contains(phone.convert(phone.bounds, to: nil)))
+    }
+
+    /// A custom app pane gets a narrow, caller-owned exemption. The same app
+    /// mounted in another pane stays masked, and native scene hosts are masked
+    /// until their exact host is in the exemption set.
+    @Test func anOwnedCustomPaneAloneIsVisibleToItsCapture() throws {
+        let descriptor = PageDescriptor(id: "test.custom-pane", resource: "custom-pane", namespaces: [])
+        let ownedWeb = try #require(PageWebView(descriptor: descriptor, routes: []))
+        let otherWeb = try #require(PageWebView(descriptor: descriptor, routes: []))
+        defer { ownedWeb.close(); otherWeb.close() }
+        let ownedPage = InternalPageView(key: "owned", page: InternalPageID(rawValue: "app:test.custom-pane"), content: ownedWeb)
+        let otherPage = InternalPageView(key: "other", page: InternalPageID(rawValue: "app:test.custom-pane"), content: otherWeb)
+        let ownedRules = ScreenshotMask.Rules.app.allowing([ObjectIdentifier(ownedWeb)]) { view in
+            (view as? InternalPageView).map { [ObjectIdentifier(ownedWeb)].contains(ObjectIdentifier($0.content)) } ?? false
+        }
+
+        #expect(!ownedRules.covers(ownedWeb), "the caller's custom web pane is visible")
+        #expect(!ownedRules.covers(ownedPage), "its page host must let the owned content through")
+        #expect(ownedRules.covers(otherWeb), "another pane with the same app stays masked")
+        // A web page host stays transparent so the mask can cover its own
+        // PageWebView. The other page's content is still covered above.
+        #expect(!ownedRules.covers(otherPage))
+
+        let ownedNative = AppSceneHostingView(model: AppSceneModel(), bundleDirectory: nil)
+        let otherNative = AppSceneHostingView(model: AppSceneModel(), bundleDirectory: nil)
+        let nativeRules = ScreenshotMask.Rules.app.allowing([ObjectIdentifier(ownedNative)]) { view in
+            (view as? InternalPageView).map { [ObjectIdentifier(ownedNative)].contains(ObjectIdentifier($0.content)) } ?? false
+        }
+        #expect(ScreenshotMask.covers(otherNative), "an unowned native scene stays masked")
+        #expect(!nativeRules.covers(ownedNative), "the owned native scene is visible")
+    }
+
+    @Test func customPaneOwnershipIsBoundToTheOpeningCaller() {
+        var ownership = AppPaneCaptureOwnership()
+        let view = NSView()
+        var agent = ActionInvocation(origin: .cli)
+        agent.callerAgentSession = "agent-1"
+        var other = ActionInvocation(origin: .cli)
+        other.callerAgentSession = "agent-2"
+        ownership.claim(tabKey: "pane", view: view, for: agent)
+        #expect(ownership.views(for: agent).contains(ObjectIdentifier(view)))
+        #expect(ownership.views(for: other).isEmpty)
     }
 
     /// An area that moves between two readings may have shown its pixels between the two frames,
