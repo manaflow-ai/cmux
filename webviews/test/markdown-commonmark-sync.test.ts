@@ -558,3 +558,15 @@ test("an ordered list's bullet item with the right label is made ordered", async
     ["two", "ordered", "2."],
   ]);
 });
+
+test("boundedCommonmark excludes Milkdown's Chrome 98 inlineNodesCursorPlugin workaround", async () => {
+  expect(kit.commonmark.commonmark).toContain(kit.commonmark.inlineNodesCursorPlugin);
+  expect(kit.sync.boundedCommonmark).not.toContain(kit.commonmark.inlineNodesCursorPlugin);
+  const [stock, bounded] = await pair("hello");
+  const hasCursorPlugin = (view: EditorView) =>
+    view.state.plugins.some((plugin) =>
+      (plugin as unknown as { key: string }).key.startsWith("MILKDOWN_INLINE_NODES_CURSOR"),
+    );
+  expect(hasCursorPlugin(stock.view)).toBe(true);
+  expect(hasCursorPlugin(bounded.view)).toBe(false);
+});

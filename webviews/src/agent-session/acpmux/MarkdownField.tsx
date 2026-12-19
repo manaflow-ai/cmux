@@ -592,6 +592,25 @@ function spendCompositionGuard(view: EditorView) {
   if (input) input.compositionEndedAt = -2e8;
 }
 
+/// Starts ProseMirror's composition flag when WebKit sends `beforeinput(insertCompositionText)`
+/// without firing `compositionstart` first (observed beside `contentEditable="false"` inline chips
+/// and after an aborted composition). Flushing `domObserver` first prevents earlier DOM edits from
+/// being absorbed into the composition, and clearing `composingTimeout` keeps a previous
+/// `compositionend`'s 20 ms timer from ending the new one; unlike `editHandlers.compositionstart`,
+/// this skips `endComposition` because WebKit is already inserting the marked text.
+function beginProseComposition(view: EditorView) {
+  const internal = view as unknown as {
+    domObserver?: { flush?: () => void };
+    input?: { composing?: boolean; composingTimeout?: ReturnType<typeof setTimeout> | number };
+  };
+  internal.domObserver?.flush?.();
+  if (internal.input) {
+    clearTimeout(internal.input.composingTimeout);
+    internal.input.composingTimeout = -1;
+    internal.input.composing = true;
+  }
+}
+
 /// ProseMirror's own end of a composition (exported for this, untyped): it reads the DOM's text and
 /// selection back and drops the composition's nodes, with no `compositionend` sent to anyone.
 const endProseComposition = (proseView as unknown as { __endComposition?: (view: EditorView) => boolean })
@@ -1501,6 +1520,14 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   const returnInput = latest.current.onReturnInput;
                   const input = event as InputEvent;
                   if (input.isComposing) compositionActiveAt = event.timeStamp;
+                  if (input.inputType === "insertCompositionText" && input.isComposing && !_view.composing) {
+                    beginProseComposition(_view);
+                    if (!composing.current) {
+                      composing.current = true;
+                      showPlaceholder(known.current);
+                      latest.current.onCompositionChange?.(true);
+                    }
+                  }
                   // Without a rich keymap, the browser can still do Cmd-B itself.
                   if (
                     plainInputNow.current &&
