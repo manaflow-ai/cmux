@@ -332,6 +332,11 @@ impl Brain {
         {
             follow_served_default(&mut models, model);
         }
+        if catalog.allows_profile_models(&engine.harness) {
+            include_profile_models(&mut models, &engine.harness, &harnesses, || {
+                crate::compactor::opencode_turn_models(&*self.agents, &s.session_dir)
+            });
+        }
         // The speeds the turns' harness runs (Fast only on codex), as a set checks.
         let speeds: Vec<&str> = crate::engine::SPEEDS
             .iter()
@@ -513,6 +518,32 @@ fn served_model(
     Some(offered_row(served, models).unwrap_or(served).to_owned())
 }
 
+/// OpenCode's background probe can omit configured providers until the
+/// first session. Only offer models declared by this exact launcher. The
+/// model ID goes to OpenCode as usual. No direct API turns, effort guesses
+/// or changes to the default model and its receipts.
+fn include_profile_models(
+    models: &mut Vec<Value>,
+    harness: &str,
+    harnesses: &[Value],
+    read: impl FnOnce() -> Vec<(&'static str, String)>,
+) {
+    if harness != "opencode"
+        || !harnesses
+            .iter()
+            .any(|h| h["id"] == harness && h["unavailable"] == false)
+    {
+        return;
+    }
+    for (model, title) in read() {
+        if offered_row(model, models).is_none() {
+            models.push(
+                json!({"id": model, "name": format!("{title} · Morph Ultra (opencode.json)")}),
+            );
+        }
+    }
+}
+
 /// The offered row for a model id the API named: the row with that id or alias, else the row of
 /// the id without its snapshot date (`claude-sonnet-5-5-20261101` is `claude-sonnet-5-5`).
 fn offered_row<'a>(id: &str, models: &'a [Value]) -> Option<&'a str> {
@@ -652,6 +683,41 @@ mod served_default_tests {
         assert_eq!(turn_summary(&end)["requested_model"], json!(null));
         let old = json!({"ev": "turn.end", "harness": "claude", "model": "claude-opus-5-5"});
         assert_eq!(turn_summary(&old)["model"], "claude-opus-5-5");
+    }
+}
+
+#[cfg(test)]
+mod profile_menu_tests {
+    use super::*;
+
+    const FLASH: &str = "morph-ultra/morph-dsv41flash";
+    const KIMI: &str = "morph-ultra/morph-kimik31";
+
+    #[test]
+    fn configured_opencode_models_fill_a_gap_without_changing_live_rows() {
+        let read = || vec![(FLASH, "My Flash".to_owned()), (KIMI, "Kimi".to_owned())];
+        let original = vec![
+            json!({"id":"default","resolvedModel":"cloud/one"}),
+            json!({"id":"cloud/one","efforts":["high"]}),
+            json!({"id":"canonical","aliases":[KIMI],"name":"Custom"}),
+        ];
+        let offer = |harness: &str, unavailable: bool| {
+            let mut rows = original.clone();
+            let hosts = [json!({"id":"opencode","unavailable":unavailable})];
+            include_profile_models(&mut rows, harness, &hosts, read);
+            rows
+        };
+        assert_eq!(offer("pi", false), original);
+        assert_eq!(offer("opencode", true), original);
+        let rows = offer("opencode", false);
+        assert_eq!(rows[..3], original);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[3]["id"], FLASH);
+        assert_eq!(rows[3]["name"], "My Flash · Morph Ultra (opencode.json)");
+        let mut again = rows.clone();
+        let hosts = [json!({"id":"opencode","unavailable":false})];
+        include_profile_models(&mut again, "opencode", &hosts, read);
+        assert_eq!(again, rows);
     }
 }
 

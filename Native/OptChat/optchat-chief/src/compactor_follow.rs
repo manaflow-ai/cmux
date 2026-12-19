@@ -307,6 +307,14 @@ impl crate::brain::ReactionJudge for FollowingCompactor {
         &self,
         ask: &crate::brain::reaction_wake::JudgeAsk,
     ) -> Result<(String, Option<f64>), String> {
+        self.judge_for(ask, crate::brain::reaction_wake::JudgePurpose::Reaction)
+    }
+
+    fn judge_for(
+        &self,
+        ask: &crate::brain::reaction_wake::JudgeAsk,
+        purpose: crate::brain::reaction_wake::JudgePurpose,
+    ) -> Result<(String, Option<f64>), String> {
         let (route, model) = match ask.harness.as_deref() {
             Some(h) => {
                 let current = self.auxiliary_route();
@@ -344,7 +352,7 @@ impl crate::brain::ReactionJudge for FollowingCompactor {
             effort: ask.effort.clone(),
             prompt: ask.prompt.clone(),
         };
-        model.judge_priced(&sanitized)
+        model.judge_for(&sanitized, purpose)
     }
 }
 

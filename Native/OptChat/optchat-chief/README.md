@@ -55,9 +55,14 @@ steer), the message waits at the head of the queue and the next turn starts
 the moment this one ends. The native engine delivers it after the next tool results,
 or the next turn takes it. Messages that arrive while a turn waits for
 settle go into that same call. Subagent reports
-are steered the same way but never stop a turn. chief.stop also stops one: the runner waits until
-no tool call runs, then sends `session/cancel` every second until the turn
-ends, and the end posts nothing to the chat or any bridge.
+are steered the same way but never stop a turn.
+
+The owner's Stop (`chief.stop`) asks for cancellation immediately, even
+when a tool is running. The host records `owner_stopped` on cancellation
+and suppresses the generic turn failure and automatic replay. A tool
+might have completed a side effect before it received the cancellation.
+Check its result before repeating it. The Chief's own `stop` tool ends
+its reply normally.
 
 ## Every person message gets a reply
 
@@ -177,8 +182,8 @@ Claude harness, `chief spawn|tell|zoom|date` on any other).
 - `spawn` in a turn takes that turn's view and its new messages at once
   (no wait for the compactor to summarize the turn's own tool calls:
   parity timing 2026-10-09, the settle took 7.2 s of an 8.7 s spawn);
-  outside a turn it waits for settle (at most 1 s, as a turn does; then
-  the lines still building read as the placeholder), renders the view, and starts one acpmux session per
+  outside a turn it waits for settle (at most 1 s, as a turn does),
+  renders the view with recent previews, and starts one acpmux session per
   task on `OPTCHAT_SUBAGENT_HARNESS` (default the Chief's), named
   `optchat-sub-<home id>-a<N>`, in the `cwd` it was given (`~` is the host's
   home; a directory that does not exist on the host is reported and
@@ -267,10 +272,10 @@ Claude harness, `chief spawn|tell|zoom|date` on any other).
   an app socket told the user about workspaces that did not exist.
 - Each subagent's report (its last reply) reaches the chat as its own `user`
   message, `[a<N>] report`, when it finishes a turn; the Chief never waits for
-  the other subagents of its spawn. It is queued like a human message: it
-  starts a turn when the Chief is idle, and on acpmux it stops a working turn
-  once no tool runs (the next fresh turn takes it; the native engine delivers
-  it at the next tool boundary). Reports queued while the Chief is busy go
+  the other subagents of its spawn. A report starts a turn when Chief is
+  idle. On acpmux, Chief tries to steer the report into a running turn.
+  If the harness refuses it, the report waits for the next turn. The native
+  engine delivers it at the next tool boundary. Reports queued while the Chief is busy go
   into one turn. A run the user stopped (stop in its pane, `session/cancel`)
   reports `[a<N>] (stopped by the user) ...` quietly: the next turn logs it,
   and it starts no turn. A subagent that runs again later (a `tell`, the user
@@ -402,8 +407,12 @@ presets are installed at start. A harness acpmux does not know keeps the
 default. Each change is a `note` in the memory ("engine changed to
 harness=... model=... effort=... (was ...)") and an `engine` trace event;
 `turn.start`/`turn.end` record the engine that answered. The next summary uses the latest
-compactor choice. A summary already in progress finishes on its original
-model. Host environment overrides take precedence.
+compactor choice. A request already sent can finish on the original
+model. Direct Morph rechecks the selected route before each send. If
+the route changes during a size retry, the trace can show a failed
+attempt on the old model followed by a success for the same node on
+the new model. The usage report retains both calls. Host environment
+overrides take precedence.
 
 Home on Mac and iPhone, `cmux chief engine`, and `optchat-chief engine
 show|set` use the same file. In Home, Automatic clears the compactor
@@ -461,7 +470,21 @@ its key and adds the nodes and subagent events inside it. `stats` prints, per
 turn, latency, requests, cache hit rate (cache_read / (cache_read +
 cache_write + uncached input)), the first request's hit rate (what earlier
 turns' cache gave), the unchanged view fraction, cost and tool calls by name
-with failures; then compactor nodes and subagents the same way. Both only read.
+with failures, then memory nodes, auxiliary calls and subagents. Both only read.
+
+To see which work used a model, compare the requested `model` with
+`served_model` when the harness supplied a receipt. The `node` event records
+the history length in `context.bytes`. The fields `system_bytes`, `step_bytes`
+and `room_bytes` in the same object measure the system prompt, task input and
+reply allowance. These are byte counts. Provider usage distinguishes cached
+and uncached input tokens. Reported reasoning tokens are part of output.
+
+`stats --json` groups startup probes, descriptions, reaction checks and
+memory reviews under `auxiliary`. Only memory summaries count toward
+`nodes`. Use `optchat-chief usage --by agent` to see the breakdown by cost.
+Older traces labeled reviews and reaction checks as `describe`, so those
+entries cannot reliably identify an image. Existing ledgers keep their
+original totals and labels.
 
 For the bundled host in a tagged cmux-next DEV app, `MUX_HOME` is
 `~/.cmux/mux/tags/<tag>` (`CMUX_NEXT_MUX_HOME` overrides; untagged:
@@ -933,8 +956,9 @@ the next 10 turns skip it (`MARK_RETRY_AFTER`); then it is tried again. An acpmu
 the last re-render (`optchat_core::turn_input`; the host keeps only the
 `frozen` record in its state), then every log entry after the view's front as
 `<id>+1|<kind>: <text>` lines, one block per run of user or of other kinds
-(the turn's new messages always start one; the view keeps an unbuilt line as
-the placeholder until the next re-render), then the turn's images, then the per-turn tail (subagents at work, the Home
+(the turn's new messages always start one). The view keeps the selected
+previews and placeholders until the next render. Then come the turn's
+images and the per-turn tail (subagents at work, the Home
 workspace, resume notes). Our three marks sit on the `<chat>` header, the
 view's end and the delta's end, so a turn reads the whole previous input. An
 edit or retraction of a logged message is logged as a note (`edit of <id>:
@@ -1142,12 +1166,13 @@ The team subrouter serves Claude Code clients: a raw Messages API call for a
 Claude model gets `429 rate_limit_error` every time (checked live on
 2026-10-04), so a compactor that calls the API there builds no node that
 needs a model, and every turn then reads those lines unsummarized (a turn
-waits at most 1 s on compaction, see Deviations from the spec). The route is
-acpmux unless `OPTCHAT_COMPACTOR=api`:
+waits at most 1 s on compaction, see Deviations from the spec). The
+default backend is acpmux. It can send eligible Pi and OpenCode Morph
+summaries directly over HTTPS before opening a harness session.
+`OPTCHAT_COMPACTOR=api` selects the separate API backend.
 
-- `acpmux` (default):
-  on the Claude route, each node is built in its own acpmux session of `OPTCHAT_COMPACTOR_HARNESS`
-  (claude-sr), as `mux/host/src/compactor.ts` does. The session runs with the
+- On the Claude route, acpmux starts a separate session on the selected
+  Claude harness for each node that needs a model. The session runs with the
   `deny-all` policy and the compactor's own acpmux presets
   (`optchat-compact-<home id>-slot-<k>`, one per slot), which it requires: when acpmux refuses the
   preset, no compactor session starts (a setup error: the node is stuck at
@@ -1163,10 +1188,10 @@ acpmux unless `OPTCHAT_COMPACTOR=api`:
   and auto-memory. The first prompt follows the cached layout (see
   [Compactor cache](#compactor-cache)) when acpmux took the presets' `systemPrompt`,
   else the old layout: the compactor's system text, the context pieces and
-  the step; each size-loop retry is a fresh session with the node's first
-  prompt and the "Too long" note (as the reference client makes it), in the
-  slot the node already holds;
-  the reply text is the line, with a lead-in line ("Here is the line:") dropped. When the node
+  the step. Each retry uses a fresh session with the original prompt
+  and the latest correction. It takes a ready warm session when possible
+  and otherwise reuses the slot the node holds.
+  The reply text is the line, with a lead-in line ("Here is the line:") dropped. When the node
   is built or fails, the session is killed with purge and Claude Code's
   transcript of it is deleted, and host.log gets one line with the node's
   seconds, prompts and token use (`compactor node <id> (<model>): 9.8 s, 1
@@ -1504,18 +1529,20 @@ with that Chief's grants, and answered with `tell("chief:<name>")`, the one
 Taelin's updated recipe (gist 3c190e0, 2026-10-08) is followed for the view
 (due from the pair's last message, the 128 KB -> 64 KB sawtooth, the view
 saved at every message and never rebuilt), the compaction view (16-32 KB),
-the compaction order (8 message nodes ahead, a ready queue), the one system
-prompt for turns and compactions, the task texts with the 512-dash ruler,
-the Too long retry, the 4-line cache blocks and single-flight. The replay
+the ready queue for compactions, the one system
+prompt for turns and compactions, the 4-line cache blocks and single-flight. The replay
 test `optchat-core/tests/cache_replay.rs` pins the cache rate: turns 99.3%,
 compactions 98.1% of their prefix (spec: 98.6% and 96.2%). What differs:
 
 - Section 6, settle (chief 2026-10-10: at most 10 s; hq-6d 2026-10-14, after
   "the chief responds too slow": at most 1 s). The spec starts no turn before
   every view line is a summary. Here a turn waits at most `SETTLE_BOUND` (1 s)
-  for lines that are
-  still building, then starts and reads them as the placeholder (`zoom` opens
-  them); the next turn reads their summaries. A node the compactor cannot
+  for lines still building. A recent user message gets priority for a
+  preview of up to 768 bytes, with room for 20 such messages. Tools and
+  replies have separate limits. A long preview keeps both ends. Other
+  pending lines can still show placeholders. `zoom` opens the original.
+  By default Chief admits four summary jobs when idle and two during
+  a turn. Jobs already in progress can finish. A node the compactor cannot
   build at all (a setup error such as a missing acpmux preset or a refused
   harness, or a request error on every try) is stuck at once and holds no
   turn; a transient failure (a session that does not answer under load)
@@ -1523,10 +1550,10 @@ compactions 98.1% of their prefix (spec: 98.6% and 96.2%). What differs:
   refuses as too large keeps its input, cut to the room, as the line. Neither holds a
   turn; the Chief status says why. The class rule: a user message never
   waits more than 1 s on the compactor (a turn's start and `spawn` alike).
-  Cost: a deferred turn's cache mark covers a view with placeholders, so the
+  A deferred turn's cache mark covers previews and placeholders, so the
   next turn, which reads the summaries there, misses the cache from that
   line on once. At 1 s, more turns defer: a quick follow-up may read the
-  previous turn's long messages as the placeholder and spend a `zoom` on
+  previous turn's long messages as previews and spend a `zoom` on
   them. `PROGRESS_TICK` (2 s) is longer than the bound, so `settle.json`
   (the app's "Organizing Chief history") never shows. Measured 2026-10-14
   (chiefux on cmux-lawrence-2, 7 turns with a 3-message burst): settle
@@ -1567,29 +1594,31 @@ compactions 98.1% of their prefix (spec: 98.6% and 96.2%). What differs:
 - **Single-flight** releases waiting calls at the writer's response start
   (on acpmux: its first streamed output), and the prefix then counts as
   written for 5 minutes, so later calls on it go at once.
-- **Model.** The compactor runs Claude Haiku 5.5 at medium effort (measured: as good as high, 20% cheaper, 36% faster)
-  (`OPTCHAT_COMPACTOR_MODEL`, `OPTCHAT_COMPACTOR_EFFORT` or engine.json's
-  `compactor-model` pick another), on a Claude route whatever the turns run
-  on: a Claude turn harness's own (claude-sr stays claude-sr), else
-  `claude` (the user's own login).
-  Only `OPTCHAT_COMPACTOR_HARNESS` or engine.json's `compactor-harness`
-  picks another harness; the turns' harness (a codex Chief) never does. An account without the model builds
-  with the turn model, logged once. Haiku and the turns' model have
-  separate cache entries, so compactions read only each other's.
-- **Width.** JOBS and AHEAD are 64 (spec: 8): 64 calls of about 1 s stay
-  under 4,000 requests a minute. The acpmux compactor runs at most 16
-  sessions (Claude Code processes on one sticky account); the rest wait.
+- **Model.** Automatic follows the turn harness when supported. Claude
+  routes use Haiku by default. Other supported harnesses use the turn
+  model or their own default. Choose a separate harness and model for
+  summaries in Home or with `cmux chief engine`. The saved fields are
+  `compactor_harness` and `compactor_model`. Host environment settings
+  take precedence. A direct Morph summary uses the selected Pi or
+  OpenCode account. Reviews, image descriptions and reaction checks
+  have separate routing and can use a different model.
+- **Width.** The core can look ahead 64 messages per side of an import.
+  The host limits work that needs a model across both sides. By default
+  it admits up to four jobs when idle and two during a turn. A job
+  already started can finish. A summary that fits without a model call
+  needs no slot. One job can make several requests to meet its byte limit.
 - **Long messages.** A message over 200,000 characters is still logged
   whole and cut in its compaction call only (STEP_MESSAGE), not split.
-- **Failed compactions** are retried after the fixed 10 s wait (and at the
-  next pump), not only at the next message.
+- **Retries.** A transient error can be retried without waiting for a new
+  message. Direct Morph requests share a cooldown after a rate limit.
+  A setup problem can leave a node waiting for a change of configuration.
 - **acpmux engine: cache marker.** Claude Code places 3 of the 4
   breakpoints, so a turn adds one, on the last whole 4-line block; codex
   has only automatic prefix caching (see Harnesses and cache layout).
-- **Messages during a turn (section 7, MASTER).** Delivered at the next tool
-  boundary, as the spec says (see the top of this file); a turn that cannot
-  take one is never stopped for it, and the next turn answers. A turn past
-  its limit is stopped, and chief.stop stops a turn on request.
+- **Messages during a turn (section 7, MASTER).** Chief first tries to
+  steer a new message into the current turn. If the harness cannot
+  accept it, the next turn can pick it up. A follow-up lets an active
+  tool finish. The owner's Stop explicitly requests cancellation.
 - **cmux routing.** Every turn, the native bash tool, the acpmux daemon the
   host starts and each child's preset carry `CMUX_TUI_SOCKET` and
   `CMUX_MUX_SOCKET` set to the app's daemon (`CMUX_APP_DAEMON_SOCKET`, else
@@ -1618,10 +1647,13 @@ compactions 98.1% of their prefix (spec: 98.6% and 96.2%). What differs:
   Effort is `medium` on both routes, as section 4.2 says: acpmux passes it
   to Claude Code as `--effort medium` and to codex as `reasoning_effort`;
   another harness family keeps its default (`OPTCHAT_COMPACTOR_EFFORT`
-  overrides; not yet measured live). Size-loop retries
-  stay in the same session, so the earlier reply (thinking included) stays
-  in the harness's context, as section 8 wants, though the host never sees
-  the blocks.
+  overrides this). The first request aims for roughly 55 words total.
+  The host checks the byte count. An oversized draft gives the host an
+  estimate of bytes per word or, for unspaced text, bytes per character.
+  It uses that estimate to tighten the next request. On acpmux each size
+  retry starts a fresh session with the original inputs and the latest
+  correction. The direct Morph route sends a new HTTP request with the
+  same inputs and correction. Neither needs a copy of the draft.
 - **Huge messages (section 4.2, rule 3).** The spec sends a message whole to
   its compactor call; a paste or tool input larger than the model's context
   fails that node on every try, and rule 3 then blocks every later level-0
@@ -1630,9 +1662,10 @@ compactions 98.1% of their prefix (spec: 98.6% and 96.2%). What differs:
   call (the log keeps it whole, and `zoom(id, 1)` returns it whole), and its
   line starts with `(cut: N of M characters unread) `, which the host adds.
   The model is told its reduced room (512 bytes less the prefix), and the
-  size loop measures its reply against that room, so the finished line fits
-  in 512 bytes like any other; only after five tries does the shortest
-  reply win, as for every node. The limit counts characters, so a cut CJK
+  size loop measures its reply against that room. Chief keeps the longest
+  usable reply that fits. If no usable draft fits after five attempts, it
+  favors the draft retaining the most input words, breaking ties by length.
+  That draft can exceed 512 bytes. The input limit counts characters, so a cut CJK
   message can still be large in tokens (about 200k characters stays inside
   the context of the compactor models in practice, but is not checked). The
   WebAssembly build exports the cut: `compactRequest` returns `cut` and

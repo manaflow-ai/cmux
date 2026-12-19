@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -60,9 +61,15 @@ def ungated(root: Path, dirs: tuple[str, ...], suffixes: tuple[str, ...], site: 
         base = root / top
         if not base.is_dir():
             continue
-        for path in sorted(base.rglob("*")):
+        matched_paths: list[Path] = []
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = sorted(d for d in dirnames if d not in ("node_modules", ".git", ".build", "dist", "target"))
+            for fname in sorted(filenames):
+                if fname.endswith(suffixes):
+                    matched_paths.append(Path(dirpath) / fname)
+        for path in sorted(matched_paths):
             rel = path.relative_to(root).as_posix()
-            if path.suffix not in suffixes or not path.is_file() or SKIP.search(rel) or "node_modules" in rel:
+            if SKIP.search(rel) or "node_modules" in rel:
                 continue
             text = path.read_text(errors="replace")
             if not site.search(text) or gate.search(text):

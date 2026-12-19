@@ -190,9 +190,9 @@ async fn extension_agents_never_get_a_second_prompt_or_own_the_idle_fallback() {
 async fn antigravity_stop_after_handoff_survives_the_newer_request_being_dropped() {
     let (_hub, session) = codex_session("fake", "0").await;
     let earlier = HandoffSlot::new(&session, "turn");
-    earlier.enter(false);
+    earlier.enter(false, None);
     let newer = HandoffSlot::new(&session, "turn");
-    newer.enter(true);
+    newer.enter(true, None);
     assert!(matches!(
         earlier.finish(&Ok(json!({"stopReason":"end_turn"}))),
         HandoffOutcome::WaitForNewer
@@ -208,9 +208,9 @@ async fn antigravity_stop_after_handoff_survives_the_newer_request_being_dropped
 async fn antigravity_stale_handoff_cannot_overwrite_a_later_turns_stop() {
     let (_hub, session) = codex_session("fake", "0").await;
     let old = HandoffSlot::new(&session, "old");
-    old.enter(false);
+    old.enter(false, None);
     let next = HandoffSlot::new(&session, "next");
-    next.enter(false);
+    next.enter(false, None);
     let stopped = super::super::cancel::forced_answer(false);
     session.steer_end.send_replace(Some(("next".to_owned(), stopped.clone())));
     old.publish(json!({"stopReason":"end_turn"}));

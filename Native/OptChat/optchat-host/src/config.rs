@@ -22,7 +22,7 @@ pub const SUBROUTER_KEY: &str = "subrouter";
 /// The compactor model: Claude Haiku 5.5 (the reference client's), at
 /// `DEFAULT_EFFORT` (section 4.2 uses Sonnet at medium). About half the time
 /// per node and a fraction of the cost; it writes over-long lines more
-/// often, which the ruler and the "Too long" retry handle.
+/// often, which the host measures and the "Too long" retry handles.
 /// `OPTCHAT_COMPACTOR_MODEL` (or engine.json's `compactor-model`) picks
 /// another, e.g. `claude-sonnet-5-5`.
 pub const DEFAULT_MODEL: &str = "claude-haiku-5-5";
