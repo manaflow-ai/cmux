@@ -435,8 +435,14 @@ def blob_heads(repo: Path, rev: str, paths: list[str]) -> dict[str, bytes]:
     regular = [p for p in wanted if modes.get(p) in ("100644", "100755")]
     if not regular:
         return {}
-    result = subprocess.run(["git", "-C", str(repo), "cat-file", "--batch"], capture_output=True, check=False,
-                            input="".join(f"{rev}:{p}\n" for p in regular).encode("utf-8", "surrogateescape"))
+    # The object names go in from a file, never a pipe: subprocess's input= writes a pipe while reading git's output,
+    # and on a loaded Mac a new pipe holds 512 bytes and select calls it writable when full, so that write blocked
+    # while git blocked writing its output and the push gate hung until its limit (2026-12-19, 17 added files).
+    with tempfile.TemporaryFile() as names:
+        names.write("".join(f"{rev}:{p}\n" for p in regular).encode("utf-8", "surrogateescape"))
+        names.seek(0)
+        result = subprocess.run(["git", "-C", str(repo), "cat-file", "--batch"], stdin=names, capture_output=True,
+                                check=False)
     if result.returncode != 0:
         raise RuntimeError(f"git cat-file --batch: {result.stderr.decode('utf-8', 'replace').strip()}")
     out, at, heads = result.stdout, 0, {}
