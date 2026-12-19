@@ -38,13 +38,17 @@ import type { SwitchPort } from "./harnessSwitch";
 import { OlderPageDelay } from "./conversation/olderPageDelay";
 import { answeredBy, promptAuthor, queuedAuthor, type Participant } from "./multiplayer/participants";
 import { TurnPreviews, previewFromEvents, turnPreviewParams } from "./direct/turnPreviews";
-import { isPersonSteerEvent } from "./direct/personSteer";
+import { isPersonPromptEvent, isPersonSteerEvent } from "./direct/personSteer";
 import {
+  advanceNewerPrompts,
+  boundNewerPrompts,
   dedupPromptHeadsByPromptId,
   mergeWithoutDuplicateSteers,
   omitPromptIds,
   omitPromptSeqs,
+  withLaterPromptPrefix,
   type InternalPromptHead,
+  type NewerPrompts,
 } from "./direct/promptHeadDedup";
 import type {
   AcpmuxActivity,
@@ -760,6 +764,10 @@ export const OLDER_REST_PAGE_BYTES = 256 * 1024;
 export const OLDER_REST_PAGE_RECORDS = 400;
 /// `loadPromptIndex` cap: with `includeReplies: false`, 2 MiB carries ~10,000 prompt heads in one RPC.
 const PROMPT_INDEX_BYTES = 2 * 1024 * 1024;
+/// The rail keeps a bounded named tail when a reader walks past an unbounded chat. The omitted
+/// prefix remains a logical count on `PromptHeads`, so geometry and jumps keep their place without
+/// retaining one head object (Leo, 2026-11-12: "infinitely long chats ... feels as if you had nothing").
+export const MAX_HELD_PROMPT_HEADS = 4_000;
 /// `readOlderAhead`: next top ask answers from memory.
 const OLDER_AHEAD_PAGES = 4;
 /// `loadThrough` parallel pages, one stretch each (`readWindow`): a far jump costs ~one round trip.
@@ -2149,7 +2157,11 @@ export class AcpmuxDirectClient {
   /// Newest records shed (`shedNewerHeld`) until `loadNewer` or `returnToLatest`. Held ends at `after`;
   /// `live` is newest seq heard. `fold`: fold state at held end (`FOLD_TURN_KEYS`; undefined between turns),
   /// for reads forward. `prompts`: changed prompts for the rail (`shownLaterPrompts`).
-  private newerLeft?: { after: number; live: number; fold?: Record<string, unknown>; prompts: InternalPromptHead[] };
+  private newerLeft?: NewerPrompts & {
+    after: number;
+    live: number;
+    fold?: Record<string, unknown>;
+  };
   /// `loadNewer`/`returnToLatest` in flight.
   private loadingNewer?: Promise<void>;
   /// Shed prompts, oldest first; the rail keeps ticks. Columns, not a head object a prompt: a grown chat's 50k shed
@@ -8691,7 +8703,12 @@ export class AcpmuxDirectClient {
       const base = omitSeqs.size > 0 ? omitPromptSeqs(this.shedPrompts, omitSeqs) : this.shedPrompts;
       const incomingSteers = new Set<string>();
       for (const head of incoming) if (head.steer && head.promptId) incomingSteers.add(head.promptId);
-      this.shedPrompts = mergeWithoutDuplicateSteers(base, incoming, incomingSteers, -Infinity, Infinity);
+      this.shedPrompts = PromptHeads.tail(
+        mergeWithoutDuplicateSteers(base, incoming, incomingSteers, -Infinity, Infinity),
+        MAX_HELD_PROMPT_HEADS,
+      );
+      for (const [promptId, seq] of this.shedSteerByPromptId)
+        if (PromptHeads.indexOfSeq(this.shedPrompts, seq) < 0) this.shedSteerByPromptId.delete(promptId);
       for (const head of incoming) {
         if (head.steer && head.promptId && PromptHeads.indexOfSeq(this.shedPrompts, head.seq) >= 0) {
           this.shedSteerByPromptId.set(head.promptId, head.seq);
@@ -8750,8 +8767,13 @@ export class AcpmuxDirectClient {
     if (left) {
       left.after = after;
       left.fold = undefined;
-      left.prompts = dedupPromptHeadsByPromptId([...prompts, ...left.prompts.filter((head) => head.seq > after)]);
-    } else this.newerLeft = { after, live: heard, prompts };
+      const retained = left.prompts.filter((head) => head.seq > after);
+      const next = dedupPromptHeadsByPromptId([...prompts, ...retained]);
+      Object.assign(left, boundNewerPrompts(next, MAX_HELD_PROMPT_HEADS, left));
+    } else {
+      const next = dedupPromptHeadsByPromptId(prompts);
+      this.newerLeft = { after, live: heard, ...boundNewerPrompts(next, MAX_HELD_PROMPT_HEADS) };
+    }
     this.emit("history");
   }
 
@@ -8798,20 +8820,34 @@ export class AcpmuxDirectClient {
           this.withdrawnSteerIds.add(pid);
           this.withdrawnSteerVersion += 1;
         }
+        const before = left.prompts.length;
         left.prompts = left.prompts.filter((head) => !(head.steer && head.promptId === pid));
+        if (left.prompts.length !== before)
+          left.promptTotal = Math.max(0, left.promptTotal - (before - left.prompts.length));
       }
-    } else if (startsTurn(event) || isPersonSteerEvent(event, { raw: true, context: this.incomingContext() })) {
+    } else if (event.dir === "mux" && event.kind === "user_message") {
+      const person = isPersonPromptEvent(event, { raw: true, context: this.incomingContext() });
+      if (!person && !startsTurn(event)) {
+        this.emitInFrame(event.kind, false);
+        return;
+      }
       const promptId = typeof event.msg?.promptId === "string" ? event.msg.promptId : undefined;
       const head: InternalPromptHead = {
         seq: event.seq,
         at: event.at,
         text: String(event.msg?.text ?? "").slice(0, 240),
+        ...(person ? {} : { others: true as const }),
         ...(promptId ? { promptId } : {}),
         ...(event.msg?.steer === true ? { steer: true as const } : {}),
       };
       if (promptId && left.prompts.some((prior) => prior.promptId === promptId))
         left.prompts = [...left.prompts.filter((prior) => prior.promptId !== promptId), head];
-      else left.prompts.push(head);
+      else {
+        left.prompts.push(head);
+        left.promptTotal += 1;
+      }
+      if (left.prompts.length > MAX_HELD_PROMPT_HEADS)
+        Object.assign(left, boundNewerPrompts(left.prompts, MAX_HELD_PROMPT_HEADS, left));
     }
     this.emitInFrame(event.kind, false);
   }
@@ -8886,10 +8922,14 @@ export class AcpmuxDirectClient {
       if (sessionId && heard > this.lastSeq)
         this.readMissedAfterLag(sessionId, this.selectionGeneration, this.lastSeq, 0);
     } else {
+      // `left.prompts` is a bounded tail, so filtering it after this page lands cannot tell us how
+      // many omitted heads the page consumed. Count the page's unique prompt rows before moving the
+      // cursor; keep that logical count for the later rail's count-only prefix.
+      const loaded = dedupPromptHeadsByPromptId(this.promptsHeldIn(left.after + 1, Infinity));
       left.fold = this.foldFields(FOLD_TURN_KEYS);
       left.after = this.lastSeq;
       Object.assign(this, live, kept);
-      left.prompts = left.prompts.filter((head) => head.seq > left.after);
+      advanceNewerPrompts(left, left.after, loaded);
     }
     this.shedWindowTop();
     this.emit("history");
@@ -9029,7 +9069,7 @@ export class AcpmuxDirectClient {
     // The window's prompts stay on the rail as earlier ones.
     this.shedHeld(this.promptsHeldIn(-Infinity, Infinity));
     const whole = result?.hasMore !== true;
-    left.prompts = left.prompts.filter((head) => head.seq > page.at(-1)!.seq);
+    const previousAfter = left.after;
     if (whole) this.newerLeft = undefined;
     else {
       left.after = page.at(-1)!.seq;
@@ -9044,6 +9084,10 @@ export class AcpmuxDirectClient {
     this.clearIndexedHistory();
     this.windowReplaced = true;
     this.rebuildKeepingLiveState();
+    if (!whole) {
+      const loaded = dedupPromptHeadsByPromptId(this.promptsHeldIn(previousAfter + 1, Infinity));
+      advanceNewerPrompts(left, left.after, loaded);
+    }
     this.emit("history");
     if (whole && left.live > this.lastSeq) this.readMissedAfterLag(sessionId, generation, this.lastSeq, 0);
     return true;
@@ -9146,7 +9190,11 @@ export class AcpmuxDirectClient {
         (head) => head.seq > after,
       ),
     );
-    this.newerLeft = { after, live: heard, prompts };
+    this.newerLeft = {
+      after,
+      live: heard,
+      ...boundNewerPrompts(prompts, MAX_HELD_PROMPT_HEADS, this.newerLeft),
+    };
     this.shedPrompts = PromptHeads.EMPTY;
     this.shedSteerByPromptId.clear();
     this.shedPromptsVersion += 1;
@@ -9188,7 +9236,7 @@ export class AcpmuxDirectClient {
       kept.left === left &&
       kept.after === left.after &&
       kept.prompts === left.prompts &&
-      kept.count === left.prompts.length &&
+      kept.count === left.promptTotal &&
       kept.index === index &&
       kept.held === heldVersion &&
       kept.withdrawn === withdrawnVersion
@@ -9211,16 +9259,21 @@ export class AcpmuxDirectClient {
     for (const head of left.prompts) if (head.steer && head.promptId) extraSteers.add(head.promptId);
     let list = mergeWithoutDuplicateSteers(base, left.prompts, extraSteers, from, Infinity);
     const heldSteers = this.rows.heldSteerPromptIds();
+    let retained = left.prompts;
     if (heldSteers.size > 0 || this.withdrawnSteerIds.size > 0) {
       const omitIds = new Set<string>(this.withdrawnSteerIds);
       for (const pid of heldSteers.keys()) omitIds.add(pid);
       list = omitPromptIds(list, omitIds);
+      retained = retained.filter((head) => !head.promptId || !omitIds.has(head.promptId));
     }
+    // When no prompt index is available, the retained newer tail still stands for every prompt
+    // left above the window. Keep that omitted prefix as count-only rail geometry.
+    list = withLaterPromptPrefix(list, left, retained);
     this.laterShown = {
       left,
       after: left.after,
       prompts: left.prompts,
-      count: left.prompts.length,
+      count: left.promptTotal,
       index,
       held: heldVersion,
       withdrawn: withdrawnVersion,
@@ -12888,7 +12941,7 @@ export class AcpmuxDirectClient {
       : this.seqHistoryLeft() || this.nativeBefore() !== undefined;
     const earlierPrompts = this.shownEarlierPrompts();
     const promptCount = this.promptCountAwaited();
-    const noOlderTurns = this.hasNoOlderTurns(canLoadOlder, shownRows, earlierPrompts.length);
+    const noOlderTurns = this.hasNoOlderTurns(canLoadOlder, shownRows, PromptHeads.total(earlierPrompts));
     this.listener({
       type: "snapshot",
       protocolVersion: 1,
@@ -13004,8 +13057,8 @@ export class AcpmuxDirectClient {
       commands: this.commands,
       canLoadOlder,
       ...(noOlderTurns ? { noOlderTurns: true } : {}),
+      ...(PromptHeads.total(earlierPrompts) > 0 ? { earlierPrompts } : {}),
       ...(this.pagesByTurnWindow() ? { turnWindowHistory: true } : {}),
-      ...(earlierPrompts.length ? { earlierPrompts } : {}),
       ...(promptCount !== undefined ? { promptCount } : {}),
       historyFrom: this.firstSeq,
       heldFromAt: this.events[0]?.at,
