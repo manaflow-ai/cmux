@@ -22,9 +22,9 @@ import { copyTextResult } from "./clipboard";
 import {
   customizeRunState,
   dispatchCustomizeRun,
+  executeCustomizeRun,
   hasCustomizeRunner,
   idleRun,
-  runCustomize,
   runReducer,
   sameCustomizeRun,
   subscribeCustomizeRun,
@@ -261,10 +261,7 @@ export const NextStepCard = memo(function NextStepCard({
   };
   const customize = (action: CustomizeRun) => {
     if (run.phase === "running") return;
-    dispatchRun({ type: "start", run: action });
-    void runCustomize(action).then((result) =>
-      dispatchRun({ type: "done", run: action, ok: result.ok, output: result.output }),
-    );
+    void executeCustomizeRun(action, dispatchRun);
   };
   // After a try-on the card offers Keep and Revert, and Go first when a PR was tried (it marks the
   // PR merge-ready at the head seen); keep those rows visible while Keep/Revert/Go is running.
@@ -334,30 +331,25 @@ export const NextStepCard = memo(function NextStepCard({
           aria-busy={run.phase === "running" || undefined}
         >
           {run.phase === "running" && <WaitSpinner size={12} loading />}
-          {run.phase === "running" ? (
-            t(
-              run.running?.customize === "keep"
-                ? "liveCustomize.keeping"
-                : run.running?.customize === "revert"
-                  ? "liveCustomize.reverting"
-                  : run.running?.customize === "go"
-                    ? "liveCustomize.going"
-                    : "liveCustomize.running",
-            )
-          ) : run.failed ? (
-            <>
-              {t("liveCustomize.failed")}
-              {run.output && <span> {run.output}</span>}
-            </>
-          ) : (
-            t(
-              run.phase === "kept"
-                ? "liveCustomize.kept"
-                : run.phase === "went"
-                  ? "liveCustomize.went"
-                  : "liveCustomize.reverted",
-            )
-          )}
+          {run.phase === "running"
+            ? t(
+                run.running?.customize === "keep"
+                  ? "liveCustomize.keeping"
+                  : run.running?.customize === "revert"
+                    ? "liveCustomize.reverting"
+                    : run.running?.customize === "go"
+                      ? "liveCustomize.going"
+                      : "liveCustomize.running",
+              )
+            : run.failed
+              ? t(run.failure ?? "liveCustomize.failed")
+              : t(
+                  run.phase === "kept"
+                    ? "liveCustomize.kept"
+                    : run.phase === "went"
+                      ? "liveCustomize.went"
+                      : "liveCustomize.reverted",
+                )}
         </output>
       )}
       {shared && (

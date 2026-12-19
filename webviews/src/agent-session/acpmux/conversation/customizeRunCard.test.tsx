@@ -126,13 +126,17 @@ test("NextStepCard shows spinner + active button while trying, surfaces errors, 
     expect(buttonsIn(card)[1]!.hasAttribute("data-running")).toBe(false);
   }
 
-  // First attempt fails: error output is surfaced and buttons re-enable.
+  // First attempt fails: safe product message is shown (no raw URL/CLI details) and buttons re-enable.
   await act(async () => {
-    pending.resolve({ ok: false, output: "pr:86737 has no published layer yet" });
+    pending.resolve({
+      ok: false,
+      output: "https://internal.example/manifest.json: pr:86737 has no published layer yet",
+    });
     await pending.promise;
   });
-  expect(cards()[0]!.querySelector("output")?.textContent).toContain("That did not work. Nothing was changed.");
-  expect(cards()[0]!.querySelector("output")?.textContent).toContain("pr:86737 has no published layer yet");
+  const failText = cards()[0]!.querySelector("output")?.textContent ?? "";
+  expect(failText).toContain("This preview is not ready yet.");
+  expect(failText).not.toContain("manifest.json");
   expect(buttonsIn(cards()[0]!)[0]!.disabled).toBe(false);
 
   // Retry succeeds: transitions to Go / Keep / Revert / Share.

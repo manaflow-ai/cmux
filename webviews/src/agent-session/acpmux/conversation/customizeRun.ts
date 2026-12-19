@@ -4,6 +4,8 @@
 // line: it sends the typed request, and the daemon checks it again. Leo, 2026-11-24: "A
 // thing at turn end of a way to try on the customization. Boom. And a way to save it or share it."
 
+import { holdWebSwap } from "../../../pages/shared/webSwap";
+
 export type CustomizeRun =
   | { customize: "try"; target: string; minutes?: number }
   | { customize: "keep" }
@@ -43,15 +45,41 @@ export function sameCustomizeRun(a: CustomizeRun | undefined, b: CustomizeRun | 
   return true;
 }
 
-/// One concise line from a failed customize command's output (capped so long stderr never blows up the card).
-export function compactCustomizeOutput(output: string | undefined): string | undefined {
-  if (!output) return undefined;
-  const line = output
-    .split(/\r?\n/)
-    .map((part) => part.trim())
-    .find((part) => part.length > 0);
-  if (!line) return undefined;
-  return line.length > 240 ? `${line.slice(0, 239)}…` : line;
+/// Safe, localized product error keys mapped from daemon/CLI failures so internal URLs,
+/// manifest names, and raw transport errors are never exposed in user-facing UI.
+export type CustomizeFailureKey =
+  | "liveCustomize.failed"
+  | "liveCustomize.failedUnpublished"
+  | "liveCustomize.failedTimeout"
+  | "liveCustomize.failedDisconnected"
+  | "liveCustomize.failedNeedsBuild";
+
+export function customizeFailureKey(output: string | undefined): CustomizeFailureKey {
+  const text = output?.toLowerCase() ?? "";
+  if (!text) return "liveCustomize.failed";
+  if (text.includes("no published layer") || text.includes("not published")) {
+    return "liveCustomize.failedUnpublished";
+  }
+  if (text.includes("took too long") || text.includes("timed out") || text.includes("timeout")) {
+    return "liveCustomize.failedTimeout";
+  }
+  if (
+    text.includes("not connected") ||
+    text.includes("not open") ||
+    text.includes("did not start") ||
+    text.includes("could not start") ||
+    text.includes("no daemon")
+  ) {
+    return "liveCustomize.failedDisconnected";
+  }
+  if (
+    text.includes("needs a build") ||
+    text.includes("nothing a running cmux can take") ||
+    text.includes("refused: abi")
+  ) {
+    return "liveCustomize.failedNeedsBuild";
+  }
+  return "liveCustomize.failed";
 }
 
 /// Where a card's customize buttons stand. After a try-on succeeds the card offers Keep and
@@ -61,8 +89,8 @@ export type RunState = {
   phase: RunPhase;
   /** the phase to return to when the run fails */ back: RunPhase;
   failed: boolean;
+  /** safe localized error key when `failed` is true */ failure?: CustomizeFailureKey;
   /** the action currently in flight while `phase === "running"` */ running?: CustomizeRun;
-  /** concise failure text from the daemon/CLI when `failed` is true */ output?: string;
   /** the PR the last try-on put on (`pr:N`), which Go marks merge-ready */ pr?: string;
   /** what the last successful try-on put on, for Share */ target?: string;
 };
@@ -89,8 +117,13 @@ export function runReducer(state: RunState, event: RunEvent): RunState {
     ...(state.pr === undefined ? {} : { pr: state.pr }),
   };
   if (!event.ok) {
-    const output = compactCustomizeOutput(event.output);
-    return { phase: state.back, back: state.back, failed: true, ...(output ? { output } : {}), ...kept };
+    return {
+      phase: state.back,
+      back: state.back,
+      failed: true,
+      failure: customizeFailureKey(event.output),
+      ...kept,
+    };
   }
   const { run } = event;
   if (run.customize === "try") {
@@ -207,6 +240,24 @@ export function resetCustomizeRunsForTest(): void {
     globalThis.localStorage?.removeItem(RUNS_STORAGE_KEY);
   } catch {
     // No localStorage in this test environment.
+  }
+}
+
+/// Runs `action` while holding `webSwap` reloads until the result is dispatched and persisted,
+/// preventing `WebBundleGracefulReload` from reloading the webview mid-flight after `web-dev.json`
+/// changes and losing the settled `tried`/`reverted` state.
+export async function executeCustomizeRun(
+  action: CustomizeRun,
+  dispatch: (event: RunEvent) => void,
+): Promise<RunResult> {
+  const release = holdWebSwap(() => "customize.running");
+  dispatch({ type: "start", run: action });
+  try {
+    const result = await runCustomize(action);
+    dispatch({ type: "done", run: action, ok: result.ok, output: result.output });
+    return result;
+  } finally {
+    release();
   }
 }
 

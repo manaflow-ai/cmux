@@ -1,9 +1,11 @@
 // l10n-allow-file: test fixture prompts, not shipped UI.
 import { afterEach, expect, test } from "bun:test";
+import { webSwapHold } from "../../../pages/shared/webSwap";
 import {
-  compactCustomizeOutput,
+  customizeFailureKey,
   customizeRunState,
   dispatchCustomizeRun,
+  executeCustomizeRun,
   hasCustomizeRunner,
   idleRun,
   readRun,
@@ -139,7 +141,7 @@ test("Share asks the daemon: a profile's setup repo, a folder's branch, else the
   expect(readRun({ customize: "share", target: "pr:1" })).toBeUndefined();
 });
 
-test("runReducer tracks the active action and surfaces concise failure output", () => {
+test("runReducer tracks the active action and maps failures to safe product keys", () => {
   const tryRun = { customize: "try", target: "pr:86737", minutes: 15 } as const;
   let s = runReducer(idleRun, { type: "start", run: tryRun });
   expect(s.phase).toBe("running");
@@ -151,20 +153,53 @@ test("runReducer tracks the active action and surfaces concise failure output", 
     type: "done",
     run: tryRun,
     ok: false,
-    output: "\n  cmux: pr:86737 has no published layer yet  \nsecond line",
+    output: "https://internal.example/manifest.json: pr:86737 has no published layer yet",
   });
   expect(s).toMatchObject({
     phase: "idle",
     failed: true,
-    output: "cmux: pr:86737 has no published layer yet",
+    failure: "liveCustomize.failedUnpublished",
   });
   expect(s.running).toBeUndefined();
 
-  // Starting again clears the old error output.
+  // Raw internal URLs / unknown HTTP errors fall back to the generic safe message.
+  expect(customizeFailureKey("https://cdn.example/web-bundles.tar.gz: HTTP 500")).toBe("liveCustomize.failed");
+  expect(customizeFailureKey("customize took too long")).toBe("liveCustomize.failedTimeout");
+  expect(customizeFailureKey("not connected")).toBe("liveCustomize.failedDisconnected");
+  expect(customizeFailureKey("pr-86737 has nothing a running cmux can take")).toBe("liveCustomize.failedNeedsBuild");
+
+  // Starting again clears the old failure state.
   s = runReducer(s, { type: "start", run: tryRun });
-  expect(s.output).toBeUndefined();
+  expect(s.failure).toBeUndefined();
   expect(s.failed).toBe(false);
-  expect(compactCustomizeOutput("a".repeat(300))).toHaveLength(240);
+});
+
+test("executeCustomizeRun holds webSwap reloads until the result is dispatched", async () => {
+  let resolve!: (result: { ok: boolean; output: string }) => void;
+  setCustomizeRunner({
+    available: () => true,
+    run: () =>
+      new Promise((res) => {
+        resolve = res;
+      }),
+  });
+  const events: string[] = [];
+  const doc = {
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    activeElement: null,
+    defaultView: null,
+  } as unknown as Document;
+
+  const running = executeCustomizeRun({ customize: "try", target: "pr:86737", minutes: 15 }, (event) => {
+    events.push(`${event.type}:${webSwapHold(doc) ?? "open"}`);
+  });
+  expect(webSwapHold(doc)).toBe("customize.running");
+  resolve({ ok: true, output: "" });
+  await running;
+  expect(webSwapHold(doc)).toBeNull();
+  // Both start and done ran while the swap hold was active, so state is persisted before reload.
+  expect(events).toEqual(["start:customize.running", "done:customize.running"]);
 });
 
 test("runCustomize preserves thrown error messages", async () => {
@@ -228,7 +263,7 @@ test("keyed customize store shares live state and persists only settled phases a
     // A failed revert does not overwrite the persisted tried state with failed/running.
     dispatchCustomizeRun(key, { type: "start", run: { customize: "revert" } });
     dispatchCustomizeRun(key, { type: "done", run: { customize: "revert" }, ok: false, output: "busy" });
-    expect(customizeRunState(key)).toMatchObject({ phase: "tried", failed: true, output: "busy" });
+    expect(customizeRunState(key)).toMatchObject({ phase: "tried", failed: true, failure: "liveCustomize.failed" });
 
     // Successful revert persists reverted across reload.
     dispatchCustomizeRun(key, { type: "start", run: { customize: "revert" } });

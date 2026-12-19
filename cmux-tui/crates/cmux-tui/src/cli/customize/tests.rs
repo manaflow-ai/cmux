@@ -550,7 +550,7 @@ fn keep_and_revert_settle_a_code_try_on() {
         head: "a".repeat(40),
         base: "b".repeat(40),
         web,
-        abi: 1,
+        abi: Some(1),
         needs_build: vec![],
         note: String::new(),
     };
