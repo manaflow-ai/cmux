@@ -16,6 +16,8 @@ private let theme = CmuxMobileTheme.standard
 /// the uplink and Sentry follow it at once and setup never asks again. Leaving another way (Back) stores nothing.
 struct DiagnosticsStep: View {
     let next: () -> Void
+    /// False only for Settings > Developer's preview, which shows the page and stores nothing.
+    var storesChoice = true
     @State private var shares = false
     /// Set by the first Continue, so a second tap mid-push stores nothing else.
     @State private var answered = false
@@ -39,7 +41,7 @@ struct DiagnosticsStep: View {
             PrimaryCapsule("Continue") {
                 guard !answered else { return }
                 answered = true
-                TelemetryPreference.setUserChoice(shares)
+                if storesChoice { TelemetryPreference.setUserChoice(shares) }
                 next()
             }
             .allowsHitTesting(!answered)
@@ -72,6 +74,18 @@ struct DiagnosticsStep: View {
         .background((colorScheme == .dark ? theme.colors.surface : theme.colors.bgGrouped).color,
                     in: .rect(cornerRadius: theme.metrics.groupRadius, style: .continuous))
         .accessibilityIdentifier("setup.diagnostics.toggle")
+    }
+}
+
+/// Settings > Developer > Diagnostics Page…: the real page for a build or account setup never offers it to (a dev
+/// build, a cmux team account), so it can be seen on a phone. It stores nothing: Continue only closes it.
+public struct DiagnosticsOnboardingPreview: View {
+    let done: () -> Void
+
+    public init(done: @escaping () -> Void) { self.done = done }
+
+    public var body: some View {
+        DiagnosticsStep(next: done, storesChoice: false)
     }
 }
 
