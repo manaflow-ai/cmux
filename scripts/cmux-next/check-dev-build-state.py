@@ -44,8 +44,9 @@ RULES: tuple[tuple[str, str, re.Pattern[str]], ...] = (
 )
 
 
+_CONFIG_CMUX_B = b".config" + b"/cmux"
 _SWIFT_NEEDLES_B = (
-    b".config/cmux",
+    _CONFIG_CMUX_B,
     b"urls(for:",
     b"UserDefaults(suiteName:",
     b"kSecAttrService as String:",
@@ -91,7 +92,7 @@ def matches(root: Path, rel: str) -> list[tuple[int, str, str]]:
             return found
         rules = _SWIFT_RULES
     else:
-        if b".config/cmux" not in raw_b:
+        if _CONFIG_CMUX_B not in raw_b:
             return found
         rules = _RUST_RULES
     text = raw_b.decode("utf-8", errors="replace")
