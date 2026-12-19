@@ -46,8 +46,8 @@ async fn a_rate_limit_event_names_each_window_in_percent() {
         vec![json!({"windows": [
             {"id": "session", "usedPercent": 7.0, "resetsAt": 1_789_000_000},
             {"id": "weekly", "usedPercent": 40.0, "resetsAt": 1_790_500_000},
-            {"id": "weekly_opus", "usedPercent": 81.5, "resetsAt": 1_790_000_000},
             {"id": "weekly_fable", "usedPercent": 12.3, "resetsAt": 1_790_600_000},
+            {"id": "weekly_opus", "usedPercent": 81.5, "resetsAt": 1_790_000_000},
         ]})]
     );
 }
