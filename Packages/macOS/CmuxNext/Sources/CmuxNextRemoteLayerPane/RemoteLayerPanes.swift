@@ -32,6 +32,7 @@ public final class RemoteLayerPanes {
     public let prompt = RemoteLayerApprovalPrompt()
     /// cmux's own code (this app, a DEV build's sample), by its signature: part of cmux and never added.
     nonisolated let ownCode: RemoteLayerOwnCode
+    nonisolated let sourcePolicy: RemoteLayerHelperSourcePolicy
     /// This cmux as another cmux's helper, when started so (``RemoteLayerEmbeddedApp``): only this app's code may show
     /// it (``ownCode``).
     public let embedded: RemoteLayerEmbeddedApp
@@ -39,9 +40,11 @@ public final class RemoteLayerPanes {
     /// the strip compares icons by identity).
     private(set) var icons: [String: (app: String, image: TabImage)] = [:]
 
-    public init(approvals: RemoteLayerHelperApprovals = RemoteLayerHelperApprovals(storage: .memory()), ownCode: RemoteLayerOwnCode = .none) {
+    public init(approvals: RemoteLayerHelperApprovals = RemoteLayerHelperApprovals(storage: .memory()), ownCode: RemoteLayerOwnCode = .none,
+                sourcePolicy: RemoteLayerHelperSourcePolicy = .init()) {
         self.approvals = approvals
         self.ownCode = ownCode
+        self.sourcePolicy = sourcePolicy
         embedded = RemoteLayerEmbeddedApp(ownCode: ownCode)
     }
 
@@ -114,7 +117,8 @@ public final class RemoteLayerPanes {
         if let session = sessions[key] { return session }
         let start = pending.removeValue(forKey: key)
         let session = RemoteLayerPaneSession(source: start?.source, restored: start?.restored ?? false,
-                                             launcher: RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode),
+                                             launcher: RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode,
+                                                                                 sourcePolicy: sourcePolicy),
                                              once: start?.once)
         session.onTitle = { [weak self] _ in self?.onTabChange?(key) }
         session.onApp = { [weak self] app in self?.readIcon(key, app: app) }

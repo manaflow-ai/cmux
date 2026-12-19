@@ -42,6 +42,7 @@ public struct RemoteLayerControlMethods {
             .async("remoteLayer.helpers.add") { call in
                 guard let path = call.params["path"]?.stringValue else { return try answer(["error": "pass path", "code": "invalid_params"]) }
                 let check = await panes.check(path: path)
+                if let refusal = check.sourceRefusal { return try answer(refusal.merging(["added": false]) { $1 }) }
                 guard let signer = check.signer else { return try answer(["error": check.problem ?? "not signed", "added": false]) }
                 if check.isAdded { return try answer(["added": true, "already": true]) }
                 let said = await panes.ask(signer, changed: check.changed, requester: requester(await caller(call)))
@@ -169,6 +170,8 @@ public struct RemoteLayerControlMethods {
         case .launch(let path, _): await panes.check(path: path)
         case .attach(let socket): await panes.check(socket: socket)
         }
+        // Open a pane for the refusal. The launcher enforces the policy again before any code can run.
+        if check.sourceRefusal != nil { return Admission() }
         if let signer = check.signer, check.asksEachStart {
             let answer = await panes.askOnce(signer, requester: requester(asker), access: check.grantedAccess)
             return answer == .added ? Admission(once: signer) : Admission(refusal: refusal(answer, path: signer.path, once: true))

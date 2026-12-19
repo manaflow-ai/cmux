@@ -324,7 +324,7 @@ can move without telling the pane), so anything the helper opens on input lands 
 | Not responding | Input went unacknowledged for 3 seconds after `ready`. | The last picture, dimmed, and "Force Quit". |
 | Crashed | The helper ended any way but a clean exit, cmux ended it, or it couldn't start. | The reason, and "Reopen". |
 | Quit | The helper exited with status 0, or an attached helper closed its socket. | "Reopen". |
-| Blocked | cmux does not show this code (`remoteLayer.state`'s `phase` is `blocked: not_added`, `not_sealed` or `not_signed`; see [Which helpers cmux shows](#which-helpers-cmux-shows)). | "Add..." for code the person has not added, "Show Once..." for an added helper whose code is not sealed (both ask on cmux's approval card), "Choose Helper..." for unsigned code. |
+| Blocked | cmux does not show this code (`remoteLayer.state`'s `phase` is `blocked: not_added`, `not_sealed`, `not_signed` or `not_allowed_source`; see [Which helpers cmux shows](#which-helpers-cmux-shows)). | "Add..." for code the person has not added, "Show Once..." for an added helper whose code is not sealed (both ask on cmux's approval card), "Choose Helper..." for unsigned code, or a trust-settings explanation when the source policy rejects it. |
 
 "Crashed" covers: a signal or nonzero exit status, a launch failure (for example, the path isn't executable or no
 helper is listening at the socket), a version mismatch, a protocol error, a helper that stopped reading, a fatal
@@ -373,6 +373,10 @@ any of them add itself.
 - **Unsigned code and scripts are never shown.** A script's process is its interpreter, whose signature says nothing
   about the script. `codesign --sign - --options runtime PATH` signs a helper on this Mac (sealed, as above);
   `remoteLayer.helpers.check` says what cmux would do with a file.
+- **The helper source policy can require distribution signing.** `helpers.allowedSources` defaults to `any`, which
+  keeps the approval and Preview flow for unsealed code. `developerID` permits only sealed helpers whose leaf
+  certificate is a Developer ID Application certificate. The forced managed policy key `HelpersAllowedSources` can
+  set either value. A helper rejected by this rule is blocked in its pane, and Show Once cannot bypass it.
 - **cmux's approval card** asks the person. It comes in at the top right of the cmux window, under the title bar,
   belongs to that window (never over other apps) and never takes the keyboard. It names the helper with its icon, who
   signed it, who asked (by the kernel's pid of the program on the control socket, past cmux's CLI, shells and terminal
