@@ -95,6 +95,7 @@ pub mod antigravity_home;
 pub(crate) mod antigravity_keychain;
 mod cursor_keychain;
 mod device_flow;
+use acpmux_flows::offer_wait::{Next, NoOffer, OfferWait, no_offer};
 pub(crate) use device_flow::pending;
 use device_flow::{device_stop_error, output_text};
 pub mod github;
@@ -1378,21 +1379,24 @@ pub async fn start_in_flow(
     {
         tokio::spawn(pump(pipe, output.clone(), notify.clone(), ended.clone()));
     }
-    let deadline = Instant::now() + URL_WAIT;
+    // Whether the page is here, how long to wait for it and what a start without one answers: a
+    // pure machine (`acpmux-flows` `offer_wait`, played on a virtual clock in its `tests/login.rs`).
+    let started = Instant::now();
+    let wait = OfferWait::new(URL_WAIT);
     let offer = loop {
         let text = {
             let buf = output.lock().unwrap_or_else(|e| e.into_inner());
             String::from_utf8_lossy(&buf).into_owned()
         };
         let found = if browser { parse::browser_offer(&text) } else { hot::offer(agent, &text) };
-        if let Some(offer) = found {
-            break Some(offer);
-        }
-        if ended.load(Ordering::SeqCst) >= 2 {
-            break None;
-        }
-        if tokio::time::timeout_at(deadline, notify.notified()).await.is_err() {
-            break None;
+        match wait.next(started.elapsed(), found, ended.load(Ordering::SeqCst) >= 2) {
+            Next::Offer(offer) => break Some(offer),
+            Next::GiveUp => break None,
+            Next::Wait(_) => {
+                if tokio::time::timeout_at(started + wait.limit, notify.notified()).await.is_err() {
+                    break None;
+                }
+            }
         }
     };
     let Some(offer) = offer else {
@@ -1407,16 +1411,16 @@ pub async fn start_in_flow(
         let stop = device_flow::device_stop(agent, &text);
         kill_group(group);
         let _ = child.kill().await;
-        if update_claude {
-            return Err(LoginError::new(reason::UPDATE_CLAUDE, "update Claude Code to sign in"));
-        }
-        if let Some(stop) = stop {
-            return Err(device_stop_error(agent, stop));
-        }
-        return Err(LoginError::new(
-            reason::NO_URL,
-            format!("{} did not show a sign-in link", agent.name()),
-        ));
+        return Err(match no_offer(update_claude, stop) {
+            NoOffer::UpdateClaude => {
+                LoginError::new(reason::UPDATE_CLAUDE, "update Claude Code to sign in")
+            }
+            NoOffer::Stopped(stop) => device_stop_error(agent, stop),
+            NoOffer::NoLink => LoginError::new(
+                reason::NO_URL,
+                format!("{} did not show a sign-in link", agent.name()),
+            ),
+        });
     };
     // Claude asks its BROWSER to open the automatic link right after it
     // printed the other one.
