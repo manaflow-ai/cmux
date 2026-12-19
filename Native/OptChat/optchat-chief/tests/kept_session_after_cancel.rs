@@ -43,9 +43,13 @@ fn texts(blocks: &[Value]) -> Vec<String> {
 }
 
 fn harness(script: Script) -> Harness {
+    harness_with_reuse(script, true)
+}
+
+fn harness_with_reuse(script: Script, keep_turn_session: bool) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let s = Settings {
-        keep_turn_session: true,
+        keep_turn_session,
         ..settings(dir.path())
     };
     let owner = Arc::new(Mutex::new(Owner {
@@ -2447,4 +2451,46 @@ fn an_unread_successor_reveals_the_first_report_and_an_open_permission() {
         vec![("s1".into(), "unseen".into(), Some("decline".into()))]
     );
     assert_eq!(a.ended, ["s1"]);
+}
+
+#[test]
+fn a_non_reusable_session_keeps_the_report_when_approval_precedes_its_bracket() {
+    use serde_json::json;
+    let base = default_script();
+    let mut h = harness_with_reuse(
+        Box::new(move |turn, blocks| {
+            let mut events = base(turn, blocks);
+            if turn == 0 {
+                events.extend([
+                json!({"dir":"mux","kind":"turn_result","msg":{"status":"completed"}}),
+                json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"late","request":{"options":[{"kind":"reject_once","optionId":"decline"}]}}}),
+            ]);
+            }
+            events
+        }),
+        false,
+    );
+    h.connect();
+    h.say("user_local", "follow a background task");
+    h.settle_posts();
+    assert!(h.brain.state().kept_turn.is_none());
+    assert!(
+        h.agents.inner.lock().unwrap().ended.is_empty(),
+        "the unobserved bracket was lost"
+    );
+    assert_eq!(
+        h.agents.inner.lock().unwrap().responses,
+        vec![("s1".into(), "late".into(), Some("decline".into()))]
+    );
+    h.agents.append_events("s1",vec![
+                json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"early","trigger":"task_notification"}}),
+        json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"late","outcome":{"outcome":"selected","optionId":"decline"}}}),
+        update("agent_message_chunk",json!({"content":{"type":"text","text":"Normal report."}})),
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"early","trigger":"task_notification","quiet":false,"reason":"result"}}),
+    ]);
+    report_ended(&mut h);
+    report_ended(&mut h);
+    h.settle_posts();
+    assert_eq!(posted(&h, "Normal report."), 1);
+    assert_eq!(h.agents.inner.lock().unwrap().responses.len(), 1);
 }

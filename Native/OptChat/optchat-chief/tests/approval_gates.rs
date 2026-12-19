@@ -1977,6 +1977,15 @@ fn four_missed_turn_asks_count_each_first_foreground_refusal_once() {
 
 #[test]
 fn one_missed_request_across_four_real_reconnects_cannot_stop_a_sibling() {
+    a_reconnected_permission(false);
+}
+
+#[test]
+fn one_reissued_request_across_four_real_reconnects_cannot_stop_a_sibling() {
+    a_reconnected_permission(true);
+}
+
+fn a_reconnected_permission(reissued: bool) {
     let mut h = shared(started());
     teammate_turn(&mut h, "@Chief clean up");
     let Input::Agents(notice) = permission("p1", "Bash", json!({"command":"make clean"})) else {
@@ -1990,8 +1999,13 @@ fn one_missed_request_across_four_real_reconnects_cannot_stop_a_sibling() {
         update("tool_call",json!({"toolCallId":"sibling","title":"Bash","status":"in_progress","rawInput":{"command":"make build"}})),
         json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"p1","request":request}})
     ]);
-    for _ in 0..4 {
+    for n in 0..4 {
         h.brain.step(Input::from(AgentEvent::Down));
+        if n > 0 && reissued {
+            // A new daemon assigns a fresh nonce and sequence, preserving
+            // the permission and agent request IDs of the same tool.
+            h.agents.append_events("s1",vec![json!({"dir":"mux","kind":"permission_reissued","msg":{"permissionId":"p1","agentRequestId":18,"decisionNonce":format!("nonce-{n}"),"request":request}})]);
+        }
         h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
         while let Ok(input) = h.rx.recv_timeout(Duration::from_millis(130)) {
             h.brain.step(input);

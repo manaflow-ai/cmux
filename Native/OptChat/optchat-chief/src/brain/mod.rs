@@ -1345,9 +1345,10 @@ pub struct Brain {
     /// Answer at most once per permission receipt on a connection,
     /// including when the live notification and the journal race.
     turn_asks: HashMap<(String, String), u64>,
-    /// Refusal delivery may need retry after a reconnect. Only a new
-    /// request, including a reissued ID at a new sequence, counts again.
-    counted_denials: HashSet<(String, String, u64)>,
+    /// The daemon reissues one agent request under the same permission
+    /// id with a new nonce and sequence. Retry delivery for each receipt,
+    /// count the underlying model request just once this turn.
+    counted_denials: HashSet<(String, String)>,
     connection_generation: u64,
     /// A confirmed idle session with a missing receipt gets an immediate
     /// adoption and a timed retry before it can wait for the next link.

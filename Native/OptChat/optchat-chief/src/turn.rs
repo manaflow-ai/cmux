@@ -1861,14 +1861,16 @@ pub fn run_with_drafts(
         && (!cancelled || resumable)
         && !forced_end
         && fold.ended().is_some();
-    // A known background bracket can outlive the foreground even
-    // without a move. If also orphaned, adoption folds the remaining
-    // foreground pages before the background reader starts.
-    // An unread successor to a settled prompt may contain the very
-    // first report or permission request. Deliver the foreground answer,
-    // and let the report reader decide when conditional close is safe.
-    let unread_tail = can_follow && fold.ended().is_some() && missing_page.get().is_some();
-    let ordinary_report = !moved_work && (fold.background_after().is_some() || unread_tail);
+    // A permission can precede the first report bracket, even on the
+    // final page. If that page is missing we cannot rule out either.
+    // Deliver the foreground answer, then let the reader catch up and
+    // conditionally close. An orphan first recovers its foreground.
+    let pending_tail = can_follow
+        && fold.ended().is_some()
+        // The idle watchdog can synthesize an end while a foreground
+        // question has no approver. Its explicit cancel owns that ask.
+        && (missing_page.get().is_some() || (!timed_out && fold.asks_after().is_some()));
+    let ordinary_report = !moved_work && (fold.background_after().is_some() || pending_tail);
     let drain_only = !interrupt.ends_session()
         && moved.is_none()
         && (moved_work || (ordinary_report && !(reusable && start.keep)));

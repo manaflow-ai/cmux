@@ -189,9 +189,7 @@ impl Brain {
     fn refuse_as(&mut self, pending: &Pending, why: DenyWhy, approver: &'static str) {
         self.refuse_by(pending, approver);
         let key = (pending.session_id.clone(), pending.permission_id.clone());
-        if let Some(&seq) = self.turn_asks.get(&key)
-            && !self.counted_denials.insert((key.0, key.1, seq))
-        {
+        if self.turn_asks.contains_key(&key) && !self.counted_denials.insert(key) {
             return;
         }
         self.count_denial(

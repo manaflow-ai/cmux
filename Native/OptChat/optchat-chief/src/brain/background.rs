@@ -435,7 +435,7 @@ impl Brain {
         let conversation = reports.conversation.clone();
         if !complete {
             reports.retry();
-        } else if !events.is_empty() {
+        } else if events.last().is_some_and(|e| e.seq > after) {
             reports.failures = 0;
         }
         self.finish_background(
@@ -590,6 +590,11 @@ impl Brain {
             self.state.kept_turn = Some(k.to_state());
         }
         let Some(mut current) = current else { return };
+        // A reply to an approval and the journaled decision are two
+        // different receipts. Wait for the latter before retirement.
+        if caught_up && started.is_none() && fold.asks_after().is_some() {
+            current.retry();
+        }
         let finished = started.is_none()
             && current.retry_at.is_none()
             && !current.again
