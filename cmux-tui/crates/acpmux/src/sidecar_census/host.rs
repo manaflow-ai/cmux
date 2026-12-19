@@ -46,8 +46,13 @@ pub(crate) async fn clear_for_interrupt(
         if let Some(leader) = tree::identity(pid) {
             servers = with_leader_configs(servers, &leader, path);
         }
-        let found = tree::under(pid)?;
-        Some(unaccounted(&found, pid, &servers, path, tree::identity, false).is_empty())
+        let clear = |found: &[tree::Under]| {
+            unaccounted(found, pid, &servers, path, tree::identity, false).is_empty()
+        };
+        #[cfg(target_os = "macos")]
+        return super::interrupt_tree::check(pid, clear);
+        #[cfg(not(target_os = "macos"))]
+        Some(clear(&tree::under(pid)?))
     });
     matches!(tokio::time::timeout(budget.min(CENSUS_BUDGET), read).await, Ok(Ok(Some(true))))
 }
