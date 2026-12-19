@@ -78,7 +78,7 @@ import Testing
         // The spaces dots never cover it.
         if !h.sidebar.profileBar.isHidden {
             #expect(!h.frame(of: h.sidebar.profileBar).intersects(frame) || h.sidebar.profileBar.leadingInset != nil,
-                    "dots \(h.frame(of: h.sidebar.profileBar)) over search \(frame)")
+                    "dots \(h.frame(of: h.sidebar.profileBar)) over Create \(frame)")
         }
     }
 
@@ -111,6 +111,23 @@ import Testing
         #expect(menu.items.first?.keyEquivalentModifierMask == .control)
         #expect(registry.effectiveShortcut(for: "commandPalette") != nil)
         #expect(registry.effectiveShortcut(for: "globalSearch") != nil)
+    }
+
+    @Test func firstSpaceIsOfferedOnlyInTheCreationMenuWhenTheSwitcherIsHidden() throws {
+        let registry = ActionRegistry(catalog: ActionCatalog.all, aliases: ActionCatalog.legacyAliases)
+        var runs = 0
+        registry.bind("space.new", handler: { runs += 1 })
+        SpacesMenuVisibility(switcherShown: { false }, spaceCount: { 1 }).install(in: registry)
+        let normal = try #require(registry.makeMenuItem(for: "space.new"))
+        let validator = try #require(normal.target as? any NSMenuItemValidation)
+        #expect(!validator.validateMenuItem(normal))
+        #expect(normal.isHidden)
+        let menu = registry.sidebarCreateMenu()
+        let create = try #require(menu.item(at: 2))
+        #expect(validator.validateMenuItem(create))
+        #expect(!create.isHidden)
+        menu.performActionForItem(at: 2)
+        #expect(runs == 1)
     }
 
     @Test func theSettingHidesTheButton() async {
