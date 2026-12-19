@@ -32,7 +32,7 @@ await requireBrowserLane("home-chat-navigation.browser.test.ts", async () => {
     await vite?.close();
   });
 
-  for (const width of [360, 720]) {
+  for (const width of [720, 1200]) {
     for (const colorScheme of ["light", "dark"] as const) {
       test(`${width}px ${colorScheme}: Home keeps history controls available`, async () => {
         const height = 180;
