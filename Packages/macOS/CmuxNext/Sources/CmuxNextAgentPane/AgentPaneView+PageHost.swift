@@ -94,14 +94,6 @@ extension AgentPaneView {
         if let page { page.focusPage() } else { window.makeFirstResponder(webView) }
     }
 
-    /// Asks a live painted page to flush its chat HTML snapshot if it changed since the last write
-    /// (`chatSnapshot/live.ts` `nowUnlessKept`), so a restart-to-update relaunch bridges from a 1:1
-    /// cached copy instead of a stale one.
-    public func requestChatSnapshotWrite() {
-        guard model.hasPainted else { return }
-        _ = pageEvents?.publish(.chatSnapshotWrite)
-    }
-
     /// Whether the app froze this hidden page (hibernation): it runs no script until work for it thaws
     /// it, and ``callPageScript(_:arguments:timeout:)`` thaws it first (``AgentPaneTransport/beforePageWork``
     /// is set only while the page is frozen).

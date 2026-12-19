@@ -122,13 +122,13 @@ public struct LaunchShellPaths {
 
     /// The decoded image, if the decode finished: never blocks the main thread.
     func image() -> CGImage? { decoded.state.withLock { $0.image } }
-}
 
-/// The image and completion state the decode queue hands to the main thread.
-private final class DecodedImage: Sendable {
-    struct State: Sendable {
-        var image: CGImage?
-        var pending = false
+    /// The image and completion state the decode queue hands to the main thread.
+    private final class DecodedImage: Sendable {
+        struct State: Sendable {
+            var image: CGImage?
+            var pending = false
+        }
+        let state = Mutex(State())
     }
-    let state = Mutex(State())
 }

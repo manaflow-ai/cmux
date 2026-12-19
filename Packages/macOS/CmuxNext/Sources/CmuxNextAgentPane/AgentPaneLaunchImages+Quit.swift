@@ -8,7 +8,9 @@ extension AgentPaneLaunchImages {
     public static func captureShownForQuit(_ entries: [(slot: String, view: AgentPaneView)],
                                            requestSnapshots: Bool = false) async -> [String: NSImage?] {
         if requestSnapshots {
-            for entry in entries { entry.view.requestChatSnapshotWrite() }
+            for entry in entries where entry.view.model.hasPainted {
+                _ = entry.view.pageEvents?.publish(.chatSnapshotWrite)
+            }
         }
         var images: [String: NSImage?] = [:]
         var toCapture: [(slot: String, view: AgentPaneView)] = []
