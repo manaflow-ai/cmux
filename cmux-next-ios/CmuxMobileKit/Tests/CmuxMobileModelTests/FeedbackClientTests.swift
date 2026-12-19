@@ -44,6 +44,36 @@ import Testing
         #expect(body.contains("Content-Type: video/quicktime"))
     }
 
+    @Test func sanitizesMultipartHeadersAndMetadataValues() throws {
+        let unsafe = FeedbackAttachment(
+            data: Data([1, 2, 3]),
+            fileName: "screen\"\r\nX-Evil: yes\\.jpg",
+            mimeType: "image/jpeg"
+        )
+        var unsafeMetadata = metadata
+        unsafeMetadata.connectionState = "connected\r\nX-Evil: yes"
+        let request = try FeedbackClient().makeRequest(
+            email: "you@example.com",
+            message: "See this",
+            metadata: unsafeMetadata,
+            attachments: [unsafe]
+        )
+        let body = try #require(request.httpBody).lossyText
+        #expect(!body.contains("\r\nX-Evil:"))
+        #expect(!body.contains("filename=\"screen\""))
+        #expect(body.contains("filename=\"screenX-Evil: yes.jpg\""))
+        #expect(body.contains("name=\"connectionState\"\r\n\r\nconnected X-Evil: yes"))
+    }
+
+    @Test func exposesTheSameAttachmentValidationUsedByTheComposer() throws {
+        let valid = FeedbackAttachment(data: Data([1]), fileName: "screen.png", mimeType: "image/png")
+        try FeedbackClient.validate([valid])
+        let invalid = FeedbackAttachment(data: Data([1]), fileName: "notes.txt", mimeType: "text/plain")
+        #expect(throws: FeedbackSubmissionError.unsupportedAttachmentType) {
+            try FeedbackClient.validate([invalid])
+        }
+    }
+
     @Test func rejectsOversizedAndUnsupportedAttachments() throws {
         let oversized = FeedbackAttachment(data: Data(repeating: 1, count: FeedbackClient.maxAttachmentBytes + 1),
                                            fileName: "large.jpg", mimeType: "image/jpeg")

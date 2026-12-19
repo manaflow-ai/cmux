@@ -841,16 +841,342 @@
         "ja": {"stringUnit": {"state": "translated", "value": "フィードバックを4,000文字以内にしてください。"}}
       }
     },
-    "mobile.feedback.photos": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Photos & videos"}}}},
-    "mobile.feedback.files": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Files"}}}},
-    "mobile.feedback.uploading": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Uploading attachments…"}}}},
-    "mobile.feedback.metadataDisclosure": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "What’s included"}}}},
-    "mobile.feedback.metadataBody": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Includes app version, build, device OS, and language to help reproduce issues. Photos and videos are sent only when attached."}}}},
-    "mobile.feedback.tooManyAttachments": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Add up to 10 photos or videos."}}}},
-    "mobile.feedback.attachmentTooLarge": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Each attachment must be 4 MB or smaller."}}}},
-    "mobile.feedback.attachmentsTooLarge": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Attachments must total 4 MB or less."}}}},
-    "mobile.feedback.unsupportedAttachment": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "That file type can’t be attached. Choose an image or video."}}}},
-    "mobile.feedback.cannotReadAttachment": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t read that attachment."}}}}
+    "mobile.feedback.photos": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Photos & videos"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Fotos & Videos"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Photos et vidéos"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الصور والفيديوهات"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Fotos y vídeos"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "照片與影片"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "照片和视频"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "사진 및 동영상"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "写真とビデオ"}}
+      }
+    },
+    "mobile.feedback.files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Files"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dateien"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Fichiers"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الملفات"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Archivos"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "檔案"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "文件"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "파일"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ファイル"}}
+      }
+    },
+    "mobile.feedback.uploading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Uploading attachments…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Anhänge werden hochgeladen…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Importation des pièces jointes…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ رفع المرفقات…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Subiendo archivos adjuntos…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在上傳附件…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在上传附件…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "첨부 파일 업로드 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "添付ファイルをアップロード中…"}}
+      }
+    },
+    "mobile.feedback.metadataDisclosure": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "What’s included"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Enthaltene Informationen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Informations incluses"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "المعلومات المضمّنة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Qué se incluye"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "包含項目"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "包含内容"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "포함 항목"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "含まれる情報"}}
+      }
+    },
+    "mobile.feedback.metadataBody": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Includes app version, build, device OS, and language to help reproduce issues. Photos and videos are sent only when attached."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Enthält App-Version, Build, Gerätebetriebssystem und Sprache, damit wir Probleme reproduzieren können. Fotos und Videos werden nur mitgesendet, wenn du sie anhängst."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Inclut la version de l’app, le build, le système de l’appareil et la langue pour nous aider à reproduire les problèmes. Les photos et vidéos sont envoyées uniquement si vous les joignez."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يتضمن إصدار التطبيق ورقم البناء ونظام تشغيل الجهاز واللغة لمساعدتنا على إعادة إنتاج المشكلات. لا تُرسل الصور ومقاطع الفيديو إلا عند إرفاقها."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Incluye la versión de la app, la compilación, el sistema del dispositivo y el idioma para ayudarnos a reproducir los problemas. Las fotos y los vídeos solo se envían si los adjuntas."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "包含 App 版本、建置版本、裝置作業系統和語言，協助我們重現問題。只有在你附加照片或影片時才會傳送。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "包含 App 版本、构建版本、设备系统和语言，帮助我们重现问题。只有在你添加照片或视频时才会发送。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "문제를 재현하는 데 도움이 되도록 앱 버전, 빌드, 기기 운영 체제 및 언어가 포함됩니다. 사진과 동영상은 첨부한 경우에만 전송됩니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "問題の再現に役立つよう、アプリのバージョン、ビルド、デバイスの OS、言語が含まれます。写真やビデオは添付した場合のみ送信されます。"}}
+      }
+    },
+    "mobile.feedback.tooManyAttachments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Add up to 10 photos or videos."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Füge bis zu 10 Fotos oder Videos hinzu."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ajoutez jusqu’à 10 photos ou vidéos."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أضف ما يصل إلى 10 صور أو مقاطع فيديو."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Añade hasta 10 fotos o vídeos."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "最多可加入 10 張照片或影片。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "最多可添加 10 张照片或视频。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "사진 또는 동영상을 최대 10개 추가할 수 있습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "写真またはビデオは最大10個まで追加できます。"}}
+      }
+    },
+    "mobile.feedback.attachmentTooLarge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Each attachment must be 4 MB or smaller."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Jeder Anhang muss höchstens 4 MB groß sein."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chaque pièce jointe doit faire 4 Mo ou moins."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يجب ألا يتجاوز حجم كل مرفق 4 ميغابايت."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cada archivo adjunto debe ocupar 4 MB o menos."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "每個附件大小不得超過 4 MB。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "每个附件不得超过 4 MB。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "각 첨부 파일은 4MB 이하여야 합니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "各添付ファイルは4MB以下にしてください。"}}
+      }
+    },
+    "mobile.feedback.attachmentsTooLarge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Attachments must total 4 MB or less."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Anhänge dürfen insgesamt höchstens 4 MB groß sein."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "La taille totale des pièces jointes doit être de 4 Mo ou moins."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يجب ألا يتجاوز الحجم الإجمالي للمرفقات 4 ميغابايت."}},
+        "es": {"stringUnit": {"state": "translated", "value": "El tamaño total de los archivos adjuntos debe ser de 4 MB o menos."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "附件總大小不得超過 4 MB。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "附件总大小不得超过 4 MB。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "첨부 파일의 총 크기는 4MB 이하여야 합니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "添付ファイルの合計サイズは4MB以下にしてください。"}}
+      }
+    },
+    "mobile.feedback.unsupportedAttachment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "That file type can’t be attached. Choose an image or video."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dieser Dateityp kann nicht angehängt werden. Wähle ein Bild oder Video."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ce type de fichier ne peut pas être joint. Choisissez une image ou une vidéo."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا يمكن إرفاق هذا النوع من الملفات. اختر صورة أو مقطع فيديو."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se puede adjuntar ese tipo de archivo. Elige una imagen o un vídeo."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法附加這種檔案類型。請選擇圖片或影片。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法添加这种文件类型。请选择图片或视频。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 파일 형식은 첨부할 수 없습니다. 이미지 또는 동영상을 선택하세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "このファイル形式は添付できません。画像またはビデオを選択してください。"}}
+      }
+    },
+    "mobile.feedback.cannotReadAttachment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t read that attachment."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dieser Anhang konnte nicht gelesen werden."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de lire cette pièce jointe."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّرت قراءة هذا المرفق."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se ha podido leer ese archivo adjunto."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法讀取這個附件。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法读取此附件。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 첨부 파일을 읽을 수 없습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この添付ファイルを読み込めませんでした。"}}
+      }
+    },
+    "mobile.feedback.meta.version": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "App version"}},
+        "de": {"stringUnit": {"state": "translated", "value": "App-Version"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Version de l’app"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إصدار التطبيق"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Versión de la app"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "App 版本"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "App 版本"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "앱 버전"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "アプリのバージョン"}}
+      }
+    },
+    "mobile.feedback.meta.build": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Build"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Build"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Build"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "رقم البناء"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Compilación"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "建置版本"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "构建版本"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "빌드"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ビルド"}}
+      }
+    },
+    "mobile.feedback.meta.channel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Build type"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Build-Typ"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Type de build"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "نوع الإصدار"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tipo de compilación"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "建置類型"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "构建类型"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "빌드 유형"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ビルドタイプ"}}
+      }
+    },
+    "mobile.feedback.meta.bundle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Bundle ID"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Bundle-ID"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "ID de bundle"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "معرّف الحزمة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "ID del paquete"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Bundle ID"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Bundle ID"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "번들 ID"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "バンドル ID"}}
+      }
+    },
+    "mobile.feedback.meta.os": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "iOS version"}},
+        "de": {"stringUnit": {"state": "translated", "value": "iOS-Version"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Version d’iOS"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إصدار iOS"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Versión de iOS"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "iOS 版本"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "iOS 版本"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "iOS 버전"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "iOS バージョン"}}
+      }
+    },
+    "mobile.feedback.meta.model": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Device model"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gerätemodell"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Modèle de l’appareil"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "طراز الجهاز"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Modelo del dispositivo"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "裝置型號"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "设备型号"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "기기 모델"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "デバイスモデル"}}
+      }
+    },
+    "mobile.feedback.meta.locale": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Locale"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Sprache/Region"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Paramètres régionaux"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الإعدادات المحلية"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Configuración regional"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "語言環境"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "区域设置"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "로캘"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ロケール"}}
+      }
+    },
+    "mobile.feedback.meta.mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Paired Mac app version"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Version der gekoppelten Mac-App"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Version de l’app Mac jumelée"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إصدار تطبيق Mac المقترن"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Versión de la app de Mac enlazada"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "配對 Mac App 版本"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已配对 Mac App 版本"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "페어링된 Mac 앱 버전"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ペアリング中の Mac アプリのバージョン"}}
+      }
+    },
+    "mobile.feedback.meta.connection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Connection state"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verbindungsstatus"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "État de la connexion"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "حالة الاتصال"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Estado de la conexión"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "連線狀態"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "连接状态"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "연결 상태"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "接続状態"}}
+      }
+    },
+    "mobile.feedback.meta.errors": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Recent error codes"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Kürzliche Fehlercodes"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Codes d’erreur récents"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "رموز الأخطاء الأخيرة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Códigos de error recientes"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "最近的錯誤代碼"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "最近的错误代码"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "최근 오류 코드"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "最近のエラーコード"}}
+      }
+    },
+    "mobile.feedback.meta.none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "None"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Keine"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aucun"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا شيء"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ninguno"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "없음"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "なし"}}
+      }
+    },
+    "mobile.feedback.meta.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Unavailable"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nicht verfügbar"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Indisponible"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "غير متاح"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No disponible"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法使用"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "不可用"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "사용할 수 없음"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "利用できません"}}
+      }
+    },
+    "mobile.feedback.remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Remove %@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%@ entfernen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Supprimer %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إزالة %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Eliminar %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "移除 %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "移除 %@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@ 제거"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@を削除"}}
+      }
+    },
+    "mobile.feedback.dismiss": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Dismiss"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Schließen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Fermer"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إغلاق"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cerrar"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "關閉"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "关闭"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "닫기"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "閉じる"}}
+      }
+    }
   },
   "version": "1.0"
 }

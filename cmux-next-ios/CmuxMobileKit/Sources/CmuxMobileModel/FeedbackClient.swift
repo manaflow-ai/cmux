@@ -3,11 +3,8 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
-#if canImport(UIKit)
-import UIKit
 #if os(iOS)
 import Darwin
-#endif
 #endif
 
 /// The app and device metadata sent with a feedback message.
@@ -101,15 +98,16 @@ public struct FeedbackAppMetadata: Equatable, Sendable {
         let info = bundle.infoDictionary ?? [:]
         let version = info["CFBundleShortVersionString"] as? String ?? ""
         let build = info["CFBundleVersion"] as? String ?? ""
-        let channel = (info["CmuxMobileChannel"] as? String).flatMap { Self.safe($0, limit: 20).isEmpty ? nil : $0 } ?? "ios"
+        let channel = (info["CmuxMobileChannel"] as? String).flatMap { value in
+            let safeValue = Self.safe(value, limit: 20)
+            return safeValue.isEmpty ? nil : safeValue
+        } ?? "ios"
         #if os(iOS)
         let model = Self.machineModel
-        #elseif canImport(UIKit)
-        let model = UIDevice.current.localizedModel
         #else
         let model = ""
         #endif
-        let buildType = channel.localizedCaseInsensitiveContains("ios") ? channel : "ios-(channel)"
+        let buildType = channel.localizedCaseInsensitiveContains("ios") ? channel : "ios-\(channel)"
         return FeedbackAppMetadata(
             buildType: buildType,
             appVersion: version,
@@ -125,20 +123,22 @@ public struct FeedbackAppMetadata: Equatable, Sendable {
     private static var machineModel: String {
         var size: size_t = 0
         guard sysctlbyname("hw.machine", nil, &size, nil, 0) == 0, size > 0 else {
-            return UIDevice.current.localizedModel
+            return ""
         }
         var value = [CChar](repeating: 0, count: size)
         guard sysctlbyname("hw.machine", &value, &size, nil, 0) == 0 else {
-            return UIDevice.current.localizedModel
+            return ""
         }
         return String(cString: value)
     }
     #endif
 
     private static func safe(_ value: String, limit: Int) -> String {
-        String(value.unicodeScalars.filter { !$0.properties.isWhitespace || $0 == " " })
+        let normalized = value
+            .replacingOccurrences(of: "\r\n", with: " ")
             .replacingOccurrences(of: "\r", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
+        String(normalized.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F })
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .prefix(limit)
             .description
@@ -190,17 +190,23 @@ public struct FeedbackClient: Sendable {
     public static let egressTransport: Transport = { request in
         try await CmuxEgress.shared(site: "CmuxMobileModel.FeedbackClient").data(for: request)
     }
-    /// A Foundation upload transport for callers that need a progress callback.
-    /// The callback is monotonic and always receives 0 before the request and 1
-    /// after the response. A delegate-backed transport can provide finer-grained
-    /// byte updates through the same `UploadTransport` type.
-    public static let urlSessionUploadTransport: UploadTransport = { request, body, progress in
-        progress(0)
+    /// The production upload transport. It uses CmuxEgress's gated URLSession
+    /// and reports the bytes URLSession has actually handed to the network.
+    public static let egressUploadTransport: UploadTransport = { request, body, progress in
+        let delegate = FeedbackUploadDelegate(progress: progress)
+        let session = CmuxEgress.session(
+            site: "CmuxMobileModel.FeedbackClient",
+            configuration: .ephemeral,
+            delegate: delegate,
+            delegateQueue: nil
+        )
+        defer { session.finishTasksAndInvalidate() }
         var uploadRequest = request
         uploadRequest.httpBody = nil
-        let (data, response) = try await URLSession.shared.upload(for: uploadRequest, from: body)
+        progress(0)
+        let result = try await session.upload(for: uploadRequest, from: body, delegate: delegate)
         progress(1)
-        return (data, response)
+        return result
     }
 
     private let endpoint: URL
@@ -209,12 +215,12 @@ public struct FeedbackClient: Sendable {
 
     public init(
         endpoint: URL = FeedbackClient.defaultEndpoint,
-        transport: @escaping Transport = FeedbackClient.egressTransport,
+        transport: Transport? = nil,
         uploadTransport: UploadTransport? = nil
     ) {
         self.endpoint = endpoint
-        self.transport = transport
-        self.uploadTransport = uploadTransport
+        self.transport = transport ?? FeedbackClient.egressTransport
+        self.uploadTransport = uploadTransport ?? (transport == nil ? FeedbackClient.egressUploadTransport : nil)
     }
 
     public func submit(
@@ -268,7 +274,7 @@ public struct FeedbackClient: Sendable {
         let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedMessage.isEmpty else { throw FeedbackSubmissionError.emptyMessage }
         guard trimmedMessage.utf16.count <= Self.messageLimit else { throw FeedbackSubmissionError.messageTooLong }
-        try validate(attachments)
+        try Self.validate(attachments)
 
         let multipart = FeedbackMultipart()
         var request = URLRequest(url: endpoint, timeoutInterval: 60)
@@ -290,7 +296,7 @@ public struct FeedbackClient: Sendable {
         ) != nil
     }
 
-    private func validate(_ attachments: [FeedbackAttachment]) throws {
+    public static func validate(_ attachments: [FeedbackAttachment]) throws {
         guard attachments.count <= Self.maxAttachmentCount else { throw FeedbackSubmissionError.tooManyAttachments }
         var total = 0
         for attachment in attachments {
@@ -311,6 +317,28 @@ public struct FeedbackClient: Sendable {
         "image/gif", "image/heic", "image/heif", "image/jpeg", "image/png", "image/tiff", "image/webp",
         "video/mp4", "video/quicktime", "video/webm", "video/x-m4v",
     ]
+}
+
+/// Bridges URLSession's byte-count callbacks into the async upload API.
+/// URLSession invokes these methods on its delegate queue, so the state is
+/// protected independently of the caller's actor.
+private final class FeedbackUploadDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let progress: @Sendable (Double) -> Void
+
+    init(progress: @escaping @Sendable (Double) -> Void) {
+        self.progress = progress
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didSendBodyData bytesSent: Int64,
+        totalBytesSent: Int64,
+        totalBytesExpectedToSend: Int64
+    ) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        progress(min(1, max(0, Double(totalBytesSent) / Double(totalBytesExpectedToSend))))
+    }
 }
 
 struct FeedbackMultipart: Sendable {
@@ -343,8 +371,9 @@ struct FeedbackMultipart: Sendable {
     }
 
     private static func safeHeader(_ value: String) -> String {
-        value.unicodeScalars.filter { !$0.properties.isWhitespace || $0 == " " }
-            .filter { $0 != "\r" && $0 != "\n" && $0 != "\"" }
+        value.unicodeScalars.filter { scalar in
+            scalar.value >= 0x20 && scalar.value <= 0x7E && scalar != "\"" && scalar != "\\"
+        }
             .map(String.init)
             .joined()
     }

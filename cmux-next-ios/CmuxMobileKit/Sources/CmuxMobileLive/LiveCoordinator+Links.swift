@@ -198,9 +198,9 @@ extension LiveCoordinator {
         }
         let outputMac = session.macID
         session.workspaces.onTerminalOutput = { [weak self] tab in self?.onTerminalOutput?(tab, outputMac) }
-        session.workspaces.onIdentityChanged = { [weak self, weak session] identity in
+        session.workspaces.onVersionChanged = { [weak self, weak session] version in
             guard let self, let session, self.sessions[session.macID] === session else { return }
-            self.store.macAppVersions[session.macID] = identity ?? ""
+            self.store.macAppVersions[session.macID] = version
         }
         session.acpmux.onWatchEvent = { [weak self, weak session] event in
             guard let session else { return }
