@@ -114,6 +114,12 @@ SYNCED_PRODUCERS = {
         '.github/scripts/public_release_prepare.py': '9f888c7db353c907253b9e5eaa9b37c3ac1df523',
         '.github/scripts/public_release_tag.py': '8a741b553a6a6e6d757dc4b83c858c221e5cb008',
     },
+    '749c95b69d391479b0eeb9530303c52e942b6c75': {  # feat-cmux-next 0c7e1b55378b: ci: unify Release Xcode CompilationCache and size-opt flags across channels (#86868)
+        '.github/workflows/release.yml': '749c95b69d391479b0eeb9530303c52e942b6c75',
+        'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
+        '.github/scripts/public_release_prepare.py': '9f888c7db353c907253b9e5eaa9b37c3ac1df523',
+        '.github/scripts/public_release_tag.py': '8a741b553a6a6e6d757dc4b83c858c221e5cb008',
+    },
 }
 # sync-reviewed-release-producers:end
 REVIEWED_PRODUCERS = {
