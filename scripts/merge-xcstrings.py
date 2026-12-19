@@ -121,8 +121,12 @@ def merge_keys(
     conflicts: list[str] = []
     for key in list(ours) + [k for k in theirs if k not in ours]:
         in_base, in_ours, in_theirs = key in base, key in ours, key in theirs
-        base_value, ours_value, theirs_value = base.get(key), ours.get(key), theirs.get(key)
-        base_key, ours_key, theirs_key = (_canonical(v) for v in (base_value, ours_value, theirs_value))
+        # A missing key is a delete, not the value null: dict.get() cannot tell
+        # them apart, and canonical values are always strings, so None marks
+        # absence without colliding with a real "null".
+        base_key = _canonical(base[key]) if in_base else None
+        ours_key = _canonical(ours[key]) if in_ours else None
+        theirs_key = _canonical(theirs[key]) if in_theirs else None
         ours_changed = ours_key != base_key if in_base else in_ours
         theirs_changed = theirs_key != base_key if in_base else in_theirs
         if not in_ours and not in_theirs:
