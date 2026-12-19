@@ -233,9 +233,10 @@ pub(crate) fn adopt_with_reports(
         {
             finish_orphan(chat, &orphan.session).map(|_| Adoption::Done(None))
         }
-        Ok(Adoption::Deferred) if unconfirmed => Ok(Adoption::Stopping(
-            "cancellation and retirement were not confirmed".into(),
-        )),
+        Ok(Adoption::Running) if orphan.owner_stopped => {
+            agents.rearm_recovery_stop(&orphan.session);
+            Ok(Adoption::Running)
+        }
         Err(e) if unconfirmed => Ok(Adoption::Stopping(e)),
         result => result,
     }
@@ -382,12 +383,25 @@ fn recover(
                 let Some(info) = agents.recovery_session(&orphan.session)? else {
                     return Ok(Adoption::Running);
                 };
-                if !matches!(info.status, SessionStatus::Closed | SessionStatus::Idle) {
+                if !matches!(
+                    info.status,
+                    SessionStatus::Closed | SessionStatus::Idle | SessionStatus::Ready
+                ) {
                     return Ok(Adoption::Running);
                 }
                 let mut check = TurnFold::new();
-                let active = check_work(agents, &orphan.session, &mut check, HistoryPass::Check)?;
-                if check.seq() != revision || (active && info.status != SessionStatus::Closed) {
+                let active =
+                    check_work(agents, &orphan.session, &mut check, HistoryPass::DrainCheck)?;
+                if check.seq() != revision {
+                    return Ok(Adoption::Running);
+                }
+                if info.status == SessionStatus::Closed {
+                    // A closed host has no live agent to accept Stop.
+                    // Its verified final journal is independently conclusive.
+                    publish_saved(chat, &orphan.session, Some(revision))?;
+                    return Ok(Adoption::Done(None));
+                }
+                if active || (info.status == SessionStatus::Ready && check.ended().is_none()) {
                     return Ok(Adoption::Running);
                 }
                 publish_saved(chat, &orphan.session, Some(revision))?;

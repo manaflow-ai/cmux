@@ -446,6 +446,11 @@ pub trait AgentPort: Send + Sync {
     fn cancel_for_recovery(&self, session: &str) -> Result<(), String> {
         self.cancel(session)
     }
+
+    /// An empty ACP response can predate host adoption. Retry a Stop
+    /// after an actual busy result, never just for a slow journal read.
+    fn rearm_recovery_stop(&self, _session: &str) {}
+
     /// Ends every background process of `session` that still runs
     /// (`_acpmux/process/list`, then `_acpmux/process/kill` of each): the
     /// shells a harness started to outlive its turn. How many it ended.
@@ -2181,6 +2186,17 @@ impl AgentPort for Acpmux {
             Ok(Resolved::One(s)) => Ok((s.session_id == id).then_some(*s)),
             Ok(Resolved::None | Resolved::Several) => Ok(None),
             Err(InfoError::Refused(e) | InfoError::Unanswered(e)) => Err(e),
+        }
+    }
+
+    fn rearm_recovery_stop(&self, session: &str) {
+        if let Some(link) = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+        {
+            link.stopped_during_recovery.remove(session);
         }
     }
 

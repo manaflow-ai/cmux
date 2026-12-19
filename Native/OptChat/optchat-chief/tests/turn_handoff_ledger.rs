@@ -604,3 +604,40 @@ fn pending_idle_history_reads_are_not_failed_receipts() {
     h.step_to_prompts(2);
     h.settle_posts();
 }
+
+#[test]
+fn slow_page_polls_do_not_erase_the_first_idle_failure() {
+    let mut h = Harness::new(default_script());
+    h.connect();
+    h.agents.inner.lock().unwrap().events_error =
+        Some("events: waiting for an adoption page".into());
+    h.say("user_local", "Missing receipt");
+    wait_for_outcome(&mut h);
+    assert_eq!(h.brain.state().orphans.len(), 1);
+    for e in [
+        "events: adoption page timed out",
+        "events: waiting for an adoption page",
+        "events: adoption page timed out",
+    ] {
+        h.agents.inner.lock().unwrap().events_error = Some(e.into());
+        // A new Up reconnects and intentionally resets the misses.
+        // Exercise subsequent dispatches of the original connection.
+        let attempts = h.agents.inner.lock().unwrap().failed_event_reads;
+        let end = Instant::now() + Duration::from_secs(4);
+        while h.agents.inner.lock().unwrap().failed_event_reads == attempts {
+            let next = h.brain.next_timer().expect("missing retry");
+            assert!(next < end, "no check within one retry period");
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            h.brain.on_timer();
+        }
+    }
+    assert!(
+        h.brain.next_timer().is_none(),
+        "two actual failures did not release the idle session"
+    );
+    h.agents.inner.lock().unwrap().events_error = None;
+    h.say("user_local", "An unrelated question");
+    h.step_to_prompts(2);
+    h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    h.settle_posts();
+}

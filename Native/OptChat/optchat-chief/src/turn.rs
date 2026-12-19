@@ -1755,12 +1755,20 @@ pub fn run_with_drafts(
     // the preview. A crash after close still publishes it exactly once.
     // finish() seals the local fold. It says nothing about whether
     // the agent has started a command or even sent its first byte.
-    if unconfirmed && !interrupt.ends_session() && orphan.is_none() {
+    if unconfirmed && orphan.is_none() {
+        // A Stop can coincide with a lost prompt result. Even when the
+        // tail read worked, it does not prove the host has stopped.
+        let owner_stopped = interrupt.ends_session();
         // The idle watchdog or receipt deadline has already expired.
         // Give a silent text turn the same guarded interruption as an
         // adopted correction. Never cancel an unseen command to make
         // the recovery queue progress.
-        if timed_out && !fold.saw_tool() && missing_page.get().is_none() && !fold.expects_carry() {
+        if !owner_stopped
+            && timed_out
+            && !fold.saw_tool()
+            && missing_page.get().is_none()
+            && !fold.expects_carry()
+        {
             if let Err(e) = agents.interrupt_text(&session, fold.seq()) {
                 log(&format!("retiring expired text turn: {e}"))
             }
@@ -1770,7 +1778,7 @@ pub fn run_with_drafts(
         orphan = Some(Orphan {
             session: session.clone(),
             after: durable.get(),
-            owner_stopped: false,
+            owner_stopped,
         });
     }
     let partial = fold.terminal_after().is_some();

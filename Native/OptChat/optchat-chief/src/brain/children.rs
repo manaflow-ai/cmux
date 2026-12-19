@@ -674,7 +674,11 @@ impl Brain {
                         running = true;
                         self.adopted_turn = Some(orphan.session.clone());
                     }
-                    if idle && !preserve && !reading {
+                    if reading && misses > 0 && !preserve {
+                        // Polling a still-open request is neither a
+                        // successful read nor a new failed attempt.
+                        self.idle_misses.insert(orphan.session.clone(), misses);
+                    } else if idle && !preserve && !reading {
                         self.idle_misses
                             .insert(orphan.session.clone(), misses.saturating_add(1));
                     }

@@ -245,6 +245,25 @@ fn serve_with_history(
                             }
                             send(deferred_answer.take().unwrap());
                         }
+                        "session/cancel" if unknown.contains(&"closed-stop") => {
+                            send(
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"session has no live agent"}}),
+                            );
+                        }
+                        "_acpmux/kill" if unknown.contains(&"early-stop") && !refused_cancel => {
+                            refused_cancel = true;
+                            send(
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32030,"message":"unadopted host"}}),
+                            );
+                        }
+                        "_acpmux/info" if unknown.contains(&"legacy-stop") => {
+                            let status = if unknown.contains(&"closed-stop") {
+                                "closed"
+                            } else {
+                                "idle"
+                            };
+                            send(reply(json!({"sessionId":"s-1","name":"x","status":status})));
+                        }
                         "session/cancel" if unknown.contains(&"text-only") => {
                             send(
                                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32030,"message":"revision moved"}}),
@@ -641,6 +660,24 @@ fn serve_with_history(
                                 send(
                                     json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"history unavailable"}}),
                                 );
+                                continue;
+                            }
+                            if prompt.is_some_and(|p| p == "legacy-stop" || p == "early-stop") {
+                                let result = reply(
+                                    json!({"events":&events[after as usize..],"hasMore":false}),
+                                );
+                                if after == 0
+                                    && unknown.contains(&"legacy-stop")
+                                    && !unknown.contains(&"closed-stop")
+                                {
+                                    let mut late = conn.try_clone().unwrap();
+                                    std::thread::spawn(move || {
+                                        std::thread::sleep(Duration::from_millis(725));
+                                        let _ = writeln!(late, "{result}");
+                                    });
+                                } else {
+                                    send(result);
+                                }
                                 continue;
                             }
                             if prompt.is_some_and(|p| p == "stale-drain") {
@@ -3429,4 +3466,152 @@ fn stale_drain(outage: bool) {
             2
         );
     }
+}
+
+#[test]
+fn a_slow_legacy_stop_recheck_survives_the_next_drain() {
+    recover_stop_without_a_purge(false);
+}
+
+#[test]
+fn a_verified_closed_session_finishes_even_when_nobody_can_cancel() {
+    recover_stop_without_a_purge(true);
+}
+
+fn recover_stop_without_a_purge(closed: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with_history(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        if closed {
+            &["legacy-stop", "closed-stop"]
+        } else {
+            &["legacy-stop"]
+        },
+        turn_events("legacy-stop"),
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let orphan = turn::Orphan {
+        session: "s-1".into(),
+        after: 0,
+        owner_stopped: true,
+    };
+    let start = std::time::Instant::now();
+    loop {
+        let result = turn::adopt_orphan(&*port, &chat, &orphan, &|_| {});
+        if closed && result.is_ok() {
+            break;
+        }
+        if !closed
+            && result.as_ref().err().map(String::as_str)
+                == Some("conditional session close unavailable")
+        {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(4), "{result:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let calls = requests.lock().unwrap();
+    assert!(calls.iter().all(|r| r["method"] != "_acpmux/kill"));
+    let texts: Vec<_> = (0..chat.status().messages)
+        .map(|i| chat.message(i).unwrap().1)
+        .collect();
+    assert_eq!(
+        texts.iter().filter(|s| s.as_str() == "x is 1.").count(),
+        1,
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn an_empty_ack_before_adoption_must_not_disable_stop_for_the_whole_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with_history(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &["guarded-close", "early-stop"],
+        turn_events("early-stop"),
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let orphan = turn::Orphan {
+        session: "s-1".into(),
+        after: 0,
+        owner_stopped: true,
+    };
+    assert!(turn::adopt_orphan(&*port, &chat, &orphan, &|_| {}).is_err());
+    turn::adopt_orphan(&*port, &chat, &orphan, &|_| {}).unwrap();
+    assert_eq!(
+        requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r["method"] == "session/cancel")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn an_unconfirmed_live_owner_stop_preserves_the_only_draft_until_retirement() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = common::FakeAgents::new(Box::new(|_, _| {
+        turn_events("open-draft").into_iter().take(3).collect()
+    }));
+    {
+        let mut a = agents.inner.lock().unwrap();
+        a.answer_error = Some(optchat_chief::acpmux::UNCONFIRMED.into());
+        a.ignore_cancels = usize::MAX;
+        a.session_status.insert("s1".into(), "running".into());
+    }
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let interrupt = Interrupt::new();
+    let outcome = turn::run(
+        &*agents,
+        &chat,
+        &paged_start(dir.path(), "unconfirmed-stop"),
+        &interrupt,
+        &|_| {},
+        &|_, seq| {
+            if seq > 0 {
+                interrupt.request_hard();
+            }
+        },
+        &optchat_chief::trace::Trace::off(),
+    );
+    assert!(
+        agents.inner.lock().unwrap().ended.is_empty(),
+        "unconditionally purged the live journal"
+    );
+    let orphan = outcome.orphan.unwrap();
+    assert!(orphan.owner_stopped);
+    assert!(turn::adopt_orphan(&*agents, &chat, &orphan, &|_| {}).is_err());
+    assert_eq!(
+        chat.state("fold-draft/s1").unwrap().as_deref(),
+        Some("Reading.")
+    );
+    agents
+        .inner
+        .lock()
+        .unwrap()
+        .session_status
+        .insert("s1".into(), "idle".into());
+    turn::adopt_orphan(&*agents, &chat, &orphan, &|_| {}).unwrap();
+    let texts: Vec<_> = (0..chat.status().messages)
+        .map(|i| chat.message(i).unwrap().1)
+        .collect();
+    assert_eq!(
+        texts.iter().filter(|s| s.as_str() == "Reading.").count(),
+        1,
+        "{texts:?}"
+    );
 }

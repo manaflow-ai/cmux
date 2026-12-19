@@ -20,6 +20,8 @@ pub enum HistoryPass {
     Probe,
     Fold,
     Drain,
+    // Legacy post-cancel verification cannot share a pre-Stop view.
+    DrainCheck,
     Check,
 }
 
@@ -86,9 +88,13 @@ impl Reads {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reads.retain(|(id, p), r| {
+                // The receiver reports a real deadline on the next poll.
+                // Dropping it here would reset the clock on every timeout.
+                // Completed sessions and new connections clear these slots.
                 r.link.ptr_eq(&Arc::downgrade(&client))
-                    && r.sent.elapsed() < CONTROL_DEADLINE
-                    && (id != session || pass != HistoryPass::Drain || *p == pass)
+                    && (id != session
+                        || pass != HistoryPass::Drain
+                        || matches!(p, HistoryPass::Drain | HistoryPass::DrainCheck))
             });
             reads.remove(&key).filter(|r| {
                 (r.after..=r.cursor).contains(&after)
@@ -167,5 +173,47 @@ impl Reads {
             (read.id, read.result) = send(read.cursor, false);
             read.sent = Instant::now();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn a_deadline_between_dispatches_reports_the_actual_timeout() {
+        let (side, peer) = UnixStream::pair().unwrap();
+        let rpc = RpcClient::over(side, |_| {}).unwrap();
+        let port = Acpmux::new(Default::default(), None, Vec::new());
+        *port.client.lock().unwrap() = Some(super::super::ActiveClient {
+            rpc: rpc.clone(),
+            stop_if_idle: true,
+            interrupt_text: true,
+            resume: false,
+            listening: Default::default(),
+            stopped_during_recovery: Default::default(),
+        });
+        let (id, result) = rpc.send("_acpmux/events", json!({}));
+        let pass = HistoryPass::Check;
+        port.recovery.0.lock().unwrap().insert(
+            ("s".to_owned(), pass),
+            Read {
+                link: Arc::downgrade(&rpc),
+                after: 0,
+                cursor: 0,
+                progress: None,
+                resume: false,
+                id,
+                result,
+                sent: Instant::now() - CONTROL_DEADLINE,
+            },
+        );
+        let mut fold = crate::fold::TurnFold::new();
+        let result = port
+            .recovery
+            .read(&port, "s", 0, pass, &mut fold, &mut |_, _| {});
+        drop(peer);
+        assert_eq!(result, Err("events: adoption page timed out".into()));
     }
 }
