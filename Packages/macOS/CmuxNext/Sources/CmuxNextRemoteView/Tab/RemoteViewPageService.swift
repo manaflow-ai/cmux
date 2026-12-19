@@ -1,6 +1,5 @@
-import CmuxNextActions
-import Foundation
-import CmuxNextRemoteView
+public import CmuxNextActions
+public import Foundation
 
 /// Which `remote_view` tabs a person opened in this process
 /// (`RemoteViewTabSource.person`): typed in the address bar, confirmed
@@ -12,13 +11,13 @@ import CmuxNextRemoteView
 /// inherits it (#29208). Not persisted: after a relaunch every remote view
 /// tab asks again.
 @MainActor
-final class RemoteViewPageService {
+public final class RemoteViewPageService {
     /// Tab key -> the record URL a person confirmed for it.
     private var confirmed: [String: String] = [:]
 
-    init() {}
+    public init() {}
 
-    func source(for key: String, url: URL, isLocal: Bool) -> RemoteViewTabSource {
+    public func source(for key: String, url: URL, isLocal: Bool) -> RemoteViewTabSource {
         guard isLocal else { return .remoteTree }
         return confirmed[key] == url.absoluteString ? .person : .unconfirmed
     }
@@ -28,17 +27,17 @@ final class RemoteViewPageService {
     /// it. Ignored inside an action run that a person did not start (CLI,
     /// MCP, scripts, remote): `bookmark.open` reaches the address bar's load
     /// path too.
-    func confirm(_ key: String, url: URL, scope: ActionRunScope? = ActionRunScope.current) {
+    public func confirm(_ key: String, url: URL, scope: ActionRunScope? = ActionRunScope.current) {
         guard Self.isPersonInput(scope) else { return }
         confirmed[key] = url.absoluteString
     }
 
     /// The tab `key` closed or left the remote view page.
-    func forget(_ key: String) { confirmed[key] = nil }
+    public func forget(_ key: String) { confirmed[key] = nil }
 
     /// No action run (a direct click or key press in this app) or a run a
     /// person started.
-    nonisolated static func isPersonInput(_ scope: ActionRunScope?) -> Bool {
+    public nonisolated static func isPersonInput(_ scope: ActionRunScope?) -> Bool {
         guard let scope else { return true }
         return scope.origin == .user
     }

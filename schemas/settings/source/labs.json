@@ -447,6 +447,54 @@
             "gmail",
             "mcp"
           ]
+        },
+        {
+          "key": "labs.teamsCollab",
+          "note": "Isolated Teams & Multiplayer Collaboration module (CmuxNextCollab, /v1/collab): opt-in Slack-style team switcher, channels, presence, and explicitly shared remote workspaces alongside private local workspaces. Off by default; zero network traffic while off. The person turns it on: agents may not.",
+          "title": {
+            "key": "settings.labs.teamsCollab",
+            "text": "Teams Collaboration"
+          },
+          "help": {
+            "key": "settings.labs.teamsCollab.help",
+            "text": "Enable team channels, presence, and explicitly shared remote workspaces. Local workspaces stay private on this Mac."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "labs",
+            "teams",
+            "collab",
+            "collaboration",
+            "channels",
+            "presence",
+            "multiplayer",
+            "shared",
+            "workspace"
+          ]
+        },
+        {
+          "key": "labs.teamsCollabURL",
+          "note": "Optional /v1/collab backend base URL override for local or staging testing. Empty uses the configured cmux Cloud API origin. The person sets it: agents may not.",
+          "title": {
+            "key": "settings.labs.teamsCollabURL",
+            "text": "Teams Collaboration Address"
+          },
+          "help": {
+            "key": "settings.labs.teamsCollabURL.help",
+            "text": "Optional server address for Teams collaboration. Empty uses the configured Cloud API."
+          },
+          "kind": "text",
+          "default": "",
+          "keywords": [
+            "labs",
+            "teams",
+            "collab",
+            "address",
+            "url",
+            "server",
+            "endpoint"
+          ]
         }
       ]
     }

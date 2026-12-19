@@ -1,0 +1,62 @@
+{
+  "provenance": {
+    "contract": "~/Documents/cmux-teams-dec18/contract.md",
+    "branch": "feature/collab-teams-dec18",
+    "commit": "a9d044bf",
+    "source": "sanitized synthetic router fixture derived from Astra's isolated implementation (evidence.md / router-captured.json)",
+    "execution": "not-run",
+    "secrets_removed": true,
+    "production_accessed": false
+  },
+  "scenarios": [
+    {
+      "id": "disabled_before_auth",
+      "request": { "method": "POST", "path": "/v1/collab/workspaces", "authorization": "<omitted>" },
+      "response": { "status": 404, "body": { "code": "route.not_found", "message": "collaboration is disabled" } },
+      "store_calls": 0,
+      "room_calls": 0
+    },
+    {
+      "id": "first_share_eligible_remote",
+      "request": { "method": "POST", "path": "/v1/collab/workspaces/remote_ws_01/shares", "actor": "user_a", "body": { "user_id": "user_b", "role": "editor", "idempotency_key": "share-b-1" } },
+      "response": { "status": 201, "body": { "workspace_id": "remote_ws_01", "user_id": "user_b", "role": "editor", "member_epoch": 1, "created_at": "<timestamp>", "revoked_at": null } }
+    },
+    {
+      "id": "roles_and_member_epochs",
+      "request": { "method": "GET", "path": "/v1/collab/workspaces", "actor": "user_b" },
+      "response": { "status": 200, "body": { "workspaces": [ { "workspace_id": "remote_ws_01", "remote_workspace_id": "remote_ws_01", "display_name": "Example", "role": "editor", "member_epoch": 1, "created_at": "<timestamp>" } ] } },
+      "viewer_response": { "status": 200, "body": { "workspaces": [ { "workspace_id": "remote_ws_01", "remote_workspace_id": "remote_ws_01", "display_name": "Example", "role": "viewer", "member_epoch": 1, "created_at": "<timestamp>" } ] } },
+      "owner_assignment": { "status": 400, "body": { "code": "collab.invalid_request", "message": "role must be viewer or editor" } }
+    },
+    {
+      "id": "ordered_http_events_and_ws_delivery",
+      "request": { "method": "POST", "path": "/v1/collab/workspaces/remote_ws_01/channels/chan_general/events", "actor": "user_a", "body": { "idempotency_key": "msg-a-1", "kind": "message", "body": { "text": "hello from A" } } },
+      "response": { "status": 201, "body": { "seq": 1, "event_id": "<event-id>", "idempotency_key": "msg-a-1", "kind": "message", "actor_id": "user_a", "body": { "text": "hello from A" }, "created_at": "<timestamp>" } },
+      "ws_event": { "v": 1, "t": "event", "seq": 1, "event_id": "<event-id>", "idempotency_key": "msg-a-1", "kind": "message", "actor_id": "user_a", "body": { "text": "hello from A" }, "created_at": "<timestamp>" }
+    },
+    {
+      "id": "reconnect_backfill",
+      "request": { "method": "GET", "path": "/v1/collab/workspaces/remote_ws_01/channels/chan_general/events?after=2", "actor": "user_b" },
+      "response": { "status": 200, "body": { "events": [ { "seq": 3, "event_id": "<event-id>", "idempotency_key": "msg-a-2", "kind": "message", "actor_id": "user_a", "body": { "text": "missed while reconnecting" }, "created_at": "<timestamp>" } ], "next_after": 3, "has_more": false } },
+      "ws_order": [ "hello", "presence", "event(seq=3)" ]
+    },
+    {
+      "id": "idempotent_retry",
+      "request": { "method": "POST", "path": "/v1/collab/workspaces/remote_ws_01/channels/chan_general/events", "actor": "user_a", "body": { "idempotency_key": "msg-a-1", "kind": "message", "body": { "text": "hello from A" } } },
+      "response": { "status": 200, "body": { "seq": 1, "event_id": "<same-event-id>", "idempotency_key": "msg-a-1", "kind": "message", "actor_id": "user_a", "body": { "text": "hello from A" }, "created_at": "<timestamp>" } },
+      "changed_body_response": { "status": 409, "body": { "code": "collab.idempotency_conflict", "message": "event could not be appended" } }
+    },
+    {
+      "id": "live_revocation_and_regrant",
+      "revoke_response": { "status": 200, "body": { "workspace_id": "remote_ws_01", "user_id": "user_b", "revoked": true, "member_epoch": 2 } },
+      "ws_frame": { "v": 1, "t": "revoked", "reason": "membership_revoked", "member_epoch": 2 },
+      "ws_close_code": 1008,
+      "regrant_response": { "status": 201, "body": { "workspace_id": "remote_ws_01", "user_id": "user_b", "role": "editor", "member_epoch": 3, "created_at": "<timestamp>", "revoked_at": null } }
+    },
+    {
+      "id": "unauthorized_third_and_local_private",
+      "third_user": { "actor": "user_c", "list_response": { "status": 200, "body": { "workspaces": [] } }, "channels_response": { "status": 404, "body": { "code": "collab.not_found", "message": "workspace not found" } }, "socket": "denied with collab.not_found" },
+      "local_workspace": { "path": "local_ws_01", "share_response": { "status": 403, "body": { "code": "collab.local_private", "message": "local workspaces are private" } }, "store_calls": 0, "room_calls": 0 }
+    }
+  ]
+}

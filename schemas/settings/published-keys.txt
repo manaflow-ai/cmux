@@ -643,6 +643,8 @@ labs.pauseAgentMachines
 labs.previewFeatures
 labs.previousBuild
 labs.teamCompute
+labs.teamsCollab
+labs.teamsCollabURL
 labs.voiceRoom
 labs.voiceRoomURL
 layout.centerFocusedColumn
