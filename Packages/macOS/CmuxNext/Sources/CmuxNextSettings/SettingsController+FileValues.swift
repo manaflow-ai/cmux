@@ -9,6 +9,12 @@ public nonisolated struct SettingsFileValues: Sendable, Equatable {
     public let paths: [[String]]
     /// Each parent object of `paths` that existed then: a restore removes only the parents it did not.
     let presentParents: Set<[String]>
+
+    /// Restore just this group, including absent values, without replaying linked edits.
+    package func restricted(to keys: [[String]]) -> SettingsFileValues {
+        SettingsFileValues(values: values.filter { keys.contains($0.key) },
+                           paths: paths.filter { keys.contains($0) }, presentParents: presentParents)
+    }
 }
 
 extension SettingsController {

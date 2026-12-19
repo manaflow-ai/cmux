@@ -76,6 +76,7 @@ check_swift=0; check_rust=0
 [[ "$only" != swift ]] && check_rust=1
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="${1:-$(git -C "$script_dir" rev-parse --show-toplevel)/Packages/macOS/CmuxNext}"
+while [[ "$root" == */ && "$root" != / ]]; do root="${root%/}"; done
 repo="$(git -C "$root" rev-parse --show-toplevel)"
 baseline="$script_dir/godfile-baseline.tsv"
 
@@ -141,27 +142,29 @@ fetch_blobs() { # stdin: blob ids a blobless clone lacks; fetch them from its pr
 }
 in_files() { if [[ -z "$files" ]]; then cat; else grep -xF -f <(printf '%s' "$files") || true; fi; }
 swift_files() { # root repo -> NUL-separated Swift files to measure
-  local root="$1" repo="$2" pkg rel
+  local root="$1" repo="$2" pkg pkg_prefix rel
   [[ -d "$root" ]] || return 0
   if [[ -z "$files" ]]; then
     find "$root/Sources" "$root/Tests" -name '*.swift' -print0 2>/dev/null
     return 0
   fi
   pkg="$(pkg_rel "$root" "$repo")"
+  pkg_prefix="${pkg:+$pkg/}"
   while IFS= read -r rel; do
-    [[ "$rel" == "$pkg"/Sources/*.swift || "$rel" == "$pkg"/Tests/*.swift ]] || continue
+    [[ "$rel" == "${pkg_prefix}"Sources/*.swift || "$rel" == "${pkg_prefix}"Tests/*.swift ]] || continue
     [[ -f "$repo/$rel" ]] && printf '%s\0' "$repo/$rel"
   done < <(printf '%s' "$files")
   return 0
 }
 type_dirs() { # root repo -> module directories whose types to measure
-  local root="$1" repo="$2" pkg rel module
+  local root="$1" repo="$2" pkg pkg_prefix rel module
   [[ -d "$root/Sources" ]] || return 0
   if [[ -z "$files" ]]; then echo "$root/Sources"; return 0; fi
   pkg="$(pkg_rel "$root" "$repo")"
+  pkg_prefix="${pkg:+$pkg/}"
   while IFS= read -r rel; do
-    [[ "$rel" == "$pkg"/Sources/*.swift ]] || continue
-    module="${rel#"$pkg"/Sources/}"; module="${module%%/*}"
+    [[ "$rel" == "${pkg_prefix}"Sources/*.swift ]] || continue
+    module="${rel#"${pkg_prefix}"Sources/}"; module="${module%%/*}"
     [[ -d "$root/Sources/$module" ]] && echo "$root/Sources/$module"
   done < <(printf '%s' "$files") | sort -u
   return 0
@@ -197,7 +200,7 @@ count_rows() {
       my $count = grep { /$re/ } split /\n/, $text;
       my ($limit, $climit);
       if ($kind eq "swift-file") {
-        ($limit, $climit) = $file =~ m{/Tests/} ? ($ENV{STFL}, 0) : ($ENV{SFL}, 3);
+        ($limit, $climit) = $path =~ m{(?:^|/)Tests/} ? ($ENV{STFL}, 0) : ($ENV{SFL}, 3);
       } elsif ($path =~ m{/(tests|benches|examples)/} || $path =~ m{(^|/|_)tests\.rs$}) {
         ($limit, $climit) = ($ENV{RTFL}, $ENV{RTFN});
       } else {
@@ -209,15 +212,25 @@ count_rows() {
 # Single-pass Swift measurement: reads each Swift file once for both swift-file
 # absolute limits and swift-type per-module declaration + extension line sums.
 measure_swift_files() { # root repo (reads NUL-separated paths on stdin)
-  local root="$1" repo="$2" want_rel="" pkg
+  local root="$1" repo="$2" want_rel="" pkg pkg_prefix root_canon repo_canon
+  while [[ "$root" == */ && "$root" != / ]]; do root="${root%/}"; done
+  root_canon="$(cd "$root" 2>/dev/null && pwd -P || printf '%s' "${root%/}")"
+  repo_canon="$(cd "$repo" 2>/dev/null && pwd -P || printf '%s' "${repo%/}")"
+  pkg="$(pkg_rel "$root" "$repo")"
+  pkg_prefix="${pkg:+$pkg/}"
   if [[ -n "$files" ]]; then
-    pkg="$(pkg_rel "$root" "$repo")"
-    want_rel="$(printf '%s' "$files" | awk -v p="$pkg/" 'index($0, p) == 1 { print substr($0, length(p) + 1) }')"
+    if [[ -z "$pkg" ]]; then
+      want_rel="$files"
+    else
+      want_rel="$(printf '%s' "$files" | awk -v p="$pkg_prefix" 'index($0, p) == 1 { print substr($0, length(p) + 1) }')"
+    fi
   fi
-  PREFIX="$root/" SWIFT_RE="$swift_type_re" SFL=$swift_file_limit STFL=$swift_test_file_limit \
+  PREFIX="${root%/}/" PREFIX_CANON="${root_canon%/}/" \
+  PREFIX_REPO="${repo%/}/${pkg_prefix}" PREFIX_REPO_CANON="${repo_canon%/}/${pkg_prefix}" \
+  SWIFT_RE="$swift_type_re" SFL=$swift_file_limit STFL=$swift_test_file_limit \
   STL=$swift_type_limit FILE_SCOPED="${files:+1}" WANT_FILES="$want_rel" perl -e '
     use strict; use warnings;
-    my $prefix = $ENV{PREFIX};
+    my @prefixes = grep { defined $_ && $_ ne "" } @ENV{qw(PREFIX PREFIX_CANON PREFIX_REPO PREFIX_REPO_CANON)};
     my $swift_re = qr/$ENV{SWIFT_RE}/;
     my $sfl = $ENV{SFL};
     my $stfl = $ENV{STFL};
@@ -233,9 +246,16 @@ measure_swift_files() { # root repo (reads NUL-separated paths on stdin)
     local $/ = "\0";
     while (my $file = <STDIN>) {
       chomp $file;
-      next if $file eq "" || $seen{$file}++;
+      next if $file eq "";
       my $rel = $file;
-      $rel = substr($rel, length $prefix) if index($rel, $prefix) == 0;
+      for my $p (@prefixes) {
+        if (index($rel, $p) == 0) {
+          $rel = substr($rel, length $p);
+          $rel =~ s{^/+}{};
+          last;
+        }
+      }
+      next if $seen{$rel}++;
       open(my $fh, "<", $file) or next;
       my $text = do { local $/; <$fh> } // "";
       close $fh;
@@ -244,7 +264,7 @@ measure_swift_files() { # root repo (reads NUL-separated paths on stdin)
       if (!$scoped || $want{$rel}) {
         my $nlines = ($text =~ tr/\n//);
         my $count = grep { /$swift_re/ } @lines;
-        my ($limit, $climit) = $file =~ m{/Tests/} ? ($stfl, 0) : ($sfl, 3);
+        my ($limit, $climit) = $rel =~ m{(?:^|/)Tests/} ? ($stfl, 0) : ($sfl, 3);
         printf "swift-file\t%s\t%d\t%d\t%d\t%d\n", $rel, $nlines, $count, $limit, $climit;
       }
       if ($rel =~ m{^Sources/([^/]+)/}) {
@@ -305,21 +325,29 @@ measure_rust_part() {
   count_rows rust-file "$repo/" < <(if [[ -n "$rev" ]]; then git -C "$script_repo" ls-tree -r --name-only "$rev" -- cmux-tui; else git -C "$repo" ls-files 'cmux-tui/*.rs'; fi \
     | grep -E '\.rs$' | grep -vE '^cmux-tui/(vendor/|bindings/rust/src/generated/)' | in_files | tr '\n' '\0')
 }
+swift_tmp=""
+rust_tmp=""
 measure() {
   local root="$1" repo="$2" rev="${3:-}"
   if (( check_swift && check_rust )) && [[ -z "$files" ]]; then
     # Run Swift and Rust scans concurrently on full-repo invocations; preserve deterministic output order.
-    local swift_tmp rust_tmp pid_s pid_r
+    local pid_s pid_r rc_s=0 rc_r=0
     swift_tmp="$(mktemp)"
     rust_tmp="$(mktemp)"
     measure_swift_part "$root" "$repo" > "$swift_tmp" &
     pid_s=$!
     measure_rust_part "$repo" "$rev" > "$rust_tmp" &
     pid_r=$!
-    wait "$pid_s"
-    wait "$pid_r"
+    wait "$pid_s" || rc_s=$?
+    wait "$pid_r" || rc_r=$?
+    if (( rc_s || rc_r )); then
+      rm -f "$swift_tmp" "$rust_tmp"
+      swift_tmp="" rust_tmp=""
+      return $(( rc_s ? rc_s : rc_r ))
+    fi
     cat "$swift_tmp" "$rust_tmp"
     rm -f "$swift_tmp" "$rust_tmp"
+    swift_tmp="" rust_tmp=""
     return 0
   fi
   (( check_swift )) && measure_swift_part "$root" "$repo"
@@ -330,7 +358,7 @@ measure() {
 measurements="$(mktemp)"
 base_measurements="$(mktemp)"
 base_manifest=""
-cleanup() { rm -f "$measurements" "$base_measurements" ${base_manifest:+"$base_manifest"}; }
+cleanup() { rm -f "$measurements" "$base_measurements" ${base_manifest:+"$base_manifest"} ${swift_tmp:+"$swift_tmp"} ${rust_tmp:+"$rust_tmp"}; }
 trap cleanup EXIT
 script_repo="$repo"
 measure "$root" "$repo" > "$measurements"
@@ -540,7 +568,7 @@ if [[ -n "$base_ref" ]] && has_line FAIL; then
                 my $rel = ($pkg_prefix ne "" && index($path, $pkg_prefix) == 0) ? substr($path, length($pkg_prefix)) : $path;
                 my $nlines = ($text =~ tr/\n//);
                 my $count = grep { /$swift_re/ } @lines;
-                my ($limit, $climit) = $path =~ m{/Tests/} ? ($ENV{STFL}, 0) : ($ENV{SFL}, 3);
+                my ($limit, $climit) = $path =~ m{(?:^|/)Tests/} ? ($ENV{STFL}, 0) : ($ENV{SFL}, 3);
                 printf "swift-file\t%s\t%d\t%d\t%d\t%d\n", $rel, $nlines, $count, $limit, $climit;
               }
               my $src_prefix = $pkg ne "" ? "$pkg/Sources/" : "Sources/";
