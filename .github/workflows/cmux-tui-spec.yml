@@ -2431,7 +2431,7 @@ jobs:
           have="${CARGO_HOME:-$HOME/.cargo}"
           if ! want="$(bash scripts/ci/clippy-base-seed.sh cargo-home-prepare)"; then echo "the seed is skipped"; exit 0; fi
           for name in config.toml config credentials.toml; do
-            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then ln -s "$have/$name" "$want/$name"; fi
+            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then cp -n "$have/$name" "$want/$name" 2>/dev/null || true; fi
           done
           echo "CARGO_HOME=$want" >> "$GITHUB_ENV"
           echo "CARGO_HOME=$want (was $have)"
@@ -2805,8 +2805,15 @@ jobs:
           # are named like the third-party http and digest, so that deleted them and a restore rebuilt 27 crates.
           cargo metadata --no-deps --format-version 1 --manifest-path cmux-tui/Cargo.toml > "$RUNNER_TEMP/cargo-metadata.json"
           python3 -I scripts/ci/cargo_target_strip.py "$cache_target" --cargo-metadata "$RUNNER_TEMP/cargo-metadata.json"
-          rm -rf "$REGISTRY/src"
-          du -sh "$cache_target" "$REGISTRY" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Snapshot cache+index without deleting $REGISTRY/src in place: elastic slots share the seed CARGO_HOME.
+          reg_snap="$(mktemp -d "$RUNNER_TEMP/cmux-tui-r2-registry.XXXXXX")"
+          for sub in cache index; do
+            if [[ -d "$REGISTRY/$sub" ]]; then
+              cp -al "$REGISTRY/$sub" "$reg_snap/$sub" 2>/dev/null || cp -a "$REGISTRY/$sub" "$reg_snap/$sub"
+            fi
+          done
+          echo "registry-path=$reg_snap" >> "$GITHUB_OUTPUT"
+          du -sh "$cache_target" "$reg_snap" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Save the cargo build to R2
         if: ${{ !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-strip.outcome == 'success' }}
@@ -2825,7 +2832,7 @@ jobs:
           key: ${{ env.CLIPPY_BUILD_COLD == 'true' && steps.r2-cargo-key.outputs.partial-key || steps.r2-cargo-key.outputs.target-key }}
 
       - name: Save the cargo registry to R2
-        if: ${{ !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-strip.outcome == 'success' && steps.r2-cargo-registry.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-strip.outcome == 'success' && steps.r2-cargo-registry.outputs.cache-hit != 'true' && steps.r2-cargo-strip.outputs.registry-path != '' }}
         timeout-minutes: 6
         continue-on-error: true
         uses: ./.github/actions/cache-save
@@ -2836,20 +2843,27 @@ jobs:
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
         with:
           backend: r2
-          path: ${{ steps.r2-cargo-key.outputs.registry }}
+          path: ${{ steps.r2-cargo-strip.outputs.registry-path }}
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
 
       - name: Remove the temporary clippy target snapshot
-        if: ${{ always() && steps.r2-cargo-strip.outputs.snapshot-path != '' }}
+        if: ${{ always() && (steps.r2-cargo-strip.outputs.snapshot-path != '' || steps.r2-cargo-strip.outputs.registry-path != '') }}
         continue-on-error: true
         timeout-minutes: 2
         env:
           SNAPSHOT_PATH: ${{ steps.r2-cargo-strip.outputs.snapshot-path }}
+          REGISTRY_SNAP: ${{ steps.r2-cargo-strip.outputs.registry-path }}
         run: |
           set -euo pipefail
           # Never the checkout's target or the slot's tree, even on failure.
-          [[ -n "${RUNNER_TEMP:-}" && "$SNAPSHOT_PATH" == "$RUNNER_TEMP"/cmux-tui-r2-target.* && "${SNAPSHOT_PATH%/*}" == "$RUNNER_TEMP" && ! -L "$SNAPSHOT_PATH" ]] || exit 1
-          rm -rf -- "$SNAPSHOT_PATH"
+          if [[ -n "$SNAPSHOT_PATH" ]]; then
+            [[ -n "${RUNNER_TEMP:-}" && "$SNAPSHOT_PATH" == "$RUNNER_TEMP"/cmux-tui-r2-target.* && "${SNAPSHOT_PATH%/*}" == "$RUNNER_TEMP" && ! -L "$SNAPSHOT_PATH" ]] || exit 1
+            rm -rf -- "$SNAPSHOT_PATH"
+          fi
+          if [[ -n "$REGISTRY_SNAP" ]]; then
+            [[ -n "${RUNNER_TEMP:-}" && "$REGISTRY_SNAP" == "$RUNNER_TEMP"/cmux-tui-r2-registry.* && "${REGISTRY_SNAP%/*}" == "$RUNNER_TEMP" && ! -L "$REGISTRY_SNAP" ]] || exit 1
+            rm -rf -- "$REGISTRY_SNAP"
+          fi
 
       # Before the sticky disk's post step commits it: bound it, then record the source
       # mtimes and the commit next to the artifacts, so the next run restores them.

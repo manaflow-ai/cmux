@@ -120,5 +120,50 @@ class BloblessGodfilesTests(unittest.TestCase):
         self.assertLessEqual(fetches, 2, f"{fetches} fetches for one file's history")
 
 
+    def test_base_with_file_for_rust_without_only_flag_has_no_cd_error(self) -> None:
+        # Regression: --base REF --file <rust_file> (without --only rust) used to call pkg_rel
+        # against a temp base_tree lacking Packages/macOS/CmuxNext and print a `cd: ... No such file` error.
+        pkg_file = "Packages/macOS/CmuxNext/Sources/Demo/Demo.swift"
+        base = commit_files(self.src, {
+            pkg_file: "struct Demo {\n}\n",
+            "cmux-tui/src/big_probe.rs": BIG,
+        }, "base")
+        head = commit_files(self.src, {
+            "cmux-tui/src/big_probe.rs": BIG.replace("line 0", "line zero"),
+        }, "head")
+        proc = subprocess.run(
+            ["bash", str(SCRIPT), "--base", base, "--file", "cmux-tui/src/big_probe.rs",
+             str(self.src / "Packages/macOS/CmuxNext")],
+            cwd=self.src, env=ENV, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("No such file or directory", proc.stderr)
+
+    def test_base_without_file_measures_swift_types_and_catches_extension_growth(self) -> None:
+        decl = "struct BigType {\n" + "".join(f"    let a{i} = {i}\n" for i in range(600)) + "}\n"
+        ext_base = "extension BigType {\n" + "".join(f"    func f{i}() {{}}\n" for i in range(420)) + "}\n"
+        ext_grow = "extension BigType {\n" + "".join(f"    func f{i}() {{}}\n" for i in range(450)) + "}\n"
+        base = commit_files(self.src, {
+            "Packages/macOS/CmuxNext/Sources/Demo/BigType.swift": decl,
+            "Packages/macOS/CmuxNext/Sources/Demo/BigType+Ext.swift": ext_base,
+            "cmux-tui/src/big_probe.rs": BIG,
+        }, "base")
+        # Touch an unrelated file: inherited Swift file, Swift type, and Rust file debt must all pass.
+        commit_files(self.src, {"Packages/macOS/CmuxNext/Sources/Demo/Small.swift": "let x = 1\n"}, "clean")
+        proc = subprocess.run(
+            ["bash", str(SCRIPT), "--base", base, str(self.src / "Packages/macOS/CmuxNext")],
+            cwd=self.src, env={**ENV, "GODFILES_NO_BLAME": "1"}, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("Demo/BigType", proc.stdout)
+        # Grow BigType via its extension file: must fail on the grown swift-type.
+        commit_files(self.src, {"Packages/macOS/CmuxNext/Sources/Demo/BigType+Ext.swift": ext_grow}, "grow-ext")
+        proc2 = subprocess.run(
+            ["bash", str(SCRIPT), "--base", base, str(self.src / "Packages/macOS/CmuxNext")],
+            cwd=self.src, env={**ENV, "GODFILES_NO_BLAME": "1"}, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(proc2.returncode, 1, proc2.stdout + proc2.stderr)
+        self.assertIn("god type: type Demo/BigType", proc2.stdout + proc2.stderr)
+
 if __name__ == "__main__":
     unittest.main()

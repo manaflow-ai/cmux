@@ -780,7 +780,7 @@ struct TabOverview<Source: TabsDataSource>: View {
         // One glass container for the bar: the controls share one backdrop
         // capture, re-rendered on every scroll frame (spacing 0: they never
         // blend into one shape).
-        return GlassEffectContainer(spacing: 0) {
+        return cmuxTabsGlassContainer(spacing: 0) {
         ZStack(alignment: .topLeading) {
             // Glass ignores inherited opacity: out of the hierarchy while selecting.
             if !selecting {

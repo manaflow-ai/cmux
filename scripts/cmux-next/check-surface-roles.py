@@ -46,6 +46,10 @@ LITERAL = re.compile(r"#[0-9a-fA-F]{3,8}\b|(?<![\w-])\d*\.?\d+(?:px|rem|em|ms|s)
 NEUTRAL_FIELDS = FIELDS | {"style", "veil", "rim"}
 # A neutral role may tint its veil with the theme's surface ("theme") instead of the gray ("gray", the default).
 VEIL_TINTS = ("gray", "theme")
+# Shrink-only baseline of neutral roles that do not yet take the theme's veil tint (`veilTint: "theme"`):
+# `group` tints with the group's own color; `sheet` is pre-existing neutral dialog glass. Every other
+# neutral role (including `card`, `toast`, `prompt`, and any new role) must set `"veilTint": "theme"`.
+UNTHEMED_NEUTRAL_ROLES = {"group", "sheet"}
 
 
 def load():
@@ -68,6 +72,16 @@ def load():
         if role["tone"] == "neutral":
             assert set(role) - {"veilTint"} == NEUTRAL_FIELDS, role
             assert role.get("veilTint", "gray") in VEIL_TINTS, role
+            if role["name"] in UNTHEMED_NEUTRAL_ROLES:
+                assert not takes_theme_tint(role), (
+                    "%s now takes the theme tint; remove it from UNTHEMED_NEUTRAL_ROLES in check-surface-roles.py"
+                    % role["name"]
+                )
+            else:
+                assert takes_theme_tint(role), (
+                    "%s is a neutral glass role without veilTint \"theme\": add \"veilTint\": \"theme\" so it adopts the theme tint"
+                    % role["name"]
+                )
             assert role["style"].isidentifier(), role
             styles.append(role["style"])
             for appearance in ("dark", "light"):

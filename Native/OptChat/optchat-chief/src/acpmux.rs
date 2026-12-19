@@ -14,6 +14,9 @@ use serde_json::{Value, json};
 
 use crate::rpc::{Notification, RpcClient, RpcError};
 
+mod models;
+pub use models::ModelCatalog;
+
 /// Longest wait for one steer withdraw (`withdraw_steer`).
 const WITHDRAW_WAIT: Duration = Duration::from_secs(5);
 
@@ -161,36 +164,97 @@ pub fn harness_family(answer: &Value, harness: &str) -> Result<Family, String> {
     cmux_chief::policy::harness::family(answer, harness).map(|f| Family::from_name(&f))
 }
 
+const QUERY_RETRY: Duration = Duration::from_millis(250);
+
+/// Once a peer is verified it gets the full control deadline, even on
+/// the last discovery poll. Only shorten a first probe into a suspected
+/// keeper if there is still time for a fresh connection afterwards.
+fn query_wait(probe: bool, discovery_left: Duration) -> Duration {
+    let brief = Duration::from_secs(2);
+    if probe && discovery_left > brief + QUERY_RETRY {
+        brief
+    } else {
+        crate::rpc::CONTROL_DEADLINE
+    }
+}
+
 /// `_acpmux/harnesses` from the daemon at `socket` (started when it does not
 /// answer, as the link starts it), on a connection of its own.
 pub fn query_harnesses(socket: &std::path::Path, log: &dyn Fn(&str)) -> Result<Value, String> {
+    let until = std::time::Instant::now() + crate::acpmux_daemon::startup_wait();
+    let mut restarting = crate::acpmux_daemon::has_keeper(socket);
     crate::acpmux_daemon::ensure(socket, log)?;
-    let client = crate::acpmux_peer::connect(socket, |_| {})
-        .map_err(|e| format!("connect {}: {e}", socket.display()))?;
-    let result = client
-        .request(
+    // The keeper leaves before the successor publishes its fresh socket.
+    // Remember a handoff through that gap. A stale marker must not keep
+    // imposing a short timeout on a verified, slow but serving daemon.
+    let remaining = || until.saturating_duration_since(std::time::Instant::now());
+    let mut first = true;
+    let (client, init) = loop {
+        let held = crate::acpmux_daemon::has_keeper(socket);
+        restarting |= held;
+        let wait = query_wait(first && held, remaining());
+        match connect_for_query(socket, wait) {
+            Ok(link) => break link,
+            Err(error) => {
+                restarting |= crate::acpmux_daemon::has_keeper(socket);
+                // We may have arrived during publication without ever
+                // seeing the marker. Allow one fresh, peer-checked dial.
+                if (!restarting && !first) || remaining().is_zero() {
+                    return Err(error);
+                }
+                first = false;
+                // A refused or stale peer can fail immediately.
+                std::thread::sleep(remaining().min(QUERY_RETRY));
+                let discovery = if restarting {
+                    remaining()
+                } else {
+                    Duration::ZERO
+                };
+                if !crate::acpmux_daemon::await_next(socket, discovery) {
+                    return Err(error);
+                }
+            }
+        }
+    };
+    let answer = client.request("_acpmux/harnesses", json!({}));
+    client.close();
+    let mut answer = answer.map_err(|e| format!("harnesses: {e}"))?;
+    // What the daemon can do, for the brains (brain_home.rs `prepare`).
+    if let Some(map) = answer.as_object_mut() {
+        map.insert(
+            DAEMON_FEATURES.to_owned(),
+            json!({
+                "builtinPresets": builtin_presets(&init),
+                "brainPresets": has_feature(&init, BRAIN_PRESETS_FEATURE),
+            }),
+        );
+    }
+    Ok(answer)
+}
+
+fn initialize(client: &RpcClient, socket: &Path, wait: Duration) -> Result<Value, String> {
+    // The daemon may release its lock after we connect. Stop waiting
+    // for a queued response when only a listener keeper remains.
+    client
+        .request_watching(
             "initialize",
             json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "optchat-chief", "version": env!("CARGO_PKG_VERSION")}}),
+            wait,
+            &mut |_| !crate::acpmux_daemon::keeper_only(socket),
         )
         .map_err(|e| format!("initialize: {e}"))
-        .and_then(|init| {
-            let mut answer = client
-                .request("_acpmux/harnesses", json!({}))
-                .map_err(|e| format!("harnesses: {e}"))?;
-            // What the daemon can do, for the brains (brain_home.rs `prepare`).
-            if let Some(map) = answer.as_object_mut() {
-                map.insert(
-                    DAEMON_FEATURES.to_owned(),
-                    json!({
-                        "builtinPresets": builtin_presets(&init),
-                        "brainPresets": has_feature(&init, BRAIN_PRESETS_FEATURE),
-                    }),
-                );
-            }
-            Ok(answer)
-        });
-    client.close();
-    result
+}
+
+fn connect_for_query(socket: &Path, wait: Duration) -> Result<(Arc<RpcClient>, Value), String> {
+    let client = crate::acpmux_peer::connect(socket, |_| {})
+        .map_err(|e| format!("connect {}: {e}", socket.display()))?;
+    match initialize(&client, socket, wait) {
+        Ok(init) => Ok((client, init)),
+        Err(error) => {
+            client.close();
+            Err(error)
+        }
+    }
 }
 
 /// The key `query_harnesses` adds to its answer: `{builtinPresets, brainPresets}`.
@@ -374,25 +438,15 @@ pub trait AgentPort: Send + Sync {
     fn set_mode(&self, _session: &str, _mode: &str) -> Result<(), String> {
         Err("set_mode is not supported".into())
     }
-    /// Asks acpmux to probe `harness`'s models now (`_acpmux/models
-    /// {"probe": [harness]}`): a harness outside the start-time probe list
-    /// (`ACPMUX_PROBE_HARNESSES`) the Chief now uses. Does not wait.
-    fn probe_models(&self, _harness: &str) -> Result<(), String> {
-        Ok(())
+    /// One catalog read for the conversation, its default, and memory
+    /// summaries. Only a conversation on a peer asks for the peers' models.
+    /// `probe` allows background discovery for a newly selected harness.
+    fn model_catalog(&self, _harness: &str, _probe: &[String]) -> Result<ModelCatalog, String> {
+        Ok(ModelCatalog::default())
     }
 
-    /// The models acpmux offers for `harness` (`_acpmux/models`), each
-    /// `{"id", "name"}` with the picker's catalog fields, in its order: what
-    /// an engine set may pick.
-    fn offered_models(&self, _harness: &str) -> Result<Vec<Value>, String> {
-        Ok(Vec::new())
-    }
-
-    /// The model `harness` runs while a Chief chooses none: acpmux's catalog
-    /// `defaultModel` for it (Codex: `gpt-6.2-sol`), else None. The engine
-    /// answer names it so the Chief card selects what runs, not its first row.
-    fn default_model(&self, _harness: &str) -> Option<String> {
-        None
+    fn offered_models(&self, harness: &str) -> Result<Vec<Value>, String> {
+        Ok(self.model_catalog(harness, &[])?.offered(harness))
     }
 
     /// The daemon's `_acpmux/harnesses` answer: every profile with its kind,
@@ -404,6 +458,10 @@ pub trait AgentPort: Send + Sync {
 
     /// Only the local daemon can confirm that a text request using this
     /// global config would respect its current harness and account settings.
+    fn allows_pi_compaction(&self, _home: &Path) -> Result<bool, String> {
+        Ok(false)
+    }
+
     fn allows_opencode_compaction(
         &self,
         _home: &Path,
@@ -792,21 +850,6 @@ impl Acpmux {
         store(&self.with_prompt, with_prompt);
     }
 
-    /// `harness`'s entry of this acpmux's `_acpmux/models` answer (Null when it lists none).
-    fn models_entry(&self, harness: &str) -> Result<Value, String> {
-        let catalog = self
-            .client()?
-            .request("_acpmux/models", models_params(harness))
-            .map_err(|e| format!("models: {e}"))?;
-        Ok(catalog["harnesses"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|h| h["harness"] == harness)
-            .cloned()
-            .unwrap_or(Value::Null))
-    }
-
     fn client(&self) -> Result<Arc<RpcClient>, String> {
         self.client
             .lock()
@@ -881,6 +924,9 @@ impl Acpmux {
                 // daemon takes its socket within HANDOFF_WAIT, the host's
                 // sessions ended with it, and it never starts another.
                 let mut linked = false;
+                // A failed reconnect must not reset the handoff clock or
+                // discard the longer window of a still-running turn.
+                let mut handoff_until = None;
                 // A refused socket peer (cx-ggai) is logged once, not at every retry.
                 let mut last_error = String::new();
                 loop {
@@ -888,6 +934,7 @@ impl Acpmux {
                     match this.connect_once(&sink, &*log, !linked && this.starts) {
                         Ok(closed) => {
                             linked = true;
+                            delay = Duration::from_millis(500);
                             last_error.clear();
                             let _ = closed.recv();
                             log("acpmux connection closed");
@@ -904,25 +951,37 @@ impl Acpmux {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .take()
                         .is_some();
-                    let wait = if disconnected && this.link_down() {
-                        crate::acpmux_daemon::ACTIVE_HANDOFF_WAIT
-                    } else {
-                        crate::acpmux_daemon::HANDOFF_WAIT
-                    };
+                    if disconnected {
+                        let wait = if this.link_down() {
+                            crate::acpmux_daemon::ACTIVE_HANDOFF_WAIT
+                        } else {
+                            crate::acpmux_daemon::HANDOFF_WAIT
+                        };
+                        handoff_until = Some(std::time::Instant::now() + wait);
+                    }
                     sink(AgentEvent::Down);
                     // A joining link (Acpmux::joining) owns no sessions: a
                     // daemon that went away may come back, so it retries.
-                    if linked && this.starts && !crate::acpmux_daemon::reachable(&this.socket) {
+                    let remaining = handoff_until.map_or(Duration::ZERO, |until| {
+                        until.saturating_duration_since(std::time::Instant::now())
+                    });
+                    if linked && this.starts && !crate::acpmux_daemon::ready(&this.socket) {
                         // A handoff, not an end (cx-ebm.54): the next daemon,
                         // started by the client that handed this one off,
                         // adopted the sessions. Join it; never start one.
-                        if crate::acpmux_daemon::await_next(&this.socket, wait) {
+                        if crate::acpmux_daemon::await_next(&this.socket, remaining) {
                             log("acpmux daemon was handed off; joining the next one");
                             continue;
                         }
                         log("acpmux daemon ended; the host does not start another");
                         sink(AgentEvent::Ended);
                         return;
+                    }
+                    // An overlap can still answer the probe and fail the
+                    // handshake. Keep checking within the prompt's window.
+                    if this.starts && !remaining.is_zero() {
+                        std::thread::sleep(remaining.min(Duration::from_millis(500)));
+                        continue;
                     }
                     if started.elapsed() > Duration::from_secs(30) {
                         delay = Duration::from_millis(500);
@@ -957,12 +1016,7 @@ impl Acpmux {
         })
         .map_err(|e| format!("connect {}: {e}", self.socket.display()))?;
         let result = (|| {
-            let init = client
-                .request(
-                    "initialize",
-                    json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "optchat-chief", "version": env!("CARGO_PKG_VERSION")}}),
-                )
-                .map_err(|e| format!("initialize: {e}"))?;
+            let init = initialize(&client, &self.socket, crate::rpc::CONTROL_DEADLINE)?;
             // The watch answers with the session list: reading it again at once spent
             // the connection's second paced list (acpmux `hub/list_guard.rs`).
             let watched = whole_list(
@@ -1619,7 +1673,7 @@ pub fn new_session_watching(
     if spec.fast
         && let Err(e) = client.request(
             "session/set_config_option",
-            json!({"sessionId": id, "configId": FAST_MODE_OPTION, "value": "on"}),
+            json!({"sessionId": id, "configId": FAST_MODE_OPTION, "value": models::fast_value(&result)}),
         )
     {
         let _ = client.request("_acpmux/kill", json!({"sessionId": id, "purge": true}));
@@ -1862,49 +1916,31 @@ impl AgentPort for Acpmux {
             .map_err(|e| format!("set_mode {mode}: {e}"))
     }
 
-    fn probe_models(&self, harness: &str) -> Result<(), String> {
+    fn model_catalog(&self, harness: &str, probe: &[String]) -> Result<ModelCatalog, String> {
         let mut params = models_params(harness);
-        params["probe"] = json!([harness]);
+        if !probe.is_empty() {
+            params["probe"] = json!(probe);
+        }
         self.client()?
             .request("_acpmux/models", params)
-            .map(|_| ())
-            .map_err(|e| format!("models probe: {e}"))
-    }
-
-    fn offered_models(&self, harness: &str) -> Result<Vec<Value>, String> {
-        let entry = self.models_entry(harness)?;
-        Ok(entry["models"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|m| {
-                let id = m["id"].as_str()?;
-                let name = m["name"].as_str().unwrap_or(id);
-                let mut offered = json!({"id": id, "name": name});
-                // The picker's metadata (family sections, alias dedupe, the
-                // efforts and fast tier a model takes); prices and curation
-                // flags stay acpmux's.
-                for key in PICKER_FIELDS {
-                    if let Some(value) = m.get(*key).filter(|v| !v.is_null()) {
-                        offered[*key] = value.clone();
-                    }
-                }
-                Some(offered)
-            })
-            .collect())
-    }
-
-    fn default_model(&self, harness: &str) -> Option<String> {
-        let entry = self.models_entry(harness).ok()?;
-        entry["catalog"]["defaultModel"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned)
+            .map(ModelCatalog)
+            .map_err(|e| format!("models: {e}"))
     }
 
     fn harness_catalog(&self) -> Result<Value, String> {
         self.client()?
             .request("_acpmux/harnesses", json!({}))
+            .map_err(|e| format!("harnesses: {e}"))
+    }
+
+    fn allows_pi_compaction(&self, home: &Path) -> Result<bool, String> {
+        self.client()?
+            .request_within(
+                "_acpmux/harnesses",
+                json!({"piCompaction": {"home": home}}),
+                Duration::from_millis(500),
+            )
+            .map(|reply| reply["piCompaction"] == true)
             .map_err(|e| format!("harnesses: {e}"))
     }
 
@@ -1915,9 +1951,10 @@ impl AgentPort for Acpmux {
         data: &Path,
     ) -> Result<bool, String> {
         self.client()?
-            .request(
+            .request_within(
                 "_acpmux/harnesses",
                 json!({"opencodeCompaction": {"home": home, "config": config, "data": data}}),
+                Duration::from_millis(500),
             )
             .map(|reply| reply["opencodeCompaction"] == true)
             .map_err(|e| format!("harnesses: {e}"))
@@ -2122,23 +2159,6 @@ fn models_params(harness: &str) -> Value {
     }
 }
 
-/// The catalog fields of an `_acpmux/models` entry the Chief's model picker
-/// reads (Home's Chief card: family sections, alias dedupe, per-model efforts,
-/// the fast tier, context variants).
-const PICKER_FIELDS: &[&str] = &[
-    "family",
-    "provider",
-    "shortName",
-    "efforts",
-    "defaultEffort",
-    "fast",
-    "aliases",
-    "resolvedModel",
-    "contextWindow",
-    "releaseDate",
-    "description",
-];
-
 #[cfg(test)]
 mod whole_list_tests {
     use std::cell::RefCell;
@@ -2227,6 +2247,22 @@ mod running_processes_tests {
 #[cfg(test)]
 mod wait_start_tests {
     use super::{SessionSpec, chief_tags, session_meta};
+
+    #[test]
+    fn discovery_never_consumes_the_final_peers_service_deadline() {
+        use super::query_wait;
+        use crate::rpc::CONTROL_DEADLINE;
+        use std::time::Duration;
+
+        let late = Duration::from_millis(200);
+        assert_eq!(query_wait(true, late), CONTROL_DEADLINE);
+        assert_eq!(query_wait(false, Duration::ZERO), CONTROL_DEADLINE);
+        assert_eq!(query_wait(false, Duration::from_secs(25)), CONTROL_DEADLINE);
+        assert_eq!(
+            query_wait(true, Duration::from_secs(25)),
+            Duration::from_secs(2)
+        );
+    }
 
     #[test]
     fn a_chiefs_own_session_waits_on_its_harness_and_no_other_does() {

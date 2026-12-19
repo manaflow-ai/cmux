@@ -388,4 +388,107 @@ fi
 grep -q "\[surface-window\] stale allowance" < <(printf '%s\n' "$out") || { echo "check-overlay-glass.test: the stale entry not named"; echo "$out"; exit 1; }
 rm -rf "$server"
 
+# Unthemed glass ([unthemed-glass]): disabling CardSurfaceView theme tint, raw NSGlassEffectView or
+# SwiftUI .glassEffect outside glass builders, painting from .look(...).veil instead of Palette.veil(of:),
+# passing an unthemed neutral tone, or defining a FloatingGlassStyle without veilTakesThemeTint: true.
+expect_fail unthemed-card-prop unthemed-glass 'final class MediaCard: NSView {
+    let surface = CardSurfaceView()
+    func build() { surface.takesThemeTint = false }
+}'
+expect_fail unthemed-card-default unthemed-glass 'public final class DemoCardSurface: NSView {
+    public var takesThemeTint = false
+}'
+expect_fail raw-nsglass unthemed-glass 'final class MediaCard: NSView {
+    let glass = NSGlassEffectView(frame: .zero)
+}'
+expect_fail raw-swiftui-glass unthemed-glass 'struct MediaCard: View {
+    var body: some View { Text("Now Playing").glassEffect(.regular) }
+}'
+expect_fail raw-neutral-veil unthemed-glass 'final class EditBar: NSView {
+    func paint() {
+        let veil = FloatingGlassStyle.card.look(isDark: true).veil.nsColor
+        layer?.backgroundColor = veil.cgColor
+    }
+}'
+expect_fail unthemed-tone-neutral unthemed-glass 'final class MediaCard: NSView {
+    let glass = Glass.makeOverlayPanel(cornerRadius: 12, tone: .neutral)
+}'
+expect_fail unthemed-tone-dialog unthemed-glass 'final class MediaCard: NSView {
+    let glass = Glass.makeOverlayPanel(cornerRadius: 12, tone: .neutralGlass(.dialog))
+}'
+expect_fail unthemed-floating-style unthemed-glass 'extension FloatingGlassStyle {
+    static let custom = FloatingGlassStyle(
+        cornerDepth: 0, darkVeilAlpha: 0.42, lightVeilAlpha: 0.45,
+        darkRim: (0.22, 0.04), lightRim: (0.8, 0.08), castsShadow: false
+    )
+}'
+expect_pass themed-glass-primitives 'final class MediaCard: NSView {
+    let card = CardSurfaceView()
+    let panel = Glass.makeOverlayPanel(cornerRadius: 12, tone: .theme)
+    let transient = Glass.makeOverlayPanel(cornerRadius: 12, tone: .neutralGlass(.transient))
+    let role = Glass.makeSurface(.card)
+    func paint() {
+        let veil = Palette.veil(of: .card)
+        let alpha = FloatingGlassStyle.card.look(isDark: true).veil.alpha
+        _ = (veil, alpha)
+    }
+}
+extension FloatingGlassStyle {
+    static let themedCustom = FloatingGlassStyle(
+        cornerDepth: 0, darkVeilAlpha: 0.42, lightVeilAlpha: 0.45,
+        darkRim: (0.22, 0.04), lightRim: (0.8, 0.08), castsShadow: false,
+        veilTakesThemeTint: true
+    )
+}'
+expect_pass unthemed-glass-allowed 'final class SpecialGlass: NSView {
+    let raw = NSGlassEffectView(frame: .zero) // glass-unthemed-allow: system-tinted demo
+    let levelRaw = NSGlassEffectView(frame: .zero) // glass-level-allow: system control glass
+    // glass-unthemed-allow: intentional neutral test surface
+    let style = FloatingGlassStyle(cornerDepth: 0, darkVeilAlpha: 0.42, lightVeilAlpha: 0.45,
+                                   darkRim: (0.22, 0.04), lightRim: (0.8, 0.08), castsShadow: false)
+}'
+
+# check-surface-roles.py rejects a card (or any non-allowlisted neutral role) that drops veilTint "theme".
+roles_tmp="$(mktemp -d "${TMPDIR:-/tmp}/cmux-surface-roles.XXXXXX")"
+python3 -I - "$ROOT_DIR" "$roles_tmp" <<'PY'
+import json, pathlib, shutil, subprocess, sys
+root, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+files = [
+    "scripts/cmux-next/check-surface-roles.py",
+    "schemas/surface-roles/surface-roles.json",
+    "schemas/design-scale/design-scale.json",
+    "webviews/src/ui/glass/glass.css",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/FloatingGlass/SurfaceRole.swift",
+    "Packages/Shared/CmuxTheme/Sources/CmuxTheme/TransientMaterial.swift",
+    "Packages/Shared/CmuxTheme/Sources/CmuxTheme/ContentSurfaceLevel.swift",
+]
+for rel in files:
+    target = dst / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(root / rel, target)
+ok = subprocess.run([sys.executable, "-I", str(dst / "scripts/cmux-next/check-surface-roles.py")],
+                    capture_output=True, text=True)
+assert ok.returncode == 0, f"check-surface-roles failed on copy: {ok.stdout}{ok.stderr}"
+schema = dst / "schemas/surface-roles/surface-roles.json"
+data = json.loads(schema.read_text())
+for role in data["roles"]:
+    if role["name"] == "card":
+        role.pop("veilTint", None)
+schema.write_text(json.dumps(data, indent=2))
+bad = subprocess.run([sys.executable, "-I", str(dst / "scripts/cmux-next/check-surface-roles.py")],
+                     capture_output=True, text=True)
+assert bad.returncode != 0, "check-surface-roles passed after dropping veilTint from card"
+assert "veilTint" in (bad.stdout + bad.stderr), f"expected veilTint error: {bad.stdout}{bad.stderr}"
+PY
+rm -rf "$roles_tmp"
+
+# Regression: unqualified makeMenuPanel(...) (no "Glass." prefix) with NSHostingView must still trigger [menu-hosting].
+expect_fail unqualified-menu-hosting menu-hosting 'extension Glass {
+    func buildMenu() {
+        let panel = makeMenuPanel(content: NSView())
+        let host = NSHostingView(rootView: EmptyView())
+        _ = (panel, host)
+    }
+}'
+
 echo "check-overlay-glass.test: ok"
