@@ -82,14 +82,17 @@ final class WindowKeyFamily {
     }
 
     func add(_ view: WindowMaterialView) {
+        DesignSettings.shared.dimFollowers.add(self)
         views.add(view)
         if observers.isEmpty { startObserving() }
     }
 
     func remove(_ view: WindowMaterialView) {
         views.remove(view)
+        guard views.allObjects.isEmpty else { return }
+        DesignSettings.shared.dimFollowers.remove(self)
         // The last view left: no one reads the state, so no notice should cost a check.
-        if views.allObjects.isEmpty, onInactiveChange == nil, !keepsPageKeyLook { observers.removeAll() }
+        if onInactiveChange == nil, !keepsPageKeyLook { observers.removeAll() }
     }
 
     private func startObserving() {
@@ -100,11 +103,12 @@ final class WindowKeyFamily {
                      NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification,
                      NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification]
         observers = names.map { name in MainActorObservation(name, center: environment.center) { [weak self] in self?.keyDidMove() } }
-        observers.append(MainActorObservation(WindowMaterialView.inactiveDimDidChange, center: environment.center) { [weak self] in
-            self?.forEachView { $0.updateInactiveTint() }
-        })
         // Key changes while it did not observe: read where the keyboard is now.
         keyDidMove()
+    }
+
+    func inactiveDimChanged() {
+        forEachView { $0.updateInactiveTint() }
     }
 
     private func forEachView(_ body: (WindowMaterialView) -> Void) {

@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextCompat
+import CmuxNextWakeups
 
 /// `appearance.mode` on this app (Leo, 2026-11-21: "debate on the appearance; the functionality is
 /// relatively obvious"): Light and Dark pin `NSApp.appearance`, Match System (the default) clears it
@@ -36,7 +37,7 @@ extension AppearanceModeSetting {
     /// is not reapplied, so a `debug.appearance` override stays until the setting itself changes.
     @MainActor public static func follow(_ settings: SettingsController, app: NSApplication = .shared) {
         AppIconMode.followDockIcon(settings) { name in
-            app.applicationIconImage = name.flatMap { NSImage(named: $0) }
+            app.applicationIconImage = NSImage(named: name)
         }
         // task-owner: lives as long as the settings controller; event-driven (Observation)
         Task { [weak settings] in
@@ -51,22 +52,38 @@ extension AppearanceModeSetting {
     }
 }
 
+extension UserDefaults {
+    /// Give the macOS preference a typed key path for KVO.
+    @objc(AppleInterfaceStyle) fileprivate dynamic var systemInterfaceStyle: String? {
+        string(forKey: "AppleInterfaceStyle")
+    }
+}
+
 extension AppIconMode {
-    /// Start after applicationDidFinishLaunching. A nil applicationIconImage restores
-    /// the bundle icon, so macOS handles appearance changes even when cmux has a pinned theme.
+    /// The bundle icon can stay light in Dark Mode. Read the Mac's appearance directly
+    /// since cmux can pin its own effectiveAppearance to either theme.
     @MainActor @discardableResult
     package static func followDockIcon(
         _ settings: SettingsController,
-        setIcon: @escaping @MainActor (String?) -> Void
+        defaults: UserDefaults = .standard,
+        setIcon: @escaping @MainActor @Sendable (String) -> Void
     ) -> Task<Void, Never> {
         // task-owner: the app's settings controller, for the lifetime of the app.
         Task {
             await settings.waitForLoad(atLeast: 1)
-            var current = AppIconMode.automatic
-            for await mode in ObservationStream({ settings.loaded(\.appIcon) }) where mode != current {
-                current = mode
+            var appearance: NSKeyValueObservation?
+            defer { appearance?.invalidate() }
+            for await mode in ObservationStream({ settings.loaded(\.appIcon) }) {
+                appearance = nil
                 switch mode {
-                case .automatic: setIcon(nil)
+                case .automatic:
+                    appearance = defaults.observe(\.systemInterfaceStyle, options: [.initial, .new]) { @Sendable prefs, _ in
+                        let dark = prefs.systemInterfaceStyle == "Dark"
+                        MainDelivery().run {
+                            guard settings.loaded(\.appIcon) == .automatic else { return }
+                            setIcon(dark ? "AppIconDark" : "AppIconLight")
+                        }
+                    }
                 case .light: setIcon("AppIconLight")
                 case .dark: setIcon("AppIconDark")
                 }

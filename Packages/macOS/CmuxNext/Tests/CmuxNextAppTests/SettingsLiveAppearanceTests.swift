@@ -58,20 +58,29 @@ import Testing
             // Start observing after the load, just as at launch. Record the AppKit writes
             // without changing the test runner's own Dock icon.
             await settings.reload()
-            let changes = AsyncStream<String?>.makeStream()
-            let task = AppIconMode.followDockIcon(settings) { changes.continuation.yield($0) }
+            let changes = AsyncStream<String>.makeStream()
+            let suite = "dock-appearance-\(UUID().uuidString)"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            defaults.set("Light", forKey: "AppleInterfaceStyle")
+            let task = AppIconMode.followDockIcon(settings, defaults: defaults) {
+                changes.continuation.yield($0)
+            }
             defer { task.cancel() }
             var icons = changes.stream.makeAsyncIterator()
-            #expect(await icons.next() == .some("AppIconDark"))
+            #expect(await icons.next() == "AppIconDark")
             #expect(settings.snapshot.appearanceMode == .light)
             try await call(page, "set", key, .string("light"))
-            #expect(await icons.next() == .some("AppIconLight"))
+            #expect(await icons.next() == "AppIconLight")
+            defaults.set("Dark", forKey: "AppleInterfaceStyle")
             try await call(page, "set", key, .string("automatic"))
-            #expect(await icons.next() == .some(nil))
+            #expect(await icons.next() == "AppIconDark")
+            defaults.set("Light", forKey: "AppleInterfaceStyle")
+            #expect(await icons.next() == "AppIconLight")
             try await call(page, "set", key, .string("dark"))
-            #expect(await icons.next() == .some("AppIconDark"))
+            #expect(await icons.next() == "AppIconDark")
             try await call(page, "reset", key)
-            #expect(await icons.next() == .some(nil))
+            #expect(await icons.next() == "AppIconLight")
             #expect(try await settings.file.value(at: AppIconMode.configPath) == nil)
             #expect(settings.snapshot.appearanceMode == .light)
         }
