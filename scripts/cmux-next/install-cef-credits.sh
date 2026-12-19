@@ -16,13 +16,57 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fw="Chromium Embedded Framework.framework"
 out="$resources/CREDITS.html.gz"
 plain="$resources/CREDITS.html"
-tmp="$out.tmp.$$"
-trap 'rm -f "$tmp"' EXIT
+cache_dir="${CMUX_CEF_CREDITS_CACHE_DIR:-}"
+if [[ -z "$cache_dir" && -n "${HOME:-}" ]]; then
+  if [[ "$(uname -s)" == Darwin ]]; then
+    cache_dir="$HOME/Library/Caches/cmux/cef-credits"
+  else
+    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/cef-credits"
+  fi
+fi
+
+sha256_of() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    sha256sum "$1" | awk '{print $1}'
+  fi
+}
+
+deliver_gz() {
+  local src_gz="$1"
+  rm -f "$plain"
+  if [[ -f "$out" && ! -L "$out" ]] && cmp -s "$src_gz" "$out"; then
+    return 0
+  fi
+  local tmp="$out.tmp.$$"
+  cp "$src_gz" "$tmp"
+  mv -f "$tmp" "$out"
+}
+
+tmp=""
+trap '[[ -z "$tmp" ]] || rm -f "$tmp"' EXIT
+
 for candidate in "$dist/$fw/Resources/CREDITS.html" "$dist/CREDITS.html"; do
   if [[ -f "$candidate" ]]; then
+    key="cand-$(sha256_of "$candidate")"
+    cached="${cache_dir:+$cache_dir/$key.gz}"
+    if [[ -n "$cached" && -f "$cached" && ! -L "$cached" ]]; then
+      deliver_gz "$cached"
+      exit 0
+    fi
+    tmp="$out.tmp.$$"
     gzip -9 -n -c "$candidate" > "$tmp"
+    if [[ -n "$cache_dir" ]] && mkdir -p "$cache_dir" 2>/dev/null; then
+      cp "$tmp" "$cached.tmp.$$" 2>/dev/null && mv -f "$cached.tmp.$$" "$cached" 2>/dev/null || rm -f "$cached.tmp.$$"
+    fi
     rm -f "$plain"
-    mv -f "$tmp" "$out"
+    if [[ -f "$out" && ! -L "$out" ]] && cmp -s "$tmp" "$out"; then
+      rm -f "$tmp"
+    else
+      mv -f "$tmp" "$out"
+    fi
+    tmp=""
     exit 0
   fi
 done
@@ -31,9 +75,24 @@ if [[ ! "$chromium" =~ ^[0-9]+(\.[0-9]+){3}$ || ! -f "$stock" ]]; then
   echo "error: the CEF artifact has no CREDITS.html and no stock credits exist for Chromium $chromium ($stock); see scripts/cmux-next/chromium-credits/README.md" >&2
   exit 1
 fi
+key="stock-${chromium}-$(sha256_of "$stock")"
+cached="${cache_dir:+$cache_dir/$key.gz}"
+if [[ -n "$cached" && -f "$cached" && ! -L "$cached" ]]; then
+  deliver_gz "$cached"
+  exit 0
+fi
+tmp="$out.tmp.$$"
 {
   printf '<!-- INTERIM: stock CEF CREDITS.html for Chromium %s (cef_binary 154.0.28 minimal distribution), shipped until the manaflow-ai/cef fork artifact carries its own generated file. Source: scripts/cmux-next/chromium-credits/README.md -->\n' "$chromium"
   gunzip -c "$stock"
 } | gzip -9 -n > "$tmp"
+if [[ -n "$cache_dir" ]] && mkdir -p "$cache_dir" 2>/dev/null; then
+  cp "$tmp" "$cached.tmp.$$" 2>/dev/null && mv -f "$cached.tmp.$$" "$cached" 2>/dev/null || rm -f "$cached.tmp.$$"
+fi
 rm -f "$plain"
-mv -f "$tmp" "$out"
+if [[ -f "$out" && ! -L "$out" ]] && cmp -s "$tmp" "$out"; then
+  rm -f "$tmp"
+else
+  mv -f "$tmp" "$out"
+fi
+tmp=""

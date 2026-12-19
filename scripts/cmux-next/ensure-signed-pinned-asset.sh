@@ -37,22 +37,97 @@ unavailable() {
   exit 1
 }
 [[ -f "$pin" ]] || unavailable "no pin file $pin"
-read -r sha asset bucket key < <(/usr/bin/python3 -I - "$pin" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1], encoding="utf-8"))
-print(d.get("sha256", ""), d.get("asset", ""), d.get("r2_bucket", ""), d.get("r2_key", ""))
+root=""
+if [[ -n "${CMUX_CUA_ASSET_CACHE_DIR:-}" ]]; then
+  root="$CMUX_CUA_ASSET_CACHE_DIR"
+elif [[ -x "$SCRIPT_DIR/cef-cache-root.sh" ]]; then
+  root="$("$SCRIPT_DIR/cef-cache-root.sh")/cua-helper-v2"
+fi
+
+pin_probe="$(
+  /usr/bin/python3 -I - "$pin" "$root" <<'PY'
+import json, os, re, stat, sys
+pin_path, cache_root = sys.argv[1], sys.argv[2]
+try:
+    with open(pin_path, encoding="utf-8") as fh:
+        d = json.load(fh)
+    if not isinstance(d, dict):
+        d = {}
+except (OSError, ValueError):
+    d = {}
+fields = []
+for k in ("sha256", "asset", "r2_bucket", "r2_key"):
+    val = "" if d.get(k) is None else str(d.get(k))
+    fields.append(val.replace("\r", "").replace("\n", ""))
+sha, asset = fields[0], fields[1]
+verified = "0"
+if (
+    cache_root
+    and re.fullmatch(r"[0-9a-f]{64}", sha)
+    and asset
+    and "/" not in asset
+    and asset not in (".", "..")
+):
+    dest = os.path.join(cache_root, sha, asset)
+    stamp = dest + ".verified"
+    try:
+        st = os.lstat(dest)
+        if stat.S_ISREG(st.st_mode):
+            with open(stamp, encoding="utf-8") as sfh:
+                if sfh.read().strip() == f"{sha} {st.st_size} {st.st_mtime_ns}":
+                    verified = "1"
+    except OSError:
+        pass
+for v in (*fields, verified):
+    print(v)
 PY
-)
+)"
+{
+  IFS= read -r sha || true
+  IFS= read -r asset || true
+  IFS= read -r bucket || true
+  IFS= read -r key || true
+  IFS= read -r cache_verified || true
+} < <(printf '%s\n' "$pin_probe")
+
 [[ "$sha" =~ ^[0-9a-f]{64}$ && -n "$asset" && "$asset" != */* ]] || { echo "error: pin $pin lacks a sha256 or asset" >&2; exit 1; }
-root="${CMUX_CUA_ASSET_CACHE_DIR:-$("$SCRIPT_DIR/cef-cache-root.sh")/cua-helper-v2}"
+[[ -n "$root" ]] || root="$("$SCRIPT_DIR/cef-cache-root.sh")/cua-helper-v2"
 dest="$root/$sha/$asset"
-sha_of() { shasum -a 256 "$1" | awk '{print $1}'; }
-if [[ -f "$dest" ]]; then
-  [[ "$(sha_of "$dest")" == "$sha" ]] && { echo "$dest"; exit 0; }
+sha_of() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    sha256sum "$1" | awk '{print $1}'
+  fi
+}
+write_verified_stamp() {
+  /usr/bin/python3 -I - "$dest" "$sha" <<'PY' 2>/dev/null || true
+import os, stat, sys
+dest, sha = sys.argv[1], sys.argv[2]
+st = os.lstat(dest)
+if not stat.S_ISREG(st.st_mode):
+    sys.exit(0)
+stamp = dest + ".verified"
+tmp = f"{stamp}.tmp.{os.getpid()}"
+with open(tmp, "w", encoding="utf-8") as fh:
+    fh.write(f"{sha} {st.st_size} {st.st_mtime_ns}\n")
+os.replace(tmp, stamp)
+PY
+}
+if [[ "$cache_verified" == "1" ]]; then
+  echo "$dest"
+  exit 0
+fi
+if [[ -e "$dest" || -L "$dest" ]]; then
+  if [[ -f "$dest" && ! -L "$dest" ]] && [[ "$(sha_of "$dest")" == "$sha" ]]; then
+    write_verified_stamp
+    echo "$dest"
+    exit 0
+  fi
   level=warning
   (( allow_no_source )) && level=note
   echo "$level: cached $dest is damaged; fetching it again" >&2
-  rm -f "$dest"
+  rm -f "$dest" "$dest.verified"
 fi
 mkdir -p "$root/$sha"
 tmp="$(mktemp -d "$root/.incoming.XXXXXX")"
@@ -134,4 +209,5 @@ fi
 actual="$(sha_of "$out")"
 [[ "$actual" == "$sha" ]] || { echo "error: sha256 mismatch for $asset: expected $sha, got $actual" >&2; exit 1; }
 mv -f "$out" "$dest"
+write_verified_stamp
 echo "$dest"
