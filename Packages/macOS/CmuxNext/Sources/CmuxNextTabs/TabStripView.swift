@@ -633,18 +633,8 @@ public final class TabStripView: NSView {
     /// work (RESIZE MAIN BUDGET, PaneMotionPointerAreasTests).
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        trackingArea = nil
-        if !isServedByPanePointerArea {
-            let area = NSTrackingArea(
-                rect: .zero,
-                options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
-                owner: self,
-                userInfo: nil
-            )
-            addTrackingArea(area)
-            trackingArea = area
-        }
+        keepVisibleRectTrackingArea(&trackingArea, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways],
+                                    enabled: !isServedByPanePointerArea)
         closingWatch.updateTracking()
     }
 
