@@ -82,7 +82,7 @@ public final class HomeDock {
 
     /// Home's page tab is in its dock, where it stays (`dock.page_is_docked`).
     public static func pageIsDocked(in home: WorkspaceModel) -> Bool {
-        dockRule("dock.page_is_docked", HomeRequest(home), fallback: false)
+        dockRule("dock.page_is_docked", HomeRules.DockRequest(home), fallback: false)
     }
 
     /// The wait of a dock move that was sent: true once the tree shows `home`'s page in its dock, nil while it waits.
@@ -101,7 +101,7 @@ public final class HomeDock {
     /// `dock.reveal_when_docked`; the cheap checks first, since it runs after every apply.
     @MainActor public static func revealWhenDocked(_ home: WorkspaceModel, reveal: LaunchReveal) -> Bool {
         guard home.kind == "home", !reveal.isReady(.home) else { return false }
-        var request = HomeRequest(home)
+        var request = HomeRules.DockRequest(home)
         request.classic = classic
         guard dockRule("dock.reveal_when_docked", request, fallback: false) else { return false }
         reveal.markReady(.home)
@@ -144,18 +144,17 @@ public final class HomeDock {
         // The tree reports a just-created tab after its event.
         guard let placed = await shown({ workspace().flatMap(Self.pageTab(in:)) }), !Task.isCancelled else { return "page tab not shown" }
         // The Chief and legacy dock tabs to close, whether the page is docked, and what the move leaves (`dock.ensure_plan`).
-        let plan = dockRule("dock.ensure_plan", HomeRequest(workspace(), store: store), fallback: EnsurePlan(step: "gone"))
-        guard plan.step == "place" else { return "page tab not shown" }
-        let closeTabs = plan.closeTabs ?? [], alone = plan.alone ?? false
+        let plan = dockRule("dock.ensure_plan", HomeRules.DockRequest(workspace(), store: store), fallback: HomeRules.EnsurePlan.gone)
+        guard case let .place(closeTabs, docked, alone, respawnTerminal, _, _) = plan else { return "page tab not shown" }
         if !closeTabs.isEmpty { try await connection.closeTabs(closeTabs.map(SurfaceID.init(rawValue:)), endTerminals: false) }
-        if plan.docked == true {
+        if docked {
             let pinned = try await pin(connection, store: store, workspace: workspace)
             let tabs = await allowTabsLogged(connection, store: store, workspace: workspace, fresh: pinned != nil)
             let cleared = alone ? try await closePlaceholder(connection, workspace: workspace) : nil
             let steps = [pinned, tabs, cleared].compactMap { $0 }
             return steps.isEmpty ? "home dock present" : steps.joined(separator: ", ")
         }
-        let respawn: SplitRespawn? = plan.respawnTerminal == true ? .terminal(SpawnOptions(workspace: workspace()?.key)) : nil
+        let respawn: SplitRespawn? = respawnTerminal ? .terminal(SpawnOptions(workspace: workspace()?.key)) : nil
         moveInFlight = true
         defer { moveInFlight = false }
         // The pane the page leaves may close: callers wait for the dock's pane until the tree shows it (HomeDockSettle).
@@ -180,7 +179,7 @@ public final class HomeDock {
     private func pin(_ connection: DaemonConnection, store: DaemonStore,
                      workspace: @MainActor @Sendable () -> WorkspaceModel?) async throws -> String? {
         let home = workspace()
-        guard let plan = dockRule("dock.pin_plan", HomeRequest(home, store: store), fallback: PinPlan?.none),
+        guard let plan = dockRule("dock.pin_plan", HomeRules.DockRequest(home, store: store), fallback: HomeRules.PinPlan?.none),
               // The dock as the tree has it (its mode too), sent back pinned.
               let dock = home?.screens.lazy.flatMap(\.columns).first(where: { $0.layout.paneIDs.contains { $0.rawValue == plan.pane } })?.dock
         else { return nil }
@@ -228,26 +227,24 @@ public final class HomeDock {
         // This step (a connect's, or the wait's own) supersedes a wait for the ids.
         allowTabsWait?.cancel()
         allowTabsWait = nil
-        var request = HomeRequest(workspace(), store: store)
+        var request = HomeRules.DockRequest(workspace(), store: store)
         request.fresh = fresh
         request.dockTakesTabs = defaults.bool(forKey: Self.dockTakesTabsKey)
-        let plan = dockRule("dock.allow_tabs_plan", request, fallback: AllowTabsPlan(action: "none"))
-        switch plan.action {
-        case "record":
+        switch dockRule("dock.allow_tabs_plan", request, fallback: HomeRules.AllowTabsPlan.none) {
+        case .record:
             // A dock just pinned may not show its pin in the tree yet; the daemon has it (the pin replied).
             defaults.set(true, forKey: Self.dockTakesTabsKey)
             return nil
-        case "waitForIds":
+        case .waitForIds:
             // The step runs again when the tree first reports the ids (FC-1: it waited for the next connect, and the
             // dock took no tab for the whole launch). Event-driven: the store's records, no timer.
             allowTabsWhenIdentified(store: store, workspace: workspace, fresh: fresh, allow: allow)
             return "home dock allow_tabs waits for resource ids"
-        case "allow":
-            guard let screen = plan.screen, let pane = plan.pane else { return nil }
+        case let .allow(screen, pane):
             try await allow(ResourceID(rawValue: screen), ResourceID(rawValue: pane))
             defaults.set(true, forKey: Self.dockTakesTabsKey)
             return "home dock takes tabs"
-        default:
+        case .none:
             return nil
         }
     }
@@ -261,7 +258,7 @@ public final class HomeDock {
         // event-driven (Observation of the store's records), no timer.
         allowTabsWait = Task { [weak self] in
             let identified: @MainActor @Sendable () -> Bool? = {
-                dockRule("dock.ids_ready", HomeRequest(workspace()), fallback: Bool?.some(false))
+                dockRule("dock.ids_ready", HomeRules.DockRequest(workspace()), fallback: Bool?.some(false))
             }
             // `self?.shown` holds this HomeDock across the await on purpose: a window Home makes a HomeDock per connect
             // (`WindowHomes.ensureDock`) and keeps none, so the wait is what keeps it until the ids come or the page goes.
@@ -278,11 +275,11 @@ public final class HomeDock {
     /// alone; a column with anything real in it is kept as it was. Never again after that check.
     func closePlaceholder(_ connection: DaemonConnection,
                           workspace: @MainActor @Sendable () -> WorkspaceModel?) async throws -> String? {
-        var request = HomeRequest(workspace())
+        var request = HomeRules.DockRequest(workspace())
         request.checked = placeholderChecked
         request.checkedEver = defaults.bool(forKey: Self.placeholderCheckedKey)
         request.home = NSHomeDirectory()
-        let plan = dockRule("dock.placeholder_plan", request, fallback: PlaceholderPlan(markChecked: false, close: nil))
+        let plan = dockRule("dock.placeholder_plan", request, fallback: HomeRules.PlaceholderPlan(markChecked: false))
         guard plan.markChecked else { return nil }
         placeholderChecked = true
         defaults.set(true, forKey: Self.placeholderCheckedKey)
@@ -331,58 +328,16 @@ public final class HomeDock {
             }
         }
     }
-
-    /// The request of the `dock.*` Home ops: the home's tree and the flags each plan reads.
-    nonisolated struct HomeRequest: Encodable {
-        nonisolated struct Capabilities: Encodable {
-            var pinnedDock = false
-            var pinnedDockAlone = false
-        }
-
-        var workspace: DockWorkspace?
-        var capabilities = Capabilities()
-        var fresh = false
-        var dockTakesTabs = false
-        var checked = false
-        var checkedEver = false
-        var home = ""
-        var classic = false
-        var ready = false
-    }
-
-    private nonisolated struct EnsurePlan: Decodable {
-        var step: String
-        var closeTabs: [UInt64]?
-        var docked: Bool?
-        var alone: Bool?
-        var respawnTerminal: Bool?
-    }
-
-    private nonisolated struct PinPlan: Decodable {
-        var moveFirst: Bool
-        var surface: UInt64
-        var pane: UInt64
-    }
-
-    private nonisolated struct AllowTabsPlan: Decodable {
-        var action: String
-        var screen: String?
-        var pane: String?
-    }
-
-    private nonisolated struct PlaceholderPlan: Decodable {
-        var markChecked: Bool
-        var close: UInt64?
-    }
 }
 
-extension HomeDock.HomeRequest {
+/// The request of the `dock.*` Home ops: the home's tree and the flags each plan reads.
+extension HomeRules.DockRequest {
     /// The request for `home` (none: the workspace is gone), with the daemon's dock capabilities when `store` is given.
     @MainActor init(_ home: WorkspaceModel?, store: DaemonStore? = nil) {
-        workspace = home.map(DockWorkspace.init)
+        self.init(workspace: home.map(DockWorkspace.init))
         if let store {
-            capabilities = Capabilities(pinnedDock: store.supports(DaemonCapability.pinnedDock.rawValue),
-                                        pinnedDockAlone: store.supports(DaemonCapability.pinnedDockAlone.rawValue))
+            capabilities = .init(pinnedDock: store.supports(DaemonCapability.pinnedDock.rawValue),
+                                 pinnedDockAlone: store.supports(DaemonCapability.pinnedDockAlone.rawValue))
         }
     }
 }
