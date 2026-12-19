@@ -133,7 +133,7 @@ test("table CSS scales inline .cv-code proportionally and enables tabular-nums",
     /\.cv-table\s*\{[^}]*font-variant-numeric:\s*var\(--instrument-type-numerals,\s*tabular-nums\)/,
   );
   expect(convCss).toMatch(
-    /\.cv-table\s+\.cv-code\s*\{[^}]*font-size:\s*calc\(var\(--cv-code-size,[^)]*\)\s*\*\s*0\.875\)/,
+    /\.cv-table\s+\.cv-code\s*\{[^}]*font-size:\s*calc\(var\(--cv-code-size,[^;]*\)\s*\*\s*0\.875\)/,
   );
   expect(convCss).toMatch(/\.cv-table\s+\.cv-code\s*\{[^}]*border-radius:\s*var\(--ds-radius-sm\)/);
 
