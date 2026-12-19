@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import Foundation
 import SwiftUI
 import Testing
@@ -25,7 +26,23 @@ import UIKit
     @Test func oneMessageCardLaysOut() {
         let incoming = AgentIncoming(messages: [.init(sender: "a12", text: "Done: landed the fix.")], raw: "Done")
         let height = Self.height(Self.card(incoming))
-        #expect(height > 20 && height < 400, "one-line card: \(height)")
+        #expect(height > 20 && height < 100, "one-line folded row should stay compact: \(height)")
+    }
+
+    @Test func foldedThoughtPreviewKeepsTheMacsFirstLine() {
+        #expect(ThoughtRow.previewLine("## Plan\n\n1. Ship it") == "Plan")
+        #expect(ThoughtRow.previewLine("*inspect* `the diff`\nthen test") == "inspect the diff")
+        #expect(ThoughtRow.previewLine("I'm checking the next thinking, and it reads 'Already known....'") == "Already known....")
+        #expect(ThoughtRow.previewLine("\n\n") == "Thought")
+        #expect(CmuxMobileChatPresentation.thoughtBody("## Plan\n\n1. Ship it") == "1. Ship it")
+        #expect(CmuxMobileChatPresentation.thoughtBody("**Check:** the call site\n\nThen test") == "the call site\n\nThen test")
+        #expect(!CmuxMobileChatPresentation.thoughtOpens("Only one line"))
+    }
+
+    @Test func incomingPreviewKeepsTheFirstLineWithoutMarkdownDecoration() {
+        #expect(AgentIncomingCard.firstLine("> **Done**\n\nMore detail") == "Done")
+        #expect(AgentIncomingCard.firstLine("- *one line*\n- another") == "one line")
+        #expect(AgentIncomingCard.firstLine("") == "")
     }
 
     @Test func unverifiedEditedCardLaysOut() {

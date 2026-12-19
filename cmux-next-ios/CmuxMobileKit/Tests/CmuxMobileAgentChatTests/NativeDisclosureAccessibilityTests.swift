@@ -12,7 +12,7 @@ import UIKit
 @Suite struct NativeDisclosureAccessibilityTests {
     @Test func aClosedThoughtReadsAsOneCollapsedButtonOnTheContentView() throws {
         let environment = ChatNativeEnvironment(width: 362, category: .large, wrapCode: false)
-        let layout = try #require(ChatNativeLayout.make(.thought(text: "The 404 path retries.", isLive: false), id: "th-1",
+        let layout = try #require(ChatNativeLayout.make(.thought(text: "The 404 path retries.\nInspect the backoff.", isLive: false), id: "th-1",
                                                         expanded: false, environment: environment),
                                   "a closed thought is drawn natively")
         let cell = ChatNativeRowCell(frame: CGRect(x: 0, y: 0, width: 402, height: layout.height))
@@ -23,7 +23,7 @@ import UIKit
         #expect(elements.count == 1, "the line is one element, not its words and chevron apart: \(elements)")
         let line = try #require(elements.first as? UIAccessibilityElement)
         #expect(line.accessibilityTraits.contains(.button))
-        #expect(line.accessibilityLabel == "Thought")
+        #expect(line.accessibilityLabel == "The 404 path retries.")
         #expect(line.accessibilityValue == "Collapsed")
         #expect(line.accessibilityHint == "Shows details")
 

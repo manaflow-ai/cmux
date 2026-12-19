@@ -166,19 +166,7 @@ public struct ToolWording: Sendable {
     }
 
     public func symbol(_ call: ACPToolCall) -> String {
-        if call.isFailed { return "exclamationmark.triangle.fill" }
-        switch call.kind {
-        case .read: return "doc.text"
-        case .edit, .fileChange: return "pencil"
-        case .delete: return "trash"
-        case .move: return "arrow.right.doc.on.clipboard"
-        case .search: return "magnifyingglass"
-        case .execute: return "terminal"
-        case .fetch: return "globe"
-        case .think: return "brain"
-        case .switchMode: return "arrow.triangle.swap"
-        case .other: return "puzzlepiece.extension"
-        }
+        MacToolRun.symbol(call)
     }
 
     /// "Read 3 files, searched the code, ran 2 commands".

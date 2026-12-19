@@ -1222,7 +1222,7 @@ struct StreamingMarkdown: View {
         // While streaming, an emphasis or code marker that has not closed yet is hidden (the
         // blocks keep their ids: only the last block's inline markers change).
         MarkdownView(MarkdownDocument(blocks: parse.blocks(markdown, isStreaming: isStreaming)), isStreaming: isStreaming,
-                     animatesBlocks: animatesBlocks, marks: findMarks)
+                     animatesBlocks: animatesBlocks, marks: findMarks, chatStyle: true)
             // A hold selects text; no transcript row has a long-press menu (Aziz, 2026-12-03).
             .textSelection(.enabled)
     }
@@ -1263,10 +1263,10 @@ struct UserBubble: View {
                     .lineLimit(folds && !open ? PromptFold.lines : nil)
                 if folds { moreButton }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 11)
+            .padding(.horizontal, CmuxMobileChatPresentation.standard.userBubblePaddingHorizontal)
+            .padding(.vertical, CmuxMobileChatPresentation.standard.userBubblePaddingVertical)
             .foregroundStyle(Color.cmuxMobileChatBubbleText.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary))
-            .background(Color.cmuxMobileChatBubble, in: .rect(cornerRadius: 20, style: .continuous))
+            .background(Color.cmuxMobileChatBubble, in: .rect(cornerRadius: CmuxMobileChatPresentation.standard.userBubbleRadius, style: .continuous))
             .modifier(UserBubbleHold(menu: menu))
         }
         .horizontalContainerRelativeFrame(alignment: .trailing) { Self.maxWidth(in: $0) }
@@ -1290,7 +1290,7 @@ struct UserBubble: View {
             }
         } label: {
             Text(PromptFold.label(open: open))
-                .font(.subheadline)
+                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
                 .contentShape(.rect)
@@ -1299,9 +1299,9 @@ struct UserBubble: View {
         .accessibilityIdentifier("chat.prompt.more")
     }
 
-    /// 80% of the column, at most 560 pt: on an unfolded foldable's wide screen 80% would
-    /// run a prompt's lines across most of it. The native row measures with the same rule.
-    nonisolated static func maxWidth(in column: CGFloat) -> CGFloat { min(column * 0.8, 560) }
+    /// The Mac chat bubble occupies 78% of its column, capped at 560 pt. Keep the same
+    /// proportion on the phone and the unfolded foldable so wrapping and truncation agree.
+    nonisolated static func maxWidth(in column: CGFloat) -> CGFloat { min(column * 0.78, 560) }
 }
 
 /// A hold on the bubble: its menu when it has one (the bubble lifts as the preview), else the
@@ -1312,7 +1312,7 @@ private struct UserBubbleHold: ViewModifier {
     func body(content: Content) -> some View {
         if let menu {
             content
-                .contentShape(.contextMenuPreview, .rect(cornerRadius: 20, style: .continuous))
+                .contentShape(.contextMenuPreview, .rect(cornerRadius: CmuxMobileChatPresentation.standard.userBubbleRadius, style: .continuous))
                 .contextMenu { UserBubbleMenuItems(menu: menu) }
         } else {
             content.textSelection(.enabled)
@@ -1365,13 +1365,13 @@ extension UserBubble {
         if let split = NextStepAsk.replyQuote(prompt) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(split.quote)
-                    .font(.body).lineSpacing(4).foregroundStyle(.secondary)
+                    .font(.system(size: CmuxMobileChatPresentation.standard.proseFontSize)).lineSpacing(3).foregroundStyle(.secondary)
                     .padding(.leading, 10)
                     .overlay(alignment: .leading) { Capsule().fill(.tertiary).frame(width: 2) }
-                Text(split.body).font(.body).lineSpacing(4)
+                Text(split.body).font(.system(size: CmuxMobileChatPresentation.standard.proseFontSize)).lineSpacing(3)
             }
         } else {
-            Text(prompt).font(.body).lineSpacing(4)
+            Text(prompt).font(.system(size: CmuxMobileChatPresentation.standard.proseFontSize)).lineSpacing(3)
         }
     }
 }

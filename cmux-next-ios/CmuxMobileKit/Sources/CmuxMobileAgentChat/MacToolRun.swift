@@ -24,6 +24,26 @@ enum MacToolRun {
         }
     }
 
+    // MARK: Icons
+
+    /// The Mac tool-row icon roles, expressed with SF Symbols for the native chat.
+    /// Keeping this beside grouping and wording prevents each row renderer from inventing its own map.
+    static func symbol(_ call: ACPToolCall) -> String {
+        if call.isFailed { return "exclamationmark.triangle.fill" }
+        switch call.kind {
+        case .read: return "book.closed"
+        case .edit, .fileChange: return "pencil"
+        case .delete: return "trash"
+        case .move: return "arrow.right.doc.on.clipboard"
+        case .search: return "magnifyingglass"
+        case .execute: return "terminal"
+        case .fetch: return "globe"
+        case .think: return "brain"
+        case .switchMode: return "arrow.triangle.swap"
+        case .other: return "puzzlepiece.extension"
+        }
+    }
+
     // MARK: Groups
 
     /// `toolGroupKind`: by what the call did. A finished shell read of one file is a read.

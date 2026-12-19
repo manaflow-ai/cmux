@@ -144,7 +144,7 @@ struct ChatNativeLayout: @unchecked Sendable {
         let width = environment.width
         switch kind {
         case .sessionStart(let date, let earlier):
-            let font = styles.font(.footnote)
+            let font = styles.chatActivity
             let paragraph = NSMutableParagraphStyle()
             paragraph.alignment = .center
             let text = NSAttributedString(string: ChatRow.sessionLine(date, earlier: earlier),
@@ -160,7 +160,7 @@ struct ChatNativeLayout: @unchecked Sendable {
     }
 
     static func make(_ kind: MarkdownBlock.Kind, expanded: Bool, width: CGFloat, styles: NativeTextStyles, wrapCode: Bool) -> ChatNativeLayout? {
-        let body = styles.font(.body)
+        let body = styles.chatProse
         switch kind {
         case .paragraph(let source):
             if ChatInlineText.needsWeb(source) { return nil }
@@ -199,7 +199,7 @@ struct ChatNativeLayout: @unchecked Sendable {
     /// `MarkdownListView`: rows 8 pt apart, a marker column at least 14 pt wide (trailing
     /// aligned, on the first baseline), 8 pt to the text, 20 pt per depth plus 4.
     private static func listLayout(_ list: MarkdownList, width: CGFloat, styles: NativeTextStyles) -> ChatNativeLayout? {
-        let body = styles.font(.body)
+        let body = styles.chatProse
         var drawn = Drawn()
         var y: CGFloat = 0
         for (index, item) in list.items.enumerated() {
@@ -245,7 +245,7 @@ struct ChatNativeLayout: @unchecked Sendable {
     /// sides and bottom, capped at 480 pt with "Show all N lines".
     private static func codeLayout(language: String?, code: String, expanded: Bool, width: CGFloat, styles: NativeTextStyles,
                                    wrapCode: Bool) -> ChatNativeLayout {
-        let codeSize = styles.scaled(13, relativeTo: .footnote)
+        let codeSize = styles.scaled(CmuxMobileChatPresentation.standard.codeFontSize, relativeTo: .body)
         let font = UIFont.monospacedSystemFont(ofSize: codeSize, weight: .regular)
         let lang = language?.lowercased() ?? ""
         let lineCount = code.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
@@ -262,10 +262,12 @@ struct ChatNativeLayout: @unchecked Sendable {
         let scrollHeight = capped ? maxHeight - 40 : 4 + bodySize.height + 16
         let isShell = ["bash", "sh", "shell", "zsh", "console"].contains(lang)
         let symbol = lang == "diff" ? "plus.forwardslash.minus" : (isShell ? "terminal" : "chevron.left.forwardslash.chevron.right")
+        let titleFont = UIFont.systemFont(ofSize: styles.chatActivity.pointSize, weight: .medium)
         let title = NSAttributedString(string: displayLanguage(language),
-                                       attributes: [.font: styles.font(.footnote, weight: .medium), .foregroundColor: UIColor.secondaryLabel])
+                                       attributes: [.font: titleFont, .foregroundColor: UIColor.secondaryLabel])
+        let showAllFont = UIFont.systemFont(ofSize: styles.chatActivity.pointSize, weight: .semibold)
         let showAll = NSAttributedString(string: "Show all \(lineCount) lines",
-                                         attributes: [.font: styles.font(.subheadline, weight: .semibold), .foregroundColor: UIColor.label])
+                                         attributes: [.font: showAllFont, .foregroundColor: UIColor.label])
         let card = Code(code: code, language: language, symbol: symbol, title: title, body: body, bodySize: bodySize, lineCount: lineCount,
                         capped: capped, cardHeight: 40 + scrollHeight, showAll: showAll, pieces: pieces)
         return ChatNativeLayout(content: .code(card), height: card.cardHeight)

@@ -3555,7 +3555,7 @@ extension ChatRow {
         // when the answer follows. A third of a point off per line moved every row under it as each came
         // in (40 answer-only turns, one "Worked for" each).
         case .worked(let line): return line.empty || (line.alone && !line.open) ? 32 : 36 + 1 / 3.0
-        case .edit(_, let files): return files == nil ? 44 : 44 + 12 * 19 + 20
+        case .edit(_, let files): return files == nil ? 44 : 44 + CGFloat(CmuxMobileChatPresentation.standard.toolOutputVisibleLines) * CmuxMobileChatPresentation.standard.toolOutputLineHeight + 20
         case .permission: return 120
         case .question: return 220
         case .subagents(let ids): return 45 + CGFloat(ids.count) * 52
