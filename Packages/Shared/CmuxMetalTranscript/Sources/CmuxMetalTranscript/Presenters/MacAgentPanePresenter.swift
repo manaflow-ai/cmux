@@ -16,7 +16,7 @@ import UIKit
 /// `detail`: `.normal` is the pane's default (tool output and edit diffs closed behind their rows, thoughts not
 /// drawn); `.verbose` is its Verbose level (every row open), which the bench uses so the huge fixtures draw their
 /// lines. An opened panel draws all of its lines; the pane caps one at 144-160 px and scrolls it inside.
-public final class MacAgentPanePresenter: TranscriptPresenter, @unchecked Sendable {
+public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     public enum Detail: Sendable { case normal, verbose }
 
     public let detail: Detail
