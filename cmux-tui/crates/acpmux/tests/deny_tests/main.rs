@@ -67,6 +67,7 @@ mod place_mode_migration;
 mod process_budget;
 mod runtime_wedge;
 mod scratch_guard;
+mod send_no_wait_hung_daemon;
 mod send_no_wait_old_daemon;
 mod slow_notice;
 mod socket_owner;
