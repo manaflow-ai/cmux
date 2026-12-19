@@ -1,6 +1,6 @@
 {
   "id": "workspaces-archive-pin-in-group",
-  "title": "The Mac's archived workspaces draw dimmed and say archived (an archived group's header and rows too), and a member pinned inside its group lists first there with its pin; Archive / Unarchive Workspace and Pin / Unpin from the phone change the row at once and keep a grouped row in its group, light and dark",
+  "title": "The Mac's archived workspaces draw dimmed and say archived (an archived group's header and rows too), and a member pinned inside its group draws its pin and lists in Pinned (workspaces-pinned-matches-mac); Archive / Unarchive Workspace and Pin / Unpin from the phone change the row at once, light and dark",
   "source": [
     "regression:ios-archive-pin"
   ],

@@ -54,14 +54,19 @@ public struct SidebarArrangement: Equatable, Sendable {
         }
     }
 
-    /// One pinned tile: its layout item id and its ref value (`<session>:<ws_…>`).
+    /// One pinned workspace: its layout item id and its ref value (`<session>:<ws_…>`). `inGroup`: a
+    /// member pinned inside its group (`extra.pinned`, pinning rule 3), not a tile of the Pinned band:
+    /// it lists in Pinned in the Mac's order (as `workspace list --pinned` does), but band moves never
+    /// anchor on it.
     public struct Pin: Equatable, Sendable {
         public var itemID: String
         public var value: String
+        public var inGroup: Bool
 
-        public init(itemID: String, value: String) {
+        public init(itemID: String, value: String, inGroup: Bool = false) {
             self.itemID = itemID
             self.value = value
+            self.inGroup = inGroup
         }
     }
 
@@ -167,98 +172,152 @@ public struct SidebarArrangement: Equatable, Sendable {
         }
     }
 
-    /// Parses a `sidebar.get` response (`result` is `{revision, sections, items}`): the
-    /// Pinned section's workspace items in `order`, every workspace item's id by ref value,
-    /// each machine section's rows and every group item's look. Nil when the reply is not a
-    /// document (an older Mac, or a refusal).
+    /// Parses a `sidebar.get` response (`result` is `{revision, sections, items}`): the pinned
+    /// workspaces as the Mac's `workspace list --pinned` lists them (the Pinned band's top-level
+    /// workspaces and every member pinned inside its group, in the document's display order),
+    /// every workspace item's id by ref value, each machine section's rows (the Pinned band's
+    /// groups that hold its workspaces first) and every group item's look. Nil when the reply is
+    /// not a document (an older Mac, or a refusal).
     public static func document(_ reply: [String: Any])
         -> (pins: [Pin], items: [String: String], rows: [String: [DocumentRow]], groups: [String: DocumentGroup])? {
         let doc = reply["result"] as? [String: Any] ?? reply
         guard doc["revision"] != nil, let rows = doc["items"] as? [[String: Any]] else { return nil }
-        var items: [String: String] = [:]
-        var pinned: [(order: String, pin: Pin)] = []
-        // Machine sections: their top-level entries (workspaces and groups) and each group's members.
-        var tops: [String: [(order: String, value: String?, group: String?, archived: Bool)]] = [:]
-        var members: [String: [(order: String, value: String, archived: Bool, pinned: Bool)]] = [:]
-        var groups: [String: DocumentGroup] = [:]
-        // Each group item's parent and own archive mark, to resolve an archived ancestor below.
-        var groupParent: [String: String] = [:]
-        var groupArchivedOwn: Set<String> = []
+        // Every item once, and each sibling list (section, parent) in the document's order: by order
+        // key (fractional-index strings, byte order), then item id, as the daemon's `Doc::list`. An
+        // order key only ranks an item among its siblings, so a list is never mixed with another.
+        struct Node {
+            var id: String
+            var section: String
+            var parent: String?
+            var order: String
+            var isGroup: Bool
+            var value: String?
+            var row: [String: Any]
+        }
+        var nodes: [String: Node] = [:]
+        var lists: [String: [String]] = [:]
+        func listKey(_ section: String, _ parent: String?) -> String { "\(section)\u{1F}\(parent ?? "")" }
         for row in rows {
-            guard let id = row["id"] as? String, let body = row["body"] as? [String: Any],
-                  body["type"] as? String == "group" else { continue }
-            if let parent = row["parent"] as? String { groupParent[id] = parent }
-            if Self.marked(row, Self.archivedKey) { groupArchivedOwn.insert(id) }
+            guard let id = row["id"] as? String, let section = row["section"] as? String,
+                  let body = row["body"] as? [String: Any], nodes[id] == nil else { continue }
+            var value: String?
+            if body["type"] as? String == "workspace", let ref = body["ref"] as? [String: Any],
+               let session = ref["session_id"] as? String, let workspace = ref["workspace_id"] as? String {
+                value = refValue(registryID: session, resourceID: workspace)
+            }
+            let parent = row["parent"] as? String
+            nodes[id] = Node(id: id, section: section, parent: parent, order: row["order"] as? String ?? "",
+                             isGroup: body["type"] as? String == "group", value: value, row: row)
+            lists[listKey(section, parent), default: []].append(id)
+        }
+        for key in lists.keys {
+            lists[key]?.sort { a, b in
+                let (x, y) = (nodes[a]?.order ?? "", nodes[b]?.order ?? "")
+                return x == y ? a.utf8.lexicographicallyPrecedes(b.utf8) : x.utf8.lexicographicallyPrecedes(y.utf8)
+            }
+        }
+        func children(_ section: String, _ parent: String?) -> [Node] {
+            (lists[listKey(section, parent)] ?? []).compactMap { nodes[$0] }
         }
         // A group is archived when it or a group above it is (bounded: a cycle is not followed).
         func groupArchived(_ id: String) -> Bool {
             var at: String? = id
             var steps = 0
-            while let current = at, steps < 64 {
-                if groupArchivedOwn.contains(current) { return true }
-                at = groupParent[current]
+            while let current = at, steps < 64, let node = nodes[current] {
+                if node.isGroup, Self.marked(node.row, Self.archivedKey) { return true }
+                at = node.parent
                 steps += 1
             }
             return false
         }
-        for row in rows {
-            guard let id = row["id"] as? String, let section = row["section"] as? String,
-                  section.hasPrefix(machineSectionPrefix), let body = row["body"] as? [String: Any] else { continue }
-            let session = String(section.dropFirst(machineSectionPrefix.count))
-            let order = row["order"] as? String ?? ""
-            switch body["type"] as? String {
-            case "group":
-                groups[Self.groupID(item: id)] = DocumentGroup(
+        var items: [String: String] = [:]
+        var groups: [String: DocumentGroup] = [:]
+        for node in nodes.values {
+            if let value = node.value { items[value] = node.id }
+            if node.isGroup, let body = node.row["body"] as? [String: Any] {
+                groups[Self.groupID(item: node.id)] = DocumentGroup(
                     name: body["name"] as? String ?? "", color: body["color"] as? String,
                     isCollapsed: body["collapsed"] as? Bool ?? false, room: body["profile"] as? String,
-                    isArchived: groupArchived(id))
-                if row["parent"] == nil { tops[session, default: []].append((order, nil, id, false)) }
-            case "workspace":
-                guard let ref = body["ref"] as? [String: Any], let refSession = ref["session_id"] as? String,
-                      let workspace = ref["workspace_id"] as? String else { continue }
-                let value = refValue(registryID: refSession, resourceID: workspace)
-                let archived = Self.marked(row, Self.archivedKey)
-                if let parent = row["parent"] as? String {
-                    members[parent, default: []].append((order, value, archived || groupArchived(parent),
-                                                         Self.marked(row, Self.pinnedInGroupKey)))
-                } else {
-                    tops[session, default: []].append((order, value, nil, archived))
-                }
-            default: continue
+                    isArchived: groupArchived(node.id))
             }
+        }
+        // The sections in display order: the reply's list (the daemon sends it in order), then any
+        // section only an item names, Pinned first.
+        var sectionOrder: [String] = []
+        var seenSections: Set<String> = []
+        for section in doc["sections"] as? [[String: Any]] ?? [] {
+            if let id = section["id"] as? String, seenSections.insert(id).inserted { sectionOrder.append(id) }
+        }
+        let named = Set(nodes.values.map(\.section)).subtracting(seenSections)
+        sectionOrder += named.sorted { ($0 == pinnedSectionID ? 0 : 1, $0) < ($1 == pinnedSectionID ? 0 : 1, $1) }
+        // A group's subtree in place, depth first, as the Mac draws it: each workspace with the group
+        // it sits in.
+        func subtree(_ group: Node, visit: (Node, String) -> Void, depth: Int = 0) {
+            guard depth < 16 else { return }
+            for child in children(group.section, group.id) {
+                if child.isGroup {
+                    subtree(child, visit: visit, depth: depth + 1)
+                } else {
+                    visit(child, Self.groupID(item: group.id))
+                }
+            }
+        }
+        // Pinned, as the daemon's `workspace list --pinned` (`state::workspace_sidebar`): a workspace at
+        // the top level of the Pinned band, or one pinned inside its group (`extra.pinned`, pinning
+        // rule 3) wherever the group sits, in the document's display order. A member of a pinned
+        // group is not pinned by that (rule 6): its group is, and it lists under it.
+        var pins: [Pin] = []
+        var pinned: Set<String> = []
+        func pin(_ node: Node) {
+            guard let value = node.value, pinned.insert(value).inserted else { return }
+            pins.append(Pin(itemID: node.id, value: value, inGroup: node.parent != nil))
+        }
+        for section in sectionOrder {
+            for top in children(section, nil) {
+                if top.isGroup {
+                    subtree(top) { member, _ in if Self.marked(member.row, Self.pinnedInGroupKey) { pin(member) } }
+                } else if section == pinnedSectionID {
+                    pin(top)
+                }
+            }
+        }
+        // Each machine section's rows, as the Mac draws them under that Mac: the pinned groups of the
+        // Pinned band that hold one of its workspaces first (they sit above its section), then its own
+        // top-level entries, each group's members (nested groups' too) at the group's place.
+        func groupRows(_ group: Node, only session: String?) -> [DocumentRow] {
+            var out: [DocumentRow] = []
+            subtree(group) { member, groupID in
+                guard let value = member.value, session.map({ Self.session(of: value, $0) }) ?? true else { return }
+                let archived = Self.marked(member.row, Self.archivedKey) || groupArchived(member.parent ?? group.id)
+                out.append(DocumentRow(value: value, group: groupID, isArchived: archived,
+                                       isPinnedInGroup: Self.marked(member.row, Self.pinnedInGroupKey) && !archived))
+            }
+            return out
         }
         var machineRows: [String: [DocumentRow]] = [:]
-        for (session, entries) in tops {
+        let pinnedGroups = children(pinnedSectionID, nil).filter(\.isGroup)
+        for section in sectionOrder where section.hasPrefix(machineSectionPrefix) {
+            let registry = String(section.dropFirst(machineSectionPrefix.count))
             var out: [DocumentRow] = []
-            for entry in entries.sorted(by: { $0.order.utf8.lexicographicallyPrecedes($1.order.utf8) }) {
-                if let value = entry.value {
-                    out.append(DocumentRow(value: value, isArchived: entry.archived))
-                } else if let group = entry.group {
-                    let id = Self.groupID(item: group)
-                    let groupMembers = members[group] ?? []
+            for group in pinnedGroups { out += groupRows(group, only: registry) }
+            for top in children(section, nil) {
+                if top.isGroup {
+                    let members = groupRows(top, only: nil)
                     // A group with no workspace keeps its place too: an empty row names it.
-                    if groupMembers.isEmpty { out.append(DocumentRow(value: "", group: id)) }
-                    for member in groupMembers.sorted(by: { $0.order.utf8.lexicographicallyPrecedes($1.order.utf8) }) {
-                        out.append(DocumentRow(value: member.value, group: id, isArchived: member.archived,
-                                               isPinnedInGroup: member.pinned && !member.archived))
-                    }
+                    out += members.isEmpty ? [DocumentRow(value: "", group: Self.groupID(item: top.id))] : members
+                } else if let value = top.value {
+                    out.append(DocumentRow(value: value, isArchived: Self.marked(top.row, Self.archivedKey)))
                 }
             }
-            machineRows[session] = out
+            // A section with nothing in it reads as no document order for that Mac (its personal order).
+            if !out.isEmpty { machineRows[registry] = out }
         }
-        for row in rows {
-            guard let id = row["id"] as? String, let body = row["body"] as? [String: Any],
-                  body["type"] as? String == "workspace", let ref = body["ref"] as? [String: Any],
-                  let session = ref["session_id"] as? String, let workspace = ref["workspace_id"] as? String else { continue }
-            let value = refValue(registryID: session, resourceID: workspace)
-            items[value] = id
-            if row["section"] as? String == pinnedSectionID {
-                pinned.append((row["order"] as? String ?? "", Pin(itemID: id, value: value)))
-            }
-        }
-        // Order keys are fractional-index strings: byte order is the document's order.
-        let ordered = pinned.sorted { ($0.order.utf8.lexicographicallyPrecedes($1.order.utf8)) }.map(\.pin)
-        return (ordered, items, machineRows, groups)
+        return (pins, items, machineRows, groups)
+    }
+
+    /// Whether ref `value` (`<session>:<ws_…>`) is of session `registryID`.
+    static func session(of value: String, _ registryID: String) -> Bool {
+        value.hasPrefix(registryID + ":")
     }
 
     /// The document item's `extra` key of an archived item (`sidebar_doc::model::ARCHIVED_KEY`).
@@ -418,8 +477,8 @@ public struct SidebarArrangement: Equatable, Sendable {
     }
 
     private func applyArranged(to workspaces: inout [Workspace], registryID: String?, legacyPinned: Set<String>) {
-        let pinIndex: [String: (Int, String)] = Dictionary(
-            (pins ?? []).enumerated().map { ($1.value, ($0, $1.itemID)) }, uniquingKeysWith: { first, _ in first })
+        let pinIndex: [String: (index: Int, itemID: String, inGroup: Bool)] = Dictionary(
+            (pins ?? []).enumerated().map { ($1.value, ($0, $1.itemID, $1.inGroup)) }, uniquingKeysWith: { first, _ in first })
         // Every session's rows in personal order; this session's keys by place.
         let ordered = (rows ?? []).sorted { $0.index < $1.index }
         let place: [String: Int] = Dictionary(
@@ -433,9 +492,12 @@ public struct SidebarArrangement: Equatable, Sendable {
                 // A flagged workspace the Mac has not turned into its tile yet shows pinned too.
                 let pin = ref.flatMap { pinIndex[$0] }
                 let flagged = legacyPinned.contains(ws.id)
-                workspaces[i].isPinned = pin != nil || flagged
-                workspaces[i].pinIndex = pin?.0 ?? (flagged ? pins.count + i : nil)
-                workspaces[i].pinItemID = pin?.1
+                // A member pinned in its group is no band tile (`isPinned`); its place among the pins is
+                // the Mac's (`pinIndex`), and its mark (`isPinnedInGroup`) comes from `applyMarks`.
+                let tile = pin.map { !$0.inGroup } ?? false
+                workspaces[i].isPinned = tile || flagged
+                workspaces[i].pinIndex = pin?.index ?? (flagged ? pins.count + i : nil)
+                workspaces[i].pinItemID = tile ? pin?.itemID : nil
             } else {
                 workspaces[i].isPinned = legacyPinned.contains(ws.id)
                 workspaces[i].pinIndex = workspaces[i].isPinned ? i : nil

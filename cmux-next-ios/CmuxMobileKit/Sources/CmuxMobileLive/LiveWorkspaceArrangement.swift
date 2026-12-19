@@ -251,7 +251,8 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
     /// tile). Nil when either is not a pinned tile of `arrangement`.
     nonisolated static func pinMove(_ workspace: Workspace, next anchor: Workspace, after: Bool, in arrangement: SidebarArrangement,
                                     registryID: String) -> (operation: String, params: [String: Any])? {
-        guard let pins = arrangement.pins, let item = pinItem(of: workspace, in: pins, registryID: registryID),
+        // The Pinned band's tiles only: a member pinned in its group is no place in the band.
+        guard let pins = arrangement.pins?.filter({ !$0.inGroup }), let item = pinItem(of: workspace, in: pins, registryID: registryID),
               let target = pinItem(of: anchor, in: pins, registryID: registryID), item != target else { return nil }
         let section = SidebarArrangement.pinnedSectionID
         if arrangement.documentItems != nil {

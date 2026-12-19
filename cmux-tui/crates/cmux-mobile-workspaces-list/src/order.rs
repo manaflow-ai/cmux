@@ -4,8 +4,14 @@
 //! calls the Mac app's sidebar reads, then each group's sort
 //! (`sidebar_doc_listing::ordered`).
 //!
-//! - **Pinned**: the Pinned band's workspaces of this Mac, in document
-//!   order (a pinned group's members too, after their group's place).
+//! - **Pinned**: this Mac's pinned workspaces as the daemon's
+//!   `workspace list --pinned` answers (`state::workspace_sidebar`): a
+//!   workspace at the top level of the Pinned band, or a member pinned inside
+//!   its group (`extra.pinned`) wherever the group sits, in display order. A
+//!   pinned group's members are not pinned by that (pinning rule 6).
+//! - **Pinned groups**: a group of the Pinned band that holds this Mac's live
+//!   workspaces lists first among the rows, its members under it, where the
+//!   Mac draws it (above its machine section).
 //! - **Rows**: the Mac's machine section as the Mac lists it: a loose
 //!   workspace, a group header with its workspace members right after it
 //!   (in the group's sort), a nested group after its parent's members, as
@@ -26,7 +32,9 @@ use std::sync::Arc;
 
 use cmux_layout_reducer::sidebar_doc::project::{self, Node};
 use cmux_layout_reducer::sidebar_doc::view::{self, LiveWorkspace, ViewRequest, WindowFilter};
-use cmux_layout_reducer::sidebar_doc::{Doc, PINNED_SECTION_ID, machine_section_id};
+use cmux_layout_reducer::sidebar_doc::{
+    Body, Doc, GroupSort, Item, PINNED_SECTION_ID, machine_section_id,
+};
 use cmux_layout_reducer::sidebar_doc_listing::{self, Sort, SortMember};
 
 /// A live workspace of one Mac, as the order reads it.
@@ -115,6 +123,146 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
+/// Whether a view row is a pinned workspace, as the daemon reads it: at the top level of the Pinned
+/// band, or a member pinned inside its group.
+fn is_pinned(doc: &Doc, row: &view::Row) -> bool {
+    (row.section == PINNED_SECTION_ID && row.parent.is_none())
+        || row
+            .item
+            .as_deref()
+            .and_then(|id| doc.item(id))
+            .is_some_and(|item| item.pinned_in_group())
+}
+
+/// One Mac's view of the Pinned band's groups.
+struct Band<'d, 'a> {
+    doc: &'d Doc,
+    session: &'d str,
+    by_resource: &'d HashMap<&'a str, &'a LiveRow>,
+    folds: &'d Folds,
+}
+
+impl<'a> Band<'_, 'a> {
+    /// The live workspace of this Mac that `item` places, unless it is pinned (listed in Pinned).
+    fn member(&self, item: &Item) -> Option<&'a LiveRow> {
+        let reference = item.body.workspace()?;
+        if reference.session_id != self.session || item.pinned_in_group() {
+            return None;
+        }
+        self.by_resource.get(reference.workspace_id.as_str()).copied()
+    }
+
+    /// Whether `group`'s subtree holds one of this Mac's live workspaces not listed yet.
+    fn holds(&self, group: &Item, listed: &HashSet<&'a str>, level: usize) -> bool {
+        level <= MAX_DEPTH
+            && self.doc.list(PINNED_SECTION_ID, Some(group.id.as_str())).any(|child| {
+                if child.body.is_group() {
+                    self.holds(child, listed, level + 1)
+                } else {
+                    self.member(child).is_some_and(|live| !listed.contains(live.id.as_ref()))
+                }
+            })
+    }
+
+    /// `group`'s header, its members in its sort, then its nested groups, as a machine section's.
+    #[allow(clippy::too_many_arguments)]
+    fn group(
+        &self,
+        group: &Item,
+        depth: u8,
+        parent: Option<usize>,
+        hidden: bool,
+        listed: &mut HashSet<&'a str>,
+        out: &mut MacOrder,
+        level: usize,
+    ) {
+        let Body::Group { name, collapsed, .. } = &group.body else { return };
+        if level > MAX_DEPTH {
+            return;
+        }
+        let folded = self.folds.get(&group.id).copied().unwrap_or(*collapsed);
+        let at = out.rows.len();
+        out.rows.push(Entry::Group {
+            item: Arc::from(group.id.as_str()),
+            name: Arc::from(name.as_str()),
+            depth,
+            folded,
+            hidden,
+            parent,
+        });
+        let children: Vec<&Item> =
+            self.doc.list(PINNED_SECTION_ID, Some(group.id.as_str())).collect();
+        let mut members: Vec<(&'a LiveRow, SortMember)> = children
+            .iter()
+            .filter_map(|child| {
+                let live = self.member(child)?;
+                Some((
+                    live,
+                    SortMember {
+                        pinned: false,
+                        archived: child.archived() || group.archived(),
+                        name_rank: 0,
+                        last_activity: live.last_activity,
+                    },
+                ))
+            })
+            .collect();
+        let sort = match group.group_sort() {
+            GroupSort::Name => Some(Sort::Name),
+            GroupSort::Recent => Some(Sort::Recent),
+            _ => None,
+        };
+        if let Some(sort) = sort {
+            members = sorted(sort, members);
+        }
+        for (live, _) in members {
+            if listed.insert(live.id.as_ref()) {
+                out.rows.push(Entry::Workspace {
+                    id: live.id.clone(),
+                    depth: depth.saturating_add(1),
+                    hidden: hidden || folded,
+                    group: Some(at),
+                });
+            }
+        }
+        for child in children.into_iter().filter(|child| child.body.is_group()) {
+            self.group(
+                child,
+                depth.saturating_add(1),
+                Some(at),
+                hidden || folded,
+                listed,
+                out,
+                level + 1,
+            );
+        }
+    }
+}
+
+/// Deepest group nesting followed (a cycle is not).
+const MAX_DEPTH: usize = 16;
+
+/// `members` in a group's `sort` (`sidebar_doc_listing::ordered`); equal titles share a name rank.
+fn sorted(sort: Sort, mut members: Vec<(&LiveRow, SortMember)>) -> Vec<(&LiveRow, SortMember)> {
+    if sort == Sort::Name {
+        let mut by_name: Vec<&mut (&LiveRow, SortMember)> = members.iter_mut().collect();
+        by_name.sort_by(|a, b| natural_cmp(&a.0.title, &b.0.title));
+        let mut rank = 0i64;
+        let mut previous: Option<&str> = None;
+        for member in by_name {
+            let title = member.0.title.as_ref();
+            if previous.is_some_and(|p| natural_cmp(p, title) != std::cmp::Ordering::Equal) {
+                rank += 1;
+            }
+            member.1.name_rank = rank;
+            previous = Some(title);
+        }
+    }
+    let keys: Vec<SortMember> = members.iter().map(|(_, key)| key.clone()).collect();
+    let order = sidebar_doc_listing::ordered(sort, &keys);
+    order.into_iter().filter_map(|i| members.get(i).cloned()).collect()
+}
+
 /// `session`'s order in `doc` over its live rows (in the app's live order).
 pub fn mac_order<'a>(
     session: &str,
@@ -158,10 +306,10 @@ pub fn mac_order<'a>(
     let mut listed: HashSet<&'a str> = HashSet::new();
     let mut out = MacOrder::default();
 
-    // Pinned: this Mac's live workspaces in the Pinned band, in document order.
-    for row in rows.iter().filter(|row| row.section == PINNED_SECTION_ID && !row.dimmed) {
+    // Pinned: this Mac's live pinned workspaces, in display order.
+    for row in rows.iter().filter(|row| !row.dimmed) {
         let Some(reference) = &row.reference else { continue };
-        if reference.session_id != session {
+        if reference.session_id != session || !is_pinned(doc, row) {
             continue;
         }
         if let Some(live) = by_resource.get(reference.workspace_id.as_str())
@@ -211,6 +359,13 @@ pub fn mac_order<'a>(
     let nodes = projection.machines.get(session).map(Vec::as_slice).unwrap_or_default();
     // Group item -> its header's entry index and whether its members are hidden.
     let mut headers: HashMap<&str, (usize, bool)> = HashMap::new();
+    // The Pinned band's groups that hold this Mac's unpinned live workspaces, above its section.
+    for top in doc.list(PINNED_SECTION_ID, None).filter(|item| item.body.is_group()) {
+        let band = Band { doc, session, by_resource: &by_resource, folds };
+        if band.holds(top, &listed, 0) {
+            band.group(top, 0, None, false, &mut listed, &mut out, 0);
+        }
+    }
     for node in nodes {
         match node {
             Node::Workspace { reference, item } => {
@@ -267,28 +422,7 @@ pub fn mac_order<'a>(
                     })
                     .collect();
                 if let Some(&sort) = sorts.get(group.id.as_str()) {
-                    if sort == Sort::Name {
-                        // Equal titles share a rank; each new title is the next rank.
-                        let mut by_name: Vec<&mut (&LiveRow, SortMember)> =
-                            members.iter_mut().collect();
-                        by_name.sort_by(|a, b| natural_cmp(&a.0.title, &b.0.title));
-                        let mut rank = 0i64;
-                        let mut previous: Option<&str> = None;
-                        for member in by_name {
-                            let title = member.0.title.as_ref();
-                            if previous
-                                .is_some_and(|p| natural_cmp(p, title) != std::cmp::Ordering::Equal)
-                            {
-                                rank += 1;
-                            }
-                            member.1.name_rank = rank;
-                            previous = Some(title);
-                        }
-                    }
-                    let keys: Vec<SortMember> =
-                        members.iter().map(|(_, key)| key.clone()).collect();
-                    let order = sidebar_doc_listing::ordered(sort, &keys);
-                    members = order.into_iter().filter_map(|i| members.get(i).cloned()).collect();
+                    members = sorted(sort, members);
                 }
                 for (live, _) in members {
                     if listed.insert(live.id.as_ref()) {
