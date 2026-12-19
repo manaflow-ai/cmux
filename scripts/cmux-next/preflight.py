@@ -76,7 +76,7 @@ ACPMUX_SPEC_DIR = "cmux-tui/crates/acpmux/spec/"
 ACPMUX_PROTOCOL_DIR = "cmux-tui/crates/acpmux/src/protocol/"
 ACPMUX_PROTOCOL_JSON = "cmux-tui/crates/acpmux/spec/acpmux-protocol.json"
 ACPMUX_ABI_JSON = "cmux-tui/crates/acpmux/spec/acpmux-abi.surface.json"
-ACPMUX_SCHEMA_CRATES = re.compile(r"^cmux-tui/crates/(acpmux|acpmux-[a-z0-9-]+|cmux-wallpaper)/src/.+\.rs$")
+ACPMUX_SCHEMA_CRATES = re.compile(r"^cmux-tui/crates/(acpmux|acpmux-[a-z0-9-]+|cmux-wallpaper|cmux-wallpaper-signature)/src/.+\.rs$")
 ACPMUX_SCHEMA_TEXT = re.compile(r"\bJsonSchema\b|\bschemars\b")
 
 # Swift egress quick check.
