@@ -128,7 +128,7 @@ struct DockLastTabCloseTests {
 
         let labels = Self.all(NSTextField.self, in: page).filter { !$0.isHidden }.map(\.stringValue)
         #expect(labels.contains("Dock"))
-        #expect(labels.contains { $0.hasPrefix("The Dock keeps a chat or a terminal beside every workspace.") })
+        #expect(labels.contains { $0.hasPrefix("The Dock keeps a chat or terminal beside every workspace.") })
         #expect(!labels.contains { $0.contains("dock.json") }, "no config wording on the page")
         #expect(labels.contains("⌥⌘B hides the Dock"), "the page says how to hide the dock: Cmd-W never does")
         page.hideShortcut = nil

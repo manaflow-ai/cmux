@@ -91,6 +91,8 @@ class KindTests(unittest.TestCase):
             "button.help": "hint",
             "deleteChat.alert.message": "dialog",
             "confirm.body": "dialog",
+            "mobile.chief.aiConsent.message.generic": "dialog",
+            "agentShare.consent.detail": "dialog",
             "Open Settings": "text",
             "lane.needsName": "status",
             "cloud.computerControl.badAction": "status",

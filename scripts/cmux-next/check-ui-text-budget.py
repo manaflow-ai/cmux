@@ -70,7 +70,9 @@ for _kind, _words in {
 }.items():
     for _word in _words.split():
         KIND_WORDS[_word] = _kind
-DIALOG_WORDS = {"dialog", "alert", "confirm", "confirmation", "sheet"}
+# A consent key is the question an alert asks before data leaves the device (App Review 5.1.2(i)): its text names
+# what is sent, to whom and where to turn it off, so it gets a dialog's budget, not a hint's.
+DIALOG_WORDS = {"dialog", "alert", "confirm", "confirmation", "sheet", "consent"}
 # A label word after one of these names a state, not a label ("copyName.noName", "laneNeedsName", "badAction": a refusal).
 NOT_LABEL_WORDS = {"no", "needs", "missing", "removed", "gone", "required", "unknown", "not", "bad"}
 CLI_FIRST_SEGMENTS = {"handlers", "control", "cli"}

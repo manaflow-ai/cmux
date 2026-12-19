@@ -4070,127 +4070,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The Dock keeps a chat or a terminal beside every workspace. It stays here while you switch workspaces."
+            "value": "The Dock keeps a chat or terminal beside every workspace."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dock は、どのワークスペースの横にもチャットやターミナルを置いておけます。ワークスペースを切り替えてもここに残ります。"
+            "value": "Dock は、どのワークスペースの横にもチャットやターミナルを置いておけます。"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "يُبقي Dock محادثة أو طرفية بجانب كل مساحة عمل. ويبقى هنا أثناء تنقلك بين مساحات العمل."
+            "value": "يُبقي Dock محادثة أو طرفية بجانب كل مساحة عمل."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock drži chat ili terminal pored svakog radnog prostora. Ostaje ovdje dok mijenjate radne prostore."
+            "value": "Dock drži chat ili terminal pored svakog radnog prostora."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock holder en chat eller en terminal ved siden af hvert arbejdsområde. Den bliver her, mens du skifter arbejdsområde."
+            "value": "Dock holder en chat eller en terminal ved siden af hvert arbejdsområde."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Das Dock hält einen Chat oder ein Terminal neben jedem Arbeitsbereich bereit. Es bleibt hier, während du zwischen Arbeitsbereichen wechselst."
+            "value": "Das Dock hält einen Chat oder ein Terminal neben jedem Arbeitsbereich bereit."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "El Dock mantiene un chat o una terminal junto a cada espacio de trabajo. Se queda aquí mientras cambias de espacio de trabajo."
+            "value": "El Dock mantiene un chat o una terminal junto a cada espacio de trabajo."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Le Dock garde une discussion ou un terminal à côté de chaque espace de travail. Il reste ici quand vous changez d’espace de travail."
+            "value": "Le Dock garde une discussion ou un terminal à côté de chaque espace de travail."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Il Dock tiene una chat o un terminale accanto a ogni spazio di lavoro. Resta qui mentre passi da uno spazio di lavoro all’altro."
+            "value": "Il Dock tiene una chat o un terminale accanto a ogni spazio di lavoro."
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock រក្សាការជជែក ឬស្ថានីយនៅក្បែរកន្លែងធ្វើការនីមួយៗ។ វានៅទីនេះ ពេលអ្នកប្ដូរកន្លែងធ្វើការ។"
+            "value": "Dock រក្សាការជជែក ឬស្ថានីយនៅក្បែរកន្លែងធ្វើការនីមួយៗ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock은 모든 작업 공간 옆에 채팅이나 터미널을 띄워 둡니다. 작업 공간을 전환해도 여기에 그대로 있습니다."
+            "value": "Dock은 모든 작업 공간 옆에 채팅이나 터미널을 띄워 둡니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock holder en chat eller en terminal ved siden av hvert arbeidsområde. Den blir her mens du bytter arbeidsområde."
+            "value": "Dock holder en chat eller en terminal ved siden av hvert arbeidsområde."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock trzyma czat lub terminal obok każdego obszaru roboczego. Zostaje tutaj, gdy przełączasz obszary robocze."
+            "value": "Dock trzyma czat lub terminal obok każdego obszaru roboczego."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "O Dock mantém um chat ou um terminal ao lado de cada espaço de trabalho. Ele fica aqui enquanto você troca de espaço de trabalho."
+            "value": "O Dock mantém um chat ou um terminal ao lado de cada espaço de trabalho."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock держит чат или терминал рядом с каждым рабочим пространством. Он остаётся здесь, пока вы переключаетесь между ними."
+            "value": "Dock держит чат или терминал рядом с каждым рабочим пространством."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock เก็บแชตหรือเทอร์มินัลไว้ข้างทุกพื้นที่ทำงาน และยังอยู่ที่นี่ขณะที่คุณสลับพื้นที่ทำงาน"
+            "value": "Dock เก็บแชตหรือเทอร์มินัลไว้ข้างทุกพื้นที่ทำงาน"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock, her çalışma alanının yanında bir sohbet veya terminal tutar. Çalışma alanları arasında geçiş yaparken burada kalır."
+            "value": "Dock, her çalışma alanının yanında bir sohbet veya terminal tutar."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock тримає чат або термінал поруч із кожним робочим простором. Він залишається тут, коли ви перемикаєте робочі простори."
+            "value": "Dock тримає чат або термінал поруч із кожним робочим простором."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock giữ một cuộc trò chuyện hoặc terminal bên cạnh mọi không gian làm việc. Nó vẫn ở đây khi bạn chuyển không gian làm việc."
+            "value": "Dock giữ một cuộc trò chuyện hoặc terminal bên cạnh mọi không gian làm việc."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock 会在每个工作区旁边保留一个聊天或终端。切换工作区时，它会一直留在这里。"
+            "value": "Dock 会在每个工作区旁边保留一个聊天或终端。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock 會在每個工作區旁保留一個聊天或終端機。切換工作區時，它會一直留在這裡。"
+            "value": "Dock 會在每個工作區旁保留一個聊天或終端機。"
           }
         }
       }
