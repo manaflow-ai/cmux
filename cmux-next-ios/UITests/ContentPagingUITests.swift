@@ -250,7 +250,8 @@ final class ContentPagingUITests: XCTestCase {
     /// its own scroll (`keyRow`), and a field being edited keeps its caret and selection.
     @MainActor
     private func terminalDock(look: String) {
-        let app = open(look: look, strip: true)
+        // The switch on by name: `switchOff` runs just before and its value outlived its launch.
+        let app = open(look: look, strip: true, extra: ["-devswitch.tabs.contentPaging", "on"])
         guard app.descendants(matching: .any)["tabs.strip"].waitForExistence(timeout: 20) else { return XCTFail("strip") }
         pause(1.5)
         let y = contentY(app)
