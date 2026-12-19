@@ -1428,6 +1428,20 @@ jobs:
           persist-credentials: false
           # The base (HEAD^1) too: a red is judged against it.
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &settings-schema-sparse |
+            /.gitmodules
+            /.gitignore
+            /.github/actions/
+            /.cargo/
+            /scripts/ci/
+            /cmux-tui/
+            /schemas/
+            /workers/cmux-vm/cli/
+            /first-party-apps/cloud/server/
+            /scripts/cmux-next/cmux-config-schema-tests.sh
+            /scripts/cmux-next/cargo-locks.py
 
       - name: "Pool mirror: checkout the merge ref"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -1435,7 +1449,7 @@ jobs:
         env:
           SHA: ${{ github.sha }}
           TOKEN: ${{ github.token }}
-          SPARSE: ""
+          SPARSE: *settings-schema-sparse
         run: *pool-checkout
 
       - name: Set up cmux-tui Rust
@@ -2146,6 +2160,27 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &cargo-locks-sparse |
+            /.gitmodules
+            /.gitignore
+            /.github/actions/
+            /.cargo/
+            /scripts/ci/
+            /scripts/cmux-next/cargo-locks.py
+            /cmux-tui/
+            /cmux-next-ios/rust/
+            /cmux-screen/
+            /Native/
+            /first-party-apps/cloud/server/
+            /samples/apps/ssh-terminal/server/
+            /scripts/bench/phone-speed/
+            /scripts/cmux-next/rust-change-class/
+            /scripts/journeys/tui-kit/rust/
+            /scripts/measure/workspace-factory/
+            /services/iroh-relay-minter/
+            /workers/cmux-vm/cli/
 
       - name: "Pool mirror: checkout"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -2153,7 +2188,7 @@ jobs:
         env:
           SHA: ${{ github.sha }}
           TOKEN: ${{ github.token }}
-          SPARSE: ""
+          SPARSE: *cargo-locks-sparse
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -2210,6 +2245,39 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &compile-ts-sparse |
+            /.gitmodules
+            /.github/actions/
+            /.node-version
+            /scripts/ci/
+            /agent-chat/
+            /backend/
+            /clients/ts/
+            /workers/
+            /cmux-next-ios/backend/
+            /libs/
+            /cmux-tui/rust-toolchain.toml
+            /cmux-tui/bindings/typescript/
+            /cmux-tui/frontends/web/
+            /cmux-tui/crates/cmux-transport/tests/vectors/
+            /cmux-tui/crates/acpmux/spec/
+            /cmux-tui/crates/cmux-pane-protocol/spec/
+            /cmux-tui/crates/cmux-github-refs/
+            /config/vite-plus/
+            /mux/
+            /scripts/cmux-next/release/
+            /scripts/react-doctor/bun.lock
+            /images/cmux-vm/promote.ts
+            /experiments/cmux-vnc-ios/signal/
+            /webviews/
+            /schemas/
+            /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
+            /release-notes/next/highlights/
+            /web/bun.lock
+            /web/messages/
+            /web/dashboard-app/screens/mobile-devices/
 
       - name: "Pool mirror: checkout"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -2217,7 +2285,7 @@ jobs:
         env:
           SHA: ${{ github.sha }}
           TOKEN: ${{ github.token }}
-          SPARSE: ""
+          SPARSE: *compile-ts-sparse
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
