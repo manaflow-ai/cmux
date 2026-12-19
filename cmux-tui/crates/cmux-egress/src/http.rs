@@ -159,6 +159,7 @@ pub(crate) fn gated_proxy_matcher(site: &'static str, env: Env) -> reqwest::Prox
     reqwest::Proxy::custom(move |url| gated_proxy(url, site, &env))
 }
 
+#[allow(deprecated)]
 pub(crate) fn install_crypto_provider() {
     // reqwest is built without a default rustls provider; a client built before one is installed panics.
     let _ = rustls::crypto::ring::default_provider().install_default();
