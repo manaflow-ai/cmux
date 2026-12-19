@@ -232,6 +232,37 @@ class ToolchainNoticesTest(unittest.TestCase):
         self.app_with(b"")
         self.assertFalse(stale.exists())
 
+    def test_install_reuses_unchanged_files_and_repairs_corrupt_entries(self) -> None:
+        import os
+        from unittest import mock
+
+        manifest = self.fx.load()
+        resources = self.fx.root / "inc.app/Contents/Resources"
+        dest = tn.install(manifest, resources)
+        gz = dest / "rust-1.95.0/COPYRIGHT-library.html.gz"
+        zig_lic = dest / "zig-0.16.0/LICENSE"
+        old_time = 1_600_000_000
+        os.utime(gz, (old_time, old_time))
+        os.utime(zig_lic, (old_time, old_time))
+        stale_file = dest / "rust-1.95.0/obsolete.txt"
+        stale_file.write_text("stale\n")
+        stale_dir = dest / "rust-1.70.0"
+        stale_dir.mkdir()
+        (stale_dir / "COPYRIGHT-library.html.gz").write_bytes(b"old")
+
+        # Warm rerun skips gzip.compress for unchanged entries, preserves mtimes, and prunes stale paths.
+        with mock.patch.object(tn.gzip, "compress", side_effect=AssertionError("unexpected gzip.compress on warm rerun")):
+            tn.install(manifest, resources)
+        self.assertEqual(int(gz.stat().st_mtime), old_time)
+        self.assertEqual(int(zig_lic.stat().st_mtime), old_time)
+        self.assertFalse(stale_file.exists())
+        self.assertFalse(stale_dir.exists())
+
+        # Corrupt .gz is rewritten cleanly on the next install.
+        gz.write_bytes(b"corrupt")
+        tn.install(manifest, resources)
+        self.assertEqual(gzip.decompress(gz.read_bytes()), self.fx.files["rust-1.95.0/COPYRIGHT-library.html"])
+
     def test_install_refuses_a_text_that_does_not_match(self) -> None:
         (self.fx.texts / "rust-1.95.0/COPYRIGHT-library.html").write_bytes(b"edited\n")
         with self.assertRaises(tn.ManifestError):
