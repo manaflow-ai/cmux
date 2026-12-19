@@ -362,7 +362,9 @@ import WebKit
         defer { ownedWeb.close(); otherWeb.close() }
         let ownedPage = InternalPageView(key: "owned", page: InternalPageID(rawValue: "app:test.custom-pane"), content: ownedWeb)
         let otherPage = InternalPageView(key: "other", page: InternalPageID(rawValue: "app:test.custom-pane"), content: otherWeb)
-        let ownedRules = ScreenshotMask.Rules.app(allowingCustomPaneViews: [ObjectIdentifier(ownedWeb)])
+        let ownedRules = ScreenshotMask.Rules.app.allowing([ObjectIdentifier(ownedWeb)]) { view in
+            (view as? InternalPageView).map { [ObjectIdentifier(ownedWeb)].contains(ObjectIdentifier($0.content)) } ?? false
+        }
 
         #expect(!ownedRules.covers(ownedWeb), "the caller's custom web pane is visible")
         #expect(!ownedRules.covers(ownedPage), "its page host must let the owned content through")
@@ -373,7 +375,9 @@ import WebKit
 
         let ownedNative = AppSceneHostingView(model: AppSceneModel(), bundleDirectory: nil)
         let otherNative = AppSceneHostingView(model: AppSceneModel(), bundleDirectory: nil)
-        let nativeRules = ScreenshotMask.Rules.app(allowingCustomPaneViews: [ObjectIdentifier(ownedNative)])
+        let nativeRules = ScreenshotMask.Rules.app.allowing([ObjectIdentifier(ownedNative)]) { view in
+            (view as? InternalPageView).map { [ObjectIdentifier(ownedNative)].contains(ObjectIdentifier($0.content)) } ?? false
+        }
         #expect(ScreenshotMask.covers(otherNative), "an unowned native scene stays masked")
         #expect(!nativeRules.covers(ownedNative), "the owned native scene is visible")
     }

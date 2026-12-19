@@ -131,9 +131,9 @@ final class AppsService {
         switch AppOpenTarget(app) {
         case .scenePane:
             guard AppPanePage.opens(app), let provider = pageProvider(appID: appID) else { throw .noPage }
-            let active = services.windows.active, wasShownInActiveWindow = active.map { services.pages.window(showing: provider.page, windows: [$0]) != nil } ?? false
+            let active = services.windows.active, existingViews = Set(services.pages.keys(of: provider.page).compactMap { services.pages.existingView($0) }.map(ObjectIdentifier.init))
             guard let view = services.pages.show(provider.page, in: active, focus: focus) else { throw .noWindow }
-            if !wasShownInActiveWindow, let invocation { appPaneOwners.claim(tabKey: view.key, view: view.content, for: invocation) }
+            if !existingViews.contains(ObjectIdentifier(view)), let invocation { appPaneOwners.claim(tabKey: view.key, view: view.content, for: invocation) }
         case .web(let url):
             // A web app is a browser tab in the active workspace, through the one browser-open path
             // (`openBrowser`), so the browser's policy, engine and placement rules apply as for any tab.

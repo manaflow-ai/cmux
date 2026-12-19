@@ -155,7 +155,7 @@ fn take(globals: &[String], out: Option<&Path>) -> Result<Picture, Problem> {
 
 /// The interfaces that produce a visible surface once installed. A pane or a
 /// Session Info section shows only where a person or agent opens it.
-const ALWAYS_ON_SCREEN: [&str; 3] = ["cmux.section/1", "cmux.sidebar.rows/1", "cmux.pane/1"];
+const ALWAYS_ON_SCREEN: [&str; 2] = ["cmux.section/1", "cmux.sidebar.rows/1"];
 
 /// The placement a window shows now: installed, on, not hidden, in the
 /// sidebar (a preview mount renders, but no window shows it).
