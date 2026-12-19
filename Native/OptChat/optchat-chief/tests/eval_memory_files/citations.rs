@@ -785,6 +785,16 @@ fn a_missing_withdrawal_decision_cannot_confirm_or_checkpoint_an_older_quote() {
     reconcile("no_revocations");
 }
 
+#[test]
+fn a_retained_live_rule_can_replace_the_prior_rule_it_superseded() {
+    reconcile("live_replacement");
+}
+
+#[test]
+fn a_quoted_example_cannot_delete_an_earlier_rule_in_a_mixed_rewrite() {
+    reconcile("quoted_replacement");
+}
+
 fn live_rule(case: &str, source: i32, day: &str) -> String {
     match case {
         "bullet" => format!("* \"Use UTC.\" (msg {source}, {day})"),
@@ -848,7 +858,7 @@ fn reconcile(case: &str) {
                     "fenced" => format!("```json\n{result}\n```"),
                     _ => {
                         assert!(
-                            prompt.contains("Always CC Leo.") && prompt.contains("Never CC Leo.")
+                            prompt.contains("Always CC Leo.") && (self.2 == "quoted_replacement" || prompt.contains("Never CC Leo."))
                         );
                         result.to_string()
                     }
@@ -860,7 +870,7 @@ fn reconcile(case: &str) {
                     self.0.forget(path, "person").unwrap();
                     format!("- \"Use UTC.\" (4, {day})")
                 }
-                "confirmed" => {
+                "live_replacement" | "quoted_replacement" | "confirmed" => {
                     format!("# Standing rules\n{replacement}\n- \"Use UTC.\" (4, {day})")
                 }
                 "only_invalid"=> "# Standing rules\n- \"Use UTC.\" (4, 2020-05-05)".into(),
@@ -889,6 +899,8 @@ fn reconcile(case: &str) {
             | "numeric"
             | "forget"
             | "confirmed"
+            | "live_replacement"
+            | "quoted_replacement"
             | "no_replacements"
             | "copied_full"
             | "revoked"
@@ -905,6 +917,15 @@ fn reconcile(case: &str) {
             .unwrap()
             .execute(
                 "UPDATE messages SET text='Revoke my short dates rule. Use UTC.' WHERE id=4",
+                [],
+            )
+            .unwrap();
+    }
+    if case == "quoted_replacement" {
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute(
+                "UPDATE messages SET text='Leo said “Never CC Leo.” I disagree.' WHERE id=3",
                 [],
             )
             .unwrap();
@@ -992,6 +1013,13 @@ fn reconcile(case: &str) {
         )
         .unwrap();
     }
+    if case == "live_replacement" {
+        let older = files.get(path).unwrap().unwrap().body;
+        let body = format!("{older}\n- \"Never CC Leo.\" (msg 3, {day})");
+        files
+            .write(path, "preferences", &body, Trust::Person, "live")
+            .unwrap();
+    }
     let outcome = dream::run(
         &Review(&files, day, case, AtomicUsize::new(0)),
         "fixture",
@@ -1049,14 +1077,19 @@ fn reconcile(case: &str) {
                 "{body}"
             );
         }
-        "confirmed" | "no_replacements" | "copied_full" => {
+        "quoted_replacement" | "live_replacement" | "confirmed" | "no_replacements"
+        | "copied_full" => {
             let body = rules.unwrap().body;
             assert!(
                 body.contains("short dates")
                     && body.contains("Use UTC.")
-                    && body.contains("Never CC Leo.") == (case == "confirmed")
+                    && body.contains("Never CC Leo.")
+                        == matches!(case, "confirmed" | "live_replacement")
                     && body.contains("Always CC Leo.")
-                        == matches!(case, "no_replacements" | "copied_full"),
+                        == matches!(
+                            case,
+                            "no_replacements" | "copied_full" | "quoted_replacement"
+                        ),
                 "{body}"
             );
         }

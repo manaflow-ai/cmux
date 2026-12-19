@@ -97,6 +97,7 @@ pub(super) struct Repairs {
     pub(super) over_limit: bool,
     /// Latest eligible owner message outside the bounded evidence suffix.
     unseen_through: Option<u64>,
+    unsupported: std::collections::HashSet<String>,
     pub(super) revoked: Vec<(String, u64)>,
     pub(super) labels: HashMap<String, String>,
     // Only exact pairs of proposed new rules and earlier omitted rules.
@@ -147,9 +148,10 @@ pub(super) fn rules(body: &str) -> impl Iterator<Item = &str> {
 
 impl Repairs {
     pub(super) fn incomplete(&self, line: &str) -> bool {
-        message_id(line)
-            .zip(self.unseen_through)
-            .is_some_and(|(n, cut)| n <= cut)
+        self.unsupported.contains(line)
+            || message_id(line)
+                .zip(self.unseen_through)
+                .is_some_and(|(n, cut)| n <= cut)
     }
 
     pub(super) fn has_removals(&self) -> bool {
@@ -342,12 +344,38 @@ pub(super) fn citation_repairs(
                     .is_some_and(|(original, n)| n > original)
         })
         .collect();
-    let proposed: Vec<_> = rules(&kept)
-        .filter(|line| {
-            !rules(old).any(|l| same_rule(l, line))
-                && !crate::agent_memory::notes::looks_secret(line)
-        })
-        .collect();
+    // On a partial rewrite any replacement must be traceable to
+    // evidence in the same window. A live save before the review
+    // must neither disqualify it nor bypass that requirement.
+    let mut proposed = Vec::new();
+    let partial = !repaired.is_empty() || !rejected.is_empty() || !pending.is_empty();
+    if partial {
+        for line in rules(&kept) {
+            let live = rules(old).any(|l| same_rule(l, line));
+            let Some((words, source)) = line.rsplit_once(" (msg ") else {
+                if !live {
+                    repairs.unsupported.insert(line.to_owned());
+                }
+                continue;
+            };
+            let numeric = format!("{words} ({source}");
+            match label_citation(&numeric, part) {
+                Some((_, None)) => proposed.push(line),
+                Some((_, Some(owner))) => {
+                    // A canonical fragment needs the same context as a
+                    // numeric fragment before it can supersede anything.
+                    pending.push((line, line.to_owned(), owner));
+                    if !live {
+                        repairs.unsupported.insert(line.to_owned());
+                    }
+                }
+                None if !live => {
+                    repairs.unsupported.insert(line.to_owned());
+                }
+                None => {}
+            }
+        }
+    }
     // A rule first proposed in this window can also be withdrawn
     // before its end. Include its exact proposed wording for the
     // verifier only when there is later eligible owner evidence.
@@ -364,8 +392,7 @@ pub(super) fn citation_repairs(
     }
     // A withdrawal can be the only supported change. Even when all
     // new additions are invalid, verify it against the actual owner.
-    let reconcile =
-        !prior.is_empty() && (!repaired.is_empty() || !rejected.is_empty() || !pending.is_empty());
+    let reconcile = partial && !prior.is_empty();
     repairs.reconciled = reconcile;
     if !reconcile && pending.is_empty() {
         return Ok(repairs);
@@ -401,6 +428,7 @@ pub(super) fn citation_repairs(
         if allowed.contains(rule.as_str())
             && confirmed.iter().any(|v| v.as_str() == Some(rule.as_str()))
         {
+            repairs.unsupported.remove(*line);
             repaired.insert((*line).to_owned(), rule.clone());
         }
     }
@@ -434,6 +462,7 @@ pub(super) fn citation_repairs(
                 return Err("dream: invalid replacement decision".into());
             };
             if prior.contains(&from)
+                && message_id(to).is_some_and(|id| evidence.contains_key(&id))
                 && message_id(from)
                     .zip(message_id(to))
                     .is_some_and(|(old, new)| new > old)
