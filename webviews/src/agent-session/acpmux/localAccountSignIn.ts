@@ -61,6 +61,8 @@ function methodMissing(error: unknown): boolean {
 export function pageToOpen(reply: unknown): string | undefined {
   const started = parseSignInStart(reply);
   if (!started) return undefined;
+  // `opensItself`: the CLI opened its page in the browser already (e.g. `codex login` on macOS).
+  if ((reply as SignInStartWire).opensItself === true) return undefined;
   if (started.way.kind === "approve") return autoSignIn((reply as SignInStartWire).autoUrl)?.url ?? started.url;
   return started.url;
 }

@@ -1256,6 +1256,7 @@ pub async fn start_in_flow(
     flow: Flow,
 ) -> Result<Started, LoginError> {
     let browser = flow == Flow::Browser && agent == Agent::Codex;
+    let opens_itself = browser && cfg!(target_os = "macos");
     let homed;
     let cli = match home {
         None => cli,
@@ -1330,6 +1331,7 @@ pub async fn start_in_flow(
         Agent::OpenCode => vec![],
     };
     let mut cmd = cli.command(&args, &folder.0);
+    antigravity::prepare_browser_env(&folder.0, cli, agent, opens_itself, &mut cmd)?;
     if agent == Agent::Antigravity && home.is_some() {
         // agy keeps a Google sign-in in the person's keychain whatever `--gemini-dir` says: an
         // added account signs in from a private home, so its token lands in its own store
@@ -1484,9 +1486,7 @@ pub async fn start_in_flow(
         needs_code: matches!(agent, Agent::Claude | Agent::Gemini | Agent::Antigravity),
         user_code: offer.user_code,
         expires_at_ms,
-        // `codex login` on macOS opens the default browser itself (its `webbrowser` ignores
-        // `BROWSER` there); elsewhere `BROWSER=true` keeps it shut and the caller opens the page.
-        opens_itself: browser && cfg!(target_os = "macos"),
+        opens_itself,
     })
 }
 

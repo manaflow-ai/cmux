@@ -77,6 +77,7 @@ export type LoginStart = {
   userCode?: string;
   needsCode: boolean;
   expiresAtMs?: number;
+  opensItself?: boolean;
 };
 
 /// Why a login step failed, as the card words it (acpmux `data.reason`; else `failed`).
@@ -203,6 +204,7 @@ function startOf(reply: unknown): LoginStart | undefined {
     ...(typeof value.userCode === "string" && value.userCode ? { userCode: value.userCode } : {}),
     needsCode: value.needsCode === true,
     ...(typeof value.expiresAtMs === "number" ? { expiresAtMs: value.expiresAtMs } : {}),
+    ...(value.opensItself === true ? { opensItself: true } : {}),
   };
 }
 

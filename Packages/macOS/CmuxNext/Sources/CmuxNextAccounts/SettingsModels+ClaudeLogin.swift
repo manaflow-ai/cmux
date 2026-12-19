@@ -265,13 +265,12 @@ extension SettingsModels {
                 if claudeLogins[target]?.phase == "cancelling" {
                     return await settleClaudeCancellation(target)
                 }
-                let browserOwner = "claude:\(id)"
+                let browserOwner = "claude:\(id)", opensItself = started["opensItself"] == .bool(true)
                 if let automatic = started["autoUrl"]?.stringValue.flatMap(URL.init(string:)),
                    let port = AgentPaneSignInPage.callbackPort(automatic),
                    started["callbackPort"]?.intValue == Int(port) {
-                    let current: CloudClaudeMachine.CallbackScope = { [weak self] in
-                        self?.claudeLoginAttempts[target]?.id == id && self?.claudeLogins[target]?.phase == "approving"
-                    }
+                    if opensItself { return try await finishClaudeAttempt(target, code: nil) }
+                    let current: CloudClaudeMachine.CallbackScope = { [weak self] in self?.claudeLoginAttempts[target]?.id == id && self?.claudeLogins[target]?.phase == "approving" }
                     let openCallback = machine?.openCallback ?? presentClaudeCallback
                     let opened = await openCallback?(automatic, browserOwner, current) == true
                     try checkClaudeAccount(target, account)
@@ -283,7 +282,7 @@ extension SettingsModels {
                       AgentPaneSignInPage.callbackPort(manual) == nil else {
                     throw PageError.unavailable("Claude sign-in link is unavailable")
                 }
-                try await openSignIn(manual, owner: browserOwner)
+                if !opensItself { try await openSignIn(manual, owner: browserOwner) }
                 try checkClaudeAccount(target, account)
                 guard claudeLoginAttempts[target]?.id == id, claudeLogins[target]?.phase == "approving" else { return }
                 setClaudeLogin(target, machine, "code", recoverySession: recoverySession)

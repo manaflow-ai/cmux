@@ -79,6 +79,29 @@ test("Antigravity starts Google sign-in in place, opens Google's page and finish
   expect(refreshed).toBe(1);
 });
 
+test("when the daemon reports opensItself, localAccountSignIn does not open a duplicate browser tab", async () => {
+  const selfOpened = {
+    account: "codex-2",
+    loginId: "login-self",
+    url: "https://auth.openai.com/oauth/authorize?state=1",
+    autoUrl: "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback",
+    callbackPort: 1455,
+    needsCode: false,
+    expiresAtMs: Date.now() + 60_000,
+    added: true,
+    opensItself: true,
+  };
+  expect(pageToOpen(selfOpened)).toBeUndefined();
+  const { client } = fake({
+    accountSignInStart: async () => selfOpened,
+  });
+  const opened: string[] = [];
+  const via = localAccountSignIn({ client: () => client, openURL: (url) => opened.push(url) });
+  const reply = await via.run({ action: ACCOUNT_ACTIONS.start, family: "codex" });
+  expect(reply).toEqual({ ok: true, value: { signIn: selfOpened } });
+  expect(opened).toEqual([]);
+});
+
 test("a finish passes Claude's pasted code and, signed in, refreshes the harnesses", async () => {
   const { client, calls } = fake();
   let refreshed = 0;
