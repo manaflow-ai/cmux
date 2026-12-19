@@ -27,8 +27,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = "cmux-tui/crates/acpmux/spec/"
 PROTOCOL_DIR = "cmux-tui/crates/acpmux/src/protocol/"
-# Crates whose types reach the IR: acpmux and its own acpmux-* crates, and cmux-wallpaper (feature "schema").
-SCHEMA_CRATES = re.compile(r"^cmux-tui/crates/(acpmux|acpmux-[a-z0-9-]+|cmux-wallpaper)/src/.+\.rs$", re.DOTALL)
+# Crates whose types reach the IR: acpmux and its own acpmux-* crates, and cmux-wallpaper-signature (feature "schema").
+SCHEMA_CRATES = re.compile(r"^cmux-tui/crates/(acpmux|acpmux-[a-z0-9-]+|cmux-wallpaper|cmux-wallpaper-signature)/src/.+\.rs$", re.DOTALL)
 SCHEMA_TEXT = re.compile(r"\bJsonSchema\b|\bschemars\b")
 ALWAYS = (
     "scripts/ci/acpmux_protocol_ir_gate.py",
