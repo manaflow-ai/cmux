@@ -394,3 +394,26 @@ fn every_recipe_and_theme_it_carries_says_it_in_a_few_plain_words() {
     assert!(long.is_empty(), "not one short plain phrase:\n{}", long.join("\n"));
     assert!(checked >= 70, "checked only {checked} phrases");
 }
+
+/// CMUX-642, Leo: "make customization for codex, t3code, claude code app (everything)". The r31
+/// parity capture of the codex-app recipe drew no account control at the sidebar's foot and no
+/// New thread or Automations rows at its top; the reference app keeps both always in view.
+#[test]
+fn the_codex_look_heads_its_sidebar_with_new_thread_and_keeps_its_account_at_the_foot() {
+    let profile = find("codex-app").expect("no codex-app recipe").profile().unwrap();
+    let at = |key: &str| profile.settings.get(key).cloned();
+    assert_eq!(at("sidebar.showProfileControl"), Some(serde_json::json!(true)));
+    assert_eq!(at("sidebar.controlsOnHover"), Some(serde_json::json!(false)));
+    assert_eq!(at("sidebar.profileMenu.style"), Some(serde_json::json!("account")));
+    let nav = at("sidebar.nav").expect("no sidebar.nav");
+    let rows: Vec<&str> = nav.as_array().unwrap().iter().map(|row| row.as_str().unwrap()).collect();
+    for (action, title) in
+        [("palette.newAgentChat", "New thread"), ("automations.show", "Automations")]
+    {
+        assert!(
+            rows.iter().any(|row| row.starts_with(action) && row.contains(title)),
+            "no {title} row ({action}) in {rows:?}"
+        );
+        assert!(cmux_action_catalog::find(action).is_some(), "{action} is not an action");
+    }
+}
