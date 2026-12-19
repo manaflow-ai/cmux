@@ -97,7 +97,7 @@ final class ChiefTabUITests: XCTestCase {
             send.tap()
             // Capture the overlay before waiting for the real row. The flight is deliberately
             // short, and the row appears immediately while its bubble copy is still in flight.
-            let flight = app.otherElements["conversation.send-flight"].firstMatch
+            let flight = app.descendants(matching: .any)["conversation.send-flight"].firstMatch
             XCTAssertTrue(flight.waitForExistence(timeout: 2), "\(look): active Chief send flight\n\(app.debugDescription)")
             let mine = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "conversation.message.", "keep this bubble anchored")).firstMatch
             XCTAssertTrue(mine.waitForExistence(timeout: 10), "\(look): sent Chief bubble\n\(app.debugDescription)")
