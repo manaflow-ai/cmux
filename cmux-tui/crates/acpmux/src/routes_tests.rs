@@ -23,6 +23,26 @@ fn generic_route_creation_refuses_claude_tokens_but_existing_files_still_load() 
 }
 
 #[test]
+fn codex_subrouter_routes_project_retry_policy_and_transport() {
+    let file = file_from_json(&json!({
+        "kind": "subrouter",
+        "families": ["claude", "codex"],
+        "openaiBaseUrl": "http://subrouter.example/v1",
+        "headers": {"X-Subrouter-Agent": "claude", "X-Subrouter-Retry-Policy": "bounded"}
+    }))
+    .unwrap();
+    let route = Route { id: "subrouter".into(), file, path: PathBuf::new() };
+    let env = env_for(&route, "codex", Path::new("/tmp")).unwrap();
+    let config: Value = serde_json::from_str(&env.set[CODEX_ROUTE_CONFIG]).unwrap();
+    assert_eq!(config["provider"], "subrouter");
+    assert_eq!(config["base_url"], "http://subrouter.example/v1");
+    assert_eq!(config["headers"]["X-Subrouter-Agent"], "codex");
+    assert_eq!(config["headers"]["X-Subrouter-Retry-Policy"], "autonomous");
+    assert_eq!(config["stream_idle_timeout_ms"], 900000);
+    assert_eq!(config["supports_websockets"], true);
+}
+
+#[test]
 fn failed_route_move_preserves_every_saved_binding() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("config");

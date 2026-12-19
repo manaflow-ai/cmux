@@ -694,6 +694,70 @@ pub struct CodexProvider<'a> {
     pub account: bool,
 }
 
+/// The route-owned Codex provider settings projected by acpmux for a subrouter launch.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CodexRouteConfig {
+    pub provider: String,
+    pub base_url: String,
+    pub headers: BTreeMap<String, String>,
+    pub stream_idle_timeout_ms: u64,
+    pub supports_websockets: bool,
+}
+
+/// The `-c` overrides for a route-owned Codex provider.
+pub fn codex_route_args(route: &CodexRouteConfig) -> Vec<String> {
+    let table = format!("model_providers.{}", route.provider);
+    let headers = route
+        .headers
+        .iter()
+        .map(|(name, value)| {
+            format!(
+                "{} = {}",
+                serde_json::to_string(name).unwrap(),
+                serde_json::to_string(value).unwrap()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    [
+        format!("model_provider=\"{}\"", route.provider),
+        format!("{table}.name=\"{}\"", route.provider),
+        format!("{table}.base_url=\"{}\"", route.base_url),
+        format!("{table}.wire_api=\"responses\""),
+        format!("{table}.requires_openai_auth=false"),
+        format!("{table}.stream_idle_timeout_ms={}", route.stream_idle_timeout_ms),
+        format!("{table}.supports_websockets={}", route.supports_websockets),
+        format!("{table}.http_headers={{ {headers} }}"),
+    ]
+    .into_iter()
+    .flat_map(|value| ["-c".to_owned(), value])
+    .collect()
+}
+
+/// Select the route-owned Codex provider, replacing an earlier provider selection.
+pub fn configure_codex_route(argv: &mut Vec<String>, route: &CodexRouteConfig) {
+    if argv.is_empty() {
+        return;
+    }
+    let mut i = 1;
+    while let Some(arg) = argv.get(i) {
+        let flag = arg == "-c" || arg == "--config";
+        let joined =
+            arg.starts_with("--config=model_provider=") || arg.starts_with("-cmodel_provider=");
+        if flag && argv.get(i + 1).is_some_and(|value| value.starts_with("model_provider=")) {
+            argv.drain(i..i.saturating_add(2));
+        } else if joined {
+            argv.remove(i);
+        } else {
+            i = i.saturating_add(1);
+        }
+    }
+    let at = codex_config_index(argv);
+    for (offset, arg) in codex_route_args(route).into_iter().enumerate() {
+        argv.insert(at + offset, arg);
+    }
+}
+
 /// The `-c` overrides that select `provider` (a custom one on its `env_key`), in place of any
 /// `model_provider` the argv already chose (the image's `cmux` route, an own-mode `openai`).
 pub fn codex_provider_args(provider: &CodexProvider<'_>) -> Vec<String> {

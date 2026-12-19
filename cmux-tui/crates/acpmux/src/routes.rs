@@ -55,6 +55,9 @@ pub const PROFILE_ROUTE_KEY: &str = "ACPMUX_PROFILE_ROUTE";
 /// The profile-env key that carries the bound route's name to the spawn, for the `/status`
 /// card (`session_status.rs`). Internal: never reaches the harness.
 pub const NAME_KEY: &str = "ACPMUX_ROUTE_NAME";
+/// The validated Codex provider projection for a subrouter route. Internal: consumed by the
+/// launch builder and never passed to the harness.
+pub const CODEX_ROUTE_CONFIG: &str = "ACPMUX_CODEX_ROUTE_CONFIG";
 
 /// The built-in route to the Codex CLI's own signed-in login (`~/.codex/auth.json`, or the chat's
 /// `CODEX_HOME`): no endpoint and no account home, so a chat on it runs on the login Settings shows
@@ -1861,6 +1864,28 @@ pub fn env_for(route: &Route, family: &str, _home: &Path) -> Result<RouteEnv, Ro
                 out.set.insert(variable.into(), value);
             }
         }
+    }
+    if family.starts_with("codex")
+        && route.file.kind == RouteKind::Subrouter
+        && let Some(base_url) = route.file.openai_base_url.as_deref()
+    {
+        let mut headers = route.file.headers.clone();
+        for name in ["X-Subrouter-Agent", "X-Subrouter-Retry-Policy"] {
+            headers.retain(|key, _| !key.eq_ignore_ascii_case(name));
+        }
+        headers.insert("X-Subrouter-Agent".into(), "codex".into());
+        headers.insert("X-Subrouter-Retry-Policy".into(), "autonomous".into());
+        out.set.insert(
+            CODEX_ROUTE_CONFIG.into(),
+            serde_json::json!({
+                "provider": "subrouter",
+                "base_url": base_url,
+                "headers": headers,
+                "stream_idle_timeout_ms": 900000,
+                "supports_websockets": true,
+            })
+            .to_string(),
+        );
     }
     crate::route_account::set_env(route, family, &mut out.set);
     Ok(out)
