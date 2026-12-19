@@ -87,8 +87,10 @@ export function ArtifactPanel({
   sourceSessionId?: string;
 }) {
   const t = useT();
-  // The shown version by its text, not its place: a reply that finishes or a reload moves the list.
+  // Fence documents deduplicate identical text. Render cards retain successive revisions even
+  // when one restores an earlier page. An explicit step remembers which occurrence was selected.
   const [shown, setShown] = useState(opened.code);
+  const [shownOccurrence, setShownOccurrence] = useState<number | undefined>(undefined);
   const heldChoice = useRef<Artifact | undefined>(undefined);
   // Only the live choice follows revisions; choosing an older version stays put.
   const previousOpened = useRef(opened);
@@ -102,10 +104,23 @@ export function ArtifactPanel({
     previousOpened.current = opened;
   }
 
+  // RenderCard opens its latest page, which may restore older content. For an explicit selection,
+  // use the occurrence in reading order so appended revisions do not change that selection.
+  const at = (code: string, occurrence?: number) => {
+    if (!opened.render) return versions.findIndex((version) => version.code === code);
+    if (occurrence === undefined) {
+      for (let index = versions.length - 1; index >= 0; index -= 1) {
+        if (versions[index]?.code === code) return index;
+      }
+      return -1;
+    }
+    let seen = 0;
+    return versions.findIndex((version) => version.code === code && seen++ === occurrence);
+  };
+  const selected = at(shown, shownOccurrence);
   // A shown version that left the list falls back to the opened one's place, then to it alone.
-  const at = (code: string) => versions.findIndex((version) => version.code === code);
-  const found = at(shown) >= 0 ? at(shown) : at(opened.code);
-  const held = opened.identity && at(shown) < 0 && heldChoice.current?.code === shown ? heldChoice.current : undefined;
+  const found = selected >= 0 ? selected : at(opened.code);
+  const held = opened.identity && selected < 0 && heldChoice.current?.code === shown ? heldChoice.current : undefined;
   const list = held ? [held, ...versions] : found >= 0 ? versions : [opened];
   const index = held ? 0 : Math.max(0, found);
   const artifact = list[index]!;
@@ -116,8 +131,12 @@ export function ArtifactPanel({
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
   const step = (to: number) => {
-    heldChoice.current = list[to]!;
-    setShown(list[to]!.code);
+    const choice = list[to]!;
+    heldChoice.current = choice;
+    setShown(choice.code);
+    setShownOccurrence(
+      opened.render ? list.slice(0, to).filter((version) => version.code === choice.code).length : undefined,
+    );
     setCopied(false);
     setSaved(false);
   };
