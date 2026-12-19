@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use cmux_mobile_link::chat_split::{Joiner, Router, To};
 use cmux_mobile_link::link::{ChannelReceiver, ChannelSender};
+use cmux_mobile_link::stream_zstd::StreamReader;
 use cmux_mobile_link::{ChannelEvent, Lane};
 use tokio::sync::mpsc;
 
@@ -77,16 +78,35 @@ async fn write(sender: Arc<ChannelSender>, mut queue: mpsc::Receiver<Vec<u8>>) {
     }
 }
 
-/// Reads one connection into whole messages. `Some(end)`: how its end is told.
-async fn read(mut receiver: ChannelReceiver, inbound: mpsc::Sender<Inbound>) -> (String, String) {
+/// Reads one connection into whole messages, and how it ended. `zstd`: the connection was
+/// opened asking for the zstd stream (cmux-mobile-link `stream_zstd.rs`); a Mac that chose it
+/// sends whole messages as envelopes, one that did not sends what the joiner reads.
+async fn read(mut receiver: ChannelReceiver, inbound: mpsc::Sender<Inbound>, zstd: bool) -> (String, String) {
     let mut joiner = Joiner::default();
+    let mut stream = zstd.then(StreamReader::new);
     loop {
         match receiver.recv().await {
             Some(ChannelEvent::Data(bytes)) => {
-                if let Some(message) = joiner.push(&bytes)
-                    && inbound.send(Inbound::Message(message)).await.is_err()
-                {
-                    return ("closed".into(), String::new());
+                let messages = match stream.as_mut() {
+                    Some(reader) => {
+                        let mut out = Vec::new();
+                        if let Err(error) = reader.feed(&bytes, &mut out) {
+                            // Nothing after a bad envelope can be read.
+                            tracing::warn!(%error, "an acpmux connection's zstd stream could not be read");
+                            return ("protocol".into(), error.to_string());
+                        }
+                        if reader.chose_stream() == Some(true) {
+                            out
+                        } else {
+                            out.iter().filter_map(|frame| joiner.push(frame)).collect()
+                        }
+                    }
+                    None => joiner.push(&bytes).into_iter().collect(),
+                };
+                for message in messages {
+                    if inbound.send(Inbound::Message(message)).await.is_err() {
+                        return ("closed".into(), String::new());
+                    }
                 }
             }
             Some(ChannelEvent::Closed(info)) => return (info.code, info.reason),
@@ -114,6 +134,8 @@ impl LinkHandle {
             serde_json::from_str(&args_json)
                 .map_err(|e| CmuxMobileError::InvalidArgument { message: format!("args_json: {e}") })?
         };
+        // Each connection is its own channel, with its own stream when it asks for one.
+        let zstd = cmux_mobile_link::stream_zstd::asked(&args);
         let link = self.link.clone();
         let opening = link.clone();
         let shared_args = args.clone();
@@ -139,14 +161,19 @@ impl LinkHandle {
         {
             let inbound = inbound_tx.clone();
             runtime.spawn(async move {
-                let (code, reason) = read(shared_receiver, inbound.clone()).await;
+                let (code, reason) = read(shared_receiver, inbound.clone(), zstd).await;
                 let _ = inbound.send(Inbound::Closed(code, reason)).await;
             });
         }
         {
-            // The connection for large answers, on the `body` lane.
-            let (shared, inbound, link, args) =
-                (Arc::clone(&shared), inbound_tx.clone(), link.clone(), args.clone());
+            // The connection for large answers, on the `body` lane. No zstd stream on it: its
+            // answers (a prompt's image) share little with each other, and a stream holds a
+            // 16 MiB window on the phone for the channel's life. It keeps deflate.
+            let mut args = args.clone();
+            if let Some(args) = args.as_object_mut() {
+                args.remove("compressions");
+            }
+            let (shared, inbound, link) = (Arc::clone(&shared), inbound_tx.clone(), link.clone());
             runtime.spawn(async move {
                 let Ok(channel) = link.open_on("acpmux", args, Lane::Body).await else { return };
                 let on_lane = channel.sender.on_own_stream();
@@ -162,7 +189,7 @@ impl LinkHandle {
                     let out = shared.router().body_opened();
                     shared.queue(out).await;
                 }
-                let _ = read(receiver, inbound).await;
+                let _ = read(receiver, inbound, false).await;
                 let _order = shared.order.lock().await;
                 shared.router().body_closed();
             });
@@ -191,7 +218,10 @@ impl LinkHandle {
                     shared.queue(out).await;
                 }
                 shared.settled.send_replace(true);
-                let _ = read(receiver, inbound.clone()).await;
+                let (code, reason) = read(receiver, inbound.clone(), zstd).await;
+                if code == "protocol" {
+                    sender.close(&code, &reason).await;
+                }
                 // The second connection ended and the link (the shared one) did not.
                 {
                     let _order = shared.order.lock().await;
