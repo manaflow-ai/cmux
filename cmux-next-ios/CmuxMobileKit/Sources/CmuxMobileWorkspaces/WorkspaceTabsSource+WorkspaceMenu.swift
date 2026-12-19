@@ -22,8 +22,11 @@ extension WorkspaceTabsSource {
             canArchive: creator.canArchive(workspace), isArchived: workspace.isArchived)
     }
 
-    public func overviewMenu() -> [TabsKitMenuSection] {
-        guard let facts = gridMenuFacts else { return [] }
+    public func overviewMenu() -> [TabsKitMenuSection] { overviewMenu(gridMenuFacts) }
+
+    /// The grid's More from `facts` read before (the host bar's snapshot, `WorkspaceHostBarModel`).
+    func overviewMenu(_ facts: WorkspaceGridMenu.Facts?) -> [TabsKitMenuSection] {
+        guard let facts else { return [] }
         return WorkspaceGridMenu(facts).sections.map { TabsKitMenuSection(title: $0.title, $0.rows.map(menuItem)) }
     }
 
