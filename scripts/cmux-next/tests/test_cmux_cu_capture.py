@@ -79,7 +79,8 @@ class TestCmuxCuCapture(unittest.TestCase):
             self.assertTrue(cu.is_available(str(cli)))
 
             out = root / "shot.png"
-            cu.screenshot_window(str(cli), 4242, out)
+            with mock.patch.dict(os.environ, {"CMUX_CAPTURE_ATTENDED": "1"}):
+                cu.screenshot_window(str(cli), 4242, out)
             self.assertTrue(out.is_file())
             self.assertTrue(out.read_bytes().startswith(b"\x89PNG"))
 
@@ -92,7 +93,8 @@ class TestCmuxCuCapture(unittest.TestCase):
             log = root / "calls.jsonl"
             cli = _make_fake_cli(root, log, enabled=True)
             rec = cu.CmuxCuRecorder(str(cli), display_id="display-2", max_seconds=45)
-            rec.start(root, "suite_clip")
+            with mock.patch.dict(os.environ, {"CMUX_CAPTURE_ATTENDED": "1"}):
+                rec.start(root, "suite_clip")
             mp4 = rec.stop()
             self.assertTrue(mp4.is_file())
             self.assertIn(b"ftypmp42", mp4.read_bytes())
@@ -149,7 +151,7 @@ class TestCmuxCuCapture(unittest.TestCase):
                 return real_run(cmd, *args, **kwargs)
 
             with (
-                mock.patch.dict(os.environ, {"CMUX_CU_CLI": str(cli)}),
+                mock.patch.dict(os.environ, {"CMUX_CU_CLI": str(cli), "CMUX_CAPTURE_ATTENDED": "1"}),
                 mock.patch.object(hv, "window_id", return_value=777),
                 mock.patch.object(hv.subprocess, "run", side_effect=fake_run),
             ):
@@ -157,6 +159,17 @@ class TestCmuxCuCapture(unittest.TestCase):
             self.assertEqual(method, "cmux-computer-use")
             self.assertTrue(out.is_file())
             self.assertTrue(out.read_bytes().startswith(b"\x89PNG"))
+
+    def test_unattended_capture_refused_without_mdm_bypass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log = root / "calls.jsonl"
+            cli = _make_fake_cli(root, log, enabled=True)
+            with mock.patch.dict(os.environ, {"CMUX_CI_JOB_ID": "job-123"}, clear=True):
+                with self.assertRaises(cu.CmuxCuError) as ctx:
+                    cu.screenshot_window(str(cli), 4242, root / "shot.png")
+            self.assertIn("forceBypassScreenCaptureAlert", str(ctx.exception))
+            self.assertFalse(log.exists())
 
 if __name__ == "__main__":
     unittest.main()

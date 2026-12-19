@@ -7,6 +7,7 @@ background-first without stealing focus or moving the global pointer.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
@@ -17,6 +18,29 @@ from typing import Any
 
 class CmuxCuError(RuntimeError):
     """Raised when a `cmux computer-use` command fails or writes no artifact."""
+
+
+_UNATTENDED_CAPTURE_MOD: Any = None
+
+
+def _load_unattended_capture() -> Any:
+    global _UNATTENDED_CAPTURE_MOD
+    if _UNATTENDED_CAPTURE_MOD is None:
+        gate_path = Path(__file__).resolve().parents[1] / "measure" / "unattended_capture.py"
+        spec = importlib.util.spec_from_file_location("cmux_unattended_capture", gate_path)
+        if spec is None or spec.loader is None:
+            raise CmuxCuError(f"cannot load unattended capture gate at {gate_path}")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _UNATTENDED_CAPTURE_MOD = mod
+    return _UNATTENDED_CAPTURE_MOD
+
+
+def _check_capture_allowed() -> None:
+    """Refuse unattended ScreenCaptureKit shots/recordings without MDM forceBypassScreenCaptureAlert."""
+    reason = _load_unattended_capture().capture_refusal()
+    if reason:
+        raise CmuxCuError(reason)
 
 
 def find_cmux_cli(app_path: str | Path | None = None) -> str | None:
@@ -72,6 +96,7 @@ def is_available(cli: str | None, *, timeout: float = 5.0) -> bool:
 
 def screenshot_window(cli: str, window_id: int | str, out_path: Path, *, timeout: float = 30.0) -> Path:
     """Capture a single window PNG via `cmux computer-use screenshot --window WID --out FILE`."""
+    _check_capture_allowed()
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.unlink(missing_ok=True)
@@ -137,6 +162,7 @@ class CmuxCuRecorder:
         self._recording_id: str | None = None
 
     def start(self, out_dir: Path, clip: str) -> str | None:
+        _check_capture_allowed()
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         self._out_path = out_dir / f".{clip}.mp4"
