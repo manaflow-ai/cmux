@@ -99,6 +99,27 @@ async fn the_unix_socket_sets_a_workspace_id_that_reaches_the_harness_over_the_p
     assert_eq!(info.pointer("/result/sessionEnv/CMUX_WORKSPACE_ID"), Some(&json!(WS)), "{info}");
 }
 
+/// A subagent's task file (`CMUX_TASK_FILE`, optchat-chief subagents.rs): the
+/// Chief writes the task there so `wt new` can place the work by what it
+/// needs. Data only: an absolute path with no `..`.
+#[tokio::test]
+async fn a_task_file_path_reaches_the_harness_and_a_relative_one_is_refused() {
+    let hub = hub();
+    let mut local = client(&hub, Origin::Local);
+    let file = "/tmp/optchat/subagent/.tasks/optchat-sub-a1.md";
+    let reply = local
+        .call("session/new", new_params(json!({"preset": "sub", "env": {"CMUX_TASK_FILE": file}})))
+        .await;
+    assert!(reply.get("error").is_none(), "{reply}");
+    let id = reply["result"]["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(local.env_of(&id, "CMUX_TASK_FILE").await, format!("CMUX_TASK_FILE={file}"));
+    for bad in ["tasks/a1.md", "/tmp/../etc/passwd", "~/a1.md"] {
+        let reply =
+            local.call("session/new", new_params(json!({"env": {"CMUX_TASK_FILE": bad}}))).await;
+        assert_eq!(reason(&reply), "env.value_refused", "{bad}: {reply}");
+    }
+}
+
 #[tokio::test]
 async fn only_the_unix_socket_may_set_session_env() {
     let hub = hub();
