@@ -2184,8 +2184,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == opened.id }) != true {
                 store.appendTab(opened, to: workspaceID)
             }
-            // The terminal sent it to the Mac on purpose (Open on Mac, a Mac-only address): no rule moves it.
-            native.keepWhereItIs(tab: opened.id, macID: workspace.macID)
+            // A browser tab like any other: Open New Pages places it (a Mac-only address streams
+            // under every choice).
+            if streamed.isLive {
+                var linked = opened
+                if linked.url == nil { linked.url = url }
+                placeNewBrowserTab(linked, announce: true)
+            }
             activate(opened.id)
             openedTab = opened.id
         } catch {
