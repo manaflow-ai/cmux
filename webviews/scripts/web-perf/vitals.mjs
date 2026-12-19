@@ -120,13 +120,11 @@ async function once(browser, url) {
 
 // The fleet's arm64 machines have only chrome-headless-shell (CMUX_CHROME_HEADLESS_SHELL);
 // x64 CI installs system Chrome (as scripts/latency/run.ts uses), not Playwright's bundled
-// Chromium. Take whichever this machine has.
+// Chromium. Take whichever this machine has; never the bundled one (tests/test_playwright_system_chrome.py).
 const headlessShell = process.env.CMUX_CHROME_HEADLESS_SHELL;
-const browser = await (
-  headlessShell
-    ? chromium.launch({ headless: true, executablePath: headlessShell })
-    : chromium.launch({ headless: true, channel: "chrome" })
-).catch(() => chromium.launch({ headless: true }));
+const browser = await (headlessShell
+  ? chromium.launch({ headless: true, executablePath: headlessShell })
+  : chromium.launch({ headless: true, channel: "chrome" }));
 const results = [];
 for (const url of urls) {
   const samples = [];

@@ -322,7 +322,7 @@ export async function openRecorder() {
   const { warmViteServer } = await import("../test/support/warmDevServer");
   await warmViteServer(vite, PAGE);
   const { port } = vite.httpServer!.address() as { port: number };
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, channel: "chrome" });
   return {
     browser,
     port,

@@ -33,6 +33,7 @@ const html = `<!doctype html><html data-glass="lens" style="--cmux-surface-backg
 
 const browser = await chromium.launch({
   headless: true,
+  channel: "chrome",
   args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
 });
 const context = await browser.newContext({

@@ -108,7 +108,7 @@ async function record(options: ReturnType<typeof args>): Promise<void> {
     expect: [],
   };
   const { base, close } = await serve(dist);
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, channel: "chrome" });
   const started = Date.now();
   try {
     const page = await browserPage(browser, draft);
@@ -189,7 +189,7 @@ async function replay(options: ReturnType<typeof args>): Promise<number> {
   }
   const repeat = Number(options.one("repeat") ?? 1);
   const { base, close } = await serve(dist);
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, channel: "chrome" });
   const runs = [];
   try {
     for (let run = 0; run < repeat; run++) {
@@ -259,7 +259,7 @@ await requireBrowserLane(${JSON.stringify(name)}, async () => {
       logLevel: "error",
     });
     await vite.listen();
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({ headless: true, channel: "chrome" });
     await warmGalleryFrame(vite, entry, { browser, params });
   });
   afterAll(async () => {
