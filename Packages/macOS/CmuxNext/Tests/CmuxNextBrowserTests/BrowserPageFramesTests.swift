@@ -111,6 +111,20 @@ import Testing
         #expect(Self.names(in: folder) == ["tab_shown@2x.jpg"], "the quit's tabs close and reopen next launch: their pictures stay")
     }
 
+    @Test func aQuitConcurrentlyEncodesAndWritesMultiplePagesOnScreen() async throws {
+        let folder = Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let frames = BrowserPageFrames(directory: folder)
+        await frames.prefetch(on: BackgroundWork()).value
+        await frames.saveForQuit([
+            "tab_1": (try Self.picture(), 2),
+            "tab_2": (try Self.picture(), 2),
+            "tab_3": (try Self.picture(), 1),
+            "../unsafe": (try Self.picture(), 2),
+        ])
+        #expect(Self.names(in: folder) == ["tab_1@2x.jpg", "tab_2@2x.jpg", "tab_3@1x.jpg"])
+    }
+
     @Test func noFolderKeepsNothing() async throws {
         let frames = BrowserPageFrames(directory: nil)
         await frames.prefetch(on: BackgroundWork()).value

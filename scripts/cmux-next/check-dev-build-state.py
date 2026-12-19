@@ -21,6 +21,7 @@ says nothing. `--list` prints every match; `--update-baseline` rewrites the coun
 """
 from __future__ import annotations
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -43,34 +44,65 @@ RULES: tuple[tuple[str, str, re.Pattern[str]], ...] = (
 )
 
 
+_CONFIG_CMUX_B = b".config" + b"/cmux"
+_SWIFT_NEEDLES_B = (
+    _CONFIG_CMUX_B,
+    b"urls(for:",
+    b"UserDefaults(suiteName:",
+    b"kSecAttrService as String:",
+    b"static let service",
+    b"homeDirectoryForCurrentUser",
+)
+_RUST_RULES = tuple((finding, pattern) for scope, finding, pattern in RULES if scope in ("both", "rust"))
+_SWIFT_RULES = tuple((finding, pattern) for scope, finding, pattern in RULES if scope in ("both", "swift"))
+
+
 def files(root: Path) -> list[str]:
     out: list[str] = []
+    root_str = str(root)
+    prefix = root_str.rstrip(os.sep) + os.sep
     for scope, ext in SCOPES:
         base = root / scope
         if not base.is_dir():
             continue
-        for path in base.rglob(f"*{ext}"):
-            rel = path.relative_to(root)
-            if any(part in PRUNE for part in rel.parts[:-1]):
-                continue
-            if path.name.endswith("Tests.swift") or path.name.endswith("tests.rs"):
-                continue
-            out.append(rel.as_posix())
+        for dirpath, dirnames, filenames in os.walk(str(base)):
+            dirnames[:] = [d for d in dirnames if d not in PRUNE]
+            for name in filenames:
+                if not name.endswith(ext) or name.endswith("Tests.swift") or name.endswith("tests.rs"):
+                    continue
+                full = os.path.join(dirpath, name)
+                if full.startswith(prefix):
+                    rel_posix = full[len(prefix):].replace(os.sep, "/")
+                else:
+                    rel_posix = Path(full).relative_to(root).as_posix()
+                out.append(rel_posix)
     return sorted(out)
 
 
 def matches(root: Path, rel: str) -> list[tuple[int, str, str]]:
-    lang = "swift" if rel.endswith(".swift") else "rust"
+    is_swift = rel.endswith(".swift")
     found: list[tuple[int, str, str]] = []
     try:
-        text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        with open(os.path.join(str(root), rel), "rb") as handle:
+            raw_b = handle.read()
     except OSError:
         return found
+    if is_swift:
+        if not any(n in raw_b for n in _SWIFT_NEEDLES_B):
+            return found
+        rules = _SWIFT_RULES
+    else:
+        if _CONFIG_CMUX_B not in raw_b:
+            return found
+        rules = _RUST_RULES
+    text = raw_b.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
     for number, line in enumerate(text.splitlines(), 1):
         if COMMENT.match(line):
             continue
-        for scope, finding, pattern in RULES:
-            if scope in ("both", lang) and pattern.search(line):
+        for finding, pattern in rules:
+            if pattern.search(line):
                 found.append((number, finding, line.strip()))
                 break
     return found

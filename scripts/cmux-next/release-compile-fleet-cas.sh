@@ -150,9 +150,16 @@ elif [[ -d "$derived_data" ]]; then
 fi
 
 if (( use_cache )); then
+  cas_limit_bytes=3221225472
+  if [[ -f "$here/lib/compilation-cache.sh" ]]; then
+    # shellcheck source=lib/compilation-cache.sh
+    source "$here/lib/compilation-cache.sh"
+    cas_limit_bytes="$(cmux_next_cas_limit_bytes "$fleet_root/cas")"
+  fi
   # The local CAS path is part of the keys too, so it is the fleet root's fixed one.
   CMUX_NEXT_RELEASE_XCODE_SETTINGS="$(printf '%s\n' \
     COMPILATION_CACHE_ENABLE_CACHING=YES \
+    "COMPILATION_CACHE_LIMIT_SIZE=$cas_limit_bytes" \
     "COMPILATION_CACHE_CAS_PATH=$fleet_root/cas" \
     COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES \
     "$plugin_settings")"

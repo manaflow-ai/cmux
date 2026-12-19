@@ -112,17 +112,28 @@ for path in swift_sources():
         continue
     rel = os.path.relpath(path, root)
     module = os.path.relpath(path, sources).split(os.sep)[0]
-    lines = open(path, encoding="utf-8").read().split("\n")
-    text = "\n".join(lines)
-    for index, line in enumerate(lines):
-        if line.lstrip().startswith("//"):
-            continue
-        code = code_of(line)
-        if TRY_BANG.search(code) and not allowed(lines, index):
-            failures.append(f"{rel}:{index + 1}: try! (throw a typed error instead)")
-        if module in EXTERNAL and FORCE.search(code) and not allowed(lines, index):
-            failures.append(f"{rel}:{index + 1}: force unwrap or as! in a module that decodes external data")
-    if SOCKET.search(text) and not NOSIGPIPE.search(text):
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    is_ext = module in EXTERNAL
+    need_try = b"try!" in raw
+    need_force = is_ext and b"!" in raw
+    need_socket = b"socket(" in raw or b"accept(" in raw or b"socketpair(" in raw
+    if not (need_try or need_force or need_socket):
+        continue
+    text = raw.decode("utf-8")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if need_try or need_force:
+        lines = text.split("\n")
+        for index, line in enumerate(lines):
+            if "!" not in line or line.lstrip().startswith("//"):
+                continue
+            code = code_of(line)
+            if need_try and TRY_BANG.search(code) and not allowed(lines, index):
+                failures.append(f"{rel}:{index + 1}: try! (throw a typed error instead)")
+            if need_force and FORCE.search(code) and not allowed(lines, index):
+                failures.append(f"{rel}:{index + 1}: force unwrap or as! in a module that decodes external data")
+    if need_socket and SOCKET.search(text) and not NOSIGPIPE.search(text):
         failures.append(f"{rel}: makes or accepts a socket without SO_NOSIGPIPE or MSG_NOSIGNAL")
 
 # swiftlang/swift#92698 (cx-21wc5): a tuple returned from an awaiting `do` and
@@ -131,6 +142,8 @@ for path in swift_sources():
 DO_OPEN = re.compile(r"\bdo(?:\s+throws\s*(?:\([^)]*\))?)?\s*\{")
 CATCH_OPEN = re.compile(r"(?:\s|//[^\n]*\n)*catch\b[^{]*\{")
 TUPLE_RETURN = re.compile(r"\breturn\s*\(")
+TUPLE_RETURN_BYTES = re.compile(rb"\breturn\s*\(")
+BRACE_RE = re.compile(r"[{}]")
 # The catch side also counts when it returns nil: the optional-tuple shape
 # (`(A, B)?` from the do, nil from the catch) is untested upstream; keep the
 # tuple out of the do/catch there too.
@@ -138,13 +151,10 @@ CATCH_RETURN = re.compile(r"\breturn\s*(?:\(|nil\b)")
 
 def block_end(text, open_brace):
     depth = 0
-    for i in range(open_brace, len(text)):
-        if text[i] == "{":
-            depth += 1
-        elif text[i] == "}":
-            depth -= 1
-            if depth == 0:
-                return i
+    for bm in BRACE_RE.finditer(text, open_brace):
+        depth += 1 if bm.group(0) == "{" else -1
+        if depth == 0:
+            return bm.start()
     return -1
 
 def tuple_do_catch_hits(text):
@@ -165,20 +175,43 @@ def tuple_do_catch_hits(text):
                 break
             cursor = clause_end + 1
 
-try:
-    tracked = subprocess.run(["git", "-C", repo, "ls-files", "-z", "--", "*.swift"],
-                             check=True, capture_output=True).stdout.decode("utf-8", "replace")
-except (OSError, subprocess.CalledProcessError) as error:
-    print(f"check-crash-safety: refused: {repo} is not in a git checkout ({error})", file=sys.stderr)
-    sys.exit(2)
-for rel in sorted(p for p in tracked.split("\0") if p.endswith(".swift")):
-    if changed is not None and rel not in changed:
-        continue
+if changed is not None:
+    candidate_rels = sorted(p for p in changed if p.endswith(".swift"))
+else:
+    try:
+        grep = subprocess.run(
+            ["git", "-c", "core.quotePath=false", "-C", repo, "grep", "-alF", "-e", "await", "--", "*.swift"],
+            capture_output=True,
+        )
+    except OSError as error:
+        print(f"check-crash-safety: refused: {repo} is not in a git checkout ({error})", file=sys.stderr)
+        sys.exit(2)
+    if grep.returncode not in (0, 1):
+        print(f"check-crash-safety: refused: {repo} is not in a git checkout ({grep.stderr.decode('utf-8', 'replace').strip()})", file=sys.stderr)
+        sys.exit(2)
+    candidate_rels = sorted(p for p in grep.stdout.decode("utf-8", "replace").splitlines() if p.endswith(".swift"))
+for rel in candidate_rels:
     path = os.path.join(repo, rel)
     if not os.path.isfile(path):
         continue
-    lines = open(path, encoding="utf-8", errors="replace").read().split("\n")
-    for index in tuple_do_catch_hits("\n".join(lines)):
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    if (
+        b"await" not in raw
+        or b"catch" not in raw
+        or b"return" not in raw
+        or b"do" not in raw
+        or (b"return (" not in raw and b"return(" not in raw and not TUPLE_RETURN_BYTES.search(raw))
+    ):
+        continue
+    text = raw.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    hits_idx = list(tuple_do_catch_hits(text))
+    if not hits_idx:
+        continue
+    lines = text.split("\n")
+    for index in hits_idx:
         if not allowed(lines, index):
             failures.append(f"{rel}:{index + 1}: tuple returned from an awaiting do and its catch "
                             "(swiftlang/swift#92698 drops its first element at -O): assign a local, return once")

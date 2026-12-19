@@ -21,7 +21,7 @@ extension DemoDriver {
         "closed-terminal-typing", "closed-terminal-draft", "closed-terminal-scrolled", "closed-terminal-exit", "closed-terminal-next",
         "closed-chat-composing", "closed-chat-approval", "closed-browser", "closed-browser-find", "closed-overview",
         "closed-workspace-tab", "closed-workspace-page", "closed-workspace-draft", "closed-workspace-rename",
-        "closed-workspace-palette", "closed-workspace-newtab", "closed-last-tab", "closed-last-tab-empty",
+        "closed-workspace-palette", "closed-last-tab", "closed-last-tab-empty",
         "closed-background", "closed-background-workspace", "closed-burst", "closed-reconnecting", "closed-disconnect",
         "closed-this-phone", "closed-agent-home",
     ]
@@ -98,13 +98,13 @@ extension DemoDriver {
             await openClosedWorkspace("ws-cmux", tab: "t-claude")
             await closeAfterState()
             macClosesWorkspace("ws-cmux")
-        case "closed-workspace-rename", "closed-workspace-palette", "closed-workspace-newtab":
+        case "closed-workspace-rename", "closed-workspace-palette":
             await openClosedStrip("t-strip-solo")
             await pause(1.0)
-            switch name {
-            case "closed-workspace-rename": WorkspaceDemoDirector.shared.post(.rename("t-strip-solo", true))
-            case "closed-workspace-palette": WorkspaceDemoDirector.shared.post(.palette(true))
-            default: WorkspaceDemoDirector.shared.post(.agentChooser(true))
+            if name == "closed-workspace-rename" {
+                WorkspaceDemoDirector.shared.post(.rename("t-strip-solo", true))
+            } else {
+                WorkspaceDemoDirector.shared.post(.palette(true))
             }
             await closeAfterState()
             macClosesWorkspace("ws-strip")

@@ -179,6 +179,15 @@ fn a_transient_failure_past_its_tries_recovers_when_the_route_answers_again() {
 /// Chief's view showed thousands of "(not summarized yet)" lines (default Chief, Nov 2026).
 #[test]
 fn stuck_merges_never_starve_new_messages_of_model_slots() {
+    check_stuck_merges(None);
+}
+
+#[test]
+fn bounded_stuck_merges_leave_slots_for_new_long_messages() {
+    check_stuck_merges(Some(2));
+}
+
+fn check_stuck_merges(limit: Option<usize>) {
     let dir = tempfile::tempdir().unwrap();
     let model: Arc<dyn CompactModel> = Arc::new(Fake(|r: &CompactRequest, _: &[Followup]| {
         if r.node.l > 0 {
@@ -192,11 +201,13 @@ fn stuck_merges_never_starve_new_messages_of_model_slots() {
     }));
     let clock = Arc::new(ManualClock::new());
     // A budget the messages pass many times over: every pair of leaves wants its merge.
-    let chat = OptChat::open_with(dir.path(), config(2_000).0, model, clock.clone()).unwrap();
-    let jobs = optchat_core::JOBS as u64;
+    let mut config = config(2_000).0;
+    config.compactor_jobs = limit;
+    let chat = OptChat::open_with(dir.path(), config, model, clock.clone()).unwrap();
+    let jobs = limit.unwrap_or(optchat_core::JOBS) as u64;
     let mut next = 0;
     // Enough messages for more stuck merges than there are slots.
-    while (chat.status().stuck.len() as u64) < jobs + 4 && next < 8 * jobs {
+    while (chat.status().stuck.len() as u64) < jobs + 4 && next < 32 * jobs {
         chat.append(Kind::User, &long(next)).unwrap();
         next += 1;
         wait_settled(&chat);
@@ -239,4 +250,79 @@ fn wait_settled(chat: &OptChat) {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[test]
+fn switching_the_summary_account_wakes_a_parked_node_without_a_new_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let model = Arc::new(Fake(move |r: &CompactRequest, _: &[Followup]| {
+        if count.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Err(ModelError::setup("previous profile unavailable"));
+        }
+        Ok(Reply::text(summary(r.node, 120)))
+    }));
+    let chat =
+        OptChat::open_with(dir.path(), config(4_000).0, model, Arc::new(SystemClock)).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    chat.observe_summaries(Arc::new(move || {
+        let _ = tx.send(());
+    }));
+    assert!(chat.needs_compactor_probe());
+    chat.append(Kind::User, &long(0)).unwrap();
+    assert!(chat.settle(None, Some(Duration::from_secs(4))));
+    assert_eq!(chat.status().stuck.len(), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(!chat.summaries_verified());
+    chat.compactor_changed();
+    assert!(!chat.needs_compactor_probe());
+    assert!(
+        chat.wait_idle(None, Some(Duration::from_secs(4))),
+        "{:?}",
+        chat.status()
+    );
+    assert!(chat.summaries_verified());
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert!(chat.status().stuck.is_empty());
+    for _ in 0..2 {
+        rx.recv_timeout(Duration::from_secs(1))
+            .expect("fault and recovery while idle");
+    }
+}
+
+#[test]
+fn a_late_failure_of_the_previous_route_never_parks_the_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    let model = Arc::new(Fake(move |r: &CompactRequest, _: &[Followup]| {
+        if count.fetch_add(1, Ordering::SeqCst) == 0 {
+            tx.send(()).unwrap();
+            wait.lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(6))
+                .unwrap();
+            return Err(ModelError::setup("old account failed after the switch"));
+        }
+        Ok(Reply::text(summary(r.node, 120)))
+    }));
+    let chat =
+        OptChat::open_with(dir.path(), config(4_000).0, model, Arc::new(SystemClock)).unwrap();
+    chat.append(Kind::User, &long(0)).unwrap();
+    rx.recv_timeout(Duration::from_secs(4)).unwrap();
+    chat.compactor_changed();
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "in-flight call duplicated");
+    release.send(()).unwrap();
+    assert!(
+        chat.wait_idle(None, Some(Duration::from_secs(4))),
+        "{:?}",
+        chat.status()
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert!(chat.status().failures.is_empty());
+    assert!(chat.summaries_verified());
 }

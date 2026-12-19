@@ -11,28 +11,62 @@ set -euo pipefail
 app="${TARGET_BUILD_DIR:?}/${WRAPPER_NAME:?}"
 dest="$app/Contents/Library/RemoteLayerSample"
 stamp="${TARGET_TEMP_DIR:-$TARGET_BUILD_DIR}/bundle-remote-layer-sample.stamp"
+key_file="${TARGET_TEMP_DIR:-$TARGET_BUILD_DIR}/remote-layer-sample.input-key"
 skip() {
   echo "note: not bundling the remote layer sample helper: $1"
-  rm -rf "$dest"
+  rm -rf "$dest" "$key_file"
   mkdir -p "$(dirname "$stamp")"
   echo skipped > "$stamp"
   exit 0
+}
+sha256_stdin() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 | awk '{print $1}'
+  else
+    sha256sum | awk '{print $1}'
+  fi
 }
 [[ "${CMUX_NEXT_SKIP_REMOTE_LAYER_SAMPLE:-0}" == "1" ]] && skip "CMUX_NEXT_SKIP_REMOTE_LAYER_SAMPLE=1"
 [[ "${CONFIGURATION:-}" == "Debug" ]] || skip "configuration '${CONFIGURATION:-}' is not Debug (DEV builds only)"
 bundle_id="${PRODUCT_BUNDLE_IDENTIFIER:-}"
 [[ "$bundle_id" == "com.cmuxterm.app.debug" || "$bundle_id" == com.cmuxterm.app.debug.* ]] ||
   skip "bundle id '$bundle_id' is not a DEV build's (DEV builds only)"
-[[ "$(uname -s)" == Darwin ]] || skip "not a Mac"
+[[ "${CMUX_REMOTE_LAYER_SAMPLE_ALLOW_NON_DARWIN:-0}" == "1" || "$(uname -s)" == Darwin ]] || skip "not a Mac"
 package="${SRCROOT:?}/Packages/Shared/CmuxRemoteLayerKit"
 scratch="${TARGET_TEMP_DIR:?}/remote-layer-sample"
 arch="arm64"
 [[ " ${ARCHS:-arm64} " == *" arm64 "* ]] || arch="${ARCHS%% *}"
+identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
+[[ -n "$identity" ]] || identity="-"
+xcrun_bin="${CMUX_XCRUN:-/usr/bin/xcrun}"
+codesign_bin="${CMUX_CODESIGN:-/usr/bin/codesign}"
+
+input_key="$(
+  {
+    printf 'v1\narch=%s\nidentity=%s\nscript=%s\n' "$arch" "$identity" "$(sha256_stdin < "${BASH_SOURCE[0]}")"
+    env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="${HOME:-/tmp}" DEVELOPER_DIR="${DEVELOPER_DIR:-}" TMPDIR="${TMPDIR:-/tmp}" \
+      "$xcrun_bin" swift --version 2>&1 || true
+    (
+      cd "$package"
+      find . -type f -not -path './.build/*' -not -path './.swiftpm/*' -not -path './Tests/*' | LC_ALL=C sort |
+      while IFS= read -r rel; do
+        printf '%s %s\n' "$rel" "$(sha256_stdin < "$rel")"
+      done
+    )
+  } | sha256_stdin
+)"
+if [[ -x "$dest/cmux-remote-layer-sample" && -f "$stamp" && -f "$key_file" \
+      && "$(cat "$key_file" 2>/dev/null || true)" == "$input_key" ]]; then
+  echo "note: remote layer sample helper unchanged at $dest"
+  exit 0
+fi
+
+rm -f "$key_file"
 # Xcode's build settings would steer SwiftPM (SDKROOT, the arch lists, CC): build in a clean environment.
 log="$scratch.log"
 mkdir -p "$scratch"
 if ! env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="${HOME:-/tmp}" DEVELOPER_DIR="${DEVELOPER_DIR:-}" TMPDIR="${TMPDIR:-/tmp}" \
-  /usr/bin/xcrun swift build -c debug --arch "$arch" --product cmux-remote-layer-sample \
+  "$xcrun_bin" swift build -c debug --arch "$arch" --product cmux-remote-layer-sample \
   --package-path "$package" --scratch-path "$scratch" >"$log" 2>&1; then
   tail -20 "$log" >&2 || true
   skip "swift build failed (log: $log)"
@@ -43,10 +77,9 @@ built="$scratch/$arch-apple-macosx/debug/cmux-remote-layer-sample"
 rm -rf "$dest"
 mkdir -p "$dest"
 cp "$built" "$dest/cmux-remote-layer-sample"
-identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
-[[ -n "$identity" ]] || identity="-"
-/usr/bin/codesign --force --sign "$identity" --timestamp=none "$dest/cmux-remote-layer-sample" ||
+"$codesign_bin" --force --sign "$identity" --timestamp=none "$dest/cmux-remote-layer-sample" ||
   skip "could not sign the sample helper"
 mkdir -p "$(dirname "$stamp")"
-shasum -a 256 "$dest/cmux-remote-layer-sample" | awk '{print $1}' > "$stamp"
+sha256_stdin < "$dest/cmux-remote-layer-sample" > "$stamp"
+printf '%s\n' "$input_key" > "$key_file.tmp.$$" && mv -f "$key_file.tmp.$$" "$key_file"
 echo "note: bundled the remote layer sample helper at $dest"

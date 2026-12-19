@@ -86,6 +86,8 @@ pub(super) use helper::USAGE as HELPER_USAGE;
 pub(in crate::cli) use person_actions::waiting_run_timeout;
 pub(super) use caller::caller_from;
 use caller::{CALLER_METHODS, with_caller};
+pub(super) use helper::USAGE as HELPER_USAGE;
+pub(in crate::cli) use person_actions::waiting_run_timeout;
 pub(super) use try_cmd::cu_upgrade;
 pub(crate) use try_cmd::spawn_daemon_updates;
 pub(super) use web_cas::USAGE as WEB_CAS_USAGE;

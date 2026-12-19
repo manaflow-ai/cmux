@@ -26,6 +26,10 @@ pub struct Engine {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub compactor_harness: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compactor_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub classifier_harness: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub classifier_model: Option<String>,
@@ -87,6 +91,10 @@ pub struct Snapshot {
     pub speeds: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effective: Option<Engine>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compactor_harness: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compactor_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub classifier_harness: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -570,6 +578,8 @@ pub fn engine_choice(choice: &Value, profile: &Value, route_configured: bool) ->
         speed: text(choice, "speed"),
         avatar: filled(text(profile, "avatar")),
         route_configured,
+        compactor_harness: text(choice, "compactor_harness"),
+        compactor_model: text(choice, "compactor_model"),
         classifier_harness: text(choice, "classifier_harness"),
         classifier_model: text(choice, "classifier_model"),
         classifier_prompt: text(choice, "classifier_prompt"),
@@ -593,6 +603,8 @@ pub fn snapshot_offering(snapshot: &Snapshot, report: &Report) -> Snapshot {
     out.harness = choice.harness.clone();
     out.effort = choice.effort.clone();
     out.speed = choice.speed.clone();
+    out.compactor_harness = choice.compactor_harness.clone();
+    out.compactor_model = choice.compactor_model.clone();
     if choice.classifier_harness.is_some()
         || choice.classifier_model.is_some()
         || choice.classifier_prompt.is_some()

@@ -1,4 +1,5 @@
 import AppKit
+@testable import CmuxNextApp
 import CmuxNextDesign
 @testable import CmuxNextOnboarding
 @testable import CmuxNextSidebar
@@ -290,6 +291,42 @@ import Testing
         handle.restingLineWidth = 0
         handle.setHovered(true)
         #expect(!handle.isLineVisible)
+    }
+
+    @Test func modalInvalidatesTheSidebarCursorAndRestoresResizingOnDismissal() throws {
+        final class CursorWindow: NSWindow {
+            var invalidations = 0
+            override func invalidateCursorRects(for view: NSView) {
+                if view is SidebarResizeHandle { invalidations += 1 }
+                super.invalidateCursorRects(for: view)
+            }
+        }
+        _ = NSApplication.shared
+        let window = CursorWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                                  styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let sidebar = SidebarContainerView(model: SidebarModel())
+        let root = WindowRootView(sidebar: sidebar)
+        window.contentView = root
+        root.layoutSubtreeIfNeeded()
+        let layer = WindowOverlayLayer(window: window)
+        defer { layer.teardown(); window.close() }
+        let handle = sidebar.handle
+        let host = WindowOverlayHost.host(for: window)
+        let press = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 224, y: 30),
+                                                   modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                                   context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        let before = window.invalidations
+        let modal = host.present(NSView(frame: root.bounds), options: .dialog(dimsContent: false))
+        #expect(window.invalidations > before)
+        handle.mouseDown(with: press)
+        #expect(!handle.isDragging)
+        let during = window.invalidations
+        modal.dismiss()
+        #expect(window.invalidations > during)
+        handle.mouseDown(with: press)
+        #expect(handle.isDragging)
+        handle.endDrag()
     }
 
     @Test func immersiveOnboardingHoldsBackgroundCookieSyncAndRestoresOnExit() async {

@@ -36,15 +36,19 @@ const PEERS_BUDGET: Duration = Duration::from_secs(10);
 /// A fake acpmux whose `_acpmux/models` offers two harnesses. A request that
 /// does not say `localOnly` also gets a peer's harness, after `fanout` (the
 /// real acpmux asks its peers then, a slow one for up to `PEERS_BUDGET`).
-fn serve(listener: UnixListener, fanout: Duration) {
+fn serve(listener: UnixListener, fanout: Duration, requests: Arc<Mutex<Vec<Value>>>) {
     std::thread::spawn(move || {
         for conn in listener.incoming().flatten() {
+            let requests = requests.clone();
             std::thread::spawn(move || {
                 let mut out = conn.try_clone().unwrap();
                 for line in BufReader::new(conn).lines() {
                     let Ok(line) = line else { return };
                     let req: Value = serde_json::from_str(&line).unwrap();
                     let id = req["id"].clone();
+                    if req["method"] == "_acpmux/models" {
+                        requests.lock().unwrap().push(req["params"].clone());
+                    }
                     let peers = req["params"]["localOnly"] != json!(true);
                     let result = match req["method"].as_str().unwrap_or("") {
                         "_acpmux/sessions" => json!({"sessions": []}),
@@ -59,7 +63,47 @@ fn serve(listener: UnixListener, fanout: Duration) {
                             ));
                             catalog
                         }
+                        "_acpmux/models" if req["params"]["probe"] == json!(["codex"]) => {
+                            let mut bootstrap = catalog();
+                            let codex = &mut bootstrap["harnesses"][0];
+                            codex["catalog"] = json!({"modelSource":"catalog"});
+                            // Nonempty built-in menu, before the account list arrives.
+                            codex["models"] = json!([{"id":"gpt-6-sol","name":"GPT-6 Sol"}]);
+                            codex["topModels"] = Value::Null;
+                            bootstrap
+                        }
                         "_acpmux/models" => catalog(),
+                        "_acpmux/harnesses" if req["params"]["piCompaction"].is_object() => {
+                            let allowed =
+                                std::env::var_os("TEST_PI_PICKER_DIR").is_some_and(|dir| {
+                                    std::path::Path::new(&dir).join("allowed").exists()
+                                });
+                            json!({"piCompaction":allowed})
+                        }
+                        "_acpmux/harnesses" if std::env::var_os("TEST_PI_PICKER_DIR").is_some() => {
+                            let mut result = harnesses();
+                            let root = std::path::PathBuf::from(
+                                std::env::var_os("TEST_PI_PICKER_DIR").unwrap(),
+                            );
+                            let variant =
+                                std::fs::read_to_string(root.join("adapter")).unwrap_or_default();
+                            if variant == "offline" {
+                                let reply = json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"no catalog"}});
+                                writeln!(out, "{reply}").unwrap();
+                                continue;
+                            }
+                            let command = if variant == "custom" {
+                                "/bin/custom-pi"
+                            } else {
+                                "/bin/pi-acp"
+                            };
+                            let mut pi = json!({"kind":"acp", "family":"pi", "argv":[command]});
+                            if variant == "unavailable" {
+                                pi["unavailable"] = json!("adapter missing");
+                            }
+                            result["harnesses"]["pi"] = pi;
+                            result
+                        }
                         "_acpmux/harnesses" => harnesses(),
                         _ => json!({}),
                     };
@@ -78,7 +122,7 @@ fn serve(listener: UnixListener, fanout: Duration) {
 /// This machine's harnesses in the fake's `_acpmux/models` answer.
 fn catalog() -> Value {
     json!({"harnesses": [
-        {"harness": "codex", "kind": "acp", "models": [
+        {"harness": "codex", "kind": "acp", "catalog": {"modelSource":"catalog"}, "topModels":["gpt-6-sol"], "models": [
             {"id": "gpt-6-sol", "name": "GPT-6 Sol"},
         ]},
         {"harness": "claude-sr", "kind": "claude-stdio", "models": [
@@ -153,8 +197,17 @@ fn brain_with(
     families: &[(&str, optchat_chief::acpmux::Family)],
     fanout: Duration,
 ) -> Brain {
+    recording_brain(dir, families, fanout, Arc::default())
+}
+
+fn recording_brain(
+    dir: &std::path::Path,
+    families: &[(&str, optchat_chief::acpmux::Family)],
+    fanout: Duration,
+    requests: Arc<Mutex<Vec<Value>>>,
+) -> Brain {
     let socket = dir.join("acpmux.sock");
-    serve(UnixListener::bind(&socket).unwrap(), fanout);
+    serve(UnixListener::bind(&socket).unwrap(), fanout, requests);
     let acpmux = Acpmux::new(socket, None, Vec::new());
     let (events, up) = channel();
     let sink = Mutex::new(events);
@@ -168,6 +221,17 @@ fn brain_with(
 
     let settings = Settings {
         engine_file: Some(dir.join("engine.json")),
+        codex_default_model: dir
+            .join("user-codex")
+            .is_dir()
+            .then(|| {
+                optchat_chief::codex_home::prepare_turn_codex_home(
+                    &optchat_chief::paths::Paths::new(dir),
+                    &dir.join("user-codex"),
+                )
+                .unwrap()
+            })
+            .flatten(),
         families: families
             .iter()
             .map(|(name, family)| ((*name).to_owned(), *family))
@@ -189,6 +253,89 @@ fn engine(brain: &mut Brain, request: EngineRequest) -> Value {
     let (reply, answer) = channel();
     brain.step(Input::Engine { request, reply });
     answer.recv_timeout(common::WAIT).unwrap()
+}
+
+#[test]
+fn clearing_the_codex_profile_does_not_revive_a_previous_hosts_receipt() {
+    use optchat_chief::acpmux::Family;
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("user-codex");
+    std::fs::create_dir(&profile).unwrap();
+    std::fs::write(profile.join("config.toml"), "").unwrap();
+    std::fs::write(dir.path().join("engine.json"), r#"{"harness":"codex"}"#).unwrap();
+    let traces = dir.path().join("traces");
+    std::fs::create_dir_all(&traces).unwrap();
+    let old = json!({"ev": "turn.end", "ts": 1, "harness": "codex", "model": null,
+                     "turn": "old", "served_model": "gpt-6-sol"});
+    std::fs::write(traces.join("2026-12-19.jsonl"), format!("{old}\n")).unwrap();
+    let mut brain = brain(dir.path(), &[("codex", Family::Codex)]);
+    let reset = engine(&mut brain, EngineRequest::Show);
+    assert!(reset["engine"]["served_model"].is_null());
+    assert!(reset["engine"]["model"].is_null());
+    assert_eq!(reset["recent"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn the_codex_default_follows_the_private_turn_profile_without_becoming_a_pick() {
+    use optchat_chief::acpmux::Family;
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("user-codex");
+    std::fs::create_dir(&profile).unwrap();
+    std::fs::write(profile.join("config.toml"), "model = 'gpt-6.3-astra'\n").unwrap();
+    let path = dir.path().join("engine.json");
+    std::fs::write(&path, r#"{"harness":"codex"}"#).unwrap();
+    let families = [("claude-sr", Family::Claude), ("codex", Family::Codex)];
+    let mut brain = brain(dir.path(), &families);
+    let answer = engine(&mut brain, EngineRequest::Show);
+    assert_eq!(answer["engine"]["model"], "gpt-6.3-astra");
+    assert_eq!(answer["engine"]["model_is_default"], true);
+    assert!(answer["engine"]["served_model"].is_null());
+    assert!(answer["choice"]["model"].is_null());
+    let default = answer["offered"]["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "default")
+        .unwrap();
+    assert_eq!(default["resolvedModel"], "gpt-6.3-astra");
+    assert_eq!(default["resolves_to"], "gpt-6.3-astra");
+
+    let traces = dir.path().join("traces");
+    std::fs::create_dir_all(&traces).unwrap();
+    let log = traces.join("2026-12-19.jsonl");
+    let receipt = |ts, served: Option<&str>| {
+        json!({"ev": "turn.end", "ts": ts, "harness": "codex", "model": null,
+               "turn": format!("t{ts}"), "served_model": served})
+        .to_string()
+            + "\n"
+    };
+    let old = receipt(1u64, Some("gpt-6-sol"));
+    std::fs::write(&log, &old).unwrap();
+    let restarted = engine(&mut brain, EngineRequest::Show);
+    assert_eq!(restarted["engine"]["model"], "gpt-6.3-astra");
+    assert!(restarted["engine"]["served_model"].is_null());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let current = old + &receipt(now, Some("gpt-6-sol"));
+    std::fs::write(&log, &current).unwrap();
+    let routed = engine(&mut brain, EngineRequest::Show);
+    assert_eq!(routed["engine"]["served_model"], "gpt-6-sol");
+    assert_eq!(routed["engine"]["model"], "gpt-6-sol");
+    std::fs::write(&log, current + &receipt(now + 1, None)).unwrap();
+    let missing = engine(&mut brain, EngineRequest::Show);
+    assert!(missing["engine"]["served_model"].is_null());
+    assert_eq!(missing["engine"]["model"], "gpt-6.3-astra");
+    assert_eq!(missing["recent"].as_array().unwrap().len(), 3);
+
+    std::fs::write(&path, r#"{"harness":"codex","model":"gpt-6-sol"}"#).unwrap();
+    let chosen = engine(&mut brain, EngineRequest::Show);
+    assert_eq!(chosen["engine"]["model"], "gpt-6-sol");
+    assert_eq!(chosen["engine"]["model_is_default"], false);
+    std::fs::write(&path, r#"{"harness":"claude-sr"}"#).unwrap();
+    let other = engine(&mut brain, EngineRequest::Show);
+    assert_ne!(other["engine"]["model"], "gpt-6.3-astra");
 }
 
 #[test]
@@ -1190,4 +1337,248 @@ fn the_engine_answer_names_the_model_the_turns_ran_on() {
     assert_eq!(set["engine"]["model"], "opus", "{set:#}");
     assert_eq!(set["engine"]["model_is_default"], false);
     assert_eq!(set["engine"].get("served_model"), Some(&Value::Null));
+}
+
+#[test]
+fn a_memory_picker_offers_only_prepared_available_profiles_and_honors_a_host_pin() {
+    use optchat_chief::acpmux::Family;
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = brain(
+        dir.path(),
+        &[
+            ("claude", Family::Claude),
+            ("codex", Family::Codex),
+            ("opencode", Family::Other),
+        ],
+    );
+    b = b.with_compactor_harness(Some("gemini".into()));
+    let report = engine(&mut b, EngineRequest::Show);
+    assert_eq!(report["engine"]["auxiliary_harness"], "gemini");
+    assert_eq!(report["offered"]["compactors"], json!([]));
+    let mut b = b.with_compactor_options(vec!["codex".into(), "opencode".into()]);
+    let report = engine(&mut b, EngineRequest::Show);
+    let rows = report["offered"]["compactors"].as_array().unwrap();
+    assert!(!rows.is_empty());
+    assert!(
+        rows.iter()
+            .all(|r| r["harness"] == "codex" && r["name"].is_string())
+    );
+}
+
+#[test]
+fn the_summary_menu_follows_its_own_harness_while_chat_stays_on_claude() {
+    use optchat_chief::acpmux::Family;
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = brain(
+        dir.path(),
+        &[("claude-sr", Family::Claude), ("codex", Family::Codex)],
+    )
+    .with_compactor_options(vec!["claude-sr".into(), "codex".into()]);
+    let pick = |harness: &str, model: &str| EngineRequest::Set {
+        turn_routing: None,
+        harness: None,
+        model: None,
+        effort: None,
+        speed: None,
+        compactor_speed: None,
+        compactor_harness: Some(harness.to_owned()),
+        compactor_model: Some(model.to_owned()),
+        reactions: Default::default(),
+    };
+    let summary_models = |report: &Value| {
+        report["offered"]["compactors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["model"].is_string())
+            .map(|row| json!([row["harness"], row["model"]]))
+            .collect::<Vec<_>>()
+    };
+    let prior = engine(&mut b, EngineRequest::Show);
+    assert!(summary_models(&prior).contains(&json!(["claude-sr", "opus"])));
+    let codex = engine(&mut b, pick("codex", "default"));
+    assert_eq!(summary_models(&codex), [json!(["codex", "gpt-6-sol"])]);
+    let pending = |report: &Value| {
+        report["offered"]["compactors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["harness"] == "codex" && row["catalogPending"] == true)
+    };
+    assert!(pending(&codex), "a bundled model is not the account's list");
+    let ready = engine(&mut b, EngineRequest::Show);
+    assert!(!pending(&ready));
+    let saved = engine(&mut b, pick("codex", "gpt-6-sol"));
+    let reopened = engine(&mut b, EngineRequest::Show);
+    for report in [codex, saved, reopened] {
+        assert_eq!(report["engine"]["harness"], "claude-sr");
+        assert_eq!(report["offered"]["models"], prior["offered"]["models"]);
+        assert_eq!(summary_models(&report), [json!(["codex", "gpt-6-sol"])]);
+    }
+    let reset = engine(&mut b, pick("default", "default"));
+    assert_eq!(summary_models(&reset), summary_models(&prior));
+}
+
+#[test]
+fn the_summary_picker_reads_one_catalog_and_only_probes_an_explicit_agent() {
+    use optchat_chief::acpmux::Family;
+    // Give the picker a real, temporary provider configuration. Never
+    // depend on the developer's signed-in accounts or change another test’s environment.
+    if std::env::var_os("TEST_PI_PICKER_DIR").is_none() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join(".pi/agent");
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = json!({"providers":{"morph-ultra":{
+            "api":"openai-completions","apiKey":"fake-local-marker","baseUrl":"https://127.0.0.1:0/v1",
+            "models":[{"id":"morph-kimik31"}]
+        }}});
+        std::fs::write(dir.join("models.json"), config.to_string()).unwrap();
+        std::fs::write(home.path().join("allowed"), "").unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "the_summary_picker_reads_one_catalog_and_only_probes_an_explicit_agent",
+                "--nocapture",
+            ])
+            .env("TEST_PI_PICKER_DIR", home.path())
+            .env("HOME", home.path())
+            .env_remove("PI_CODING_AGENT_DIR")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut b = recording_brain(
+        dir.path(),
+        &[
+            ("claude-sr", Family::Claude),
+            ("codex", Family::Codex),
+            ("pi", Family::Other),
+        ],
+        Duration::ZERO,
+        requests.clone(),
+    )
+    .with_compactor_options(vec!["codex".into(), "pi".into()]);
+    let pick = |agent: &str, model: &str| EngineRequest::Set {
+        turn_routing: None,
+        harness: None,
+        model: None,
+        effort: None,
+        speed: None,
+        compactor_speed: None,
+        compactor_harness: Some(agent.into()),
+        compactor_model: Some(model.into()),
+        reactions: Default::default(),
+    };
+    let read = |b: &mut Brain, request| {
+        requests.lock().unwrap().clear();
+        let answer = engine(b, request);
+        assert!(answer["error"].is_null(), "{answer}");
+        std::mem::take(&mut *requests.lock().unwrap())
+    };
+    let cached = [json!({"localOnly": true})];
+    assert_eq!(read(&mut b, EngineRequest::Show), cached);
+    assert_eq!(
+        read(&mut b, pick("codex", "default")),
+        [json!({"localOnly": true, "probe": ["codex"]})]
+    );
+    assert_eq!(read(&mut b, EngineRequest::Show), cached);
+    assert_eq!(
+        read(&mut b, pick("pi", "direct:morph-ultra/morph-kimik31")),
+        cached
+    );
+    let shown = engine(&mut b, EngineRequest::Show);
+    assert!(!shown.to_string().contains("fake-local-marker"));
+    let rows = |report: &Value| {
+        report["offered"]["compactors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| {
+                r["model"]
+                    .as_str()
+                    .is_some_and(|m| m.starts_with("direct:"))
+            })
+            .count()
+    };
+    assert_eq!(rows(&shown), 1);
+    let file = dir.path().join("engine.json");
+    let original = std::fs::read(&file).unwrap();
+    for id in [
+        "direct:morph-ultra/morph-dsv41flash-1214",
+        "direct:unknown",
+        "default",
+        "vendor/model",
+    ] {
+        let rejected = engine(&mut b, pick("pi", id));
+        assert_eq!(
+            rejected["error"]["code"], "unavailable_compactor",
+            "{rejected}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+    }
+    let home = std::path::PathBuf::from(std::env::var_os("TEST_PI_PICKER_DIR").unwrap());
+    std::fs::remove_file(home.join("allowed")).unwrap();
+    assert_eq!(
+        rows(&engine(&mut b, EngineRequest::Show)),
+        0,
+        "launcher override"
+    );
+    let rejected = engine(&mut b, pick("pi", "direct:morph-ultra/morph-kimik31"));
+    assert_eq!(rejected["error"]["code"], "unavailable_compactor");
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    for variant in ["offline", "unavailable"] {
+        std::fs::write(home.join("adapter"), variant).unwrap();
+        let rejected = engine(&mut b, pick("pi", "default"));
+        assert_eq!(
+            rejected["error"]["code"], "unavailable_compactor",
+            "{variant}: {rejected}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+    }
+    std::fs::write(home.join("adapter"), "custom").unwrap();
+    assert_eq!(
+        read(&mut b, pick("pi", "default")),
+        [json!({"localOnly":true,"probe":["pi"]})]
+    );
+    std::fs::write(home.join("adapter"), "offline").unwrap();
+    assert_eq!(read(&mut b, pick("default", "default")), cached);
+}
+
+#[test]
+fn a_saved_compactor_can_be_reset_with_no_remaining_menu_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("engine.json");
+    std::fs::write(
+        &file,
+        r#"{"compactor_harness":"pi","compactor_model":"direct:morph-ultra/morph-kimik31"}"#,
+    )
+    .unwrap();
+    let mut b = brain(dir.path(), &[]);
+    let fixed = engine(&mut b, EngineRequest::Show);
+    assert_ne!(fixed["offered"]["canResetCompactor"], true);
+    let mut b = b.with_compactor_options(Vec::<String>::new());
+    let report = engine(&mut b, EngineRequest::Show);
+    assert_eq!(report["offered"]["compactors"], json!([]));
+    assert_eq!(report["offered"]["canResetCompactor"], true);
+    let edit = |summary: Option<&str>| EngineRequest::Set {
+        turn_routing: None,
+        harness: None,
+        model: None,
+        effort: Some("high".into()),
+        speed: None,
+        compactor_speed: None,
+        compactor_harness: summary.map(String::from),
+        compactor_model: summary.map(String::from),
+        reactions: Default::default(),
+    };
+    let other = engine(&mut b, edit(None));
+    assert_eq!(other["choice"]["compactor_harness"], "pi");
+    let reset = engine(&mut b, edit(Some("default")));
+    assert!(reset["error"].is_null());
+    assert!(reset["choice"]["compactor_harness"].is_null());
+    assert!(reset["choice"]["compactor_model"].is_null());
+    assert_eq!(reset["offered"]["canResetCompactor"], false);
 }

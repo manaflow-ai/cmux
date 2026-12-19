@@ -79,8 +79,75 @@ const TYPE_LABELS = new Set([
 const ROW_CLASS = /(?:^|[-_])(row|item|line|card|agent|session|subagent|tool)(?:$|[-_])/i;
 const HARNESS_ICON = /^agent\./i;
 
+// Sound raw-source pre-filters so files that cannot trigger a rule skip TypeScript AST parsing.
+// Escapes that can decode to an ASCII character (0x00–0x7F) or join tokens across a line continuation fall through
+// to the AST walk; non-ASCII UI escapes like \u2026 (…) or \u2014 (—) cannot synthesize ASCII keywords and stay skipped.
+const ASCII_UNICODE_ESCAPE = /\\u(?:00[0-7][0-9a-fA-F]|\{0*[0-7]?[0-9a-fA-F]\})/;
+const STRING_CHAR_ESCAPE = new RegExp(
+  `${ASCII_UNICODE_ESCAPE.source}|\\\\(?:x[0-7][0-9a-fA-F]|0?[1-7][0-7]|1[0-7][0-7]|\\r?\\n)`,
+);
+const TRANSLATION_CALL_HINT = /\b(?:t|translate|i18n)\b/i;
+const NARRATION_HINT = new RegExp(NARRATION_PATTERNS.map(([pattern]) => `(?:${pattern.source})`).join("|"), "i");
+const REDUNDANT_OPEN_TAG_HINT = new RegExp(`<button\\b|${ASCII_UNICODE_ESCAPE.source}`, "i");
+const REDUNDANT_OPEN_ACTIVATION_HINT = new RegExp(
+  `\\b(?:onClick|onPointerDown|onMouseDown|onDoubleClick)\\b|${ASCII_UNICODE_ESCAPE.source}`,
+);
+const REDUNDANT_OPEN_LABEL_HINT = /\bopen\b/i;
+const ESCAPED_SPACE_OR_NBSP = /\\(?:u(?:00(?:20|[aA]0)|\{0*(?:20|[aA]0)\})|x(?:20|[aA]0)|0?40|240|[ \u00a0])/;
+const MULTI_SPACE_HINT = new RegExp(
+  `\\S[ \\u00a0]{2,}\\S|(?:[ \\u00a0]|${ESCAPED_SPACE_OR_NBSP.source})(?:\\\\\\r?\\n)?${ESCAPED_SPACE_OR_NBSP.source}|${ESCAPED_SPACE_OR_NBSP.source}(?:\\\\\\r?\\n)?[ \\u00a0]|[ \\u00a0]\\\\\\r?\\n[ \\u00a0]`,
+);
+const MAP_CALL_HINT = new RegExp(
+  `\\.\\s*(?:(?:\\/\\/[^\\n]*\\n|\\/\\*[\\s\\S]*?\\*\\/)\\s*)*map\\b|${ASCII_UNICODE_ESCAPE.source}`,
+);
+const TYPE_LABEL_ALTERNATION = [...TYPE_LABELS].map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+const TYPE_LABEL_HINT = new RegExp(`\\b(?:${TYPE_LABEL_ALTERNATION})\\b`, "i");
+const QUOTED_TYPE_LABEL_HINT = new RegExp(`["'\`]\\s*(?:\\\\[ntr]\\s*)*(?:${TYPE_LABEL_ALTERNATION})\\b`, "i");
+const ICON_TAG_HINT = new RegExp(`<Icon\\b|${ASCII_UNICODE_ESCAPE.source}`);
+const AGENT_ICON_NAME_HINT = /agent\./i;
+const ROLE_NAME_HINT = /\brole\b/;
+
+interface TranslationHints {
+  hasNarration: boolean;
+  hasOpen: boolean;
+  hasMultiSpace: boolean;
+  hasTypeLabel: boolean;
+}
+
+const EMPTY_TRANSLATION_HINTS: TranslationHints = {
+  hasNarration: false,
+  hasOpen: false,
+  hasMultiSpace: false,
+  hasTypeLabel: false,
+};
+
+function computeTranslationHints(translations: Map<string, string>): TranslationHints {
+  if (translations.size === 0) return EMPTY_TRANSLATION_HINTS;
+  let hasNarration = false;
+  let hasOpen = false;
+  let hasMultiSpace = false;
+  let hasTypeLabel = false;
+  for (const value of translations.values()) {
+    if (!hasNarration && NARRATION_HINT.test(value)) hasNarration = true;
+    if (!hasMultiSpace && multiSpace(value)) hasMultiSpace = true;
+    if (!hasOpen || !hasTypeLabel) {
+      const normalized = normalizeCopy(value);
+      if (!hasOpen && /^open(?:\s|…|$)/i.test(normalized)) hasOpen = true;
+      if (!hasTypeLabel) {
+        const first = /^(\p{L}[\p{L}-]*)\b/u.exec(normalized)?.[1]?.toLowerCase();
+        if (first && TYPE_LABELS.has(first)) hasTypeLabel = true;
+      }
+    }
+    if (hasNarration && hasOpen && hasMultiSpace && hasTypeLabel) break;
+  }
+  return { hasNarration, hasOpen, hasMultiSpace, hasTypeLabel };
+}
+
 function lineAt(text: string, offset: number): number {
-  return text.slice(0, offset).split("\n").length;
+  let line = 1;
+  let index = -1;
+  while ((index = text.indexOf("\n", index + 1)) !== -1 && index < offset) line++;
+  return line;
 }
 
 function relativeFile(file: string): string {
@@ -239,6 +306,32 @@ function finding(
   return { rule, file: relativeFile(file), line: lineAt(source, offset), fingerprint, message };
 }
 
+function mayHaveNarration(
+  source: string,
+  hints: TranslationHints,
+  hasEscape: boolean,
+  hasTranslationCall: boolean,
+): boolean {
+  return NARRATION_HINT.test(source) || (hints.hasNarration && hasTranslationCall) || hasEscape;
+}
+
+function checkNarrationCopy(
+  file: string,
+  source: string,
+  ast: ts.SourceFile,
+  node: ts.Node,
+  copy: string | undefined,
+  findings: Finding[],
+): void {
+  if (!copy) return;
+  const match = NARRATION_PATTERNS.find(([pattern]) => pattern.test(copy));
+  if (match) {
+    findings.push(
+      finding("narration", file, source, node.getStart(ast), normalizeCopy(copy), `narration: ${match[1]}`),
+    );
+  }
+}
+
 export function findNarration(file: string, source: string, translations = new Map<string, string>()): Finding[] {
   const findings: Finding[] = [];
   if (file.endsWith(".xcstrings")) {
@@ -249,16 +342,20 @@ export function findNarration(file: string, source: string, translations = new M
     }
     return findings;
   }
+  const hints = computeTranslationHints(translations);
+  if (
+    !mayHaveNarration(
+      source,
+      hints,
+      STRING_CHAR_ESCAPE.test(source),
+      hints.hasNarration && TRANSLATION_CALL_HINT.test(source),
+    )
+  ) {
+    return findings;
+  }
   const ast = parseSource(file, source);
   const visit = (node: ts.Node) => {
-    const copy = candidateCopy(node, translations);
-    if (copy) {
-      const match = NARRATION_PATTERNS.find(([pattern]) => pattern.test(copy));
-      if (match)
-        findings.push(
-          finding("narration", file, source, node.getStart(ast), normalizeCopy(copy), `narration: ${match[1]}`),
-        );
-    }
+    checkNarrationCopy(file, source, ast, node, candidateCopy(node, translations), findings);
     ts.forEachChild(node, visit);
   };
   visit(ast);
@@ -372,33 +469,68 @@ function sameActionRow(
   });
 }
 
+function mayHaveRedundantOpen(
+  file: string,
+  source: string,
+  hints: TranslationHints,
+  hasEscape: boolean,
+  hasTranslationCall: boolean,
+): boolean {
+  return (
+    file.endsWith(".tsx") &&
+    REDUNDANT_OPEN_TAG_HINT.test(source) &&
+    REDUNDANT_OPEN_ACTIVATION_HINT.test(source) &&
+    (REDUNDANT_OPEN_LABEL_HINT.test(source) || (hints.hasOpen && hasTranslationCall) || hasEscape)
+  );
+}
+
+function checkRedundantOpenNode(
+  file: string,
+  source: string,
+  ast: ts.SourceFile,
+  node: ts.Node,
+  translations: Map<string, string>,
+  findings: Finding[],
+): void {
+  if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) return;
+  if (jsxName(openingElement(node).tagName).toLowerCase() !== "button") return;
+  const label = visibleText(node, translations) || attributeText(node, "aria-label") || "";
+  if (!/^open(?:\s|…|$)/i.test(label)) return;
+  if (sameActionRow(node)) {
+    findings.push(
+      finding(
+        "redundant-open",
+        file,
+        source,
+        node.getStart(ast),
+        normalizeCopy(label),
+        `redundant Open button inside a clickable row (${normalizeCopy(label)})`,
+      ),
+    );
+  }
+}
+
 export function findRedundantOpenButtons(
   file: string,
   source: string,
   translations = new Map<string, string>(),
 ): Finding[] {
+  const hints = computeTranslationHints(translations);
+  if (
+    !mayHaveRedundantOpen(
+      file,
+      source,
+      hints,
+      STRING_CHAR_ESCAPE.test(source),
+      hints.hasOpen && TRANSLATION_CALL_HINT.test(source),
+    )
+  ) {
+    return [];
+  }
   const ast = parseSource(file, source);
   const findings: Finding[] = [];
   const visit = (node: ts.Node) => {
-    if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
-      if (jsxName(openingElement(node).tagName).toLowerCase() === "button") {
-        const label = visibleText(node, translations) || attributeText(node, "aria-label") || "";
-        if (/^open(?:\s|…|$)/i.test(label)) {
-          if (sameActionRow(node)) {
-            findings.push(
-              finding(
-                "redundant-open",
-                file,
-                source,
-                node.getStart(ast),
-                normalizeCopy(label),
-                `redundant Open button inside a clickable row (${normalizeCopy(label)})`,
-              ),
-            );
-          }
-        }
-      }
-    }
+    checkRedundantOpenNode(file, source, ast, node, translations, findings);
     ts.forEachChild(node, visit);
   };
   visit(ast);
@@ -407,6 +539,32 @@ export function findRedundantOpenButtons(
 
 function multiSpace(value: string): boolean {
   return /\S {2,}\S/.test(value.replace(/\u00a0/g, " "));
+}
+
+function mayHaveMultiSpace(source: string, hints: TranslationHints, hasTranslationCall: boolean): boolean {
+  return MULTI_SPACE_HINT.test(source) || (hints.hasMultiSpace && hasTranslationCall);
+}
+
+function checkMultiSpaceCopy(
+  file: string,
+  source: string,
+  ast: ts.SourceFile,
+  node: ts.Node,
+  copy: string | undefined,
+  findings: Finding[],
+): void {
+  if (copy && multiSpace(copy)) {
+    findings.push(
+      finding(
+        "multi-space",
+        file,
+        source,
+        node.getStart(ast),
+        normalizeCopy(copy),
+        "multiple spaces in inline UI copy",
+      ),
+    );
+  }
 }
 
 export function findMultiSpace(file: string, source: string, translations = new Map<string, string>()): Finding[] {
@@ -420,24 +578,13 @@ export function findMultiSpace(file: string, source: string, translations = new 
     }
     return findings;
   }
+  const hints = computeTranslationHints(translations);
+  if (!mayHaveMultiSpace(source, hints, hints.hasMultiSpace && TRANSLATION_CALL_HINT.test(source))) {
+    return findings;
+  }
   const ast = parseSource(file, source);
   const visit = (node: ts.Node) => {
-    const copy = ts.isJsxText(node)
-      ? node.getText()
-      : ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)
-        ? candidateCopy(node, translations)
-        : undefined;
-    if (copy && multiSpace(copy))
-      findings.push(
-        finding(
-          "multi-space",
-          file,
-          source,
-          node.getStart(ast),
-          normalizeCopy(copy),
-          "multiple spaces in inline UI copy",
-        ),
-      );
+    checkMultiSpaceCopy(file, source, ast, node, candidateCopy(node, translations), findings);
     ts.forEachChild(node, visit);
   };
   visit(ast);
@@ -455,33 +602,67 @@ function mapCallback(node: ts.CallExpression): ts.Node | undefined {
   return undefined;
 }
 
+function mayHaveRepeatedLeading(
+  file: string,
+  source: string,
+  hints: TranslationHints,
+  hasEscape: boolean,
+  hasTranslationCall: boolean,
+): boolean {
+  const labelHint = file.endsWith(".tsx") ? TYPE_LABEL_HINT : QUOTED_TYPE_LABEL_HINT;
+  return (
+    MAP_CALL_HINT.test(source) && (labelHint.test(source) || (hints.hasTypeLabel && hasTranslationCall) || hasEscape)
+  );
+}
+
+function checkRepeatedLeadingNode(
+  file: string,
+  source: string,
+  ast: ts.SourceFile,
+  node: ts.Node,
+  translations: Map<string, string>,
+  findings: Finding[],
+): void {
+  if (!ts.isCallExpression(node)) return;
+  const row = mapCallback(node);
+  if (!row) return;
+  const text = leadingText(row, translations) ?? "";
+  const first = /^(\p{L}[\p{L}-]*)\b/u.exec(text)?.[1]?.toLowerCase();
+  if (first && TYPE_LABELS.has(first)) {
+    findings.push(
+      finding(
+        "repeated-leading-label",
+        file,
+        source,
+        node.getStart(ast),
+        first,
+        `mapped rows repeat the type label “${first}”; use the row icon after the list header names the type`,
+      ),
+    );
+  }
+}
+
 export function findRepeatedLeadingLabels(
   file: string,
   source: string,
   translations = new Map<string, string>(),
 ): Finding[] {
+  const hints = computeTranslationHints(translations);
+  if (
+    !mayHaveRepeatedLeading(
+      file,
+      source,
+      hints,
+      STRING_CHAR_ESCAPE.test(source),
+      hints.hasTypeLabel && TRANSLATION_CALL_HINT.test(source),
+    )
+  ) {
+    return [];
+  }
   const ast = parseSource(file, source);
   const findings: Finding[] = [];
   const visit = (node: ts.Node) => {
-    if (ts.isCallExpression(node)) {
-      const row = mapCallback(node);
-      if (row) {
-        const text = leadingText(row, translations) ?? "";
-        const first = /^(\p{L}[\p{L}-]*)\b/u.exec(text)?.[1]?.toLowerCase();
-        if (first && TYPE_LABELS.has(first)) {
-          findings.push(
-            finding(
-              "repeated-leading-label",
-              file,
-              source,
-              node.getStart(ast),
-              first,
-              `mapped rows repeat the type label “${first}”; use the row icon after the list header names the type`,
-            ),
-          );
-        }
-      }
-    }
+    checkRepeatedLeadingNode(file, source, ast, node, translations, findings);
     ts.forEachChild(node, visit);
   };
   visit(ast);
@@ -499,35 +680,50 @@ function insideAgentMark(node: ts.Node): boolean {
   });
 }
 
+function mayHaveHardCodedAgentIcon(file: string, source: string, hasEscape: boolean): boolean {
+  return file.endsWith(".tsx") && ICON_TAG_HINT.test(source) && (AGENT_ICON_NAME_HINT.test(source) || hasEscape);
+}
+
+function checkHardCodedAgentIconNode(
+  file: string,
+  source: string,
+  ast: ts.SourceFile,
+  node: ts.Node,
+  findings: Finding[],
+): void {
+  if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) return;
+  if (
+    jsxName(openingElement(node).tagName) !== "Icon" ||
+    !HARNESS_ICON.test(attributeText(node, "name") ?? "") ||
+    insideAgentMark(node)
+  ) {
+    return;
+  }
+  const row = ancestors(node).find(
+    (ancestor): ancestor is ts.JsxElement | ts.JsxSelfClosingElement =>
+      (ts.isJsxElement(ancestor) || ts.isJsxSelfClosingElement(ancestor)) && ROW_CLASS.test(className(ancestor)),
+  );
+  if (row) {
+    const icon = attributeText(node, "name") ?? "agent";
+    findings.push(
+      finding(
+        "hard-coded-agent-icon",
+        file,
+        source,
+        node.getStart(ast),
+        `${className(row)}|${icon}`,
+        `agent/session row uses ${icon}; render the harness icon component with a stable item colour`,
+      ),
+    );
+  }
+}
+
 export function findHardCodedAgentIcons(file: string, source: string): Finding[] {
+  if (!mayHaveHardCodedAgentIcon(file, source, STRING_CHAR_ESCAPE.test(source))) return [];
   const ast = parseSource(file, source);
   const findings: Finding[] = [];
   const visit = (node: ts.Node) => {
-    if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
-      if (
-        jsxName(openingElement(node).tagName) === "Icon" &&
-        HARNESS_ICON.test(attributeText(node, "name") ?? "") &&
-        !insideAgentMark(node)
-      ) {
-        const row = ancestors(node).find(
-          (ancestor): ancestor is ts.JsxElement | ts.JsxSelfClosingElement =>
-            (ts.isJsxElement(ancestor) || ts.isJsxSelfClosingElement(ancestor)) && ROW_CLASS.test(className(ancestor)),
-        );
-        if (row) {
-          const icon = attributeText(node, "name") ?? "agent";
-          findings.push(
-            finding(
-              "hard-coded-agent-icon",
-              file,
-              source,
-              node.getStart(ast),
-              `${className(row)}|${icon}`,
-              `agent/session row uses ${icon}; render the harness icon component with a stable item colour`,
-            ),
-          );
-        }
-      }
-    }
+    checkHardCodedAgentIconNode(file, source, ast, node, findings);
     ts.forEachChild(node, visit);
   };
   visit(ast);
@@ -604,33 +800,58 @@ function enclosingName(node: ts.Node): string {
  * that can produce one) and a `role: "option"` property in a props object built for a spread.
  * Fingerprint: `<role>|<tag or props>|<enclosing name>`.
  */
+const OWNED_ROLE_HINT = new RegExp(`\\b(?:${[...OWNED_ROLES].join("|")})\\b`);
+
+function mayHaveHandSetRole(file: string, source: string, hasEscape: boolean): boolean {
+  return (
+    file.endsWith(".tsx") &&
+    !roleExempt(file) &&
+    (ROLE_NAME_HINT.test(source) || hasEscape) &&
+    (OWNED_ROLE_HINT.test(source) || hasEscape)
+  );
+}
+
+function checkHandSetRoleNode(
+  file: string,
+  source: string,
+  ast: ts.SourceFile,
+  node: ts.Node,
+  findings: Finding[],
+): void {
+  let value: ts.Expression | undefined;
+  let host: string | undefined;
+  if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && node.name.text === "role" && node.initializer) {
+    const candidate = ts.isJsxExpression(node.initializer) ? node.initializer.expression : node.initializer;
+    if (candidate && ts.isExpression(candidate)) {
+      value = candidate;
+      host = jsxName(node.parent.parent.tagName);
+    }
+  } else if (ts.isPropertyAssignment(node) && propertyName(node.name) === "role") {
+    value = node.initializer;
+    host = "props";
+  }
+  if (!value || !host) return;
+  for (const role of new Set(roleLiterals(value))) {
+    if (!OWNED_ROLES.has(role)) continue;
+    findings.push(
+      finding(
+        "hand-set-role",
+        file,
+        source,
+        node.getStart(ast),
+        `${role}|${host}|${enclosingName(node)}`,
+        `hand-set role="${role}" outside src/ui/; use the ui/ component (Menu, Select, Listbox, Combobox, Dialog, Tabs) that owns its keyboard and focus contract`,
+      ),
+    );
+  }
+}
+
 export function findHandSetRoles(file: string, source: string): Finding[] {
-  if (!file.endsWith(".tsx") || roleExempt(file)) return [];
+  if (!mayHaveHandSetRole(file, source, STRING_CHAR_ESCAPE.test(source))) return [];
   const ast = parseSource(file, source);
   const findings: Finding[] = [];
-  const report = (node: ts.Node, value: ts.Expression, host: string) => {
-    for (const role of new Set(roleLiterals(value))) {
-      if (!OWNED_ROLES.has(role)) continue;
-      findings.push(
-        finding(
-          "hand-set-role",
-          file,
-          source,
-          node.getStart(ast),
-          `${role}|${host}|${enclosingName(node)}`,
-          `hand-set role="${role}" outside src/ui/; use the ui/ component (Menu, Select, Listbox, Combobox, Dialog, Tabs) that owns its keyboard and focus contract`,
-        ),
-      );
-    }
-  };
   const visit = (node: ts.Node) => {
-    if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && node.name.text === "role" && node.initializer) {
-      const value = ts.isJsxExpression(node.initializer) ? node.initializer.expression : node.initializer;
-      const tag = node.parent.parent;
-      if (value && ts.isExpression(value)) report(node, value, jsxName(tag.tagName));
-    } else if (ts.isPropertyAssignment(node) && propertyName(node.name) === "role") {
-      report(node, node.initializer, "props");
-    }
+    checkHandSetRoleNode(file, source, ast, node, findings);
     ts.forEachChild(node, visit);
   };
   visit(ast);
@@ -676,16 +897,75 @@ export function findMixedRowWeights(file: string, source: string): Finding[] {
   return file.endsWith(".css") ? cssRowGroups(file, source) : [];
 }
 
-export function scanFile(file: string, source: string, translations: Map<string, string>): Finding[] {
+function scanFileWithHints(
+  file: string,
+  source: string,
+  translations: Map<string, string>,
+  hints: TranslationHints,
+): Finding[] {
   if (file.endsWith(".css")) return findMixedRowWeights(file, source);
-  return [
-    ...findNarration(file, source, translations),
-    ...findRedundantOpenButtons(file, source, translations),
-    ...findMultiSpace(file, source, translations),
-    ...findRepeatedLeadingLabels(file, source, translations),
-    ...findHardCodedAgentIcons(file, source),
-    ...findHandSetRoles(file, source),
-  ];
+  if (file.endsWith(".xcstrings")) {
+    const narration: Finding[] = [];
+    const spaces: Finding[] = [];
+    for (const { value, offset } of collectTranslations(file, source)) {
+      const match = NARRATION_PATTERNS.find(([pattern]) => pattern.test(value));
+      if (match) {
+        narration.push(finding("narration", file, source, offset, normalizeCopy(value), `narration: ${match[1]}`));
+      }
+      if (multiSpace(value)) {
+        spaces.push(
+          finding("multi-space", file, source, offset, normalizeCopy(value), "multiple spaces in inline UI copy"),
+        );
+      }
+    }
+    return [...narration, ...spaces];
+  }
+  const hasEscape = STRING_CHAR_ESCAPE.test(source);
+  const hasTranslationCall =
+    (hints.hasNarration || hints.hasOpen || hints.hasMultiSpace || hints.hasTypeLabel) &&
+    TRANSLATION_CALL_HINT.test(source);
+  const runNarration = mayHaveNarration(source, hints, hasEscape, hasTranslationCall);
+  const runRedundantOpen = mayHaveRedundantOpen(file, source, hints, hasEscape, hasTranslationCall);
+  const runMultiSpace = mayHaveMultiSpace(source, hints, hasTranslationCall);
+  const runRepeatedLeading = mayHaveRepeatedLeading(file, source, hints, hasEscape, hasTranslationCall);
+  const runHardCodedAgentIcons = mayHaveHardCodedAgentIcon(file, source, hasEscape);
+  const runHandSetRoles = mayHaveHandSetRole(file, source, hasEscape);
+  if (
+    !runNarration &&
+    !runRedundantOpen &&
+    !runMultiSpace &&
+    !runRepeatedLeading &&
+    !runHardCodedAgentIcons &&
+    !runHandSetRoles
+  ) {
+    return [];
+  }
+  const ast = parseSource(file, source);
+  const narration: Finding[] = [];
+  const redundantOpen: Finding[] = [];
+  const spaces: Finding[] = [];
+  const repeatedLeading: Finding[] = [];
+  const hardCodedAgentIcons: Finding[] = [];
+  const handSetRoles: Finding[] = [];
+  const needCopy = runNarration || runMultiSpace;
+  const visit = (node: ts.Node) => {
+    if (needCopy) {
+      const copy = candidateCopy(node, translations);
+      if (runNarration) checkNarrationCopy(file, source, ast, node, copy, narration);
+      if (runMultiSpace) checkMultiSpaceCopy(file, source, ast, node, copy, spaces);
+    }
+    if (runRedundantOpen) checkRedundantOpenNode(file, source, ast, node, translations, redundantOpen);
+    if (runRepeatedLeading) checkRepeatedLeadingNode(file, source, ast, node, translations, repeatedLeading);
+    if (runHardCodedAgentIcons) checkHardCodedAgentIconNode(file, source, ast, node, hardCodedAgentIcons);
+    if (runHandSetRoles) checkHandSetRoleNode(file, source, ast, node, handSetRoles);
+    ts.forEachChild(node, visit);
+  };
+  visit(ast);
+  return [...narration, ...redundantOpen, ...spaces, ...repeatedLeading, ...hardCodedAgentIcons, ...handSetRoles];
+}
+
+export function scanFile(file: string, source: string, translations: Map<string, string>): Finding[] {
+  return scanFileWithHints(file, source, translations, computeTranslationHints(translations));
 }
 
 export function loadAllowlist(file = ALLOWLIST): AllowlistEntry[] {
@@ -709,12 +989,17 @@ export interface ScanResult {
 export function scanTree(root = SOURCE_ROOT, allowlist = loadAllowlist()): ScanResult {
   const files = sourceFiles(root);
   const translations = new Map<string, string>();
+  const xcstringsCache = new Map<string, string>();
   for (const file of files) {
-    for (const [key, value] of translationMap(file, readFileSync(file, "utf8"))) translations.set(key, value);
+    if (!file.endsWith(".xcstrings")) continue;
+    const text = readFileSync(file, "utf8");
+    xcstringsCache.set(file, text);
+    for (const [key, value] of translationMap(file, text)) translations.set(key, value);
   }
+  const hints = computeTranslationHints(translations);
   const findings = files.flatMap((file) => {
-    const source = readFileSync(file, "utf8");
-    return scanFile(file, source, translations);
+    const source = xcstringsCache.get(file) ?? readFileSync(file, "utf8");
+    return scanFileWithHints(file, source, translations, hints);
   });
   return classifyFindings(findings, allowlist);
 }

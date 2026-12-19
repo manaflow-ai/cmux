@@ -15,7 +15,7 @@ use crate::trace::Trace;
 
 const MODEL: &str = "morph-ultra/morph-dsv41flash";
 
-struct Catalog;
+pub(super) struct Catalog;
 
 impl AgentPort for Catalog {
     fn harness_catalog(&self) -> Result<Value, String> {
@@ -51,7 +51,7 @@ impl AgentPort for Catalog {
     }
 }
 
-fn response(text: &str) -> Value {
+pub(super) fn response(text: &str) -> Value {
     json!({
         "choices": [{
             "finish_reason": "stop",
@@ -66,8 +66,17 @@ fn response(text: &str) -> Value {
 
 /// Record exactly what the HTTP client sent, with a fake credential and
 /// no actual agent, provider, machine settings or user chat.
-fn server(
+pub(super) fn server(
     home: &Path,
+    route: &'static str,
+    responses: Vec<(&'static str, Value)>,
+) -> (Arc<AcpmuxCompactor>, thread::JoinHandle<Vec<Value>>) {
+    server_for(home, "opencode", route, responses)
+}
+
+fn server_for(
+    home: &Path,
+    harness: &str,
     route: &'static str,
     responses: Vec<(&'static str, Value)>,
 ) -> (Arc<AcpmuxCompactor>, thread::JoinHandle<Vec<Value>>) {
@@ -76,7 +85,7 @@ fn server(
     let spec = crate::compactor::compactor_spec(
         &Paths::new(home),
         home,
-        "opencode",
+        harness,
         Family::Other,
         Some(route),
     );
@@ -145,14 +154,24 @@ fn probe_leaf_size_retry_and_merge_use_only_the_compaction_contract() {
     let leaf = "user: correction for RC-77, use build 42 for 東京, keep it in staging only. Do not deploy to production.";
     let merged =
         "user: RC-77 stays in staging even if signed. Use build 42 for 東京. No production deploy.";
+    let with_reasoning = |text: &str, count: u64| {
+        let mut value = response(text);
+        value["model"] = json!("morph-served-revision");
+        value["usage"]["completion_tokens_details"] = json!({"reasoning_tokens": count});
+        value
+    };
     let (model, handle) = server(
         dir.path(),
         MODEL,
         vec![
-            ("200 OK", response("user: ping")),
-            ("200 OK", response(&"界".repeat(200))),
-            ("200 OK", response(leaf)),
-            ("200 OK", response(merged)),
+            ("200 OK", with_reasoning("user: ping", 0)),
+            ("200 OK", with_reasoning(&"界".repeat(200), 173)),
+            ("200 OK", with_reasoning(leaf, 141)),
+            ("200 OK", {
+                let mut value = response(merged);
+                value["model"] = json!("private text that is not a model ID");
+                value
+            }),
         ],
     );
     let system = crate::prompt::compactor_system_text();
@@ -209,13 +228,39 @@ fn probe_leaf_size_retry_and_merge_use_only_the_compaction_contract() {
     let nodes: Vec<_> = events.iter().filter(|v| v["ev"] == "node").collect();
     assert_eq!(nodes.len(), 3);
     let retry = nodes.iter().find(|v| v["prompts"] == 2).unwrap();
+    let step = input(1).split_once("</chat>\n\n").unwrap().1;
+    assert_eq!(retry["context"]["step_bytes"], step.len());
+    assert_eq!(retry["context"]["system_bytes"], system.len());
+    assert_eq!(retry["context"]["room_bytes"], optchat_core::NODE);
+    assert!(!retry["context"].to_string().contains("RC-77"));
     assert_eq!(
         retry["usage"],
         json!({"input": 904, "cache_read": 4096, "cache_write": 0, "output": 390})
     );
+    // Reasoning is part of the 390 output tokens above. Never count it twice.
+    assert_eq!(retry["reasoning_tokens"], 314);
+    assert_eq!(retry["served_model"], "morph-served-revision");
+    assert_eq!(retry["model"], MODEL);
+    let probe = nodes.iter().find(|v| v["node"] == "probe").unwrap();
+    assert_eq!(probe["reasoning_tokens"], 0);
+    let merge = nodes.iter().find(|v| v["node"] == "0+2").unwrap();
+    assert!(merge["reasoning_tokens"].is_null());
+    assert!(merge["served_model"].is_null());
+    assert!(!format!("{events:?}").contains("private"));
     assert_eq!(retry["transport"], "chat.completions");
     assert_eq!(retry["timing"]["session_start_ms"], 0);
     assert!(!format!("{events:?}").contains("test-credential"));
+}
+
+#[test]
+fn invalid_reasoning_cannot_change_the_output_budget() {
+    let mut usage = response("summary")["usage"].take();
+    for value in [json!(-1), json!(196), json!("unreported"), Value::Null] {
+        usage["completion_tokens_details"] = json!({"reasoning_tokens": value});
+        let charge = counts(&usage).unwrap();
+        assert_eq!(charge.total.output, 195);
+        assert!(charge.reasoning.is_none());
+    }
 }
 
 #[test]
@@ -263,6 +308,45 @@ fn never_store_reasoning_tool_calls_or_partial_summaries() {
 }
 
 #[test]
+fn resetting_fast_cannot_reuse_a_warm_codex_session() {
+    use crate::prompt::CacheTtl;
+    let dir = tempfile::tempdir().unwrap();
+    let spec = crate::compactor::compactor_spec(
+        &Paths::new(dir.path()),
+        dir.path(),
+        "codex",
+        Family::Codex,
+        Some("gpt"),
+    );
+    let mut owner = AcpmuxCompactor::new(Arc::new(Catalog), spec, Slots::new(1));
+    let key = |owner: &AcpmuxCompactor| owner.warm_key(None, CacheTtl::OneHour, false);
+    owner.spec.fast = true;
+    let fast = key(&owner);
+    owner.spec.fast = false;
+    assert_ne!(key(&owner), fast);
+}
+
+#[test]
+fn explicit_api_summary_ignores_agent_effort_and_alternate_harness() {
+    let dir = tempfile::tempdir().unwrap();
+    for harness in ["pi", "opencode"] {
+        let model = format!("direct:{MODEL}");
+        let mut spec = crate::compactor::compactor_spec(
+            &Paths::new(dir.path()),
+            dir.path(),
+            harness,
+            Family::Other,
+            Some(&model),
+        );
+        spec.effort = Some("high".into());
+        let owner = AcpmuxCompactor::new(Arc::new(Catalog), spec, Slots::new(1))
+            .with_alternate_harness(Some("elsewhere".into()))
+            .shared();
+        assert_eq!(owner.direct_compactor_model(), Some(model.as_str()));
+    }
+}
+
+#[test]
 fn nonstandard_harness_or_explicit_effort_stays_on_the_agent() {
     let dir = tempfile::tempdir().unwrap();
     let spec = crate::compactor::compactor_spec(
@@ -278,6 +362,94 @@ fn nonstandard_harness_or_explicit_effort_stays_on_the_agent() {
     owner.spec.effort = None;
     owner.spec.harness = "codex".into();
     assert!(Morph::configured(&owner, |_, _| unreachable!()).is_none());
+}
+
+#[test]
+fn an_explicit_profile_is_rechecked_before_parking_a_node() {
+    use optchat_host::CompactModel;
+    for harness in ["opencode", "pi"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut model, handle) = server_for(
+            dir.path(),
+            harness,
+            "direct:morph-ultra/morph-dsv41flash",
+            vec![("200 OK", response("keep this fact"))],
+        );
+        let route = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
+        let resolve = std::mem::replace(&mut route.resolve, Box::new(|_, _| unreachable!()));
+        let reads = AtomicU64::new(0);
+        route.resolve = Box::new(move |owner, name| {
+            if reads.fetch_add(1, Ordering::Relaxed) == 0 {
+                return Ok(None);
+            }
+            resolve(owner, name)
+        });
+        let request = CompactRequest {
+            imported: false,
+            node: NodeId::new(0, 2),
+            system: "summarize".into(),
+            context: "original".into(),
+            step: "keep this fact".into(),
+            cut: None,
+        };
+        let answer = model.call(&request, &[]).unwrap();
+        model.end(&request);
+        assert_eq!(answer.text, "keep this fact");
+        assert_eq!(handle.join().unwrap().len(), 1);
+
+        let route = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
+        route.resolve = Box::new(|_, _| Ok(None));
+        let missing = model.call(&request, &[]).unwrap_err();
+        assert!(missing.setup && missing.message.contains("cannot verify"));
+        model.end(&request);
+
+        let route = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
+        let reads = AtomicU64::new(0);
+        route.resolve = Box::new(move |owner, _| {
+            match reads.fetch_add(1, Ordering::Relaxed) {
+                0 => {}
+                1 => owner.route_changed(),
+                _ => panic!("old route checked after a switch"),
+            }
+            Ok(None)
+        });
+        let changed = model.call(&request, &[]).unwrap_err();
+        assert!(!changed.setup && changed.message.contains("route changed"));
+        model.end(&request);
+    }
+}
+
+#[test]
+fn an_inflight_reply_cannot_start_a_size_retry_on_the_previous_account() {
+    use optchat_host::CompactModel;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (model, handle) = server(
+        dir.path(),
+        "direct:morph-ultra/morph-dsv41flash",
+        vec![("200 OK", response(&"界".repeat(200)))],
+    );
+    let request = CompactRequest {
+        imported: false,
+        node: NodeId::new(0, 3),
+        system: "system".into(),
+        context: "<chat>\n</chat>".into(),
+        step: "step".into(),
+        cut: None,
+    };
+    // Switch after the first POST, before the size loop sees its reply.
+    let reply = model
+        .call_started(&request, &[], &|| model.route_changed())
+        .unwrap();
+    assert!(reply.text.len() > request.room());
+    let retry = Followup {
+        reply,
+        retry: "shorter".into(),
+    };
+    let error = model.call(&request, &[retry]).unwrap_err();
+    assert!(error.message.contains("route changed"), "{error:?}");
+    model.end(&request);
+    assert_eq!(handle.join().unwrap().len(), 1);
 }
 
 #[test]
@@ -428,4 +600,49 @@ fn incomplete_responses_do_not_release_the_cache_prefix_as_a_success() {
     assert_ne!(events[0]["usage_key"], events[1]["usage_key"]);
     assert_eq!(events[0]["usage"]["input"], 452);
     assert_eq!(events[1]["usage"]["input"], 452);
+}
+
+#[test]
+fn pi_ultra_uses_the_text_endpoint_without_opening_a_coding_session() {
+    use optchat_host::CompactModel;
+    for route in [
+        MODEL,
+        "morph-ultra/morph-dsv41flash-1017",
+        "morph-ultra/morph-dsv41flash-1214",
+        "direct:morph-ultra/morph-dsv41flash-1214",
+        "morph-ultra/morph-kimik31",
+        "direct:morph-ultra/morph-kimik31",
+        "direct:morph-ultra/morph-dsv41flash",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (model, handle) = server_for(
+            dir.path(),
+            "pi",
+            route,
+            vec![("200 OK", response("user: choose beta"))],
+        );
+        let request = CompactRequest {
+            imported: false,
+            node: NodeId::new(0, 2),
+            system: "summarize".into(),
+            context: "<chat>original</chat>".into(),
+            step: "user: choose beta".into(),
+            cut: None,
+        };
+        let answer = model.call(&request, &[]).unwrap();
+        model.end(&request);
+        assert_eq!(answer.text, "user: choose beta");
+        let calls = handle.join().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0]["model"],
+            route
+                .trim_start_matches("direct:")
+                .trim_start_matches("morph-ultra/")
+        );
+        assert!(calls[0].get("tools").is_none());
+        let rows = traces(dir.path());
+        assert_eq!(rows[0]["harness"], "pi");
+        assert_eq!(rows[0]["transport"], "chat.completions");
+    }
 }
