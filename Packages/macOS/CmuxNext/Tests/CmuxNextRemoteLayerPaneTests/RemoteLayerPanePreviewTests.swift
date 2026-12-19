@@ -18,7 +18,8 @@ struct RemoteLayerPanePreviewTests {
     }
 
     /// The strip's notice says what Preview withholds, so a narrow pane wraps it rather than cutting it short, and
-    /// its button keeps its whole title, drawn as on the strip's light ground in a dark theme too.
+    /// its button keeps its whole title. The strip is a quiet header in the window's own theme: in a dark one its
+    /// text and button are dark-theme ones, not a fixed light look.
     @Test(arguments: [CGFloat(300), 520, 1100])
     func theStripsNoticeShowsWholeAtEveryWidth(width: CGFloat) throws {
         let status = RemoteLayerStatusView(frame: NSRect(x: 0, y: 0, width: width, height: 300))
@@ -31,7 +32,8 @@ struct RemoteLayerPanePreviewTests {
         #expect(label.frame.maxX <= status.previewUse.frame.minX)
         #expect(status.previewUse.frame.width + 0.5 >= status.previewUse.intrinsicContentSize.width)
         #expect(status.previewStrip.frame.maxX <= width + 0.5)
-        #expect(status.previewUse.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua)
+        #expect(status.previewUse.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        #expect(label.textColor == .secondaryLabelColor)
     }
 
     @Test func thePersonsInputNeverReachesABuildInPreview() async throws {

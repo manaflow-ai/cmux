@@ -27,6 +27,7 @@ final class RemoteLayerStatusView: NSView {
     let previewStrip = NSStackView()
     let previewLabel = NSTextField(wrappingLabelWithString: "")
     let previewUse = NSButton(title: "", target: nil, action: nil)
+    private let previewIcon = NSImageView(image: NSImage(systemSymbolName: "eye", accessibilityDescription: nil) ?? NSImage())
     private var dims = false
     private var primaryAction: (() -> Void)?
     private(set) var shownState = "running"
@@ -61,7 +62,11 @@ final class RemoteLayerStatusView: NSView {
         banner.lineBreakMode = .byTruncatingTail
         addSubview(banner)
         previewLabel.stringValue = RemoteLayerStrings.previewNotice
-        previewLabel.font = Typography.system(size: TypeScale.caption, weight: TypeScale.emphasis)
+        previewLabel.font = Typography.system(size: TypeScale.caption)
+        previewLabel.textColor = .secondaryLabelColor
+        previewIcon.contentTintColor = .secondaryLabelColor
+        previewIcon.symbolConfiguration = .init(pointSize: TypeScale.caption, weight: .regular)
+        previewIcon.setContentHuggingPriority(.required, for: .horizontal)
         // A narrow pane wraps the notice (it says what Preview withholds), never cuts it; the button keeps its title.
         previewLabel.maximumNumberOfLines = 3
         previewLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -75,17 +80,32 @@ final class RemoteLayerStatusView: NSView {
         previewStrip.orientation = .horizontal
         previewStrip.spacing = 8
         previewStrip.edgeInsets = NSEdgeInsets(top: 4, left: 10, bottom: 4, right: 6)
-        previewStrip.wantsLayer = true
-        previewStrip.layer?.backgroundColor = NSColor.systemYellow.withAlphaComponent(0.92).cgColor
+        previewStrip.alignment = .centerY
+        // A quiet header in the window's own look, light or dark: a bar like a title bar's, a hairline under it.
+        let ground = NSVisualEffectView()
+        ground.material = .headerView
+        ground.blendingMode = .withinWindow
+        let rule = NSBox()
+        rule.boxType = .separator
+        for view in [ground, rule] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            previewStrip.addSubview(view, positioned: .below, relativeTo: nil)
+        }
+        NSLayoutConstraint.activate([
+            ground.leadingAnchor.constraint(equalTo: previewStrip.leadingAnchor),
+            ground.trailingAnchor.constraint(equalTo: previewStrip.trailingAnchor),
+            ground.topAnchor.constraint(equalTo: previewStrip.topAnchor),
+            ground.bottomAnchor.constraint(equalTo: previewStrip.bottomAnchor),
+            rule.leadingAnchor.constraint(equalTo: previewStrip.leadingAnchor),
+            rule.trailingAnchor.constraint(equalTo: previewStrip.trailingAnchor),
+            rule.bottomAnchor.constraint(equalTo: previewStrip.bottomAnchor),
+        ])
+        previewStrip.addArrangedSubview(previewIcon)
         previewStrip.addArrangedSubview(previewLabel)
         previewStrip.addArrangedSubview(previewUse)
         previewStrip.translatesAutoresizingMaskIntoConstraints = false
         previewStrip.isHidden = true
         previewStrip.setAccessibilityIdentifier("cmux.remote-layer.preview")
-        previewLabel.textColor = .black
-        // The strip is yellow with black text in either theme, so its button draws as on a light ground: a dark
-        // theme's button would sit faint on the yellow.
-        previewStrip.appearance = NSAppearance(named: .aqua)
         addSubview(previewStrip)
         NSLayoutConstraint.activate([
             previewStrip.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -115,7 +135,7 @@ final class RemoteLayerStatusView: NSView {
     /// The notice wraps at the room the strip leaves it beside the button.
     override func layout() {
         let insets = previewStrip.edgeInsets
-        let room = max(0, bounds.width - insets.left - insets.right - previewStrip.spacing - previewUse.intrinsicContentSize.width)
+        let room = max(0, bounds.width - insets.left - insets.right - 2 * previewStrip.spacing - previewIcon.intrinsicContentSize.width - previewUse.intrinsicContentSize.width)
         if previewLabel.preferredMaxLayoutWidth != room {
             previewLabel.preferredMaxLayoutWidth = room
             previewLabel.invalidateIntrinsicContentSize()
