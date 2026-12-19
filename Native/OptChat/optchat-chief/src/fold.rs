@@ -11,6 +11,9 @@ use cmux_chief::acp::AcpmuxEvent;
 use optchat_core::Kind;
 use serde_json::Value;
 
+mod terminal;
+use terminal::TerminalOutput;
+
 /// One log entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -28,6 +31,7 @@ pub struct Ended {
 struct Tool {
     name: String,
     input: Value,
+    terminal: TerminalOutput,
     /// When acpmux recorded the call (ms), for the trace's duration.
     started: Option<u64>,
     /// The `tool` entry is in the log.
@@ -643,6 +647,9 @@ impl TurnFold {
         self.run.close_thought();
         let tool = self.tools.entry(id.clone()).or_default();
         tool.started = tool.started.or(at);
+        if !tool.done {
+            tool.terminal.observe(&id, update);
+        }
         tool.name = tool_name(update).unwrap_or_else(|| tool.name.clone());
         if let Some(input) = update.get("rawInput").filter(|v| has_input(v)) {
             tool.input = input.clone();
@@ -677,9 +684,14 @@ impl TurnFold {
             log_tool(tool, out);
         }
         let status = update.get("status").and_then(Value::as_str).unwrap_or("");
-        self.run
-            .tool_update(&id, &tool.name, update, &result_text(update), at);
-        if !tool.done && matches!(status, "completed" | "failed") {
+        let ended = !tool.done && matches!(status, "completed" | "failed");
+        if !tool.done {
+            tool.terminal.observe(&id, update);
+        }
+        let terminal = ended.then(|| std::mem::take(&mut tool.terminal));
+        let text = result_text(update, terminal);
+        self.run.tool_update(&id, &tool.name, update, &text, at);
+        if ended {
             let failed = status == "failed";
             if !failed || self.denied_call.as_ref() != Some(&id) {
                 self.denied_call = None;
@@ -692,7 +704,6 @@ impl TurnFold {
                 log_tool(tool, out);
             }
             tool.done = true;
-            let text = result_text(update);
             self.tools_done += 1;
             self.tools_failed += usize::from(failed);
             self.traces.push(ToolTrace {
@@ -798,8 +809,8 @@ fn has_input(value: &Value) -> bool {
     }
 }
 
-/// A tool result's text: its text content blocks, else its raw output.
-fn result_text(update: &Value) -> String {
+/// Prefer the final content or a complete raw result over terminal increments.
+fn result_text(update: &Value, terminal: Option<TerminalOutput>) -> String {
     let mut parts: Vec<String> = Vec::new();
     for item in update
         .get("content")
@@ -816,6 +827,9 @@ fn result_text(update: &Value) -> String {
         }
     }
     if parts.is_empty() {
+        if let Some(output) = terminal.and_then(|stream| stream.finish(update.get("rawOutput"))) {
+            return output;
+        }
         match update.get("rawOutput") {
             Some(Value::String(text)) => return text.clone(),
             Some(Value::Null) | None => return String::new(),
