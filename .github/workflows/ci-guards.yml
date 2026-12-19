@@ -797,7 +797,9 @@ jobs:
 
       - name: Validate Claude launch environment policy generation
         if: ${{ matrix.group == 'preflight' }}
-        run: python3 scripts/generate-claude-launch-environment-policy.py --check
+        run: |
+          python3 scripts/generate-claude-launch-environment-policy.py --check
+          python3 tests/test_generate_claude_policy.py
 
       # The Swift validator reads the schema embedded in CmuxFoundation, so it
       # must be regenerated whenever web/data/cmux.schema.json changes.
@@ -2023,9 +2025,11 @@ jobs:
           python3 tests/test_dev_app_linux.py
           python3 tests/test_verify_signed_dev_app.py
 
-      - name: Validate the diff sidecar handshake skip on hosts without Rosetta
+      - name: Validate diff sidecar Cargo reuse and handshake without Rosetta
         if: ${{ matrix.group == 'release-notary' }}
-        run: python3 tests/test_diff_sidecar_handshake_runnable_arch.py
+        run: |
+          python3 tests/test_diff_sidecar_cargo_reuse.py
+          python3 tests/test_diff_sidecar_handshake_runnable_arch.py
 
       - name: Validate the cmux NEXT tip Swift suite dispatcher
         if: ${{ matrix.group == 'release-notary' }}

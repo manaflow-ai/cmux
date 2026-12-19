@@ -11,6 +11,10 @@
 version = 1
 
 [[test]]
+path = "tests/test_generate_claude_policy.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_swift_typecheck_guard.py"
 lane = "linux-guard"
 
@@ -2456,6 +2460,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_verify_signed_dev_app.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_diff_sidecar_cargo_reuse.py"
 lane = "linux-guard"
 
 [[test]]
