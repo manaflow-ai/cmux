@@ -339,6 +339,36 @@ fn retry_after(text: &str, now_ms: u64) -> Option<u64> {
     None
 }
 
+impl crate::hub::Session {
+    /// A subagent or a previous turn can use a different model. Keep every
+    /// window for display, but only hold this chat for limits that apply to it.
+    pub(in crate::hub) fn recovery_usage_limits(&self) -> Option<Value> {
+        let (limits, model) = self.read_meta(|m| {
+            Some((m.usage_limits.clone()?, crate::hub::model_options::current_model(m)))
+        })?;
+        let model =
+            model.or_else(|| self.applied.lock().unwrap_or_else(|e| e.into_inner()).model.clone());
+        Some(limits_for_model(limits, model.as_deref()))
+    }
+}
+
+fn limits_for_model(mut limits: Value, model: Option<&str>) -> Value {
+    if let Some(windows) = limits.get_mut("windows").and_then(Value::as_array_mut) {
+        windows.retain(|window| {
+            let Some(family) =
+                window.get("id").and_then(Value::as_str).and_then(|id| id.strip_prefix("weekly_"))
+            else {
+                return true;
+            };
+            model.is_some_and(|name| {
+                name.split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|part| part.eq_ignore_ascii_case(family))
+            })
+        });
+    }
+    limits
+}
+
 /// Finds an absolute reset deadline in an agent error or saved Claude usage windows.
 pub(in crate::hub) fn reset_at(
     error: &str,

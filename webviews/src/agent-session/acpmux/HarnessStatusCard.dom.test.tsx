@@ -320,6 +320,20 @@ test("the usage limits acpmux reports show each window's use, and a reset time w
   expect(copiedLine).toBe(`Usage limits: ${value}`);
 });
 
+test("model limits after the shared windows stay readable and copy with the full usage line", async () => {
+  const { value, copiedLine } = await usageLimitsValue({
+    windows: [
+      { id: "session", usedPercent: 12, resetsAt: RESET_AT },
+      { id: "weekly", usedPercent: 25 },
+      { id: "weekly_fable", usedPercent: 73 },
+    ],
+  });
+  expect(value).toContain("Weekly (Fable)");
+  expect(value).toContain("73% used");
+  expect(copiedLine).toBe(`Usage limits: ${value}`);
+  expect(document.querySelectorAll("[data-usage-limits]")).toHaveLength(1);
+});
+
 test("a usage limit window the card does not know shows its raw id", async () => {
   const { value } = await usageLimitsValue({ windows: [{ id: "weekly_haiku", usedPercent: 3 }] });
   expect(value).toContain("weekly_haiku");

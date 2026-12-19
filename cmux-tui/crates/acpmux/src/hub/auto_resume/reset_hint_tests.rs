@@ -178,3 +178,36 @@ fn parses_router_claude_and_http_hints() {
         Some(200_000)
     );
 }
+
+#[test]
+fn recovery_waits_for_the_active_model_or_a_shared_window() {
+    use crate::claude_stdio::usage_limit_reached;
+    let models = serde_json::json!({"windows": [
+        {"id": "weekly_fable", "usedPercent": 100, "resetsAt": 900},
+        {"id": "weekly_opus", "usedPercent": 100, "resetsAt": 600},
+        {"id": "weekly_sonnet", "usedPercent": 50, "resetsAt": 800}
+    ]});
+    for (model, expected) in [
+        (Some("claude-fable-5"), Some(900_000)),
+        (Some("Opus"), Some(600_000)),
+        (Some("claude-sonnet-5"), None),
+        (Some("unrelated"), None),
+        (None, None),
+    ] {
+        let limits = limits_for_model(models.clone(), model);
+        assert_eq!(usage_limit_reached(Some(&limits), 150), expected.is_some());
+        assert_eq!(reset_at("usage limit", Some(&limits), 150_000), expected);
+        assert!(!usage_limit_reached(Some(&limits), 900));
+    }
+    for id in ["session", "weekly", "primary", "secondary", "60m"] {
+        let limits = limits_for_model(
+            serde_json::json!({"windows": [
+                {"id": "weekly_fable", "usedPercent": 100, "resetsAt": 900},
+                {"id": id, "usedPercent": 100, "resetsAt": 300}
+            ]}),
+            Some("claude-opus-5"),
+        );
+        assert!(usage_limit_reached(Some(&limits), 150));
+        assert_eq!(reset_at("usage limit", Some(&limits), 150_000), Some(300_000));
+    }
+}

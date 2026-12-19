@@ -157,7 +157,9 @@ import Testing
          "configOptions":[{"id":"effort","currentValue":"medium"}],
          "agentInfo":{"version":"2.5.1","authSource":"Claude subscription","apiKey":"sk-secret","baseUrl":"https://router.example.com:8443/v1/x"},
          "usage":{"used":25000,"size":100000},
-         "usageLimits":{"windows":[{"id":"session","usedPercent":12.4}]}}
+         "usageLimits":{"windows":[{"id":"session","usedPercent":12.4},
+                                   {"id":"weekly_fable","usedPercent":73},
+                                   {"id":"weekly_opus","usedPercent":19}]}}
         """#)
         let status = AcpmuxSessionSource.sessionStatus(info, macName: "Studio", fallbackHarness: "Claude")
         let fields = Dictionary(uniqueKeysWithValues: status.fields.map { ($0.label, $0.value) })
@@ -172,7 +174,7 @@ import Testing
         #expect(fields["Routing"] == "https://router.example.com:8443")
         #expect(fields["Settings"] == "Not reported")
         #expect(fields["Context"]?.hasPrefix("25%") == true)
-        #expect(fields["Usage limits"] == "Session 12%")
+        #expect(fields["Usage limits"] == "Session 12%, Weekly (Fable) 73%, Weekly (Opus) 19%")
         #expect(!status.copyText.contains("sk-secret"), "no other agentInfo value is ever shown")
     }
 }

@@ -152,8 +152,9 @@ pub(super) async fn read(credentials: &Credentials, now_ms: i64) -> Result<Value
 }
 
 /// Anthropic's usage answer as `usageLimits`: `five_hour` is `session`, `seven_day` `weekly`,
-/// `seven_day_opus` and `seven_day_sonnet` their weekly windows, and each other model's weekly
-/// limit (`limits[]` of kind `weekly_scoped`) `weekly_<model>` with the model's name as `group`.
+/// `seven_day_opus`, `seven_day_sonnet`, and `seven_day_fable` their weekly windows, and each
+/// other model's weekly limit (`limits[]` of kind `weekly_scoped`) `weekly_<model>` with the
+/// model's name as `group`.
 /// None when it names no window.
 pub(super) fn usage_limits(body: &Value) -> Option<Value> {
     let mut windows = Vec::new();
@@ -162,6 +163,7 @@ pub(super) fn usage_limits(body: &Value) -> Option<Value> {
         ("seven_day", "weekly", 10080),
         ("seven_day_opus", "weekly_opus", 10080),
         ("seven_day_sonnet", "weekly_sonnet", 10080),
+        ("seven_day_fable", "weekly_fable", 10080),
     ] {
         let Some(w) = body.get(key).filter(|w| w.is_object()) else { continue };
         let used = w.get("utilization").and_then(Value::as_f64);
@@ -295,5 +297,19 @@ mod tests {
             ]})
         );
         assert_eq!(usage_limits(&json!({"five_hour": null})), None);
+    }
+
+    #[test]
+    fn anthropic_top_level_fable_window_becomes_usage_limit() {
+        let body = json!({
+            "seven_day_fable": {"utilization": 27.5, "resets_at": "2026-12-12T02:59:59+00:00"},
+        });
+        assert_eq!(
+            usage_limits(&body).unwrap(),
+            json!({"windows": [
+                {"id": "weekly_fable", "usedPercent": 27.5, "windowMins": 10080,
+                 "resetsAt": 1797044399},
+            ]})
+        );
     }
 }

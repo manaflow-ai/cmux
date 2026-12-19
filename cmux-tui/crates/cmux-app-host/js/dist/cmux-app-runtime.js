@@ -2967,7 +2967,7 @@
                           properties: {
                             id: {
                               type: "string",
-                              description: "session (5 hours), weekly, weekly_opus, weekly_sonnet, or a length such as 60m."
+                              description: "session (5 hours), weekly, weekly_opus, weekly_sonnet, weekly_fable, or a length such as 60m."
                             },
                             usedPercent: {
                               type: "number",

@@ -2055,13 +2055,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         let limits = ((agent["usageLimits"] ?? info["usageLimits"])?["windows"]?.arrayValue ?? []).compactMap { window -> String? in
             guard let id = text(window["id"]), let used = window["usedPercent"]?.numberValue else { return nil }
-            let name = switch id {
-            case "session": String(localized: "Session")
-            case "weekly": String(localized: "Weekly")
-            case "weekly_opus": String(localized: "Weekly (Opus)")
-            case "weekly_sonnet": String(localized: "Weekly (Sonnet)")
-            default: id
-            }
+            let name = AgentSessionStatus.usageWindowName(id)
             return "\(name) \(Int(min(100, max(0, used)).rounded()))%"
         }
         let fields: [AgentSessionStatus.Field] = [
@@ -2075,7 +2069,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             .init(label: String(localized: "Routing"), value: routing ?? notReported),
             .init(label: String(localized: "Settings"), value: settings.isEmpty ? notReported : settings.joined(separator: ", ")),
             .init(label: String(localized: "Context"), value: context),
-            .init(label: String(localized: "Usage limits"), value: limits.isEmpty ? notReported : limits.joined(separator: ", ")),
+            .init(label: AgentSessionStatus.usageLimitsLabel, value: limits.isEmpty ? notReported : limits.joined(separator: ", ")),
         ]
         return AgentSessionStatus(harness: text(info["harness"]) ?? fallbackHarness, fields: fields)
     }

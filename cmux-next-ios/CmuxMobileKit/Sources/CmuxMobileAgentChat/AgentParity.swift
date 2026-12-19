@@ -127,6 +127,19 @@ public struct AgentFeatureUnavailable: Error, LocalizedError, Equatable {
 /// per field, "Not reported" where acpmux left it out. No value is ever a credential:
 /// only the agent's own auth-source label is read.
 public struct AgentSessionStatus: Hashable, Sendable {
+    package static let usageLimitsLabel = String(localized: "Usage limits")
+
+    package static func usageWindowName(_ id: String) -> String {
+        switch id {
+        case "session": String(localized: "Session")
+        case "weekly": String(localized: "Weekly")
+        case "weekly_opus": String(localized: "Weekly (Opus)")
+        case "weekly_sonnet": String(localized: "Weekly (Sonnet)")
+        case "weekly_fable": String(localized: "mobile.agentChat.usage.weeklyFable", defaultValue: "Weekly (Fable)", bundle: .module)
+        default: id
+        }
+    }
+
     public struct Field: Hashable, Sendable, Identifiable {
         public var label: String
         public var value: String

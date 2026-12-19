@@ -162,7 +162,7 @@ struct SessionStatusSheet: View {
                                     LabeledContent(field.label) {
                                         Text(copied == field.label ? String(localized: "Copied") : field.value)
                                             .multilineTextAlignment(.trailing)
-                                            .lineLimit(3)
+                                            .lineLimit(field.label == AgentSessionStatus.usageLimitsLabel ? nil : 3)
                                             .textSelection(.enabled)
                                     }
                                 }

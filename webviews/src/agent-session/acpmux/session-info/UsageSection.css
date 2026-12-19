@@ -8,6 +8,21 @@
 .acpmux-session-info-usage__value {
   color: var(--agent-text);
 }
+/* A long reset time must not squeeze the model name out of the plan row. */
+.acpmux-session-info-row[data-plan-limit] {
+  height: auto;
+  min-height: var(--grid-row);
+  white-space: normal;
+}
+.acpmux-session-info-row[data-plan-limit] .acpmux-session-info-row__name {
+  flex-shrink: 0;
+  max-width: 50%;
+  overflow-wrap: anywhere;
+}
+.acpmux-session-info-row[data-plan-limit] .acpmux-session-info-usage__value {
+  flex-shrink: 1;
+  text-align: end;
+}
 /* Own metrics start flush on the icon column, where the section's title starts (Lucas, 2026-11-05,
    Session Info lab: "line that up with the headers"). The empty slot and the icon arm are gallery-only. */
 .acpmux-session-info-usage__lead-slot {

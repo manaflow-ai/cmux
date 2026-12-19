@@ -283,7 +283,7 @@ impl Hub {
         error: &str,
     ) {
         let now = now_ms();
-        let limits = session.read_meta(|m| m.usage_limits.clone());
+        let limits = session.recovery_usage_limits();
         let usage = window_limit(error);
         let (floor, cap) = if usage {
             (min_hold_ms().max(USAGE_MIN_HOLD_MS), MAX_USAGE_HOLD_MS)

@@ -40,6 +40,7 @@ const CLAUDE_USAGE_LIMITS = {
   windows: [
     { id: "session", usedPercent: 38, resetsAt: Date.UTC(2026, 9, 31, 22, 0, 0) / 1000 },
     { id: "weekly", usedPercent: 12.5 },
+    { id: "weekly_fable", usedPercent: 73 },
   ],
 };
 
