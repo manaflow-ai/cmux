@@ -10,7 +10,7 @@
 // spacers that keep every other row's place, so the block's height (and `ready`'s) stays the same.
 import { memo, type CSSProperties, type MouseEvent } from "react";
 import { AgentMark } from "../../agent-session/shared/AgentMark";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
+import { SidebarChatIcon } from "./SidebarChatIcon";
 import {
   blockHeight,
   isFoldable,
@@ -62,12 +62,16 @@ function Mark({ harness, markColor, side }: { harness: string | null; markColor:
   if (markColor)
     return (
       <span className="sc-mark" style={{ color: markColor }}>
-        <Icon name="account" size={side} row />
+        <SidebarChatIcon name="account" size={side} row />
       </span>
     );
   return (
     <span className="sc-mark">
-      <AgentMark agent={harness ?? undefined} size={side} fallback={<Icon name="account" size={side} row />} />
+      <AgentMark
+        agent={harness ?? undefined}
+        size={side}
+        fallback={<SidebarChatIcon name="account" size={side} row />}
+      />
     </span>
   );
 }
@@ -129,7 +133,7 @@ export function SidebarChats({ block, slice, strings, onOpen, onFold, onMore, on
         <button type="button" className="sc-header sc-header-foldable" aria-expanded={!block.folded} onClick={onFold}>
           <span className="sc-header-name">{title}</span>
           <span className="sc-chevron" aria-hidden="true">
-            <Icon
+            <SidebarChatIcon
               name={block.folded ? "disclosure.collapsed" : "disclosure.expanded"}
               size={block.metrics.chevron}
               row
