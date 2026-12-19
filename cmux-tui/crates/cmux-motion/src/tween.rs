@@ -101,12 +101,32 @@ pub fn spring_progress_monotone(time: f64, spring: SpringParameters) -> f64 {
 /// Seconds until a spring from rest first comes within 0.5% of its target
 /// (where `spring_progress_monotone` holds a color); at most 5 s.
 pub fn spring_arrival(spring: SpringParameters) -> f64 {
+    const LAST: u32 = 1200;
     let step = 1. / 240.;
-    let mut t = 0.;
-    while t < 5. {
-        t += step;
-        if 1. + SpringValue::solve(-1., 0., t, spring).0 >= 0.995 {
-            return t;
+    let spring = spring.finite_or(crate::MotionSpring::Move.base());
+    let reached = |frame| 1. + SpringValue::solve(-1., 0., f64::from(frame) * step, spring).0 >= 0.995;
+    // Supported non-oscillatory tunings have a monotone unit response.
+    // Search the same nominal display grid for the first crossing.
+    if (1. ..=1.5).contains(&spring.damping_fraction) {
+        if !reached(LAST) {
+            return 5.;
+        }
+        let (mut lo, mut hi) = (0, LAST);
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if reached(mid) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        return f64::from(hi) * step;
+    }
+    // An oscillatory response need not remain above the threshold.
+    // Retain a first-crossing scan over the finite sample grid.
+    for frame in 1..=LAST {
+        if reached(frame) {
+            return f64::from(frame) * step;
         }
     }
     5.
