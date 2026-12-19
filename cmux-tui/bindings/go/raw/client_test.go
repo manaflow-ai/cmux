@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -496,10 +497,15 @@ func TestLegacyFallbackRequiresExactHashedPathProvenance(t *testing.T) {
 	uid := fmt.Sprintf("cmux-tui-hashed-%d", os.Getuid())
 	leaf := sessionpath.Digest(session) + ".sock"
 	legacy := legacySocketPathForSession(session)
+	want := legacy
+	if runtime.GOOS == "windows" {
+		// There is no legacy Unix-socket fallback on Windows.
+		want = ""
+	}
 	if got := legacySocketPathForResolvedSession(
 		filepath.Join("/run/user-test", uid, leaf), session,
-	); got != legacy {
-		t.Fatalf("exact hashed path fallback = %q, want %q", got, legacy)
+	); got != want {
+		t.Fatalf("exact hashed path fallback = %q, want %q", got, want)
 	}
 	for _, path := range []string{
 		filepath.Join("/run/user-test", fmt.Sprintf("cmux-tui-%d", os.Getuid()), "main.sock"),
@@ -565,8 +571,8 @@ func TestSocketResolutionPreservesLegacySafeSessionNames(t *testing.T) {
 		if err != nil {
 			t.Fatalf("session %q rejected: %v", session, err)
 		}
-		if !strings.HasSuffix(path, "/"+session+".sock") {
-			t.Fatalf("session %q path = %q, want suffix %q", session, path, "/"+session+".sock")
+		if filepath.Base(path) != session+".sock" {
+			t.Fatalf("session %q path = %q, want leaf %q", session, path, session+".sock")
 		}
 	}
 }
@@ -673,8 +679,8 @@ func TestInvalidCompatibilityPathIsDeterministicAndIsolated(t *testing.T) {
 	if first != second {
 		t.Fatalf("invalid compatibility paths differ: %q != %q", first, second)
 	}
-	if (!strings.Contains(first, "/cmux-tui-invalid-") &&
-		!strings.Contains(first, "/tmp/cmux-tui-invalid-")) ||
+	if (!strings.Contains(first, string(filepath.Separator)+"cmux-tui-invalid-") &&
+		!strings.Contains(first, filepath.Join(string(filepath.Separator), "tmp", "cmux-tui-invalid-"))) ||
 		!strings.HasSuffix(first, ".sock") || strings.Contains(first, "escape") {
 		t.Fatalf("invalid compatibility path is not an isolated digest leaf: %q", first)
 	}
