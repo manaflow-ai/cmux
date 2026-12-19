@@ -45,6 +45,10 @@ pub(in crate::hub) struct OpenWork {
     /// An ordinary Stop fences late or replayed yields for that turn.
     #[serde(default)]
     pub(super) stopped: bool,
+    /// Only a durable Stop request has authority to suppress retries.
+    /// A bare outbound cancel can also belong to acpmux's retry logic.
+    #[serde(default)]
+    pub(super) stop_requested: bool,
     /// The `session/prompt` request id written to this host for that turn,
     /// and its answer when it is already logged.
     pub(super) prompt_request: Option<Value>,

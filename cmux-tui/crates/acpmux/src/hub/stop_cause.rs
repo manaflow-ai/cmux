@@ -24,6 +24,8 @@ use super::{Hub, Session};
 pub(crate) enum StopCause {
     Person,
     Requested,
+    /// An explicit Stop replayed from the open turn's journal.
+    RestoredStop,
     /// Also "requested" on the wire. Only this variant leaves a refused
     /// correction eligible for replay after a host handoff.
     TextYield,
@@ -39,7 +41,7 @@ impl StopCause {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             StopCause::Person => "person",
-            StopCause::Requested | StopCause::TextYield => "requested",
+            StopCause::Requested | StopCause::RestoredStop | StopCause::TextYield => "requested",
             StopCause::Message => "message",
             StopCause::Moved => "moved",
             StopCause::Quit => "quit",
@@ -85,7 +87,7 @@ pub(super) fn resolved(
 
 /// A hosted yield may also arrive during replay after a reconnect. Record
 /// it only for its original prompt, preserving a person's explicit Stop.
-pub(super) fn note_interrupt(session: &Session, turn_id: &str, stopped: bool) {
+pub(super) fn note_interrupt(session: &Session, turn_id: &str, cause: StopCause) {
     let turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
     if turn.as_ref().is_none_or(|t| t.turn_id != turn_id) {
         return;
@@ -93,9 +95,13 @@ pub(super) fn note_interrupt(session: &Session, turn_id: &str, stopped: bool) {
     let mut slot = session.stop_cause.lock().unwrap_or_else(|e| e.into_inner());
     // Publish the continuation note under the same fences as the cause.
     // A later Stop must be able to clear it permanently (cancel.rs).
-    if stopped {
-        if slot.as_ref().is_none_or(|(id, cause)| id != turn_id || *cause == StopCause::TextYield) {
-            *slot = Some((turn_id.to_owned(), StopCause::Requested));
+    if cause != StopCause::TextYield {
+        if slot.as_ref().is_none_or(|(id, prior)| {
+            id != turn_id
+                || *prior == StopCause::TextYield
+                || (*prior == StopCause::Requested && cause == StopCause::RestoredStop)
+        }) {
+            *slot = Some((turn_id.to_owned(), cause));
         }
         let mut cut = session.cut_cause.lock().unwrap_or_else(|e| e.into_inner());
         if cut.as_deref() == Some(super::cut_cause::CLIENT_YIELD) {
@@ -108,6 +114,15 @@ pub(super) fn note_interrupt(session: &Session, turn_id: &str, stopped: bool) {
         }
         *slot = Some(next);
     }
+}
+
+/// A delivered text interrupt and an adopted explicit Stop both
+/// settle this prompt. A raw internal cancel still allows recovery.
+pub(super) fn settles(session: &Session, turn_id: &str) -> bool {
+    let slot = session.stop_cause.lock().unwrap_or_else(|e| e.into_inner());
+    slot.as_ref().is_some_and(|(id, cause)| {
+        id == turn_id && matches!(cause, StopCause::TextYield | StopCause::RestoredStop)
+    })
 }
 
 impl Hub {

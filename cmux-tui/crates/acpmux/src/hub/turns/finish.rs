@@ -65,6 +65,18 @@ impl Hub {
             result = Ok(super::cancel::forced_answer(true));
         }
         let carries_on = carried_next.is_some();
+        // Some adapters return a transport failure or even end_turn
+        // after honoring a cancellation. For a confirmed interruption
+        // settle the targeted prompt without scheduling its continuation.
+        let interrupted = !detached && !carries_on && super::stop_cause::settles(session, turn_id);
+        if interrupted {
+            match result.as_mut().ok().and_then(Value::as_object_mut) {
+                Some(fields) => {
+                    fields.insert("stopReason".to_owned(), Value::from("cancelled"));
+                }
+                None => result = Ok(stopped_answer()),
+            }
+        }
         let carried_to = || {
             carried_next.map(|n| {
                 let live = session.turn().filter(|t| t.turn_id == n.next.turn_id);
@@ -451,7 +463,9 @@ impl Hub {
             let stopped_early = result
                 .as_ref()
                 .err()
-                .filter(|e| is_stopped_before_prompt(e) || (was_stopping && !carries_on))
+                .filter(|e| {
+                    is_stopped_before_prompt(e) || interrupted || (was_stopping && !carries_on)
+                })
                 .cloned();
             if stopped_early.is_some() {
                 result = Ok(stopped_answer());
@@ -657,8 +671,8 @@ impl Hub {
         self.lane_turn_ended(session, true, turn);
         self.inbox_turn_ended(session, true);
         match stopped_early {
-            Some(e) => Err(e),
-            None => result,
+            Some(e) if !interrupted => Err(e),
+            _ => result,
         }
     }
 

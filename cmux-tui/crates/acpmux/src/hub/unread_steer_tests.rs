@@ -217,3 +217,34 @@ async fn a_text_interrupt_honors_stop_while_ending_and_after_the_result() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_person_stop_while_rebuilding_an_unread_correction_wins() {
+    for epoch in [Some(0), None] {
+        let (hub, session) = hub_with_a_steer();
+        hub.requeue_unread_steer(&session, "p-1", epoch, |e, id| {
+            let copy = hub.queued_copy_of(&session, e, id).unwrap();
+            // Stop has fenced the turn after the scan, before the queued record.
+            session.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            hub.stop_auto_resume(&session);
+            Some(copy)
+        });
+        assert_eq!(queued(&hub, &session), 0, "refusal with epoch {epoch:?}");
+        assert!(hub.events(&session.id, 0, 1_000_000).unwrap().iter().any(|e| {
+            e.kind == "steer_withdrawn"
+                && e.msg.get("promptId").and_then(Value::as_str) == Some("p-1")
+        }));
+    }
+}
+
+#[tokio::test]
+async fn a_logged_refusal_cannot_repeat_a_live_correction_while_rebuilding() {
+    let (hub, session) = hub_with_a_steer();
+    hub.requeue_unread_steer(&session, "p-1", None, |e, id| {
+        let copy = hub.queued_copy_of(&session, e, id).unwrap();
+        let log = json!({"jsonrpc":"2.0","id":7,"result":{"outcome":"promptRequired"}});
+        hub.steer_answered_unread(&session, Some("p-1"), &log, true);
+        Some(copy)
+    });
+    assert_eq!(queued(&hub, &session), 1);
+}

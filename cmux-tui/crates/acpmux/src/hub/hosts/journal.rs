@@ -417,7 +417,15 @@ fn always(request: Option<&Value>) -> Vec<String> {
 impl OpenWork {
     pub(super) fn restore_interrupt(&self, session: &Session, turn: &str) {
         if self.yielded || self.stopped {
-            super::super::stop_cause::note_interrupt(session, turn, self.stopped);
+            use super::super::stop_cause::{StopCause, note_interrupt};
+            let cause = if self.stop_requested {
+                StopCause::RestoredStop
+            } else if self.stopped {
+                StopCause::Requested
+            } else {
+                StopCause::TextYield
+            };
+            note_interrupt(session, turn, cause);
         }
     }
 }
@@ -603,6 +611,7 @@ impl WorkFold {
                 work.doing_sources.clear();
                 work.yielded = false;
                 work.stopped = false;
+                work.stop_requested = false;
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
@@ -660,6 +669,7 @@ impl WorkFold {
                 work.doing_sources.clear();
                 work.yielded = false;
                 work.stopped = false;
+                work.stop_requested = false;
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
@@ -751,9 +761,10 @@ impl WorkFold {
                 }
             }
             ("mux", "stopping" | "turn_stop_requested") => {
-                work.stopped |= work.turn.as_ref().is_some_and(|t| {
+                work.stop_requested |= work.turn.as_ref().is_some_and(|t| {
                     e.msg.get("turnId").and_then(Value::as_str) == Some(t.1.as_str())
                 });
+                work.stopped |= work.stop_requested;
             }
             ("out", kind) if current && work.turn.is_some() && method::is_session_cancel(kind) => {
                 work.yielded = e.host_seq.is_some()

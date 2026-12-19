@@ -522,3 +522,78 @@ async fn a_text_interrupt_protects_an_open_mcp_card_even_at_its_latest_revision(
     client.call("_acpmux/kill", json!({"sessionId":session})).await;
     assert_eq!(reply["error"]["code"], -32030, "interrupted during approval: {reply}");
 }
+
+#[tokio::test]
+async fn a_text_interrupt_settles_a_live_disconnect_without_automatic_retry() {
+    check_end_after_interrupt("it-net", "net-fail-on-cancel", false, false).await;
+}
+
+#[tokio::test]
+async fn a_text_interrupt_settles_a_live_end_turn_after_cancel() {
+    check_end_after_interrupt("it-end", "cancel-ends-turn", false, false).await;
+}
+
+#[tokio::test]
+async fn a_text_interrupt_settles_a_disconnect_after_adoption() {
+    check_end_after_interrupt("it-net-muted", "", true, false).await;
+}
+
+#[tokio::test]
+async fn an_adopted_person_stop_prevents_retry_after_a_disconnect() {
+    check_end_after_interrupt("it-net-stop", "", true, true).await;
+}
+
+async fn check_end_after_interrupt(tag: &str, text: &str, adopt: bool, stop: bool) {
+    let mut daemon = Daemon::new(tag, "approve-all");
+    daemon.sigterm();
+    std::fs::write(daemon.home.join("config.json"),json!({"harnesses":{"fake":{"argv":["python3",FAKE]}},"defaultHarness":"fake","permissionPolicy":"approve-all","autoResumeDelaysMs":[10000]}).to_string()).unwrap();
+    daemon.start();
+    let session = new_session(&daemon).await;
+    let gate = daemon.home.join("release-disconnect");
+    let text = if adopt {
+        make_fifo(&gate);
+        format!("hold-yield: {}", gate.display())
+    } else {
+        text.to_owned()
+    };
+    let mut speaker = daemon.rpc().await;
+    speaker.send("session/prompt",json!({"sessionId":session,"prompt":[{"type":"text","text":text}],"_meta":{"acpmux":{"promptId":"ch-interrupt"}}})).await;
+    daemon.wait_event(&session, "streaming text", |e| chunk(e, "running"));
+    let mut client = daemon.rpc().await;
+    if stop {
+        client.call("session/cancel", json!({"sessionId":session})).await;
+    } else {
+        let start = std::time::Instant::now();
+        loop {
+            let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
+            let reply=client.reply("session/cancel",json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":info["lastSeq"]}}})).await;
+            if reply["result"]["accepted"] == true {
+                break;
+            }
+            assert_eq!(reply["error"]["code"], -32030, "{reply}");
+            assert!(start.elapsed() < Duration::from_secs(5), "{reply}");
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    }
+    if adopt {
+        daemon.wait_event(&session, "agent received cancel", |e| chunk(e, "received-yield"));
+        daemon.sigterm();
+        drop(client);
+        drop(speaker);
+        daemon.start();
+        daemon.wait_event(&session, "adopted", |e| e["kind"] == "host_adopted");
+        until_turn_restored(&daemon, &session).await;
+        std::fs::write(gate, b"disconnect").unwrap();
+    }
+    let result = daemon.wait_event(&session, "ended", |e| e["kind"] == "turn_result");
+    let mut reader = daemon.rpc().await;
+    let _ = reader.call("_acpmux/info", json!({"sessionId":session})).await;
+    let history = daemon.events(&session);
+    assert!(
+        !history.iter().any(|e| e["kind"] == "auto_resume_scheduled"),
+        "scheduled the old turn after Stop: {result}"
+    );
+    assert_eq!(result["msg"]["status"], "cancelled", "{result}");
+    assert_eq!(result["msg"]["textYield"] == true, !stop, "{result}");
+    assert_eq!(history.iter().filter(|e| e["kind"] == "turn_result").count(), 1);
+}

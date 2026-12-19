@@ -864,8 +864,13 @@ impl Hub {
             }
             turn
         };
-        let stopped = matches!(pending.as_ref(), Some(Mark::Stopped(t)) if t == turn_id);
         let took = turn.as_ref().is_some_and(|t| t.turn_id == turn_id);
+        // After taking this prompt no more tap markers can target it.
+        // Do not transfer a text yield to a carried successor.
+        if took && session.turn().is_none() && super::stop_cause::settles(session, turn_id) {
+            pending.replace(Mark::Stopped(turn_id.to_owned()));
+        }
+        let stopped = matches!(pending.as_ref(), Some(Mark::Stopped(t)) if t == turn_id);
         let carried_to = session
             .turn
             .lock()

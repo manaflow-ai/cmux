@@ -2510,8 +2510,11 @@ def handle_prompt(rid, params):
                 cancelled.discard(sid)
                 update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "received-yield"}})
                 with open(text[len("hold-yield:"):].strip()) as gate:
-                    gate.read()
-                send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
+                    action = gate.read()
+                if action == "disconnect":
+                    send({"jsonrpc":"2.0","id":rid,"error":{"code":-32603,"message":"stream disconnected before completion: error sending request for url (https://relay.invalid/responses)"}})
+                else:
+                    send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
                 return
             time.sleep(0.05)
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
