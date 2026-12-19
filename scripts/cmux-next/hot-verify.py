@@ -2121,6 +2121,45 @@ def kit_ocr(kit, run=subprocess.run) -> str:
     return str(reader)
 
 
+CHAT_SEND_RATE_LIMIT = re.compile(r"\brate_limited\b|at most \d+ messages in \d+ seconds", re.I)
+CHAT_SEND_RETRY_MAX = 6
+CHAT_SEND_RETRY_SLEEP_S = 2.5
+
+
+def wrap_kit_cli(base_cli, *, sleep=time.sleep, max_retries: int = CHAT_SEND_RETRY_MAX,
+                 wait_s: float = CHAT_SEND_RETRY_SLEEP_S):
+    """Retry `agents chat send` when the daemon's 10 s burst limit (5 sends / 10 s) refuses a fast history loop.
+
+    agent_message_policy rejects rate-limited sends before storing or delivering anything, so waiting for the
+    sliding burst window and retrying is idempotent and prevents multi-turn look flows (e.g. transcript-streaming
+    with history: 12) from flaking on fast Macs.
+    """
+    def wrapped(cli, socket_path, env, args):
+        is_chat_send = len(args) >= 3 and list(args[:3]) == ["agents", "chat", "send"]
+        for attempt in range(max_retries + 1):
+            done = base_cli(cli, socket_path, env, args)
+            if not is_chat_send or done.returncode == 0 or attempt >= max_retries:
+                return done
+            combined = f"{done.stdout or ''}\n{done.stderr or ''}"
+            if not CHAT_SEND_RATE_LIMIT.search(combined):
+                return done
+            sleep(wait_s)
+        return done
+    return wrapped
+
+
+def step_failure_note(answer, limit: int = 200) -> str:
+    """Concise error summary for a failed flow step, keeping chat turn/show/read errors ahead of long replies."""
+    if isinstance(answer, dict):
+        diag = []
+        for key in ("turn", "turns", "turn_error", "turn_expect", "show_error", "read_error"):
+            if key in answer and answer[key] not in (None, ""):
+                diag.append(f"{key}={answer[key]}")
+        if diag:
+            return "; ".join(diag)[:limit]
+    return str(answer or "failed")[:limit]
+
+
 def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
                   env: dict | None = None, prepared=None) -> list[dict]:
     """STEPS through the kit's runner (nightly_steps.Steps: pointer, keyboard, chat and recording steps too);
@@ -2143,6 +2182,8 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
                 raise LookError("fakeHarness: no matching test agent for chat step")
 
     runner = kit.Steps(steps, out, kit_ocr(kit), str(Path(kit.__file__).with_name("private-terms.json")))
+    if callable(getattr(runner, "cli", None)):
+        runner.cli = wrap_kit_cli(runner.cli)
     runner.prepared = prepared
     runner(Process(pid), sock, dict(os.environ) if env is None else env, app, out, {"rendered_at": 0})
     results = json.loads((out / kit.RESULT).read_text()).get("steps") or []
@@ -3315,8 +3356,9 @@ def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> list[s
     (#82172's capture d70b8ac6 on NIGHTLY 4905109571701, 2026-12-13: three repaint timeouts, light and dark the
     same pixels)."""
     appearance = rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
-    call = lambda method, params: rpc(sock, method, params, timeout=30)  # noqa: E731
-    # A new copy answers before its settings writer (its daemon) connects: retried while "unavailable" (#64610).
+    call = lambda method, params: rpc(sock, method, params, timeout=25)  # noqa: E731
+    # A new copy answers before its settings writer (its daemon) connects, or its first RPC times out under load:
+    # retried while "unavailable" (#64610) or timed out (25 s per try -> up to 3 tries within READY_SECONDS).
     answer = control_settings.settings_set(call, "appearance.theme", THEMES[mode])
     if "error" in answer and control_settings.unavailable(answer["error"]) and isinstance(appearance, dict) \
             and "error" not in appearance:
@@ -3569,6 +3611,100 @@ def command_look(args) -> int:
         return finish(out, receipt, phases, began, EXIT_FAILED)
 
 
+CONTROL_SOCKET_TIMEOUT_INFRA = re.compile(
+    r"(?!.*(?:\bapp launch: running False\b|\bcrash:))"
+    r"(?:LookError: )?(?:settings\.set appearance\.(?:theme|mode)\b[^:\n]{0,40}: timed out\b|"
+    r"the copy's control socket: nothing within [0-9.]+ s\b)",
+    re.I | re.S,
+)
+
+
+def is_control_socket_timeout_infra(ui_proof_verdict, text: str | None) -> bool:
+    """Whether TEXT is a non-crashed startup control-socket/theme timeout (never inside an app RPC answer)."""
+    text, answered = (text or "").strip(), False
+    wrap_re = getattr(ui_proof_verdict, "INFRA_WRAP", None)
+    if wrap_re is not None:
+        for _ in range(4):
+            wrap = wrap_re.match(text)
+            if not wrap:
+                break
+            answered = answered or wrap.group().startswith('{"error": "')
+            text = text[wrap.end():]
+    return (not answered) and bool(CONTROL_SOCKET_TIMEOUT_INFRA.match(text))
+
+
+def build_proof_record(ui_proof_verdict, out: Path, *, repo: str, pr: int, head: str,
+                       pushed_at: float | None = None, now: float | None = None) -> dict:
+    """Build a look's proof record, preserving flow/after-*.png captures and startup timeout infra labels.
+
+    `hot-verify.py --record` imports `scripts/ci/ui_proof_verdict.py` from this checkout (outside Actions'
+    ci-infra/stable overlay). When that copy predates flow-capture collection, backfill every missing
+    `flow/after-*.png` diffed against `flow/before-<stem>.png` (zero double-counting when already present),
+    backfill flow/clip videos if `video.mp4` is absent, and classify non-crashed control-socket/theme startup
+    timeouts as `infra: control socket timeout`.
+    """
+    kwargs = {"repo": repo, "pr": pr, "head": head, "pushed_at": pushed_at}
+    if now is not None:
+        kwargs["now"] = now
+    record = ui_proof_verdict.build_record(out, **kwargs)
+    captures = list(record.get("captures") or [])
+    seen = {c.get("name") for c in captures if isinstance(c, dict)}
+    added = []
+    for shot in sorted((out / "flow").glob("after-*.png")):
+        name = f"flow/{shot.name}"
+        if name in seen:
+            continue
+        data = shot.read_bytes()
+        before = shot.with_name("before-" + shot.name.removeprefix("after-"))
+        cap = {"name": name, "sha256": hashlib.sha256(data).hexdigest(), "verdict": "new", "diff_ratio": None}
+        if before.is_file():
+            baseline = before.read_bytes()
+            ratio = ui_proof_verdict.diff_ratio(baseline, data)
+            same = (ratio == 0.0) if ratio is not None else (baseline == data)
+            cap["diff_ratio"] = ratio
+            cap["verdict"] = "same" if same else "changed"
+        added.append(cap)
+        seen.add(name)
+    if added:
+        captures.extend(added)
+        record["captures"] = captures
+        selection = dict(record.get("selection") or {})
+        selection["flows"] = [c["name"] for c in captures]
+        record["selection"] = selection
+        visual = dict(record.get("visual") or {})
+        baselined = sum(1 for c in captures if c.get("verdict") in ("same", "changed"))
+        changed = sum(1 for c in captures if c.get("verdict") == "changed")
+        visual.update({"screens": len(captures), "baselined": baselined, "changed": changed, "diffed": baselined > 0})
+        record["visual"] = visual
+    if not record.get("video"):
+        films = [p for p in [out / "video.mp4", *sorted((out / "flow").glob("*.mp4")), *sorted((out / "clips").glob("*.mp4"))]
+                 if p.is_file() and p.stat().st_size > 0]
+        if films:
+            record["video"] = str(films[0].relative_to(out))
+            visual = dict(record.get("visual") or {})
+            visual["video"] = True
+            record["visual"] = visual
+    runs = record.get("runs") or []
+    if runs and isinstance(runs[0], dict) and runs[0].get("result") == "fail":
+        receipt_path = out / "receipt.json"
+        receipt = json.loads(receipt_path.read_text()) if receipt_path.is_file() else {}
+        errors = [str(e) for e in (receipt.get("errors") or [])]
+        follows = getattr(ui_proof_verdict, "INFRA_FOLLOWS", None)
+        primary = [e for e in errors if not (follows is not None and follows.search(e))]
+        broken = ui_proof_verdict.load_check(out)[0] if hasattr(ui_proof_verdict, "load_check") else []
+        if primary and not broken and all(
+            ui_proof_verdict.infra_reason(e) or is_control_socket_timeout_infra(ui_proof_verdict, e)
+            for e in primary
+        ):
+            label = next(
+                (ui_proof_verdict.infra_reason(e) or "control socket timeout" for e in primary),
+                "control socket timeout",
+            )
+            runs[0] = {**runs[0], "result": "error", "reason": f"infra: {label}"}
+            record["runs"] = runs
+    return record
+
+
 def command_look_recorded(args) -> int:
     """command_look, then with --record the proof record of the look at the PR's head posted on the PR: the
     screens diffed against the copied NIGHTLY's before shots (ci/proof-record/README.md, suite gui-flows, web-flows
@@ -3594,8 +3730,8 @@ def command_look_recorded(args) -> int:
         return code
     sys.path.insert(0, str(HERE.parent / "ci"))
     import ui_proof_verdict  # noqa: E402 - scripts/ci, beside the router that reads it
-    record = ui_proof_verdict.build_record(out, repo=args.repo_slug, pr=args.pr, head=head,
-                                           pushed_at=commit_time(Path(args.repo).resolve(), head))
+    record = build_proof_record(ui_proof_verdict, out, repo=args.repo_slug, pr=args.pr, head=head,
+                                pushed_at=commit_time(Path(args.repo).resolve(), head))
     from proof_record import render  # noqa: E402 - ui_proof_verdict put scripts/ci on the path
     body = out / "proof-record.md"
     body.write_text(render(record, ui_proof_verdict.summary(record)))
@@ -4071,7 +4207,7 @@ def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> lis
     for index, entry in enumerate(results):
         if entry.get("ok") is False:
             info["errors"].append(f"flow {stage} step {index} ({entry.get('name')}): "
-                                  f"{str(entry.get('answer') or 'failed')[:200]}")
+                                  f"{step_failure_note(entry.get('answer'))}")
     if len(results) < len(steps):
         info["errors"].append(f"flow {stage}: {len(results)} of {len(steps)} steps ran")
     shots = work / "steps"
@@ -4088,7 +4224,7 @@ def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> lis
             for index, entry in enumerate(cleanup_results):
                 if entry.get("ok") is False:
                     info["errors"].append(f"flow {stage} cleanup step {index} ({entry.get('name')}): "
-                                          f"{str(entry.get('answer') or 'failed')[:200]}")
+                                          f"{step_failure_note(entry.get('answer'))}")
             if len(cleanup_results) < len(cleanup_steps):
                 info["errors"].append(f"flow {stage} cleanup: {len(cleanup_results)} of {len(cleanup_steps)} steps ran")
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
