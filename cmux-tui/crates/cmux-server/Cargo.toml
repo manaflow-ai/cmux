@@ -19,7 +19,7 @@ cmux-egress = { workspace = true, features = ["blocking"] }
 cmux-json.workspace = true
 base64.workspace = true
 cmux-build-space.workspace = true
-cmux-cloud-environment.workspace = true
+cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false }
 cmux-server-core = { path = "../cmux-server-core" }
 cmux-signed-envelope.workspace = true
 # Shared elapsed authority budgets; cmux-link has no server dependency.

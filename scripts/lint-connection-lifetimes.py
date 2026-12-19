@@ -514,31 +514,42 @@ def swift_r6(path: str, masked: str, lines: List[str], starts: List[int], raw: s
 # Scope and driver.
 
 
+_TEST_PARTS = frozenset(("tests", "Tests", "test", "__tests__", "benches", "examples", "fixtures", "vendor", "testdata"))
+_TEST_EXACT_NAMES = frozenset(("tests.rs", "test.rs", "build.rs"))
+_TEST_NAME_RE = re.compile(r"\.(?:test|spec|stories|bench)\.[cm]?[jt]sx?$")
+
+
 def is_test_path(path: str) -> bool:
-    name = Path(path).name
     parts = path.split("/")
-    if any(part in ("tests", "Tests", "test", "__tests__", "benches", "examples", "fixtures", "vendor", "testdata") for part in parts):
+    name = parts[-1]
+    if any(part in _TEST_PARTS for part in parts):
         return True
     return (
-        name in ("tests.rs", "test.rs", "build.rs")
+        name in _TEST_EXACT_NAMES
         or name.endswith(("_tests.rs", "_test.rs", "Tests.swift", ".d.ts"))
         or name.startswith("test_")
-        or re.search(r"\.(?:test|spec|stories|bench)\.[cm]?[jt]sx?$", name) is not None
+        or _TEST_NAME_RE.search(name) is not None
         or "test_support" in name
         or "testing" in name
     )
 
 
 def language(path: str) -> Optional[str]:
-    if is_test_path(path):
-        return None
-    if path.startswith(RUST_ROOT) and path.endswith(".rs"):
+    if path.startswith(SWIFT_ROOT):
+        if not path.endswith(".swift"):
+            return None
+        return None if is_test_path(path) else "swift"
+    if path.startswith(TS_ROOT):
+        if not path.endswith(TS_SUFFIXES):
+            return None
+        return None if is_test_path(path) else "ts"
+    if path.startswith(RUST_ROOT):
+        if not path.endswith(".rs"):
+            return None
         crate = path[len(RUST_ROOT) :].split("/", 1)[0]
-        return None if crate in SKIPPED_CRATES else "rust"
-    if path.startswith(TS_ROOT) and path.endswith(TS_SUFFIXES):
-        return "ts"
-    if path.startswith(SWIFT_ROOT) and path.endswith(".swift"):
-        return "swift"
+        if crate in SKIPPED_CRATES:
+            return None
+        return None if is_test_path(path) else "rust"
     return None
 
 
@@ -617,10 +628,21 @@ def _scan_one_file(item: Tuple[str, str, str]) -> List[Hit]:
 def scan_repo(root: Path, paths: Optional[Sequence[str]] = None) -> List[Hit]:
     root_str = str(root)
     work: List[Tuple[str, str, str]] = []
-    for path in paths if paths is not None else tracked_files(root):
-        lang = language(path)
-        if lang is not None:
-            work.append((root_str, path, lang))
+    if paths is not None:
+        for path in paths:
+            lang = language(path)
+            if lang is not None:
+                work.append((root_str, path, lang))
+    else:
+        listed = subprocess.run(
+            ["git", "-C", root_str, "ls-files", "-z", "--", RUST_ROOT, TS_ROOT, SWIFT_ROOT],
+            check=True,
+            capture_output=True,
+        ).stdout.decode("utf-8", "replace")
+        for path in sorted(p for p in listed.split("\0") if p):
+            lang = language(path)
+            if lang is not None:
+                work.append((root_str, path, lang))
     if (
         len(work) >= 256
         and sys.modules.get(__name__) is not None

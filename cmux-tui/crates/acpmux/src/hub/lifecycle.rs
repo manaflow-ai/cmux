@@ -391,7 +391,7 @@ impl Hub {
         let mut missed = None;
         let pooled = if shaped {
             self.pool_claim(
-                &meta,
+                &mut meta,
                 &profile,
                 &defaults.env,
                 credential.as_ref(),
