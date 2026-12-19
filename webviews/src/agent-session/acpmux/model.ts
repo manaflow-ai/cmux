@@ -3547,6 +3547,68 @@ function closedBlocksHeight(entry: PreparedRow, width: number): { height: number
   return entry.closedHeight;
 }
 
+/// Whether a UTF-16 code unit (or surrogate pair lead) occupies ~2 ASCII cells (CJK / fullwidth).
+/// High surrogates count as 2 and low surrogates as 0 as a fast approximation (ZWJ sequences overcount).
+function isWideCodeUnit(code: number): boolean {
+  return (
+    (code >= 0x1100 && code <= 0x115f) || // Hangul Jamo
+    (code >= 0x2e80 && code <= 0x303e) || // CJK Radicals, Kangxi, CJK Symbols & Punctuation (incl. U+3000)
+    (code >= 0x3041 && code <= 0x33ff) || // Hiragana, Katakana, Bopomofo, CJK Compatibility
+    (code >= 0x3400 && code <= 0x4dbf) || // CJK Unified Ideographs Extension A
+    (code >= 0x4e00 && code <= 0x9fff) || // CJK Unified Ideographs
+    (code >= 0xa000 && code <= 0xa4cf) || // Yi
+    (code >= 0xac00 && code <= 0xd7af) || // Hangul Syllables
+    (code >= 0xf900 && code <= 0xfaff) || // CJK Compatibility Ideographs
+    (code >= 0xfe10 && code <= 0xfe6f) || // Vertical & CJK Compatibility Forms
+    (code >= 0xff01 && code <= 0xff60) || // Fullwidth ASCII variants
+    (code >= 0xffe0 && code <= 0xffe6) || // Fullwidth symbol variants
+    (code >= 0xd800 && code <= 0xdbff) // High surrogate pair lead; trail counts 0
+  );
+}
+
+const isAsciiSpace = (code: number) => code === 32 || (code >= 9 && code <= 13);
+
+function displayUnits(text: string, from = 0, to = text.length): number {
+  let units = 0;
+  for (let i = from; i < to; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xdc00 && code <= 0xdfff) continue;
+    units += isWideCodeUnit(code) ? 2 : 1;
+  }
+  return units;
+}
+
+/// Leading ASCII whitespace plus the first breakable unit (a single wide character, or a run of non-space non-wide code units).
+/// Fullwidth space (U+3000) is handled by `isWideCodeUnit` so its width matches `displayUnits`.
+function firstTokenUnits(text: string): number {
+  let i = 0;
+  let units = 0;
+  while (i < text.length) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      i += 1;
+      continue;
+    }
+    if (!isAsciiSpace(code)) break;
+    units += 1;
+    i += 1;
+  }
+  if (i < text.length && isWideCodeUnit(text.charCodeAt(i))) {
+    return units + 2;
+  }
+  while (i < text.length) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      i += 1;
+      continue;
+    }
+    if (isAsciiSpace(code) || isWideCodeUnit(code)) break;
+    units += 1;
+    i += 1;
+  }
+  return units;
+}
+
 function textHeight(
   text: string,
   width: number,
@@ -3573,7 +3635,7 @@ function textHeight(
   let start = 0;
   for (let i = 0; i <= text.length; i += 1) {
     if (i === text.length || text.charCodeAt(i) === 10) {
-      const len = i - start;
+      const len = displayUnits(text, start, i);
       lines += Math.max(1, Math.ceil(len / perLine));
       start = i + 1;
     }
@@ -4061,9 +4123,9 @@ function flowRun(
   used.add(key);
   if (!prepared.has(key)) prepared.set(key, { text });
   const charWidth = FALLBACK_CHAR_WIDTH * (metrics().lineHeight / 21);
-  const word = text.match(/^\s*\S*/)![0].length * charWidth;
+  const word = firstTokenUnits(text) * charWidth;
   const wraps = x > 0 && x + word > width;
-  const total = (wraps ? 0 : x) + text.length * charWidth;
+  const total = (wraps ? 0 : x) + displayUnits(text) * charWidth;
   const breaks = Math.max(0, Math.ceil(total / Math.max(1, width)) - 1);
   return { wraps, breaks, end: total - breaks * Math.max(1, width) };
 }
@@ -4074,7 +4136,7 @@ function lineWidth(text: string, prepared: PreparedRow["prepared"], used: Set<st
   const key = `lines\n${font}\n${text}`;
   used.add(key);
   if (!prepared.has(key)) prepared.set(key, { text });
-  return text.length * FALLBACK_CHAR_WIDTH * (metrics().lineHeight / 21);
+  return displayUnits(text) * FALLBACK_CHAR_WIDTH * (metrics().lineHeight / 21);
 }
 
 /// A prompt drawn in parts' order (InlinePromptContent.tsx), laid out as its CSS flows (`.cv-user__inline-content`, `pre-wrap`): one body of lines with attachments as inline blocks, each line as tall as its tallest; Markdown parts and another agent's "Pasted from" paste are blocks. A huge part is only its head; a text file is its chip alone. `parts` are bubbleParts.ts `bubbleParts`.
