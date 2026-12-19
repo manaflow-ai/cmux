@@ -238,23 +238,28 @@ public nonisolated struct RemoteLayerHelperStore: Sendable {
     /// Canonical SHA-256 for a helper bundle. Each sorted regular file contributes its relative path, a NUL, and bytes.
     public static func sha256(of package: URL) throws -> String {
         guard package.pathExtension == "app", isDirectory(package) else { throw Failure.invalidPackage }
+        let packageURL = package.standardizedFileURL
+        let packagePath = packageURL.path
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey]
-        guard let enumerator = FileManager.checked.enumerator(at: package, includingPropertiesForKeys: keys) else {
+        guard let enumerator = FileManager.checked.enumerator(at: packageURL, includingPropertiesForKeys: keys) else {
             throw Failure.invalidPackage
         }
-        var files: [URL] = []
+        var files: [(relativePath: String, url: URL)] = []
         for case let url as URL in enumerator {
             let values = try url.blockingResourceValues(forKeys: Set(keys))
             if values.isSymbolicLink == true { throw Failure.invalidPackage }
-            if values.isRegularFile == true { files.append(url) }
+            if values.isRegularFile == true {
+                let filePath = url.standardizedFileURL.path
+                guard filePath.hasPrefix(packagePath + "/") else { throw Failure.invalidPackage }
+                files.append((String(filePath.dropFirst(packagePath.count + 1)), url))
+            }
         }
-        files.sort { $0.path < $1.path }
+        files.sort { $0.relativePath < $1.relativePath }
         var hasher = SHA256()
         for file in files {
-            let relative = String(file.path.dropFirst(package.path.count + 1))
-            hasher.update(data: Data(relative.utf8))
+            hasher.update(data: Data(file.relativePath.utf8))
             hasher.update(data: Data([0]))
-            hasher.update(data: try Data(blockingContentsOf: file, options: .mappedIfSafe))
+            hasher.update(data: try Data(blockingContentsOf: file.url, options: .mappedIfSafe))
             hasher.update(data: Data([0]))
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
