@@ -12,7 +12,7 @@
 //! `PIECE_BYTES`.
 
 mod citations;
-use citations::{Repairs, bullet, citation_repairs, partial, rule_source, rules};
+use citations::{Repairs, bullet, citation_repairs, rule_source, rules};
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, params};
@@ -438,8 +438,7 @@ fn apply_part(
                     let (kept, dropped) = cited_rules(&labeled, &old, person_ids);
                     // An accepted quote can fill the last gap in a proposal.
                     // It does not change the verifier's replacement decisions.
-                    let partial = repairs.reconciled
-                        || partial(body, &repairs.labels, !dropped.is_empty(), &old);
+                    let partial = repairs.partial(!dropped.is_empty());
                     // Diagnostics survive the review in SQLite and can be
                     // printed by the CLI. Never retain rejected content.
                     for _ in dropped {
@@ -449,6 +448,7 @@ fn apply_part(
                     // A rejected rewrite may leave only a heading.
                     // Do not erase the rules that previous reviews kept.
                     if partial
+                        && repairs.revoked.is_empty()
                         && !kept
                             .lines()
                             .map(str::trim)
@@ -463,9 +463,10 @@ fn apply_part(
                             .trim_end()
                             .lines()
                             .filter(|line| {
-                                !repairs.replacements.iter().any(|(from, to)| {
-                                    from == line.trim() && rules(&kept).any(|l| l == to)
-                                })
+                                !repairs.revoked.contains(line.trim())
+                                    && !repairs.replacements.iter().any(|(from, to)| {
+                                        from == line.trim() && rules(&kept).any(|l| l == to)
+                                    })
                             })
                             .collect::<Vec<_>>()
                             .join("\n");

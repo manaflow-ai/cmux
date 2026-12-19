@@ -569,6 +569,18 @@ fn verify_mixed_rules(forgotten: bool) {
                 return Err("no verifier available".into());
             }
             let day = &self.0;
+            if prompt.starts_with('[') {
+                assert!(!self.1);
+                assert!(prompt.contains("Use short dates."));
+                let superseded = json!([{
+                    "prior":"- \"Always CC Leo.\" (msg 1, 2026-12-16)",
+                    "by":format!("- \"Never CC Leo.\" (msg 3, {day})")
+                }]);
+                return Ok((
+                    json!({"confirmed":[],"superseded":superseded}).to_string(),
+                    None,
+                ));
+            }
             let n = if self.1 { 5 } else { 4 };
             let body = format!(
                 "# Standing rules\n- \"Never CC Leo.\" (msg 3, {day})\n- \"Use UTC.\" ({n}, {day})"
@@ -583,7 +595,7 @@ fn verify_mixed_rules(forgotten: bool) {
         .write(
             path,
             "preferences",
-            "# Standing rules\n- \"Always CC Leo.\" (msg 1, 2026-12-16)",
+            "# Standing rules\n- \"Always CC Leo.\" (msg 1, 2026-12-16)\n- \"Use short dates.\" (msg 2, 2026-12-16)",
             Trust::Person,
             "earlier",
         )
@@ -614,7 +626,8 @@ fn verify_mixed_rules(forgotten: bool) {
         assert!(
             !body.contains("Always CC Leo.")
                 && body.contains("Never CC Leo.")
-                && body.contains("Use UTC."),
+                && body.contains("Use UTC.")
+                && body.contains("Use short dates."),
             "{body}"
         );
     }
@@ -674,6 +687,17 @@ fn a_copied_rule_and_a_whole_message_repair_keep_unmentioned_preferences() {
     reconcile("copied_full");
 }
 
+#[test]
+fn a_partial_rewrite_can_revoke_a_rule_only_with_the_owners_exact_message() {
+    reconcile("revoked");
+    reconcile("forged");
+}
+
+#[test]
+fn a_grouped_message_can_remove_a_prior_rule_and_confirm_a_new_one() {
+    reconcile("revoked_group");
+}
+
 fn reconcile(case: &str) {
     use optchat_chief::dream::{self, DreamModel};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -696,6 +720,20 @@ fn reconcile(case: &str) {
                     "superseded":[{"prior":"- \"Always CC Leo.\" (msg 1, 2026-12-16)","by":replacement},
                         {"prior":"- \"Use short dates.\" (msg 2, 2026-12-16)", "by":"invented text"}]});
                 let raw = match self.2 {
+                    "revoked_group" => {
+                        let evidence="Revoke my short dates rule. Use UTC.";
+                        assert_eq!(prompt.matches(evidence).count(),1);
+                        json!({"confirmed":[format!("- \"Use UTC.\" (msg 4, {day})")],"superseded":[],"revoked":[
+                            {"prior":"- \"Use short dates.\" (msg 2, 2026-12-16)","msg":4,"evidence":evidence}
+                        ]}).to_string()
+                    }
+                    "revoked" | "forged" => {
+                        assert!(prompt.contains("Revoke my short dates rule."));
+                        let evidence=if self.2=="revoked" {"Revoke my short dates rule."} else {"I prefer long dates."};
+                        json!({"confirmed":[],"superseded":[],"revoked":[
+                            {"prior":"- \"Use short dates.\" (msg 2, 2026-12-16)","msg":3,"evidence":evidence}
+                        ]}).to_string()
+                    }
                     "no_replacements" | "copied_full" =>json!({"confirmed":[format!("- \"Use UTC.\" (msg 4, {day})")],"superseded":[]}).to_string(),
                     "truncated" => "{\"confirmed\":[".to_string(),
                     "missing" => "{}".to_string(),
@@ -718,7 +756,7 @@ fn reconcile(case: &str) {
                 "confirmed" => {
                     format!("# Standing rules\n{replacement}\n- \"Use UTC.\" (4, {day})")
                 }
-                "no_replacements" | "copied_full" => {
+                "no_replacements" | "copied_full" | "revoked" | "revoked_group" | "forged" => {
                     format!("- \"Always CC Leo.\" (msg 1, 2026-12-16)\n- \"Use UTC.\" (4, {day})")
                 }
                 "mixed" => {
@@ -735,13 +773,39 @@ fn reconcile(case: &str) {
     let path = "notes/standing-rules.md";
     if matches!(
         case,
-        "mixed" | "numeric" | "forget" | "confirmed" | "no_replacements" | "copied_full"
+        "mixed"
+            | "numeric"
+            | "forget"
+            | "confirmed"
+            | "no_replacements"
+            | "copied_full"
+            | "revoked"
+            | "revoked_group"
+            | "forged"
     ) {
         files.write(path,"preferences","# Standing rules\n- \"Always CC Leo.\" (msg 1, 2026-12-16)\n- \"Use short dates.\" (msg 2, 2026-12-16)",Trust::Person,"earlier").unwrap();
     }
     let db = dir.path().join("memory.sqlite3");
     rusqlite::Connection::open(&db).unwrap().execute_batch("CREATE TABLE messages(id INTEGER PRIMARY KEY, kind TEXT, date TEXT, text TEXT, conv_msg TEXT); INSERT INTO messages VALUES (3,'user','2026-12-19T11:00:00-08:00','Never CC Leo.',NULL),(4,'user','2026-12-19T11:00:00-08:00','One preference. Use UTC.',NULL)").unwrap();
-    if case == "copied_full" {
+    if case == "revoked_group" {
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute(
+                "UPDATE messages SET text='Revoke my short dates rule. Use UTC.' WHERE id=4",
+                [],
+            )
+            .unwrap();
+    }
+    if matches!(case, "revoked" | "forged") {
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute(
+                "UPDATE messages SET text='Revoke my short dates rule.' WHERE id=3",
+                [],
+            )
+            .unwrap();
+    }
+    if matches!(case, "copied_full" | "revoked" | "forged") {
         rusqlite::Connection::open(&db)
             .unwrap()
             .execute("UPDATE messages SET text='Use UTC.' WHERE id=4", [])
@@ -772,6 +836,18 @@ fn reconcile(case: &str) {
     match case {
         "forget" => assert!(rules.is_none()),
         "fenced" => assert!(rules.unwrap().body.contains("Use UTC.")),
+        "revoked" | "revoked_group" | "forged" => {
+            let body = rules.unwrap().body;
+            assert_eq!(
+                body.contains("Use short dates."),
+                case == "forged",
+                "{body}"
+            );
+            assert!(
+                body.contains("Always CC Leo.") && body.contains("Use UTC."),
+                "{body}"
+            );
+        }
         "confirmed" | "no_replacements" | "copied_full" => {
             let body = rules.unwrap().body;
             assert!(
