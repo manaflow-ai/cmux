@@ -1980,8 +1980,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             ended: { translation, velocity in contentPageEnded(translation: translation, velocity: velocity) },
             cancelled: { contentPageCancelled() },
             holdAllows: { point, touch in barHoldAllows(point, touch) },
-            attached: { [paging] in paging.anchor = $0 },
-            held: { phase, dx in barHeld(phase, dx) })
+            held: { phase, dx in barHeld(phase, dx) },
+            attached: { [paging] in paging.anchor = $0 })
     }
 
     /// The tabs a page swipe moves through: the strip's (every pane's, in its order) without the
