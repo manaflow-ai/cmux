@@ -54,8 +54,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -473,30 +475,134 @@ def manifest_targets(text: str, _code: str | None = None,
     return targets
 
 
+_RAW_IMPORT_MOD_B = re.compile(rb"\bimport[\t\x0b\x0c\r ]+([A-Za-z0-9_]+)")
+_SCAN_INTERESTING_B: dict[str, tuple[frozenset[bytes], frozenset[str]]] = {}
+
+
+def _swift_files_in(folder: Path) -> list[str]:
+    if not folder.is_dir():
+        return []
+    out: list[str] = []
+    for dirpath, _, filenames in os.walk(folder):
+        for fname in filenames:
+            if fname.endswith(".swift"):
+                out.append(os.path.join(dirpath, fname))
+    out.sort()
+    return out
+
+
+def _scan_import_chunk(items: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    hits: list[tuple[str, str]] = []
+    interesting_map = _SCAN_INTERESTING_B
+    for target_name, path in items:
+        want_b, want_s = interesting_map[target_name]
+        try:
+            with open(path, "rb") as handle:
+                raw_b = handle.read()
+        except OSError:
+            continue
+        if b"import" not in raw_b:
+            continue
+        if b"/*" not in raw_b:
+            if not (set(_RAW_IMPORT_MOD_B.findall(raw_b)) & want_b):
+                continue
+        elif not any(mod in raw_b for mod in want_b):
+            continue
+        raw = raw_b.decode("utf-8", errors="replace")
+        if "\r" in raw:
+            raw = raw.replace("\r\n", "\n").replace("\r", "\n")
+        # Comments and string contents masked: a test's golden source that says `import X` imports nothing.
+        for line in mask_swift_source(raw).split("\n"):
+            match = IMPORT.match(line)
+            if match:
+                mod = match.group(5)
+                if mod in want_s:
+                    hits.append((target_name, mod))
+    return hits
+
+
+def _scan_targets_imports(
+    targets: dict[str, tuple[str, set[str], str | None]],
+    package_root: Path,
+    want_by_target: dict[str, set[str]],
+) -> set[tuple[str, str]]:
+    items: list[tuple[str, str]] = []
+    interesting: dict[str, tuple[frozenset[bytes], frozenset[str]]] = {}
+    for name, (kind, _declared, path) in targets.items():
+        want = want_by_target.get(name)
+        if not want:
+            continue
+        folder = package_root / (path or (("Tests" if kind == "testTarget" else "Sources") + "/" + name))
+        files = _swift_files_in(folder)
+        if not files:
+            continue
+        interesting[name] = (frozenset(m.encode("utf-8") for m in want), frozenset(want))
+        for src in files:
+            items.append((name, src))
+    if not items:
+        return set()
+    global _SCAN_INTERESTING_B
+    _SCAN_INTERESTING_B = interesting
+    workers = min(os.cpu_count() or 1, 16)
+    try:
+        if (len(items) >= 128 and workers >= 2 and sys.platform.startswith("linux")
+                and threading.active_count() == 1
+                and getattr(sys.modules.get(__name__), "_scan_import_chunk", None) is _scan_import_chunk):
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+            chunks = [items[i:i + 64] for i in range(0, len(items), 64)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                return {hit for group in pool.map(_scan_import_chunk, chunks) for hit in group}
+        return set(_scan_import_chunk(items))
+    finally:
+        _SCAN_INTERESTING_B = {}
+
+
 def undeclared_imports(text: str, package_root: Path,
                        _targets: dict[str, tuple[str, set[str], str | None]] | None = None) -> list[str]:
     """`Target: Module` for each local target a target's sources import without declaring it."""
     targets = manifest_targets(text) if _targets is None else _targets
-    found = set()
-    for name, (kind, declared, path) in targets.items():
-        folder = package_root / (path or (("Tests" if kind == "testTarget" else "Sources") + "/" + name))
-        undeclared = [module for module in targets if module != name and module not in declared]
-        for source in sorted(folder.rglob("*.swift")):
-            raw = source.read_text(encoding="utf-8", errors="replace")
-            # The masker only turns characters into spaces, so a masked line can name an undeclared module only
-            # where the raw text already does: a file naming none of them needs no mask (most files; the mask
-            # of every file took the check past the pre-push gate's 120 s limit on a 2-core host).
-            if "import" not in raw or not any(module in raw for module in undeclared):
-                continue
-            # Comments and string contents masked: a test's golden source that says `import X` imports nothing.
-            for line in mask_swift_source(raw).split("\n"):
-                match = IMPORT.match(line)
-                if match and match.group(5) in targets and match.group(5) != name and match.group(5) not in declared:
-                    found.add(f"{name}: {match.group(5)}")
-    return sorted(found)
+    want_by_target = {
+        name: {module for module in targets if module != name and module not in declared}
+        for name, (_kind, declared, _path) in targets.items()
+    }
+    hits = _scan_targets_imports(targets, package_root, want_by_target)
+    return sorted(f"{name}: {module}" for name, module in hits)
 
 
 PRODUCT = re.compile(r'\.product\(\s*name:\s*"([A-Za-z0-9_]+)",\s*package:\s*"([A-Za-z0-9_.-]+)"')
+
+
+def _product_tables(
+    code: str,
+    spans: dict[str, tuple[str, int, int]],
+    targets: dict[str, tuple[str, set[str], str | None]],
+) -> tuple[dict[str, str], dict[str, set[str]]]:
+    packages: dict[str, str] = {}
+    direct: dict[str, set[str]] = {}
+    for name, (_kind, open_at, close_at) in spans.items():
+        span = argument(code, open_at, close_at, "dependencies")
+        pairs = PRODUCT.findall(code[span[0]:span[1]]) if span else []
+        direct[name] = {product for product, _ in pairs}
+        for product, package in pairs:
+            packages.setdefault(product, package)
+    return packages, direct
+
+
+def _linked_closure(
+    name: str,
+    targets: dict[str, tuple[str, set[str], str | None]],
+    direct: dict[str, set[str]],
+) -> set[str]:
+    seen, stack, linked = set(), [name], set()
+    while stack:
+        current = stack.pop()
+        if current in seen or current not in targets:
+            continue
+        seen.add(current)
+        linked |= direct.get(current, set())
+        stack.extend(targets[current][1])
+    return linked
 
 
 def unlinked_products(text: str, package_root: Path, _code: str | None = None,
@@ -511,43 +617,13 @@ def unlinked_products(text: str, package_root: Path, _code: str | None = None,
     code = without_comments(text) if _code is None else _code
     spans = target_spans(code, _code=code) if _spans is None else _spans
     targets = manifest_targets(code, _code=code, _spans=spans) if _targets is None else _targets
-    packages: dict[str, str] = {}
-    direct: dict[str, set[str]] = {}
-    for name, (kind, open_at, close_at) in spans.items():
-        span = argument(code, open_at, close_at, "dependencies")
-        pairs = PRODUCT.findall(code[span[0]:span[1]]) if span else []
-        direct[name] = {product for product, _ in pairs}
-        for product, package in pairs:
-            packages.setdefault(product, package)
-    def closure(name: str) -> set[str]:
-        seen, stack, linked = set(), [name], set()
-        while stack:
-            current = stack.pop()
-            if current in seen or current not in targets:
-                continue
-            seen.add(current)
-            linked |= direct.get(current, set())
-            stack.extend(targets[current][1])
-        return linked
-    found = set()
-    for name, (kind, declared, path) in targets.items():
-        folder = package_root / (path or (("Tests" if kind == "testTarget" else "Sources") + "/" + name))
-        candidates = [product for product in packages if product not in targets]
-        if not folder.is_dir() or not candidates:
-            continue
-        linked = None
-        for source in sorted(folder.rglob("*.swift")):
-            raw = source.read_text(encoding="utf-8", errors="replace")
-            if "import" not in raw or not any(product in raw for product in candidates):
-                continue
-            for line in mask_swift_source(raw).split("\n"):
-                match = IMPORT.match(line)
-                module = match.group(5) if match else None
-                if module in packages and module not in targets:
-                    linked = closure(name) if linked is None else linked
-                    if module not in linked:
-                        found.add((name, module, packages[module]))
-    return sorted(found)
+    packages, direct = _product_tables(code, spans, targets)
+    external = {product for product in packages if product not in targets}
+    if not external:
+        return []
+    want_by_target = {name: external - _linked_closure(name, targets, direct) for name in targets}
+    hits = _scan_targets_imports(targets, package_root, want_by_target)
+    return sorted((name, module, packages[module]) for name, module in hits)
 
 
 def missing_imports(text: str, package_root: Path, found: list[str] | None = None) -> list[tuple[str, str]]:
@@ -561,7 +637,20 @@ def import_problems(text: str, package_root: Path, found: list[str] | None = Non
     code = without_comments(text)
     spans = target_spans(code, _code=code)
     targets = manifest_targets(code, _code=code, _spans=spans)
-    found = undeclared_imports(text, package_root, _targets=targets) if found is None else found
+    packages, direct = _product_tables(code, spans, targets)
+    external = {product for product in packages if product not in targets}
+    if found is None:
+        want_by_target: dict[str, set[str]] = {}
+        for name, (_kind, declared, _path) in targets.items():
+            want = {module for module in targets if module != name and module not in declared}
+            if external:
+                want |= external - _linked_closure(name, targets, direct)
+            want_by_target[name] = want
+        hits = _scan_targets_imports(targets, package_root, want_by_target)
+        found = sorted(f"{name}: {module}" for name, module in hits if module in targets)
+        unlinked = sorted((name, module, packages[module]) for name, module in hits if module in external)
+    else:
+        unlinked = unlinked_products(text, package_root, _code=code, _spans=spans, _targets=targets)
     problems = [f"{target}: imports {module} but does not declare it in its dependencies (an incremental build then "
                 f"keeps objects compiled against its old interface). Fix: add \"{module}\" to the dependencies of {target}, "
                 "or run scripts/cmux-next/check-package-dependency-lists.py --fix-imports"
@@ -571,7 +660,7 @@ def import_problems(text: str, package_root: Path, found: list[str] | None = Non
     problems += [f"{target}: imports {product} but nothing in its dependencies links it (the build fails with "
                  f"\"Undefined symbols\"). Fix: add .product(name: \"{product}\", package: \"{package}\") to the "
                  f"dependencies of {target}"
-                 for target, product, package in unlinked_products(text, package_root, _code=code, _spans=spans, _targets=targets)]
+                 for target, product, package in unlinked]
     return problems
 
 
