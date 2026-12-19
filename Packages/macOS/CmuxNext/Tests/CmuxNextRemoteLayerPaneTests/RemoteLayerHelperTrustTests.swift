@@ -119,4 +119,63 @@ struct RemoteLayerHelperTrustTests {
     @Test func aRestoreBeforeTheFirstLoadDoesNotAssumeAnySourceIsAllowed() {
         #expect(RemoteLayerHelperSourcePolicy(settings: { nil }).current() == .developerID)
     }
+    /// An approval is pinned to the signer the person saw. Code re-signed by another team, re-signed ad hoc, or
+    /// claiming the added team without its certificate loses the approval: it runs only in Preview, and cmux asks again.
+    @Test func aResignedOrSwappedBinaryLosesItsApprovalAndAsksAgain() async throws {
+        var code = try RemoteLayerCode.file(Self.path).get()
+        code.sealed = true
+        let approvals = RemoteLayerHelperApprovals(storage: .memory())
+        let launcher = RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs(), approvals: approvals)
+        var added = code.signer
+        added.teamID = "ABCDE12345"
+        let entry = await approvals.add(added, name: "viewer")
+
+        var resigned = code
+        for team: String? in [nil, "ZZZZZ99999", "ABCDE12345"] {
+            // nil: re-signed ad hoc. Another team: re-signed by someone else. The same team: a claim the code's
+            // certificate does not back, so the signature check, not the stated field, decides.
+            resigned.signer.teamID = team
+            #expect(approvals.verdict(for: resigned) == .changed(entry))
+            #expect(try launcher.admit(.success(resigned)) != nil, "runs only in Preview until the person answers")
+        }
+
+        // A helper built on this Mac is pinned to its one build: a swapped file at its path asks again too.
+        let local = await approvals.add(code.signer, name: "local")
+        #expect(approvals.verdict(for: code) == .added(local))
+        #expect(try launcher.admit(.success(code)) == nil)
+        var swapped = code
+        swapped.signer.cdhash = String(repeating: "f", count: 40)
+        swapped.signer.cdhashes = [swapped.signer.cdhash]
+        let builtHere = RemoteLayerAddedHelper(signer: code.signer, name: "local")
+        #expect(!builtHere.covers(swapped.signer))
+        #expect(builtHere.isSameHelper(swapped.signer))
+    }
+
+    /// One rule for code without a developer's certificate: unsigned code is never a helper under any policy; code
+    /// signed ad hoc on this Mac is allowed only under Any, added for one build, and refused under Developer ID even
+    /// once added.
+    @Test func unsignedIsNeverAHelperAndAdHocFollowsThePolicy() async throws {
+        let approvals = RemoteLayerHelperApprovals(storage: .memory())
+        let launcher = RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs(), approvals: approvals)
+        let unsigned: Result<RemoteLayerCode, RemoteLayerSignatureProblem> = .failure(.unsigned("/tmp/helper"))
+        for sources in [RemoteLayerHelperAllowedSources.any, .developerID] {
+            #expect(throws: RemoteLayerHelperLauncher.Failure.notSigned(.unsigned("/tmp/helper"))) {
+                try launcher.admit(unsigned, sources: sources)
+            }
+        }
+
+        var adHoc = try RemoteLayerCode.file(Self.path).get()
+        adHoc.signer.teamID = nil
+        adHoc.sealed = true
+        #expect(adHoc.signer.builtHere)
+        #expect(throws: RemoteLayerHelperLauncher.Failure.notAdded(adHoc.withFileBuilds().signer)) {
+            try launcher.admit(.success(adHoc))
+        }
+        let entry = await approvals.add(adHoc.signer, name: "adhoc")
+        #expect(entry.cdhash == adHoc.signer.cdhash, "an ad hoc approval holds for one build")
+        #expect(try launcher.admit(.success(adHoc)) == nil)
+        #expect(throws: RemoteLayerHelperLauncher.Failure.notAllowedSource(adHoc.signer.path)) {
+            try launcher.admit(.success(adHoc), sources: .developerID)
+        }
+    }
 }
