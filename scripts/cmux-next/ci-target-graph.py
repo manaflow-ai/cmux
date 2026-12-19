@@ -114,6 +114,7 @@ def dump_package(dump: Path | None) -> dict:
         return json.loads(dump.read_text(encoding="utf-8"))
     env = dict(os.environ)
     env.pop("CMUX_SWIFTPM_TARGET_LINUX", None)
+    env.pop("CMUX_SWIFTPM_TEST_TARGETS", None)
     output = subprocess.run(
         ["swift", "package", "dump-package"], cwd=PACKAGE, check=True, capture_output=True, text=True, env=env
     ).stdout

@@ -295,12 +295,15 @@ class DroppedTargetCase(unittest.TestCase):
         manifest = '.binaryTarget(name: "CCmuxAppFFI")\n.systemLibrary(name: "CCmuxAppFFILinux")'
         self.assertEqual(self.graph.missing_declared({"targets": {"CCmuxAppFFI": {}}}, manifest), [])
 
-    def test_dump_package_ignores_ambient_linux_target_selection(self):
-        with mock.patch.dict(self.graph.os.environ, {"CMUX_SWIFTPM_TARGET_LINUX": "1"}):
+    def test_dump_package_ignores_ambient_target_selection(self):
+        selection = {"CMUX_SWIFTPM_TARGET_LINUX": "1",
+                     "CMUX_SWIFTPM_TEST_TARGETS": "CmuxNextAgentPanePlacementTests"}
+        with mock.patch.dict(self.graph.os.environ, selection):
             with mock.patch.object(self.graph.subprocess, "run", return_value=mock.Mock(stdout='{"targets": []}')) as run:
                 self.assertEqual(self.graph.dump_package(None), {"targets": []})
-            self.assertNotIn("CMUX_SWIFTPM_TARGET_LINUX", run.call_args.kwargs["env"])
-            self.assertEqual(self.graph.os.environ["CMUX_SWIFTPM_TARGET_LINUX"], "1")
+            for key, value in selection.items():
+                self.assertNotIn(key, run.call_args.kwargs["env"])
+                self.assertEqual(self.graph.os.environ[key], value)
 
     def test_reach_uses_the_supplied_dump_without_writing_graph(self):
         current = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]),

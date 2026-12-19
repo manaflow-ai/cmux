@@ -3466,3 +3466,15 @@ let package = !targetsLinux ? Package(
     dependencies: linuxPackageDependencies,
     targets: linuxTargets,
 )
+
+// Opt-in test-product experiment. Keep all production targets and products declared;
+// the explicit test product build selects the dependencies of the retained test targets.
+// Normal app builds, test runs, and the canonical graph keep the complete manifest.
+if let selection = ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TEST_TARGETS"] {
+    let names = selection.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+    let requested = Set(names)
+    let available = Set(package.targets.filter { $0.type == .test }.map(\.name))
+    precondition(!requested.isEmpty && requested.isSubset(of: available) && requested.count == names.count,
+                 "CMUX_SWIFTPM_TEST_TARGETS must name distinct existing test targets")
+    package.targets.removeAll { $0.type == .test && !requested.contains($0.name) }
+}
