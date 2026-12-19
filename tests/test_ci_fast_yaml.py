@@ -128,7 +128,7 @@ print(json.dumps({
 
 
     def test_upgrades_exact_base_and_safe_loaders_without_breaking_subclasses(self) -> None:
-        code = """
+        code = r"""
 import json, yaml
 class SubBase(yaml.BaseLoader):
     pass
