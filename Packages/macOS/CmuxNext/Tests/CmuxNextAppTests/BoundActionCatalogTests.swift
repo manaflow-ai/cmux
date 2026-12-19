@@ -42,6 +42,9 @@ struct BoundActionCatalogTests {
         // Connected Devices… (the dimensions chip and the tab's right-click, mac-terminal-size-chip) binds with its
         // Rust row (catalog/terminal.rs, step A); the re-pin carries it.
         "terminal.connectedDevices",
+        // Next / Previous Workspace bind with their Rust rows (catalog/workspace_step.rs, step A);
+        // the re-pin carries them.
+        "workspace.next", "workspace.previous",
     ]
 
     @Test func everyBoundActionIsInTheCatalog() {
