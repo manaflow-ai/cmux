@@ -123,6 +123,8 @@ pub(crate) fn text(place: &Place) -> String {
          can reach another person's session).\n\
          - `{cmux} terminal current screen read`: if the person reports a warning missing from \
          your tool output, read your pane. A hook can fail even when the command succeeds.\n\
+         - Save finished local pages and reports with `{cmux} --json artifact create --file PATH`. \
+         In your reply, use the returned `link` as a Markdown link, or give `artifact.id` if absent.\n\
          - `{cmux} skill show`: full agent guide (identity, targeting, `terminal send --wait`, \
          `screen wait`, reads, errors, cleanup).",
         id(&place.screen),

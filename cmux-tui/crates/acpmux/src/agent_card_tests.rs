@@ -148,7 +148,7 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
     let ids = |place, names: &[&str]| -> Vec<&str> {
         enabled(place, &servers(names)).iter().map(|c| c.id).collect()
     };
-    assert_eq!(ids(Place::Local, &[]), vec!["move"]);
+    assert_eq!(ids(Place::Local, &[]), vec!["artifacts", "move"]);
     let verbs = vec![
         "where",
         "resize",
@@ -166,7 +166,7 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
     assert_eq!(ids(Place::Cloud, &[]), verbs);
     let local =
         ids(Place::Local, &[agent_tools::CMUX_SERVER, crate::computer_use::mcp::SERVER_NAME]);
-    assert_eq!(local, vec!["browser", "rich-output", "computer-use", "move"]);
+    assert_eq!(local, vec!["browser", "rich-output", "computer-use", "artifacts", "move"]);
     let cloud = ids(Place::Cloud, &[crate::acpmux_mcp_names::SERVER_NAME]);
     assert!(!cloud.contains(&"computer-use"), "{cloud:?}");
     assert!(cloud.contains(&"ask") && cloud.contains(&"background"), "{cloud:?}");
@@ -174,6 +174,19 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
     let local_card = render(&facts(Place::Local), &enabled(Place::Local, &[]), &no_forks());
     assert!(local_card.contains("on the person's own computer"), "{local_card}");
     assert!(!local_card.contains("grows THIS machine"), "{local_card}");
+}
+
+#[test]
+fn only_local_chats_get_the_local_artifact_command() {
+    for place in [Place::Local, Place::Cloud, Place::AutoCloud] {
+        let caps = enabled(place, &servers(&[agent_tools::CMUX_SERVER]));
+        let card = render(&facts(place), &caps, &no_forks());
+        assert_eq!(card.contains("cmux --json artifact create --file PATH"), place == Place::Local);
+        if place == Place::Local {
+            assert!(card.contains("returned `link` as a Markdown link"), "{card}");
+            assert!(card.contains("`artifact.id` if absent"), "{card}");
+        }
+    }
 }
 
 #[test]
@@ -186,6 +199,8 @@ fn only_local_session_cards_describe_visible_panes() {
             "{card}"
         );
         assert_eq!(card.contains("panes"), place == Place::Local, "{card}");
+        let report = "`link` returned by `cmux --json artifact create --file PATH`";
+        assert_eq!(card.contains(report), place == Place::Local, "{card}");
         if place != Place::Local {
             assert!(card.contains("If enabled") && card.contains("headless"), "{card}");
             assert!(card.contains("syncs back"), "{card}");
