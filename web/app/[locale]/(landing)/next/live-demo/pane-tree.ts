@@ -177,6 +177,11 @@ export function findPane(node: LayoutNode, paneId: string): PaneLeaf | null {
   return findPane(node.first, paneId) ?? findPane(node.second, paneId);
 }
 
+export function findPaneByTabId(node: LayoutNode, tabId: string): PaneLeaf | null {
+  if (node.type === "pane") return node.tabs.some((t) => t.id === tabId) ? node : null;
+  return findPaneByTabId(node.first, tabId) ?? findPaneByTabId(node.second, tabId);
+}
+
 export function mapPanes(node: LayoutNode, fn: (pane: PaneLeaf) => PaneLeaf): LayoutNode {
   if (node.type === "pane") return fn(node);
   return {
@@ -399,8 +404,12 @@ export function moveTabWithDrop(
     }
     if (zone === "center" || sourcePane.tabs.length <= 1) return root;
   }
+  if (targetPaneId === ROOT_DROP_PANE_ID && (zone === "center" || zone === "tabbar")) {
+    return root;
+  }
   const { node: pruned, removed } = removeTabAndCollapse(root, sourcePaneId, tabId);
   if (!pruned || !removed) return root;
+  if (targetPaneId !== ROOT_DROP_PANE_ID && !findPane(pruned, targetPaneId)) return root;
   const next = insertTabAtTarget(pruned, targetPaneId, removed, zone, insertIndex);
   // A tab moved between existing panes keeps the sizes; a new split or a pane
   // that emptied out re-shares the space evenly.
@@ -465,6 +474,21 @@ function rectMoved(a: NormalizedRect | undefined, b: NormalizedRect): boolean {
   );
 }
 
+function isNoOpSolePaneSplit(
+  root: LayoutNode,
+  sourcePaneId: string,
+  afterRects: Record<string, NormalizedRect>,
+  target: NormalizedRect,
+): boolean {
+  const equalizedBefore = computePaneRects(equalizeSplits(root));
+  if (rectMoved(equalizedBefore[sourcePaneId], target)) return false;
+  for (const [id, rect] of Object.entries(afterRects)) {
+    if (id === PREVIEW_PANE_ID) continue;
+    if (rectMoved(equalizedBefore[id], rect)) return false;
+  }
+  return true;
+}
+
 /**
  * Predict the exact post-drop frames for the highlight ring and every pane the split
  * resizes or moves (matching cmux NEXT's `finalLayoutPreview`).
@@ -491,6 +515,7 @@ export function computeDropPreview(
 
   const { node: pruned, removed } = removeTabAndCollapse(root, sourcePaneId, tabId);
   if (!pruned || !removed) return null;
+  if (targetPaneId !== ROOT_DROP_PANE_ID && !findPane(pruned, targetPaneId)) return null;
   const inserted = insertTabAtTarget(pruned, targetPaneId, removed, zone, undefined, {
     paneId: PREVIEW_PANE_ID,
     splitId: PREVIEW_SPLIT_ID,
@@ -499,6 +524,9 @@ export function computeDropPreview(
   const afterRects = computePaneRects(after);
   const target = afterRects[PREVIEW_PANE_ID];
   if (!target) return null;
+  if (sourcePane.tabs.length <= 1 && isNoOpSolePaneSplit(root, sourcePaneId, afterRects, target)) {
+    return null;
+  }
 
   const companions: Array<{ id: string; rect: NormalizedRect }> = [];
   for (const [id, rect] of Object.entries(afterRects)) {
@@ -506,13 +534,6 @@ export function computeDropPreview(
     if (rectMoved(beforeRects[id], rect)) {
       companions.push({ id, rect });
     }
-  }
-  if (
-    companions.length === 0 &&
-    sourcePane.tabs.length <= 1 &&
-    !rectMoved(beforeRects[sourcePaneId], target)
-  ) {
-    return null;
   }
   return { target, companions };
 }

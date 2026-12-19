@@ -7238,7 +7238,11 @@
   background: rgba(230, 233, 238, 0.14);
 }
 
-.cmux-demo .cm-perm-row:focus {
+.cmux-demo .cm-perm-row:focus-visible {
+  outline: 1px solid transparent;
+}
+
+.cmux-demo .cm-perm-row:focus:not(:focus-visible) {
   outline: none;
 }
 

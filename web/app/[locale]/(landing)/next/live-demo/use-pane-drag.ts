@@ -40,6 +40,7 @@ type TabMetric = {
 
 type TabDragSession = {
   kind: "tab";
+  pointerId: number;
   sourcePaneId: string;
   tab: PaneTab;
   startX: number;
@@ -56,6 +57,7 @@ type TabDragSession = {
 
 type DividerDragSession = {
   kind: "divider";
+  pointerId: number;
   splitId: string;
   axis: "horizontal" | "vertical";
   splitRect: DOMRect;
@@ -102,6 +104,11 @@ function readOtherTabMetrics(
   return { ownMetric, others: metrics.filter((m) => m.id !== sess.tab.id) };
 }
 
+function getTabbarPadLeft(tabbarEl: HTMLElement): number {
+  const parsed = Number.parseFloat(getComputedStyle(tabbarEl).paddingLeft);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : TAB_BAR_PAD_L;
+}
+
 function findHoveredRailPane(
   stage: HTMLElement,
   sess: TabDragSession,
@@ -119,11 +126,12 @@ function findHoveredRailPane(
     const topPad = isCurrentRail ? 6 * scale : 0;
     const botPad = isCurrentRail ? 12 * scale : 0;
     if (clientY < barRect.top - topPad || clientY > barRect.bottom + botPad) continue;
+    const padL = getTabbarPadLeft(tabbarEl);
     const { others } = readOtherTabMetrics(sess, paneId, tabbarEl);
-    const lastSlotLeft = TAB_BAR_PAD_L + widthBefore(others, others.length);
+    const lastSlotLeft = padL + widthBefore(others, others.length);
     const railMaxX = Math.min(tabbarEl.clientWidth, lastSlotLeft + sess.tabWidth + 24);
     const localX = (clientX - barRect.left) / scale;
-    if (localX >= -4 && localX <= railMaxX) {
+    if (localX >= padL - 8 && localX <= railMaxX) {
       return { paneEl, paneId, tabbarEl, barRect };
     }
   }
@@ -144,9 +152,10 @@ function resolveRailInsertIndex(
   others: TabMetric[],
   railLeft: number,
   pointerBarX: number,
+  padL: number,
 ): number {
   if (sess.railPaneId !== targetPaneId) {
-    let cursorX = TAB_BAR_PAD_L;
+    let cursorX = padL;
     let idx = 0;
     for (const tab of others) {
       if (pointerBarX > cursorX + tab.width / 2) idx += 1;
@@ -162,7 +171,7 @@ function resolveRailInsertIndex(
 
   // Symmetric edge-crossing swap: works for any unequal tab widths with a 4px anti-jitter deadband.
   while (idx < others.length) {
-    const nextStart = TAB_BAR_PAD_L + widthBefore(others, idx) + sess.tabWidth + TAB_BAR_GAP;
+    const nextStart = padL + widthBefore(others, idx) + sess.tabWidth + TAB_BAR_GAP;
     if (dragRight > nextStart + others[idx].width / 2) {
       idx += 1;
     } else {
@@ -170,7 +179,7 @@ function resolveRailInsertIndex(
     }
   }
   while (idx > 0) {
-    const prevStart = TAB_BAR_PAD_L + widthBefore(others, idx - 1);
+    const prevStart = padL + widthBefore(others, idx - 1);
     if (railLeft < prevStart + others[idx - 1].width / 2) {
       idx -= 1;
     } else {
@@ -192,20 +201,21 @@ function buildRailDrag(
 ): RailDragState {
   const { ownMetric, others } = readOtherTabMetrics(sess, targetPaneId, tabbarEl);
   const isSourcePane = targetPaneId === sess.sourcePaneId;
+  const padL = getTabbarPadLeft(tabbarEl);
   const barW = tabbarEl.clientWidth;
   const actionsEl = tabbarEl.querySelector<HTMLElement>(".cm-tabbar-actions");
   const rightReserved = actionsEl ? actionsEl.offsetWidth + 10 : TAB_BAR_PAD_L;
-  const barMaxLeft = Math.max(TAB_BAR_PAD_L, barW - rightReserved - sess.tabWidth);
-  const lastSlotLeft = TAB_BAR_PAD_L + widthBefore(others, others.length);
+  const barMaxLeft = Math.max(padL, barW - rightReserved - sess.tabWidth);
+  const lastSlotLeft = padL + widthBefore(others, others.length);
   const maxLeft = Math.min(barMaxLeft, lastSlotLeft + 12);
   const pointerBarX = (clientX - barRect.left) / scale;
   const rawLeft = pointerBarX - sess.grabOffsetX;
-  const railLeft = Math.max(TAB_BAR_PAD_L, Math.min(maxLeft, rawLeft));
+  const railLeft = Math.max(padL, Math.min(maxLeft, rawLeft));
 
-  const insertIndex = resolveRailInsertIndex(sess, targetPaneId, others, railLeft, pointerBarX);
+  const insertIndex = resolveRailInsertIndex(sess, targetPaneId, others, railLeft, pointerBarX, padL);
 
   const siblingOffsets: Record<string, number> = {};
-  let slotX = TAB_BAR_PAD_L;
+  let slotX = padL;
   for (let i = 0; i < others.length; i += 1) {
     if (i === insertIndex) slotX += sess.tabWidth + TAB_BAR_GAP;
     const dx = Math.round(slotX - others[i].domLeft);
@@ -254,6 +264,19 @@ function resolveOuterEdgeDropTarget(
     : null;
 }
 
+function paneEdgeTouchesWorkspace(
+  paneRect: DOMRect,
+  wsRect: DOMRect | null,
+  zone: DropZone,
+): boolean {
+  if (!wsRect) return false;
+  if (zone === "left") return Math.abs(paneRect.left - wsRect.left) <= 4;
+  if (zone === "right") return Math.abs(paneRect.right - wsRect.right) <= 4;
+  if (zone === "top") return Math.abs(paneRect.top - wsRect.top) <= 4;
+  if (zone === "bottom") return Math.abs(paneRect.bottom - wsRect.bottom) <= 4;
+  return false;
+}
+
 function resolveBodyDropTarget(
   stage: HTMLElement,
   layout: LayoutNode,
@@ -274,6 +297,7 @@ function resolveBodyDropTarget(
   );
   if (outerTarget) return outerTarget;
 
+  const wsRect = stage.querySelector<HTMLElement>(".cm-workspace-area")?.getBoundingClientRect() ?? null;
   const panes = stage.querySelectorAll<HTMLElement>("[data-pane-id]");
   for (const el of panes) {
     const rect = el.getBoundingClientRect();
@@ -298,7 +322,7 @@ function resolveBodyDropTarget(
       const sourcePane = findPane(layout, sourcePaneId);
       if (!sourcePane || zone === "center") return null;
       if (sourcePane.tabs.length <= 1) {
-        if (countPanes(layout) <= 1) return null;
+        if (countPanes(layout) <= 1 || !paneEdgeTouchesWorkspace(rect, wsRect, zone)) return null;
         return computeDropPreview(layout, sourcePaneId, tabId, ROOT_DROP_PANE_ID, zone)
           ? { paneId: ROOT_DROP_PANE_ID, zone }
           : null;
@@ -351,9 +375,9 @@ export function usePaneDrag({
       setDropTarget(null);
     };
 
-    const onPointerUp = () => {
+    const onPointerUp = (e: PointerEvent) => {
       const sess = sessionRef.current;
-      if (!sess) return;
+      if (!sess || e.pointerId !== sess.pointerId) return;
       if (sess.kind === "tab" && sess.activated && dropRef.current) {
         commitRef.current(
           sess.sourcePaneId,
@@ -366,15 +390,21 @@ export function usePaneDrag({
       clearDrag();
     };
 
+    const onPointerCancel = (e: PointerEvent) => {
+      const sess = sessionRef.current;
+      if (!sess || e.pointerId !== sess.pointerId) return;
+      clearDrag();
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && sessionRef.current) clearDrag();
     };
 
     const onPointerMove = (e: PointerEvent) => {
       const sess = sessionRef.current;
-      if (!sess) return;
+      if (!sess || e.pointerId !== sess.pointerId) return;
       if (e.pointerType === "mouse" && (e.buttons & 1) === 0) {
-        onPointerUp();
+        clearDrag();
         return;
       }
 
@@ -453,13 +483,13 @@ export function usePaneDrag({
 
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
-    window.addEventListener("pointercancel", clearDrag);
+    window.addEventListener("pointercancel", onPointerCancel);
     window.addEventListener("blur", clearDrag);
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
-      window.removeEventListener("pointercancel", clearDrag);
+      window.removeEventListener("pointercancel", onPointerCancel);
       window.removeEventListener("blur", clearDrag);
       window.removeEventListener("keydown", onKeyDown);
     };
@@ -471,7 +501,6 @@ export function usePaneDrag({
     tab: PaneTab,
   ) => {
     if (e.button !== 0) return;
-    e.preventDefault();
     onUserInteract();
     activateRef.current(sourcePaneId, tab.id);
     const s = scaleRef.current || 1;
@@ -485,6 +514,7 @@ export function usePaneDrag({
 
     sessionRef.current = {
       kind: "tab",
+      pointerId: e.pointerId,
       sourcePaneId,
       tab,
       startX: e.clientX,
@@ -512,6 +542,7 @@ export function usePaneDrag({
     if (!splitEl) return;
     sessionRef.current = {
       kind: "divider",
+      pointerId: e.pointerId,
       splitId,
       axis,
       splitRect: splitEl.getBoundingClientRect(),

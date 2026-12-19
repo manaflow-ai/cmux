@@ -1,6 +1,6 @@
 "use client";
 
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ClaudeMark,
@@ -109,9 +109,11 @@ export function ModelPickerPopover({
   const rootRef = useRef<HTMLDivElement>(null);
   const railScrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const portalHost = useDemoWindowPortal();
   const usePortal = portalHost !== null && triggerRef !== undefined;
   const focusInsideRef = useRef(false);
+  const pointerDismissedRef = useRef(false);
   const wasOpenRef = useRef(open);
 
   useWindowPopoverPosition({
@@ -123,27 +125,62 @@ export function ModelPickerPopover({
     align: "end",
   });
 
-  // Close when the user clicks another control (even one that stops click propagation, like the
-  // permission or project menus) without interfering with the trigger button or scripted tour.
+  // Focus the search field after the portaled popover is positioned so focusing never scrolls
+  // the viewport back to (0, 0).
+  useLayoutEffect(() => {
+    if (!open || tourDriven || !usePortal) return;
+    searchInputRef.current?.focus({ preventScroll: true });
+  }, [open, tourDriven, usePortal]);
+
+  // Close when the user clicks, focuses outside, or presses Escape (even if focus left the demo).
   useEffect(() => {
     if (!open || tourDriven) return;
+    const isOutside = (target: Node | null) =>
+      !target || (!rootRef.current?.contains(target) && !triggerRef?.current?.contains(target));
     const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (rootRef.current?.contains(target) || triggerRef?.current?.contains(target)) return;
+      if (!isOutside(e.target as Node | null)) return;
+      pointerDismissedRef.current = true;
       onClose();
     };
+    const onFocusIn = (e: FocusEvent) => {
+      if (!isOutside(e.target as Node | null)) return;
+      pointerDismissedRef.current = true;
+      onClose();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        pointerDismissedRef.current = false;
+        onClose();
+      }
+    };
     document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
+    document.addEventListener("focusin", onFocusIn);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("focusin", onFocusIn);
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [open, tourDriven, triggerRef, onClose]);
 
-  // Closing unmounts whatever had focus inside (the search, a model row), which drops focus to
-  // the page body; hand it back to the button that opened the picker.
+  // Closing via keyboard/selection unmounts the focused search or option; return focus to the
+  // trigger button, but never yank focus back after an outside pointer click or tab-out.
   useEffect(() => {
     const active = document.activeElement;
-    if (wasOpenRef.current && !open && focusInsideRef.current && (!active || active === document.body)) {
+    if (
+      wasOpenRef.current &&
+      !open &&
+      focusInsideRef.current &&
+      !pointerDismissedRef.current &&
+      (!active || active === document.body)
+    ) {
       triggerRef?.current?.focus({ preventScroll: true });
     }
-    if (!open) focusInsideRef.current = false;
+    if (!open) {
+      focusInsideRef.current = false;
+      pointerDismissedRef.current = false;
+    }
     wasOpenRef.current = open;
   }, [open, triggerRef]);
   const provider = forcedProvider ?? localProvider;
@@ -175,7 +212,7 @@ export function ModelPickerPopover({
 
   const chooseModel = (model: ModelOption) => {
     onSelectModel(model);
-    if (q || localProvider !== "favorites") {
+    if (q || (localProvider !== "favorites" && localProvider !== "account")) {
       setLocalProvider(model.provider);
     }
     if (q) setQuery("");
@@ -244,6 +281,7 @@ export function ModelPickerPopover({
       data-placement={placement}
       role="dialog"
       aria-label="Model picker"
+      onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
       {/* Column 1: Left provider icon rail */}
@@ -295,14 +333,15 @@ export function ModelPickerPopover({
               <span className="nt-amber-caret mp-caret" aria-hidden="true" />
             )}
             <input
+              ref={searchInputRef}
               type="text"
               value={query}
-              autoFocus={!tourDriven}
+              autoFocus={!tourDriven && !usePortal}
               onFocus={() => setSearchFocused(true)}
               onBlur={() => setSearchFocused(false)}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && visibleModels.length > 0) {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing && q && visibleModels.length > 0) {
                   e.preventDefault();
                   chooseModel(visibleModels[0]);
                 }

@@ -44,6 +44,7 @@ import {
   createWorkspaceLayout,
   defaultSampleDiff,
   findPane,
+  findPaneByTabId,
   moveTabWithDrop,
   selectTabInPane,
   splitPaneWithTab,
@@ -1019,10 +1020,12 @@ export function LiveDemo({ label }: { label: string }) {
       mutateActiveLayout((l) => selectTabInPane(l, paneId, tabId));
     },
     onCommitDrop: (sourcePaneId, tabId, targetPaneId, zone, insertIndex) => {
-      mutateActiveLayout((l) =>
-        moveTabWithDrop(l, sourcePaneId, tabId, targetPaneId, zone, insertIndex),
-      );
-      setFocusedPaneId(targetPaneId);
+      const cur = layoutsRef.current[activeId];
+      if (!cur) return;
+      const next = moveTabWithDrop(cur, sourcePaneId, tabId, targetPaneId, zone, insertIndex);
+      setLayouts((prev) => ({ ...prev, [activeId]: next }));
+      const landedPane = findPaneByTabId(next, tabId);
+      if (landedPane) setFocusedPaneId(landedPane.id);
     },
     onResizeSplit: (splitId, ratio) => {
       mutateActiveLayout((l) => updateSplitRatio(l, splitId, ratio));

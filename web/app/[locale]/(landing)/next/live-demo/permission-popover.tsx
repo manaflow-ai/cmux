@@ -204,6 +204,7 @@ export function PermissionMenuButton({
       role="menu"
       aria-label="Permission mode"
       data-tour="perm-menu"
+      onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
       {rows.map((row) => {

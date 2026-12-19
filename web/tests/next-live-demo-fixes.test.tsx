@@ -239,14 +239,14 @@ describe("/next live demo final-layout drop preview", () => {
     }
   });
 
-  test("suppresses no-op previews when dropping a sole tab back onto its own existing edge", () => {
+  test("suppresses no-op previews even on non-equalized split ratios and preserves tabs on invalid targets", () => {
     const prTab = createBrowserTabItem("github-pr", "tab-pr");
     const ntTab = createNewTabItem("tab-nt");
     const layout: LayoutNode = {
       type: "split",
       id: "split-root",
       axis: "vertical",
-      ratio: 0.5,
+      ratio: 0.535,
       first: { type: "pane", id: "pane-top", tabs: [prTab], activeTabId: prTab.id },
       second: { type: "pane", id: "pane-bottom", tabs: [ntTab], activeTabId: ntTab.id },
     };
@@ -256,5 +256,7 @@ describe("/next live demo final-layout drop preview", () => {
       target: { x: 0.5, y: 0, w: 0.5, h: 1 },
       companions: [{ id: "pane-top", rect: { x: 0, y: 0, w: 0.5, h: 1 } }],
     });
+    expect(moveTabWithDrop(layout, "pane-bottom", ntTab.id, ROOT_DROP_PANE_ID, "center")).toBe(layout);
+    expect(moveTabWithDrop(layout, "pane-bottom", ntTab.id, "missing-pane", "right")).toBe(layout);
   });
 });
