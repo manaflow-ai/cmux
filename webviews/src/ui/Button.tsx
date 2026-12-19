@@ -6,7 +6,7 @@ import type { ComponentProps } from "react";
 import { Button as BaseButton } from "@base-ui/react/button";
 import { cx } from "./cx";
 
-/** ghost: no fill at rest, the hover fill on its own box. subtle: a quiet fill at rest. solid: the
+/** ghost: no fill at rest, the hover fill on its own box. subtle: a legacy filled control. solid: the
  * theme accent, for the one primary action of a surface. */
 export type ButtonVariant = "ghost" | "subtle" | "solid";
 /** Heights on the control scale: sm 24, md 28 (a row), lg 32 (comfortable). */
@@ -27,7 +27,7 @@ export interface ButtonProps extends Omit<ComponentProps<typeof BaseButton>, "cl
 }
 
 export function Button({
-  variant = "subtle",
+  variant = "ghost",
   size = "md",
   icon = false,
   danger = false,
