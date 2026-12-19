@@ -35,6 +35,7 @@ interpolations are scanned.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -355,16 +356,24 @@ def tracked_test_sources(root: Path) -> List[str]:
     return [path for path in tracked_swift_sources(root) if TEST_PATH.match(path)]
 
 
-def unscanned_test_sources(root: Path) -> List[str]:
+def unscanned_test_sources(root: Path, _all_swift: Optional[List[str]] = None) -> List[str]:
     """Swift files with tests in them that no root in TEST_ROOTS or NOT_SCANNED covers."""
     unscanned = []
-    for path in tracked_swift_sources(root):
+    root_str = str(root)
+    sources = _all_swift if _all_swift is not None else tracked_swift_sources(root)
+    for path in sources:
         if TEST_PATH.match(path) or (EXCLUDED_PATH and EXCLUDED_PATH.match(path)):
             continue
         try:
-            text = (root / path).read_text(encoding="utf-8", errors="replace")
+            with open(os.path.join(root_str, path), "rb") as handle:
+                raw_b = handle.read()
         except OSError:
             continue
+        if b"Testing" not in raw_b and b"XCTest" not in raw_b:
+            continue
+        text = raw_b.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
         if TEST_IMPORT.search(text):
             unscanned.append(path)
     return unscanned
@@ -386,8 +395,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     args = parser.parse_args(argv)
     root = args.root.resolve()
+    all_swift: Optional[List[str]] = None
     if not args.paths:
-        unscanned = unscanned_test_sources(root)
+        all_swift = tracked_swift_sources(root)
+        unscanned = unscanned_test_sources(root, _all_swift=all_swift)
         if unscanned:
             for path in unscanned:
                 print(f"{path}: Swift tests outside every scanned root", file=sys.stderr)
@@ -397,17 +408,23 @@ def main(argv: Optional[List[str]] = None) -> int:
                 file=sys.stderr,
             )
             return 1
-    paths = args.paths or tracked_test_sources(root)
+    paths = args.paths or [path for path in (all_swift if all_swift is not None else tracked_swift_sources(root)) if TEST_PATH.match(path)]
 
     findings: List[Finding] = []
+    root_str = str(root)
     for path in paths:
         try:
-            text = (root / path).read_text(encoding="utf-8", errors="replace")
+            with open(os.path.join(root_str, path), "rb") as handle:
+                raw_b = handle.read()
         except OSError as error:
             print(f"{path}: cannot read: {error}", file=sys.stderr)
             return 2
-        if "errno" in text:
-            findings.extend(scan_source(text, path))
+        if b"errno" not in raw_b:
+            continue
+        text = raw_b.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        findings.extend(scan_source(text, path))
 
     if findings:
         for finding in findings:

@@ -40,6 +40,10 @@ enum TerminalLinkDemo {
         // and its file's name on the last row.
         "codex-head": Scenario(row: "10 codex", text: "Users"),
         "codex-tail": Scenario(row: "proof.html", text: "proof.html", part: 0...4),
+        // T124: a path under the Mac's home folder, and a press on the blank end of the row
+        // above one (a finger's touch reads a little high).
+        "home-path": Scenario(row: "11 home", text: "reports"),
+        "home-near": Scenario(row: "12 near", columns: 32...32),
     ]
 
     static func start(on page: TerminalViewController) {

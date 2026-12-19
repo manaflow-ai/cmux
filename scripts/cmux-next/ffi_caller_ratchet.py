@@ -78,6 +78,12 @@ EXTERN_C = re.compile(r'extern\s+"C"\s*\{')
 DECL_NAME = re.compile(r"([A-Za-z_]\w*)\s*\($")
 # A Swift string (kept: a dlsym name is a caller) or a comment (dropped). Strings first, so "https://" is a string.
 SWIFT_TOKEN = re.compile(r'"(?:[^"\\\n]|\\.)*"|/\*.*?\*/|//[^\n]*', re.S)
+_IDENT_RE = re.compile(r"\w+")
+
+
+def _keep_strings(match: re.Match) -> str:
+    token = match.group(0)
+    return token if token.startswith('"') else " "
 
 
 class Tree:
@@ -186,7 +192,24 @@ def header_functions(text: str) -> list[str]:
 
 def exported(tree: Tree) -> dict[str, str]:
     """function -> repo-relative header path."""
-    headers = [p for p in tree.files(HEADER_ROOT) if fnmatch.fnmatchcase(p, HEADER_GLOB) and p.count("/") == 4]
+    if tree.rev is None and type(tree) is Tree:
+        base = tree.repo / HEADER_ROOT
+        headers = []
+        if base.is_dir():
+            with os.scandir(base) as crates:
+                for crate in crates:
+                    if not crate.is_dir():
+                        continue
+                    inc = os.path.join(crate.path, "include")
+                    if not os.path.isdir(inc):
+                        continue
+                    with os.scandir(inc) as entries:
+                        for entry in entries:
+                            if entry.name.endswith(".h") and entry.is_file():
+                                headers.append(f"{HEADER_ROOT}/{crate.name}/include/{entry.name}")
+        headers.sort()
+    else:
+        headers = [p for p in tree.files(HEADER_ROOT) if fnmatch.fnmatchcase(p, HEADER_GLOB) and p.count("/") == 4]
     found: dict[str, str] = {}
     for path, text in sorted(tree.read(headers).items()):
         for name in header_functions(text):
@@ -240,14 +263,60 @@ def swift_callers(tree: Tree, wanted: set[str]) -> set[str]:
     """The wanted names that appear in a non-test Swift file under Packages/, outside comments."""
     if not wanted:
         return set()
-    paths = [p for p in tree.files(SWIFT_ROOT) if p.endswith(".swift") and not is_test_source(p)]
-    names = re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, wanted), key=len, reverse=True)) + r")\b")
+    all_ident = all(_IDENT_RE.fullmatch(w) for w in wanted)
+    names = None if all_ident else re.compile(
+        r"\b(?:" + "|".join(sorted(map(re.escape, wanted), key=len, reverse=True)) + r")\b"
+    )
+    prefixes = {w[:w.index("_") + 1] if "_" in w else w for w in wanted}
+    use_prefix = len(prefixes) <= 16
     seen: set[str] = set()
+
+    def scan_text(text: str) -> None:
+        if all_ident:
+            if use_prefix and not any(pref in text for pref in prefixes):
+                return
+            hits = set(_IDENT_RE.findall(text)) & wanted
+            if not hits or hits <= seen:
+                return
+            code = SWIFT_TOKEN.sub(_keep_strings, text)
+            seen.update(set(_IDENT_RE.findall(code)) & wanted)
+        else:
+            assert names is not None
+            if not names.search(text):
+                return
+            code = SWIFT_TOKEN.sub(_keep_strings, text)
+            seen.update(names.findall(code))
+
+    if tree.rev is None and type(tree) is Tree:
+        base = tree.repo / SWIFT_ROOT
+        if not base.is_dir():
+            return seen
+        prefix_bytes = tuple(p.encode("utf-8") for p in prefixes) if use_prefix else ()
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = [
+                d for d in dirnames
+                if d != "Tests" and not d.endswith("Tests") and d not in (".build", ".git", "node_modules")
+            ]
+            for fname in filenames:
+                if not fname.endswith(".swift"):
+                    continue
+                full = os.path.join(dirpath, fname)
+                rel = os.path.relpath(full, tree.repo).replace(os.sep, "/")
+                if is_test_source(rel):
+                    continue
+                try:
+                    with open(full, "rb") as handle:
+                        raw = handle.read()
+                except OSError:
+                    continue
+                if use_prefix and not any(pb in raw for pb in prefix_bytes):
+                    continue
+                scan_text(raw.decode("utf-8", errors="replace"))
+        return seen
+
+    paths = [p for p in tree.files(SWIFT_ROOT) if p.endswith(".swift") and not is_test_source(p)]
     for text in tree.read(paths).values():
-        if not names.search(text):
-            continue
-        code = SWIFT_TOKEN.sub(lambda m: m.group(0) if m.group(0).startswith('"') else " ", text)
-        seen.update(names.findall(code))
+        scan_text(text)
     return seen
 
 

@@ -430,7 +430,7 @@ function Blocks({
 export type FreshTail = { steps: Reveal[]; text: string; now: number };
 
 /// The characters that can open or close inline Markdown (or break the line) in a fresh suffix.
-const FRESH_SYNTAX = /[*`_~[\]()$\\\n]/;
+const FRESH_SYNTAX = /[*`_~[\]()$\\\n<>]/;
 
 /// Whether plain text appended to `prefix` draws as `prefix`'s own drawing followed by that text:
 /// nothing in `prefix` is left open for the text to join (an unpaired `**`, `` ` ``, `$` or `[`, a
