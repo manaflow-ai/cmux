@@ -39,7 +39,9 @@ public nonisolated struct ProfileMenuSpec: Sendable {
     /// Accounts…: what clicking the signed-in person row runs.
     public var accounts: Row
     /// Management rows at the foot of the Switch Team submenu, under a separator after the team switcher rows.
-    /// Any action not bound in the registry is omitted.
+    /// Any action not bound in the registry is omitted. No Create Team: the submenu lists the teams the person
+    /// belongs to (Austin, 2026-12-06: "only include your teams in here, people can't make teams for now"); Create
+    /// Team stays in Settings > Accounts, the palette and the CLI.
     public var teamManagement: [Row]
     /// Send Feedback, top-level above Help: promoted out of the Help submenu for one-click access (#76542).
     public var feedback: Row
@@ -66,7 +68,6 @@ public nonisolated struct ProfileMenuSpec: Sendable {
         teamManagement = [
             Row(action: "accounts.show", title: Self.text("menu.profile.manageTeam", "Manage Team & Members…"), symbol: "person.2.badge.gearshape"),
             Row(action: "billing.openPortal", title: Self.text("menu.profile.billing", "Billing…"), symbol: "creditcard"),
-            Row(action: "accounts.createTeam", title: nil, symbol: "person.3"),
         ]
         feedback = Row(action: "sendFeedback", title: nil, symbol: "exclamationmark.bubble")
         help = ["help.documentation", "palette.searchShortcuts", "updates.whatsNew"]

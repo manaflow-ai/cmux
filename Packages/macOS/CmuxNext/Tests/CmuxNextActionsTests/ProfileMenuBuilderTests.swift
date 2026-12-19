@@ -191,10 +191,11 @@ struct ProfileMenuBuilderTests {
         let outline = submenu.items.map { $0.isSeparatorItem ? "|" : $0.title }
         #expect(outline == [
             "cmux", "cmux-lab", "|",
-            "Manage Team & Members…", "Billing…", "Create Team…",
+            "Manage Team & Members…", "Billing…",
         ])
         let managementIDs = submenu.items.dropFirst(3).compactMap { ActionRegistry.menuRun(of: $0)?.id }
-        #expect(managementIDs == ["accounts.show", "billing.openPortal", "accounts.createTeam"])
+        // No Create Team, though the action is bound: people can't make teams for now (Austin, 2026-12-06).
+        #expect(managementIDs == ["accounts.show", "billing.openPortal"])
         #expect(submenu.items.filter { !$0.isSeparatorItem }.allSatisfy { $0.image != nil })
 
         // Buried browser profile CRUD is completely removed from the signed-in menu.
