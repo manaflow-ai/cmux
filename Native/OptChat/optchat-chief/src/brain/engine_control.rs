@@ -332,14 +332,10 @@ impl Brain {
         {
             follow_served_default(&mut models, model);
         }
-        if catalog.has_live_menu(&engine.harness) {
-            include_profile_models(
-                &mut models,
-                &engine.harness,
-                &harnesses,
-                direct,
-                &s.session_dir,
-            );
+        if catalog.allows_profile_models(&engine.harness) {
+            include_profile_models(&mut models, &engine.harness, &harnesses, || {
+                crate::compactor::opencode_turn_models(&*self.agents, &s.session_dir)
+            });
         }
         // The speeds the turns' harness runs (Fast only on codex), as a set checks.
         let speeds: Vec<&str> = crate::engine::SPEEDS
@@ -530,8 +526,7 @@ fn include_profile_models(
     models: &mut Vec<Value>,
     harness: &str,
     harnesses: &[Value],
-    direct: &crate::compactor::DirectModels,
-    session: &std::path::Path,
+    read: impl FnOnce() -> Vec<(&'static str, String)>,
 ) {
     if harness != "opencode"
         || !harnesses
@@ -540,13 +535,7 @@ fn include_profile_models(
     {
         return;
     }
-    let Some(entries) = direct.get(harness).filter(|rows| !rows.is_empty()) else {
-        return;
-    };
-    if !crate::compactor::opencode_session_uses_global(session) {
-        return;
-    }
-    for &(model, title, _) in entries {
+    for (model, title) in read() {
         if offered_row(model, models).is_none() {
             models.push(
                 json!({"id": model, "name": format!("{title} · Morph Ultra (opencode.json)")}),
@@ -706,39 +695,29 @@ mod profile_menu_tests {
 
     #[test]
     fn configured_opencode_models_fill_a_gap_without_changing_live_rows() {
-        let session = tempfile::tempdir().unwrap();
-        let direct = crate::compactor::DirectModels::from([
-            (
-                "opencode".into(),
-                vec![(FLASH, "Flash", "F"), (KIMI, "Kimi", "K")],
-            ),
-            ("pi".into(), vec![("pi-only", "Pi only", "P")]),
-        ]);
+        let read = || vec![(FLASH, "My Flash".to_owned()), (KIMI, "Kimi".to_owned())];
         let original = vec![
             json!({"id":"default","resolvedModel":"cloud/one"}),
             json!({"id":"cloud/one","efforts":["high"]}),
             json!({"id":"canonical","aliases":[KIMI],"name":"Custom"}),
         ];
-        let offer = |harness: &str, unavailable: bool, dir: &std::path::Path| {
+        let offer = |harness: &str, unavailable: bool| {
             let mut rows = original.clone();
             let hosts = [json!({"id":"opencode","unavailable":unavailable})];
-            include_profile_models(&mut rows, harness, &hosts, &direct, dir);
+            include_profile_models(&mut rows, harness, &hosts, read);
             rows
         };
-        let dir = session.path();
-        assert_eq!(offer("pi", false, dir), original);
-        assert_eq!(offer("opencode", true, dir), original);
-        let rows = offer("opencode", false, dir);
+        assert_eq!(offer("pi", false), original);
+        assert_eq!(offer("opencode", true), original);
+        let rows = offer("opencode", false);
         assert_eq!(rows[..3], original);
         assert_eq!(rows.len(), 4);
         assert_eq!(rows[3]["id"], FLASH);
-        assert!(rows[3]["name"].as_str().unwrap().contains("opencode.json"));
+        assert_eq!(rows[3]["name"], "My Flash · Morph Ultra (opencode.json)");
         let mut again = rows.clone();
         let hosts = [json!({"id":"opencode","unavailable":false})];
-        include_profile_models(&mut again, "opencode", &hosts, &direct, dir);
+        include_profile_models(&mut again, "opencode", &hosts, read);
         assert_eq!(again, rows);
-        std::fs::write(dir.join("opencode.json"), "{}").unwrap();
-        assert_eq!(offer("opencode", false, &dir.join("subdir")), original);
     }
 }
 

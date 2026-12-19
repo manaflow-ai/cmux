@@ -73,6 +73,10 @@ impl Provider {
     }
 
     fn read(dir: &Path, model: &str) -> Option<Self> {
+        Self::parse(&Self::config(dir)?, model)
+    }
+
+    fn config(dir: &Path) -> Option<Value> {
         if !dir.is_absolute()
             || dir.join("opencode.jsonc").try_exists().ok()?
             || dir.join("config.json").try_exists().ok()?
@@ -80,8 +84,7 @@ impl Provider {
             return None;
         }
         let file = std::fs::read(dir.join("opencode.json")).ok()?;
-        let config: Value = serde_json::from_slice(&file).ok()?;
-        Self::parse(&config, model)
+        serde_json::from_slice(&file).ok()
     }
 
     fn parse(config: &Value, model: &str) -> Option<Self> {
@@ -207,25 +210,20 @@ fn global_only(work: &Path, home: &Path, data: &Path) -> Option<bool> {
     unmodified(&work.join("shared"), home, managed, data)
 }
 
-fn no_config(dir: &Path) -> bool {
-    ["opencode.json", "opencode.jsonc"]
-        .iter()
-        .all(|name| matches!(dir.join(name).try_exists(), Ok(false)))
-}
-
-/// The global profile already passed launcher, organization and managed
-/// policy checks. The actual turn can have a different working directory.
-pub(crate) fn opencode_session_uses_global(cwd: &Path) -> bool {
-    cwd.ancestors()
-        .all(|dir| no_config(dir) && no_config(&dir.join(".opencode")))
-}
-
 fn unmodified(cwd: &Path, home: &Path, managed: &Path, data: &Path) -> Option<bool> {
-    if !no_config(managed)
-        || !no_config(&home.join(".opencode"))
-        || !opencode_session_uses_global(cwd)
-    {
+    let has_config = |dir: &Path| -> Option<bool> {
+        Some(
+            dir.join("opencode.json").try_exists().ok()?
+                || dir.join("opencode.jsonc").try_exists().ok()?,
+        )
+    };
+    if has_config(managed)? || has_config(&home.join(".opencode"))? {
         return Some(false);
+    }
+    for dir in cwd.ancestors() {
+        if has_config(dir)? || has_config(&dir.join(".opencode"))? {
+            return Some(false);
+        }
     }
     // A signed-in organization may supply its own remote provider map.
     // Only ask whether one is active, without reading account credentials.
@@ -274,6 +272,38 @@ fn literal(s: &str) -> bool {
     !s.is_empty() && !s.contains(['{', '}', '$']) && !s.chars().any(char::is_control)
 }
 
+/// A turn uses its own project directory and the real OpenCode launcher,
+/// even when the summary worker is pinned elsewhere. Only the display name
+/// and allowlisted model ID leave this module.
+pub(crate) fn opencode_turn_models(
+    port: &dyn crate::acpmux::AgentPort,
+    session: &Path,
+) -> Vec<(&'static str, String)> {
+    let Ok(Some(dir)) = Provider::admitted(port, session, "opencode", true) else {
+        return Vec::new();
+    };
+    turn_models(&dir)
+}
+
+fn turn_models(dir: &Path) -> Vec<(&'static str, String)> {
+    let Some(config) = Provider::config(dir) else {
+        return Vec::new();
+    };
+    super::MORPH_MODELS
+        .into_iter()
+        .filter_map(|(model, fallback, _)| {
+            Provider::parse(&config, model)?;
+            let id = model.strip_prefix("morph-ultra/")?;
+            let name = config["provider"]["morph-ultra"]["models"][id]["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| s.len() <= 128 && literal(s))
+                .unwrap_or(fallback);
+            Some((model, name.to_owned()))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,10 +328,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("opencode.json"), config().to_string()).unwrap();
         assert!(Provider::read(dir.path(), MODEL).is_some());
+        assert_eq!(turn_models(dir.path()), [(MODEL, "Flash".to_owned())]);
         assert!(Provider::read(dir.path(), "morph-ultra/morph-kimik31").is_none());
         assert!(Provider::read(dir.path(), "other/morph-dsv41flash").is_none());
         std::fs::write(dir.path().join("opencode.jsonc"), "{}").unwrap();
         assert!(Provider::read(dir.path(), MODEL).is_none());
+        assert!(turn_models(dir.path()).is_empty());
     }
 
     #[test]

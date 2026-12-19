@@ -94,8 +94,11 @@ impl Hub {
 #[cfg(all(test, acpmux_tests_hub))]
 #[test]
 fn an_agy_older_than_its_acp_server_says_to_update() {
-    let hint = agy_too_old("antigravity", Some("1.4.12")).unwrap();
-    assert!(hint.contains("1.4.12") && hint.contains("agy update"), "{hint}");
+    let hint = agy_too_old("antigravity", Some("1.4.12"));
+    assert!(
+        hint.as_deref().is_some_and(|s| s.contains("1.4.12") && s.contains("agy update")),
+        "{hint:?}"
+    );
     assert_eq!(agy_too_old("antigravity", Some("1.5.0")), None);
     assert_eq!(agy_too_old("antigravity", Some("1.5.24")), None);
     assert_eq!(agy_too_old("antigravity", None), None);

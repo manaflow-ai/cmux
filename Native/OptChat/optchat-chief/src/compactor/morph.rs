@@ -21,10 +21,29 @@ use super::{AcpmuxCompactor, Family, Usage, node_label, trace_context};
 pub(super) use budget::Budgets;
 use budget::{AdmissionError, Budget};
 use provider::Provider;
-pub(crate) use provider::opencode_session_uses_global;
+pub(crate) use provider::opencode_turn_models;
 
 pub(crate) type DirectModels =
     std::collections::BTreeMap<String, Vec<(&'static str, &'static str, &'static str)>>;
+
+const MORPH_MODELS: [(&str, &str, &str); 4] = [
+    ("morph-ultra/morph-kimik31", "Kimi K3.1", "K3.1"),
+    (
+        "morph-ultra/morph-dsv41flash",
+        "DeepSeek V4.1 Flash",
+        "Flash",
+    ),
+    (
+        "morph-ultra/morph-dsv41flash-1214",
+        "DeepSeek V4.1 Flash 1214",
+        "DS 1214",
+    ),
+    (
+        "morph-ultra/morph-dsv41flash-1017",
+        "DeepSeek V4.1 Flash 1017",
+        "DS 1017",
+    ),
+];
 
 /// Read each launcher's policy once per report. Recheck it at execution
 /// time. Neither the provider config nor its credentials enter the report.
@@ -33,29 +52,11 @@ pub(crate) fn configured_models(
     work: &std::path::Path,
     prepared: &[String],
 ) -> DirectModels {
-    let models = [
-        ("morph-ultra/morph-kimik31", "Kimi K3.1", "K3.1"),
-        (
-            "morph-ultra/morph-dsv41flash",
-            "DeepSeek V4.1 Flash",
-            "Flash",
-        ),
-        (
-            "morph-ultra/morph-dsv41flash-1214",
-            "DeepSeek V4.1 Flash 1214",
-            "DS 1214",
-        ),
-        (
-            "morph-ultra/morph-dsv41flash-1017",
-            "DeepSeek V4.1 Flash 1017",
-            "DS 1017",
-        ),
-    ];
     prepared
         .iter()
         .filter_map(|harness| {
             let dir = Provider::admitted(port, work, harness, true).ok()??;
-            let rows = models
+            let rows = MORPH_MODELS
                 .into_iter()
                 .filter(|(model, ..)| Provider::from_profile(harness, &dir, model).is_some())
                 .collect();
