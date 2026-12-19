@@ -5,10 +5,24 @@ import { describe, expect, it } from "vitest"
 import { NODE_COMPATIBLE_API_TESTS } from "../test/setup/node-compatible-tests.ts"
 
 const apiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
-const IMPORT_FROM_RE = /^\s*(?:import|export)\s+(?!type\b).*?from\s+["']([^"']+)["']/gm
-const SIDE_EFFECT_IMPORT_RE = /^\s*import\s+["']([^"']+)["']/gm
+const STATIC_IMPORT_RE = /(?:^|[\n;])\s*(?:import|export)\s+(?!type\b)(?:[^;'"`]*?\s+from\s+)?["']([^"']+)["']/g
 const DYNAMIC_IMPORT_RE = /\bimport\(\s*["']([^"']+)["']\s*\)/g
-const TYPE_IMPORT_LINE_RE = /^\s*(?:import|export)\s+type\b[^\n]*$/gm
+const MULTILINE_TYPE_IMPORT_RE = /(?:^|[\n;])\s*(?:import|export)\s+type\b[^;'"`]*?\s+from\s+["'][^"']+["']/g
+const SINGLELINE_TYPE_IMPORT_RE = /(?:^|[\n;])\s*(?:import|export)\s+type\b[^\n]*/g
+
+function extractRuntimeImportSpecifiers(source: string): Array<string> {
+  const runtimeSource = source
+    .replace(MULTILINE_TYPE_IMPORT_RE, "")
+    .replace(SINGLELINE_TYPE_IMPORT_RE, "")
+  const out: Array<string> = []
+  for (const regex of [STATIC_IMPORT_RE, DYNAMIC_IMPORT_RE]) {
+    regex.lastIndex = 0
+    for (const match of runtimeSource.matchAll(regex)) {
+      if (match[1]) out.push(match[1])
+    }
+  }
+  return out
+}
 
 function resolveLocalModule(fromFile: string, specifier: string): string | null {
   const base = resolve(dirname(fromFile), specifier)
@@ -28,21 +42,15 @@ function findRuntimeCloudflareImport(entryFile: string, seen = new Set<string>()
   const full = resolve(entryFile)
   if (seen.has(full)) return null
   seen.add(full)
-  const runtimeSource = readFileSync(full, "utf8").replace(TYPE_IMPORT_LINE_RE, "")
-  for (const regex of [IMPORT_FROM_RE, SIDE_EFFECT_IMPORT_RE, DYNAMIC_IMPORT_RE]) {
-    regex.lastIndex = 0
-    for (const match of runtimeSource.matchAll(regex)) {
-      const specifier = match[1]
-      if (!specifier) continue
-      if (specifier.startsWith("cloudflare:") || specifier.startsWith("@cloudflare/") || specifier.endsWith(".wasm")) {
-        return `${full} -> ${specifier}`
-      }
-      if (specifier.startsWith(".")) {
-        const next = resolveLocalModule(full, specifier)
-        if (next) {
-          const hit = findRuntimeCloudflareImport(next, seen)
-          if (hit) return hit
-        }
+  for (const specifier of extractRuntimeImportSpecifiers(readFileSync(full, "utf8"))) {
+    if (specifier.startsWith("cloudflare:") || specifier.startsWith("@cloudflare/") || specifier.endsWith(".wasm")) {
+      return `${full} -> ${specifier}`
+    }
+    if (specifier.startsWith(".")) {
+      const next = resolveLocalModule(full, specifier)
+      if (next) {
+        const hit = findRuntimeCloudflareImport(next, seen)
+        if (hit) return hit
       }
     }
   }
@@ -61,6 +69,17 @@ describe("NODE_COMPATIBLE_API_TESTS manifest", () => {
       expect(existsSync(full), `${rel} must exist`).toBe(true)
       expect(findRuntimeCloudflareImport(full), `${rel} must not import cloudflare or wasm at runtime`).toBeNull()
     }
+  })
+
+  it("detects multi-line and dynamic runtime cloudflare imports while ignoring multi-line type-only imports", () => {
+    const multiLineRuntime = `import {\n  env,\n  exports,\n} from "cloudflare:test"\n`
+    expect(extractRuntimeImportSpecifiers(multiLineRuntime)).toContain("cloudflare:test")
+
+    const dynamicRuntime = `const mod = await import("cloudflare:workers")`
+    expect(extractRuntimeImportSpecifiers(dynamicRuntime)).toContain("cloudflare:workers")
+
+    const multiLineTypeOnly = `import type {\n  DurableObject,\n} from "cloudflare:workers"\n`
+    expect(extractRuntimeImportSpecifiers(multiLineTypeOnly)).toEqual([])
   })
 
   it("partitions test/**/*.test.ts disjointly between the node and workerd projects in vitest.config.ts", () => {
