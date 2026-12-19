@@ -205,7 +205,7 @@ cmux-cloud-client.workspace = true
 # The `cmux.wire/1` op trait the earned-access record read implements (`hub/earned_events.rs`).
 cmux-cloud-wire.workspace = true
 # Each deployment's device hub origin, for the share host's machine sign-in (`share_host/`).
-cmux-cloud-environment.workspace = true
+cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false }
 # A browser's own email-code sign-in on the web listener (`server/web_device.rs`).
 cmux-stack-auth.workspace = true
 # The event log's journal (R-DURABILITY S2; always on).

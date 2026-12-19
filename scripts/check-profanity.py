@@ -84,6 +84,21 @@ _MASKED_F1_SEEDS = tuple("f" + sym for sym in MASK_SYMBOLS)
 _MASKED_SH_SEEDS = tuple("sh" + sym for sym in MASK_SYMBOLS)
 _MASKED_B_SEEDS = tuple("b" + sym for sym in MASK_SYMBOLS)
 _MASKED_A_SEEDS = ("a**", "a$$", "a*$", "a$*")
+_MASKED_PLAIN_SEEDS = tuple(codecs.decode(seed, "rot13") for seed in ("shx", "shpx"))
+
+
+def _phrase_search(lowered: str, body_re: re.Pattern[str]) -> bool:
+    """Exact equivalent of (?<![a-z])<body_re>(?![a-z]) using fast C literal prefix skip."""
+    pos = 0
+    n = len(lowered)
+    while True:
+        m = body_re.search(lowered, pos)
+        if m is None:
+            return False
+        s, e = m.start(), m.end()
+        if (s == 0 or not ("a" <= lowered[s - 1] <= "z")) and (e == n or not ("a" <= lowered[e] <= "z")):
+            return True
+        pos = s + 1
 
 
 def _has_boundary_seed(lowered: str, seeds: tuple[str, ...]) -> bool:
@@ -103,6 +118,18 @@ def _has_masked(text: str, lowered: str) -> bool:
     """Exact equivalent of MASKED_ANY.search(text) is not None, guarding each pattern by its required seed."""
     if not text.isascii():
         return maybe_masked(lowered) and MASKED_ANY.search(text) is not None
+    has_sym = (
+        "*" in lowered
+        or "#" in lowered
+        or "@" in lowered
+        or "%" in lowered
+        or "!" in lowered
+        or "$" in lowered
+    )
+    if not has_sym:
+        if "k" in lowered and _has_boundary_seed(lowered, _MASKED_PLAIN_SEEDS):
+            return _MASKED_LOWER[0].search(lowered) is not None
+        return False
     if "k" in lowered and _has_boundary_seed(lowered, _MASKED_F_SEEDS):
         if _MASKED_LOWER[0].search(lowered) is not None:
             return True
@@ -149,15 +176,21 @@ class Lexicon:
     tok: dict[str, str]
     phrases: list[tuple[re.Pattern[str], tuple[str, ...], str]]
     memo: dict[str, tuple[str, str] | None] = field(default_factory=dict)
+    _clean_words: set[str] = field(default_factory=set, repr=False)
     _sub_items: tuple[tuple[str, str], ...] = field(init=False, repr=False)
     _min_len: int = field(init=False, repr=False)
     _ascii_word_re: re.Pattern[str] = field(init=False, repr=False)
+    _phrase_fast: tuple[tuple[re.Pattern[str], tuple[str, ...], str], ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._sub_items = tuple(self.sub.items())
         all_words = list(self.sub) + list(self.tok)
         self._min_len = min((len(w) for w in all_words), default=1)
         self._ascii_word_re = re.compile(rf"[A-Za-z0-9_@$!]{{{max(1, self._min_len)},}}")
+        self._phrase_fast = tuple(
+            (re.compile(r"\s+".join(map(re.escape, words))), words, severity)
+            for _, words, severity in self.phrases
+        )
 
     @classmethod
     def load(cls, path: Path = WORDS_FILE) -> "Lexicon":
@@ -212,9 +245,12 @@ class Lexicon:
                             found = (part, severity)
                             break
                 memo[raw] = found
+                if found is None:
+                    self._clean_words.add(raw)
                 return found
             if raw.isdigit():
                 memo[raw] = None
+                self._clean_words.add(raw)
                 return None
         for word in ALNUM.findall(raw):
             if not word.isascii():
@@ -250,20 +286,24 @@ class Lexicon:
                         found = (piece, severity)
                         break
         memo[raw] = found
+        if found is None:
+            self._clean_words.add(raw)
         return found
 
     def may_match(self, text: str) -> bool:
         """A cheap whole-file test: False means find() flags no line of the text."""
         words_found = self._ascii_word_re.findall(text) if text.isascii() else WORD.findall(text)
+        clean = self._clean_words
+        unknown = set(words_found) - clean if clean else set(words_found)
         judge = self.judge_word
-        for raw in set(words_found):
+        for raw in unknown:
             if judge(raw):
                 return True
         lowered = text.lower()
         if _has_masked(text, lowered):
             return True
-        return any(all(word in lowered for word in words) and pattern.search(lowered)
-                   for pattern, words, _ in self.phrases)
+        return any(all(word in lowered for word in words) and _phrase_search(lowered, body_re)
+                   for body_re, words, _ in self._phrase_fast)
 
     def find(self, line: str) -> list[tuple[str, str]]:
         """Return (matched text, severity) for each profane word in the line. A long line (minified code, a JSON
@@ -293,8 +333,8 @@ class Lexicon:
             if found:
                 hits.append(found)
         lowered = " ".join(clean.lower().split())
-        for pattern, words, severity in self.phrases:
-            if all(word in lowered for word in words) and pattern.search(lowered):
+        for body_re, words, severity in self._phrase_fast:
+            if all(word in lowered for word in words) and _phrase_search(lowered, body_re):
                 hits.append((" ".join(words), severity))
         return hits
 
@@ -416,7 +456,7 @@ def scan_tree(repo: Path, words: Path, allowlist: Path, jobs: int) -> list[dict]
     allow = Allowlist.load(allowlist)
     paths = [p for p in git(repo, "ls-files", "-z").decode(errors="surrogateescape").split("\0")
              if p and not allow.skips_path(p)]
-    chunks = [paths[i:i + 400] for i in range(0, len(paths), 400)]
+    chunks = [paths[i:i + 120] for i in range(0, len(paths), 120)]
     if jobs <= 1:
         _init_worker(repo, words, allowlist)
         return [hit for chunk in chunks for hit in _scan_files(chunk)]

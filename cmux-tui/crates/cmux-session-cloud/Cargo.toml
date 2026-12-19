@@ -11,7 +11,7 @@ description = "Cloud-hosted agent session histories: a cold chat's archive, encr
 workspace = true
 
 [dependencies]
-cmux-egress.workspace = true
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"] }
 anyhow.workspace = true
 cmux-session-pack = { path = "../cmux-session-pack" }
 chacha20poly1305 = "0.10"
@@ -27,5 +27,5 @@ zstd.workspace = true
 
 [dev-dependencies]
 # Seeded-secret tests: gated clients send to a local capture server.
-cmux-egress = { workspace = true, features = ["capture"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 tempfile = "3"
