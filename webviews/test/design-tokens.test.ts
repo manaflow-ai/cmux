@@ -332,4 +332,33 @@ describe("design token --fix", () => {
     // No allowance to carry: nothing is added.
     expect(carryAllowances(new Map(), [at("duration", oldValue)], [at("easing", newValue)]).size).toBe(0);
   });
+
+  test("TS/TSX pre-filters preserve comment, hex-number and escape-sequence findings", () => {
+    const standardMs = ms("--cmux-motion-standard");
+    const halfStep = designTokenValue("--grid-half-step");
+    const halfStepNum = Number.parseFloat(halfStep);
+
+    // Comment/parens between `style` and `{{` still reach inlineStyleFindings; variable `style={s}` skips cleanly.
+    expect(inlineStyleFindings("a.tsx", `const x = <div style /* c */ ={{ padding: 5 }} />;`)).toHaveLength(1);
+    expect(
+      inlineStyleFindings("a.tsx", `const x = <div style={({ padding: 5 } as React.CSSProperties)} />;`),
+    ).toHaveLength(1);
+    expect(inlineStyleFindings("a.tsx", `const x = <div style={styles} className="plain" />;`)).toHaveLength(0);
+
+    // Escaped px literal and leading-newline whitespace in a test still reach tsTokenCopies.
+    const escapedPx = String.raw`expect(el.style.gap).toBe("${halfStepNum}\u0070x");`;
+    expect(tsTokenCopies("../test/a.test.ts", escapedPx)).toHaveLength(1);
+    const paddedPx = String.raw`expect(el.style.gap).toBe("\n${halfStepNum}px");`;
+    expect(tsTokenCopies("../test/a.test.ts", paddedPx)).toHaveLength(1);
+    expect(tsTokenCopies("../test/a.test.ts", `expect(el.textContent).toBe("ok");`)).toHaveLength(0);
+
+    // Escaped ms string, newline-prefixed ms string, and hex numeric literal bound to *_MS still reach scriptMotionFindings.
+    const escapedMs = String.raw`const css = "transition: opacity ${standardMs}\u006ds";`;
+    expect(scriptMotionFindings("a.ts", escapedMs)).toHaveLength(1);
+    const newlineMs = String.raw`const css = "foo\n${standardMs}ms";`;
+    expect(scriptMotionFindings("a.ts", newlineMs)).toHaveLength(1);
+    const hexDuration = `const FOLD_MS = 0x${standardMs.toString(16)};`;
+    expect(scriptMotionFindings("a.ts", hexDuration)).toHaveLength(1);
+    expect(scriptMotionFindings("a.ts", `export interface Config { duration: number; }`)).toHaveLength(0);
+  });
 });
