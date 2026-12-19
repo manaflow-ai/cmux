@@ -40,7 +40,7 @@ public nonisolated struct AgentTreeChief: Equatable, Sendable {
     }
 
     fileprivate var appJSON: AppJSON {
-        ["id": id, "participant": participant ?? .null, "state": state]
+        ["id": .string(id), "participant": participant.map(AppJSON.string) ?? .null, "state": .string(state)]
     }
 }
 
@@ -65,8 +65,9 @@ public nonisolated struct AgentTreeNode: Equatable, Sendable {
     }
 
     fileprivate var appJSON: AppJSON {
-        ["id": id, "kind": kind, "parent_id": parentID ?? .null, "parent_key": parentKey ?? .null,
-         "state": state, "harness": harness ?? .null]
+        ["id": .string(id), "kind": .string(kind), "parent_id": parentID.map(AppJSON.string) ?? .null,
+         "parent_key": parentKey.map(AppJSON.string) ?? .null, "state": .string(state),
+         "harness": harness.map(AppJSON.string) ?? .null]
     }
 }
 
