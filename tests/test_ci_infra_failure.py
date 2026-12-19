@@ -53,6 +53,19 @@ class ClassifyTest(unittest.TestCase):
         for text in REAL:
             self.assertIsNone(infra_failure.classify(text), text)
 
+    def test_simulator_failures_veto_service_retry(self) -> None:
+        # Job 155286751479 prints xcresult summaries without Swift Testing's issue prefix.
+        service = INFRA_LINES["github-5xx"]
+        for failure in (
+            "iOS simulator test cases: Failed 3, Passed 5154, Skipped 43",
+            "FAILED: CmuxMobileKit-Package / CmuxMobileWorkspacesTests / QuickSlideStillPaceTests / example()",
+        ):
+            for output in (service + "\n" + failure, failure + "\n" + service):
+                with self.subTest(output=output):
+                    self.assertIsNone(infra_failure.retryable(output))
+        clean = "iOS simulator test cases: Failed 0, Passed 5154, Skipped 43"
+        self.assertIsNotNone(infra_failure.retryable(clean + "\n" + service))
+
     def test_plain_failure_is_not_infra(self) -> None:
         self.assertIsNone(infra_failure.classify("exit 1\nsomething went wrong"))
 
