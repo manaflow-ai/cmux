@@ -331,6 +331,21 @@ import Testing
         #expect(WorkspaceStatus(fleet, isOnline: true, seenAt: store.seenAt[fleet.id]) == .idle)
     }
 
+    /// Mark as Unread on a workspace opened on this phone shows its Done again: the open
+    /// (`seenAt`) no longer hides the Mac's unread flag it just set.
+    @Test func markAsUnreadAfterOpeningShowsDone() async throws {
+        let store = AppStore.mock(tabMemory: .inMemory())
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let fleet = try #require(store.workspace(id: "ws-infra"))
+        store.markSeen(fleet.id)
+        creator.setUnread(fleet, false)
+        #expect(WorkspaceStatus(try #require(store.workspace(id: fleet.id)), isOnline: true, seenAt: store.seenAt[fleet.id]) == .idle)
+        creator.setUnread(try #require(store.workspace(id: fleet.id)), true)
+        #expect(WorkspaceStatus(try #require(store.workspace(id: fleet.id)), isOnline: true, seenAt: store.seenAt[fleet.id]) == .done)
+        await creator.settle()
+        #expect(WorkspaceStatus(try #require(store.workspace(id: fleet.id)), isOnline: true, seenAt: store.seenAt[fleet.id]) == .done)
+    }
+
     @Test func mockHasTheRealisticMix() {
         let store = AppStore.mock(tabMemory: .inMemory())
         let team = store.activeTeam!
