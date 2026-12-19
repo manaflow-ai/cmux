@@ -152,7 +152,7 @@ extension ChiefConversationScreen {
                 .accessibilityIdentifier("chief.teams")
             }
         }
-        cmuxMobileToolbarItem(placement: .principal, hidden: true) {
+        CmuxMobileToolbarItem(placement: .principal, hidden: true) {
             // In the title's place, so the tab's title ("Chief") never shows over the avatar.
             Color.clear
                 .frame(width: 80, height: 44)
