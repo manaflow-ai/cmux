@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50514443641",
+  "recorded_at": "2026-12-19T17:09:48Z",
+  "reason": "cmux-tui bce745ad146d changes the image's cmux-tui (pinned 96dbb337935f)",
+  "dry_run": false,
+  "cmux_tui": "bce745ad146d10defbc213e332ed6f657275930b",
+  "fixes": [
+    {
+      "sha": "a815cadaf5e20eea39d9fcd570b5b2f3f455e70a",
+      "mergedAt": "2026-12-19T08:24:00-08:00",
+      "subject": "iPhone: New Agent Chat shows your three most used agents as a fan of app-icon tiles (#86709)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T17:09:48Z",
+    "snapshot_id": "sh-0d6d33409bac4f75ae6da99d34fa6b72",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50514443641): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "06c182d8c1671e9355c7fba5e3a218cd567b9f70",
+    "image": "cloud-native-auto-bce745ad-50514443641-1",
+    "revision": "ci-50514443641-1",
+    "at": "2026-12-19T17:09:48Z"
+  },
+  "rolled_back": false
+}
