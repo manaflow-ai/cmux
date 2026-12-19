@@ -1,0 +1,15 @@
+{
+  "id": "agent-widgets",
+  "title": "Agent Widgets: a described widget is built by the agent, runs in the JavaScriptCore sandbox at every size (Small, Medium, Large, Lock Screen) with data and empty, previews in the creation chat and saves to the gallery; the sandbox exposes no native function and stops a runaway script",
+  "source": ["feature:agent-widgets"],
+  "kit": ["CmuxMobileWidgetsTests/WidgetRuntimeTests"],
+  "ui": ["AgentWidgetsUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWidgets/**",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/AgentWidgetsBridge.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/FeatureRows/SettingsFeatureRows+Widgets.swift",
+    "cmux-next-ios/Widgets/**",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWidgetsTests/**",
+    "cmux-next-ios/UITests/AgentWidgetsUITests.swift"
+  ]
+}

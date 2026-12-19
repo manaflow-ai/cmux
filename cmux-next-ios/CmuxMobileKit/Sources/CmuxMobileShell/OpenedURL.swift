@@ -21,6 +21,9 @@ enum OpenedURL: Equatable {
     /// `cmux-dev://stress?preset=NAME` and `cmux-dev://perf?on=1` (DEBUG and Demo builds only): the
     /// Workspaces stress bench and the performance monitor (`PerfHub`): the link's host and query.
     case devPerf(String, [String: String])
+    /// `cmux://widgets` (any cmux scheme): Settings > Widgets, where a widget that has none
+    /// chosen sends the person (CmuxMobileWidgets `AgentWidgetUnsetView`).
+    case widgets
 
     /// What `url` opens; nil when the app opens nothing for it.
     init?(url: URL) {
@@ -42,7 +45,9 @@ enum OpenedURL: Equatable {
             return
         }
         #endif
-        if let invite = MachineInvite(url: url) {
+        if let scheme = url.scheme?.lowercased(), CmuxLink.isLinkScheme(scheme), url.host?.lowercased() == "widgets" {
+            self = .widgets
+        } else if let invite = MachineInvite(url: url) {
             self = .machineInvite(invite)
         } else if let link = CmuxLink(url: url) {
             self = .link(link)

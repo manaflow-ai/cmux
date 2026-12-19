@@ -40,6 +40,7 @@ ENTITLEMENTS = {
     "CmuxMobileApp.app": "cmux-next-ios/App/CmuxMobileApp-Keychain.entitlements",
     "CmuxMobileNotificationContent.appex": "cmux-next-ios/NotificationContent/NotificationContent.entitlements",
     "CmuxMobileNotificationService.appex": "cmux-next-ios/NotificationService/NotificationService.entitlements",
+    "CmuxMobileWidgetExtension.appex": "cmux-next-ios/Widgets/AgentWidgets.entitlements",
 }
 PROFILE_DIRS = ("~/Library/Developer/Xcode/UserData/Provisioning Profiles", "~/Library/MobileDevice/Provisioning Profiles")
 

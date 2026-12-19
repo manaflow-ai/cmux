@@ -1,0 +1,692 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Pair a Mac with cmux so an agent can build widgets.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Pair a Mac with cmux so an agent can build widgets."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Koppel einen Mac mit cmux, damit ein Agent Widgets erstellen kann."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Associez un Mac à cmux pour qu’un agent puisse créer des widgets."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "اقرن جهاز Mac مع cmux ليتمكّن وكيل من إنشاء الودجات."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Vincula un Mac con cmux para que un agente pueda crear widgets."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "將 Mac 與 cmux 配對，代理程式就能建立小工具。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "将 Mac 与 cmux 配对，智能体即可构建小组件。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac을 cmux와 페어링하면 에이전트가 위젯을 만들 수 있습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac を cmux とペアリングすると、エージェントがウィジェットを作成できます。"}}
+      }
+    },
+    "Chief isn't connected. Open Chief on your Mac to write widgets.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief isn't connected. Open Chief on your Mac to write widgets."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chief ist nicht verbunden. Öffne Chief auf deinem Mac, um Widgets zu erstellen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chief n’est pas connecté. Ouvrez Chief sur votre Mac pour créer des widgets."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Chief غير متصل. افتح Chief على جهاز Mac لإنشاء الودجات."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Chief no está conectado. Abre Chief en tu Mac para crear widgets."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 未連線。請在 Mac 上開啟 Chief 以建立小工具。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 未连接。请在 Mac 上打开 Chief 以构建小组件。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief에 연결되어 있지 않습니다. 위젯을 만들려면 Mac에서 Chief를 여세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief に接続されていません。ウィジェットを作成するには Mac で Chief を開いてください。"}}
+      }
+    },
+    "Couldn't send your request to Chief.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't send your request to Chief."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Deine Anfrage konnte nicht an Chief gesendet werden."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible d’envoyer votre demande à Chief."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر إرسال طلبك إلى Chief."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se pudo enviar tu solicitud a Chief."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法將你的要求傳送給 Chief。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法将你的请求发送给 Chief。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "요청을 Chief에 보내지 못했습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "リクエストを Chief に送信できませんでした。"}}
+      }
+    },
+    "Chief hasn't finished this widget yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief hasn't finished this widget yet."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chief hat dieses Widget noch nicht fertiggestellt."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chief n’a pas encore terminé ce widget."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لم ينتهِ Chief من هذه الودجة بعد."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Chief aún no ha terminado este widget."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 尚未完成這個小工具。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 尚未完成这个小组件。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief가 아직 이 위젯을 완성하지 않았습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief はまだこのウィジェットを完成させていません。"}}
+      }
+    },
+    "%@ needs a fix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%@ needs a fix"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%@ muss korrigiert werden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%@ doit être corrigé"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "%@ يحتاج إلى إصلاح"}},
+        "es": {"stringUnit": {"state": "translated", "value": "%@ necesita una corrección"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%@ 需要修正"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ 需要修复"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@ 수정 필요"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ の修正が必要です"}}
+      }
+    },
+    "Open cmux to fix it with an agent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Open cmux to fix it with an agent."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Öffne cmux, um es mit einem Agenten zu reparieren."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ouvrez cmux pour le corriger avec un agent."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "افتح cmux لإصلاحه مع وكيل."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Abre cmux para corregirlo con un agente."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "開啟 cmux，請代理程式修正。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "打开 cmux，让智能体来修复。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux를 열어 에이전트로 수정하세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux を開いて、エージェントで修正しましょう。"}}
+      }
+    },
+    "Make a widget in cmux": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Make a widget in cmux"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Widget in cmux erstellen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Créer un widget dans cmux"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أنشئ ودجت في cmux"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Crea un widget en cmux"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "在 cmux 中製作小工具"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在 cmux 中创建小组件"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux에서 위젯 만들기"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux でウィジェットを作成"}}
+      }
+    },
+    "Agent Widget": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Agent Widget"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Agent-Widget"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Widget d’agent"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ودجت الوكيل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Widget de agente"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "代理程式小工具"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "智能体小组件"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "에이전트 위젯"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "エージェントウィジェット"}}
+      }
+    },
+    "Describe one in cmux.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Describe one in cmux."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Beschreibe eines in cmux."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Décrivez-en un dans cmux."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "صِف واحدًا في cmux."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Describe uno en cmux."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "在 cmux 中描述你想要的小工具。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在 cmux 中描述你想要的小组件。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux에서 설명해 보세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux で説明してください。"}}
+      }
+    },
+    "Make a widget": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Make a widget"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Widget erstellen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Créer un widget"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أنشئ ودجت"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Crear un widget"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "製作小工具"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "创建小组件"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "위젯 만들기"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ウィジェットを作成"}}
+      }
+    },
+    "Describe it in cmux and an agent builds it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Describe it in cmux and an agent builds it."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Beschreibe es in cmux, und ein Agent erstellt es."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Décrivez-le dans cmux et un agent le crée."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "صِفه في cmux وسيبنيه وكيل."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Descríbelo en cmux y un agente lo crea."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "在 cmux 中描述，代理程式就會幫你建立。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在 cmux 中描述，智能体就会为你构建。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux에서 설명하면 에이전트가 만들어 줍니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux で説明すると、エージェントが作成します。"}}
+      }
+    },
+    "Widgets": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Widgets"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Widgets"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Widgets"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الودجات"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Widgets"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "小工具"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "小组件"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "위젯"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ウィジェット"}}
+      }
+    },
+    "An agent writes the widget from predefined components and checks it at every size. It runs on this iPhone and reads your agents, workspaces and notifications.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "An agent writes the widget from predefined components and checks it at every size. It runs on this iPhone and reads your agents, workspaces and notifications."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Ein Agent schreibt das Widget aus vordefinierten Komponenten und prüft es in jeder Größe. Es läuft auf diesem iPhone und liest deine Agenten, Arbeitsbereiche und Mitteilungen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Un agent écrit le widget à partir de composants prédéfinis et le vérifie dans chaque taille. Il s’exécute sur cet iPhone et lit vos agents, espaces de travail et notifications."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يكتب وكيل الودجت من مكوّنات محدّدة مسبقًا ويفحصه في كل حجم. يعمل على هذا الـ iPhone ويقرأ وكلاءك ومساحات العمل والإشعارات."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Un agente escribe el widget a partir de componentes predefinidos y lo comprueba en cada tamaño. Se ejecuta en este iPhone y lee tus agentes, espacios de trabajo y notificaciones."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "代理程式會用預先定義的元件撰寫小工具，並在每種尺寸下檢查。小工具在這部 iPhone 上執行，並會讀取你的代理程式、工作區與通知。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "智能体会用预定义的组件编写小组件，并在每种尺寸下检查。小组件在这部 iPhone 上运行，并会读取你的智能体、工作区和通知。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "에이전트가 미리 정의된 구성요소로 위젯을 작성하고 모든 크기에서 확인합니다. 위젯은 이 iPhone에서 실행되며 에이전트, 워크스페이스, 알림을 읽습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "エージェントが定義済みのコンポーネントからウィジェットを作成し、すべてのサイズで確認します。この iPhone で実行され、エージェント、ワークスペース、通知を読み取ります。"}}
+      }
+    },
+    "No widgets yet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "No widgets yet"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Noch keine Widgets"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aucun widget pour le moment"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا توجد ودجات بعد"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Aún no hay widgets"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "尚無小工具"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "还没有小组件"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "아직 위젯이 없습니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ウィジェットはまだありません"}}
+      }
+    },
+    "Describe one above, or start from one below.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Describe one above, or start from one below."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Beschreibe oben eines oder starte mit einem der folgenden."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Décrivez-en un ci-dessus, ou partez d’un modèle ci-dessous."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "صِف واحدًا أعلاه، أو ابدأ من أحد الخيارات أدناه."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Describe uno arriba o empieza con uno de abajo."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "在上方描述一個，或從下方的範例開始。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在上方描述一个，或从下方的示例开始。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "위에서 설명하거나 아래 예시로 시작하세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "上で説明するか、下の例から始めましょう。"}}
+      }
+    },
+    "Your Widgets": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your Widgets"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Deine Widgets"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vos widgets"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ودجاتك"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tus widgets"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的小工具"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的小组件"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "내 위젯"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "あなたのウィジェット"}}
+      }
+    },
+    "To add one, touch and hold your Home Screen or Lock Screen, tap Edit, then Add Widget, and choose cmux. Edit the widget to pick which one it shows.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "To add one, touch and hold your Home Screen or Lock Screen, tap Edit, then Add Widget, and choose cmux. Edit the widget to pick which one it shows."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Zum Hinzufügen tippe und halte auf deinem Home-Bildschirm oder Sperrbildschirm, tippe auf „Bearbeiten“, dann auf „Widget hinzufügen“ und wähle „cmux“. Bearbeite das Widget, um auszuwählen, welches Widget angezeigt wird."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Pour en ajouter un, maintenez le doigt sur votre écran d’accueil ou votre écran verrouillé, touchez Modifier, puis Ajouter un widget, et choisissez cmux. Modifiez le widget pour choisir celui qu’il affiche."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لإضافة ودجت، المس مع الاستمرار الشاشة الرئيسية أو شاشة القفل، ثم اضغط على تعديل، ثم إضافة ودجت، واختر cmux. عدّل الودجت لاختيار ما يعرضه."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Para añadir uno, mantén pulsada la pantalla de inicio o la pantalla de bloqueo, toca Editar, luego Añadir widget y elige cmux. Edita el widget para elegir cuál muestra."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "若要加入，請長按主畫面或鎖定畫面，輕點「編輯」，再點「加入小工具」，然後選擇 cmux。編輯小工具即可選擇要顯示的內容。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "要添加小组件，请长按主屏幕或锁定屏幕，轻点“编辑”，再轻点“添加小组件”，然后选择 cmux。编辑小组件即可选择要显示的内容。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "추가하려면 홈 화면 또는 잠금 화면을 길게 누르고 편집을 탭한 다음 위젯 추가를 탭하고 cmux를 선택하세요. 위젯을 편집하여 표시할 항목을 선택할 수 있습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "追加するには、ホーム画面またはロック画面を長押しし、「編集」をタップして「ウィジェットを追加」をタップし、cmux を選びます。ウィジェットを編集すると、表示する内容を選べます。"}}
+      }
+    },
+    "Start From": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Start From"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Starten mit"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Partir de"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ابدأ من"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Empezar desde"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "從範例開始"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "从示例开始"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "예시로 시작"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "例から始める"}}
+      }
+    },
+    "Show my running agents": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Show my running agents"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Meine laufenden Agenten anzeigen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Afficher mes agents en cours d’exécution"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "عرض الوكلاء قيد التشغيل لديّ"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Mostrar mis agentes en ejecución"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "顯示我執行中的代理程式"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "显示我正在运行的智能体"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "실행 중인 내 에이전트 표시"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "実行中のエージェントを表示"}}
+      }
+    },
+    "PR status board": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "PR status board"}},
+        "de": {"stringUnit": {"state": "translated", "value": "PR-Statusübersicht"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Tableau d’état des PR"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لوحة حالة PR"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Panel de estado de PR"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "PR 狀態看板"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "PR 状态看板"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "PR 상태 보드"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "PR ステータスボード"}}
+      }
+    },
+    "Retro scoreboard for wins and losses": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Retro scoreboard for wins and losses"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Retro-Anzeigetafel für Siege und Niederlagen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Tableau de scores rétro pour les victoires et les défaites"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لوحة نتائج بطابع كلاسيكي للانتصارات والخسائر"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Marcador retro de victorias y derrotas"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "復古計分板，記錄勝敗"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "复古记分牌，记录胜负"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "승패를 보여 주는 레트로 점수판"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "勝ち負けのレトロなスコアボード"}}
+      }
+    },
+    "What's waiting on me": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "What's waiting on me"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Was auf mich wartet"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "En attente de ma part"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "بانتظار إجراء مني"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Lo que me está esperando"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "等我處理的事項"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "等我处理的事项"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "내 처리를 기다리는 항목"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "対応待ちの項目"}}
+      }
+    },
+    "Describe a widget": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Describe a widget"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Widget beschreiben"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Décrire un widget"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "صِف ودجت"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Describe un widget"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "描述小工具"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "描述小组件"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "위젯 설명하기"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ウィジェットを説明"}}
+      }
+    },
+    "A PR board with failing checks first…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "A PR board with failing checks first…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Ein PR-Board, das fehlgeschlagene Checks zuerst zeigt…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Un tableau de PR avec les vérifications en échec en premier…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لوحة PR تعرض الفحوصات الفاشلة أولًا…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Un panel de PR con las comprobaciones fallidas primero…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "先顯示檢查失敗項目的 PR 看板…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "优先显示检查失败项的 PR 看板…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "실패한 검사를 먼저 보여 주는 PR 보드…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "失敗したチェックを先頭に表示する PR ボード…"}}
+      }
+    },
+    "Build": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Build"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Erstellen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Créer"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إنشاء"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Crear"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "建立"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "生成"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "만들기"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "作成"}}
+      }
+    },
+    "Stopped: ran too long": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Stopped: ran too long"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gestoppt: Laufzeit zu lang"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Arrêté : exécution trop longue"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم الإيقاف: استغرق وقتًا طويلًا جدًا"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Detenido: tardó demasiado"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已停止：執行時間過長"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已停止：运行时间过长"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "중지됨: 실행 시간이 너무 깁니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "停止しました：実行時間が長すぎます"}}
+      }
+    },
+    "%@ is writing your widget…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%@ is writing your widget…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%@ schreibt dein Widget…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%@ écrit votre widget…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "%@ يكتب الودجت الخاص بك…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "%@ está escribiendo tu widget…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%@ 正在撰寫你的小工具…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ 正在编写你的小组件…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@ 에이전트가 위젯을 작성하는 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ がウィジェットを作成中…"}}
+      }
+    },
+    "Script": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Script"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Skript"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Script"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "النص البرمجي"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Script"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "指令碼"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "脚本"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "스크립트"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "スクリプト"}}
+      }
+    },
+    "New Widget": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "New Widget"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Neues Widget"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Nouveau widget"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ودجت جديد"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Nuevo widget"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "新增小工具"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "新建小组件"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "새 위젯"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "新規ウィジェット"}}
+      }
+    },
+    "Cancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Cancel"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Abbrechen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Annuler"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إلغاء"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cancelar"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "取消"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "取消"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "취소"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "キャンセル"}}
+      }
+    },
+    "Save": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Save"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Sichern"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Enregistrer"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "حفظ"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Guardar"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "儲存"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "存储"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "저장"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "保存"}}
+      }
+    },
+    "Add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Add"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Hinzufügen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ajouter"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إضافة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Añadir"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "加入"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "添加"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "추가"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "追加"}}
+      }
+    },
+    "Small": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Small"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Klein"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Petit"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "صغير"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Pequeño"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "小"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "小"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "소형"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "小"}}
+      }
+    },
+    "Medium": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Medium"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Mittel"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Moyen"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "متوسط"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Mediano"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "中"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "中"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "중형"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "中"}}
+      }
+    },
+    "Large": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Large"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Groß"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Grand"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "كبير"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Grande"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "大"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "大"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "대형"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "大"}}
+      }
+    },
+    "Lock": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Lock"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Sperre"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Verrou"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "القفل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Bloqueo"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "鎖定"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "锁定"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "잠금"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ロック"}}
+      }
+    },
+    "Building…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Building…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Wird erstellt…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Création…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ الإنشاء…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Creando…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "建立中…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "生成中…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "만드는 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "作成中…"}}
+      }
+    },
+    "Your widget appears here": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your widget appears here"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dein Widget erscheint hier"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Votre widget apparaît ici"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "سيظهر الودجت الخاص بك هنا"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tu widget aparece aquí"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的小工具會顯示在這裡"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的小组件会显示在这里"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "위젯이 여기에 표시됩니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ウィジェットがここに表示されます"}}
+      }
+    },
+    "Describe your widget": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Describe your widget"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Beschreibe dein Widget"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Décrivez votre widget"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "صِف الودجت الخاص بك"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Describe tu widget"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "描述你的小工具"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "描述你的小组件"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "위젯을 설명하세요"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ウィジェットを説明してください"}}
+      }
+    },
+    "Ask for a change": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Ask for a change"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Änderung anfragen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Demander une modification"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "اطلب تعديلًا"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Pide un cambio"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "要求修改"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "要求修改"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "변경 요청"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "変更をリクエスト"}}
+      }
+    },
+    "Send": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Send"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Senden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Envoyer"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إرسال"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Enviar"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "傳送"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "发送"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "보내기"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "送信"}}
+      }
+    },
+    "Lock Circle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Lock Circle"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Sperre Kreis"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Verrou rond"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "قفل دائري"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Bloqueo circular"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "鎖定圓形"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "锁定圆形"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "잠금 원형"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ロック円形"}}
+      }
+    },
+    "Lock Rectangle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Lock Rectangle"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Sperre Rechteck"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Verrou rectangle"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "قفل مستطيل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Bloqueo rectangular"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "鎖定矩形"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "锁定矩形"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "잠금 직사각형"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ロック長方形"}}
+      }
+    },
+    "Lock Inline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Lock Inline"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Sperre Inline"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Verrou en ligne"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "قفل مضمّن"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Bloqueo en línea"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "鎖定內嵌"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "锁定内嵌"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "잠금 인라인"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ロックインライン"}}
+      }
+    },
+    "Here's “%@”. Tell me what to change, or add it as it is.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Here's “%@”. Tell me what to change, or add it as it is."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Hier ist „%@“. Sag mir, was ich ändern soll, oder füge es so hinzu, wie es ist."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Voici « %@ ». Dites-moi quoi modifier, ou ajoutez-le tel quel."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "هذا هو “%@”. أخبرني بما يجب تغييره، أو أضِفه كما هو."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Aquí está “%@”. Dime qué cambiar o añádelo tal cual."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "這是「%@」。告訴我要修改什麼，或直接加入。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这是“%@”。告诉我要修改什么，或直接添加。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "“%@”입니다. 수정할 내용을 알려 주시거나 그대로 추가하세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "「%@」を作成しました。変更したい点を教えてください。このまま追加することもできます。"}}
+      }
+    },
+    "Stopped.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Stopped."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gestoppt."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Arrêté."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم الإيقاف."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Detenido."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已停止。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已停止。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "중지되었습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "停止しました。"}}
+      }
+    },
+    "Done. Check each size above, then add it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Done. Check each size above, then add it."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Fertig. Prüfe oben jede Größe und füge es dann hinzu."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Terminé. Vérifiez chaque taille ci-dessus, puis ajoutez-le."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم. تحقّق من كل حجم أعلاه ثم أضِفه."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Listo. Revisa cada tamaño de arriba y luego añádelo."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "完成。請檢查上方每種尺寸，然後加入。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "完成。请检查上方每种尺寸，然后添加。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "완료되었습니다. 위의 각 크기를 확인한 다음 추가하세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "完了しました。上の各サイズを確認してから追加してください。"}}
+      }
+    },
+    "My widget": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "My widget"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Mein Widget"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Mon widget"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الودجت الخاص بي"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Mi widget"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "我的小工具"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "我的小组件"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "내 위젯"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "マイウィジェット"}}
+      }
+    },
+    "The agent's widget didn't run: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The agent's widget didn't run: %@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Das Widget des Agenten wurde nicht ausgeführt: %@"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Le widget de l’agent ne s’est pas exécuté : %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لم يعمل ودجت الوكيل: %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "El widget del agente no se ejecutó: %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "代理程式的小工具未能執行：%@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "智能体的小组件未能运行：%@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "에이전트의 위젯이 실행되지 않았습니다: %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "エージェントのウィジェットが実行されませんでした：%@"}}
+      }
+    }
+  },
+  "version": "1.0"
+}
