@@ -460,7 +460,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         snapshot.workspaceGroups = WorkspaceGroupConfig.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.nowPlaying = NowPlayingSettings.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.colorTransition = ColorTransitionSetting.parse(root, diagnostics: &snapshot.diagnostics)
-        CmuxConfigSnapshot.parseAppAppearance(root, into: &snapshot)
+        AppearanceModeSetting.parseAppAppearance(root, into: &snapshot)
         ColumnLayoutSettings.parse(root, into: &snapshot)
         CmuxConfigSnapshot.parsePanePlacement(root, into: &snapshot)
         CmuxConfigSnapshot.parseWorkspaceList(root, into: &snapshot)

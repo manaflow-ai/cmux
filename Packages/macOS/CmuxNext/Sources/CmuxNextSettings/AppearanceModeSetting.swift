@@ -41,7 +41,7 @@ extension AppearanceModeSetting {
     }
 }
 
-extension CmuxConfigSnapshot {
+extension AppearanceModeSetting {
     static func parseAppAppearance(_ root: JSONValue, into snapshot: inout CmuxConfigSnapshot) {
         snapshot.appIcon = ColumnLayoutSettings.choice(root, AppIconMode.configPath, fallback: AppIconMode.fallback, diagnostics: &snapshot.diagnostics)
         snapshot.appearanceMode = AppearanceModeSetting.parse(root, diagnostics: &snapshot.diagnostics)
