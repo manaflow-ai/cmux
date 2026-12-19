@@ -204,6 +204,7 @@
             "rows" : [
               "updates.channel",
               "updates.automatic",
+              "updates.oneClickInstall",
               "updates.daemon",
               "updates.liveWebReload",
               "updates.showWhatsNew",
@@ -11986,7 +11987,7 @@
         "one click"
       ],
       "kind" : "toggle",
-      "page_hidden" : true,
+      "page_hidden" : false,
       "path" : [
         "updates",
         "oneClickInstall"
@@ -12050,13 +12051,13 @@
           "app_operations" : [
 
           ],
-          "editor" : null,
-          "offered" : false,
+          "editor" : "toggle",
+          "offered" : true,
           "operations" : [
-
+            "palette.toggleSetting"
           ],
-          "reason" : "folded into Automatic Updates (2026-11-22); cmux.json only",
-          "row" : null
+          "reason" : null,
+          "row" : "setting:updates.oneClickInstall"
         },
         "socket" : {
           "aliases" : [

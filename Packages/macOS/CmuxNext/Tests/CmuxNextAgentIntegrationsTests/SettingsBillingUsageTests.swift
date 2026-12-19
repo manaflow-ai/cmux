@@ -83,7 +83,7 @@ import Testing
     @Test func aConcurrentRunnerReturnsToTheMainActorBeforeNamingThePlan() async throws {
         let named = NamedOn()
         let billing = SettingsBillingUsage(cli: { URL(fileURLWithPath: "/bin/true") },
-                                           planName: { _ in named.mainThread = Thread.isMainThread; return "cmux NEXT Pro" },
+                                           planName: { _ in named.mainThread = pthread_main_np() != 0; return "cmux NEXT Pro" },
                                            runCLI: Self.concurrentAnswer)
         let summary = try await billing.call(SettingsBillingUsage.summaryOp, params: .null, context: PageCallContext(page: "cmux.settings"))
         #expect(summary["plan_name"]?.stringValue == "cmux NEXT Pro")

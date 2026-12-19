@@ -22,6 +22,7 @@ struct UpdatesOneClickInstallSettingTests {
     @Test func settingsListsItAndAgentsMayNotSetIt() throws {
         let row = try #require(SettingsSchema.all.first { $0.path == UpdatesSettings.oneClickInstallPath }, "Settings has no row")
         #expect(row.defaultValue == .bool(false))
+        #expect(row.isShownOnSettingsPage)
         #expect(SettingsSchema.agentRefusedKeys["updates.oneClickInstall"] == .userOnly)
         #expect(SettingsSchema.agentSettable(row) == false)
     }
