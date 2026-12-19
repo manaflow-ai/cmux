@@ -165,11 +165,9 @@ extension ConversationViewController: ConversationComposerViewDelegate {
             // Give the Chief send-flight regression a handle for the actual drawn copy. The
             // collection-view cell is hidden during this short flight, so sampling its frame
             // would only measure the destination row rather than the bubble on screen.
-            if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-send-flight-probe") {
-                mover.isAccessibilityElement = true
-                mover.accessibilityIdentifier = "conversation.send-flight"
-                mover.accessibilityLabel = model.message.text
-            }
+            mover.isAccessibilityElement = true
+            mover.accessibilityIdentifier = "conversation.send-flight"
+            mover.accessibilityLabel = model.message.text
 #endif
             mover.addSubview(bubble)
             mover.addSubview(clip)
