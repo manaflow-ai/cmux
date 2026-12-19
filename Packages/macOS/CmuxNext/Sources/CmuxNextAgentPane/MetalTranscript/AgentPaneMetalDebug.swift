@@ -7,6 +7,7 @@ public import CmuxNextSettings
 /// `debug.metal_transcript` (DEBUG builds) and the launch hook: the Metal transcript prototype's debug window and the
 /// switch beside the React pane. Windows open with `orderFrontRegardless` (never activating the app).
 ///
+/// Every window takes `detail` (`normal`, the pane's default, or `verbose`: every tool and edit opened).
 /// `action`: `open` (`fixture`, default `mixed-10k`; `size` for the huge sets; `appearance` `light`|`dark`; `screen`, a
 /// screen's name; `width`, `height`; `stream`: append the `stream` fixture to the newest item at 30 chunks a second),
 /// `bench` (`fixtures`, comma separated; `out`, the JSON path), `close`, `live` (`enabled`: the Metal transcript beside
@@ -15,8 +16,20 @@ public import CmuxNextSettings
 public struct AgentPaneMetalDebug {
     private static var stream: (bytes: [UInt8], at: Int)?
 
-    /// Opens the debug window on `CMUX_METAL_TRANSCRIPT_FIXTURE` or runs `CMUX_METAL_TRANSCRIPT_BENCH`, if set.
-    public static func openFromEnvironment() { MetalTranscriptDebugWindow.openFromEnvironment() }
+    /// Opens the debug window on `CMUX_METAL_TRANSCRIPT_FIXTURE` or runs `CMUX_METAL_TRANSCRIPT_BENCH`, if set, in the
+    /// React pane's look (``MacAgentPanePresenter``): Normal detail on a fixture, Verbose for the bench (so the huge
+    /// fixtures' tool output and diffs draw), or `CMUX_METAL_TRANSCRIPT_DETAIL=normal|verbose`.
+    public static func openFromEnvironment() {
+        let environment = MetalTranscriptDebug.environment
+        let bench = environment["CMUX_METAL_TRANSCRIPT_BENCH"] != nil
+        usePresenter(environment["CMUX_METAL_TRANSCRIPT_DETAIL"] ?? (bench ? "verbose" : "normal"))
+        MetalTranscriptDebugWindow.openFromEnvironment()
+    }
+
+    private static func usePresenter(_ detail: String) {
+        let level: MacAgentPanePresenter.Detail = detail == "verbose" ? .verbose : .normal
+        MetalTranscriptDebugWindow.presenter = { MacAgentPanePresenter(detail: level) }
+    }
 
     public static func handle(_ params: [String: JSONValue]) -> JSONValue {
         switch params["action"]?.stringValue ?? "state" {
@@ -46,6 +59,7 @@ public struct AgentPaneMetalDebug {
 
     private static func open(_ params: [String: JSONValue]) -> MetalTranscriptDebugWindow? {
         MetalTranscriptDebugWindow.shared?.window.close()
+        usePresenter(params["detail"]?.stringValue ?? (params["action"]?.stringValue == "bench" ? "verbose" : "normal"))
         let size = CGSize(width: params["width"]?.doubleValue ?? 1440, height: params["height"]?.doubleValue ?? 900)
         guard let screen = MetalTranscriptDebugWindow(size: size) else { return nil }
         MetalTranscriptDebugWindow.shared = screen

@@ -17,7 +17,7 @@ final class AgentPaneMetalSide {
     private var feed: AgentPaneMetalFeed?
 
     private init?() {
-        guard let view = MetalTranscriptNSView() else { return nil }
+        guard let view = MetalTranscriptNSView(presenter: MacAgentPanePresenter()) else { return nil }
         self.view = view
         feed = AgentPaneMetalFeed { [weak self] change in
             guard let self else { return }
