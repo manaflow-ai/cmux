@@ -3,10 +3,8 @@ public import CmuxRemoteLayerWire
 public import Darwin
 import Foundation
 
-/// The transport used by a pane session. A v1 session gets a real channel. A
-/// v2 session gets a surface proxy backed by one shared helper channel.
 @MainActor
-public protocol RemoteLayerSessionChannel: AnyObject {
+protocol RemoteLayerSessionChannel: AnyObject {
     @discardableResult func send(_ message: RemoteLayerMessage) -> Bool
     func close()
     var isClosed: Bool { get }
@@ -15,349 +13,256 @@ public protocol RemoteLayerSessionChannel: AnyObject {
 
 extension RemoteLayerMainChannel: RemoteLayerSessionChannel {}
 
-/// Owns a helper process and multiplexes its panes as protocol surfaces. The
-/// runtime is intentionally independent of a pane view so a helper can stay
-/// alive while it has no surfaces and can be supervised after a crash.
+/// The process owns the socket, the grant, version negotiation and the restart clock.
+/// A tab owns only a registration on it. All mutation is serialized on the main actor.
 @MainActor
 public final class RemoteLayerHelperRuntime {
-    public enum Failure: Error, Equatable {
-        case legacyHelperSupportsOneSurface
+    enum Failure: Error { case legacyHelperSupportsOneSurface }
+
+    struct SurfaceRegistration {
+        let channel: any RemoteLayerSessionChannel
+        let pid: pid_t
+        let preview: RemoteLayerHelperSigner?
+        let app: String?
+        let standing: RemoteLayerHelperStanding
+        let facts: RemoteLayerCmuxFacts?
     }
 
-    public struct SurfaceRegistration {
-        public let channel: any RemoteLayerSessionChannel
-        public let pid: pid_t
-        public let preview: RemoteLayerHelperSigner?
-        public let app: String?
-        public let standing: RemoteLayerHelperStanding
-        public let facts: RemoteLayerCmuxFacts?
-    }
-
-    private struct Endpoint {
+    final class SurfaceChannel: RemoteLayerSessionChannel {
+        weak var runtime: RemoteLayerHelperRuntime?
+        let id: String
+        let args: [String]
         let onMessage: @MainActor (RemoteLayerMessage) -> Void
         let onClose: @MainActor (RemoteLayerChannel.CloseReason) -> Void
-    }
+        var open: RemoteLayerMessage.SurfaceOpen?
+        var state: RemoteLayerMessage.SurfaceState?
+        var activation: RemoteLayerMessage.Activation?
 
-    @MainActor
-    private final class SurfaceChannel: RemoteLayerSessionChannel {
-        let runtime: RemoteLayerHelperRuntime
-        let id: RemoteLayerSurfaceID
-        let args: [String]
-        private(set) var closed = false
-
-        init(runtime: RemoteLayerHelperRuntime, id: RemoteLayerSurfaceID, args: [String]) {
+        init(_ runtime: RemoteLayerHelperRuntime, id: String, args: [String],
+             onMessage: @escaping @MainActor (RemoteLayerMessage) -> Void,
+             onClose: @escaping @MainActor (RemoteLayerChannel.CloseReason) -> Void) {
             self.runtime = runtime
             self.id = id
             self.args = args
+            self.onMessage = onMessage
+            self.onClose = onClose
         }
 
         @discardableResult
         func send(_ message: RemoteLayerMessage) -> Bool {
-            guard !closed else { return false }
-            if case .hello(let hello) = message {
-                return runtime.openSurface(id: id, args: args, hello: hello)
+            guard let runtime, runtime.surfaces[id] === self else { return false }
+            switch message {
+            case .hello(let hello):
+                open = .init(id: id, geometry: hello.geometry, appearance: hello.appearance,
+                             focus: .init(focused: hello.focused), args: args)
+                return runtime.open(self, hello: hello)
+            case .quit: close(); return true
+            case .surfaceState(let value): state = value
+            case .geometry(var geometry):
+                geometry.fence = nil
+                open?.geometry = geometry
+            case .appearance(let look): open?.appearance = look
+            case .focus(let focus): open?.focus = focus
+            case .activation(let value): activation = value
+            default: break
             }
-            if case .quit = message {
-                close()
-                return true
-            }
-            if case .surfaceState(let state) = message {
-                let addressed = state.id == id ? state : .init(id: id, state: state.state, reason: state.reason)
-                return runtime.sendAddressed(id: id, message: .surfaceState(addressed))
-            }
-            return runtime.sendAddressed(id: id, message: message)
+            return runtime.send(id, message)
         }
 
         func close() {
-            guard !closed else { return }
-            closed = true
-            runtime.closeSurface(id: id)
+            guard let runtime, runtime.surfaces[id] === self else { return }
+            runtime.remove(id)
+            self.runtime = nil
         }
 
-        var isClosed: Bool { closed || runtime.channel?.isClosed != false }
-        var peerPID: pid_t? { runtime.channel?.peerPID }
+        var isClosed: Bool { runtime?.channel?.isClosed != false }
+        var peerPID: pid_t? { runtime?.channel?.peerPID }
     }
 
     public let source: RemoteLayerHelperSource
-    private let launcher: any RemoteLayerHelperLaunching
-    private var once: RemoteLayerHelperSigner?
-    private var channel: RemoteLayerMainChannel?
-    private var handle: RemoteLayerHelperHandle?
-    private var lastStanding = RemoteLayerHelperStanding()
-    private var lastFacts: RemoteLayerCmuxFacts?
-    private var startTask: Task<RemoteLayerHelperHandle, Error>?
-    private var surfaces: [RemoteLayerSurfaceID: Endpoint] = [:]
-    private var proxies: [RemoteLayerSurfaceID: SurfaceChannel] = [:]
-    private var opened: Set<RemoteLayerSurfaceID> = []
-    private var opens: [RemoteLayerSurfaceID: RemoteLayerMessage.SurfaceOpen] = [:]
-    private var surfaceOpenSent: Set<RemoteLayerSurfaceID> = []
-    private var pendingMessages: [(RemoteLayerSurfaceID, RemoteLayerMessage)] = []
-    private var protocolVersion: Int?
-    private var processHelloSent = false
-    private var generation = 0
-    private var restartBackoff = Backoff(initial: .seconds(1), maximum: .seconds(30), jitter: 0)
-    private var stopped = false
-    private var background = false
+    let launcher: any RemoteLayerHelperLaunching
+    var channel: RemoteLayerMainChannel?
+    var handle: RemoteLayerHelperHandle?
+    var ending: RemoteLayerHelperEnding?
+    var startTask: Task<Void, Error>?
+    var surfaces: [String: SurfaceChannel] = [:]
+    var pending: [(String, RemoteLayerMessage)] = []
+    var ready: RemoteLayerMessage.Ready?
+    var firstID: String?
+    var sentHello = false
+    var generation = 0
+    var backoff = Backoff(initial: .seconds(1), maximum: .seconds(30), jitter: 0)
+    let retry: DemandTimer
+    let stable: DemandTimer
+    let connectionTimeout: DemandTimer
+    var supervising = false
+    var quitting = false
+    var exit: RemoteLayerHelperExit?
+    var onSurfaceRequest: ((RemoteLayerMessage.SurfaceRequest) -> Void)?
+    var onAccessRequest: ((RemoteLayerMessage.AccessRequest) -> Void)?
+    var onStanding: ((RemoteLayerHelperStanding, RemoteLayerCmuxFacts?) -> Void)?
+    var helperID: String? { handle?.standing.id }
+    var isRunning: Bool { channel != nil }
+    var initialAppearance: RemoteLayerMessage.Appearance?
+    var active = false
+    var idle = false
 
-    /// Called when the helper asks cmux to create a pane. The owner supplies
-    /// the new pane's key and calls `openSurface` for it.
-    public var onSurfaceRequest: ((RemoteLayerMessage.SurfaceRequest) -> Void)?
-    /// Called for app lifecycle messages before they are fanned out to panes.
-    public var onLifecycle: ((RemoteLayerMessage.Lifecycle) -> Void)?
-
-    public var helperID: String? { lastStanding.id }
-    public var isRunning: Bool { channel != nil }
-
-    public init(source: RemoteLayerHelperSource, launcher: any RemoteLayerHelperLaunching,
-                once: RemoteLayerHelperSigner? = nil) {
+    init(source: RemoteLayerHelperSource, launcher: any RemoteLayerHelperLaunching,
+         clock: any Clock<Duration> = ContinuousClock()) {
         self.source = source
         self.launcher = launcher
-        self.once = once
+        retry = DemandTimer(owner: "remote-layer.restart", clock: clock)
+        stable = DemandTimer(owner: "remote-layer.stable", clock: clock)
+        connectionTimeout = DemandTimer(owner: "remote-layer.connect", clock: clock)
     }
 
-    /// Registers a surface. Starting is shared and serialized, so concurrent
-    /// panes never spawn two processes for the same helper route.
-    public func registerSurface(id: RemoteLayerSurfaceID, args: [String] = [], once: RemoteLayerHelperSigner? = nil,
-                                onMessage: @escaping @MainActor (RemoteLayerMessage) -> Void,
-                                onClose: @escaping @MainActor (RemoteLayerChannel.CloseReason) -> Void) async throws -> SurfaceRegistration {
-        stopped = false
-        if self.once == nil { self.once = once }
-        let handle = try await ensureStarted()
-        guard generation >= 0 else { throw CancellationError() }
-        if protocolVersion == 1, !surfaces.isEmpty { throw Failure.legacyHelperSupportsOneSurface }
-        surfaces[id] = Endpoint(onMessage: onMessage, onClose: onClose)
-        let proxy = SurfaceChannel(runtime: self, id: id, args: args)
-        proxies[id] = proxy
+    func registerSurface(id: String, args: [String] = [], once: RemoteLayerHelperSigner? = nil,
+                         onMessage: @escaping @MainActor (RemoteLayerMessage) -> Void,
+                         onClose: @escaping @MainActor (RemoteLayerChannel.CloseReason) -> Void) async throws -> SurfaceRegistration {
+        guard !quitting else { throw CancellationError() }
+        try await ensureStarted(once: once)
+        guard let handle, !quitting else { throw CancellationError() }
+        if ready?.version == 1, !surfaces.isEmpty { throw Failure.legacyHelperSupportsOneSurface }
+        let proxy = SurfaceChannel(self, id: id, args: args, onMessage: onMessage, onClose: onClose)
+        surfaces[id] = proxy
         return SurfaceRegistration(channel: proxy, pid: handle.pid, preview: handle.preview, app: handle.app,
                                    standing: handle.standing, facts: handle.facts)
     }
 
-    /// Explicitly stops the process. Surface sessions normally call
-    /// `SurfaceChannel.close`, which leaves sibling surfaces alive.
-    public func stop() {
-        stopped = true
-        background = false
-        startTask?.cancel()
-        startTask = nil
-        channel?.send(.quit)
-        channel?.close()
-        channel = nil
-        handle = nil
-        processHelloSent = false
-        for id in Array(surfaces.keys) { closeSurface(id: id, notify: false) }
-        generation += 1
+    func startInBackground() async throws {
+        guard !quitting else { return }
+        supervising = true
+        do { try await ensureStarted(once: nil) }
+        catch { supervising = false; throw error }
+        bootstrap()
     }
 
-    /// Terminates a crashed or hung helper and lets any remaining surfaces see
-    /// the close before the supervisor starts it again.
-    public func forceQuit() {
-        guard let pid = handle?.pid, pid > 0 else { stop(); return }
-        Darwin.kill(pid, SIGKILL)
-    }
-
-    /// Starts a helper that opted into `CMUXHelperBackground` before its first
-    /// pane exists. The process-level hello has a zero-sized surface geometry
-    /// and is replaced by the first real `surface.open`.
-    public func startInBackground() async throws {
-        background = true
-        stopped = false
-        _ = try await ensureStarted()
-        guard opened.isEmpty, let channel else { return }
+    func bootstrap() {
+        guard !sentHello, let channel else { return }
         let zero = RemoteLayerMessage.Geometry(width: 1, height: 1, screenX: 0, screenY: 0, scale: 1)
-        let look = RemoteLayerMessage.Appearance(dark: false, background: "#000000", foreground: "#ffffff", accent: "#0a84ff")
-        protocolVersion = nil
-        _ = channel.send(.hello(.init(geometry: zero, appearance: look, focused: false, active: false,
-                                  cmux: cmuxAccess(handle?.standing, facts: handle?.facts))))
-        processHelloSent = true
+        let look = initialAppearance ?? .init(dark: false, background: "#000000", foreground: "#ffffff", accent: "#0a84ff")
+        sentHello = channel.send(.hello(.init(version: 1, geometry: zero, appearance: look, focused: false,
+                                              active: active, canvas: true, cmux: grant.hello)))
     }
 
-    fileprivate func send(_ message: RemoteLayerMessage) -> Bool { channel?.send(message) ?? false }
+    private var grant: RemoteLayerPaneAccess {
+        let access = RemoteLayerPaneAccess()
+        if let handle { access.set(handle.standing, facts: handle.facts) }
+        return access
+    }
 
-    fileprivate func sendAddressed(id: RemoteLayerSurfaceID, message: RemoteLayerMessage) -> Bool {
+    /// Protocol 1 accepts only a version-1 hello. Both peers can speak first.
+    private func open(_ surface: SurfaceChannel, hello: RemoteLayerMessage.Hello) -> Bool {
+        guard let channel, let open = surface.open else { return false }
+        if firstID == nil { firstID = surface.id }
+        if !sentHello || ready?.version == 1 {
+            var greeting = hello
+            greeting.version = ready?.version ?? 1
+            greeting.cmux = grant.hello
+            sentHello = channel.send(.hello(greeting))
+            guard sentHello else { return false }
+        }
+        return ready?.version != 2 || channel.send(.surfaceOpen(open))
+    }
+
+    private func send(_ id: String, _ message: RemoteLayerMessage) -> Bool {
         guard let channel else { return false }
-        if let protocolVersion {
-            let outgoing = protocolVersion == 1 ? message : .surface(id: id, message: message)
-            return channel.send(outgoing)
+        guard let ready else {
+            guard pending.count < 256 else { return false }
+            pending.append((id, message))
+            return true
         }
-        pendingMessages.append((id, message))
-        return true
+        if case .access = message { return channel.send(message) }
+        if case .surfaceState = message { return ready.version == 1 || channel.send(message) }
+        return channel.send(ready.version == 1 ? message : .surface(id: id, message: message))
     }
 
-    /// Sends an app-level lifecycle notification to the helper process.
-    public func notify(_ lifecycle: RemoteLayerMessage.Lifecycle) {
-        _ = channel?.send(.lifecycle(lifecycle))
-    }
-
-    /// Re-reads the same grant used by pane sessions and tells a background
-    /// helper immediately when the person changes it.
-    public func refreshAccess() async {
-        guard let pid = handle?.pid, pid > 0 else { return }
-        let (standing, facts) = await launcher.standing(of: pid)
-        lastStanding = standing
-        lastFacts = facts
-        let level: RemoteLayerMessage.AccessLevel
-        switch standing.helper?.access {
-        case .control?: level = .control
-        case .see?: level = .see
-        case nil: level = .none
+    private func remove(_ id: String) {
+        let removed = surfaces.removeValue(forKey: id)
+        pending.removeAll { $0.0 == id }
+        if ready?.version == 2, removed?.open != nil {
+            channel?.send(.surfaceState(.init(id: id, state: .closed)))
+            channel?.send(.surfaceClose(.init(id: id)))
         }
-        let access = RemoteLayerMessage.Access(access: level, blocked: standing.blocked, socket: facts?.socket,
-                                               cli: facts?.cli, env: facts?.env)
-        _ = channel?.send(.access(access))
-        notify(.init(event: .accessChanged, access: access))
+        if surfaces.isEmpty && !supervising && !quitting { stop() }
     }
 
-    fileprivate func openSurface(id: RemoteLayerSurfaceID, args: [String], hello: RemoteLayerMessage.Hello) -> Bool {
-        guard let channel else { return false }
-        if !opened.contains(id) {
-            opened.insert(id)
-            opens[id] = .init(id: id, geometry: hello.geometry, appearance: hello.appearance,
-                              focus: .init(focused: hello.focused), args: args)
-            if protocolVersion == 1 {
-                surfaceOpenSent.insert(id)
-                var legacy = hello
-                legacy.version = 1
-                return channel.send(.hello(legacy))
-            }
-            if !processHelloSent {
-                var processHello = hello
-                processHello.version = remoteLayerProtocolVersion
-                guard channel.send(.hello(processHello)) else { return false }
-                processHelloSent = true
-            }
-            guard protocolVersion != nil else { return true }
-            guard let open = opens[id] else { return false }
-            surfaceOpenSent.insert(id)
-            return channel.send(.surfaceOpen(open))
+    func notify(_ lifecycle: RemoteLayerMessage.Lifecycle) {
+        switch lifecycle.event {
+        case .appearance: initialAppearance = lifecycle.appearance
+        case .cmuxActive: active = true
+        case .cmuxInactive: active = false
+        case .idle: idle = true
+        case .resumed: idle = false
+        default: break
         }
-        if protocolVersion == 1 { return channel.send(.hello(hello)) }
-        return send(.surface(id: id, message: .hello(hello)))
+        if ready?.version == 2 { channel?.send(.lifecycle(lifecycle)) }
     }
 
-    fileprivate func closeSurface(id: RemoteLayerSurfaceID, notify: Bool = true) {
-        guard surfaces.removeValue(forKey: id) != nil else { return }
-        proxies.removeValue(forKey: id)
-        opened.remove(id)
-        opens.removeValue(forKey: id)
-        surfaceOpenSent.remove(id)
-        pendingMessages.removeAll { $0.0 == id }
-        if notify { _ = channel?.send(.surfaceClose(.init(id: id))) }
-        if surfaces.isEmpty && !background && !stopped { stop() }
-    }
-
-    private func ensureStarted() async throws -> RemoteLayerHelperHandle {
-        if let handle { return handle }
-        if let startTask { return try await startTask.value }
-        let launcher = self.launcher
-        let source = self.source
-        let once = self.once
-        let task = Task { try await launcher.start(source, once: once) }
-        startTask = task
-        defer { startTask = nil }
-        let started = try await task.value
-        guard !stopped else {
-            Darwin.close(started.fd)
-            throw CancellationError()
-        }
-        handle = started
-        lastStanding = started.standing
-        lastFacts = started.facts
-        let generation = self.generation
-        channel = RemoteLayerMainChannel(fd: started.fd, label: "cmux.remote-layer.helper-runtime",
-                                         onMessage: { [weak self] message in
-                                             guard let self, self.generation == generation else { return }
-                                             self.receive(message)
-                                         }, onClose: { [weak self] reason in
-                                             guard let self, self.generation == generation else { return }
-                                             self.closed(reason)
-                                         })
-        launcher.watchExit(of: started.pid) { [weak self] exit in
-            MainDelivery().run { [weak self] in
-                guard let self else { return }
-                self.closed(.endOfStream)
-                _ = exit
+    func refreshAccess(answering request: Int? = nil, _ answer: String? = nil) async {
+        let run = generation
+        if let pid = handle?.pid, pid > 0 {
+            let (standing, facts) = await launcher.standing(of: pid)
+            guard generation == run, handle?.pid == pid else { return }
+            let changed = standing != handle?.standing || facts != handle?.facts
+            handle?.standing = standing
+            handle?.facts = facts
+            if standing.helper != nil { handle?.preview = nil }
+            onStanding?(standing, facts)
+            if changed {
+                channel?.send(.access(grant.message))
+                notify(.init(event: .accessChanged, access: grant.message))
             }
         }
-        restartBackoff.reset()
-        return started
+        if let request {
+            var reply = grant.message
+            (reply.request, reply.answer) = (request, answer)
+            channel?.send(.access(reply))
+        }
     }
 
-    private func receive(_ message: RemoteLayerMessage) {
+    func receive(_ message: RemoteLayerMessage) {
         switch message {
-        case .surface(let id, _): surfaces[id]?.onMessage(message)
-        case .surfaceState(let state): surfaces[state.id]?.onMessage(message)
-        case .surfaceClose(let close): surfaces[close.id]?.onMessage(message)
-        case .surfaceRequest(let request): onSurfaceRequest?(request)
-        case .lifecycle(let lifecycle):
-            onLifecycle?(lifecycle)
-            for endpoint in surfaces.values { endpoint.onMessage(message) }
-        case .ready(let ready):
-            protocolVersion = supportedRemoteLayerProtocolVersions.contains(ready.version) ? ready.version : nil
-            for endpoint in surfaces.values { endpoint.onMessage(message) }
-            if protocolVersion == 2, let channel {
-                for (id, open) in opens where !surfaceOpenSent.contains(id) {
-                    if channel.send(.surfaceOpen(open)) { surfaceOpenSent.insert(id) }
-                }
+        case .ready(let version):
+            guard ready == nil else { return }
+            guard supportedRemoteLayerProtocolVersions.contains(version.version) else {
+                supervising = false
+                for surface in Array(surfaces.values) { surface.onMessage(message) }
+                stop()
+                return
             }
-            let queued = pendingMessages
-            pendingMessages.removeAll()
-            for (id, pending) in queued { _ = sendAddressed(id: id, message: pending) }
+            ready = version
+            connectionTimeout.cancel()
+            if version.version == 1 {
+                let selected = firstID ?? surfaces.keys.first
+                firstID = selected
+                for surface in Array(surfaces.values) where surface.id != selected {
+                    surface.onClose(.protocolError("protocol 1 supports one surface"))
+                    remove(surface.id)
+                }
+            } else {
+                if let initialAppearance { notify(.init(event: .appearance, appearance: initialAppearance)) }
+                notify(.init(event: active ? .cmuxActive : .cmuxInactive))
+                if idle { notify(.init(event: .idle)) }
+            }
+            for surface in Array(surfaces.values) {
+                surface.onMessage(message)
+                if version.version == 2, let open = surface.open { channel?.send(.surfaceOpen(open)) }
+            }
+            let queued = pending
+            pending.removeAll()
+            for (id, value) in queued where surfaces[id] != nil { _ = send(id, value) }
+        case .surface(let id, let payload):
+            guard ready?.version == 2, let surface = surfaces[id], surface.open != nil else { return }
+            switch payload {
+            case .ready, .surface, .accessRequest, .surfaceRequest: return
+            default: surface.onMessage(payload)
+            }
+        case .accessRequest(let request): onAccessRequest?(request)
+        case .surfaceRequest(let request):
+            if ready?.version == 2, handle?.preview == nil, !quitting { onSurfaceRequest?(request) }
         default:
-            // A v1 helper has no surface envelope. Preserve the old one-pane
-            // behavior by delivering it to the first registered surface.
-            if let endpoint = surfaces.values.first { endpoint.onMessage(message) }
+            if ready?.version == 1, let firstID { surfaces[firstID]?.onMessage(message) }
         }
-    }
-
-    private func closed(_ reason: RemoteLayerChannel.CloseReason) {
-        guard channel != nil else { return }
-        channel = nil
-        handle = nil
-        protocolVersion = nil
-        processHelloSent = false
-        surfaceOpenSent.removeAll()
-        pendingMessages.removeAll()
-        for endpoint in surfaces.values { endpoint.onClose(reason) }
-        processHelloSent = false
-        guard !stopped, (!surfaces.isEmpty || background) else { return }
-        let delay = restartBackoff.next()
-        Task.detached(priority: .utility) { [weak self] in
-            do {
-                // wakeup-allow: the detached supervisor sleeps off the main actor before restarting a crashed helper.
-                try await ContinuousClock().sleep(for: delay)
-                WakeupLedger.shared.record("remote-layer.helper.restart", reason: "backoff")
-            } catch { return }
-            await self?.restartAfterBackoff()
-        }
-    }
-
-    private func restartAfterBackoff() async {
-        guard !stopped, (!surfaces.isEmpty || background) else { return }
-        opened = Set(opens.keys)
-        surfaceOpenSent.removeAll()
-        protocolVersion = nil
-        guard (try? await ensureStarted()) != nil, let channel else { return }
-        if let first = opens.values.first {
-            let hello = RemoteLayerMessage.Hello(geometry: first.geometry, appearance: first.appearance,
-                                                 focused: first.focus.focused, active: true)
-            _ = channel.send(.hello(hello))
-            processHelloSent = true
-        } else {
-            let zero = RemoteLayerMessage.Geometry(width: 1, height: 1, screenX: 0, screenY: 0, scale: 1)
-            let look = RemoteLayerMessage.Appearance(dark: false, background: "#000000", foreground: "#ffffff", accent: "#0a84ff")
-            _ = channel.send(.hello(.init(geometry: zero, appearance: look, focused: false, active: false,
-                                      cmux: cmuxAccess(lastStanding, facts: lastFacts))))
-            processHelloSent = true
-        }
-    }
-
-    private func cmuxAccess(_ standing: RemoteLayerHelperStanding?, facts: RemoteLayerCmuxFacts?) -> RemoteLayerMessage.CmuxAccess {
-        let level: RemoteLayerMessage.AccessLevel
-        switch standing?.helper?.access {
-        case .control?: level = .control
-        case .see?: level = .see
-        case nil: level = .none
-        }
-        return .init(access: level, blocked: standing?.blocked, socket: facts?.socket, cli: facts?.cli, env: facts?.env)
     }
 }

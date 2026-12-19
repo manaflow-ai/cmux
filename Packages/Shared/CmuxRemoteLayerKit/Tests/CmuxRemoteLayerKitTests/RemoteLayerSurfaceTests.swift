@@ -1,0 +1,83 @@
+import AppKit
+@testable import CmuxRemoteLayerKit
+import CmuxRemoteLayerWire
+import Darwin
+import Testing
+
+@MainActor @Suite(.serialized)
+struct RemoteLayerSurfaceTests {
+    typealias Message = RemoteLayerMessage
+
+    @Test func oneConnectionHasSeparateWindowsAndKeepsAccessAfterClosing() async throws {
+        guard !NSScreen.screens.isEmpty else { return }
+        _ = NSApplication.shared
+        var pair: [Int32] = [-1, -1]
+        try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        var opened: [[String]] = []
+        var idle: [Bool] = []
+        var states: [Message.SurfaceStateValue] = []
+        var quits = 0
+        var messages: [Message] = []
+        let helper = RemoteLayerHelper(name: "test") { open, cmux in
+            opened.append(open.args)
+            #expect(cmux.access == .see)
+            return RemoteLayerSurface(view: NSView())
+        }
+        helper.onIdle = { idle.append($0) }
+        helper.onWillQuit = { quits += 1 }
+        helper.onSurfaceState = { states.append($0.state) }
+        let host = RemoteLayerMainChannel(fd: pair[1], label: "helper-test", onMessage: { messages.append($0) }, onClose: { _ in })
+        defer { host.close() }
+        helper.connect(fd: pair[0], exitWhenClosed: false)
+        let rect = Message.Geometry(width: 180, height: 95, screenX: 0, screenY: 0, scale: 2)
+        let look = Message.Appearance(dark: true, background: "#111111", foreground: "#eeeeee", accent: "#aa1177")
+        host.send(.hello(.init(version: 1, geometry: rect, appearance: look, focused: false, active: false, cmux: .init(access: .see))))
+        host.send(.lifecycle(.init(event: .idle)))
+        try await until { idle == [true] }
+        #expect(helper.surfaces.isEmpty)
+        helper.requestSurface(args: ["first"])
+        try await until { messages.contains(.surfaceRequest(.init(args: ["first"]))) }
+        for id in ["a", "b"] {
+            host.send(.surfaceOpen(.init(id: id, geometry: rect, appearance: look, focus: .init(focused: false), args: [id])))
+        }
+        host.send(.surface(id: "a", message: .ping(.init(seq: 10))))
+        host.send(.surface(id: "b", message: .ping(.init(seq: 11))))
+        try await until { messages.contains(.surface(id: "b", message: .ack(.init(seq: 11)))) }
+        #expect(messages.contains(.surface(id: "a", message: .ack(.init(seq: 10)))))
+        #expect(opened == [["a"], ["b"]])
+        let first = try #require(helper.surfaces["a"])
+        let second = try #require(helper.surfaces["b"])
+        #expect(first.window !== second.window)
+        let contexts = messages.compactMap { message -> UInt32? in
+            if case .surface(_, .context(let context)) = message { return context.id }
+            return nil
+        }
+        #expect(Set(contexts).count == 2)
+        host.send(.surfaceState(.init(id: "a", state: .hidden, reason: .occluded)))
+        host.send(.surface(id: "a", message: .geometry(.init(width: 333, height: 444, screenX: 0, screenY: 0, scale: 2))))
+        host.send(.lifecycle(.init(event: .resumed)))
+        try await until { idle == [true, false] }
+        #expect(first.drawingPaused && first.frameSignal == nil)
+        #expect(!second.drawingPaused)
+        #expect(first.stage.frame.width == 180)
+        host.send(.surfaceState(.init(id: "a", state: .visible)))
+        host.send(.surfaceState(.init(id: "a", state: .closed)))
+        host.send(.surfaceClose(.init(id: "b")))
+        host.send(.lifecycle(.init(event: .accessChanged, access: .init(access: .control))))
+        try await until { helper.cmux.access == .control }
+        #expect(helper.surfaces.isEmpty)
+        #expect(states == [.hidden, .visible, .closed])
+        host.send(.lifecycle(.init(event: .willQuit)))
+        host.send(.quit)
+        try await until { host.isClosed }
+        #expect(quits == 1)
+    }
+
+    private func until(_ condition: () -> Bool) async throws {
+        let limit = ContinuousClock.now + .seconds(5)
+        while !condition(), ContinuousClock.now < limit {
+            try await Task.sleep(for: .milliseconds(10)) // test: bounded wait for the socket's main-queue delivery
+        }
+        try #require(condition())
+    }
+}

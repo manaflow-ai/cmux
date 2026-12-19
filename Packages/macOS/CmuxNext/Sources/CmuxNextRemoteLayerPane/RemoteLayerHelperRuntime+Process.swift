@@ -1,0 +1,125 @@
+import CmuxNextWakeups
+import CmuxRemoteLayerWire
+import Darwin
+
+extension RemoteLayerHelperRuntime {
+    /// Installation is part of the shared task. Even its first waiter sees the
+    /// installed channel. A Show Once decision is consumed by this launch alone.
+    func ensureStarted(once: RemoteLayerHelperSigner?) async throws {
+        if let startTask { return try await startTask.value }
+        if channel != nil { return }
+        retry.cancel()
+        generation += 1
+        let run = generation
+        let task = Task { [weak self, launcher, source] in
+            let started = try await launcher.start(source, once: once)
+            guard let self, self.generation == run, !self.quitting else {
+                Darwin.close(started.fd)
+                if started.pid > 0 {
+                    Darwin.kill(started.pid, SIGKILL)
+                    launcher.watchExit(of: started.pid) { _ in }
+                }
+                throw CancellationError()
+            }
+            install(started, run: run)
+        }
+        startTask = task
+        defer { if generation == run { startTask = nil } }
+        try await task.value
+    }
+
+    private func install(_ started: RemoteLayerHelperHandle, run: Int) {
+        handle = started
+        exit = nil
+        let ending = RemoteLayerHelperEnding(pid: started.pid)
+        self.ending = ending
+        channel = RemoteLayerMainChannel(fd: started.fd, label: "cmux.remote-layer.helper-runtime",
+            onMessage: { [weak self] message in
+                guard let self, self.generation == run else { return }
+                self.receive(message)
+            }, onClose: { [weak self] reason in
+                guard let self, self.generation == run else { return }
+                self.closed(reason)
+            })
+        launcher.watchExit(of: started.pid) { [weak self] status in
+            ending.markEnded()
+            MainDelivery().run { [weak self] in
+                guard let self, self.generation == run else { return }
+                self.exit = status
+                self.closed(.endOfStream)
+            }
+        }
+        connectionTimeout.schedule(after: RemoteLayerPaneSession.readyTimeout) { @MainActor [weak self] in
+            guard let self, self.generation == run, self.ready == nil else { return }
+            self.forceQuit()
+        }
+        stable.schedule(after: .seconds(60)) { @MainActor [weak self] in
+            guard let self, self.generation == run, self.ready != nil else { return }
+            self.backoff.reset()
+        }
+    }
+
+    func forceQuit() {
+        ending?.killUnlessEnded()
+        channel?.close()
+    }
+
+    private func invalidate() {
+        generation += 1
+        startTask?.cancel()
+        startTask = nil
+        stable.cancel()
+        retry.cancel()
+        connectionTimeout.cancel()
+        channel?.close()
+        channel = nil
+        handle = nil
+        ready = nil
+        sentHello = false
+        firstID = nil
+        pending.removeAll()
+        ending = nil
+    }
+
+    func stop() {
+        supervising = false
+        let ending = ending
+        channel?.send(.quit)
+        invalidate()
+        surfaces.removeAll()
+        if let ending, ending.pid > 0 {
+            let grace = DemandTimer(owner: "remote-layer.helper.quit")
+            grace.schedule(after: RemoteLayerPaneSession.quitGrace) { [grace] in
+                _ = grace
+                ending.killUnlessEnded()
+            }
+        }
+    }
+
+    func closed(_ reason: RemoteLayerChannel.CloseReason) {
+        guard channel != nil else { return }
+        if exit == nil, handle?.pid != 0 { ending?.killUnlessEnded() }
+        if exit?.isClean == true { supervising = false }
+        invalidate()
+        for surface in Array(surfaces.values) { surface.onClose(reason) }
+        guard supervising, !quitting else { surfaces.removeAll(); return }
+        scheduleRestart()
+    }
+
+    private func scheduleRestart() {
+        let previous = generation
+        retry.schedule(after: backoff.next()) { @MainActor [weak self] in
+            guard let self, self.generation == previous, self.supervising, !self.quitting else { return }
+            do {
+                try await self.ensureStarted(once: nil)
+                self.bootstrap()
+                for surface in self.surfaces.values {
+                    if let state = surface.state { surface.send(.surfaceState(state)) }
+                    if let activation = surface.activation { surface.send(.activation(activation)) }
+                }
+            } catch {
+                if self.supervising, !self.quitting, self.channel == nil { self.scheduleRestart() }
+            }
+        }
+    }
+}
