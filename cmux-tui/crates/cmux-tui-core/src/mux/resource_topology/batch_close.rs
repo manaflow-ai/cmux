@@ -312,7 +312,18 @@ impl Mux {
         // stored topology and checked one row and one public value for every workspace, under both
         // locks, so one close cost 132 ms at 826 workspaces against 14 ms in an empty session. A
         // walk that meets a change outside its scope falls back to the full projection, as for a
-        // tab close; the other closes of this path keep the full projection.
+        // tab close.
+        //
+        // The other closes of this path (`close-tabs`: Close Other Tabs, Close Tabs to the Right,
+        // a close of several selected tabs; a pane, a screen or a tab group that ends its
+        // terminals; a `layout.bulk` close) change the workspaces of their tabs and no more:
+        // only the workspaces that differ between the live state and the plan are projected, as
+        // for an exit's detach (`close_effects.rs`), and a close that emptied one workspace,
+        // which closes with its last tabs, takes the walk of a workspace close
+        // (`closed_workspace_projection_locked`). Each of them took the full projection before.
+        // It stays where those two walks send a change: 2 or more workspaces closing, a store
+        // that does not hold exactly the live workspaces, more than `CHANGED_WORKSPACES_MAX`
+        // other workspaces changed, a resource that crossed its scope.
         let projection = match closed_workspace {
             Some((workspace, index)) => self.resource_effect_projection_scoped_rows_locked(
                 &registry,
@@ -322,7 +333,25 @@ impl Mux {
                 json!({}),
             )?,
             None => {
-                self.resource_effect_projection_locked(&registry, &mut plan.state, json!({}))?
+                let closing = if plan.workspace_close.is_some() {
+                    self.closed_workspace_projection_locked(
+                        &registry,
+                        &state,
+                        &mut plan.state,
+                        json!({}),
+                    )?
+                } else {
+                    None
+                };
+                match closing {
+                    Some(projection) => projection,
+                    None => self.changed_state_projection_locked(
+                        &registry,
+                        &state,
+                        &mut plan.state,
+                        json!({}),
+                    )?,
+                }
             }
         };
         let committed: TopologyCloseCommit = registry.commit_topology_close(

@@ -88,6 +88,7 @@ impl WorkspaceRegistry {
             stated_workspaces,
             session_id: self.session_id.clone(),
             extra: None,
+            left_running: Vec::new(),
             insert: Some(InsertedWorkspace {
                 workspace: workspace.clone(),
                 position: insert.position,

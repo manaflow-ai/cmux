@@ -1,6 +1,7 @@
 //! The projection of a change that closed one workspace and that is not a `close-workspace`: a
-//! process end that detached the last view of a workspace, or a tab, pane or screen close that
-//! emptied its workspace (LAST-TAB-CLOSES-WORKSPACE, `resource_topology/emptied_workspace.rs`).
+//! process end that detached the last view of a workspace, or a tab, pane or screen close, or a
+//! close of several tabs at once, that emptied its workspace (LAST-TAB-CLOSES-WORKSPACE,
+//! `resource_topology/emptied_workspace.rs`).
 //!
 //! It is the walk of a `close-workspace` (`resource_topology/batch_close.rs`). The closed
 //! workspace is in the scope, so its stored rows are read and go, and outside the scope only
@@ -8,8 +9,8 @@
 //! other workspace that the change changed: one that had another view of the same terminal, and
 //! the one that got the focus. Such a change took the full projection before: one read of the
 //! whole stored topology and a walk of each workspace's tree, under the registry and the state
-//! locks, for each `exit` typed in the only terminal of a workspace and for each Close Tab on a
-//! workspace's only tab.
+//! locks, for each `exit` typed in the only terminal of a workspace, for each Close Tab on a
+//! workspace's only tab, and for each `close-tabs` that left a workspace no tab.
 //!
 //! What it costs is what that close costs, and no less: one stored row and one public value for
 //! each workspace after the closed one (`mux/tests/workspace_close_cost.rs`, the stored format).
@@ -31,7 +32,7 @@ use crate::resource::WorkspacePublicId;
 impl Mux {
     /// The projection of `after`, a copy of the live state `before` on which the caller made a
     /// change that closed one workspace. `None` when this walk cannot say the change (the module
-    /// text): the caller then takes the full projection (an exit through
+    /// text): the caller then takes the full projection (an exit and a batch close through
     /// [`Self::changed_state_projection_locked`]).
     ///
     /// The change must leave the resource indexes of `after` current

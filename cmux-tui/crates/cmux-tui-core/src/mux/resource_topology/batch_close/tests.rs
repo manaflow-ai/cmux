@@ -157,6 +157,20 @@ fn assert_store_matches_full_projection(mux: &Mux) {
     assert_eq!(stored_active, active_screens, "active screens differ");
 }
 
+/// The journal states each value that a full projection of the live state publishes now, and
+/// the store holds no row that it would delete (`Mux::session_journal_check`: the registry's
+/// fold, which holds what the journal's records state, against one full projection that commits
+/// nothing). The seeds of these tests commit full projections, so the fold holds every live
+/// resource and can tell that the journal states no value for one.
+fn assert_journal_states_the_session(mux: &Mux, step: &str) {
+    let check = mux.session_journal_check().unwrap();
+    eprintln!(
+        "journal check after {step}: {} equal, {} unknown, difference {:?}",
+        check.equal, check.unknown, check.difference
+    );
+    assert_eq!(check.difference, None, "after {step}: the journal differs from the session");
+}
+
 #[test]
 fn close_tabs_ends_terminals_in_one_commit_and_spares_kept_ones() {
     let mux = mux();
@@ -304,32 +318,37 @@ fn a_close_journals_only_the_topology_it_changes() {
 }
 
 /// Mixed ordinary mutations keep the incremental store identical to a
-/// full projection of the live state after every step.
+/// full projection of the live state after every step, and after every
+/// step the journal states each value that a full projection publishes.
 #[test]
 fn incremental_projection_matches_full_rebuild_under_mixed_mutations() {
     let mux = mux();
+    let check = |step: &str| {
+        assert_store_matches_full_projection(&mux);
+        assert_journal_states_the_session(&mux, step);
+    };
     let mut keys = Vec::new();
     for n in 1..=5 {
         let key = workspace(&mux, n);
         seed(&mux, n, &key);
-        assert_store_matches_full_projection(&mux);
+        check(&format!("workspace {n} and its terminal"));
         keys.push(key);
     }
     let extra = seed(&mux, 10, &keys[0]);
-    assert_store_matches_full_projection(&mux);
+    check("a second terminal in the first workspace");
     let ids = mux.with_state(|state| state.workspaces.iter().map(|w| w.id).collect::<Vec<_>>());
     assert!(mux.rename_workspace(ids[1], "renamed".into()));
-    assert_store_matches_full_projection(&mux);
+    check("a workspace rename");
     assert!(mux.move_workspace(ids[4], 0));
-    assert_store_matches_full_projection(&mux);
+    check("a workspace move");
     assert!(mux.rename_surface(extra, "tab name".into()));
-    assert_store_matches_full_projection(&mux);
+    check("a tab rename");
     assert!(mux.close_surface(extra).unwrap());
-    assert_store_matches_full_projection(&mux);
+    check("a tab close that leaves its terminal running");
     mux.close_terminal(&terminal(2).0, &terminal(2).1).unwrap();
-    assert_store_matches_full_projection(&mux);
+    check("a terminal close");
     assert!(mux.close_workspace(ids[2]));
-    assert_store_matches_full_projection(&mux);
+    check("a plain workspace close that leaves its terminal running");
     let surface =
         mux.with_state(|state| {
             state.workspaces.iter().find(|w| w.key == keys[3]).and_then(|w| {
@@ -338,7 +357,7 @@ fn incremental_projection_matches_full_rebuild_under_mixed_mutations() {
         });
     mux.close_tabs(vec![surface.unwrap()], true, &WorkspaceMutation::daemon_local("mixed"))
         .unwrap();
-    assert_store_matches_full_projection(&mux);
+    check("a close-tabs that ends the only tab of a workspace");
     mux.close_workspace_ending_terminals(
         None,
         Some(&keys[4]),
@@ -347,10 +366,44 @@ fn incremental_projection_matches_full_rebuild_under_mixed_mutations() {
         &WorkspaceMutation::daemon_local("mixed"),
     )
     .unwrap();
-    assert_store_matches_full_projection(&mux);
+    check("a workspace close that ends its terminals");
     let fresh = workspace(&mux, 20);
     seed(&mux, 20, &fresh);
+    check("a new workspace and its terminal");
+}
+
+/// A plain close of a workspace ends no terminal: each one runs on with no view. The close's
+/// record states each of them so, as a full projection does. It stated their delete: the
+/// journal then said that a running terminal was gone, until the next full projection stated
+/// it again, and no scoped commit did (it states only the terminals of its scope).
+#[test]
+fn a_plain_workspace_close_states_the_terminals_it_leaves_running() {
+    let mux = mux();
+    let mut keys = Vec::new();
+    for n in 1..=3 {
+        let key = workspace(&mux, n);
+        seed(&mux, n, &key);
+        keys.push(key);
+    }
+    seed(&mux, 10, &keys[1]);
+    assert_journal_states_the_session(&mux, "the seeds");
+    let ids = mux.with_state(|state| state.workspaces.iter().map(|w| w.id).collect::<Vec<_>>());
+    let full = Mux::full_projections_for_test();
+    assert!(mux.close_workspace(ids[1]));
+    assert_eq!(Mux::full_projections_for_test(), full, "the close took a full projection");
+    for n in [2, 10] {
+        assert_eq!(lifecycle(&mux, n), "running", "the close ended terminal {n}");
+    }
+    let check = mux.session_journal_check().unwrap();
+    assert_eq!(
+        (check.difference, check.unknown),
+        (None, 0),
+        "after a plain close of a workspace with 2 terminals"
+    );
     assert_store_matches_full_projection(&mux);
+    // A later commit states nothing of those terminals, and the journal still states them.
+    assert!(mux.rename_workspace(ids[0], "renamed".into()));
+    assert_journal_states_the_session(&mux, "a rename after the close");
 }
 
 /// The daemon's own selection after a close (the active tab the CLI and every
